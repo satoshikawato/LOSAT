@@ -588,15 +588,6 @@ impl ReportFormat {
         matches!(self, AsnText | AsnBinary | JsonSeqalign | ArchiveFormat)
     }
 
-    /// Whether an RPS search counts the identities of its HSPs again, on the letters as read, for
-    /// the report of the format number `number`: for all but the Seq-aligns as they are
-    /// (`writes_seqaligns`). It is rpstblastn's rule; rpsblast's leaves the custom tables out too
-    /// (`blastp::blast_engine::rps_counts_again`). A search counts once for all its reports, so
-    /// the library searches the formats of the two answers apart (`api::run::call_groups`).
-    pub(crate) fn counts_identities_again(number: i32) -> bool {
-        !Self::from_number(number).is_some_and(Self::writes_seqaligns)
-    }
-
     /// Whether the report's writer, as the first format, writes the texts of the subjects that a
     /// query's report reads one by one (where the batch's prefetch is off) where it reads each
     /// (`QueryWarnings::subject_read`): outfmt 0 (description lines and alignment headings), 1 to 4

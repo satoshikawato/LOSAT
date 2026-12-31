@@ -33,6 +33,7 @@ use super::subjects::Subjects;
 use super::PROTEIN_SUBJECTS;
 use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
 use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
+use crate::algorithm::rps_search::engine::RpsRunState;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
@@ -71,6 +72,8 @@ pub(crate) struct BlastxDatabase {
     /// those of its stream's reads and of a subject's length (`x_db_stream::XStreamDb`,
     /// `too_long`).
     pub(crate) program: &'static str,
+    /// What rpstblastn's searches of this database keep from search to search (`rps_state`).
+    rps_state: std::sync::Mutex<RpsRunState>,
 }
 
 /// The BLASTX database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened by
@@ -96,7 +99,9 @@ impl SearchDatabase for BlastxDatabase {
         &mut self.taxdb
     }
 
-    /// `program` is the opening's; no field of its own is made again. What each search sets for
+    /// `program` is the opening's; no field of its own is made again. `rps_state` stays: it holds
+    /// what the volumes' files were when they were checked, and each search checks a changed one
+    /// again (`RpsVolumeSetup::open_in_pool`). What each search sets for
     /// itself (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
     /// `local::open_search_database` sets after the opening. The stream of the sequences
     /// (`x_db_stream::XStreamDb`) and the reported subjects (`ReportedSubjects`) are each search's
@@ -108,11 +113,20 @@ impl SearchDatabase for BlastxDatabase {
             taxdb: _,
             formatter_reads: _,
             program: _,
+            rps_state: _,
         } = self;
     }
 }
 
 impl BlastxDatabase {
+    /// What rpstblastn's searches of this database keep from search to search (`RpsRunState`),
+    /// held by one search at a time.
+    pub(crate) fn rps_state(&self) -> std::sync::MutexGuard<'_, RpsRunState> {
+        self.rps_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(crate) fn showing_gis(mut self, show_gis: bool) -> Self {
         self.db.set_reports_show_gis(show_gis);
@@ -214,6 +228,7 @@ impl BlastxDatabase {
             taxdb: shared::TaxdbRun::running(posts),
             formatter_reads: shared::FormatterReads::of(settings),
             program: refusal,
+            rps_state: Default::default(),
         })
     }
 

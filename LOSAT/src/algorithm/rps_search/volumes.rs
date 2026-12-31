@@ -1236,22 +1236,14 @@ impl RpsVolumeSetup {
         }
     }
 
-    /// LOSAT's checks of `volume` alone, once per run before the first byte of output
-    /// (rpstblastn, which maps the volumes again for each query batch: `reopen`).
+    /// `open_in_pool`'s checks of `volume` alone, before the first byte of output (rpstblastn,
+    /// which maps the volumes for each window of query batches).
     pub(crate) fn check(
         &mut self,
         volume: &Volume,
         cbs: bool,
     ) -> Result<std::result::Result<(), RpsVolumeError>> {
-        let stamps = volume_stamps(volume.base());
-        let files = match self.files(volume, cbs, true)? {
-            Ok(files) => files,
-            Err(error) => return Ok(Err(error)),
-        };
-        self.check_files(volume, &files)?;
-        self.checked
-            .insert(recorded_volume_path(volume.base()), stamps);
-        Ok(Ok(()))
+        Ok(self.open_in_pool(volume, cbs, None, false)?.map(drop))
     }
 
     /// The files of `volume` as NCBI's set-up of a batch's search opens them (its RPS files, the

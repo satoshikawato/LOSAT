@@ -72,8 +72,8 @@ PROFILE_SEARCHES = [("rpsblast", "fasta/rps/mask.faa"), ("rpstblastn", "fasta/rp
 @pytest.mark.parametrize(("program", "queries"), PROFILE_SEARCHES)
 def test_a_profile_database_gives_the_command_lines_reports(program, queries, losat, tmp_path):
     query, database = engine_file(queries), profile_database(tmp_path)
-    # With the lower case masked, two searches write these formats: rpsblast's table of columns and
-    # both programs' Seq-annot (outfmt 8) count the identities of the masked letters.
+    # With the lower case masked, two searches of rpsblast write these formats: its table of columns
+    # and its Seq-annot (outfmt 8) keep the identities of the searched letters.
     formats = ["0", "6", "6 qaccver saccver nident mismatch evalue", "8"]
     search = pylosat.Search(program, lcase_masking=True)
     records, profiles = pylosat.Sequences.from_fasta(query), pylosat.Database(database)

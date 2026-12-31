@@ -344,8 +344,8 @@ pub struct Outcome {
     /// statistics nor a message, as NCBI has no message for them: a translated query without a
     /// valid frame (all `N`, shorter than 3 letters, or masked whole) in a query batch that has a
     /// query to search, and a query that ends two letters or more before its `-query_loc` interval
-    /// starts. rpsblast against a profile database of several volumes (such as CDD) has no message
-    /// of any query, as NCBI's writes none there.
+    /// starts. rpsblast and rpstblastn against a profile database of several volumes (such as CDD)
+    /// have no message of any query, as NCBI's write none there.
     ///
     /// The pattern round of a `-phi_pattern` search writes its queries' messages in the report
     /// (outfmt 0 to 4, 6, 7, 10), not in `diagnostics`; its later rounds (`-num_iterations`) write
@@ -770,9 +770,8 @@ fn cuts_of(
 /// engine checks the cuts of a search's formats (`resolve_for_formats`), so that the archive joins
 /// a search only after a format of that search that cuts after the round's PSSM; the formats of
 /// another size are in other searches. This is the one producer of LOSAT Web's searches, and of the
-/// library's before `call_groups` splits those of rpsblast and rpstblastn (line WUX's
-/// WUX-GROUP-ONE): the library took the cuts of all its formats in one list, and the Web its own
-/// grouping of these cuts. Where the sizes differ by the count options, which
+/// library's before `call_groups` splits rpsblast's (line WUX's WUX-GROUP-ONE): the library took
+/// the cuts of all its formats in one list, and the Web its own grouping of these cuts. Where the sizes differ by the count options, which
 /// put the tabular formats (the archive and the organism report among them) before the pairwise
 /// ones, the cuts are the same either way; they would differ only where the archive comes after
 /// a pairwise format of another size without the count options (an imported strategy's
@@ -845,24 +844,18 @@ pub(super) fn grouped(
 
 /// Whether the search of the format `outfmt` with the options of `command` counts its identities
 /// again for its reports, where a search takes one answer for all its formats: rpsblast
-/// (`rps_counts_again`) and rpstblastn (`ReportFormat::counts_identities_again`). `None` for the
-/// other programs.
+/// (`rps_counts_again`). `None` for the other programs.
 fn counts_identities_again(command: &Commands, outfmt: &str) -> Option<bool> {
     use crate::algorithm::blastp::{args::BlastpApp, blast_engine::rps_counts_again};
-    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
     match command {
         Commands::Rpsblast(_) => Some(rps_counts_again(BlastpApp::Rpsblast, outfmt)),
-        Commands::Rpstblastn(_) => Some(
-            parse_formatting_string(outfmt.as_bytes()).map_or(true, |choice| {
-                ReportFormat::counts_identities_again(choice.number)
-            }),
-        ),
         Commands::Blastp(_)
         | Commands::Tblastn(_)
         | Commands::Blastn(_)
         | Commands::Tblastx(_)
         | Commands::Blastx(_)
         | Commands::Psiblast(_)
+        | Commands::Rpstblastn(_)
         | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => None,
@@ -2177,11 +2170,10 @@ pub(super) fn records(
             // The counts of the table (`-outfmt 6`): a Smith-Waterman alignment's end gaps in the
             // query's row are left out; `mismatch` stays.
             let counts = record.query_range_lengths(0);
-            // The RPS programs' search of an archive or a Seq-annot, and rpsblast's of a custom
-            // table, keep the identities of the searched letters in the hits, which are fewer
-            // where the query is masked (`counts_identities_again`), and their hits have the
-            // positives of outfmt 0: the record counts both on the rows, as the tables do, whose
-            // positives are the identities.
+            // The RPS programs' hits may keep the identities of the searched letters, which are
+            // fewer where the query is masked (rpsblast's in the searches that do not count them
+            // again, `counts_identities_again`), and have the positives of outfmt 0: the record
+            // counts both on the rows, as the tables do, whose positives are the identities.
             let on_rows = match program {
                 Program::Rpsblast | Program::Rpstblastn => record
                     .query_seq
@@ -2266,12 +2258,11 @@ pub(super) fn records(
 /// are grouped by hit list size and by the cut of the hit lists (`call_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
 /// with other formats, may search twice. The outfmt 11 and 18 of rpsblast and rpstblastn are a
-/// search of their own; of their other formats, those that count the identities again (0 to 7
-/// without a field list, 13 to 16; rpstblastn's field lists, 10 and 20 too) and those that do not
-/// (rpsblast's field lists, 10 and 20; 8, 9 and 12) are one search each. The HSP records, the
-/// statistics and the search messages are those of the first search (that of the first format above
-/// 4 where `-num_descriptions` or `-num_alignments` is given and the call has one, else the first requested
-/// format's), with their rows and sections in the reports of that search; the reports of another
+/// search of their own; of rpsblast's other formats, those that count the identities again (0 to 7
+/// without a field list, 13 to 16) and those that do not (field lists, 8, 9, 10, 12, 20) are one
+/// search each. The HSP records, the statistics and the search messages are those of the first
+/// search (that of the first format above 4 where `-num_descriptions` or `-num_alignments` is
+/// given and the call has one, else the first requested format's), with their rows and sections in the reports of that search; the reports of another
 /// search give them no span. A search whose outfmt 5 and formats of one query batch's scope read a
 /// later batch's repeat of an earlier query apart (`ReportOutputs::search_spans_apart`) gives the
 /// records of the latter formats, whose rows they mark, with the statistics and the messages of

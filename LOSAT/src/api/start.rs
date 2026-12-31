@@ -273,9 +273,9 @@ pub(crate) struct CallStart<'a> {
     /// reads the start and its settings.
     held: std::panic::AssertUnwindSafe<CallHeld<'a>>,
     /// The `-logfile` target of a program whose run's messages go there
-    /// (`run_messages_follow_log`: tblastx, rpsblast), where it is not `cerr`: the file of `-logfile`, or
-    /// nowhere. With `cerr` the call's diagnostics take the run's messages, as every other
-    /// program's.
+    /// (`run_messages_follow_log`: tblastx, rpsblast, rpstblastn), where it is not `cerr`: the file
+    /// of `-logfile`, or nowhere. With `cerr` the call's diagnostics take the run's messages, as
+    /// every other program's.
     log: Option<DiagTarget>,
     /// Whether the argv has `-dryrun`.
     dry_run: bool,
@@ -516,8 +516,8 @@ impl<'a> CallStart<'a> {
         give_subject_matrix_search(command, &self.held.get().settings);
     }
 
-    /// The `-logfile` target of the call's run messages (tblastx's, rpsblast's), which the
-    /// caller holds for the run (`RunLog`).
+    /// The `-logfile` target of the call's run messages (tblastx's, rpsblast's, rpstblastn's),
+    /// which the caller holds for the run (`RunLog`).
     pub(super) fn take_log(&mut self) -> RunLog {
         RunLog {
             target: self.log.take(),
@@ -548,8 +548,8 @@ impl<'a> CallStart<'a> {
 /// them only where a report looks every taxid up): `api::run`'s call (`CallStart`) and LOSAT
 /// Web's run (`web/adapter`, with the settings of its start) give it, so that a `-subject` search
 /// finds `taxdb.bti` where its command line finds it. A search of `-db` asks its database instead
-/// and reads none of it. rpsblast, rpstblastn and deltablast, which the library and LOSAT Web do
-/// not search with records, keep their arguments.
+/// and reads none of it. rpsblast, rpstblastn and deltablast, which search no records, keep their
+/// arguments.
 pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings) {
     let setting = Some(crate::algorithm::common::database::TaxdbSetting::of(
         settings,
@@ -570,7 +570,8 @@ pub fn give_subject_taxdb(command: &mut Commands, settings: &ApplicationSettings
 }
 
 /// The `-logfile` target of a run whose messages go there (`CallStart::take_log`: tblastx's,
-/// rpsblast's), or none, and how the run's posts to the file of `-logfile` ended (`RunLog::end`).
+/// rpsblast's, rpstblastn's), or none, and how the run's posts to the file of `-logfile` ended
+/// (`RunLog::end`).
 pub(super) struct RunLog {
     target: Option<DiagTarget>,
     /// Whether a post of the start to the file of `-logfile` failed, where the run does not keep

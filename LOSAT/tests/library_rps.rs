@@ -410,9 +410,9 @@ fn id_list_cases() -> [Case<'static>; 2] {
     ]
 }
 
-/// A masked query: the search of an archive or a Seq-annot, and of rpsblast's custom table, does
-/// not count the identities again (`rps_counts_again`, `ReportFormat::counts_identities_again`),
-/// so a mixed call searches twice, and the records count on the rows whichever search gives them.
+/// A masked query: rpsblast's search of a custom table, an archive or a Seq-annot does not count the
+/// identities again (`rps_counts_again`), so a mixed call searches twice, and rpstblastn's hits
+/// have the engine's count; the records count on the rows whichever search gives them.
 #[test]
 fn a_masked_query_has_the_identities_of_the_rows() {
     let databases = Databases::of(&["rps_mini"]);
@@ -547,11 +547,22 @@ fn the_records_and_statistics_are_the_reports() {
 fn several_volumes_give_no_query_messages() {
     let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
     for (db, some) in [("rps_mini", true), ("rps_mini3v", false)] {
-        let case = Case::new("xoj.faa", databases.name(db), &["-comp_based_stats", "0"]);
-        let (records, search) = case.read();
-        let outcome = run_collect(&search, records.database(&case.db), &["6"]).unwrap();
-        assert_eq!(!outcome.query_messages.is_empty(), some, "{db}");
-        assert_eq!(!case.cli("6", &[]).stderr.is_empty(), some, "{db}");
+        // rpstblastn's queries are cut to two letters, without a valid frame (NCBI's
+        // `db.rpstbn.inv.6` and `db.rpstbn.inv3v.6`).
+        for (query, options) in [
+            ("xoj.faa", &["-comp_based_stats", "0"][..]),
+            (
+                "nedge.fna",
+                &["-comp_based_stats", "0", "-query_loc", "1-2"],
+            ),
+        ] {
+            let case = Case::new(query, databases.name(db), options);
+            let (records, search) = case.read();
+            let outcome = run_collect(&search, records.database(&case.db), &["6"]).unwrap();
+            let context = case.context();
+            assert_eq!(!outcome.query_messages.is_empty(), some, "{context}");
+            assert_eq!(!case.cli("6", &[]).stderr.is_empty(), some, "{context}");
+        }
     }
 }
 
@@ -678,18 +689,32 @@ fn the_batches_child() {
     check_batches(&Case::new("mask.faa", databases.name("rps_mini"), &[]));
 
     // The lines of an alias file's id list.
-    let listed = Case::new(
-        "../../db_search/delta/q_three.faa",
-        tests("db_search/idlist/dt_sqff"),
-        &["-evalue", "1e-10"],
-    );
-    check_batches(&listed);
-    let lines = String::from_utf8(listed.cli("6", &[]).stderr).unwrap();
-    assert!(lines.contains("is not a valid seqid string"), "{lines}");
+    for query in ["../../db_search/delta/q_three.faa", "nq.fna"] {
+        let listed = Case::new(
+            query,
+            tests("db_search/idlist/dt_sqff"),
+            &["-evalue", "1e-10"],
+        );
+        check_batches(&listed);
+        let lines = String::from_utf8(listed.cli("6", &[]).stderr).unwrap();
+        assert!(lines.contains("is not a valid seqid string"), "{lines}");
+    }
 
-    // A sequence file that the search meets at its first hit there, in a later batch.
+    // A sequence file that the search meets at its first hit there, in a later batch (of nq.fna's
+    // queries the last one alone hits that volume's profile below this E-value).
     databases.remove("rps_mini3v.01.psq");
-    let case = Case::new("q40.faa", databases.name("rps_mini3v"), &[]);
+    let name = databases.name("rps_mini3v");
+    check_later_failure(&Case::new("q40.faa", name.clone(), &[]));
+    check_later_failure(&Case::new(
+        "nq.fna",
+        name,
+        &["-evalue", "0.01", "-comp_based_stats", "0"],
+    ));
+}
+
+/// A search that fails in a later batch: the batches before it stand, and the error and the
+/// diagnostics are those of the whole search.
+fn check_later_failure(case: &Case) {
     let context = case.context();
     let error = case.check_failure("6");
     let (records, search) = case.read();
@@ -849,12 +874,17 @@ fn the_messages_follow_the_logfile() {
         std::fs::remove_file(&log).unwrap();
         text
     };
-    for (db, expected) in [("rps_mini", "no freq ratios"), ("rps_mini3v", "rps_mini3v")] {
-        let case = Case::new("mask.faa", databases.name(db), &options);
+    for (query, db, expected) in [
+        ("mask.faa", "rps_mini", "no freq ratios"),
+        ("mask.faa", "rps_mini3v", "rps_mini3v"),
+        ("nq.fna", "rps_mini", ".freq"),
+        ("nq.fna", "rps_mini3v", "rps_mini3v"),
+    ] {
+        let case = Case::new(query, databases.name(db), &options);
         let cli = case.cli("6", &[]);
         let cli_log = taken();
-        assert_eq!(cli.status.success(), db == "rps_mini");
-        assert!(cli_log.contains(expected), "{db}: {cli_log}");
+        assert_eq!(cli.status.success(), expected == "no freq ratios");
+        assert!(cli_log.contains(expected), "{query} {db}: {cli_log}");
         let (records, search) = case.read();
         let query = case.query_path();
         let inputs = records.database(&case.db).named(&query, "ignored");
@@ -1113,55 +1143,71 @@ fn the_subject_rows_are_the_description_table() {
 }
 
 /// The rows of the subjects are one search's or another's alike: their identity is the
-/// Seq-align's, which a masked query's reports count again (`rps_counts_again`).
+/// Seq-align's, where a masked query's reports count again on the rows.
 #[test]
 fn a_subject_row_does_not_depend_on_the_formats() {
     let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
     for db in ["rps_mini", "rps_mini3v"] {
-        let case = Case::new("mask.faa", databases.name(db), &["-lcase_masking"]);
-        let (records, search) = case.read();
-        let inputs = records.database(&case.db).subject_rows(true);
-        let of = |formats: &[&str]| {
-            let outcome = run_collect(&search, inputs, formats).unwrap();
-            let rows: Vec<TableRow> = outcome
+        check_subject_rows(
+            &Case::new("mask.faa", databases.name(db), &["-lcase_masking"]),
+            ("tk_lc", "101"),
+            (190, 130),
+        );
+        check_subject_rows(
+            &Case::new(
+                "ps15n.fna",
+                databases.name(db),
+                &["-evalue", "1e-3", "-lcase_masking"],
+            ),
+            ("lower", ""),
+            (190, 169),
+        );
+    }
+}
+
+/// The subject rows of `case`; `counts` as in `check_masked`, of the subject's first HSP.
+fn check_subject_rows(case: &Case, (query, subject): (&str, &str), counts: (usize, usize)) {
+    let (records, search) = case.read();
+    let inputs = records.database(&case.db).subject_rows(true);
+    let of = |formats: &[&str]| {
+        let outcome = run_collect(&search, inputs, formats).unwrap();
+        let rows: Vec<TableRow> = outcome
+            .queries()
+            .flat_map(|query| query.subjects())
+            .map(|subject| {
+                *outcome
+                    .subject_row(&subject)
+                    .expect("a row of each subject")
+            })
+            .collect();
+        (outcome, rows)
+    };
+    let (outcome, expected) = of(&["8"]);
+    for formats in [&["6"][..], &["11"], &["0"], &["5"], &[COLUMNS], &["6", "8"]] {
+        assert_eq!(of(formats).1, expected, "{} {formats:?}", case.context());
+    }
+    let mut batched = Vec::new();
+    for batch in run_batches(&search, inputs).unwrap() {
+        let batch = batch.unwrap();
+        for subject in batch.queries().flat_map(|query| query.subjects()) {
+            batched.push(*batch.subject_row(&subject).unwrap());
+        }
+    }
+    assert_eq!(batched, expected, "{}", case.context());
+    let (row, hsp) = expected
+        .iter()
+        .zip(
+            outcome
                 .queries()
                 .flat_map(|query| query.subjects())
-                .map(|subject| {
-                    *outcome
-                        .subject_row(&subject)
-                        .expect("a row of each subject")
-                })
-                .collect();
-            (outcome, rows)
-        };
-        let (outcome, expected) = of(&["8"]);
-        for formats in [&["6"][..], &["11"], &["0"], &["5"], &[COLUMNS], &["6", "8"]] {
-            assert_eq!(of(formats).1, expected, "{} {formats:?}", case.context());
-        }
-        let mut batched = Vec::new();
-        for batch in run_batches(&search, inputs).unwrap() {
-            let batch = batch.unwrap();
-            for subject in batch.queries().flat_map(|query| query.subjects()) {
-                batched.push(*batch.subject_row(&subject).unwrap());
-            }
-        }
-        assert_eq!(batched, expected, "{}", case.context());
-        // 130 identities in the Seq-align, 190 on the rows
-        // (`a_masked_query_has_the_identities_of_the_rows`).
-        let (row, hsp) = expected
-            .iter()
-            .zip(
-                outcome
-                    .queries()
-                    .flat_map(|query| query.subjects())
-                    .map(|subject| &subject.hsps[0]),
-            )
-            .find(|(_, hsp)| {
-                hsp.query_id.as_bytes() == b"tk_lc" && hsp.subject_id.as_bytes().ends_with(b"101")
-            })
-            .expect("the hit of tk_lc in CDD|101");
-        assert_eq!(hsp.num_ident, 190);
-        let percent = 130.0 * 100.0 / hsp.length as f64;
-        assert!((row.percent_identity - percent).abs() < 1e-9, "{row:?}");
-    }
+                .map(|subject| &subject.hsps[0]),
+        )
+        .find(|(_, hsp)| {
+            hsp.query_id.as_bytes() == query.as_bytes()
+                && hsp.subject_id.as_bytes().ends_with(subject.as_bytes())
+        })
+        .expect("the hit of the masked query");
+    assert_eq!(hsp.num_ident, counts.0);
+    let percent = counts.1 as f64 * 100.0 / hsp.length as f64;
+    assert!((row.percent_identity - percent).abs() < 1e-9, "{row:?}");
 }

@@ -760,9 +760,7 @@ fn losats_refusals_stay_on_the_terminal() {
 /// rpsblast and rpstblastn, whose run messages go to the log file (rpstblastn's FASTA reader
 /// warning here). BLAST XML's lines of each query's openings of the database (`-outfmt 5`) are
 /// such `cerr` texts too (review R-O4-1f H2: 6, 4 and 4 lines on the standard error, none in the
-/// log file). The library gives the command line's bytes in the programs it runs
-/// (`check_library`); rpstblastn has no program of the library API yet (`api::Program::parse`),
-/// whose refusal is its whole answer.
+/// log file). The library gives the command line's bytes (`check_library`).
 #[test]
 fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
     let dir = scratch("alias_list");

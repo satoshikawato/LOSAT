@@ -279,7 +279,7 @@ pub struct Batches<'a> {
     log_end_due: bool,
     /// The call's application start, which the batches share.
     start: CallStart<'a>,
-    /// The `-logfile` target of the batches' run messages (tblastx's, rpsblast's).
+    /// The `-logfile` target of the batches' run messages (tblastx's, rpsblast's, rpstblastn's).
     log: RunLog,
     /// What the start wrote, which comes with the first batch.
     start_messages: Vec<u8>,
@@ -815,7 +815,7 @@ impl Batches<'_> {
         let mut report = io::sink();
         // The batch's messages are gathered, so that a later batch's repeat of the run's own
         // messages is cut before they go where the run's messages go (`RunLog::route`: the
-        // `-logfile` file of tblastx and rpsblast), on the way of a failure too.
+        // `-logfile` file of tblastx, rpsblast and rpstblastn), on the way of a failure too.
         let result = {
             let mut on_hits = |hits| collected.push(hits);
             let mut sink = self.log.sink(&mut diagnostics, false);

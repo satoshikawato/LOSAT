@@ -66,10 +66,6 @@ pub(crate) struct TranslatedRpsSearch {
     /// Whether the run writes a BLAST archive or a search strategy, the readers of each batch's
     /// `EffectiveSearchSpace` option (`WindowBatch::request_space`); set by `for_database`.
     pub(crate) strategy: bool,
-    /// The set-up that checked the volumes in `for_database` (series PR, item PS12m): the run
-    /// maps them again for each batch with it (`RpsVolumeSetup::reopen`), which knows the volumes
-    /// whose cells were regrouped; set by `for_database`.
-    pub(crate) setup: Option<Arc<RpsVolumeSetup>>,
 }
 
 impl RpsTblastnSearch for TranslatedRpsSearch {
@@ -114,17 +110,27 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // NCBI's own errors of the files stay where NCBI's search of a batch raises them, as
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
-        let mut setup = RpsVolumeSetup::new(PROGRAM)
-            .with_scoring(
-                &self.search.matrix_search,
-                ProteinScoringSpec {
-                    matrix: options.scoring,
-                    gap_open: options.gap_open,
-                    gap_extend: options.gap_extend,
-                },
-            )
-            .with_database(database.name(), volumes.volumes.len(), false);
-        // The files open as each batch's set-up opens them (`search_window`'s `reopen`): with
+        // The set-up stays with the database (`RpsRunState`): the run's windows map the volumes
+        // again with it (`search_window`), and a later search of the database (`run_batches`, a
+        // session) checks only the files that have changed.
+        let scoring = ProteinScoringSpec {
+            matrix: options.scoring,
+            gap_open: options.gap_open,
+            gap_extend: options.gap_extend,
+        };
+        let mut state = database.rps_state();
+        // Another scoring: the `.aux` has changed since the search that made the set-up.
+        if (state.setup.as_ref())
+            .is_some_and(|setup| !setup.is_of(&self.search.matrix_search, scoring))
+        {
+            state.setup = None;
+        }
+        let setup = state.setup.get_or_insert_with(|| {
+            RpsVolumeSetup::new(PROGRAM)
+                .with_scoring(&self.search.matrix_search, scoring)
+                .with_database(database.name(), volumes.volumes.len(), false)
+        });
+        // The files open as each window's set-up opens them (`search_window`): with
         // composition-based statistics the `.freq` file too, in NCBI's order.
         for &index in &volumes.order {
             // (NCBI's own error of the files: met again where a batch's search opens them.)
@@ -139,7 +145,6 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
             strategy_db_length,
             units: Some(units),
             strategy: requests,
-            setup: Some(Arc::new(setup)),
             ..self.clone()
         }))
     }
@@ -164,7 +169,8 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // render take the number before it.
         let processed = std::cell::Cell::new(0usize);
         let diagnostics = std::cell::RefCell::new(diagnostics);
-        let (Some(units), Some(setup)) = (self.units.as_ref(), self.setup.as_deref()) else {
+        let mut state = database.rps_state();
+        let (Some(units), Some(setup)) = (self.units.as_ref(), state.setup.as_mut()) else {
             bail!("LOSAT internal error: {PROGRAM}'s query batches are searched before its database is set up");
         };
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
@@ -348,7 +354,7 @@ impl TranslatedRpsSearch {
         database: &BlastxDatabase,
         volumes: &RpsVolumeSet<'_>,
         units: &RpsUnits,
-        setup: &RpsVolumeSetup,
+        setup: &mut RpsVolumeSetup,
         pool: &crate::utils::threading::SearchPool<'_>,
         workers: &RpsWorkers,
     ) -> Vec<Option<Result<BatchResults>>> {
@@ -435,7 +441,7 @@ impl TranslatedRpsSearch {
             let (db_length, db_count) = units.eff_lengths(unit);
             // The volume's files: the same for every batch, so their error is the first batch's.
             // With composition-based statistics the volume's frequency ratios (`.freq`) open too.
-            let files = match setup.reopen(volume, cbs > 0) {
+            let files = match setup.open_in_pool(volume, cbs > 0, Some(pool), false) {
                 Ok(Ok(files)) => files,
                 Ok(Err(RpsVolumeError::Files(text))) => {
                     fail(
@@ -589,9 +595,6 @@ impl TranslatedRpsSearch {
                         .expect("a searching batch has its score blocks"),
                     masked,
                     &state.segs,
-                    crate::blastinput::app::ReportFormat::counts_identities_again(i32::from(
-                        options.outfmt,
-                    )),
                 ));
                 spans.push(queries.len() - start);
             }
@@ -1048,33 +1051,29 @@ fn unsearched_batch(
 /// `masked` holds a frame's letters where a 26-column database masks some
 /// (`mask_unsupported_letters`); `segs` the SEG intervals of each context. `-qcov_hsp_perc` reads
 /// the batch's first query's frames.
-/// `recount_identities` is false for the Seq-aligns as they are (outfmt 8, 9, 11, 12:
-/// `ReportFormat::counts_identities_again`), which show the traceback's counts on the searched
-/// letters, not the formatter's counts on the letters as read (`traceback::formatter_identities`).
+/// No frame has its letters as read (`RpsFrame::aa_seq_nomask`): BLASTX's reports count the
+/// identities of their rows themselves and read of the HSP the traceback's count on the searched
+/// letters alone, as the Seq-align's `num_ident` (`blastx::results::Hsp::identity`), whatever the
+/// format is.
 pub(crate) fn frame_queries<'a>(
     prepared: &'a PreparedQueryBatch,
     parameters: &[ContextParameters],
     masked: &'a [Option<Vec<u8>>],
     segs: &'a RpsFrameSegs,
-    recount_identities: bool,
 ) -> Vec<RpsQuery<'a>> {
     let frame = |context: usize| -> RpsFrame<'a> {
         let c = &prepared.contexts[context];
         let p = &parameters[context];
-        let letters = |buffer: &'a [u8]| -> &'a [u8] {
-            if c.length == 0 {
-                &[]
-            } else {
-                &buffer[c.offset..c.offset + c.length + 2]
-            }
+        let searched: &'a [u8] = if c.length == 0 {
+            &[]
+        } else {
+            &prepared.sequence_start[c.offset..c.offset + c.length + 2]
         };
-        let searched = letters(&prepared.sequence_start);
-        let nomask = letters(&prepared.sequence_start_nomask);
         let aa_seq = masked[context].as_deref().unwrap_or(searched);
         RpsFrame {
             frame: c.frame,
             aa_seq,
-            aa_seq_nomask: (recount_identities && nomask != aa_seq).then_some(nomask),
+            aa_seq_nomask: None,
             valid: p.valid && c.length > 0,
             kbp_std: p.ungapped,
             search_space: p.search_space,

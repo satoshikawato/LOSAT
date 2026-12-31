@@ -1,6 +1,6 @@
-//! The profile files of a database that rpsblast searches more than once, in the query batches of a
-//! call (`api::run_batches`) and in the calls of a session (`api::session`): read whole and checked
-//! once, and again only where one has changed (`rps_search::volumes`).
+//! The profile files of a database that rpsblast or rpstblastn searches more than once, in the
+//! query batches of a call (`api::run_batches`) and in the calls of a session (`api::session`): read
+//! whole and checked once, and again only where one has changed (`rps_search::volumes`).
 
 use std::io::Read;
 use std::path::Path;
@@ -61,15 +61,20 @@ fn with_a_far_hit(bytes: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Two queries with hits in the profiles of `rps_mini` and `rps_mini3v`.
-fn queries() -> Vec<FastaRecord> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/mask.faa");
-    let query = read_fasta(
-        Program::Rpsblast,
-        Role::Query,
-        &std::fs::read(path).unwrap(),
-    )
-    .unwrap();
+/// Two queries of `program` with hits in the profiles of `rps_mini` and `rps_mini3v`.
+fn queries(program: Program) -> Vec<FastaRecord> {
+    let file = match program {
+        Program::Rpsblast => "mask.faa",
+        _ => "ps15n.fna",
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fasta/rps")
+        .join(file);
+    let mut query = read_fasta(program, Role::Query, &std::fs::read(path).unwrap()).unwrap();
+    if program == Program::Rpstblastn {
+        // The back-translations of the two queries of rpsblast.
+        query = query.split_off(3);
+    }
     assert_eq!(query.len(), 2);
     query
 }
@@ -82,8 +87,14 @@ fn the_batches_check_a_profile_file_again_where_it_changed() {
     if !in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
-    let query = queries();
-    let search = validate(Program::Rpsblast, &["-num_threads", "2"]).unwrap();
+    check_batches(Program::Rpsblast);
+    check_batches(Program::Rpstblastn);
+}
+
+/// The test above of `program`.
+fn check_batches(program: Program) {
+    let query = queries(program);
+    let search = validate(program, &["-num_threads", "2"]).unwrap();
     for (name, volumes, changed) in [
         ("rps_mini", 1, "rps_mini"),
         ("rps_mini3v", 3, "rps_mini3v.01"),
@@ -130,18 +141,24 @@ fn the_batches_check_a_profile_file_again_where_it_changed() {
     }
 }
 
-/// The calls of a session read the profile files whole once, also a call of two searches (6 and 8
-/// count the identities apart); after a change of any of a volume's files the next call opens the
-/// database again and ends as a call without a session.
+/// The calls of a session read the profile files whole once, also a call of two searches
+/// (rpsblast's of 6 and 8, which count the identities apart); after a change of any of a volume's
+/// files the next call opens the database again and ends as a call without a session.
 #[test]
 fn the_calls_of_a_session_check_the_profile_files_again_where_one_changed() {
     let test = "the_calls_of_a_session_check_the_profile_files_again_where_one_changed";
     if !in_child(module_path!(), test, &[]) {
         return;
     }
-    let query = queries();
+    check_session(Program::Rpsblast);
+    check_session(Program::Rpstblastn);
+}
+
+/// The test above of `program`.
+fn check_session(program: Program) {
+    let query = queries(program);
     let formats = ["6", "8"];
-    let search = validate(Program::Rpsblast, &["-num_threads", "2"]).unwrap();
+    let search = validate(program, &["-num_threads", "2"]).unwrap();
     let dir = profile_database("rps_mini3v");
     let db = dir.join("rps_mini3v");
     let db = db.to_str().unwrap();

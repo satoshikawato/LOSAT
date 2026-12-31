@@ -506,8 +506,11 @@ impl<T: Copy> XPool<T> {
     pub(crate) fn x_filled_room(&self, len: usize, room: usize, fill: T) -> Vec<T> {
         debug_assert!(len <= room);
         let mut v = Vec::new();
-        if room.saturating_mul(std::mem::size_of::<T>().max(1)) >= X_MAPPED_FROM {
-            if let Some(pooled) = self.take_touched::<false>(len, room, usize::MAX) {
+        let bytes = room.saturating_mul(std::mem::size_of::<T>().max(1));
+        if bytes >= X_MAPPED_FROM {
+            if let Some(pooled) =
+                self.take_touched::<false>(len, room, bytes.saturating_mul(2))
+            {
                 v = pooled;
                 v.truncate(len);
             }

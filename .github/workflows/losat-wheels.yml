@@ -26,9 +26,7 @@ name: Command-line wheels
 #  - workflow_dispatch: the release named by `tag`, to nowhere, TestPyPI or PyPI. The files under
 #    packaging/pypi/ are those of the ref the run is started on (main), the executables the tag's;
 #  - a pull request that changes the packaging, also a draft: the newest release, to nowhere, on one
-#    macOS runner (Apple silicon). platform-checks.yml keeps drafts off the platform runners because
-#    its jobs compile and test for an hour; here a platform takes a few minutes, and no other run can
-#    show a change of this file before it is merged.
+#    macOS runner (Apple silicon): nothing is compiled, and a platform takes a few minutes.
 on:
   release:
     types: [published]

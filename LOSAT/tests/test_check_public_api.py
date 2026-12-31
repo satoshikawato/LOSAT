@@ -93,9 +93,11 @@ class WorkflowPinTests(unittest.TestCase):
     def test_semver_checks_use_the_same_toolchain(self) -> None:
         self.assertIn(f"cargo +{check.TOOLCHAIN} semver-checks", self.workflow)
 
-    def test_the_required_check_waits_for_both_checks_of_the_api(self) -> None:
-        needs = re.search(r"^  rust:\n(?:    .*\n)*?    needs: \[(.*)\]$", self.workflow, re.M)
-        self.assertLessEqual({"public-api", "semver-checks"}, set(needs.group(1).split(", ")))
+    def test_semver_checks_take_the_baseline_from_git(self) -> None:
+        # Without a baseline option the tool fetches the published crate from crates.io.
+        calls = re.findall(r"^ +cargo \+\S+ semver-checks .*$", self.workflow, re.M)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('--baseline-rev "$BASE"', calls[0])
 
 
 class MainTests(unittest.TestCase):

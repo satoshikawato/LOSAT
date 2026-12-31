@@ -47,7 +47,7 @@ export function isRunFile(mark: FileMark, of: Pick<FileMark, 'name' | 'sha256'>)
  */
 export async function isRunCounts(
   file: File,
-  of: Pick<CountsFile, 'file' | 'size' | 'lastModified'> & Pick<CountsUse, 'ends'>,
+  of: Partial<Pick<CountsFile, 'file'>> & Pick<CountsFile, 'size' | 'lastModified'> & Pick<CountsUse, 'ends'>,
   read: Pick<CountsUse, 'sha256' | 'ends'> | undefined,
   digest: (bytes: Uint8Array) => Promise<string>,
 ): Promise<boolean> {

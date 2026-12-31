@@ -4,6 +4,7 @@
 // trusted: it is read with limits, and one that is not exactly this document is refused with what is
 // wrong and where. What the options mean for the form is application/settings-plan.ts.
 import { PROGRAM_INPUTS, type ProgramId } from 'losat/domain';
+import { argvParts } from './argv';
 
 export const SETTINGS_FORMAT = 'LOSAT Web search settings';
 /** The schema this build writes and reads; a newer one is refused. */
@@ -41,10 +42,11 @@ export function settingsFileName(program: ProgramId): string {
   return `losat-settings-${program}.json`;
 }
 
-/** The settings of an argv of `buildArgv`: `[program, <query option>, name, <subject option>, name, ...options]`. */
+/** The settings of an argv of `buildArgv`: without the names of FASTA inputs. */
 export function settingsOfArgv(program: ProgramId, argv: readonly string[], threads: number | 'auto'): SearchSettings {
-  const inputs = [argv.slice(1, 3), argv.slice(3, 5)].filter(([flag]) => flag !== '-query' && flag !== '-subject').flat();
-  return { program, options: Object.freeze([...inputs, ...argv.slice(5)]), threads };
+  const { query, subject, options } = argvParts(argv);
+  const inputs = [query, subject].flatMap((pair) => (pair === undefined || pair[0] === '-query' || pair[0] === '-subject' ? [] : pair));
+  return { program, options: Object.freeze([...inputs, ...options]), threads };
 }
 
 /** The file's bytes. Throws where they would not be read back (an option longer than a settings file takes). */
@@ -152,9 +154,11 @@ function looksLikeOption(word: string): boolean {
   return /^-[A-Za-z_]/.test(word);
 }
 
-/** A value of the file as a message shows it: JSON, cut as `cutText` does. */
-function shown(value: unknown): string {
-  return value === undefined ? 'missing' : cutText(JSON.stringify(value) ?? String(value));
+/** A value of a file that the user opens as a message shows it: JSON, cut as `cutText` does. */
+export function shown(value: unknown): string {
+  if (value === undefined) return 'missing';
+  // JSON.parse makes a number too large for a double Infinity, which JSON.stringify would write as null.
+  return cutText(typeof value === 'number' ? String(value) : (JSON.stringify(value) ?? String(value)));
 }
 
 /** A text from a settings file as a message shows it: its first few dozen characters. */

@@ -527,8 +527,8 @@ function fakeEngine(options: { tool?: (emit: Emit, argv: string[]) => number; va
 }
 
 describe('ReactorAbi.tool and validateTool', () => {
-  it('speaks ABI version 23 and the module check wants losat_web2_tool', () => {
-    expect(ABI_VERSION).toBe(23);
+  it('speaks ABI version 25 and the module check wants losat_web2_tool', () => {
+    expect(ABI_VERSION).toBe(25);
     expect(ABI_EXPORTS).toContain('losat_web2_tool');
   });
 
@@ -668,7 +668,7 @@ describe('ReactorAbi.tool and validateTool', () => {
         scanCalls.push([program, role, dataLoaders, parseDeflines]);
         return scanCalls.length;
       },
-      losat_web2_register: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number, _bPtr: number, bLen: number) => {
+      losat_web2_register: (ptr: number, len: number, role: number, dataLoaders: number, parseDeflines: number, bLen: number) => {
         const program = text(new Uint8Array(memory.buffer, ptr, len).slice());
         registerCalls.push([program, role, dataLoaders, parseDeflines, bLen]);
         const outPtr = next;
@@ -685,7 +685,7 @@ describe('ReactorAbi.tool and validateTool', () => {
       ['blastp', 1, 1, 0],
       ['blastn', 0, 0, 1],
     ]);
-    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.registerRead.
+    // Finding 2: ReactorInputChecker passes reader.parseDeflines through abi.register.
     const checker = new ReactorInputChecker(async () => abi);
     const bytes = encode('>s\nACGTAC\n');
     expect(await checker.check({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, bytes)).toEqual({
@@ -750,6 +750,7 @@ function setup() {
       describe: () => Promise.reject(new Error('unused')),
       start: () => Promise.reject(new Error('unused')),
       validate: () => Promise.reject(new Error('unused')),
+      strategyInputs: () => Promise.reject(new Error('unused')),
     },
     hardwareConcurrency: 8,
     createWorker: () => {
@@ -1297,7 +1298,7 @@ describe('WasmEngine.runTool', () => {
     it('rejects every waiting check with the error when a worker cannot be started (no unhandled rejection)', async () => {
       const engine = new WasmEngine({
         assets: ASSETS,
-        control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
+        control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')), strategyInputs: () => Promise.reject(new Error('unused')) },
         hardwareConcurrency: 8,
         createWorker: () => {
           throw new Error('workers are refused here');

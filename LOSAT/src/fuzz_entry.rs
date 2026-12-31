@@ -15,39 +15,64 @@
 //! bytes. A length past the end takes what is left; of two chunks of one file the last counts; a file
 //! without a chunk is the fixture's own. So one input can damage two files that must agree.
 //!
+//! The fixtures of `seqdb_rps` and `dbindex` hold files of up to 670 KB, so their inputs change places
+//! of the intact files instead ([`Form::Places`]). A chunk is the number of a file (as above), an
+//! offset (4 bytes, little-endian, modulo the file's length), a length (one byte) and that many bytes,
+//! which are laid over the file at the offset; a length of 0 cuts the file at the offset. The chunks
+//! of one file change it in turn; bytes past its end are dropped.
+//!
 //! An input of the other targets is the bytes of one file (of `defline_ber`, of one record of a header
 //! file), after no byte (`seqdb_lists`, `asn_pssm`, `defline_ber`), one byte or two (`asn_document`)
 //! that say how it is read ([`OneFile`]).
+//!
+//! `LOSAT_FUZZ_COUNT=<file>` makes `seqdb_rps` add a line to the file for each input: its fixture and
+//! how far it came.
 //!
 //! Two more environment variables turn a target into a tool instead (`LOSAT/fuzz/README.md`):
 //! `LOSAT_FUZZ_SEEDS=<dir>` writes the target's seed inputs to `<dir>` and ends the process;
 //! `LOSAT_FUZZ_UNPACK=<dir>` writes the files of each input run to `<dir>` and does not read them.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use crate::algorithm::rpsblast::exercise_tests::SmallSearch;
 use crate::read_trace_tests::Trace;
 use crate::seqdb::exercise_tests::{
     exercise, file_gis, header_records, read_isams, read_lists, read_lmdb_files, read_pigs,
     read_sqlite, read_taxdb, read_tx, sqlite_taxids, string_keys, IsamQueries, Tally,
 };
+use crate::seqdb::gi_mask::exercise_tests::read_gi_masks;
+use crate::seqdb::rps::exercise_tests::{read_rps, Opened};
 use crate::seqdb::{SeqDb, SeqType};
 
 /// Reads the files of a fixture in a directory; how many readers opened.
 type Reader = Box<dyn Fn(&Path) -> usize + Send>;
 
+/// How the chunks of an input give the files of a fixture (the head of this file).
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    /// A chunk is a whole file.
+    Files,
+    /// A chunk changes a place of the intact file.
+    Places,
+}
+
 /// A fixture database: its files on disk, each as the fixture has it or as the last input had it.
 struct Fixture {
     name: &'static str,
-    /// The database (or the file) that `read` opens, under `dir`.
-    open: &'static str,
     dir: PathBuf,
     /// The path under `dir` and the intact bytes of each file.
     files: Vec<(String, Vec<u8>)>,
     /// Whether the file on disk is not the intact one.
     changed: Vec<bool>,
+    form: Form,
     read: Reader,
+    /// Files that `read` opens too and no input changes, as paths under `dir`; `unpack` writes them.
+    beside: Vec<String>,
+    /// How a program reads the files of the fixture in a directory.
+    command: Box<dyn Fn(&Path) -> String + Send>,
 }
 
 impl Fixture {
@@ -85,6 +110,17 @@ impl Fixture {
             }
             assert!(files.len() > before, "{name}: no fixture files for {path}");
         }
+        Self::of_files(work, name, stems[0], files.into_iter().collect(), read)
+    }
+
+    /// The fixture of `files` (each a path under its directory and its bytes).
+    fn of_files(
+        work: &Path,
+        name: &'static str,
+        open: &'static str,
+        files: Vec<(String, Vec<u8>)>,
+        read: impl FnOnce(&Path) -> Reader,
+    ) -> Self {
         let dir = work.join(name);
         write_files(&dir, files.iter().map(|(file, bytes)| (file, &bytes[..])));
         let read = read(&dir);
@@ -92,24 +128,68 @@ impl Fixture {
         assert!(files.len() <= 256, "{name}: a chunk names a file in a byte");
         Self {
             name,
-            open: stems[0],
             dir,
             changed: vec![false; files.len()],
-            files: files.into_iter().collect(),
+            files,
+            form: Form::Files,
             read,
+            beside: Vec::new(),
+            command: Box::new(move |dir| format!("open {}", dir.join(open).display())),
+        }
+    }
+
+    /// The fixture with inputs of the form [`Form::Places`].
+    fn places(self) -> Self {
+        Self {
+            form: Form::Places,
+            ..self
+        }
+    }
+
+    /// The fixture with the files `beside` and the command that reads it.
+    fn read_by(
+        self,
+        beside: Vec<String>,
+        command: impl Fn(&Path) -> String + Send + 'static,
+    ) -> Self {
+        Self {
+            beside,
+            command: Box::new(command),
+            ..self
         }
     }
 
     /// The files that the chunks of an input give, by number.
-    fn chunks<'d>(&self, mut data: &'d [u8]) -> BTreeMap<usize, &'d [u8]> {
-        let mut chunks = BTreeMap::new();
+    fn chunks<'d>(&self, mut data: &'d [u8]) -> BTreeMap<usize, Cow<'d, [u8]>> {
+        let mut chunks: BTreeMap<usize, Cow<'d, [u8]>> = BTreeMap::new();
+        if self.form == Form::Places {
+            while let Some((&[file, a, b, c, d, length], rest)) = data.split_first_chunk() {
+                let number = usize::from(file) % self.files.len();
+                let intact = &self.files[number].1;
+                let at = u32::from_le_bytes([a, b, c, d]) as usize % intact.len().max(1);
+                let (bytes, rest) = rest.split_at(usize::from(length).min(rest.len()));
+                let file = chunks
+                    .entry(number)
+                    .or_insert_with(|| Cow::Owned(intact.clone()))
+                    .to_mut();
+                if length == 0 {
+                    file.truncate(at);
+                } else {
+                    for (to, &byte) in file.iter_mut().skip(at).zip(bytes) {
+                        *to = byte;
+                    }
+                }
+                data = rest;
+            }
+            return chunks;
+        }
         while let Some((&file, rest)) = data.split_first() {
             let Some((length, rest)) = rest.split_first_chunk::<4>() else {
                 break;
             };
             let length = (u32::from_le_bytes(*length) as usize).min(rest.len());
             let (bytes, rest) = rest.split_at(length);
-            chunks.insert(usize::from(file) % self.files.len(), bytes);
+            chunks.insert(usize::from(file) % self.files.len(), Cow::Borrowed(bytes));
             data = rest;
         }
         chunks
@@ -127,10 +207,39 @@ impl Fixture {
         input
     }
 
+    /// The seeds of a fixture whose inputs change places: of each file, by a name of their own, its
+    /// own bytes at the header, in the middle and at the end (for the mutations to change), and a cut.
+    fn place_seeds(&self, fixture: usize) -> Vec<(String, Vec<u8>)> {
+        let mut seeds = Vec::new();
+        for (number, (name, bytes)) in self.files.iter().enumerate() {
+            let head = |at: usize, length: usize| {
+                let mut input = vec![fixture as u8, number as u8];
+                input.extend((at as u32).to_le_bytes());
+                input.push(length as u8);
+                input
+            };
+            let name = name.replace('/', "-");
+            let mut places = vec![0, 32, 64, 128, 512];
+            // The first cells of a `.loo` file, the first words of an index's hash table and lists,
+            // the start of the overflow array, the last sections.
+            places.extend([1 << 12, 1 << 18, (1 << 18) + 64, 40 + 16 * ((1 << 15) + 1)]);
+            places.extend([bytes.len() / 2, bytes.len().saturating_sub(64)]);
+            for at in places.into_iter().filter(|&at| at < bytes.len()) {
+                let own = &bytes[at..(at + 64).min(bytes.len())];
+                let input = [&head(at, own.len())[..], own].concat();
+                seeds.push((format!("{name}-{at}"), input));
+            }
+            if !bytes.is_empty() {
+                seeds.push((format!("{name}-cut"), head(bytes.len() / 2, 0)));
+            }
+        }
+        seeds
+    }
+
     fn run(&mut self, data: &[u8]) {
         let chunks = self.chunks(data);
         for (number, (file, intact)) in self.files.iter().enumerate() {
-            let bytes = chunks.get(&number).copied();
+            let bytes = chunks.get(&number).map(|bytes| &bytes[..]);
             if bytes.is_some() || self.changed[number] {
                 std::fs::write(self.dir.join(file), bytes.unwrap_or(intact))
                     .expect("write a fuzzed file (is /dev/shm full?)");
@@ -145,14 +254,21 @@ impl Fixture {
         write_files(
             to,
             self.files.iter().enumerate().map(|(number, (file, own))| {
-                (file, chunks.get(&number).copied().unwrap_or(&own[..]))
+                (
+                    file,
+                    chunks.get(&number).map_or(&own[..], |bytes| &bytes[..]),
+                )
             }),
         );
+        for file in &self.beside {
+            let bytes = std::fs::read(self.dir.join(file)).unwrap();
+            write_files(to, std::iter::once((file, &bytes[..])));
+        }
         let named: Vec<&str> = chunks.keys().map(|&n| self.files[n].0.as_str()).collect();
         eprintln!(
-            "{}: open {}; files of the input: {named:?}; the others are the fixture's",
+            "{}: {}; files of the input: {named:?}; the others are the fixture's",
             self.name,
-            to.join(self.open).display()
+            (self.command)(to)
         );
     }
 }
@@ -362,6 +478,124 @@ fn tax_fixtures(work: &Path) -> Vec<Fixture> {
             sqlite("utf16.sqlite3"),
         ),
     ]
+}
+
+/// The databases of `seqdb_rps`: profile databases of one volume, of a delta database with and without
+/// the frequency ratios, and of blastdbcheck's CDD test. `prof_rps`, of the same format in three times
+/// the bytes, is left out for its size.
+///
+/// The search, slower than the reading, runs only where the damage can change it, and not where a
+/// profile can score more than half of `INT4_MAX` and no more than `INT4_MAX`
+/// ([`Opened::HighScores`]): there the overflow checks of this build would report 32-bit scores that
+/// wrap around in the product as in NCBI BLAST+.
+fn rps_fixtures(work: &Path) -> Vec<Fixture> {
+    let count = std::env::var_os("LOSAT_FUZZ_COUNT").map(PathBuf::from);
+    let profiles = |name, root: &str, path: &'static str, freq| {
+        let (sub, stem) = path.rsplit_once('/').unwrap();
+        let count = count.clone();
+        Fixture::new(work, name, root, &[path], |dir| {
+            let search = SmallSearch::new(&dir.join(sub), stem, freq);
+            let mut intact = Trace::default();
+            let opened = read_rps(&dir.join(sub), stem, &mut intact);
+            assert_eq!(opened, Opened::Yes, "{name}");
+            let intact = intact.finish();
+            traced(move |dir, trace| {
+                let opened = read_rps(&dir.join(sub), stem, trace);
+                let mut end = match opened {
+                    Opened::Yes if trace.finish() == intact => "intact",
+                    Opened::Yes => "refused",
+                    Opened::No => "not-opened",
+                    Opened::HighScores => "high-scores",
+                };
+                if end == "refused" {
+                    let before = trace.opened;
+                    search.run(trace);
+                    if trace.opened > before {
+                        end = "reported";
+                    }
+                }
+                if let Some(count) = &count {
+                    append_line(count, &format!("{name} {end}\n"));
+                }
+            })
+        })
+        .places()
+        .read_by(vec![format!("{sub}/{}", SmallSearch::QUERY)], move |dir| {
+            SmallSearch::command(&dir.join(sub), stem, freq).join(" ")
+        })
+    };
+    vec![
+        profiles("delta", "db_search", "delta/deltatest", true),
+        profiles("nocbs", "db_search", "delta/deltatest_nocbs", false),
+        profiles("cdd", "fixtures/blastdbcheck/files", "cdd/db", true),
+    ]
+}
+
+/// Adds a line to a file that the processes of a `-fork` run write together.
+fn append_line(path: &Path, line: &str) {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    let mut file = options.append(true).create(true).open(path).unwrap();
+    file.write_all(line.as_bytes()).unwrap();
+}
+
+/// The databases of `seqdb_gi_mask`: a nucleotide database of one volume, one of three volumes, a
+/// protein one of five, one of four with two masks, and a mask of many data volumes.
+fn gi_mask_fixtures(work: &Path) -> Vec<Fixture> {
+    use SeqType::{Nucleotide, Protein};
+    let masks = |name, root: &str, stems: &[&'static str], mask, seqtype| {
+        let (sub, open) = stems[0].rsplit_once('/').unwrap();
+        Fixture::new(work, name, root, stems, |dir| {
+            let read =
+                traced(move |dir, trace| read_gi_masks(&dir.join(sub), open, seqtype, mask, trace));
+            // The database, its masks and their descriptions, which the files of the masks give.
+            assert_eq!(
+                read(dir),
+                3,
+                "{name}: the masks of the intact files must open"
+            );
+            read
+        })
+    };
+    const READ: &str = "seqdb/gi_mask_read/db";
+    vec![
+        masks("sv4", READ, &["sv4/db", "sv4/gm1"], "gm1", Nucleotide),
+        masks("g01", READ, &["g01/db", "g01/ad"], "ad", Nucleotide),
+        masks("m09", READ, &["m09/db", "m09/pm1"], "pm1", Protein),
+        masks(
+            "m01",
+            READ,
+            &["m01/db", "m01/m1", "m01/m2"],
+            "m2",
+            Nucleotide,
+        ),
+        masks("d20", READ, &["d20/db", "d20/m"], "m", Nucleotide),
+    ]
+}
+
+/// The indexes of `dbindex`, each beside the database whose sequences it counts.
+fn index_fixtures(work: &Path) -> Vec<Fixture> {
+    use crate::dbindex::exercise_tests::{index_files, read_index, STEM};
+    let database = ["nin", "nsq", "nhr"].map(|extension| format!("{STEM}.{extension}"));
+    index_files()
+        .into_iter()
+        .map(|(name, files)| {
+            Fixture::of_files(work, name, STEM, files, |dir| {
+                let tests = Path::new(LOSAT).join("tests/seqdb/db");
+                for file in &database {
+                    std::fs::copy(tests.join(file), dir.join(file)).unwrap();
+                }
+                traced(|dir, trace| {
+                    read_index(dir, trace);
+                    crate::algorithm::blastn::blast_engine::load_index(&dir.join(STEM), trace);
+                })
+            })
+            .places()
+            .read_by(database.to_vec(), |dir| {
+                format!("blastn -use_index true -db {}", dir.join(STEM).display())
+            })
+        })
+        .collect()
 }
 
 /// A target whose input is one file, after `head` bytes that say how it is read.
@@ -715,6 +949,9 @@ fn start(name: &str) {
         "seqdb_volume" => Target::Files(volume_fixtures(&work)),
         "seqdb_lookup" => Target::Files(lookup_fixtures(&work)),
         "seqdb_tax" => Target::Files(tax_fixtures(&work)),
+        "seqdb_rps" => Target::Files(rps_fixtures(&work)),
+        "seqdb_gi_mask" => Target::Files(gi_mask_fixtures(&work)),
+        "dbindex" => Target::Files(index_fixtures(&work)),
         "seqdb_lists" => Target::One(lists()),
         "asn_document" => Target::One(document()),
         "asn_pssm" => Target::One(pssm()),
@@ -778,6 +1015,12 @@ fn write_seeds(target: &Target, dir: &Path) {
     match target {
         Target::Files(fixtures) => {
             for (number, fixture) in fixtures.iter().enumerate() {
+                if fixture.form == Form::Places {
+                    for (name, input) in fixture.place_seeds(number) {
+                        write(format!("{}--{name}", fixture.name), &input);
+                    }
+                    continue;
+                }
                 let all = 0..fixture.files.len();
                 for file in all.clone() {
                     let name = fixture.files[file].0.replace('/', "-");

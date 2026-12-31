@@ -97,12 +97,12 @@
 //! Where `other` is below the seed's bound, the retrieve returns the latest insert's values for its
 //! diagonal and no cell for any other diagonal. Only the strips folds of LOSAT_X_PAIRPARDISC keep
 //! and read the memo, which lives with the table from stage to stage. The reference fold
-//! (`extend_offset_pairs`: a chunk without a pool with LOSAT_X_BNDCONE `0`, and every worker with
-//! many subjects) runs the code before the switch and does not keep it: it leaves a mark
-//! (`DiagHashTable::x_memo_left`, one store per discontiguous chunk), and the next stage then makes
-//! the memo again from the bounds (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
-//! bucket's bound). Without the mark nothing is made again: remaking the 512 entries for every chunk
-//! costs time that shows on subjects of a few hundred letters.
+//! (`extend_offset_pairs`: with LOSAT_X_BNDCONE `0` a chunk without a pool of its own, on
+//! one thread or a task of the pool) runs the code before the switch and does not keep it: it
+//! leaves a mark (`DiagHashTable::x_memo_left`, one store per discontiguous chunk), and the next
+//! stage then makes the memo again from the bounds (`x_lv2_begin`, `x_lv2_reset`: no latest insert,
+//! `other` the bucket's bound). Without the mark nothing is made again: remaking the 512 entries for
+//! every chunk costs time that shows on subjects of a few hundred letters.
 //!
 //! Why the output is the same:
 //! - (iv) The latest insert's cell is the first cell of its diagonal in the bucket's chain, with
@@ -138,7 +138,7 @@
 //! (v4-A15 ab5). The reference fold, the one-hit strips folds, and with the switch off (or
 //! LOSAT_X_DIAGLV off: `x_last` empty) the dc-megablast strips folds call
 //! `retrieve_below::<false>` and an insert without the memo (`DiagHashTable::insert_of`,
-//! `insert_history`), the code before the switch.
+//! `insert_history`, or their body `insert_inl` inlined in `na_scan.rs`), the code before the switch.
 //! (Debug builds assert the memo's validity, `DiagHashTable::x_last_fresh`.)
 
 use super::{DiagHashTable, DIAGHASH_NUM_BUCKETS};

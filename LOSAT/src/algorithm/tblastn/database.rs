@@ -126,19 +126,9 @@ impl TblastnDatabase {
         self
     }
 
-    /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
-    /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`).
-    pub(super) fn keeping_scope(
-        mut self,
-        keeps: bool,
-        separate_xml2: bool,
-        record_keeps: Option<bool>,
-    ) -> Self {
-        self.taxdb.set_keeps_scope(keeps);
+    /// Whether NCBI's formatter keeps its scope across query batches (`SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5).
+    pub(super) fn keeping_scope(mut self, keeps: bool, record_keeps: Option<bool>) -> Self {
         self.db.set_formatter_keeps_scope(keeps);
-        self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
@@ -182,16 +172,19 @@ impl TblastnDatabase {
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, PROGRAM)?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            crate::seqdb::SearchProfiles::None,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles: crate::seqdb::SearchProfiles::None,
+                program: PROGRAM,
+                app: PROGRAM,
+            },
+            None,
             diagnostics,
-            PROGRAM,
-            PROGRAM,
         )?;
         Ok(Self {
             db,
@@ -686,7 +679,7 @@ pub(super) fn reads_subject(list: &KappaResultList, rows: SubjectFetch) -> bool 
         SubjectFetch::Never | SubjectFetch::WithIdentities => list
             .payloads
             .iter()
-            .any(|payload| rows.reads(usize::try_from(payload.num_ident).unwrap_or(0))),
+            .any(|payload| rows.reads(payload.identities())),
     }
 }
 
@@ -2930,7 +2923,7 @@ fn hit_loads<'p>(
             hitlists[query].lists()[list]
                 .payloads
                 .iter()
-                .map(|payload| usize::try_from(payload.num_ident).unwrap_or(0))
+                .map(|payload| payload.identities())
                 .max()
                 .unwrap_or(0)
         },

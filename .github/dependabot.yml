@@ -3,7 +3,7 @@
 # main: main and dev carry the same file. Security updates are a repository setting and keep
 # targeting main.
 #
-# - cargo: LOSAT, one pull request per dependency. web/adapter/tools/check_build_identity.py
+# - cargo: LOSAT and LOSAT/fuzz, one pull request per dependency. web/adapter/tools/check_build_identity.py
 #   (web.yml, job `adapter`) requires web/adapter/Cargo.lock to hold the same version of every
 #   package it shares with LOSAT/Cargo.lock, and Dependabot updates only the direct dependencies
 #   of a directory (web/adapter's are LOSAT, sha2, and the dev-dependencies bzip2 and flate2, which
@@ -19,8 +19,17 @@
 #   every linked crate (ci.yml, job `rust lint`, fails while they are stale).
 #   jiff and jiff-core are both direct dependencies, and an update of one keeps the other at its
 #   locked version: a jiff release that needs a later jiff-core is proposed as an older jiff, or not at
-#   all. Move both in that pull request, in the three lock files (then jiff-static moves with jiff):
+#   all. Move both in that pull request, in the four lock files (then jiff-static moves with jiff):
 #     cargo update --manifest-path <dir>/Cargo.toml -p jiff -p jiff-core
+# - cargo, LOSAT/fuzz (the fuzz targets, LOSAT/fuzz/README.md): it compiles LOSAT's sources with LOSAT's
+#   Linux dependencies named again, so its versions are those of LOSAT/Cargo.lock. The group `cargo`
+#   puts the update of a dependency of both directories into one pull request (`group-by`); without
+#   it each directory would get its own, and dev would hold two versions between their merges. When a
+#   package that only other packages need moves in one of the two lock files, move it in the other with
+#   the `--precise` command above; no check compares them. No pull request builds LOSAT/fuzz: fuzz.yml
+#   does, weekly or when dispatched. So a pull request for libfuzzer-sys, a dependency of LOSAT/fuzz alone,
+#   passes the checks without a build with it, and auto-merge does not wait for one: the next run of
+#   fuzz.yml on dev shows a broken build.
 # - npm: minor and patch updates of web/ (the npm workspaces web/app and web/packages/losat, one lock
 #   file web/package-lock.json) in one pull request; each major update in its own. @playwright/test
 #   has a pull request of its own, which fails until web.yml's container image has its version, so
@@ -36,16 +45,16 @@
 #   merges only after web.yml on dev (job `deploy-tools`) has read our configuration with the new version
 #   (`cf deploy --dry-run`). The update reaches losat.app with the promotion.
 # - cooldown: a release is considered 7 days after it was published.
-# - minimatch: web/package.json `overrides` pins minimatch 11.0.10 for every copy in the npm lock
+# - minimatch: web/package.json `overrides` pins minimatch 11.0.25 for every copy in the npm lock
 #   (GHSA-g3hv-75wg-m249 fixed in 11.0.5; GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
-#   GHSA-hqmv-qgp3-jx75 fixed in 11.0.8, the nightly `npm audit` reports 7.4.0 - 11.0.7; package.json
-#   cannot hold a comment). typescript-eslint's @typescript-eslint/typescript-estree and eslint now
+#   GHSA-hqmv-qgp3-jx75 fixed in 11.0.8, GHSA-p9q2-3w37-w9wr in 11.0.25; the nightly `npm audit` reports
+#   them; package.json cannot hold a comment). typescript-eslint's @typescript-eslint/typescript-estree and eslint now
 #   accept ^11, so the override only keeps the lock on a patched release: remove it once every
 #   range there has a floor at or above the patched release.
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: /LOSAT
+    directories: [/LOSAT, /LOSAT/fuzz]
     target-branch: dev
     schedule:
       interval: weekly
@@ -55,6 +64,10 @@ updates:
     open-pull-requests-limit: 3
     cooldown:
       default-days: 7
+    groups:
+      cargo:
+        group-by: dependency-name
+        patterns: ['*']
 
   - package-ecosystem: npm
     directory: /web

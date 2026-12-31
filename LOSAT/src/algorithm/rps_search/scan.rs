@@ -25,6 +25,15 @@ pub(crate) struct RpsTable<'a> {
     pub(crate) pv: &'a [u64],
 }
 
+impl RpsTable<'_> {
+    /// No table: for a step of the search without a scan.
+    pub(crate) const EMPTY: Self = Self {
+        cells: &[],
+        overflow: &[],
+        pv: &[],
+    };
+}
+
 /// The bits of a concatenated position inside its bucket: `RPS_BUCKET_SIZE` is `2^BUCKET_BITS`, so
 /// a position is its bucket's index times 2,048 plus a value below 2,048, for every position of
 /// every volume.
@@ -300,7 +309,7 @@ impl RpsBuckets {
     /// (`scan_subject`'s loop over `scanned`: every word of it with hits was in the scan), and
     /// adds from each cell the entries that lie in the group. The entries of a cell are in groups
     /// in non-decreasing order (a table made by makeprofiledb lists them ascending, and
-    /// `seqdb::rps` regroups the cells of a table that does not when it opens the volume), so a
+    /// `rps_search::cell_check` gives the scan the regrouped cells of a table that does not), so a
     /// word's entries in the group follow the entries of the groups before it: for a cell with an
     /// overflow run the number of those is `taken` of its `ScanWord` (made by the scan for group 0 and kept
     /// by each pass), for a cell without one (up to `RPS_HITS_PER_CELL` entries, in the cell itself)
@@ -562,9 +571,8 @@ impl RpsBuckets {
     /// `add_list` found `q_off` outside the buckets of the group (the one range test of a hit, where
     /// the dev loop has its bounds check): `q_off` itself when it lies past the group, the end of the
     /// entries of its cell that belong to the group (the cells are in groups in order). A position
-    /// before the group means the table's cells are not: only a table that `seqdb::rps` did not
-    /// regroup when the volume was opened reaches it, so the volume's files were not opened as the
-    /// search needs.
+    /// before the group means the table's cells are not: only a table that did not come from
+    /// `CellCheck::table_for` for this subject reaches it.
     #[cold]
     #[inline(never)]
     fn past_the_group(&self, q_off: u32) -> u32 {
@@ -574,7 +582,7 @@ impl RpsBuckets {
         panic!(
             "RPS scan: a hit at position {q_off} lies before the buckets {}..{} of its group; \
              the profile table's cells must be in groups of buckets in order \
-             (`seqdb::rps::regroup_cells`, applied when the volume is opened)",
+             (`rps_search::cell_check::CellCheck::table_for`)",
             self.g0,
             self.g0 + self.heads.len()
         )
@@ -761,6 +769,20 @@ fn next_word_index(index: i32, subject: &[u8], s: i32) -> i32 {
     ((index << charsize) | i32::from(subject[(s + RPS_WORDSIZE as i32 - 1) as usize])) & mask
 }
 
+/// The table index of every word of `subject`, in the order of a scan of all of it.
+pub(crate) fn subject_words(subject: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    let words = (subject.len() + 1).saturating_sub(RPS_WORDSIZE) as i32;
+    let mut index = if words > 0 {
+        word_index_start(subject, 0)
+    } else {
+        0
+    };
+    (0..words).map(move |s| {
+        index = next_word_index(index, subject, s);
+        index as usize
+    })
+}
+
 /// `BlastRPSScanSubject`: the hits of the words of `subject` (its letters, `subject->sequence`)
 /// from `*offset` into the emptied buckets of the first group (the code below is NCBI's, with the
 /// hits past the group left to `RpsBuckets::fill_group`, which makes them from the same cells in
@@ -768,8 +790,8 @@ fn next_word_index(index: i32, subject: &[u8], s: i32) -> i32 {
 /// at. Returns the number of hits.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
-/// The table's hits name rows inside the concatenation (checked when the volume is opened,
-/// `seqdb::rps`), so every bucket index is in range.
+/// The hits of the words' cells name rows inside the concatenation (checked before the context's
+/// first scan, `rps_search::cell_check`), so every bucket index is in range.
 pub(crate) fn scan_subject(
     table: &RpsTable<'_>,
     subject: &[u8],

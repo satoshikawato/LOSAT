@@ -16,9 +16,10 @@ import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
 import type { HspId, ResultsBrowser } from '../application/results';
 import { archiveOf, archiveProblem, formatProblem, isToolRun, keptOutputsWritten } from '../application/run-kept';
-import { shellWords } from '../domain/argv';
+import type { SessionFile } from '../application/session-file';
+import { argvParts, shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
-import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
+import { fromText, inputFileLabel, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecord, runInputRecords, searchedProgram, type RunSnapshot } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
@@ -35,7 +36,7 @@ import { formatCount } from './format';
 import { runProgramText } from './run-phase';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
-import { jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -45,6 +46,7 @@ import ResultNotices from './ResultNotices.vue';
 import RunDetails from './RunDetails.vue';
 import RunFiles from './RunFiles.vue';
 import RunStatus from './RunStatus.vue';
+import SessionFileActions from './SessionFileActions.vue';
 import { alignmentsWaiting } from './run-phase';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -58,6 +60,7 @@ export type ResultsView = 'hits' | 'outputs' | 'details';
 const props = defineProps<{
   coordinator: Coordinator;
   results: ResultsBrowser;
+  session: SessionFile;
   files: FastaFiles;
   runs: readonly AnyRunView[];
   counts?: CountsLoader | undefined;
@@ -106,6 +109,19 @@ function stopDotPlotTriggers(): void {
   removeDotPlotTriggers = undefined;
 }
 
+/**
+ * Whether the reader is at what is below the section as its plot comes: the section's end is not below the window, and
+ * its heading is out of the window, above it, or the focus is below the section on the screen. That end is then kept in
+ * its place: a plot taller than the placeholder pushed the footer, and the heading of "Test this browser" opened there,
+ * out of the window. With the heading on the screen and no focus below, the reader is at the section: it grows downwards.
+ */
+function readBelow(section: HTMLElement): boolean {
+  const { bottom } = section.getBoundingClientRect();
+  const heading = section.querySelector('h3')!.getBoundingClientRect();
+  const focus = document.activeElement?.getBoundingClientRect().top ?? 0;
+  return bottom < window.innerHeight && (heading.bottom <= 0 || (focus >= bottom && focus < window.innerHeight));
+}
+
 // Two triggers mount it, whichever comes first. The window's scroll event (the reader scrolls down to the section) runs
 // in the frame that shows the scroll, before its animation frames: the plot mounts, and DotPlot draws its first frame,
 // in that frame. An observer reports in a task after the frame it saw the section in: alone, it had the plot drawn
@@ -120,8 +136,8 @@ watch(
     stopDotPlotTriggers();
     if (element == null || dotPlotMounted.value) return;
     const mount = () => {
-      dotPlotMounted.value = true;
       stopDotPlotTriggers();
+      void keepInPlace(readBelow(element) ? () => endOf(element) : NOWHERE, () => (dotPlotMounted.value = true));
     };
     const near = new IntersectionObserver(
       (entries) => {
@@ -201,7 +217,7 @@ const downloads = computed(() => {
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
     const input = prints === undefined ? run?.snapshot[role] : undefined;
-    if (input?.from !== undefined) items.push({ key: `input-${role}`, input: role, label: `${input.name} (-${role})`, testid: `results-download-${role}` });
+    if (input?.from !== undefined) items.push({ key: `input-${role}`, input: role, label: inputFileLabel(run!.snapshot, role), testid: `results-download-${role}` });
   }
   (run?.record.runFiles ?? []).forEach((file, index) =>
     items.push({ key: `file-${index}`, runFile: index, label: `${file.name} (-${runFileOption(file)})`, testid: `results-download-run-file-${index}` }),
@@ -351,7 +367,7 @@ function runLabel(run: AnyRunView): string {
  * which CommandText quotes as on a command line, so that they can be typed again ("Additional options").
  */
 function options(run: RunView): readonly string[] {
-  return run.snapshot.argv.slice(5);
+  return argvParts(run.snapshot.argv).options;
 }
 
 /** The program and the task that the search used (the run's, `RunSnapshot.task`: the argv's, or the engine's default), once the run is read. */
@@ -408,7 +424,10 @@ function clearFilters(): void {
 
 <template>
   <section class="results" data-testid="results-panel">
-    <h2 ref="heading" data-testid="results-heading">Results</h2>
+    <div class="results-head">
+      <h2 ref="heading" data-testid="results-heading">Results</h2>
+      <SessionFileActions :session="session" :runs="runs" />
+    </div>
     <p v-if="runs.length === 0" data-testid="results-empty">
       <button type="button" class="primary-action" data-testid="results-run-a-search" @click="emit('search')">Run a search</button>
     </p>
@@ -530,7 +549,7 @@ function clearFilters(): void {
                 <dt>Query file</dt>
                 <!-- Quoted as Run details and the command write it (line WQA's D33, R2 L-d). -->
                 <dd data-testid="results-query-file">
-                  {{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}
+                  <span class="as-typed">{{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}</span>
                 </dd>
               </template>
               <template v-else-if="onlyQuery !== undefined">

@@ -1208,10 +1208,9 @@ impl ApplicationSettings {
     /// tables' (an ungapped search's: a gapped one refuses the name first), or `None` when it
     /// finds none or cannot open the one it finds (its search then fails with "Unknown error
     /// code -1"). `Err` when a registry file's `[NCBI] Data` decides and LOSAT cannot read it.
-    /// NCBI reads the file as a matrix: 2.17.0 aborts after a matrix that it reads (the length
-    /// adjustment's tables of the name are unset, `TblastxMatrix::Aborts`) and fails with the
-    /// reader's error code on another file; LOSAT reads no matrix file, and a program refuses
-    /// the run in both cases (`matrix_file_refusal`).
+    /// NCBI reads the file as a matrix: 2.17.0 crashes on a query batch with a valid context after
+    /// a matrix that it reads (the length adjustment's tables of the name are unset) and fails with
+    /// the reader's error code on another file (`common::unknown_matrix::batch_error`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:381-387 (the score
     /// block's name of a protein matrix is upper-cased)
@@ -1331,15 +1330,6 @@ fn split_os(value: &OsStr, delimiter: u8) -> Vec<OsString> {
             .map(OsString::from)
             .collect()
     }
-}
-
-/// The refusal of `program`'s run whose `-matrix name` NCBI BLAST+ reads from `file`
-/// (`ApplicationSettings::matrix_file`).
-pub fn matrix_file_refusal(name: &str, file: &Path, program: &str) -> String {
-    format!(
-        "-matrix {name} is not a matrix of NCBI BLAST+'s tables, and NCBI BLAST+ reads it from the file {} (2.17.0 then aborts without the matrix's statistics table, or fails on a file that is not a matrix); this is not supported by LOSAT's {program}",
-        file.display()
-    )
 }
 
 /// Whether `NStr::FindNoCase` finds `word` in `value` (a result other than `NPOS`), for an ASCII
@@ -2092,8 +2082,8 @@ pub enum Preparsed<S> {
     /// The words left for the argument reader, the registry file of the last `-conffile FILE`
     /// or `-conffile=FILE` (`conf_arg`, which NCBI loads in place of `<program>.ini`), and
     /// whether there was `-dryrun` (NCBI reads the arguments, then runs nothing: the command
-    /// line's entry, `cli::main_entry`; rpsbproc runs its own `DryRun` after its `Init`,
-    /// `rpsbproc::dry_run`; a call of the library API ends after its start,
+    /// line's entry, `cli::main_entry`; rpsbproc and makeprofiledb run their own `DryRun` after
+    /// their `Init`, `ncbi_app::Tool::dry_run`; a call of the library API ends after its start,
     /// `api::start::CallStart::dry_run`; the Web engine refuses it).
     Words {
         words: Vec<S>,
@@ -2107,10 +2097,9 @@ pub enum Preparsed<S> {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1304-1308
 /// Whether `program` with `-dryrun` reads inputs after its argument reader: rpsbproc and
 /// makeprofiledb run their own `DryRun` after their `Init`, which opens the files of a run's
-/// `Init` (rpsbproc's, `rpsbproc::dry_run`, which the command line's entry runs for its
-/// `Commands::Rpsbproc`; a program on `ncbi_app` whose `Tool::dry_run` is a body, read from
-/// there: makeprofiledb's); every other program keeps NCBI's default `DryRun`, which reads
-/// nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
+/// `Init` (their `ncbi_app::Tool::dry_run`: rpsbproc's `Tool` is its own, `rpsbproc::TOOL`,
+/// makeprofiledb's is of `ncbi_app`'s table); every other program keeps NCBI's default `DryRun`,
+/// which reads nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
 /// (`report::log_inputs`; one owner).
 pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
     program == "rpsbproc"
@@ -2122,7 +2111,7 @@ pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
 /// versions anywhere before `--` (but not as the value of `-logfile` or `-conffile`; the first
 /// one is printed, line RG item E3), `-dryrun` and `-conffile`. A `-logfile` or `-conffile`
 /// without a value is dropped. `-dryrun` ends the run after the arguments (`cli::main_entry`;
-/// rpsbproc's after its `Init`, `rpsbproc::dry_run`); the file of the last `-conffile` is the
+/// rpsbproc's after its `Init`, `rpsbproc::TOOL`); the file of the last `-conffile` is the
 /// application start's configuration (`ApplicationStart::of_process`, line RG item E1).
 /// `words` are the arguments after the program's name. This is the one reading of these words:
 /// the command line's entry (the versions, before the configuration load, and the words that

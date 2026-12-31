@@ -6,12 +6,14 @@
 //! The command line's entry runs one start per process (`cli::main_entry`); the library runs one
 //! per search call, at its beginning (`CallStart::new`), so that a call refuses what the command
 //! line refuses there (a registry entry or environment variable that LOSAT does not read),
-//! whatever its inputs and options.
+//! whatever its inputs and options. A call over a held start (`Opening`) reads that one.
 
 use std::ffi::OsStr;
 use std::io::Write;
+use std::sync::Arc;
 
 use super::error::Error;
+use super::held::HeldDatabases;
 use super::input::Inputs;
 use super::search::Search;
 use crate::blastinput::ncbi_environment::{
@@ -21,6 +23,8 @@ use crate::cli::Commands;
 use crate::ncbi_app::args::Reading;
 use crate::report::log_inputs::Supplied;
 use crate::report::run_files::RunFiles;
+use crate::utils::files_read::{self, FilesRead};
+use crate::utils::os_bytes::os_str_bytes;
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
@@ -60,35 +64,56 @@ fn open_with<S: AsRef<OsStr> + Clone>(
     supplied: Supplied<'_>,
     files: &RunFiles,
 ) -> Result<Opened, Error> {
-    open_logged(start, |start| {
+    let (target, reading) = open_log_file(&start, words, supplied, files)?;
+    Ok(Opened {
+        start,
+        target,
+        reading,
+    })
+}
+
+/// The target of the `-logfile` file of the run of `words` in `files`, with the reading of the
+/// arguments that its check made (`RunFiles::log_target_for`), of a run that starts (`open_with`)
+/// or of a call over the held start `start` (`CallStart::new`).
+fn open_log_file<S: AsRef<OsStr> + Clone>(
+    start: &ApplicationStart,
+    words: &[S],
+    supplied: Supplied<'_>,
+    files: &RunFiles,
+) -> Result<(DiagTarget, Option<Reading>), Error> {
+    logged(start, |start| {
         files.log_target_for(words, supplied, start, log_file(words))
     })
 }
 
 /// The start `start` up to its configuration load, whose file of `-logfile` is the target that
 /// `log` opens, with the reading of the arguments that its check made (`Opened::reading`; `Err`
-/// with LOSAT's refusal of the name): `open`, and makeblastdb's start of LOSAT Web's run and check
-/// of its words (`api::tools::makeblastdb_call`).
+/// with LOSAT's refusal of the name): makeblastdb's start of LOSAT Web's run and check of its
+/// words (`api::tools::makeblastdb_call`).
 pub(super) fn open_logged(
     start: ApplicationStart,
     log: impl FnOnce(&ApplicationStart) -> Result<(DiagTarget, Option<Reading>), String>,
 ) -> Result<Opened, Error> {
-    let (target, reading) = match log(&start) {
-        Ok(opened) => opened,
-        Err(reason) => {
-            let program = crate::cli::reader::tool(start.program()).map_or_else(
-                || start.program().to_ascii_uppercase(),
-                |tool| tool.refusal_name.to_string(),
-            );
-            return Err(Error::Search(
-                crate::seqmasks_io::run::unsupported(&reason, &program).into(),
-            ));
-        }
-    };
+    let (target, reading) = logged(&start, log)?;
     Ok(Opened {
         start,
         target,
         reading,
+    })
+}
+
+/// What `log` opens for the start `start`; `Err` with LOSAT's refusal of the `-logfile` name, in
+/// the words of the start's program.
+fn logged(
+    start: &ApplicationStart,
+    log: impl FnOnce(&ApplicationStart) -> Result<(DiagTarget, Option<Reading>), String>,
+) -> Result<(DiagTarget, Option<Reading>), Error> {
+    log(start).map_err(|reason| {
+        let program = crate::cli::reader::tool(start.program()).map_or_else(
+            || start.program().to_ascii_uppercase(),
+            |tool| tool.refusal_name.to_string(),
+        );
+        Error::Search(crate::seqmasks_io::run::unsupported(&reason, &program).into())
     })
 }
 
@@ -102,6 +127,7 @@ impl Opened {
         self.write_load(diagnostics)?;
         Ok(Started {
             settings: self.start.settings(),
+            start: self.start,
             target: self.target,
             reading: self.reading,
         })
@@ -129,6 +155,8 @@ impl Opened {
 
 /// What a library call's application start left.
 pub(super) struct Started {
+    /// The start, whose configuration is loaded.
+    pub(super) start: ApplicationStart,
     /// The settings, or LOSAT's refusal of them (`ApplicationStart::settings`).
     pub(super) settings: Result<ApplicationSettings, String>,
     /// Where the diagnostics go: the file of `-logfile`, `cerr` (the call's diagnostics) or
@@ -149,11 +177,101 @@ pub(super) fn begin<S: AsRef<OsStr> + Clone>(
     open(program, words, supplied)?.load(diagnostics)
 }
 
-/// The application start of one search call of the library, made at the call's beginning. The
-/// searches of a call share it (two of `run`'s groups, the batches of `run_batches`).
-pub(crate) struct CallStart {
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (cited at
+// `ncbi_environment::ApplicationStart`: the configuration load)
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-148
+// NCBI's application loads its configuration once and makes one adapter of its database, which
+// every query batch's search reads.
+/// What outlives a search call (line LIB-SESSION, PR B): the application start with its settings
+/// and the databases that the searches opened. A call has its own (`CallHeld::Own`), or reads
+/// that of an earlier start ([`Opening`]).
+pub(super) struct HeldStart {
+    /// The start, whose configuration is loaded: a later call's `-logfile` check reads it
+    /// (`open_log_file`).
+    start: ApplicationStart,
     /// The start's settings (`ApplicationStart::settings`), which LOSAT does not refuse.
     settings: ApplicationSettings,
+    /// The databases (line LIB-SESSION `Held`, `api::held`): opened by the first search of a
+    /// `-db` and read by the later ones (`run`'s groups and reruns, its formats' runs alone, the
+    /// batches of `run_batches`), as the command line's run opens its database once for all its
+    /// batches.
+    databases: HeldDatabases,
+    /// The files that `databases` were read from, in a session ([`CallStart::record_files`]);
+    /// `None` for a call of its own, whose databases end with it.
+    files: Option<Arc<FilesRead>>,
+}
+
+impl HeldStart {
+    // No NCBI counterpart (`utils::files_read`).
+    /// Before a session's call: closes the databases where a file that they were read from has
+    /// changed on disk or is gone, a file is where the look-up of a name found none, or the system
+    /// refused a file ([`FilesRead::changed`]), so that the call opens them again as a call of its
+    /// own does. Every slot is emptied: the total for the mixer's size is read from the files too.
+    /// Else only an opening's error that the call before left is dropped.
+    pub(super) fn begin_call(&mut self) {
+        match self.files.as_ref().filter(|files| files.changed()) {
+            Some(files) => {
+                files.forget();
+                self.databases = Default::default();
+            }
+            None => self.databases.drop_failed_openings(),
+        }
+    }
+
+    /// The names that the session's record holds ([`FilesRead::names`]).
+    #[cfg(test)]
+    pub(super) fn files_read(&self) -> [Vec<std::path::PathBuf>; 3] {
+        self.files.as_ref().expect("a session's start").names()
+    }
+}
+
+/// The guards of a thread that runs a call ([`CallStart::enter`]): the call's diagnostic stream,
+/// and the record of the files that its session's database is read from.
+pub(super) struct Entered {
+    _diag: crate::ncbi_exception::MainDiagGuard,
+    _files: files_read::FilesReadGuard,
+}
+
+/// What a search call starts from, which its entry gives to `CallStart::new`: `None`, a start of
+/// its own, as the command line's run (the entries [`run`](super::run()), `run_to_file`,
+/// `run_collect`, `run_batches`); `Some`, the held start of an earlier call of the same search,
+/// whose configuration it does not load again and whose databases its searches read.
+pub(super) type Opening<'a> = Option<&'a mut HeldStart>;
+
+/// The held start that a call reads ([`Opening`]).
+enum CallHeld<'a> {
+    /// Its own, which ends with it.
+    Own(Box<HeldStart>),
+    /// That of an earlier start, which outlives it.
+    Session(&'a mut HeldStart),
+}
+
+impl CallHeld<'_> {
+    fn get(&self) -> &HeldStart {
+        match self {
+            CallHeld::Own(held) => held,
+            CallHeld::Session(held) => held,
+        }
+    }
+
+    fn get_mut(&mut self) -> &mut HeldStart {
+        match self {
+            CallHeld::Own(held) => held,
+            CallHeld::Session(held) => held,
+        }
+    }
+}
+
+/// The start of one search call of the library, made at the call's beginning: its own application
+/// start, or a held one that it reads ([`Opening`]), and what belongs to the call alone. The
+/// searches of a call share it (two of `run`'s groups, the batches of `run_batches`).
+pub(crate) struct CallStart<'a> {
+    /// The application start, its settings and the databases. `AssertUnwindSafe`: a search takes
+    /// its database out of its slot and gives it back after it
+    /// (`common::held_database::HeldDatabase::open`, `give_back`), so a search that panics drops
+    /// the database it read and the slot holds only one that no search was reading; a call only
+    /// reads the start and its settings.
+    held: std::panic::AssertUnwindSafe<CallHeld<'a>>,
     /// The `-logfile` target of a program whose run's messages go there
     /// (`run_messages_follow_log`: tblastx), where it is not `cerr`: the file of `-logfile`, or
     /// nowhere. With `cerr` the call's diagnostics take the run's messages, as every other
@@ -172,13 +290,6 @@ pub(crate) struct CallStart {
     /// The diagnostic stream of NCBI's main thread of the call's run (`ncbi_exception::MainDiag`),
     /// which the call's code reads where it runs (`CallStart::enter`).
     diag: std::sync::Arc<crate::ncbi_exception::MainDiag>,
-    /// The call's databases (line LIB-SESSION `Held`, `api::held`): opened by the call's first
-    /// search of a `-db` and read by its later ones (`run`'s groups and reruns, its formats' runs
-    /// alone, the batches of `run_batches`), as the command line's run opens its database once for
-    /// all its batches. `AssertUnwindSafe`: a search takes its database out of its slot and gives it
-    /// back after it (`common::held_database::HeldDatabase::open`, `give_back`), so a search that
-    /// panics drops the database it read and the slot holds only one that no search was reading.
-    databases: std::panic::AssertUnwindSafe<super::held::HeldDatabases>,
     /// Whether a post of the start (the configuration load's) to the file of `-logfile` failed
     /// (`DiagTarget::write_failed`), which the run's end reads (`RunLog::end`) where the run does
     /// not keep the target (`log`).
@@ -202,44 +313,41 @@ pub(crate) struct CallStart {
 /// gets them (BLASTP, TBLASTN and BLASTX ungapped, TBLASTX); a search of `-db` looks the file up
 /// with its database entry's settings, which are the same.
 pub fn give_subject_matrix_search(command: &mut Commands, settings: &ApplicationSettings) {
-    use crate::algorithm::tblastx::args::TblastxMatrix;
-    let search = || Some(settings.matrix_search.clone());
-    match command {
-        Commands::Blastp(args) => {
-            if args.unknown_matrix_name() {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Tblastn(args) => {
-            if args.unknown_matrix_name() == Some(TblastxMatrix::Unknown) {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Tblastx(args) => {
-            if args.scoring_matrix() == TblastxMatrix::Unknown {
-                args.matrix_search = search();
-            }
-        }
-        Commands::Blastx(args) => {
-            if args.unknown_matrix_name() {
-                args.matrix_search = search();
-            }
-        }
+    use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
+    let (matrix, ungapped, search) = match command {
+        Commands::Blastp(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Blastx(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Tblastn(args) => (&args.matrix, args.ungapped, &mut args.matrix_search),
+        Commands::Tblastx(args) => (&args.matrix, true, &mut args.matrix_search),
         Commands::Blastn(_)
         | Commands::Psiblast(_)
         | Commands::Rpsblast(_)
         | Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {}
+        | Commands::Rpsbproc(_) => return,
+    };
+    let is_file = |name| ungapped_matrix(os_str_bytes(name)) == UngappedMatrix::Unknown;
+    if ungapped && matrix.as_deref().is_some_and(is_file) {
+        *search = Some(settings.matrix_search.clone());
     }
 }
 
-impl CallStart {
+impl<'a> CallStart<'a> {
     /// The calling thread runs this call until the guard is dropped: the call's posts read its
-    /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's.
-    pub(super) fn enter(&self) -> crate::ncbi_exception::MainDiagGuard {
-        crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone()))
+    /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's, and a
+    /// session's call records the files of the database that it reads (`utils::files_read`).
+    pub(super) fn enter(&self) -> Entered {
+        Entered {
+            _diag: crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone())),
+            _files: files_read::enter(self.held.get().files.clone()),
+        }
+    }
+
+    /// Records the files that the call's databases are read from from here on, for the session
+    /// whose opening this call is ([`HeldStart::begin_call`]).
+    pub(super) fn record_files(&mut self) {
+        self.held.get_mut().files = Some(Default::default());
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6395-6398
@@ -248,7 +356,7 @@ impl CallStart {
     /// pool's workers post to the stream of the thread that builds it (`with_search_pool`), so the
     /// call is entered before its pool is built.
     pub(super) fn with_pool<R>(
-        entered: crate::ncbi_exception::MainDiagGuard,
+        entered: Entered,
         threads: usize,
         program: &str,
         work: impl FnOnce() -> R,
@@ -268,40 +376,73 @@ impl CallStart {
     /// parse (`start.settings()?`). `formats` are the `-outfmt` values of the call's reports, by
     /// which the refusal of a `-logfile` that names a file the run reads knows whether the search
     /// looks its subjects' names up (`Supplied::formats`; none for a call that writes no report).
+    ///
+    /// With a held start in `opening` (of `search`) the call makes no start: its configuration is
+    /// loaded and its messages are written. The call's own part of a start stays, at its place:
+    /// the file of `-logfile` is opened (appended to) after the check of its name against the
+    /// call's inputs, then the argv is parsed.
     pub(super) fn new(
         search: &Search,
         inputs: Inputs<'_>,
         formats: &[&str],
+        opening: Opening<'a>,
         diagnostics: &mut dyn Write,
-    ) -> Result<CallStart, Error> {
+    ) -> Result<CallStart<'a>, Error> {
         // The call is a run of its own: NCBI's application of it starts with a diagnostic stream
         // that no other run in the process fails or reads.
         let diag: std::sync::Arc<crate::ncbi_exception::MainDiag> = Default::default();
-        let _run = crate::ncbi_exception::MainDiag::enter(Some(diag.clone()));
+        // A session's call looks its database up on the search path of the session here too (the
+        // check of the file of `-logfile` against the files that the run reads).
+        let files = opening.as_ref().and_then(|held| held.files.clone());
+        let _run = Entered {
+            _diag: crate::ncbi_exception::MainDiag::enter(Some(diag.clone())),
+            _files: files_read::enter(files),
+        };
         let program = search.program().name();
         // The start reads the words that the call's reader reads (`Search::words`: the argv with
         // the inputs' words), so that the reader takes the reading of the start's `-logfile` check
-        // (`Started::reading`) and the call reads its arguments once, as the command line does.
+        // (`Opened::reading`) and the call reads its arguments once, as the command line does.
         let words = search.words(&inputs);
         let supplied = Supplied {
             formats,
             ..inputs.supplied()
         };
-        let started = begin(program, &words, supplied, diagnostics)?;
-        let command = search.command(inputs, words, &started.target, started.reading)?;
-        let settings = started
-            .settings
-            .map_err(|reason| Error::Search(reason.into()))?;
+        // The held start, or LOSAT's refusal of the start's settings, which the parse precedes.
+        let (held, target, reading) = match opening {
+            None => {
+                let Started {
+                    start,
+                    settings,
+                    target,
+                    reading,
+                } = begin(program, &words, supplied, diagnostics)?;
+                let held = settings.map(|settings| {
+                    CallHeld::Own(Box::new(HeldStart {
+                        start,
+                        settings,
+                        databases: Default::default(),
+                        files: None,
+                    }))
+                });
+                (held, target, reading)
+            }
+            Some(held) => {
+                let (target, reading) =
+                    open_log_file(&held.start, &words, supplied, &RunFiles::Disk)?;
+                (Ok(CallHeld::Session(held)), target, reading)
+            }
+        };
+        let command = search.command(inputs, words, &target, reading)?;
+        let held = held.map_err(|reason| Error::Search(reason.into()))?;
         Ok(CallStart {
-            start_log_failed: started.target.write_failed(),
-            settings,
+            held: std::panic::AssertUnwindSafe(held),
+            start_log_failed: target.write_failed(),
             log: run_messages_follow_log(program)
-                .then_some(started.target)
+                .then_some(target)
                 .filter(|target| !matches!(target, DiagTarget::Stderr)),
             dry_run: search.dry_run(),
             command: std::panic::AssertUnwindSafe(command),
             diag,
-            databases: Default::default(),
         })
     }
 
@@ -335,32 +476,44 @@ impl CallStart {
     /// (`fasta_reader::FastaReader::read_one_seq`), so a record that it read is read the same
     /// without them.
     pub(crate) fn settings(&self) -> ApplicationSettings {
-        self.settings.clone()
+        self.held.get().settings.clone()
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
     // NCBI's `Run` holds the database's adapter in a local variable, which goes at the
     // run's end, after its last batch; here a caller can hold the iterator of the batches longer.
-    /// No search of the call follows: its databases are closed.
+    /// No search of the call follows: its own databases are closed. Those of a held start stay
+    /// for the calls after it.
     pub(super) fn end_searches(&mut self) {
-        self.databases = Default::default();
+        if let CallHeld::Own(held) = &mut self.held.0 {
+            held.databases = Default::default();
+        }
+    }
+
+    /// What outlives the call that made its own start: the held start of the calls of a session
+    /// (`api::open_session`), whose opening this call was. `None` for a call over a held start.
+    pub(super) fn into_held(self) -> Option<HeldStart> {
+        match self.held.0 {
+            CallHeld::Own(held) => Some(*held),
+            CallHeld::Session(_) => None,
+        }
     }
 
     /// The call's databases, which every search of the call reads (`api::held`).
-    pub(crate) fn databases(&mut self) -> &mut super::held::HeldDatabases {
-        &mut self.databases
+    pub(crate) fn databases(&mut self) -> &mut HeldDatabases {
+        &mut self.held.get_mut().databases
     }
 
     /// The call's parsed argv (`command_ref`) with its databases (`databases`), for a reading of
     /// the command that reads the call's database (`batches::batch_sizes`).
-    pub(super) fn command_and_databases(&mut self) -> (&Commands, &mut super::held::HeldDatabases) {
-        (&self.command.0, &mut self.databases)
+    pub(super) fn command_and_databases(&mut self) -> (&Commands, &mut HeldDatabases) {
+        (&self.command.0, &mut self.held.get_mut().databases)
     }
 
     /// Gives the search of records `command` the call's settings for the file of its `-matrix`
     /// ([`give_subject_matrix_search`]).
     pub(super) fn give_subject_matrix_search(&self, command: &mut Commands) {
-        give_subject_matrix_search(command, &self.settings);
+        give_subject_matrix_search(command, &self.held.get().settings);
     }
 
     /// The `-logfile` target of the call's run messages (tblastx's), which the caller holds for
@@ -375,7 +528,7 @@ impl CallStart {
     /// Gives the search of records `command` the call's settings for the taxonomy database of
     /// its reports ([`give_subject_taxdb`]).
     pub(super) fn give_subject_taxdb(&self, command: &mut Commands) {
-        give_subject_taxdb(command, &self.settings);
+        give_subject_taxdb(command, &self.held.get().settings);
     }
 }
 

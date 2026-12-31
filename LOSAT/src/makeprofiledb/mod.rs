@@ -56,8 +56,7 @@ pub(crate) fn run(
 
 /// The run of one command line with `input` as its standard input, its output on `out` and its
 /// errors on `err`; the exit status (NCBI's application around makeprofiledb's `Run`:
-/// `ncbi_app::run_with`).
-#[cfg_attr(not(test), allow(dead_code))]
+/// `ncbi_app::run_with`). The library API's `run_makeprofiledb`.
 pub(crate) fn run_with(
     words: &[OsString],
     input: &mut dyn Read,

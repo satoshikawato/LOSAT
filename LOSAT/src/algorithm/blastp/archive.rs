@@ -9,6 +9,9 @@
 //! context of a batch is its first query (a first query without one gives both blocks the
 //! `-1` triple), and the batch's `EffectiveSearchSpace` option is that query's search space.
 
+use crate::blastinput::coded_subjects::FastaSubjects;
+use crate::report::archive::bioseq::{BioseqInput, BioseqLetters};
+use crate::report::archive::requests::RequestRecord;
 use std::ops::Range;
 
 use anyhow::Result;
@@ -45,10 +48,7 @@ impl crate::report::archive::strategy::StrategyArgs for BlastpArgs {
                 num_descriptions: self.num_descriptions,
                 num_alignments: self.num_alignments,
             },
-            database: self.db.as_deref().map(|v| {
-                crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(v))
-                    .to_vec()
-            }),
+            database: self.database_name(),
         }
     }
 }
@@ -131,14 +131,31 @@ pub(crate) fn handle_for(
     }
     // NCBI keeps the name without the white space at its ends (`NStr::TruncateSpaces`,
     // blast_args.cpp:2472-2476), and the request's `database` is that name.
-    let database = args.db.as_deref().map(|v| {
-        crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(v)).to_vec()
-    });
+    let database = args.database_name();
     Some(ArchiveHandle::for_program(
         &option_inputs(args),
         database.as_deref(),
         options,
     ))
+}
+
+/// The `-subject` records as the Bioseqs of the requests: with the letters that the record holds (a
+/// library caller's, or the whole record's beside a `-subject_loc` cut), else with its coded ones.
+fn subject_bioseqs(subjects: FastaSubjects<'_>) -> Vec<BioseqInput<'_>> {
+    (subjects.records().iter().enumerate())
+        .map(|(index, record)| {
+            let bioseq = record.bioseq(true);
+            // The length first: asking it codes no set, and a record without letters has no code.
+            let coded = (bioseq.letters.len() == 0 && subjects.length(index) > 0)
+                .then(|| subjects.letters(index))
+                .flatten();
+            BioseqInput {
+                seq_loc: None,
+                letters: coded.map_or(bioseq.letters, BioseqLetters::Coded),
+                ..bioseq
+            }
+        })
+        .collect()
 }
 
 /// The requests of a run's batches (`RunRequests`): protein queries and subjects (the `-subject`
@@ -148,17 +165,17 @@ pub(crate) fn handle_for(
 /// psiblast's `-in_pssm` as read (`PsiSearch::request`), the archive's of a PSSM round
 /// (`PsiArchive::pssm`).
 pub(crate) fn requests(
-    subjects: Option<&[FastaRecord]>,
+    subjects: Option<FastaSubjects<'_>>,
     lcase_masking: bool,
     pssm: Option<std::sync::Arc<crate::report::serial::pssm::PssmWithParameters>>,
 ) -> RunRequests<'_> {
-    RunRequests::new(
+    RunRequests::of_bioseqs(
         RequestPolicy {
             query_protein: true,
             subject_protein: true,
             lcase: lcase_masking.then_some(LcaseFrames::NotSet),
         },
-        subjects,
+        subjects.map_or_else(Vec::new, subject_bioseqs),
     )
     .with_pssm_query(pssm)
 }
@@ -173,7 +190,7 @@ pub(crate) struct CallBatches<'a> {
     pub queries: &'a [FastaRecord],
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
-    pub subject_records: Option<&'a [FastaRecord]>,
+    pub subjects: Option<FastaSubjects<'a>>,
     /// The record that the archive lists in each subject record's place (the run's
     /// `db_subject::archive_listed`).
     pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
@@ -314,7 +331,7 @@ pub(crate) fn for_each_batch(
     // The requests' queries are the call's records, or the PSSM of a PSSM search.
     let requests = call.found.requests(
         requests(
-            call.subject_records,
+            call.subjects,
             call.lcase_masking,
             psi.and_then(|psi| psi.pssm.clone()),
         )

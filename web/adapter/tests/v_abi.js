@@ -296,10 +296,23 @@ function parseArgs(argv) {
 // ---------------------------------------------------------------------------
 // The ABI, over one reactor instance.
 
+// The exports whose Buffer arguments are inputs that the module asks the host for (abi_v2.md §3): by
+// the position of the argument, the input's number.
+const HOST_INPUTS = {
+  losat_web2_register: new Map([[4, 0]]),
+  losat_web2_register_inputs: new Map([[1, 0], [2, 1]]),
+};
+
 class Reactor {
   constructor(exports, memory) {
     this.exports = exports;
     this.memory = memory;
+    // The inputs of the call that runs, by number, and the number of its reads that are answered
+    // before one fails (every read, unless a check sets it), and of the bytes that its reads gave.
+    this.inputs = new Map();
+    this.reads = 0;
+    this.given = 0;
+    this.answers = Infinity;
     this.streams = new Map();
     this.chunks = new Map();
   }
@@ -315,6 +328,17 @@ class Reactor {
     this.streams.get(stream).push(chunk);
   }
 
+  // `losat_host.input_read` (§3): the bytes of an input of this call, which the module asks for inside it.
+  inputRead(input, offset, ptr, len) {
+    const bytes = this.inputs.get(input >>> 0);
+    [offset, ptr, len] = [offset >>> 0, ptr >>> 0, len >>> 0];
+    assert.ok(bytes !== undefined && len > 0 && offset + len <= bytes.length, `input_read(${input}, ${offset}, ${len}) is in no input`);
+    if (this.reads++ >= this.answers) return 1;
+    new Uint8Array(this.memory().buffer, ptr, len).set(bytes.subarray(offset, offset + len));
+    this.given += len;
+    return 0;
+  }
+
   take() {
     const result = new Map();
     for (const [stream, chunks] of this.streams) result.set(stream, Buffer.concat(chunks));
@@ -328,11 +352,21 @@ class Reactor {
     return Buffer.from(new Uint8Array(this.memory().buffer, e.losat_web2_last_error_ptr() >>> 0, e.losat_web2_last_error_len() >>> 0)).toString();
   }
 
-  // Calls an export; Buffer and string arguments become (ptr, len) pairs.
+  // Calls an export; Buffer and string arguments become (ptr, len) pairs, and an input that stays
+  // with the host its length (HOST_INPUTS): a Buffer, or what has its `length` and `subarray`.
   call(name, ...args) {
     const e = this.exports, allocations = [], flat = [];
-    for (const arg of args) {
+    this.inputs.clear();
+    this.reads = 0;
+    this.given = 0;
+    for (const [position, arg] of args.entries()) {
       if (typeof arg === "number") { flat.push(arg); continue; }
+      const input = HOST_INPUTS[name]?.get(position);
+      if (input !== undefined) {
+        this.inputs.set(input, arg);
+        flat.push(arg.length);
+        continue;
+      }
       const bytes = Buffer.isBuffer(arg) ? arg : Buffer.from(arg);
       const ptr = e.losat_web2_alloc(bytes.length) >>> 0;
       new Uint8Array(this.memory().buffer, ptr, bytes.length).set(bytes);
@@ -551,6 +585,14 @@ function registerTaxidCounts(reactor, counts, search) {
   return { name: WEB_WINDOW_MASKER_PATH, held: registered ? "registered" : "kept" };
 }
 
+// The module's own imports (abi_v2.md §3); `reactor` gives the instance's `Reactor`.
+function hostImports(reactor) {
+  return {
+    emit: (stream, ptr, len) => reactor().emit(stream, ptr, len),
+    input_read: (input, offset, ptr, len) => reactor().inputRead(input, offset, ptr, len),
+  };
+}
+
 // The serial reactor; `directory`, the run's working directory that it preopens as `/work` (a search of -db, a tool's
 // run); `env`, its environment (LOSAT Web's host gives `TZ` alone: abi_v2.md §3; none here unless a row needs it), or
 // `environment`, a function that gives it each time the module reads it (`environImports`: a host whose `TZ` changes
@@ -568,7 +610,7 @@ async function openSerial(wasmPath, directory, env = {}, environment = undefined
       ...directoryReads(unsignedWasiImports(wasi.wasiImport), guestMemory, directory ?? "/"),
       ...(environment === undefined ? {} : environImports(environment, () => memory)),
     },
-    losat_host: { emit: (stream, ptr, len) => reactor.emit(stream, ptr, len) },
+    losat_host: hostImports(() => reactor),
   };
   const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), imports);
   memory = instance.exports.memory;
@@ -584,7 +626,7 @@ async function openThreads(wasmPath, directory, environment = undefined, outside
     directory,
     environment,
     outside,
-    imports: { losat_host: { emit: (stream, ptr, len) => reactor.emit(stream, ptr, len) } },
+    imports: { losat_host: hostImports(() => reactor) },
   });
   reactor = new Reactor(host.instance.exports, () => host.memory);
   return { reactor, close: () => host.close(), waitForWorkers: () => host.waitForWorkers() };
@@ -886,11 +928,12 @@ let phiOccurrencesUntabled = 0;
 // occurrence's table has its row, and Max Score and E value of the objects of each occurrence are those of that occurrence's
 // table in outfmt 0 (`out0`, the run's stream 0, which the case compares with the CLI's), `Score (Bits)` and `E Value`, row by
 // row: the k-th table with rows of the reports' first rounds is the k-th occurrence with subjects of a query whose first
-// occurrence has subjects, its rows the first `-num_descriptions` of the occurrence's objects. A query whose first occurrence
+// occurrence has subjects, its rows the first `-num_descriptions` rows, each of one object or of the objects of one `joined` list. A query whose first occurrence
 // has none has `No hits found` there and no table, whatever its other occurrences found (NCBI's blast_format.cpp:2110-2116,
 // LOSAT's `write_phi_round_report`), so its occurrences' objects have no rows in outfmt 0 to compare. Not compared under
 // -html, without outfmt 0, or where outfmt 0 is another search than outfmt 6 (abi_v2.md §7: its hit list can be another).
-function checkPhiTables(objects, out0, argv, html, label) {
+// `joined`: the case's lists of the subjects (`s_idx`) that are one hit, in the order of their objects.
+function checkPhiTables(objects, out0, argv, html, label, joined) {
   for (const object of objects) {
     assert.ok(Number.isInteger(object.occurrence) && object.occurrence >= 1 && object.text !== null, `${label}: the PHI round's subject ${object.s_idx} has its row in an occurrence's table`);
   }
@@ -919,14 +962,28 @@ function checkPhiTables(objects, out0, argv, html, label) {
   const described = shown > 0 ? groups.filter(({ q_idx }) => tabled.has(q_idx)) : [];
   assert.equal(tables.length, described.length, `${label}: a table with rows in outfmt 0 for each occurrence with subjects`);
   described.forEach((group, i) => {
-    const values = group.objects.slice(0, shown).map(({ text }) => [text.max_score.trim(), text.e_value]);
-    assert.deepEqual(tables[i], values, `${label}: query ${group.q_idx}, occurrence ${group.occurrence}: Max Score and E value of stream 15 are the CLI's table`);
+    const where = `${label}: query ${group.q_idx}, occurrence ${group.occurrence}`;
+    // Subjects that are one hit share one table row, and each has its object with that row's values (abi_v2.md §8).
+    // The case names them (`joined`); the join ends with v0.3.0, where each subject has a row of its own.
+    const rows = [];
+    for (const object of group.objects) {
+      const hit = joined.find((subjects) => subjects.includes(object.s_idx));
+      const last = rows[rows.length - 1];
+      if (hit !== undefined && last !== undefined && last.hit === hit) last.objects.push(object);
+      else rows.push({ hit, objects: [object] });
+    }
+    for (const { hit, objects: [first, ...others] } of rows.filter((row) => row.hit !== undefined)) {
+      assert.deepEqual([first, ...others].map(({ s_idx }) => s_idx), hit, `${where}: one object for each subject of a joined row`);
+      for (const other of others) assert.deepEqual({ ...other, s_idx: first.s_idx }, first, `${where}: subject ${other.s_idx} has the values of its joined row`);
+    }
+    const values = rows.slice(0, shown).map(({ objects: [{ text }] }) => [text.max_score.trim(), text.e_value]);
+    assert.deepEqual(tables[i], values, `${where}: Max Score and E value of stream 15 are the CLI's table`);
   });
   phiTablesCompared += described.length;
   if (shown > 0) phiOccurrencesUntabled += groups.length - described.length;
 }
 
-function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false, phi = false, argv = []) {
+function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false, phi = false, argv = [], joined = []) {
   const objects = (stream) => (streams.get(stream) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const records = objects(1);
   // Stream 15 (ABI version 21): the values of NCBI's description table, one object for each query, subject and round of the
@@ -946,7 +1003,7 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
   const pairOf = ({ q_idx, s_idx, round = 0, occurrence = 0 }) => `${q_idx}:${s_idx}:${round}:${occurrence}`;
   const scores = objects(15);
   assert.deepEqual(scores.map(pairOf), [...new Set(records.map(pairOf))], `${label}: the pairs of stream 15`);
-  if (phi) checkPhiTables(scores.filter(phiRound), streams.get(0), argv, html, label);
+  if (phi) checkPhiTables(scores.filter(phiRound), streams.get(0), argv, html, label, joined);
   // A stream without bytes (a search without hits) is never emitted. A PHI-BLAST search writes a query's messages in its
   // report, each after an empty line, where the other searches write them to the standard error: a query without letters
   // ("Query_1 e1 empty: Sequence contains no data "), or every query where NCBI's PHI-BLAST table has no Karlin block for
@@ -1029,6 +1086,60 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
     }
   });
   return records.length;
+}
+
+// An input of several windows is read once. A read that the host fails (abi_v2.md §3, §4), at any window: the call fails
+// with the engine's words, whatever it read before, emits nothing, takes no handle, and the next call works.
+function checkHostReadFailure(reactor) {
+  const contig = `${"ACGTTGCA".repeat(10)}\n`.repeat(40000);
+  const query = Buffer.from(`>a one\n${contig}>b \n${contig}`), subject = Buffer.from(`>s\n${contig}>t\n${contig}`);
+  const argv = "blastn\0-query\0q\0-subject\0s\0-parse_deflines";
+  for (const [name, args, statusOf] of [
+    ["losat_web2_register", ["blastn", 0, 1, 0, query], (call) => call.status > 0],
+    ["losat_web2_register", ["blastn", 1, 1, 0, subject], (call) => call.status > 0],
+    ["losat_web2_register_inputs", [argv, query, subject], (call) => call.status === 0],
+  ]) {
+    const whole = reactor.call(name, ...args), { reads, given } = reactor;
+    assert.ok(statusOf(whole), whole.error);
+    assert.ok(reads >= 4, `${name}: ${reads} reads`);
+    assert.equal(given, args.reduce((sum, arg) => sum + (Buffer.isBuffer(arg) ? arg.length : 0), 0), `${name}: every byte once`);
+    const handles = () => whole.streams.get(2).toString().match(/"handle":\d+/g).map((handle) => Number(handle.slice(9)));
+    for (const handle of handles()) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
+    const next = Math.max(...handles()) + 1;
+    for (let answered = 0; answered < reads; answered++) {
+      reactor.answers = answered;
+      const failed = reactor.call(name, ...args);
+      reactor.answers = Infinity;
+      assert.deepEqual([failed.status, failed.error, failed.streams.size], [-1, "the host could not read the input", 0], `${name}, read ${answered}`);
+      assert.equal(reactor.reads, answered + 1, "the module asks for no more after a failure");
+    }
+    const again = reactor.call(name, ...args);
+    assert.ok(statusOf(again), again.error);
+    const taken = again.streams.get(2).toString().match(/"handle":\d+/g).map((handle) => Number(handle.slice(9)));
+    assert.equal(Math.min(...taken), next, "a call that failed took no handle");
+    assert.deepEqual(again.frames, whole.frames, `${name} after a failure`);
+    for (const handle of taken) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
+  }
+}
+
+// A record longer than LOSAT reads is refused before the reader takes memory for its letters, which the
+// module could not get. The host makes the input's bytes as they are asked for.
+function checkLongRecord(reactor) {
+  const line = 1 << 20, letters = 2 ** 31;
+  const input = {
+    length: line + letters + Math.ceil(letters / (line - 1)),
+    subarray(from, to) {
+      const bytes = Buffer.alloc(to - from, "A");
+      if (from === 0) bytes.write(">");
+      for (let end = Math.ceil((from + 1) / line) * line - 1; end < to; end += line) bytes[end - from] = 10;
+      return bytes;
+    },
+  };
+  const before = reactor.memory().buffer.byteLength;
+  const refused = reactor.call("losat_web2_register", "blastn", 1, 1, 0, input);
+  assert.deepEqual([refused.status, refused.error], [-1, "a subject record longer than 2147483647 letters is not supported by LOSAT's BLASTN"]);
+  const grown = reactor.memory().buffer.byteLength - before;
+  assert.ok(grown < 64 * 2 ** 20, `the refusal took ${grown} bytes`);
 }
 
 // describe, validate, register and scan: the responses and errors the application sees.
@@ -1290,6 +1401,8 @@ function checkSurface(reactor, native) {
   assert.ok(data.status > 0, data.error);
   assert.deepEqual(recordAnswer(data, "register", "a first line read as data").records.map((r) => [r.id, r.length]), [["", 13]]);
   assert.equal(reactor.call("losat_web2_release", data.status).status, 0);
+  checkHostReadFailure(reactor);
+  checkLongRecord(reactor);
   // scan_begin and register with parse_deflines=1 read other-molecule Seq-id records with NCBI's alphabet and
   // encoding, matching register_inputs (line RG-XT item X7-5, ABI version 15).
   for (const [program, file, plainLens, pdLens] of [
@@ -1981,10 +2094,7 @@ async function checkStrategyImports(engine, native, scratch) {
       const strategy = words[words.indexOf("-import_search_strategy") + 1];
       const input = (option) => (words.includes(option) ? fs.readFileSync(path.join(cwd, words[words.indexOf(option) + 1])) : Buffer.alloc(0));
       const bytes = fs.readFileSync(path.join(cwd, strategy));
-      const file = reactor.call("losat_web2_file_begin", 3, strategy, bytes.length);
-      assert.ok(file.status > 0, `${name}: file_begin: ${file.error}`);
-      assert.equal(reactor.call("losat_web2_file_chunk", file.status, bytes).status, 0);
-      assert.equal(reactor.call("losat_web2_file_end", file.status).status, 0);
+      const file = registerStrategy(reactor, strategy, bytes);
       for (const outfmt of [undefined, "11"]) {
         const expected = nativeOutputs(native, { program, argv, outfmt, cwd }, scratch);
         const warnings = expected.own.toString().split("\n").filter((line) => line.includes(" Overriding ")).map((line) => line.split("] ")[1]);
@@ -2011,12 +2121,66 @@ async function checkStrategyImports(engine, native, scratch) {
           rows++;
         }
       }
-      assert.equal(reactor.call("losat_web2_file_release", file.status).status, 0);
+      assert.equal(reactor.call("losat_web2_file_release", file).status, 0);
     }
   } finally {
     await close();
   }
   return rows;
+}
+
+// losat_web2_strategy (version 25): the sequences that a strategy file gives (stream 17) are those that the CLI's run of the
+// same argv searches: the CLI with them as its -query and -subject, and the range as its -query_loc, writes the same outfmt 0, 6
+// and 7 but for the name of the -subject file, which the reports of a strategy lack as NCBI's do. A strategy of a database
+// gives its name, and a file cut short the CLI's error.
+function checkStrategyInputs(reactor, native, scratch) {
+  const folder = path.join(ROOT, "LOSAT/tests/fixtures/strategy/import/ss"), directory = fs.mkdtempSync(path.join(scratch, "given."));
+  const cli = (argv) => require("node:child_process").spawnSync(native, argv, { cwd: directory, maxBuffer: 1 << 30 });
+  const read = (program, bytes, more = []) => {
+    fs.writeFileSync(path.join(directory, "s.ss"), bytes);
+    const file = registerStrategy(reactor, "s.ss", bytes);
+    const argv = [program, "-import_search_strategy", "s.ss", ...more];
+    const given = reactor.call("losat_web2_strategy", argvOf(argv)), frames = reactor.chunks.get(17) ?? [];
+    assert.equal(reactor.call("losat_web2_file_release", file).status, 0);
+    const texts = [0, 1].map((role) => Buffer.concat(frames.filter((frame) => frame.readUInt32LE(0) === role).map((frame) => frame.subarray(4))));
+    assert.ok(frames.every((frame) => frame.length > 4 && frame.length <= 1048576), "frames of at most 1 MiB");
+    return { argv, given, texts };
+  };
+  let rows = 0;
+  for (const name of ["blastn.sub", "blastn.sub_qloc", "blastn.sub_strand", "blastn.subown", "blastp.sub_range", "blastx.sub", "tblastn.sub", "tblastx.sub"]) {
+    const program = name.split(".")[0];
+    for (const more of [[], ["-parse_deflines"]]) {
+      const { argv, given, texts } = read(program, fs.readFileSync(path.join(folder, `${name}.ss`)), more);
+      assert.equal(given.status, 0, `${name}: ${given.error}`);
+      const range = name === "blastn.sub_qloc" ? [10, 100] : null;
+      assert.deepEqual(JSON.parse(given.streams.get(2).toString()), { program, query: true, query_range: range, subject: "sequences", database: null }, name);
+      ["q.fa", "s.fa"].forEach((file, role) => fs.writeFileSync(path.join(directory, file), texts[role]));
+      for (const format of ["0", "6", "7"]) {
+        const inputs = ["-query", "q.fa", "-subject", "s.fa", ...(range === null ? [] : ["-query_loc", range.join("-")])];
+        const [own, over] = [argv, [...argv, ...inputs]].map((words) => cli([...words, "-outfmt", format]));
+        assert.equal(own.status, 0, `${name}: ${own.stderr}`);
+        assert.ok(own.stdout.length > 0 && own.stdout.toString("latin1") === over.stdout.toString("latin1").replaceAll(" (Input: s.fa).", ".").replaceAll("(Input: s.fa)", "(Input: )"), `${name} ${more} -outfmt ${format}: the CLI's output with the sequences given`);
+        rows++;
+      }
+    }
+  }
+  const database = read("blastn", fs.readFileSync(path.join(folder, "blastn.db.ss")), ["-query", "q.fa"]);
+  assert.deepEqual(JSON.parse(database.given.streams.get(2).toString()), { program: "blastn", query: false, query_range: null, subject: "database", database: "tests/db_search/arch_snucl" });
+  const whole = fs.readFileSync(path.join(folder, "blastp.sub.ss")), cut = read("blastp", whole.subarray(0, whole.length >> 1));
+  assert.equal(cut.given.status, -1);
+  assert.equal(cut.given.streams.size, 0, "a file that is refused gives nothing");
+  assert.equal(cut.given.error, cli(cut.argv).stderr.toString(), "the CLI's error of a file cut short");
+  fs.rmSync(directory, { recursive: true });
+  return rows + 2;
+}
+
+// Registers `bytes` as the search strategy file `name` (kind 3) and returns its handle.
+function registerStrategy(reactor, name, bytes) {
+  const file = reactor.call("losat_web2_file_begin", 3, name, bytes.length);
+  assert.ok(file.status > 0, `${name}: file_begin: ${file.error}`);
+  assert.equal(reactor.call("losat_web2_file_chunk", file.status, bytes).status, 0);
+  assert.equal(reactor.call("losat_web2_file_end", file.status).status, 0);
+  return file.status;
 }
 
 // -logfile against the run's real files (D19, probe cases s0-* through s4-* plus registered -conffile and
@@ -2945,7 +3109,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 23);
+    assert.equal(own.exports.losat_web2_abi_version(), 25);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
@@ -2960,6 +3124,7 @@ async function main() {
     console.log(`ok ${engine.name} -export_search_strategy: ${strategyRows} runs of two or more batches as the CLI's`);
     const importRows = await checkStrategyImports(engine, options.native, scratch);
     console.log(`ok ${engine.name} -import_search_strategy: ${importRows} runs with inputs of their own as the CLI's`);
+    console.log(`ok ${engine.name} losat_web2_strategy: ${checkStrategyInputs(own, options.native, scratch)} checks of what a strategy file gives`);
     console.log(`ok ${engine.name} help and version: ${await checkPrints(engine, own, options.native)} argvs as the CLI`);
     const subjects = new Map(); // "program subject data_loaders" -> handle, kept across runs
     const subjectReactors = new Map(); // the same key -> the reactor that holds the handle (a run directory's instance has its own)
@@ -3167,7 +3332,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label, search.database), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern"), search.argv) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label, search.database), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern"), search.argv, search.joined) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);

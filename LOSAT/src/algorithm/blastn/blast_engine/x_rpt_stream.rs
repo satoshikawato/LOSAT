@@ -153,10 +153,8 @@
 //! the taxonomy database writes its messages there; the batch loop adds them to the warnings of
 //! the batch's first query (`run_in_pool`), so both paths write them before that query's report.
 //! Their lookups can be refused (a taxonomy database or a taxid that LOSAT cannot read as NCBI
-//! does), in the batch that first reports the sequence, and so can the run for NCBI's taxonomy
-//! cache (`TaxdbRun::cache_collision`), in a batch that fetches a subject (a report's reads at
-//! the first, a prefetch where NCBI's order of its loads decides the texts); either writes the
-//! refusal after the reports of the batches before (above).
+//! does), in the batch that first reports the sequence, which writes the refusal after the reports
+//! of the batches before (above).
 //!
 //! `finish_sam` at NCBI's five error sites writes the document of the batches before as in the off
 //! path. Memory: the records of the batches before are rendered text, and each batch's lists are
@@ -189,8 +187,8 @@ use crate::report::sam::SamDocument;
 use crate::utils::dust::MaskedInterval;
 
 use super::{
-    record_title, x_debug_output, BlastnArgs, BlastnOutputFormat, QueryBatching, SubjectLetters,
-    SubjectRanges, SubjectSource,
+    x_debug_output, BlastnArgs, BlastnOutputFormat, QueryBatching, SubjectLetters, SubjectRanges,
+    SubjectSource,
 };
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_RPTSTREAM is a strict-set switch since
@@ -228,11 +226,10 @@ impl Off {
 /// The report values of a subject set's subjects that every batch's reports would make again
 /// (`post_process_hits_and_write`), made once: the tabular ids of every subject (`None` where
 /// LOSAT refuses one: each batch's report then makes them and refuses the subjects it reports,
-/// as without the switch), and for outfmt 0 the titles and, with `-lcase_masking`, the lowercase
+/// as without the switch), and for outfmt 0 with `-lcase_masking` the lowercase
 /// masks. None of them depends on the hit lists.
 pub(super) struct SubjectCache {
     pub(super) ids: Option<Vec<crate::algorithm::common::tabular::SubjectId>>,
-    pub(super) titles: Option<Vec<Arc<[u8]>>>,
     pub(super) masks: Option<Vec<Vec<MaskedInterval>>>,
 }
 
@@ -714,7 +711,6 @@ fn subject_cache(
                 })
                 .flatten();
             let pairwise = output_formats.iter().any(|format| format.is_pairwise());
-            let titles = pairwise.then(|| prepared.records.iter().map(record_title).collect());
             // The records as read with `-subject_loc` (never packed), else the searched ones.
             let masks = (pairwise && args.lcase_masking).then(|| {
                 let subject_records = match subject_ranges.records {
@@ -725,7 +721,7 @@ fn subject_cache(
                     .map(|index| subject_records.lowercase_masks(index))
                     .collect()
             });
-            Some(SubjectCache { ids, titles, masks })
+            Some(SubjectCache { ids, masks })
         }
         SubjectSource::Database(_) => None,
     }

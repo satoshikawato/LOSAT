@@ -52,6 +52,22 @@
 //! # Ok(()) }
 //! ```
 //!
+//! Many searches of one database, which is opened once:
+//!
+//! ```no_run
+//! # use losat::api::{open_session, read_input_records, validate, Error, Program};
+//! # fn use_it(fastas: &[&[u8]]) -> Result<(), Error> {
+//! let search = validate(Program::Blastp, &["-evalue", "1e-5"])?;
+//! let mut session = open_session(&search, "swissprot", &mut std::io::stderr())?;
+//! for fasta in fastas {
+//!     let records = read_input_records(&search, fasta, b"")?;
+//!     let outcome = session.run_collect(records.queries(), &["6"])?;
+//!     println!("{} HSPs", outcome.hsps.len());
+//! }
+//! // Dropping the session closes the database.
+//! # Ok(()) }
+//! ```
+//!
 //! # Contract
 //!
 //! - The options are one argv, parsed by the command line's parser ([`validate`]). The inputs
@@ -100,6 +116,22 @@
 //!   command line's run reads one opening for all its query batches. A search that is refused right
 //!   after its opening, before it starts, can close the database; the call's next search then opens
 //!   it again.
+//! - A [`Session`] ([`open_session`]) keeps the database open between calls. The opening makes the
+//!   application start, checks the options and opens the database, and fails there with the
+//!   message of [`run`](run()). Each call searches its [`Queries`] and gives what the function of its
+//!   name gives for the same search, database and queries: [`Session::run`],
+//!   [`Session::run_collect`], [`Session::run_to_file`] and [`Session::batches`], with the `_written`
+//!   forms. The messages about the registry files come once, with the opening; those of the options
+//!   and of the database come with every call, and `-logfile`'s file is appended to by the opening
+//!   and by each call. The registry files and the environment settings that the start reads
+//!   (`BLASTDB`) are those of the opening, as is the working directory of a relative database
+//!   name; a relative directory in `BLASTDB` follows the process's working directory where its
+//!   files are asked for. The variables that a search reads (`BATCH_SIZE`) are read by each
+//!   call; of the `LOSAT_X_*` switches some are, others once in a process. An option that only some
+//!   queries or formats refuse fails in the calls that refuse it, not in the opening. A call that
+//!   finds a file of the database changed on disk, or that follows one in which the system refused
+//!   a file, opens the database again. With `-dryrun` no database is opened. The calls run one at a
+//!   time, each with its own thread pool.
 //! - The environment variables that the command line reads (`LOSAT_X_*` performance switches,
 //!   which change no output; the diagnostic variables of `docs/agents/diagnostics.md`) are read
 //!   here too. Each search call runs NCBI's application start at its beginning, as the command
@@ -120,7 +152,8 @@
 //!   then, with the command line's text after `Error: `, whatever the call's inputs. With `-dryrun`
 //!   ([`Search::dry_run`]) a call ends after the start, the settings and the parse of the argv with
 //!   the call's kind of subject (`-subject_loc` with a database fails as without `-dryrun`): no
-//!   record or `-outfmt` value is read, no report is written. The versions and `-xmlhelp`, whose
+//!   record or `-outfmt` value is read, no report is written ([`resolve_database`], which searches
+//!   nothing, finds the database all the same). The versions and `-xmlhelp`, whose
 //!   texts only the command line writes, are refused ([`validate`]); the tools print the versions.
 //!   [`validate`] parses the argv without the start, which runs with each search: an argv that the
 //!   parser refuses makes no `-logfile` file (the command line's start has made it before its
@@ -183,12 +216,15 @@
 //!   command line's `-import_search_strategy FILE`, through the same import), [`Inputs::strategy`]
 //!   gives the queries and the subjects (or the database) that it carries, and
 //!   `-import_search_strategy` in an argv is refused ([`validate`]).
-//! - [`run_makeblastdb`] and [`run_blastdbcmd`] are the two database programs, and
-//!   [`run_dustmasker`] and [`run_segmasker`] the maskers of low-complexity regions (nucleotide,
-//!   protein), [`run_windowmasker`] the masker of over-represented nucleotide regions,
-//!   [`run_convert2blastmask`] the converter of lower case masks, [`run_makembindex`] the
-//!   writer of megablast indices and [`run_blast_formatter`] the formatter of BLAST archives: the
-//!   command line's words, with the caller's reader and writers for its standard streams.
+//! - The tools have functions of their own: [`run_makeblastdb`] builds databases and
+//!   [`run_blastdbcmd`] reads them; [`run_dustmasker`] and [`run_segmasker`] are the maskers of
+//!   low-complexity regions (nucleotide, protein), [`run_windowmasker`] the masker of
+//!   over-represented nucleotide regions, [`run_convert2blastmask`] the converter of lower case
+//!   masks, [`run_makembindex`] the writer of megablast indices, [`run_makeprofiledb`] the builder
+//!   of databases of profiles, [`run_blastdb_aliastool`] the writer of alias files and binary id
+//!   lists, [`run_blastdbcheck`] the check of databases, [`run_blast_formatter`] the formatter of
+//!   BLAST archives and [`run_rpsbproc`] the finder of the conserved domains in rpsblast's results:
+//!   the command line's words, with the caller's reader and writers for its standard streams.
 //!
 //! # Items
 //!
@@ -198,14 +234,18 @@
 //!   [`Role`], [`FastaRecord`], [`PackedRecords`], [`Inputs`], [`InputRecords`], [`QueryEnd`],
 //!   [`QueryError`]
 //! - The options: [`validate`], [`Search`], [`API_OWNED`], [`Strategy`]
+//! - The database of a search before it runs: [`resolve_database`], [`ResolvedDatabase`],
+//!   [`Molecule`]
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
 //!   [`run_batches`], [`run_batches_written`]
+//! - The session: [`open_session`], [`Session`], [`Queries`]
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
 //!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],
 //!   [`QueryHits`], [`SubjectHits`], [`TableRow`], [`TableRowText`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
-//!   [`run_blast_formatter`]
+//!   [`run_makeprofiledb`], [`run_blastdb_aliastool`], [`run_blastdbcheck`],
+//!   [`run_blast_formatter`], [`run_rpsbproc`]
 //! - The failures: [`Error`], [`Failed`]
 //! - The engine's version: [`VERSION`]
 
@@ -224,8 +264,10 @@ mod parts;
 pub(crate) mod held;
 pub(crate) mod local_blast;
 mod program;
+mod resolve;
 mod run;
 mod search;
+mod session;
 pub(crate) mod start;
 pub(crate) mod strategy;
 pub(crate) mod tools;
@@ -245,16 +287,19 @@ pub use input::{
 };
 pub use packed::PackedRecords;
 pub use program::Program;
+pub use resolve::{resolve_database, Molecule, ResolvedDatabase};
 pub(crate) use run::{report_counts_of, search_database, search_groups};
 pub use run::{
     run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryMessage,
     QueryRounds, QueryStats, Report, Strand,
 };
 pub use search::{validate, Search, API_OWNED};
+pub use session::{open_session, Queries, Session};
 pub use strategy::Strategy;
 pub use tools::{
-    run_blast_formatter, run_blastdbcmd, run_convert2blastmask, run_dustmasker, run_makeblastdb,
-    run_makembindex, run_segmasker, run_windowmasker,
+    run_blast_formatter, run_blastdb_aliastool, run_blastdbcheck, run_blastdbcmd,
+    run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_makeprofiledb,
+    run_rpsbproc, run_segmasker, run_windowmasker,
 };
 pub use view::{QueryHits, SubjectHits};
 

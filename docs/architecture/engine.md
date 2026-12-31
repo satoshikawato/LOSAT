@@ -41,7 +41,7 @@ flowchart LR
   api --> lb["api::local_blast"]
   adapter["web/adapter<br/>(Web ABI v2)"] --> lb
   webapi["web_api<br/>(Web ABI v1, wasm32 but the WASI command)"] -->|"blastn, blastp, tblastx"| local
-  webapi -->|"blastx, tblastn"| pair["blastx::web::run_pair<br/>tblastn::web::run_pair"]
+  webapi -->|"tblastn"| pair["tblastn::web::run_pair"]
   pair --> engine
   lb --> local["&lt;program&gt;::run_local<br/>&lt;program&gt;::run_local_database"]
   run --> engine["search engine of the program"]
@@ -62,12 +62,13 @@ flowchart LR
   records, validates a command line and runs it through `api::local_blast`, which re-exports the
   programs' `run_local*` functions. A library search writes nothing to the process's standard
   output or error and never ends the process (`api/mod.rs`).
-- The Web: Web ABI v1 is the `extern "C"` exports of `web_api` (built only for `wasm32`, and not
-  for the WASI command line, which selects the feature `no-web-abi-v1`), which
-  call `run_local` for blastn, blastp and tblastx and `web::run_pair` for blastx and tblastn; Web
-  ABI v2 is the separate crate `web/adapter`, which calls `run_local` like the library, and for a
-  database `api::run::search_database`, the library's one dispatch to `run_local_database`. The
-  searches of one run or library call share the databases that the first opens (`api::held`).
+- The Web: Web ABI v1 is the `extern "C"` exports of `web_api` (built only for `wasm32`, and
+  not for the WASI command line, which selects the feature `no-web-abi-v1`), which call
+  `run_local` for blastn, blastp and tblastx and `web::run_pair` for tblastn (v1 has no
+  blastx); Web ABI v2 is the separate crate `web/adapter`, which calls `run_local` like the
+  library, and for a database `api::run::search_database`, the library's one dispatch to
+  `run_local_database`. The searches of one run or library call share the databases that the
+  first opens (`api::held`).
 
 `-db` is not a separate entry: each program's `run` branches on `args.db` and opens the database
 through `algorithm::common::database`.
@@ -150,7 +151,7 @@ the diagram leaves out also close the cycle: `core` → `common` (`GapEditOp`), 
 | :--- | :--- | :--- | :--- |
 | `blastn` | `blast_engine::run` | `run_local`, `run_local_database` | megablast, blastn, dc-megablast, blastn-short, rmblastn; `blast_engine/run.rs` holds the search |
 | `blastp` | `blast_engine::run` | `run_local`, `run_local_database` | also the driver of psiblast and rpsblast (`args::BlastpApp`) |
-| `blastx` | `BlastxArgs::run` → `native::run` | `local::run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | reads FASTA with `blastinput::fasta_reader`; `input_source.rs` gives each record BLASTX's form and cuts the reader batches of the command line, the library and the Web |
+| `blastx` | `BlastxArgs::run` → `native::run` | `local::run_local`, `run_local_database` | reads FASTA with `blastinput::fasta_reader`; `input_source.rs` gives each record BLASTX's form and cuts the reader batches of the command line, the library and the Web |
 | `tblastn` | `TblastnArgs::run` | `run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | |
 | `tblastx` | `blast_engine::run` | `run_local`, `run_local_database` | `lookup/` is the protein word lookup that the other protein programs also use |
 | `psiblast` | `psiblast::run` → `blastp::run` | through `api` as `Program::Psiblast` | PSSM build and files, rounds, `-in_pssm` |
@@ -229,7 +230,7 @@ gives the size of the largest cycle.
 | `-max_hsps`, `-qcov_hsp_perc`, `-culling_limit` | `core::blast_hits`, `core::hspfilter_culling` |
 | the preliminary hit list size, and its trim with `ADAPTIVE_CBS` (`BlastHSPCBSStreamClose`) | `blastn::hsp::get_prelim_hitlist_size`, `core::blast_hspstream` |
 | SEG, DUST, window masking, genetic codes | `utils::seg`, `utils::dust`, `utils::winmask`, `utils::genetic_code` |
-| X-drop SIMD kernels | `utils::xdrop_simd` (AVX2, 128-bit, NEON), `utils::x_xdrop_ntso` (blastn, score only, x86-64) |
+| X-drop SIMD kernels | `utils::xdrop_simd` (AVX2, 128-bit, NEON), `utils::x_xdrop_ntso` (blastn, score only, x86-64 and aarch64) |
 | threads | `utils::threading` |
 | speed-up switches | `utils::xswitch`, `utils::xreach` |
 | `-db` glue | `algorithm::common::database`, `algorithm::common::x_db_stream` |

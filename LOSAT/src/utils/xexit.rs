@@ -42,8 +42,8 @@ fn asked() -> bool {
 
 /// No NCBI counterpart: writes the reports the run asks for, in this order, to the standard error
 /// (`LOSAT_X_REACH`'s to its directory); nothing, and none of their code runs, when it asks for
-/// none (`asked`). Every LOSAT program that ends here (the search programs, `makeblastdb`,
-/// `rpsbproc`) runs it; the others end before.
+/// none (`asked`). Every LOSAT program that ends here (the search programs, `makeblastdb`) runs
+/// it; the others end before.
 pub(crate) fn write() {
     if !asked() {
         return;
@@ -72,12 +72,13 @@ pub(crate) fn write() {
     crate::algorithm::blastn::x_subject_store_print_summary();
     crate::algorithm::blastn::x_query_dust_par_print_summary();
     crate::algorithm::blastn::x_greedy_row_print_summary();
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     crate::utils::x_xdrop_ntso::print_summary();
     crate::algorithm::blastn::x_ungap_count::seed_bound_print_summary();
     crate::algorithm::blastn::blast_engine::x_query_prep_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_qgroup_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_sort_print_summary();
+    crate::algorithm::blastn::blast_engine::x_diag_spec_print_summary();
     crate::algorithm::blastn::blast_engine::x_bn_read_print_summary();
     crate::algorithm::blastn::blast_engine::x_diag_lv_print_summary();
     crate::algorithm::blastn::blast_engine::x_tb_range_print_summary();

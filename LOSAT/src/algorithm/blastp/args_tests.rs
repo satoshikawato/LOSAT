@@ -183,10 +183,8 @@ fn identity_resets_the_composition_mode_to_0() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-501 (an ungapped search
-// takes any `-matrix` name; the score block of the first query batch fails for an unknown
-// one, `unknown_matrix`). NCBI BLAST+ 2.17.0 exits 139 on `IDENTITYX` (a name that starts
-// with IDENTITY, as BLASTX's `-matrix` refusal says), which LOSAT refuses. A gapped search
-// stops at the matrix error of the options.
+// takes any `-matrix` name, `IDENTITYX` too; the score block of each query batch decides,
+// `common::unknown_matrix::batch_error`). A gapped search stops at the matrix error of the options.
 #[test]
 fn ungapped_search_takes_an_unknown_matrix_name() {
     let resolve = |extra: &[&str]| {
@@ -211,18 +209,15 @@ fn ungapped_search_takes_an_unknown_matrix_name() {
     let searchsp =
         resolve(&["-ungapped", "-comp_based_stats", "0", "-searchsp", "1000"]).expect("resolved");
     assert!(searchsp.old_fsc && !searchsp.has_gumbel());
-    let refused = resolve(&[
+    let identity = resolve(&[
         "-ungapped",
         "-comp_based_stats",
         "0",
         "-matrix",
         "IDENTITYX",
     ])
-    .expect_err("IDENTITYX");
-    assert_eq!(
-        refused.to_string(),
-        "-matrix IDENTITYX is read as IDENTITY without IDENTITY's statistics table (NCBI BLAST+ 2.17.0 aborts); this is not supported by LOSAT's BLASTP"
-    );
+    .expect("an ungapped search with a name read as IDENTITY");
+    assert!(identity.unknown_matrix && identity.matrix_file.is_none());
     // A gapped search keeps its own default: the Gumbel block.
     let gapped = resolve(&["-comp_based_stats", "0"]).expect("resolved");
     assert!(!gapped.old_fsc && gapped.has_gumbel());

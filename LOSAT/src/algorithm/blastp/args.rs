@@ -3,6 +3,7 @@
 use anyhow::{bail, Result};
 use std::path::PathBuf;
 
+use crate::algorithm::common::unknown_matrix::{ungapped_matrix, NamedMatrix, UngappedMatrix};
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 
 pub use crate::blastinput::value_parsers::SegSpec as BlastpSegSpec;
@@ -503,6 +504,16 @@ pub struct DeltaOptions {
 }
 
 impl BlastpArgs {
+    /// The `-db` value as NCBI keeps it (white space at its ends removed), `None` for a
+    /// search of `-subject`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2472-2476
+    pub fn database_name(&self) -> Option<Vec<u8>> {
+        self.db.as_deref().map(|db| {
+            crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
+        })
+    }
+
     // No NCBI counterpart: NCBI's command line runs one search of one format.
     /// These arguments for a later search of their call, which reads its queries apart from the
     /// call's first (`api::local_blast::ReportOutputs::search_spans_apart`): its search strategy
@@ -772,16 +783,17 @@ pub struct ResolvedBlastpArgs {
     /// is its LOSAT matrix when LOSAT has it, otherwise BLOSUM62 (and the search rejects
     /// the name, `blast_engine.rs` `validate_requested_blastp_support`).
     pub matrix_name: String,
+    /// The bytes of `matrix_name` as typed (a file is looked up with them).
+    pub matrix_bytes: Vec<u8>,
     /// An ungapped search whose `-matrix` NCBI's tables do not have (`scoring.matrix` is then
-    /// BLOSUM62, which no search scores with): NCBI's set-up of the first query batch fails with
-    /// "Unknown error code -1" (`blastx/query_setup.rs` `unknown_matrix_message`,
-    /// `preliminary_search_error`).
+    /// BLOSUM62, which no search scores with): each query batch fails or is reported without a
+    /// search (`common::unknown_matrix::batch_error`, `blast_engine::ungapped_setup_failure`).
     pub unknown_matrix: bool,
     /// The file that NCBI BLAST+ reads for `unknown_matrix`'s name
     /// (`ncbi_environment::ApplicationSettings::matrix_file`), found with the settings' search of
     /// the call (`BlastpArgs::matrix_search`) where the options are resolved, so for every entry of
-    /// a search alike (LOSAT Web's too); `None` without such a file. The first query batch is
-    /// refused then (`blastx::query_setup::matrix_error_message`).
+    /// a search alike (LOSAT Web's too); `None` without such a file, and for a name read as
+    /// IDENTITY.
     pub matrix_file: Option<PathBuf>,
     pub scoring: ProteinScoringSpec,
     /// The composition mode that the search runs: the `-comp_based_stats` value, or mode 0 when
@@ -1066,6 +1078,27 @@ impl ResolvedBlastpArgs {
             })
     }
 
+    /// `shown_matrix_name` in bytes: a name that is not UTF-8 is printed as typed in the pairwise
+    /// report's epilog. (A domain section's is one of the tables, a gapped search's.)
+    pub(crate) fn shown_matrix_bytes(&self) -> &[u8] {
+        match self.domain_formatter.as_deref() {
+            Some(formatter) => formatter.matrix_name.as_bytes(),
+            None => &self.matrix_bytes,
+        }
+    }
+
+    /// The matrix of an ungapped search as `common::unknown_matrix::batch_error` takes it.
+    pub(crate) fn named_matrix(&self) -> NamedMatrix<'_> {
+        NamedMatrix {
+            name: &self.matrix_bytes,
+            file: self.matrix_file.as_deref(),
+            compressed_word: (self.lookup_table_type
+                == BlastpLookupTableType::CompressedAaLookupTable)
+                .then_some(self.word_size as i32),
+            program: self.app.name(),
+        }
+    }
+
     fn compute_traceback_hitlist_size(&self) -> usize {
         match self.app {
             // RPS-BLAST's traceback keeps `hitlist_size` lists per volume (`s_RPSComputeTraceback`,
@@ -1278,18 +1311,6 @@ impl BlastpArgs {
         )
     }
 
-    /// Whether the search is ungapped with a `-matrix` that NCBI's tables do not have: the name
-    /// that NCBI looks for as a file (`ResolvedBlastpArgs::unknown_matrix`, which the resolution
-    /// sets for such a search; a gapped one refuses the name first).
-    pub(crate) fn unknown_matrix_name(&self) -> bool {
-        self.ungapped
-            && self.matrix.as_deref().is_some_and(|name| {
-                name.to_str()
-                    .and_then(|name| name.parse::<ScoringMatrix>().ok())
-                    .is_none()
-            })
-    }
-
     /// The options as `check_options` resolves them, without NCBI's warnings.
     pub fn resolve(&self) -> Result<ResolvedBlastpArgs> {
         self.check_options(&mut std::io::sink())
@@ -1463,9 +1484,7 @@ impl BlastpArgs {
             &choice,
             crate::blastinput::app::Program::Blastp,
         )?;
-        let db_name_bytes = self.db.as_deref().map(|db| {
-            crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
-        });
+        let db_name_bytes = self.database_name();
         let request_kind = self.app.request_kind();
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1589
@@ -1715,41 +1734,22 @@ impl BlastpArgs {
         // NCBI reference (598d8ae6): c++/src/util/tables/raw_scoremat.c:131-166 (cited at
         // `blastx::args::blastx_matrix`)
         // `validate_protein_options` has refused a matrix that NCBI's tables do not know in a
-        // gapped search (blast_options.c:907-940). An ungapped search takes any name, and NCBI
-        // fails at the score block of the first query batch ("BLAST engine error: Error: Unknown
-        // error code -1 " for each query, exit 3; NCBI BLAST+ 2.17.0, line LIB P-S3): the search
-        // reads `unknown_matrix` (`blast_engine.rs` `run_call`), as BLASTX does
-        // (`blastx/query_setup.rs` `unknown_matrix_message`), so no search scores with the
-        // BLOSUM62 below. NCBI 2.17.0 crashes on a name that its matrix loader reads as IDENTITY
-        // without IDENTITY's statistics table (`IDENTITYX`, exit 139): LOSAT refuses it, as BLASTX
-        // does (`blastx::args`, ungapped searches only: a gapped one stops at NCBI's matrix error
-        // first).
-        let matrix = std::str::from_utf8(&matrix_name_bytes)
-            .ok()
-            .and_then(|name| name.parse::<ScoringMatrix>().ok());
-        let unknown_matrix = matrix.is_none();
-        if unknown_matrix {
-            debug_assert!(
-                self.ungapped,
-                "validate_protein_options refuses an unknown matrix of a gapped search"
-            );
-            if matrix_name_bytes
-                .get(..8)
-                .is_some_and(|start| start.eq_ignore_ascii_case(b"identity"))
-            {
-                bail!(
-                    "-matrix {} is read as IDENTITY without IDENTITY's statistics table (NCBI BLAST+ 2.17.0 aborts); this is not supported by LOSAT's BLASTP",
-                    options.matrix_name
-                );
-            }
-        }
-        let matrix = matrix.unwrap_or(ScoringMatrix::Blosum62);
+        // gapped search (blast_options.c:907-940). An ungapped search takes any name, and the
+        // name decides at the score block of each query batch (`unknown_matrix`), so no search
+        // scores with the BLOSUM62 below.
+        let named_matrix = ungapped_matrix(&matrix_name_bytes);
+        let unknown_matrix = named_matrix.table().is_none();
+        debug_assert!(
+            self.ungapped || !unknown_matrix,
+            "validate_protein_options refuses an unknown matrix of a gapped search"
+        );
+        let matrix = named_matrix.table().unwrap_or(ScoringMatrix::Blosum62);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1306 (cited at
         // `ncbi_environment::ApplicationSettings::matrix_file`: `BlastFindMatrixPath`)
         // The file that NCBI reads for that name, looked up with the settings' search where every
         // entry of a search resolves the options (`matrix_search`).
-        let matrix_file = match (&self.matrix_search, unknown_matrix) {
-            (Some(search), true) => search
+        let matrix_file = match (&self.matrix_search, named_matrix) {
+            (Some(search), UngappedMatrix::Unknown) => search
                 .file(&matrix_name_bytes)
                 .map_err(anyhow::Error::msg)?,
             _ => None,
@@ -1836,6 +1836,7 @@ impl BlastpArgs {
             sum_stats: self.sum_stats,
             window_size: options.window_size,
             matrix_name: options.matrix_name,
+            matrix_bytes: matrix_name_bytes,
             unknown_matrix,
             matrix_file,
             scoring: ProteinScoringSpec {

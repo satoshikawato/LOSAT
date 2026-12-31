@@ -364,8 +364,8 @@ impl TblastnArgs {
             .parse_deflines
             .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
         // NCBI's score block looks for the file of an ungapped search's `-matrix` that its tables
-        // do not have when it sets up a batch (`TblastnArgs::find_matrix_file`); the search
-        // refuses it there (`args::check_search_limits`).
+        // do not have when it sets up a batch (`TblastnArgs::find_matrix_file`), as the search
+        // does (`common::unknown_matrix::batch_error`).
         args.find_matrix_file(&settings.matrix_search)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
         // `ArchiveFormatRequested` parses `-outfmt` (blast_args.cpp:2745-2748) before the
@@ -941,7 +941,7 @@ fn open_search_database(
     // `Query is Empty!` (as BLASTN's).
     let database = match args.database_name() {
         Some(name) => {
-            let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
+            let keeps_scope = crate::report::db_subject::FormatThrow::first_keeps_scope(
                 outputs.formats.first().map(|format| format.outfmt),
             );
             let database = super::database::TblastnDatabase::open_held(
@@ -961,7 +961,6 @@ fn open_search_database(
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,
-                separate_xml2,
                 crate::report::db_subject::FormatThrow::record_keeps_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
@@ -1586,20 +1585,18 @@ fn search_database(
         &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let searched = search_opened_database(
-        &args,
-        resolved,
-        &outfmts,
-        &database,
-        query_records,
-        query_end,
-        outputs,
-    );
-    // The call's later searches read the database (`api::held`), after an error too: what the
-    // search changed in it is given back before the next, but for a later query batch
-    // (`HeldDatabase::open`).
-    held.give_back(database);
-    searched
+    // The call's later searches read the database (`api::held`).
+    held.search_opened(database, |database| {
+        search_opened_database(
+            &args,
+            resolved,
+            &outfmts,
+            database,
+            query_records,
+            query_end,
+            outputs,
+        )
+    })
 }
 
 /// `search_database` from the opened database `database` on.
@@ -3462,7 +3459,7 @@ fn search(
                         break;
                     }
                     Err(error) => {
-                        let set_up = error.is::<super::stage_d_pipeline::SetupEngineError>();
+                        let set_up = scoring.failed_at_set_up(&error);
                         request_search_oids(!set_up, database);
                         match batch_failure(error) {
                             Ok(failure) => {
@@ -3857,9 +3854,7 @@ fn search(
                         // with identities, `database::reads_subject`). NCBI looks the taxonomy up
                         // only where it fetches a subject: in such a report, or in the prefetch of a
                         // batch with Seq-aligns (one without them loads no id, below). Every batch's
-                        // lookups are made here before any report is written, so the run's refusal
-                        // of NCBI's taxonomy cache (`shared::TaxdbRun::cache_collision`) is asked
-                        // only there: a later batch that fetches still refuses before any byte.
+                        // lookups are made here before any report is written.
                         // The reports load the batch's subjects one by one where its prefetch is off
                         // or fails at a subject whose lookup throws on the id (the one answer,
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts

@@ -1543,3 +1543,424 @@ fn the_warnings_of_a_strategys_overridden_inputs_come_once_in_a_run_of_two_searc
     }
     files::release(handle).unwrap();
 }
+
+/// `losat_web2_strategy` of `words` (`imported::emit_inputs`): its *strategy* JSON, and the texts
+/// of the query and the subject joined from the frames of stream 17, whose rules it checks.
+fn given_inputs(words: &[&str]) -> Result<(String, Vec<u8>, Vec<u8>), String> {
+    crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+    let given = crate::imported::emit_inputs(words);
+    let emitted = crate::emit::EMITTED.with(|emitted| std::mem::take(&mut *emitted.borrow_mut()));
+    if let Err(error) = given {
+        assert!(
+            emitted.is_empty(),
+            "{words:?}: a call that fails sends nothing"
+        );
+        return Err(error);
+    }
+    let (answer, frames) = emitted.split_first().expect("the strategy JSON");
+    assert_eq!(answer.0, crate::emit::STREAM_RESPONSE);
+    let mut texts = [Vec::new(), Vec::new()];
+    let mut last = 0;
+    for (stream, frame) in frames {
+        assert_eq!(*stream, crate::emit::STREAM_STRATEGY_INPUTS);
+        assert!(frame.len() > 4 && frame.len() <= crate::emit::CHUNK);
+        let role = u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize;
+        assert!(role >= last, "the query comes before the subject");
+        last = role;
+        texts[role].extend_from_slice(&frame[4..]);
+    }
+    let [query, subject] = texts;
+    Ok((text(&answer.1), query, subject))
+}
+
+/// The sequences that `losat_web2_strategy` gives are those that the run of the same argv reads:
+/// given as the inputs of `-query` and `-subject`, with the query range as `-query_loc`, they are the
+/// same records under the same ids and the search has the same HSPs and reports. NCBI's own
+/// strategies of each program, of ids, odd definition lines, lower case, ranges and strands, with
+/// `-parse_deflines` and without. The reports of a strategy lack the name of the subject input, as
+/// NCBI's do (`unnamed_input`).
+#[test]
+fn the_sequences_of_a_strategy_are_those_its_run_reads() {
+    let mut files: Vec<String> = [
+        "sub_range",
+        "sub_odd",
+        "sub_tab",
+        "sub_tab_pd",
+        "sub_lcase",
+        "sub_strand",
+        "sub_qloc",
+    ]
+    .map(|kind| format!("blastn.{kind}"))
+    .to_vec();
+    files.push("blastp.sub_range".to_string());
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        files.push(format!("{program}.sub"));
+        files.push(format!("{program}.subown"));
+    }
+    let mut failed = Vec::new();
+    for file in &files {
+        let bytes = std::fs::read(format!("{}/ss/{file}.ss", fixtures())).unwrap();
+        let name = format!("given/{file}.ss");
+        let handle = register_strategy(&name, &bytes);
+        let program = file.split('.').next().unwrap();
+        for more in [&[][..], &["-parse_deflines"]] {
+            let own = [&[program, "-import_search_strategy", &name][..], more].concat();
+            let (answer, query, subject) = given_inputs(&own).unwrap();
+            // Saved from a run of `-query_loc 10-100`.
+            let (range, location) = match *file == "blastn.sub_qloc" {
+                true => ("[10,100]", &["-query_loc", "10-100"][..]),
+                false => ("null", &[][..]),
+            };
+            assert_eq!(
+                answer,
+                format!(
+                    "{{\"program\":\"{program}\",\"query\":true,\"query_range\":{range},\"subject\":\"sequences\",\"database\":null}}"
+                ),
+                "{own:?}"
+            );
+            let inputs = [&own[..], &["-query", "q", "-subject", "s"], location].concat();
+            let columns = |words: &[&str], query: &[u8], subject: &[u8]| {
+                captured::take_frames();
+                let (one, two, _) = crate::store::register_inputs(words, query, subject)
+                    .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                crate::store::release(one).unwrap();
+                crate::store::release(two).unwrap();
+                captured::take_frames()
+            };
+            if columns(&own, b"", b"") != columns(&inputs, &query, &subject) {
+                failed.push(format!("{own:?}: the records"));
+            }
+            let run = |words: &[&str], query: &[u8], subject: &[u8]| {
+                run_imported(words, query, subject)
+                    .unwrap_or_else(|error| panic!("{words:?}: {error}"))
+            };
+            let (alone, given) = (run(&own, b"", b""), run(&inputs, &query, &subject));
+            for stream in [0, crate::emit::STREAM_HITS, 6] {
+                assert!(!alone[&stream].is_empty(), "{own:?}: stream {stream}");
+                if unnamed_input(&alone[&stream]) != unnamed_input(&given[&stream]) {
+                    failed.push(format!("{own:?}: stream {stream}"));
+                }
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The output of a run without the name of the input of `-subject s` in its report, and so without
+/// the offsets of the HSP records in that report (their last fields).
+fn unnamed_input(output: &[u8]) -> String {
+    text(output)
+        .replace(" (Input: s).", ".")
+        .lines()
+        .map(|line| line.split(",\"out0\":").next().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The queries of FASTA `text` (`raised`) under the ids that a strategy's queries have, NCBI's
+/// `lcl|Query_N`, which the reports show.
+fn queries_of(text: &[u8]) -> Vec<(String, String)> {
+    raised(text)
+        .into_iter()
+        .enumerate()
+        .map(|(at, (title, letters))| (format!("lcl|Query_{} {title}", at + 1), letters))
+        .collect()
+}
+
+/// The records of FASTA `text` (`unwrapped`) with their letters in upper case, as a strategy that
+/// LOSAT writes stores them: for the text of the saved run, never for the strategy's own.
+fn raised(text: &[u8]) -> Vec<(String, String)> {
+    unwrapped(text)
+        .into_iter()
+        .map(|(title, letters)| (title, letters.to_ascii_uppercase()))
+        .collect()
+}
+
+/// The definition lines and the letters of FASTA `text` as they are, one line a record.
+fn unwrapped(text: &[u8]) -> Vec<(String, String)> {
+    let text = String::from_utf8(text.to_vec()).unwrap();
+    text.split('>')
+        .skip(1)
+        .map(|record| {
+            let (title, letters) = record.split_once('\n').unwrap();
+            (title.to_string(), letters.replace('\n', ""))
+        })
+        .collect()
+}
+
+/// A strategy that LOSAT writes gives back the whole records of its run, whatever part of them the
+/// run searched, in upper case: ambiguity codes (`ncbi4na`), lower case, `-query_loc`,
+/// `-subject_loc` and the minus strand; a protein input with its rare letters.
+#[test]
+fn a_strategys_sequences_are_the_whole_records_of_its_run() {
+    let bases = "ATGACCGCTGGTCGTGTTGAACTGGTTACCGGTCCGATGTTTGCTGGTAAATCTACCTACCTGAAAAACATCTACCAG";
+    let query = format!(
+        ">fq1 first query\n{bases}\nRYKMSWBDHVN{}\n>fq2\n{bases}\n",
+        bases.to_ascii_lowercase()
+    );
+    let subject = format!(">fs1 a subject\n{bases}NNNNRYSW{bases}\n>fs2 another\nGG{bases}\n");
+    let protein = "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEM";
+    let proteins = format!(
+        ">fp1 one\n{protein}\nXBZUOJ*{}\n",
+        protein.to_ascii_lowercase()
+    );
+    let cases: [(&str, &str, &str, &[&str]); 6] = [
+        ("blastn", &query, &subject, &[]),
+        ("blastn", &query, &subject, &["-lcase_masking"]),
+        ("blastn", &query, &subject, &["-query_loc", "11-70"]),
+        ("blastn", &query, &subject, &["-subject_loc", "11-70"]),
+        ("blastn", &query, &subject, &["-strand", "minus"]),
+        (
+            "blastp",
+            &proteins,
+            &proteins,
+            &["-query_loc", "5-60", "-lcase_masking"],
+        ),
+    ];
+    for (at, (program, query, subject, options)) in cases.into_iter().enumerate() {
+        let name = format!("whole{at}.asn");
+        let words = [
+            &[program, "-query", "q", "-subject", "s"][..],
+            options,
+            &["-export_search_strategy", &name],
+        ]
+        .concat();
+        let bytes = exported(&words, query.as_bytes(), subject.as_bytes());
+        let handle = register_strategy(&name, &bytes);
+        let words = [program, "-import_search_strategy", &name];
+        let (_, own_query, own_subject) = given_inputs(&words).unwrap();
+        let expected = (queries_of(query.as_bytes()), raised(subject.as_bytes()));
+        assert_eq!(
+            (unwrapped(&own_query), unwrapped(&own_subject)),
+            expected,
+            "{program} {options:?}"
+        );
+        files::release(handle).unwrap();
+    }
+}
+
+/// What the argv gives itself is not the strategy's: each of `-query`, `-subject` and `-db` on its
+/// own. A strategy of a database gives its name and no subject text; the program is the one that
+/// searches.
+#[test]
+fn a_strategy_gives_what_the_argv_does_not_override() {
+    let read = |file: &str| std::fs::read(format!("{}/ss/{file}.ss", fixtures())).unwrap();
+    let crafted = std::fs::read(format!(
+        "{}/ss/craft/blastn.required_start_only",
+        fixtures()
+    ))
+    .unwrap();
+    let handles = [
+        ("blastn.sub", read("blastn.sub")),
+        ("blastn.db", read("blastn.db")),
+        ("tblastx.sub", read("tblastx.sub")),
+        ("blastn.sub_qloc", read("blastn.sub_qloc")),
+        ("start_only", crafted),
+    ]
+    .map(|(file, bytes)| register_strategy(&format!("part/{file}"), &bytes));
+    let database = "\"database\",\"database\":\"tests/db_search/arch_snucl\"";
+    let (sequences, none) = ("\"sequences\",\"database\":null", "null,\"database\":null");
+    let cases: [(&str, &[&str], bool, &str, &str); 14] = [
+        ("blastn.sub", &[], true, "null", sequences),
+        ("blastn.sub", &["-query", "q"], false, "null", sequences),
+        ("blastn.sub", &["-subject", "s"], true, "null", none),
+        ("blastn.sub", &["-db", "d"], true, "null", none),
+        ("blastn.db", &[], true, "null", database),
+        ("blastn.db", &["-query", "q"], false, "null", database),
+        ("blastn.db", &["-subject", "s"], true, "null", none),
+        ("blastn.db", &["-db", "d"], true, "null", none),
+        ("tblastx.sub", &[], true, "null", sequences),
+        // The strategy's range is of its own queries, and `-query_loc` takes its place.
+        (
+            "blastn.sub_qloc",
+            &["-subject", "s"],
+            true,
+            "[10,100]",
+            none,
+        ),
+        (
+            "blastn.sub_qloc",
+            &["-query", "q"],
+            false,
+            "null",
+            sequences,
+        ),
+        (
+            "blastn.sub_qloc",
+            &["-query_loc", "5-50"],
+            true,
+            "null",
+            sequences,
+        ),
+        ("start_only", &[], true, "[11,null]", database),
+        ("start_only", &["-query", "q"], false, "null", database),
+    ];
+    for (file, more, query, range, subject) in cases {
+        let program = if file == "tblastx.sub" {
+            "tblastx"
+        } else {
+            "blastn"
+        };
+        let name = format!("part/{file}");
+        let words = [&["blastn", "-import_search_strategy", &name][..], more].concat();
+        let (answer, own_query, own_subject) = given_inputs(&words).unwrap();
+        assert_eq!(
+            answer,
+            format!(
+                "{{\"program\":\"{program}\",\"query\":{query},\"query_range\":{range},\"subject\":{subject}}}"
+            ),
+            "{words:?}"
+        );
+        assert_eq!(!own_query.is_empty(), query, "{words:?}");
+        assert_eq!(!own_subject.is_empty(), subject == sequences, "{words:?}");
+    }
+    for handle in handles {
+        files::release(handle).unwrap();
+    }
+    let error = given_inputs(&["blastn", "-query", "q", "-subject", "s"]).unwrap_err();
+    assert_eq!(error, "the argv has no -import_search_strategy");
+}
+
+/// A file that the import refuses gives its error, that of `validate`, and no text: not a strategy,
+/// binary, XML, cut short, empty, of a PSSM, of another program, not registered.
+#[test]
+fn a_strategy_file_that_is_refused_gives_the_imports_error() {
+    let read = |file: &str| std::fs::read(format!("{}/ss/{file}.ss", fixtures())).unwrap();
+    let whole = read("blastp.sub");
+    let cases: [(&str, Vec<u8>, &str); 7] = [
+        (
+            "junk",
+            b"not a strategy".to_vec(),
+            "Failed to read search strategy",
+        ),
+        ("binary", vec![0x30, 0x80, 0xa0, 0x80, 0x01, 0xff, 0x00], ""),
+        (
+            "xml",
+            b"<?xml version=\"1.0\"?>\n<Blast4-request></Blast4-request>\n".to_vec(),
+            "",
+        ),
+        (
+            "cut",
+            whole[..whole.len() / 2].to_vec(),
+            "Failed to read search strategy",
+        ),
+        ("empty", Vec::new(), "Failed to read search strategy"),
+        (
+            "pssm",
+            read("psiblast.pssm"),
+            "PSSM found in saved strategy",
+        ),
+        ("other", read("blastn.sub"), "a search strategy of "),
+    ];
+    for (name, bytes, message) in cases {
+        let name = format!("refused/{name}");
+        let handle = register_strategy(&name, &bytes);
+        let words = ["blastp", "-import_search_strategy", &name];
+        let error = given_inputs(&words).unwrap_err();
+        assert!(!crate::imported::holds(), "{name}: the import is dropped");
+        assert!(
+            !error.is_empty() && error.contains(message),
+            "{name}: {error}"
+        );
+        assert_eq!(crate::run::validate(&words), Err(error), "{name}");
+        files::release(handle).unwrap();
+    }
+    let words = ["blastp", "-import_search_strategy", "refused/none"];
+    let error = given_inputs(&words).unwrap_err();
+    assert!(error.contains("File is not accessible"), "{error}");
+}
+
+/// An argv that reaches no import says so, in words that are not those of a file's error, whether the
+/// file is a strategy or not: one that prints its help or its version (which `validate` passes), and
+/// one that the reader or the rule of `-out` refuses, with that refusal (`validate`'s) after it.
+#[test]
+fn an_argv_that_reads_no_strategy_file_is_not_an_error_of_the_file() {
+    let whole = std::fs::read(format!("{}/ss/blastn.sub.ss", fixtures())).unwrap();
+    for (name, bytes) in [
+        ("unread/whole", &whole[..]),
+        ("unread/junk", b"not a strategy"),
+    ] {
+        let handle = register_strategy(name, bytes);
+        let given = |more: &[&str]| {
+            let words = [&["blastn", "-import_search_strategy", name][..], more].concat();
+            let error = given_inputs(&words).unwrap_err();
+            assert!(!crate::imported::holds(), "{words:?}");
+            (error, crate::run::validate(&words))
+        };
+        for (word, text) in [
+            ("-h", "help"),
+            ("-help", "help"),
+            ("-xmlhelp", "help"),
+            ("-version", "version"),
+            ("-version-full", "version"),
+        ] {
+            let (error, valid) = given(&[word]);
+            assert_eq!(
+                error,
+                format!(
+                    "the command line prints its {text} in place of a search: no search strategy file is read"
+                ),
+                "{word}"
+            );
+            assert!(valid.is_ok(), "{word}: {valid:?}");
+        }
+        for more in [
+            &["-no_such_option"][..],
+            &["-evalue", "low"],
+            &["-export_search_strategy", "other.asn"],
+            &["-out", "o.txt"],
+        ] {
+            let (error, valid) = given(more);
+            let refusal = valid.unwrap_err();
+            assert!(!refusal.is_empty(), "{more:?}");
+            assert_eq!(
+                error,
+                format!("the command line is refused before its search strategy file is read:\n{refusal}"),
+                "{more:?}"
+            );
+        }
+        // A name that is no program of a search is refused, also beside a word that prints.
+        for program in ["foo", "rpsblast"] {
+            let words = [program, "-import_search_strategy", name, "-version"];
+            let refusal = crate::run::validate(&words).unwrap_err();
+            assert_eq!(
+                given_inputs(&words).unwrap_err(),
+                format!("the command line is refused before its search strategy file is read:\n{refusal}"),
+                "{program}"
+            );
+        }
+        files::release(handle).unwrap();
+    }
+}
+
+/// Texts longer than a frame come in frames of at most 1 MiB (`given_inputs` checks them), from one
+/// import, of which the adapter holds nothing afterwards.
+#[test]
+fn the_sequences_of_a_strategy_come_once_in_frames() {
+    let mut seed = 7u32;
+    let letters: String = (0..2_500_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            b"ACGT"[(seed >> 16) as usize & 3] as char
+        })
+        .collect();
+    let long = format!(">long one\n{letters}\n");
+    let short = format!(">short\n{}\n", &letters[1000..1400]);
+    let words = [
+        &["blastn", "-query", "q", "-subject", "s"][..],
+        &["-export_search_strategy", "long.asn"],
+    ]
+    .concat();
+    let bytes = exported(&words, short.as_bytes(), long.as_bytes());
+    let handle = register_strategy("long.asn", &bytes);
+    let imports = || crate::imported::IMPORTS.with(std::cell::Cell::get);
+    let words = ["blastn", "-import_search_strategy", "long.asn"];
+    let before = imports();
+    let (_, query, subject) = given_inputs(&words).unwrap();
+    assert_eq!(imports() - before, 1, "one import");
+    assert!(!crate::imported::holds(), "the import is dropped");
+    assert_eq!(unwrapped(&query), queries_of(short.as_bytes()));
+    assert!(unwrapped(&subject) == unwrapped(long.as_bytes()));
+    files::release(handle).unwrap();
+}

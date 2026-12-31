@@ -71,10 +71,11 @@
 
 use rustc_hash::FxHashMap;
 use std::io;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use super::pairwise::PairwiseHit;
 use super::query_warnings::{QueryWarnings, ReportHook, ReportHooks, ReportPlace};
+use super::subject_titles::SubjectTitles;
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
 use crate::utils::threading::SearchPool;
@@ -361,7 +362,7 @@ impl<'h> QueryGroup<'h> {
     /// `previous`, are shown in `previous`'s hit (`QuerySections::joins`).
     pub(crate) fn new(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
-        subject_titles: &[Arc<[u8]>],
+        subject_titles: SubjectTitles<'_>,
         joins: impl Fn(u32, u32) -> bool,
     ) -> Option<Self> {
         if query_hits.is_empty() {
@@ -455,7 +456,7 @@ impl<'h> QueryGroup<'h> {
     /// index), and the HSPs of the hit that are not that subject's keep their subjects' titles
     /// (`other_titles`). Allocates only for a hit whose first HSP is not its subject's, or that
     /// shows the HSPs of another subject.
-    fn retitle_sorted(&mut self, subject_titles: &[Arc<[u8]>]) {
+    fn retitle_sorted(&mut self, subject_titles: SubjectTitles<'_>) {
         self.retitled = true;
         for key in &self.subject_order {
             let described = self.description_subject(*key);
@@ -608,7 +609,7 @@ impl<'h> QueryGroup<'h> {
     /// and its alignments.
     pub(crate) fn for_sections<S: QuerySections>(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
-        subject_titles: &[Arc<[u8]>],
+        subject_titles: SubjectTitles<'_>,
         sections: &S,
     ) -> Option<Self> {
         let (sort, tblastx) = sections.sort();
@@ -634,7 +635,7 @@ impl<'h> QueryGroup<'h> {
     /// sorts read (`QuerySections::given_scores`); `reread`: `QuerySections::reread`.
     pub(crate) fn sorted(
         query_hits: &[(HspIndex, &'h PairwiseHit)],
-        subject_titles: &[Arc<[u8]>],
+        subject_titles: SubjectTitles<'_>,
         (joins, rejoins): (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
         sort: super::hit_sort::ReportSort,
         (tblastx, given, reread): (bool, super::hit_sort::GivenScores<'_>, SortReread<'_>),
@@ -960,10 +961,9 @@ pub(crate) fn writer_reads(
     found_before: Option<&[bool]>,
 ) -> super::db_subject::PairwiseReads {
     let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
-    let titles: Vec<Arc<[u8]>> = Vec::new();
     let Some(group) = QueryGroup::sorted(
         &query_hits,
-        &titles,
+        SubjectTitles::NONE,
         (&joins.0, &joins.1),
         reading.sort,
         (
@@ -1108,10 +1108,8 @@ pub(crate) fn described_subjects<K: Copy, I: IntoIterator<Item = u32>>(
 }
 
 /// The title of subject `s_idx` among `subject_titles` (empty where it has none).
-fn title_of(subject_titles: &[Arc<[u8]>], s_idx: u32) -> &[u8] {
-    subject_titles
-        .get(s_idx as usize)
-        .map_or(&b""[..], |title| title.as_ref())
+fn title_of(subject_titles: SubjectTitles<'_>, s_idx: u32) -> &[u8] {
+    subject_titles.get(s_idx as usize).unwrap_or_default()
 }
 
 /// The subject whose hit shows each of one query's hits, whose subjects are `s_idxs` in the
@@ -1519,7 +1517,7 @@ pub(crate) fn write<S: QuerySections, W: ReportWrite>(
     sections: &S,
     first_query: usize,
     hits_by_query: &[Vec<(HspIndex, &PairwiseHit)>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
     pool: Option<&SearchPool<'_>>,
@@ -1839,7 +1837,7 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
     sections: &S,
     first_query: usize,
     hits_by_query: &[Vec<(HspIndex, &PairwiseHit)>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
@@ -2303,7 +2301,7 @@ fn write_parallel<S: QuerySections, W: ReportWrite>(
     sections: &S,
     first_query: usize,
     hits_by_query: &[Vec<(HspIndex, &PairwiseHit)>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     warnings: Option<&mut QueryWarnings<'_>>,
     pool: &SearchPool<'_>,
 ) -> io::Result<(usize, usize)> {
@@ -2328,7 +2326,7 @@ fn write_parallel_with<S: QuerySections, W: ReportWrite>(
     sections: &S,
     first_query: usize,
     hits_by_query: &[Vec<(HspIndex, &PairwiseHit)>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
     pool: &SearchPool<'_>,
     budget: usize,

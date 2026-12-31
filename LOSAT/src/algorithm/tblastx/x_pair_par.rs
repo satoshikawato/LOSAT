@@ -365,24 +365,32 @@ fn x_groups_wanted(
 /// that each further group is for (`x_groups_for_letters`). A group more costs one scan of every
 /// subject frame, the same for every query; it saves cache misses, because a group's diagonal
 /// table is as wide as the group, and that saving grows with the query. Chosen so that no batch
-/// loses against the rule before (the pool's groups up to 2^17 letters, six above): with 1 to 6
-/// groups forced on queries of 28-130 kb (45 rows of three genome pairs, one and eight threads,
-/// workstation, 2026-12-30) no row takes over x1.003 of its cycles. They are not the fastest
-/// number of every row: that differs by genome pair (at 80-120 kb three groups for MelaMJNV x
-/// PemoMJNVA, up to 3 % under this formula, and three to six for MG1655 x EDL933).
-const X_ONE_GROUP_LETTERS: usize = 75_000;
-const X_NEXT_GROUP_LETTERS: usize = 26_000;
+/// loses time or memory against the rule before (the pool's groups up to 2^17 letters, six above):
+/// with 1 to 6 groups forced on queries of 28-130 kb (73 rows of seven genome sets, one and eight
+/// threads, workstation, 2026-12-30 and -31) every row that takes another number takes x0.89-0.996
+/// of its cycles, and max RSS stays (one group to two) or falls (six to three or four). They are
+/// not the fastest number of every row, which differs by genome pair (up to 3 % under this formula
+/// at 80 kb); a first group of 75,000 letters lost 2 % on AP027131 40 kb x AP027133.
+const X_ONE_GROUP_LETTERS: usize = 114_900;
+const X_NEXT_GROUP_LETTERS: usize = 16_000;
 
 // No NCBI counterpart: the limit on the two constants. From `X_UNITMASK_MANY_THREADS` threads a
 // unit takes a masked table for its size only up to `X_UNITMASK_KIB`; a wider group scans on an
 // unmasked one (one group of 66,668 letters among five, MG1655 100 kb at eight threads: x1.034 of
-// the cycles, x1.095 of the instructions). The widest group of one query's six contexts in two to
-// five groups holds two contexts of the longest batch that takes five; 64 letters cover the window
-// (40) and the sentinels.
-const _: () = assert!(
-    (X_ONE_GROUP_LETTERS + (X_MAX_GROUPS - 2) * X_NEXT_GROUP_LETTERS) / 3 + 64
-        <= X_UNITMASK_KIB * 1024 / std::mem::size_of::<DiagStruct>()
-);
+// the cycles, x1.095 of the instructions). For each number of groups from two to five: the widest
+// group of one query's six contexts in the longest batch that takes the number; 64 letters cover
+// the window (40) and the sentinels.
+const _: () = {
+    let mut groups = 2;
+    while groups < X_MAX_GROUPS {
+        let longest = X_ONE_GROUP_LETTERS + (groups - 1) * X_NEXT_GROUP_LETTERS;
+        assert!(
+            longest * 6usize.div_ceil(groups) / 6 + 64
+                <= X_UNITMASK_KIB * 1024 / std::mem::size_of::<DiagStruct>()
+        );
+        groups += 1;
+    }
+};
 
 /// No NCBI counterpart: the groups that keep the diagonal tables of a batch of `letters` small
 /// enough (scheduling only).

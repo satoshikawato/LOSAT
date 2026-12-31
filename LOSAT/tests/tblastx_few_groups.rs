@@ -5,7 +5,7 @@
 //! No NCBI counterpart: the groups are how LOSAT schedules a batch's contexts, and NCBI scans them
 //! as one concatenated query. The switch is in the strict set (on unless it is `0`), so the
 //! property under test is that the report does not depend on it: with one group, with two (at four
-//! threads, or for a longer batch), with six (a batch of 70 kb asks for four). That reports equal
+//! threads, or for a longer batch), with six (a query of 70 kb asks for three). That reports equal
 //! NCBI's is the business of the TBLASTX fixtures. The `PAIRLUT` line of `LOSAT_X_STATS` gives the
 //! groups each run built.
 //!
@@ -168,11 +168,11 @@ fn one_group_gives_the_report_of_the_six() {
     }
 }
 
-/// Longer batches take more groups at one thread: two for a query of 40 kb (80,000 letters), four
-/// for 70 kb (140,000).
+/// Longer batches take more groups at one thread: two for a query of 60 kb (120,000 letters),
+/// three for 70 kb (140,000).
 #[test]
 fn a_longer_batch_takes_more_groups() {
-    for (query_bases, wanted) in [(40_000, 2), (70_000, 4)] {
+    for (query_bases, wanted) in [(60_000, 2), (70_000, 3)] {
         let inputs = Inputs::new(query_bases, 6_000);
         let (expected, groups, _log) = tblastx(&inputs, 1, &[OFF], &[]);
         assert!(!expected.is_empty(), "no hits");

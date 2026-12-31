@@ -31,7 +31,10 @@ Shared rules across this page unless an item states otherwise:
     with `SQ`, `N` for the subject's letters); sequence-reading tabular lists without
     subject-metadata fields (`qseq`, `sseq`, `btop`, `positive`, `ppos`, and outside `blastn`
     `pident`, `mismatch`, and `nident`, which as the only alignment-block field stops only where
-    the HSP has identities — without them the row prints with `nident` 0) write prior rows and
+    NCBI's engine counted an identity for the HSP — otherwise the row prints with the hit's
+    identity count, which is `0` only for a hit without an identical residue; see
+    [Differences](differences.md#tabular-output-with-nident-as-the-only-alignment-column)) write
+    prior rows and
     stop with NCBI's alignment error at the first row of such a subject that reads them
     (`exit status 255`, as NCBI's one-thread run at every `-num_threads`/`-mt_mode`; in
     `blastx`, the row of an HSP of length 0 that is the subject's only one, with a query field,

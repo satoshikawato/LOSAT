@@ -4247,8 +4247,8 @@ pub(super) fn searched_other_letters(args: &ResolvedBlastpArgs) -> bool {
 /// Bioseq): the rows and identities of the pairwise report, and the tabular fields, which count
 /// the identities again from the rows. The round's own unmasked copy, made of the letters that the
 /// rounds before masked (`RoundQuery`), is read only by the engine's identity count
-/// (`num_ident`), which a tabular report prints where it does not count them again
-/// (`report::tabular`: `nident` alone with an engine count of 0). Before round 2 (and in every
+/// (`num_ident`), by which NCBI reads the subject for `nident` alone
+/// (`TabularSpec::opens_counts`). Before round 2 (and in every
 /// other search) the contexts are the search's.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:985-1007

@@ -423,8 +423,7 @@ impl TblastnDatabase {
         rows: shared::RowLookups,
     ) -> Result<()> {
         let subjects = reported_ranks(hitlists)
-            .map(|rank| (reported.ordinals[rank], reported.parsed_subject(rank)))
-            .collect();
+            .map(|rank| (reported.ordinals[rank], reported.parsed_subject(rank)));
         rows.open_after_prefetch(&self.db, &self.taxdb, subjects, PROGRAM)
     }
 

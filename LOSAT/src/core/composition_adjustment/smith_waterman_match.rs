@@ -245,9 +245,8 @@ pub(crate) fn redo_one_match_smith_waterman_from<'seq>(
         let range = (callbacks.get_range)(
             matching_seq,
             &window.subject_range,
-            &query_info.seq,
+            query_info,
             &window.query_range,
-            query_info.words.as_deref(),
             window_align,
             near_identical,
             true,

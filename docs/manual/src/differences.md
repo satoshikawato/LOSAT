@@ -179,6 +179,10 @@ In `blastn -use_index true` with a MegaBLAST index and `-db_hard_mask`, LOSAT tr
 
 In `blastn -use_index true` when only some `-db` volumes have a readable MegaBLAST index (e.g. a missing or unreadable `.shd` file) across multiple query batches or split long-query pieces, LOSAT searches the index on every batch with deterministic output across `-num_threads`. After batch 1, NCBI misses alignments or fails with `double free detected` or a crash. Batch 1 and fully indexed databases match NCBI.
 
+### `blastn -use_index true` with old-style indexes of several databases
+
+In `blastn -use_index true` with several databases in `-db` and old-style indexes (`makembindex -old_style_index true`), NCBI BLAST+ 2.17.0 can miss hits (exit status 0, no message) when names as typed sort differently from database volumes (e.g. `-db "/data/x/nt ../y/nt"`) or the index covers only part of the database. LOSAT searches the index in database order; where it does not hold every sequence in its place, LOSAT warns and searches without it, finding the hits. An index not named for one of the databases, or holding more sequences than the database of its name, stays as in NCBI. Record: [approved exception #2679](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2679.md).
+
 ### `-db` output does not depend on `-num_threads`
 
 - **Thread independence.** `-db` output equals NCBI's `-num_threads 1` output at every `-num_threads` (NCBI can vary, e.g. `blastp` composition-based statistics batch redos).

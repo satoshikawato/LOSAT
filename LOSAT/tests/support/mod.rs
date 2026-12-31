@@ -10,6 +10,7 @@
     reason = "each suite that declares this module uses a different subset of it"
 )]
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -207,6 +208,90 @@ impl Run {
             .and_then(|value| value.parse().ok())
             .unwrap_or_else(|| panic!("no number {name} in {line}"))
     }
+
+    /// Every counter of the first `[X_STATS] <name>` line, which a run with `LOSAT_X_STATS=1` prints
+    /// when a counter is not zero; empty without the line.
+    #[track_caller]
+    pub fn stats(&self, name: &str) -> HashMap<String, u64> {
+        let start = format!("[X_STATS] {name} ");
+        let line = self
+            .stderr
+            .lines()
+            .find_map(|line| line.strip_prefix(&start));
+        line.unwrap_or_default()
+            .split(' ')
+            .filter_map(|field| field.split_once('='))
+            .map(|(name, value)| (name.to_owned(), value.parse().expect("a count")))
+            .collect()
+    }
+
+    /// [`Run::stats`] of a line that must be there.
+    #[track_caller]
+    pub fn printed(&self, name: &str) -> HashMap<String, u64> {
+        let counts = self.stats(name);
+        assert!(
+            !counts.is_empty(),
+            "no [X_STATS] {name} line; stderr:\n{}",
+            self.stderr
+        );
+        counts
+    }
+
+    /// How many lines of standard error start with `start`.
+    pub fn lines(&self, start: &str) -> usize {
+        self.stderr
+            .lines()
+            .filter(|line| line.starts_with(start))
+            .count()
+    }
+}
+
+/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each `0`,
+/// the default before. A test gives them before its own variables, so that its searches run as it
+/// was written, with the switches off that it does not name (the default runs in
+/// `default_bundle.rs`).
+pub const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
+    ("LOSAT_X_BPDBCUT", "0"),
+    ("LOSAT_X_BPLKPAHEAD", "0"),
+    ("LOSAT_X_BPREDOLPT", "0"),
+    ("LOSAT_X_BPREDOPAR", "0"),
+    ("LOSAT_X_DIAGLV", "0"),
+    ("LOSAT_X_PAIRPARDISC", "0"),
+    ("LOSAT_X_PAIRPARFOLD", "0"),
+    ("LOSAT_X_QPREPPAR", "0"),
+    ("LOSAT_X_RPTSTREAM", "0"),
+];
+
+/// The mode and counts of one `[TIMING] x_bpdiag` line of BLASTP (`LOSAT_TIMING=1`).
+#[derive(Clone, Debug)]
+pub struct DiagCounts {
+    pub mode: String,
+    pub cells: u64,
+    pub hits: u64,
+    pub candidates: u64,
+}
+
+impl DiagCounts {
+    /// The `[TIMING] x_bpdiag` lines of `stderr`, one per search of a query set.
+    #[track_caller]
+    pub fn read(stderr: &str) -> Vec<DiagCounts> {
+        let count = |text: &str| text.parse().expect("a count");
+        stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("[TIMING] x_bpdiag: mode="))
+            .map(|rest| {
+                let (mode, rest) = rest.split_once(" cells=").expect("cells");
+                let (cells, rest) = rest.split_once(" batched_hits=").expect("hits");
+                let (hits, candidates) = rest.split_once(" candidates=").expect("candidates");
+                DiagCounts {
+                    mode: mode.to_owned(),
+                    cells: count(cells),
+                    hits: count(hits),
+                    candidates: count(candidates),
+                }
+            })
+            .collect()
+    }
 }
 
 /// One `-outfmt 6` search of `query` against `subject`, which must succeed: the report and the
@@ -364,17 +449,46 @@ pub fn letters(path: &Path) -> String {
     String::from_utf8(letters).expect("letters are ASCII")
 }
 
-/// The first `count` records of a FASTA file as they are written there; the file has more.
-pub fn first_records(path: &Path, count: usize) -> String {
+/// The records of a FASTA file as they are written there, each with its title line, its line ends
+/// and the file's line width.
+pub fn record_texts(path: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    let end = text
-        .match_indices('>')
-        .filter(|&(at, _)| at == 0 || text.as_bytes()[at - 1] == b'\n')
-        .nth(count)
-        .unwrap_or_else(|| panic!("{} has no more than {count} records", path.display()))
-        .0;
-    text[..end].to_owned()
+    let mut texts: Vec<String> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if line.starts_with('>') {
+            texts.push(line.to_owned());
+        } else if let Some(record) = texts.last_mut() {
+            record.push_str(line);
+        }
+    }
+    texts
+}
+
+/// The first `count` records of a FASTA file as they are written there; the file has more.
+#[track_caller]
+pub fn first_records(path: &Path, count: usize) -> String {
+    let texts = record_texts(path);
+    assert!(
+        texts.len() > count,
+        "{} has no more than {count} records",
+        path.display()
+    );
+    texts[..count].concat()
+}
+
+/// The records of a FASTA file from the one with the id `first` to the one with the id `last`, both
+/// included, as they are written there.
+#[track_caller]
+pub fn records_between(path: &Path, first: &str, last: &str) -> String {
+    let texts = record_texts(path);
+    let position = |id: &str| {
+        texts
+            .iter()
+            .position(|record| record[1..].split_whitespace().next() == Some(id))
+            .unwrap_or_else(|| panic!("no record {id} in {}", path.display()))
+    };
+    texts[position(first)..=position(last)].concat()
 }
 
 /// Two query files of one test: the first records of a FASTA file, in a directory of their own
@@ -431,6 +545,22 @@ impl Inputs {
         let dir = scratch(label);
         let query = write_fasta(dir.join("query.fa"), query, 70);
         let subject = write_fasta(dir.join("subject.fa"), subject, 70);
+        Self::with_database(dir, query, subject, dbtype)
+    }
+
+    /// [`Inputs::new`] of files whose texts are written as they are.
+    pub fn of_texts(label: &str, query: &str, subject: &str, dbtype: &str) -> Inputs {
+        let dir = scratch(label);
+        let files = [("query.fa", query), ("subject.fa", subject)].map(|(name, text)| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).expect("input file");
+            path
+        });
+        let [query, subject] = files;
+        Self::with_database(dir, query, subject, dbtype)
+    }
+
+    fn with_database(dir: TempPath, query: PathBuf, subject: PathBuf, dbtype: &str) -> Inputs {
         let db = dir.join("db");
         makeblastdb(&subject, dbtype, &db, &[]);
         Inputs {

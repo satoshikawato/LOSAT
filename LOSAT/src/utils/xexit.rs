@@ -42,8 +42,8 @@ fn asked() -> bool {
 
 /// No NCBI counterpart: writes the reports the run asks for, in this order, to the standard error
 /// (`LOSAT_X_REACH`'s to its directory); nothing, and none of their code runs, when it asks for
-/// none (`asked`). Every LOSAT program that ends here (the search programs, `makeblastdb`,
-/// `rpsbproc`) runs it; the others end before.
+/// none (`asked`). Every LOSAT program that ends here (the search programs, `makeblastdb`) runs
+/// it; the others end before.
 pub(crate) fn write() {
     if !asked() {
         return;

@@ -38,7 +38,7 @@ outcome.diagnostics                     # what the command line writes to its st
 
 ## What it runs
 
-`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, and `blast_formatter` ([below](#database-and-masking-tools)). `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
+`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` ([below](#tools)). `deltablast`, `rpsblast`, `rpstblastn`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
 
 ## Options
 
@@ -145,9 +145,11 @@ The options, the database, the configuration files, `BLASTDB`, and the working d
 
 If the database changes on disk, the next call opens it again; a call that is already running does not notice the change. A call that fails leaves the session usable. A session runs one call at a time: a call from a second thread waits, and a call raises `RuntimeError` while a `Batches` of the session is unfinished. Take a `Batches` to its end, or delete it (`del batches`) before the next call if you left its loop early. Several sessions can search at the same time.
 
-## Database and masking tools
+## Tools
 
-`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, and `blast_formatter` take CLI words plus `input=` (text or bytes for stdin: in-memory FASTA databases, `blastdbcmd -entry_batch -`, in-memory masking, [`-outfmt 11` archive reformatting](#re-formatting-a-saved-archive)) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`). `makeblastdb` requires `-title` with stdin.
+`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` take CLI words plus `input=` (text or bytes for stdin) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`), matching the `losat` command, except that `-xmlhelp` is refused.
+
+Use `input=` for in-memory FASTA databases (`makeblastdb` requires `-title` with stdin), `blastdbcmd -entry_batch -`, in-memory masking, profile file lists (`makeprofiledb -in - -out NAME`), ID lists (`blastdb_aliastool -seqid_file_in - -seqid_file_out FILE`), and [`-outfmt 11` archive reformatting](#re-formatting-a-saved-archive). For `rpsbproc`, omit `-i` to process an `rpsblast` or `rpstblastn` `-outfmt 11` archive in memory; `-d` sets the folder with its domain data files. By default `blastdbcheck` checks a random sample of up to 200 sequences in each volume; `-full` checks every sequence ([what it tests](../programs/blastdbcheck.md#what-it-tests)). A database that fails the check raises `SearchError`, whose `output_bytes` holds the report.
 
 ```python
 pylosat.makeblastdb("-dbtype", "prot", "-title", "proteins", "-out", "proteins", input=fasta_text)
@@ -249,7 +251,7 @@ Merging overlapping or touching intervals counts each covered subject position o
 
 ### Re-formatting a saved archive
 
-Save a BLAST archive (`-outfmt 11`) to generate other formats or column sets later without re-running the search, using [`blast_formatter`](#database-and-masking-tools) ([`blast_formatter` reference](../programs/blast_formatter.md)):
+Save a BLAST archive (`-outfmt 11`) to generate other formats or column sets later without re-running the search, using [`blast_formatter`](#tools) ([`blast_formatter` reference](../programs/blast_formatter.md)):
 
 ```python
 saved = search.run(query, subject, outfmt=["11", "6"])

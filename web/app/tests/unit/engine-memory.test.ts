@@ -327,7 +327,7 @@ describe('readReactors', () => {
     };
     refuses([0, 9, 1, 0x61], 'a section is longer than the module');
     refuses([0, 0], 'the length of a section cannot be read');
-    refuses([0, ...new Array<number>(200).fill(0x80), 0], 'the length of a section cannot be read');
+    refuses([0, ...new Array<number>(200).fill(0x80), 0, 0, 2, 1, 0x78], 'the length of a section cannot be read');
   });
 
   // The names of the functions are 5 % of the download, and no engine reads them to run a module.

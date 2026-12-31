@@ -14894,6 +14894,10 @@ fn search_head<'a>(
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:844,901
+    // NCBI extends on the query block itself (`query->sequence`). The scan's two copies of it (3
+    // bytes per letter) end with the scan, before the query chunks' searches and the redo.
+    drop((concatenated_query, x_ungap_sent));
 
     // `-culling_limit`: `s_BlastHSPCullingFinal` makes the hit lists of the queries from the
     // trees (hspfilter_culling.c:516-581; `culling.rs`), where the collector's lists were

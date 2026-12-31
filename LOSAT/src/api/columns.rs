@@ -94,10 +94,12 @@ impl Column {
         )
     }
 
-    /// Whether the text may hold a tab: a title; an id, which is the title's text before its first
-    /// space (`report::defline::first_word`) where it is not parsed; a super kingdom, the rest of
-    /// its line of the taxonomy database after three tabs (`seqdb::taxdb`). The comma report
-    /// writes each of them as the tab report does; it quotes other names (`x_IsCsv`).
+    /// Whether the text may hold a tab: an id of a record that the caller makes, where it is not
+    /// parsed (the title's text before its first space, `report::defline::first_word`); a super
+    /// kingdom, the rest of its line of the taxonomy database after three tabs (`seqdb::taxdb`);
+    /// a title, though today's searches show or refuse such a byte of a database's title
+    /// (`common::database`'s `check_reported_title`). The comma report writes each of them as the
+    /// tab report does; it quotes other names (`x_IsCsv`).
     fn may_hold_a_tab(self) -> bool {
         matches!(
             self.0,
@@ -448,8 +450,8 @@ impl ColumnData {
     }
 }
 
-/// The values of a text column: the bytes of the report, also those that are not UTF-8 (a title
-/// read from a Latin-1 file, for example).
+/// The values of a text column: the bytes of the report, also those that are not UTF-8 (the
+/// id of a record of a Latin-1 file, for example).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextColumn {
     /// The values, one after the other.

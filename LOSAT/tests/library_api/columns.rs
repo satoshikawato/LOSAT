@@ -197,6 +197,10 @@ fn columns_of_the_batches_are_the_command_lines() {
     std::fs::write(&subject, format!(">s\n{PROTEIN}\n")).unwrap();
     let options = ["-query_loc", "2-60"];
     for program in [Program::Blastp, Program::Psiblast] {
+        if program == Program::Psiblast {
+            // psiblast ends at a query without a valid letter.
+            std::fs::write(&query, format!(">a\n{PROTEIN}\n>c\nO{PROTEIN}\n")).unwrap();
+        }
         for options in [&[][..], &options] {
             let (report, _) = check_report_columns(program, &query, Ok(&subject), None, options);
             assert!(!report.is_empty());
@@ -234,32 +238,15 @@ fn a_batch_that_fails_has_no_columns() {
     assert!(batches.next().is_none());
 }
 
-/// Puts the bytes `new` in the place of `old`, of the same length, in the header file of the protein
-/// database `db`. The readers of FASTA files end a title at its first control character and
-/// makeblastdb writes a tab as three spaces, so no file that it reads puts a tab into a database.
-fn replace_in_headers(db: &Path, old: &[u8], new: &[u8]) {
-    assert_eq!(old.len(), new.len());
-    let path = db.with_extension("phr");
-    let mut bytes = std::fs::read(&path).unwrap();
-    let places: Vec<usize> = (0..bytes.len() - old.len())
-        .filter(|&at| bytes[at..].starts_with(old))
-        .collect();
-    assert!(!places.is_empty(), "{}", String::from_utf8_lossy(old));
-    for at in places {
-        bytes[at..at + new.len()].copy_from_slice(new);
-    }
-    std::fs::write(&path, bytes).unwrap();
-}
-
 /// The files of `columns_of_unusual_titles_and_taxa` in `directory`: queries, subjects, and the
 /// databases `plain` (ordinal ids) and `parsed` (parsed ids, records of several definition lines,
-/// taxids with and without a name), whose titles hold tabs.
+/// taxids with and without a name).
 fn unusual_records(directory: &Path) {
     let path = |name: &str| directory.join(name);
     let other = PROTEIN.replace("QRQ", "QKQ");
     let mut records = Vec::new();
     for (title, letters) in [
-        (&b"s;1_57_1 a_title, \xe9"[..], PROTEIN),
+        (&b"s;1 a title, with a comma"[..], PROTEIN),
         (b"", &other),
         (b"two  spaces ", PROTEIN),
     ] {
@@ -269,9 +256,11 @@ fn unusual_records(directory: &Path) {
     }
     let query = format!(">q;1 a query\n{PROTEIN}\n>q2\n{other}\n>q3 last\n{PROTEIN}\n");
     std::fs::write(path("q.faa"), query).unwrap();
-    std::fs::write(path("s.faa"), &records).unwrap();
+    // The database has no byte outside ASCII: LOSAT refuses a search that reports such a title.
+    let subjects = [&records[..], b">s\xe9 Latin-1\n", PROTEIN.as_bytes(), b"\n"].concat();
+    std::fs::write(path("s.faa"), subjects).unwrap();
     let parsed = format!(
-        ">a1 first_title\u{1}a2 second title\u{1}a3\n{PROTEIN}\n>b1 a mouse\n{other}\n\
+        ">a1 first title\u{1}a2 second title\u{1}a3\n{PROTEIN}\n>b1 a mouse\n{other}\n\
          >c1 no name\n{PROTEIN}K\n>d1 no taxid\n{PROTEIN}KK\n"
     );
     std::fs::write(path("p.faa"), &parsed).unwrap();
@@ -294,17 +283,14 @@ fn unusual_records(directory: &Path) {
         run_makeblastdb(&words, &mut &input[..], &mut log, &mut warnings)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
     }
-    let plain = path("plain");
-    replace_in_headers(&plain, b"s;1_57_1 a_title", b"s;1\t57\t1 a\ttitle");
-    replace_in_headers(&path("parsed"), b"first_title", b"first\ttitle");
 }
 
 /// The variable that makes [`columns_of_unusual_titles_and_taxa_in_a_child`] run: the directory of
 /// its files.
 const COLUMNS_CHILD: &str = "LOSAT_TEST_COLUMNS_CHILD";
 
-/// Titles with a tab, an id with a tab and `;`, an empty title, a title that is not UTF-8, records
-/// of several definition lines, taxids with and without a name: without a taxonomy database, with
+/// An id with `;`, one that is not UTF-8, an empty title, records of several definition lines,
+/// taxids with and without a name: without a taxonomy database, with
 /// one, and with one whose super kingdoms hold tabs, one query per batch too. The variables are
 /// set in a child process, as this one's other tests run at once.
 #[test]
@@ -371,7 +357,8 @@ fn columns_of_unusual_titles_and_taxa_in_a_child() {
     let one_per_batch = std::env::var_os("BATCH_SIZE").is_some();
     for program in [Program::Blastp, Program::Psiblast] {
         let (report, count) = check_report_columns(program, &query, Ok(&subject), None, &[]);
-        shows(&report, b"\tq;1\t0\tq;1\ts;1_57_1\t");
+        shows(&report, b"\tq;1\t0\tq;1\ts;1\t");
+        shows(&report, b"\ts\xe9\t");
         assert_eq!(
             count,
             if one_per_batch || program == Program::Psiblast {
@@ -382,15 +369,19 @@ fn columns_of_unusual_titles_and_taxa_in_a_child() {
         );
         let plain = plain.to_str().unwrap();
         let (report, _) = check_report_columns(program, &query, Err(plain), None, &[]);
-        shows(&report, b"\ts;1\t57\t1\ts;1\t57\t1\t");
-        shows(&report, b"a\ttitle, \xe9");
+        shows(&report, b"a title, with a comma\t");
         let parsed = parsed.to_str().unwrap();
         for options in [&[][..], &["-parse_deflines", "-query_loc", "5-60"]] {
             let (report, _) = check_report_columns(program, &query, Err(parsed), None, options);
-            shows(&report, b"first\ttitle<>second title<>");
+            shows(&report, b"first title<>second title<>");
             shows(&report, b"\t9606;10090;999999\t");
             if std::env::var_os("BLASTDB").is_some() {
                 shows(&report, b"Homo sapiens;Mus musculus;N/A");
+            }
+            if std::env::var_os("BLASTDB")
+                .is_some_and(|path| path.to_string_lossy().ends_with("tabs4"))
+            {
+                shows(&report, b"Eukaryota\textra");
             }
         }
     }

@@ -979,7 +979,7 @@ fn the_lists_of_a_batch_merge_as_in_its_own_search() {
     for _ in 0..500 {
         let chunks: Vec<Vec<PrelimHit>> = (0..3)
             .map(|chunk| {
-                let mut hits: Vec<PrelimHit> = (0..below(9))
+                let mut hits: Vec<PrelimHit> = (0..below(25))
                     .map(|_| {
                         let start = [0, 20, 400, 500, 880, 960][below(6)];
                         let q_start = [0, 20][below(2)];

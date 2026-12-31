@@ -150,8 +150,9 @@ pub(super) struct PrelimOutcome {
 // A search without a database (`db_length` 0) recomputes the search spaces, cutoffs and links of
 // every query from the length of each subject before its scan.
 /// The preliminary stage with the search of one subject `search` (`BlastpPrelimKernel::
-/// search_subject`, or with `-db_soft_mask` or `-db_hard_mask` the masked kernels of
-/// `db_masked.rs`, chosen once per call so that a search without them keeps its kernel): with the
+/// search_subject`, with `-db_soft_mask` or `-db_hard_mask` the masked kernels of `db_masked.rs`,
+/// or `prelim_kernel::pass_subject` where the call's table holds no word, chosen once per call so
+/// that a search without them keeps its kernel): with the
 /// setup's statistics `batch_values` (`process_subject`), and where NCBI computes the statistics
 /// of each subject (`per_subject`) with the subject's own, `subject_parameters` of its length with
 /// the options' E-value (`process_own_subject`; a search space that overflows is noted in the

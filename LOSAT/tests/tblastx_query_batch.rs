@@ -26,84 +26,36 @@
 //!   `49.995 9601 4801 0 14404 43206 1 28803 0.0 17110`, a query end of 43,206 in a query of 28,803.
 //! - `d7k` with `-window_size 0`: the one-hit word finder's extension, the same refusal.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+
+use crate::support::{crate_dir, fasta, fixture, losat, scratch, LosatCommand, Run};
 
 /// The refusal's message on standard error.
 const REFUSAL: &str = "Error: an ungapped extension that passes the end of a query frame into \
 the frame next to it in the query batch and scores higher there";
 
-fn manifest_path(relative: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
-}
-
-/// `losat tblastx` from LOSAT/ on `tests/fasta/outfmt0/x2c_<case>_{q,s}.fna` with no `LOSAT_*`
-/// variable but `LOSAT_BLASTX_WORKER_LOG` (a binary built with the `blastx-worker-probe` feature
-/// needs that file name once a search has more than one thread; it selects nothing) and none of the
-/// other variables that change a search (the list of `tests/blastn_window_masker.rs`).
-fn tblastx(case: &str, args: &[&str], outfmt: &str, threads: u32) -> Output {
+/// `losat tblastx` from LOSAT/ on `tests/fasta/outfmt0/x2c_<case>_{q,s}.fna`.
+fn tblastx(case: &str, args: &[&str], outfmt: &str, threads: u32) -> Run {
     tblastx_on(
-        &manifest_path(&format!("tests/fasta/outfmt0/x2c_{case}_q.fna")),
-        &manifest_path(&format!("tests/fasta/outfmt0/x2c_{case}_s.fna")),
-        case,
+        &fasta(&format!("outfmt0/x2c_{case}_q.fna")),
+        &fasta(&format!("outfmt0/x2c_{case}_s.fna")),
         args,
         outfmt,
         threads,
     )
 }
 
-/// `tblastx` on the files `query` and `subject` (`tag` names its worker log).
-fn tblastx_on(
-    query: &Path,
-    subject: &Path,
-    tag: &str,
-    args: &[&str],
-    outfmt: &str,
-    threads: u32,
-) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "RAYON_NUM_THREADS"
-                    | "BLASTDB"
-                    | "ARCHIVE_FORMAT"
-                    | "WINDOW_MASKER_PATH"
-                    | "BLAST_USAGE_REPORT"
-                    | "BL2SEQ_LEGACY"
-                    | "CTOOLKIT_COMPATIBLE"
-                    | "OLD_FSC"
-                    | "ADAPTIVE_CBS"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = std::env::temp_dir().join(format!(
-        "losat_tblastx_query_batch_{}_{tag}_{threads}.log",
-        std::process::id()
-    ));
-    let output = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
+/// `tblastx` on the files `query` and `subject`.
+fn tblastx_on(query: &Path, subject: &Path, args: &[&str], outfmt: &str, threads: u32) -> Run {
+    losat()
+        .current_dir(crate_dir())
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(args)
-        .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    let _ = std::fs::remove_file(&log);
-    output
+        .args(["-outfmt", outfmt])
+        .threads(threads)
+        .run()
 }
 
 /// The search of `case` with `args` is refused at 1, 4, 8 and 16 threads: exit status 1, no report,
@@ -111,12 +63,8 @@ fn tblastx_on(
 fn refused(case: &str, args: &[&str]) {
     for threads in [1, 4, 8, 16] {
         let output = tblastx(case, args, "6", threads);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "{case} threads {threads}: {stderr}"
-        );
+        let stderr = &output.stderr;
+        assert_eq!(output.code, Some(1), "{case} threads {threads}: {stderr}");
         assert!(
             output.stdout.is_empty(),
             "{case} threads {threads}: no report"
@@ -195,10 +143,8 @@ fn a_one_hit_extension_that_gains_in_the_previous_frame_is_refused() {
 /// (`x_pair_par::x_units_in_order`) and give NCBI BLAST+ 2.17.0's rows, as at 1 thread.
 #[test]
 fn a_right_walk_past_the_nullb_covers_the_next_frames_hits_at_1_and_16_threads() {
-    let expected = std::fs::read(manifest_path(
-        "tests/fixtures/outfmt0/x2c.tblastx.f48.6.out",
-    ))
-    .expect("the frozen rows of x2c.tblastx.f48.6");
+    let expected = std::fs::read(fixture("outfmt0/x2c.tblastx.f48.6.out"))
+        .expect("the frozen rows of x2c.tblastx.f48.6");
     let args = [
         "-seg",
         "no",
@@ -216,8 +162,8 @@ fn a_right_walk_past_the_nullb_covers_the_next_frames_hits_at_1_and_16_threads()
             "6 qframe sframe qstart qend sstart send evalue bitscore",
             threads,
         );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(0), "threads {threads}: {stderr}");
+        let stderr = &output.stderr;
+        assert_eq!(output.code, Some(0), "threads {threads}: {stderr}");
         assert!(stderr.is_empty(), "threads {threads}: {stderr}");
         assert!(
             output.stdout == expected,
@@ -234,16 +180,12 @@ fn a_right_walk_past_the_nullb_covers_the_next_frames_hits_at_1_and_16_threads()
 /// list after the search (`report_stream`); both write the first batch's rows.
 #[test]
 fn the_results_of_the_query_batches_before_a_refusal_are_written() {
-    let dir = std::env::temp_dir().join(format!("losat_x2c_two_batches_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temporary directory");
+    let dir = scratch("losat_x2c_two_batches");
     let join = |name: &str, parts: [&str; 2]| {
         let path = dir.join(name);
         let mut text = Vec::new();
         for part in parts {
-            text.extend(
-                std::fs::read(manifest_path(&format!("tests/fasta/outfmt0/{part}")))
-                    .expect("x2c input"),
-            );
+            text.extend(std::fs::read(fasta(&format!("outfmt0/{part}"))).expect("x2c input"));
         }
         std::fs::write(&path, text).expect("joined input");
         path
@@ -263,13 +205,9 @@ fn the_results_of_the_query_batches_before_a_refusal_are_written() {
     let mut reports = Vec::new();
     for outfmt in ["6", "6 std"] {
         for threads in [1, 4] {
-            let output = tblastx_on(&query, &subject, "two", &args, outfmt, threads);
-            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-            assert_eq!(
-                output.status.code(),
-                Some(1),
-                "{outfmt} {threads}: {stderr}"
-            );
+            let output = tblastx_on(&query, &subject, &args, outfmt, threads);
+            let stderr = &output.stderr;
+            assert_eq!(output.code, Some(1), "{outfmt} {threads}: {stderr}");
             assert!(
                 stderr.starts_with(REFUSAL)
                     && stderr.ends_with("is not supported by LOSAT's TBLASTX\n")
@@ -288,5 +226,4 @@ fn the_results_of_the_query_batches_before_a_refusal_are_written() {
         reports.iter().all(|rows| *rows == reports[0]),
         "the same rows in both formats and at 1 and 4 threads"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

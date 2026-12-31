@@ -100,3 +100,17 @@ fn flushing_does_not_change_the_bytes() {
     assert_eq!(pieces, whole);
     assert!(buf.is_empty());
 }
+
+/// `octets` takes one block for its text, which leaves less than two lines of it free: a block that
+/// doubles as the text grows is up to twice as long.
+#[test]
+fn a_long_octet_string_takes_one_block() {
+    for length in [100_000, 150_001] {
+        let mut buf = Vec::new();
+        AsnTextEncoder::new(&mut buf).octets(&vec![0x1B; length]);
+        assert!(
+            buf.len() > 2 * length && buf.capacity() - buf.len() < 2 * 78,
+            "{length}"
+        );
+    }
+}

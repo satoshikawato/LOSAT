@@ -1,13 +1,15 @@
-//! The memory that `register` takes for long records and long lines: no block is longer than the
-//! input, and no two blocks of one record's letters are held at a time, so that a record of 2^30
-//! letters and more fits in the 4 GiB of a wasm32 module (docs/web/abi_v2.md §4).
+//! The memory that `register` takes for long records and long lines: beside a record's letters no other
+//! block grows with the input, however the letters lie on lines, so that a record of 2^30 letters and
+//! more fits in the 4 GiB of a wasm32 module (docs/web/abi_v2.md §3).
 //!
 //! No NCBI counterpart: the memory of LOSAT Web's engine.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+use losat::web_adapter::{read_all, BytesReader, FastaInputSource, ReaderConfig, ToTheEnd};
 use losat_web_adapter::input::{double, HostInput};
 use losat_web_adapter::store;
 
@@ -15,6 +17,8 @@ use losat_web_adapter::store;
 static HELD: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static LONGEST: AtomicUsize = AtomicUsize::new(0);
+/// The longest block that there is memory for.
+static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 struct Counted;
 
@@ -26,6 +30,10 @@ fn taken(size: usize) {
 // SAFETY: every call goes to `System` as it came.
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if layout.size() > LIMIT.load(Relaxed) {
+            LONGEST.fetch_max(layout.size(), Relaxed);
+            return std::ptr::null_mut();
+        }
         taken(layout.size());
         System.alloc(layout)
     }
@@ -37,6 +45,10 @@ unsafe impl GlobalAlloc for Counted {
 
     /// A block that grows may move: the old one and the new one count together.
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if size > LIMIT.load(Relaxed) {
+            LONGEST.fetch_max(size, Relaxed);
+            return std::ptr::null_mut();
+        }
         if size > layout.size() {
             taken(size);
             HELD.fetch_sub(layout.size(), Relaxed);
@@ -52,61 +64,151 @@ static ALLOCATOR: Counted = Counted;
 
 const MIB: usize = 1 << 20;
 
-/// `records` records of `letters` letters each, in lines of `width` letters that end with `end`.
-fn fasta(records: usize, letters: usize, width: usize, end: &str) -> Vec<u8> {
-    let line = "ACGTTGCAAC".repeat(width / 10);
-    let mut text = Vec::new();
-    for record in 0..records {
-        text.extend_from_slice(format!(">r{record}{end}").as_bytes());
-        for _ in 0..letters / width {
-            text.extend_from_slice(line.as_bytes());
+/// The memory of one `register` of `text`: the most held at a time, the longest block, and what stays.
+fn registered(program: &str, role: u32, text: Vec<u8>, case: &str) -> (usize, usize, usize) {
+    let input = text.len();
+    double::set(double::Host {
+        inputs: vec![text],
+        window: MIB,
+        ..Default::default()
+    });
+    let before = HELD.load(Relaxed);
+    PEAK.store(before, Relaxed);
+    LONGEST.store(0, Relaxed);
+    let failed = Cell::new(false);
+    let host = HostInput::new(0, input, &failed);
+    let (handle, _) = store::register(program, role, true, false, &host).expect(case);
+    drop(host);
+    let (peak, longest) = (PEAK.load(Relaxed) - before, LONGEST.load(Relaxed));
+    let kept = HELD.load(Relaxed) - before;
+    store::release(handle).unwrap();
+    (peak, longest, kept)
+}
+
+/// `letters` letters in lines of `width`, each with its end of line; runs of 300 upper-case and 200
+/// lower-case letters in turn when `masked`.
+fn lines(letters: usize, width: usize, end: &str, masked: bool) -> Vec<u8> {
+    let mut text = Vec::with_capacity(letters + (letters / width + 1) * end.len());
+    for at in 0..letters {
+        let letter = b"ACGTTGCAAC"[at % 10];
+        text.push(if masked && at % 500 >= 300 {
+            letter.to_ascii_lowercase()
+        } else {
+            letter
+        });
+        if (at + 1) % width == 0 || at + 1 == letters {
             text.extend_from_slice(end.as_bytes());
         }
     }
     text
 }
 
+/// An input whose reader is told that `more` bytes follow those it has.
+struct Longer<'a>(&'a [u8], usize);
+
+impl Read for Longer<'_> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(into)
+    }
+}
+
+impl BytesReader for Longer<'_> {
+    type Growth = ToTheEnd;
+
+    fn left(&self) -> usize {
+        self.0.len() + self.1
+    }
+}
+
 /// One test: the counts are those of the whole process.
 #[test]
 fn a_record_takes_one_block_that_its_input_bounds() {
-    const LETTERS: usize = 12_000_000;
-    for (program, role) in [("blastn", 1), ("blastn", 0), ("tblastn", 1), ("blastp", 1)] {
-        for (records, width, end) in [
-            (1, 80, "\n"),
-            (1, 60, "\r\n"),
-            (3, 80, "\n"),
-            (1, LETTERS, "\n"),
-            (1, LETTERS, "\r"),
-            (3, LETTERS / 3, "\n"),
-        ] {
-            let case = format!("{program} {role}: {records} records in lines of {width}, {end:?}");
-            let text = fasta(records, LETTERS / records, width, end);
+    /// The window, and the buffers of a line and of letters below the length at which a record keeps
+    /// its block (each up to twice that length).
+    const SMALL: usize = 5 * MIB;
+    const ONE: usize = usize::MAX;
+    let shapes: [(&str, &[(usize, usize)]); 9] = [
+        ("lines of 80", &[(12_000_000, 80)]),
+        ("3 in lines of 60", &[(4_000_000, 60); 3]),
+        ("one line", &[(12_000_000, ONE)]),
+        ("3 on one line each", &[(4_000_000, ONE); 3]),
+        (
+            "rising lines",
+            &[(1_500_000, ONE), (3_200_000, ONE), (7_000_000, ONE)],
+        ),
+        (
+            "falling lines",
+            &[(7_000_000, ONE), (3_200_000, ONE), (1_500_000, ONE)],
+        ),
+        (
+            "one line, then wrapped",
+            &[(5_000_000, ONE), (7_000_000, 80)],
+        ),
+        ("two long lines", &[(12_000_000, 6_000_000)]),
+        ("lines of 1.2 million", &[(12_000_000, 1_200_000)]),
+    ];
+    let forms = [("\n", false), ("\r\n", true), ("\r", false)];
+    let programs = [("blastn", 1), ("blastn", 0), ("tblastn", 1), ("blastp", 1)];
+    for (at, (program, role)) in programs.into_iter().enumerate() {
+        for (shape_at, (shape, records)) in shapes.into_iter().enumerate() {
+            let (end, masked) = forms[(at + shape_at) % 3];
+            let case = format!("{program} {role}: {shape}, {end:?}, masked {masked}");
+            let mut text = Vec::new();
+            for &(letters, width) in records {
+                text.extend_from_slice(format!(">r{end}").as_bytes());
+                text.append(&mut lines(letters, width, end, masked));
+            }
+            let letters = records.iter().map(|&(letters, _)| letters).sum::<usize>();
             let input = text.len();
-            double::set(double::Host {
-                inputs: vec![text],
-                window: MIB,
-                ..Default::default()
-            });
-            let before = HELD.load(Relaxed);
-            PEAK.store(before, Relaxed);
-            LONGEST.store(0, Relaxed);
-            let failed = Cell::new(false);
-            let host = HostInput::new(0, input, &failed);
-            let (handle, _) = store::register(program, role, true, false, &host).unwrap();
-            drop(host);
-            let (peak, longest) = (PEAK.load(Relaxed) - before, LONGEST.load(Relaxed));
-            let kept = HELD.load(Relaxed) - before;
-            // The window, and a buffer below the length at which a record keeps it.
-            let small = 4 * MIB;
-            // The block of a long line, which stays for the next one.
-            let line = if width > MIB { input.min(2 * width) } else { 0 };
+            let (peak, longest, kept) = registered(program, role, text, &case);
             assert!(longest <= input, "{case}: a block of {longest} for {input}");
-            assert!(peak <= input + line + small, "{case}: {peak} for {input}");
+            assert!(peak <= input + SMALL, "{case}: {peak} for {input}");
             assert!(
-                (LETTERS..LETTERS + MIB).contains(&kept),
+                (letters..letters + MIB).contains(&kept),
                 "{case}: {kept} kept"
             );
-            store::release(handle).unwrap();
         }
+    }
+
+    // Whatever the record holds, no block for all that follows it stays behind for the records that are
+    // too short to have one of their own.
+    let short = [b">s\n", &lines(900_000, 80, "\n", false)[..]]
+        .concat()
+        .repeat(12);
+    let long = lines(3_000_000, ONE, "\n", false);
+    let blank = [b"ACGT", &vec![b' '; 3_000_000][..], b"\n"].concat();
+    let gap = [&lines(3_000_000, 80, "\n", false)[..], b">?100\nACGT\n"].concat();
+    for (shape, parts) in [
+        ("short first line", [&b">a\nACGT\n"[..], &long]),
+        ("few letters", [b">a\n", &blank]),
+        ("gap line", [b">a\n", &gap]),
+    ] {
+        let text = [parts[0], parts[1], &short].concat();
+        let input = text.len();
+        let (peak, longest, _) = registered("blastn", 1, text, shape);
+        assert!(
+            longest <= input,
+            "{shape}: a block of {longest} for {input}"
+        );
+        assert!(peak <= input + SMALL, "{shape}: {peak} for {input}");
+    }
+
+    // More bytes to come than a block can hold: the request is bounded, and where there is no memory for
+    // it the letters grow as they can.
+    const MORE: usize = 5_000_000_000;
+    let config = ReaderConfig::subject("BLASTN", false, true);
+    for width in [80, ONE] {
+        let text = [b">a\n", &lines(3_000_000, width, "\n", false)[..]].concat();
+        LONGEST.store(0, Relaxed);
+        LIMIT.store(64 * MIB, Relaxed);
+        let mut source = FastaInputSource::from_reader(Longer(&text, MORE), config);
+        let records = read_all(&mut source, &mut |_| Ok(()));
+        LIMIT.store(usize::MAX, Relaxed);
+        assert_eq!(records.unwrap()[0].sequence.len(), 3_000_000);
+        let longest = LONGEST.load(Relaxed);
+        assert!(
+            (64 * MIB..=i32::MAX as usize).contains(&longest),
+            "{longest} asked"
+        );
     }
 }

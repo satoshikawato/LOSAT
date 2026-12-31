@@ -4,26 +4,54 @@
 use std::io::Read;
 
 /// How the reader's buffers of a line and of a record's letters grow, as a type: a reader over an
-/// opened file or a slice (`Doubled`) has none of the code of the other one.
-pub trait Growth {
-    /// A buffer of `reader::SEQ_DATA_KEPT` bytes that needs more takes one block for all that the input
-    /// can still fill (`FastaStream::line_room`, `FastaStream::record_room`).
-    const TO_THE_END: bool;
+/// opened file or a slice (`Doubled`) has none of the code of the other one. No NCBI counterpart
+/// (LOSAT Web's memory; the letters, the lines and their order are the same).
+pub trait Growth: Default {
+    /// The state of `ToTheEnd`; `None` for `Doubled`.
+    fn to_the_end(&mut self) -> Option<&mut ToTheEnd>;
+
+    /// The letters of the record that stand in the block of a long line (`ToTheEnd`), not in the
+    /// reader's buffer of letters.
+    fn letters_in_line(&self) -> Option<usize>;
 }
 
 /// Growth as a `Vec` grows: each new block twice the one before it, both held while it is filled.
+#[derive(Default)]
 pub struct Doubled;
 
 impl Growth for Doubled {
-    const TO_THE_END: bool = false;
+    fn to_the_end(&mut self) -> Option<&mut ToTheEnd> {
+        None
+    }
+
+    fn letters_in_line(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Growth up to the input's end, for a memory of 32-bit addresses: the blocks of a doubling do not fit
 /// beside each other there for a record of 2^30 letters, and no block holds 2^31 bytes.
-pub struct ToTheEnd;
+///
+/// A record of `reader::SEQ_DATA_KEPT` letters or more has one block, taken for all that the input can
+/// still fill (`FastaStream::room_to_the_end`); its end gives back the rest. A line of data that long is
+/// read in that block, behind the letters before it (`FastaStream::long_line`), and becomes letters in
+/// place (`FastaReader::parse_long_line`): no other block is as long as a long line.
+#[derive(Default)]
+pub struct ToTheEnd {
+    /// While a line of data is read: the record's letters. The line's own buffer once the line is long.
+    pub(super) letters: Vec<u8>,
+    /// Set while the line is a long one: how many letters its block starts with.
+    pub(super) in_line: Option<usize>,
+}
 
 impl Growth for ToTheEnd {
-    const TO_THE_END: bool = true;
+    fn to_the_end(&mut self) -> Option<&mut ToTheEnd> {
+        Some(self)
+    }
+
+    fn letters_in_line(&self) -> Option<usize> {
+        self.in_line
+    }
 }
 
 /// A reading of an input from its start that knows how many bytes are left.

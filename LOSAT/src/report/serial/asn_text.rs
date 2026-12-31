@@ -405,7 +405,8 @@ impl Encoder for AsnTextEncoder<'_> {
     /// are written at once: 8 bytes as one copy of their 16 digits (a copy of a length known at
     /// compile time is a few stores), the bytes after the last 8 one by one.
     fn octets(&mut self, value: &[u8]) {
-        // Two digits a byte and an end of line after each `OCTET_WRAP` of them, in one block.
+        // One block: two digits a byte, an end of line after each `OCTET_WRAP` of them, and two lines
+        // for the quotes and for the brackets that close the objects around the string.
         let digits = 2 * value.len();
         self.out
             .reserve(digits + digits / OCTET_WRAP + 2 * OCTET_WRAP);

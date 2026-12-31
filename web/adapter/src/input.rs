@@ -1,7 +1,7 @@
 //! The FASTA inputs of a *register* call (docs/web/abi_v2.md §4): the bytes that the host holds,
 //! which the engine asks for a window at a time (`losat_host.input_read`), holding one window of
-//! each input and, besides it, only the line being read and the deflines that a run's archive needs;
-//! and the texts that an imported strategy carries, which are in the engine's memory.
+//! each input and, besides it, only the line being read (a long one in its record's block, `ToTheEnd`)
+//! and the deflines that a run's archive needs; and the texts that an imported strategy carries, which are in the engine's memory.
 
 use std::cell::{Cell, RefCell};
 use std::io::{self, Read};

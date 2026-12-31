@@ -74,8 +74,9 @@ read more than once), always with `len` > 0 and `offset + len` within the length
 is never read. Any other result says that the host could not read the input: the export stops reading, returns `-1` with
 the error `the host could not read the input`, whatever it made of the bytes before, keeps no handle and emits nothing, and
 the instance goes on. The host then reports its own error (the file's), never that text. The module asks for a window at a
-time and holds one window of each input; of the text it keeps besides only the line being read (a record whose letters are
-on one line is one line) and the deflines that the archive needs (§5, stream 13).
+time and holds one window of each input; of the text it keeps besides only the line being read and the deflines that the
+archive needs (§5, stream 13). A line of letters of more than 1 MiB (a record whose letters are on one line is one line) is
+read where the letters of its record are kept, and becomes letters there, so it takes no memory beside them.
 
 The bytes of an input must be the same at every read of a call: the module may read parts of the text more than once. A
 read that fails because the file changed is a read that the host could not make (`FileReaderSync` in Chromium, and in

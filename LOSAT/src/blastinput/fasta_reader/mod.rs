@@ -14,6 +14,8 @@
 
 pub mod believed;
 mod input_bytes;
+#[cfg(test)]
+mod long_line_tests;
 pub(crate) mod reader;
 pub(crate) mod seq_id;
 pub(crate) mod stream;

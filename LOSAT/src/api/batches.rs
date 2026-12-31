@@ -619,18 +619,20 @@ impl Batches<'_> {
 
     /// Makes the values of `columns` too, for each batch searched from here on:
     /// [`take_columns`](Self::take_columns) gives those that the batch's records do not hold
-    /// ([`Column::in_record`](super::Column::in_record)). The search writes the columns as a
-    /// tabular report, so two things can differ from a batch without columns.
-    /// `Batch::diagnostics` is the standard error of the command line with
-    /// `-outfmt "6 std <columns>"`: a taxonomy name without a taxonomy database (`taxdb`) adds
-    /// NCBI's warning. And a batch fails where that report fails.
+    /// ([`Column::in_record`](super::Column::in_record)). A value is the text or the number of its
+    /// column in the command line's `-outfmt "6 std <columns>"`, and the batches are those of a
+    /// search without columns, with two exceptions:
     ///
-    /// A value is the text or the number of its column in that report, whatever the other columns
-    /// are, with two exceptions. Where `sscinames` or `scomnames` is asked for, it is that of a
-    /// report with `staxids` too, which has an entry for each taxid without a name. And a subject
-    /// that the report cannot look up has a row as NCBI BLAST+ writes it, with `frames` `0/0`, an
-    /// empty `btop` and the title of the subject before it; `sallseqid`, `sallgi` and `sallacc` can
-    /// fail this way where the other columns do not.
+    /// - A batch fails where that report fails: `sallacc`, for example, where a definition line of
+    ///   a subject has no Seq-id.
+    /// - `Batch::diagnostics` has that report's warnings: the one of a taxonomy name without a
+    ///   taxonomy database (`taxdb`).
+    ///
+    /// `sscinames` and `scomnames` have an entry for each taxid, `N/A` where it has no name, as
+    /// the report has with `staxids` beside them. A subject that the report cannot look up has the
+    /// row that NCBI BLAST+ writes for it, with `frames` `0/0`, an empty `btop` and the title of
+    /// the subject before it; `sallseqid`, `sallgi` and `sallacc` can fail this way where the
+    /// other columns do not.
     ///
     /// ```no_run
     /// use losat::api::{read_inputs, run_batches, validate, Column, ColumnData, Columns, Inputs};
@@ -656,10 +658,9 @@ impl Batches<'_> {
     /// # }
     /// ```
     pub fn with_columns(mut self, columns: Columns) -> Self {
-        self.columns = Some(Box::new(BatchColumns {
-            columns,
-            values: None,
-        }));
+        let program = self.search.program();
+        let columns = BatchColumns::new(columns, program, &self.inputs);
+        self.columns = Some(Box::new(columns));
         self
     }
 
@@ -875,7 +876,7 @@ impl Batches<'_> {
         let mut report = io::sink();
         // The reports of the columns that the records do not hold (`with_columns`).
         let mut column_reports = self.columns.as_ref().map(|asked| {
-            let writers = asked.columns.writers();
+            let writers = asked.report.writers();
             let rows = RowRanges::new(&writers);
             (writers, rows)
         });
@@ -894,7 +895,7 @@ impl Batches<'_> {
                         part: |batch| batch.parts.current(),
                         rows,
                     };
-                    (asked.columns.outputs(writers), &mut with_rows)
+                    (asked.report.outputs(writers), &mut with_rows)
                 }
                 _ => (
                     vec![FormatOutput {
@@ -959,13 +960,15 @@ impl Batches<'_> {
         };
         let mut hsps = finished.hsps;
         if let Some((asked, (writers, rows))) = self.columns.as_mut().zip(column_reports) {
-            let cut = asked.columns.cut(writers, rows, &hsps, &finished.lengths);
+            let cut =
+                asked
+                    .report
+                    .cut(&asked.columns, writers, rows, hsps.len(), &finished.lengths);
             match cut {
                 Ok(values) => asked.values = Some(values),
-                Err(fault) => {
+                Err(error) => {
                     self.failed_diagnostics = bytes;
-                    let fault = format!("internal error in the search's columns: {fault}");
-                    return Err(Error::Search(fault.into()));
+                    return Err(error);
                 }
             }
         }

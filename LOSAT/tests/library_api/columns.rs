@@ -24,10 +24,10 @@ fn check_report_columns(
 }
 
 /// The library's search of `query` (the file's bytes) against `subject` (`-subject`'s file) or
-/// the database `db`, batch by batch with the columns `names`: each row of
-/// `-outfmt 6` with `score`, those columns and `ppos` is the command line's, and the batches are
-/// those of a search without columns, those of packed records too (blastn). Gives the report and the
-/// number of batches.
+/// the database `db`, batch by batch with the columns `names`: the rows of
+/// `-outfmt "6 std score <names> ppos"` after the fields of `std` are the command line's, and the
+/// batches are those of a search without columns, also those of packed records (blastn) and with a
+/// column alone. Gives the report and the number of batches.
 fn check_columns(
     names: &[&str],
     program: Program,
@@ -70,20 +70,10 @@ fn check_columns(
     };
     let columns = Columns::parse(names).unwrap();
     assert_eq!(columns.iter().count(), names.len());
-    let mut plain = run_batches(&search, inputs).unwrap();
-    let mut batches = run_batches(&search, inputs)
-        .unwrap()
-        .with_columns(columns.clone());
-    let (mut report, mut diagnostics, mut count) = (Vec::new(), Vec::new(), 0);
-    while let Some(batch) = batches.next() {
-        let batch = batch.unwrap_or_else(|error| panic!("{context}: {error}"));
-        let mut without = plain.next().unwrap().unwrap();
-        without.diagnostics.clone_from(&batch.diagnostics);
-        assert!(without == batch, "{context}: batch {count}");
+    let of_all = with_columns(&search, inputs, &columns);
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    for (batch, values) in &of_all {
         diagnostics.extend_from_slice(&batch.diagnostics);
-        count += 1;
-        let values = batches.take_columns().unwrap();
-        assert_eq!(values.len(), batch.hsps.len(), "{context}");
         for (at, hsp) in batch.hsps.iter().enumerate() {
             report.extend_from_slice(hsp.raw_score.to_string().as_bytes());
             for name in names {
@@ -106,11 +96,10 @@ fn check_columns(
             report.extend_from_slice(format!("\t{ppos:.2}\n").as_bytes());
         }
     }
-    assert!(plain.next().is_none(), "{context}");
-    let whole = cli(&format!("6 score {} ppos", names.join(" ")));
+    let whole = cli(&format!("6 std score {} ppos", names.join(" ")));
     let rows: Vec<u8> = rows(&whole.stdout)
         .into_iter()
-        .flat_map(|row| whole.stdout[row].to_vec())
+        .flat_map(|row| after_std(&whole.stdout[row]).to_vec())
         .collect();
     assert!(
         report == rows,
@@ -118,7 +107,7 @@ fn check_columns(
         String::from_utf8_lossy(&report),
         String::from_utf8_lossy(&rows)
     );
-    if count == 1 {
+    if of_all.len() == 1 {
         let stderr = cli(&format!("6 std {}", names.join(" "))).stderr;
         assert_eq!(
             String::from_utf8_lossy(&diagnostics),
@@ -126,8 +115,6 @@ fn check_columns(
             "{context}"
         );
     }
-    // A column asked for alone has the value that it has among all.
-    let of_all: Vec<(Batch, ColumnValues)> = with_columns(&search, inputs, &columns);
     if program == Program::Blastn {
         let packed = |bytes: &[u8]| PackedRecords::read(program, bytes).unwrap();
         let (queries, subjects) = (packed(&query_bytes), packed(&subject_bytes));
@@ -138,6 +125,7 @@ fn check_columns(
         let packed = with_columns(&search, packed, &columns);
         assert!(packed == of_all, "{context}: packed records");
     }
+    // A column asked for alone has the value that it has among all.
     for name in [
         "frames",
         "sscinames",
@@ -145,6 +133,8 @@ fn check_columns(
         "sskingdom",
         "sallacc",
         "stitle",
+        "btop",
+        "qcovs",
     ] {
         if !names.contains(&name) {
             continue;
@@ -156,23 +146,147 @@ fn check_columns(
             assert_eq!(alone.get(column), all.get(column), "{context}: {name}");
         }
     }
-    (report, count)
+    (report, of_all.len())
 }
 
-/// Every batch of a search with `columns`, and its columns.
+/// The fields of the report row `row` after the twelve of `std`, whose ids hold no tab.
+fn after_std(row: &[u8]) -> &[u8] {
+    row.splitn(13, |&byte| byte == b'\t').nth(12).unwrap()
+}
+
+/// Every batch of a search with `columns`, and its columns. Each batch is that of the search
+/// without columns, but for the warning of a missing taxonomy database.
 fn with_columns(
     search: &losat::api::Search,
     inputs: Inputs,
     columns: &Columns,
 ) -> Vec<(Batch, ColumnValues)> {
+    let context = format!(
+        "{} {:?}",
+        search.program(),
+        columns.iter().map(Column::name).collect::<Vec<_>>()
+    );
+    let mut plain = run_batches(search, inputs).unwrap();
     let mut batches = run_batches(search, inputs)
         .unwrap()
         .with_columns(columns.clone());
-    std::iter::from_fn(|| {
-        let batch = batches.next()?.unwrap();
-        Some((batch, batches.take_columns().unwrap()))
+    let all: Vec<(Batch, ColumnValues)> = std::iter::from_fn(|| {
+        let batch = batches
+            .next()?
+            .unwrap_or_else(|error| panic!("{context}: {error}"));
+        let mut without = plain.next().unwrap().unwrap();
+        without.diagnostics.clone_from(&batch.diagnostics);
+        assert!(without == batch, "{context}\n{without:?}\n{batch:?}");
+        let values = batches.take_columns().unwrap();
+        assert_eq!(values.len(), batch.hsps.len(), "{context}");
+        Some((batch, values))
     })
-    .collect()
+    .collect();
+    assert!(plain.next().is_none(), "{context}");
+    all
+}
+
+/// The columns change no record of a batch, and no search is refused for them that is taken
+/// without them: titles that a second report would read again (`tchar/tc_n`, row
+/// `db.tchar.blastn.6t`), database sequences that share an id, whose identities the report counts
+/// on the letters of the first (`kb12i/nv6`, row `db.kb12i.tblastn.nv6.ab.f6s`), and HSPs of the
+/// length 0 (rows `db.x2g.bx.s1.subj.6i` and `.s1w.subj.6d`).
+#[test]
+fn columns_change_no_batch() {
+    let ungapped = [
+        "-ungapped",
+        "-window_size",
+        "0",
+        "-comp_based_stats",
+        "0",
+        "-seg",
+        "no",
+        "-word_size",
+        "3",
+        "-threshold",
+        "3",
+        "-evalue",
+        "1e5",
+    ];
+    for (program, query, subject, options) in [
+        (
+            Program::Blastn,
+            "db_search/tchar/tc_q1.fna",
+            Err("db_search/tchar/tc_n"),
+            &[][..],
+        ),
+        (
+            Program::Tblastn,
+            "db_search/kb12i/pq6_ab.faa",
+            Err("db_search/kb12i/nv6"),
+            &["-evalue", "1e-5"],
+        ),
+        (
+            Program::Blastx,
+            "fasta/outfmt0/x2g_s1_q.fna",
+            Ok("fasta/outfmt0/x2g_s1_s.faa"),
+            &ungapped,
+        ),
+        (
+            Program::Blastx,
+            "fasta/outfmt0/x2g_s1w_q.fna",
+            Ok("fasta/outfmt0/x2g_s1o_s.faa"),
+            &ungapped,
+        ),
+    ] {
+        let query = engine_tests(query);
+        let query = Path::new(&query);
+        let (file, db) = (subject.map(engine_tests), subject.map_err(engine_tests));
+        let subject = match (&file, &db) {
+            (Ok(file), _) => Ok(Path::new(file)),
+            (_, Err(db)) => Err(&**db),
+            _ => unreachable!(),
+        };
+        check_report_columns(program, query, subject, None, options);
+        for names in [
+            &["stitle"][..],
+            &["sseqid"],
+            &["frames"],
+            &["qcovs", "qcovhsp"],
+            &["stitle", "sallseqid", "btop"],
+        ] {
+            let (report, _) = check_columns(names, program, query, subject, None, options);
+            assert!(!report.is_empty(), "{program}");
+        }
+    }
+}
+
+/// A search that is refused without columns is refused with them, with the same error: an
+/// alignment file whose query NCBI cannot read as a protein (`-in_msa`, row
+/// `db.ps.inmsa.f.fa.mol.other.7`), and a query whose Seq-id a database sequence has
+/// (`-parse_deflines`, row `db.rf2.seen.tn.6i`).
+#[test]
+fn a_search_refused_without_columns_is_refused_with_them() {
+    let msa = engine_tests("fixtures/msa/ps6b_fa_mol_other.aln");
+    let query = std::fs::read(engine_tests("db_search/pdbchain/q_pdb1ab1.faa")).unwrap();
+    let psiblast = validate(Program::Psiblast, &[]).unwrap();
+    let tblastn = validate(Program::Tblastn, &["-parse_deflines"]).unwrap();
+    let (queries, _) = read_inputs(&tblastn, &query, b"").unwrap();
+    let (paja, pdb) = (
+        engine_tests("db_search/paja"),
+        engine_tests("db_search/pdbchain/pdbnthrow"),
+    );
+    for (search, inputs) in [
+        (&psiblast, Inputs::msa_database(msa.as_ref(), &paja)),
+        (&tblastn, Inputs::database(&queries, &pdb)),
+    ] {
+        let mut plain = run_batches(search, inputs).unwrap();
+        let refused = plain.next().unwrap().unwrap_err();
+        for names in [&["stitle"][..], &["qcovs"], &["btop"], &["sblastname"]] {
+            let mut batches = run_batches(search, inputs)
+                .unwrap()
+                .with_columns(Columns::parse(names).unwrap());
+            assert_eq!(batches.next().unwrap(), Err(refused.clone()), "{names:?}");
+            assert!(batches.take_columns().is_none());
+            assert_eq!(batches.failed_diagnostics(), plain.failed_diagnostics());
+            assert!(batches.next().is_none());
+        }
+    }
 }
 
 /// Plan docs/losat_library_surface_plan.md 18.2 row 7: every column of `-outfmt 6` that the
@@ -335,22 +449,16 @@ fn columns_of_a_subject_whose_load_throws_in_a_child() {
                 report.push(b'\n');
             }
         }
-        // `length` opens the counts, without which `frames` is `0/0` in every row.
         let output = command(env!("CARGO_BIN_EXE_losat"))
             .args([program.name(), "-query", &query, "-db", &db])
             .args(options)
-            .args(["-outfmt", &format!("6 length {}", names.join(" "))])
+            .args(["-outfmt", &format!("6 std {}", names.join(" "))])
             .output()
             .expect("run the command line");
         let rows: Vec<u8> = output
             .stdout
             .split_inclusive(|&byte| byte == b'\n')
-            .flat_map(|row| {
-                row.splitn(2, |&byte| byte == b'\t')
-                    .nth(1)
-                    .unwrap()
-                    .to_vec()
-            })
+            .flat_map(|row| after_std(row).to_vec())
             .collect();
         assert!(!rows.is_empty());
         assert_eq!(
@@ -545,16 +653,33 @@ fn columns_of_unusual_titles_and_taxa_in_a_child() {
         let (report, _) = check_report_columns(program, &query, Err(plain), None, &[]);
         shows(&report, b"a title, with a comma\t");
         let parsed = parsed.to_str().unwrap();
+        // One super kingdom with a tab has its text; two in a row have no one reading.
+        let tabs = std::env::var_os("BLASTDB")
+            .is_some_and(|path| path.to_string_lossy().ends_with("tabs4"));
+        let names: Vec<&str> = REPORT_COLUMNS
+            .split_whitespace()
+            .filter(|&name| !tabs || name != "sskingdoms")
+            .collect();
+        if tabs {
+            let search = validate(program, &[]).unwrap();
+            let bytes = std::fs::read(&query).unwrap();
+            let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+            let mut batches = run_batches(&search, Inputs::database(&queries, parsed))
+                .unwrap()
+                .with_columns(Columns::parse(["sskingdom", "sskingdoms"]).unwrap());
+            let error = batches.next().unwrap().unwrap_err().to_string();
+            assert!(error.contains("without one reading"), "{error}");
+            assert!(batches.take_columns().is_none() && batches.next().is_none());
+        }
         for options in [&[][..], &["-parse_deflines", "-query_loc", "5-60"]] {
-            let (report, _) = check_report_columns(program, &query, Err(parsed), None, options);
+            let subject = Err(parsed);
+            let (report, _) = check_columns(&names, program, &query, subject, None, options);
             shows(&report, b"first title<>second title<>");
             shows(&report, b"\t9606;10090;999999\t");
             if std::env::var_os("BLASTDB").is_some() {
                 shows(&report, b"Homo sapiens;Mus musculus;N/A");
             }
-            if std::env::var_os("BLASTDB")
-                .is_some_and(|path| path.to_string_lossy().ends_with("tabs4"))
-            {
+            if tabs {
                 shows(&report, b"Eukaryota\textra");
             }
         }

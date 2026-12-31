@@ -1,15 +1,29 @@
 use super::*;
-use crate::api::{run_batches, run_collect, validate, FastaRecord, Inputs, Program};
+use crate::api::{run_batches, run_collect, validate, HspRecord};
 
 const PROTEIN: &[u8] = b"MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
 
-fn outfmts(names: &[&str]) -> Vec<String> {
-    Columns::parse(names)
-        .unwrap()
-        .outfmts
-        .into_iter()
-        .map(|outfmt| String::from_utf8(outfmt).unwrap())
-        .collect()
+/// The report of the columns `names` in a search of the record `query` by `program` against the
+/// record `subject` or, without one, a database.
+fn report_of(
+    names: &[&str],
+    program: Program,
+    query: &FastaRecord,
+    subject: Option<&FastaRecord>,
+) -> ColumnReport {
+    let query = std::slice::from_ref(query);
+    let inputs = match subject {
+        Some(subject) => Inputs::new(query, std::slice::from_ref(subject)),
+        None => Inputs::database(query, "db"),
+    };
+    let columns = Columns::parse(names).unwrap();
+    ColumnReport::of(&columns.cut, program, &inputs)
+}
+
+/// The `-outfmt` values of `report`.
+fn outfmts(report: &ColumnReport) -> Vec<String> {
+    let text = |outfmt: &Vec<u8>| String::from_utf8(outfmt.clone()).unwrap();
+    report.outfmts.iter().map(text).collect()
 }
 
 fn text(column: &str, values: &ColumnValues) -> Vec<Vec<u8>> {
@@ -44,26 +58,75 @@ fn every_field_is_in_the_record_or_in_the_report() {
     let columns = Columns::parse(&all).unwrap();
     assert_eq!(columns.asked.len(), 50);
     assert_eq!(columns.cut.len(), 26);
-    let mut held: Vec<usize> = columns.fields.iter().flatten().copied().collect();
+    let record = FastaRecord::new("Query_1", b"q", PROTEIN);
+    let report = report_of(&all, Program::Blastp, &record, None);
+    let mut held: Vec<usize> = report.fields.iter().flatten().copied().collect();
     held.sort_unstable();
     assert_eq!(held, (0..26).collect::<Vec<usize>>());
+    assert_eq!(report.fields.len(), 26 + STD_FIELDS.len());
 }
 
+/// The report is `6 std` and the columns asked for. It is written with commas too only where the
+/// caller's records hold a tab that two or more of its fields may show.
 #[test]
-fn the_fields_that_may_hold_a_tab_stand_last() {
-    assert!(outfmts(&["std", "ppos", "qseq"]).is_empty());
-    assert_eq!(outfmts(&["frames"]), ["6 length frames saccver"]);
-    assert_eq!(
-        outfmts(&["stitle", "btop", "sscinames", "sskingdom"]),
+fn the_comma_report_is_there_for_tabs_of_the_callers_records() {
+    use Program::{Blastn, Blastp, Tblastx};
+    let numbers = "pident length mismatch gapopen qstart qend sstart send evalue bitscore";
+    let std = format!("6 qaccver saccver {numbers}");
+    let plain = FastaRecord::new("Query_1", b"q a title", b"ACGT");
+    let in_id = FastaRecord::new("Query_1", b" q\tr a title", b"ACGT");
+    let in_title = FastaRecord::new("Query_1", b"q a\ttitle", b"ACGT");
+    let in_local_id = FastaRecord::new("a\tb", b"", b"ACGT");
+    let in_letters = FastaRecord::new("Query_1", b"q", b"AC\tGT");
+    let of = |names: &[&str], program, query, subject| -> Vec<String> {
+        outfmts(&report_of(names, program, query, subject))
+    };
+    let none: [String; 0] = [];
+    assert_eq!(of(&["std", "ppos", "qseq"], Blastp, &in_id, None), none);
+    // No column that may hold a tab: the ids of `std` stand last and are not cut.
+    let last = format!("6 {numbers} staxids scomnames frames qaccver saccver");
+    for query in [&plain, &in_id] {
+        let names = ["scomnames", "frames"];
+        assert_eq!(of(&names, Tblastx, query, Some(&in_id)), [&*last]);
+    }
+    // Records without a tab, and a database's ids and titles.
+    let names = ["stitle", "btop", "sskingdom", "sseqid"];
+    let one = format!("{std} stitle btop sskingdom sseqid");
+    assert_eq!(of(&names, Blastn, &plain, Some(&plain)), [&*one]);
+    let one = format!("{std} stitle btop sseqid sskingdom");
+    for query in [&plain, &in_title] {
+        assert_eq!(of(&names, Blastn, query, None), [&*one]);
+    }
+    // One field alone may hold the tab.
+    let one = format!("6 qaccver saccver {numbers} qcovs stitle");
+    let report = report_of(&["stitle", "qcovs"], Blastp, &plain, Some(&in_title));
+    assert_eq!(outfmts(&report), [&*one]);
+    assert!(report.one_reading);
+    let one = format!("6 saccver {numbers} stitle qaccver");
+    assert_eq!(of(&["stitle"], Blastp, &in_id, None), [&*one]);
+    // The letters: BLASTN alone writes them as they are.
+    let one = format!("{std} staxid btop");
+    assert_eq!(of(&["btop", "staxid"], Blastn, &in_letters, None), [&*one]);
+    let one = format!("{std} btop staxid");
+    assert_eq!(of(&["btop", "staxid"], Tblastx, &in_letters, None), [&*one]);
+    // Two fields.
+    let both = |safe: &str, last: &str| {
         [
-            "6 length staxids btop sscinames saccver stitle sskingdom",
-            "10 length staxids btop sscinames saccver stitle sskingdom"
+            format!("6 {safe} {last}"),
+            format!("10 {} length {last}", safe.split(' ').next().unwrap()),
         ]
-    );
-    assert_eq!(
-        outfmts(&["staxids", "scomnames"]),
-        ["6 length staxids scomnames saccver"]
-    );
+    };
+    for query in [&in_id, &in_local_id] {
+        let names = ["qseqid", "stitle"];
+        let safe = format!("saccver {numbers} stitle");
+        assert_eq!(
+            of(&names, Blastp, query, None),
+            both(&safe, "qaccver qseqid")
+        );
+    }
+    let safe = format!("qaccver {numbers}");
+    let two = both(&safe, "saccver stitle");
+    assert_eq!(of(&["stitle"], Blastp, &plain, Some(&in_id)), two);
 }
 
 /// The reports of one search give the same answer for a subject whose load throws
@@ -73,19 +136,60 @@ fn psiblasts_reports_have_one_answer_for_a_failed_load() {
     use crate::blastinput::app::Program as App;
     use crate::report::archive::options::RequestKind;
     use crate::report::db_subject::FormatThrow;
-    let all = Columns::parse(crate::report::tabular::field_names().map(|(name, _)| name)).unwrap();
-    let of = |outfmt: &[u8]| {
-        format!(
-            "{:?}",
-            FormatThrow::of_outfmt(outfmt, App::Blastp, RequestKind::Psiblast, false)
-        )
+    let all: Vec<&str> = crate::report::tabular::field_names()
+        .map(|(name, _)| name)
+        .collect();
+    let of = |outfmt: &str| {
+        let kind = RequestKind::Psiblast;
+        let throw = FormatThrow::of_outfmt(outfmt.as_bytes(), App::Blastp, kind, false);
+        format!("{throw:?}")
     };
-    let std = of(b"6");
-    assert_eq!(all.outfmts.len(), 2);
-    for outfmt in &all.outfmts {
-        let shown = String::from_utf8_lossy(outfmt);
-        assert_eq!(of(outfmt), std, "{shown}");
+    let query = FastaRecord::new("Query_1", b"q\tr", PROTEIN);
+    for names in [&all[..], &["qacc"], &["qcovs"]] {
+        let report = report_of(names, Program::Psiblast, &query, None);
+        let reports = if names == ["qcovs"] { 1 } else { 2 };
+        assert_eq!(report.outfmts.len(), reports);
+        for outfmt in outfmts(&report) {
+            assert_eq!(of(&outfmt), of("6"), "{outfmt}");
+        }
     }
+}
+
+/// A row with more tabs than its fields leave: the one field that may hold them has them; where
+/// two may and no row with commas tells them apart, there is an error, not a guess.
+#[test]
+fn a_row_with_a_tab_from_elsewhere_is_no_guess() {
+    let record = FastaRecord::new("Query_1", b"q", PROTEIN);
+    let split = |names: &[&str], end: &[u8]| -> Result<Vec<Vec<u8>>, Error> {
+        let report = report_of(names, Program::Blastp, &record, None);
+        assert_eq!(report.outfmts.len(), 1);
+        let row = [&b"q\ts\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t"[..], end].concat();
+        let mut values = Vec::new();
+        report.split(&row, || None, &mut values)?;
+        Ok(values[12..].iter().map(|value| value.to_vec()).collect())
+    };
+    let values = |values: &[&[u8]]| {
+        values
+            .iter()
+            .map(|value| value.to_vec())
+            .collect::<Vec<_>>()
+    };
+    let one = split(&["sskingdom", "staxid"], b"9606\tA\tB").unwrap();
+    assert_eq!(one, values(&[b"9606", b"A\tB"]));
+    let two = split(&["sskingdom", "sskingdoms"], b"A\tB").unwrap();
+    assert_eq!(two, values(&[b"A", b"B"]));
+    for (names, end) in [
+        (&["sskingdom", "sskingdoms"][..], &b"A\tB\tA"[..]),
+        (&["stitle", "sseqid"], b"a\ttitle\tid"),
+    ] {
+        let error = split(names, end).unwrap_err().to_string();
+        assert!(error.contains("without one reading"), "{error}");
+        assert!(
+            error.ends_with(std::str::from_utf8(end).unwrap()),
+            "{error}"
+        );
+    }
+    assert!(split(&["stitle", "sseqid"], b"title").is_err());
 }
 
 /// The delimiters are the bytes that differ, whatever tabs and commas the values hold; rows that
@@ -115,7 +219,9 @@ fn the_two_rows_of_an_hsp_split_each_other() {
 /// Of the report with commas, only the rows that hold a tab are kept.
 #[test]
 fn the_comma_rows_without_a_tab_are_not_kept() {
-    let mut writers = Columns::parse(["stitle"]).unwrap().writers();
+    let record = FastaRecord::new("Query_1", b"q\tr", PROTEIN);
+    let mut writers = report_of(&["qacc"], Program::Blastp, &record, None).writers();
+    assert_eq!(writers.len(), 2);
     for writer in &mut writers {
         writer.write_all(b"1,a,b\n").unwrap();
         writer.write_all(b"1,a\t,b\n").unwrap();
@@ -234,6 +340,57 @@ fn a_tab_in_an_id_or_a_title_moves_no_value() {
             }
             assert!(!whole.is_empty());
             assert_eq!(report, &whole, "{program} {name}");
+        }
+    }
+}
+
+/// BLASTN writes the letters of a caller's record as they are, a tab too, in `btop`; the batch is
+/// that of a search without columns, and the columns beside `btop` keep their values.
+#[test]
+fn a_tab_among_the_letters_moves_no_value() {
+    let letters: Vec<u8> = (0..6u64)
+        .flat_map(|at| (0..50u64).map(move |n| (n * n * 7 + at * n * 13 + at) % 251))
+        .map(|n| b"ACGT"[(n % 4) as usize])
+        .collect();
+    let mut tabbed = letters.clone();
+    tabbed[150] = b'\t';
+    let query = [FastaRecord::new("Query_1", b"q", &tabbed)];
+    let subject = [FastaRecord::new("Subject_1", b"s\t1 title", &letters)];
+    let search = validate(Program::Blastn, &[]).unwrap();
+    let inputs = Inputs::new(&query, &subject);
+    let plain: Vec<_> = run_batches(&search, inputs)
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!((plain.len(), plain[0].hsps.len()), (1, 1));
+    let whole = run_collect(&search, inputs, &["6 std btop"]).unwrap();
+    let row = whole.reports[0].bytes.strip_suffix(b"\n").unwrap();
+    // `std` holds the subject's id, with a tab.
+    let btop = row.splitn(14, |&byte| byte == b'\t').last().unwrap();
+    assert!(btop.contains(&b'\t'), "{}", String::from_utf8_lossy(btop));
+    for names in [
+        &["btop"][..],
+        &["btop", "staxid"],
+        &["btop", "stitle", "sacc", "qacc", "qcovs"],
+    ] {
+        let mut batches = run_batches(&search, inputs)
+            .unwrap()
+            .with_columns(Columns::parse(names).unwrap());
+        assert_eq!(batches.next().unwrap().unwrap(), plain[0], "{names:?}");
+        let values = batches.take_columns().unwrap();
+        for &name in names {
+            let own = match name {
+                "btop" => btop,
+                "stitle" => b"s\t1 title",
+                "sacc" => b"s\t1",
+                "qacc" => b"q",
+                _ => {
+                    let column = values.get(Column::from_name(name).unwrap()).unwrap();
+                    assert!(matches!(column, ColumnData::Int(numbers) if numbers.len() == 1));
+                    continue;
+                }
+            };
+            assert_eq!(text(name, &values), [own], "{names:?} {name}");
         }
     }
 }

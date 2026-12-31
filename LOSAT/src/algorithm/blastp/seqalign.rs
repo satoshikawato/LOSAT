@@ -67,10 +67,9 @@ impl EngineCounts {
     /// Seq-align writes it as it is (the program is `eBlastTypePhiBlastp`, also for psiblast
     /// `-phi_pattern`, so the psiblast `0` to `-1` does not apply). The reports read 0
     /// where NCBI does (a table of `nident` alone opens no alignment for it, so a query found by a
-    /// subject's id is not read; the sorts by identity read none, `hit_sort`), but a table
-    /// prints it only where the letters shown are another record's
-    /// (`TabularSpec::keeps_engine_count`): the rows show the count of the letters
-    /// (`TabularSpec::shows_counts`).
+    /// subject's id is not read; the sorts by identity read none, `hit_sort`). A table's row shows
+    /// the count of its letters instead (`TabularSpec::shows_counts`), and the 0 only where the
+    /// letters shown are another record's (`TabularSpec::keeps_engine_count`).
     pub(crate) fn of_call(phi: bool) -> Self {
         Self {
             saved: Vec::new(),

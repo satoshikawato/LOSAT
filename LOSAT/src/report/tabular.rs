@@ -734,7 +734,8 @@ impl TabularSpec {
     /// `num_ident` identities (the engine's count): one of its fields, or `nident` with
     /// identities. The block reads the sequences, so this tells which rows meet a load or a read
     /// that throws. LOSAT's row shows its counts whatever the engine's count is
-    /// ([`TabularSpec::shows_counts`]).
+    /// ([`TabularSpec::shows_counts`]), but those of another record's letters
+    /// ([`TabularSpec::keeps_engine_count`]).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
     /// Inline, and the count by reference so that it is read only where the condition reaches it:
@@ -770,7 +771,8 @@ impl TabularSpec {
     /// out masked letters and is 0 for the HSPs that the engine did not count (PHI-BLAST's,
     /// RPS-BLAST's raw lists): it prints 0 for an HSP whose identities `pident` in the same table
     /// shows. LOSAT prints the count (`PD-LOSAT-NCBI-DEFECTS`, `nident`
-    /// as the only column of the alignment).
+    /// as the only column of the alignment), but not one of another record's letters
+    /// ([`TabularSpec::keeps_engine_count`]).
     #[inline]
     pub fn shows_counts(&self) -> bool {
         self.opens_counts(&1)

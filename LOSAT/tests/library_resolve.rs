@@ -179,11 +179,15 @@ fn resolved(program: Program, database: &str) -> Result<ResolvedDatabase, Error>
     resolve_database(&search, Inputs::database(&[], database), &mut Vec::new())
 }
 
+fn metadata(name: &str, protein: bool) -> std::process::Output {
+    let kind = if protein { "prot" } else { "nucl" };
+    losat(&["blastdbcmd", "-db", name, "-dbtype", kind, "-metadata"])
+}
+
 /// Checks the values of `database` against `losat blastdbcmd`'s, and that its volumes and alias
 /// files are there and are those of `files`.
 fn check_values(database: &ResolvedDatabase, name: &str, protein: bool) {
-    let kind = if protein { "prot" } else { "nucl" };
-    let output = losat(&["blastdbcmd", "-db", name, "-dbtype", kind, "-metadata"]);
+    let output = metadata(name, protein);
     assert!(output.status.success(), "{name}: {output:?}");
     let document = String::from_utf8(output.stdout).unwrap();
     assert_eq!(printed(database), of_document(&document), "{name}");
@@ -302,9 +306,11 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
         }
     }
     assert_eq!(checked, 24);
-    // Every alias file of the id lists: `-metadata` reads no list, so it is compared where the
-    // search opens the database.
+    // Every alias file of the id lists. Where the alias file gives its counts (`late`), a search
+    // reads the list at its first request of sequences, after its opening, and `-metadata` reads
+    // it too: a list that is missing or damaged is an error of these two alone.
     let mut resolutions = [0, 0];
+    let mut late = Vec::new();
     let mut names: Vec<String> = std::fs::read_dir(tests_dir().join("db_search/idlist"))
         .unwrap()
         .filter_map(|file| {
@@ -320,9 +326,14 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
         let (searched, written) = searched(Program::Blastp, &[], name);
         match result {
             Ok(database) => {
-                check_values(&database, name, true);
                 assert!(written.starts_with(&lines), "{name}");
-                resolutions[0] += 1;
+                if metadata(name, true).status.success() {
+                    check_values(&database, name, true);
+                    resolutions[0] += 1;
+                } else {
+                    assert!(searched.is_err(), "{name}");
+                    late.push(&**name);
+                }
             }
             Err(error) => {
                 assert_eq!((Err(error), lines), (searched, written), "{name}");
@@ -334,6 +345,10 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
         resolutions[0] > 20 && resolutions[1] > 5,
         "{resolutions:?} of {}",
         names.len()
+    );
+    assert_eq!(
+        late,
+        ["g_hashl", "g_missl", "g_sqml", "g_til", "g_txel", "g_txml", "gu_gil"]
     );
 }
 
@@ -529,9 +544,9 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
         failed.len(),
         failed.join("\n")
     );
-    // The two cases of a taxid list without the taxonomy file: a warning, and the database
-    // resolves.
-    assert_eq!(warned, 2 * Program::ALL.len());
+    // The two cases of a taxid list without the taxonomy file, and the text list of Seq-ids: a
+    // warning, and the database resolves.
+    assert_eq!(warned, 3 * Program::ALL.len());
 }
 
 /// A search strategy's database resolves as the one of its name, with the running program's names

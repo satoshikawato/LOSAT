@@ -101,8 +101,9 @@ pub struct ResolvedDatabase {
 /// - Errors and warnings of the other options (`-matrix`, `-word_size`, `-outfmt`), which `run`
 ///   may report before those of the database, the warnings of a search strategy's import, and
 ///   LOSAT's refusals that depend on a report's format or on the word size are the search's alone.
-/// - The lines that a search writes at its first request of sequences (those of an alias file's id
-///   list, where the alias file gives its counts) are not in `diagnostics`.
+/// - The id list of an alias file that gives its counts (`NSEQ` and `LENGTH`), which a search reads
+///   at its first request of sequences, is not read. Its lines are not in `diagnostics`, and a
+///   list that is missing or damaged is no error here: the search fails at its start.
 /// - Nothing stays open or locked: a search sees files that changed after this call.
 /// - `-dryrun` changes nothing here: the database is resolved.
 pub fn resolve_database(

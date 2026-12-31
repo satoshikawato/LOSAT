@@ -15,15 +15,18 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 use std::process::Output;
 
-mod temp_support;
-use temp_support::{empty_home, unique_dir, TempFile, TempPath};
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+#[cfg(target_os = "linux")]
+use crate::support::fasta;
+use crate::support::temp::empty_home;
+#[cfg(target_os = "linux")]
+use crate::support::temp::expected_losat_bytes;
+#[cfg(unix)]
+use crate::support::test_file;
+use crate::support::{crate_dir, fixture, TempFile, TempPath};
 
 /// One `losat psiblast -db tests/db_search/paja -query tests/fasta/psiblast/<query>
 /// -save_pssm_after_last_round <args>` from `LOSAT/`, with `HOME` the empty directory `home` and
-/// without the variables that change a search (`LOSAT_BLASTX_WORKER_LOG` stays: an
-/// `--all-features` binary writes its probe there).
+/// without the variables that change a search.
 #[cfg(target_os = "linux")]
 fn psiblast(query: &str, args: &[&str], home: &Path) -> Output {
     let mut command = losat_psiblast(home);
@@ -44,21 +47,8 @@ fn losat_psiblast(home: &Path) -> Command {
 /// `losat <program>` from `LOSAT/`, with `HOME` the directory `home` and without the variables that
 /// change a search.
 fn losat(program: &str, home: &Path) -> Command {
-    let mut command = Command::new(BIN);
-    command.current_dir(env!("CARGO_MANIFEST_DIR")).arg(program);
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || name == "LOSAT_TIMING"
-            || name.starts_with("NCBI")
-            || name.starts_with("BLAST")
-            || matches!(
-                name.as_str(),
-                "BATCH_SIZE" | "BL2SEQ_LEGACY" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
+    let mut command = crate::support::losat();
+    command.current_dir(crate_dir()).arg(program);
     empty_home(&mut command, home);
     command
 }
@@ -67,7 +57,7 @@ fn losat(program: &str, home: &Path) -> Command {
 /// directory that is removed (with the files) when the first value, which the test keeps to its
 /// end, is dropped.
 fn scratch(tag: &str) -> (TempPath, PathBuf, PathBuf) {
-    let base = unique_dir(&format!("losat_psiblast_pssm_{tag}"));
+    let base = crate::support::scratch(&format!("losat_psiblast_pssm_{tag}"));
     let (files, home) = (base.join("files"), base.join("home"));
     std::fs::create_dir_all(&files).unwrap();
     std::fs::create_dir_all(&home).unwrap();
@@ -192,11 +182,7 @@ fn an_unwritable_pssm_file_stops_after_the_querys_report() {
 #[cfg(target_os = "linux")]
 fn ncbi_out(row_id: &str) -> Vec<u8> {
     losat::wording::losat_output_bytes(
-        &std::fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(format!("tests/fixtures/db_search/{row_id}.out")),
-        )
-        .unwrap(),
+        &std::fs::read(fixture(&format!("db_search/{row_id}.out"))).unwrap(),
     )
     .into_owned()
 }
@@ -308,15 +294,13 @@ YP_009220597.1\tBDT63523.1\t27.778\t54\t35\t1\t1760\t1813\t615\t664\t9.4\t25.4
 #[test]
 fn a_pssm_file_on_a_full_device_fails_inside_the_querys_letters_at_ncbis_line() {
     let (_base, dir, home) = scratch("letters_full");
-    let fasta =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/WSSV.faa"))
-            .unwrap();
-    let start = fasta.find(">YP_009220597.1 ").unwrap();
-    let end = fasta[start + 1..]
+    let genome = std::fs::read_to_string(fasta("WSSV.faa")).unwrap();
+    let start = genome.find(">YP_009220597.1 ").unwrap();
+    let end = genome[start + 1..]
         .find('>')
-        .map_or(fasta.len(), |at| start + 1 + at);
+        .map_or(genome.len(), |at| start + 1 + at);
     let query = home.join("capsid.faa");
-    std::fs::write(&query, &fasta[start..end]).unwrap();
+    std::fs::write(&query, &genome[start..end]).unwrap();
     let run = |target: &str| {
         losat_psiblast(&home)
             .args(["-db", "tests/db_search/paja"])
@@ -818,10 +802,9 @@ fn deltablast_saves_a_pssm_into_the_standard_output_where_ncbi_does() {
 fn the_ascii_pssm_comes_after_the_runs_error_post() {
     let (_base, dir, home) = scratch("ascii_after_post");
     let (query, report) = (dir.join("q.faa"), dir.join("report"));
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut fasta = std::fs::read(manifest.join("tests/fasta/psiblast/q1b_gi.faa")).unwrap();
-    fasta.extend_from_slice(b">q2 bad\n1234567890\n");
-    std::fs::write(&query, fasta).unwrap();
+    let mut records = std::fs::read(fasta("psiblast/q1b_gi.faa")).unwrap();
+    records.extend_from_slice(b">q2 bad\n1234567890\n");
+    std::fs::write(&query, records).unwrap();
     let run = |ascii: &str| {
         let output = losat_psiblast(&home)
             .args(["-query", path(&query)])
@@ -856,8 +839,7 @@ fn the_ascii_pssm_comes_after_the_runs_error_post() {
 #[test]
 fn in_pssm_dash_reads_the_standard_input() {
     let (_base, _, home) = scratch("stdin");
-    let pssm =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search/db.ps.asn.rnd.6.asn");
+    let pssm = fixture("db_search/db.ps.asn.rnd.6.asn");
     let run = |in_pssm: &str, stdin: std::process::Stdio| {
         let mut command = losat_psiblast(&home);
         command
@@ -1160,7 +1142,7 @@ fn a_missing_sequence_file_is_the_readers_database_error() {
         .expect("run LOSAT CLI");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(output.status.code(), Some(2), "{stdout}");
-    let psq = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/arch_sprot_nopsq.psq");
+    let psq = test_file("db_search/arch_sprot_nopsq.psq");
     assert_eq!(
         String::from_utf8_lossy(&output.stderr),
         format!(
@@ -1204,14 +1186,7 @@ fn one_round_saves_the_pssm_of_the_query_before_a_found_query() {
         ])
         .output()
         .unwrap();
-    let frozen = |name: &str| {
-        std::fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/db_search")
-                .join(name),
-        )
-        .unwrap()
-    };
+    let frozen = |name: &str| std::fs::read(fixture("db_search").join(name)).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
@@ -1251,11 +1226,7 @@ fn one_round_saves_the_pssms_where_the_first_query_is_found() {
         ])
         .output()
         .unwrap();
-    let frozen = std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search/db.x7.ps.xo.i1.save.out"),
-    )
-    .unwrap();
+    let frozen = std::fs::read(fixture("db_search/db.x7.ps.xo.i1.save.out")).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
@@ -1264,11 +1235,7 @@ fn one_round_saves_the_pssms_where_the_first_query_is_found() {
     );
     assert_eq!(
         std::fs::read(&file).unwrap(),
-        std::fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/db_search/db.x7.ps.xo.i1.save.pssm"),
-        )
-        .unwrap()
+        std::fs::read(fixture("db_search/db.x7.ps.xo.i1.save.pssm")).unwrap()
     );
 }
 
@@ -1297,11 +1264,7 @@ fn dlpost_last(target: &str, args: &[&str], home: &Path) -> Output {
 /// NCBI wrote it.
 #[cfg(target_os = "linux")]
 fn ncbi_err(row_id: &str) -> Vec<u8> {
-    std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("tests/fixtures/db_search/{row_id}.err")),
-    )
-    .unwrap()
+    std::fs::read(fixture(&format!("db_search/{row_id}.err"))).unwrap()
 }
 
 // NCBI 2.17.0 (probe s.full of I-D48r, line WQA D48, 2026-12-06: row db.ps15b.dlpost.last's run
@@ -1326,7 +1289,7 @@ Error: (802.4) [psiblast] Cannot close serializing output stream (CSerialExcepti
         .position(|bytes| bytes == b"Warning:")
         .unwrap();
     let ncbi = [&err[..at], chain, &err[at..], chain].concat();
-    let mut want = temp_support::expected_losat_bytes(ncbi);
+    let mut want = expected_losat_bytes(ncbi);
     want.extend_from_slice(b"BLAST failed to write output\n");
     let output = dlpost_last("/dev/full", &[], &home);
     assert_eq!(
@@ -1353,7 +1316,7 @@ Error: (802.4) [psiblast] Cannot close serializing output stream (CSerialExcepti
 #[test]
 fn a_pssm_file_that_fails_at_ncbis_throw_ends_with_the_throw_alone() {
     let (_base, dir, home) = scratch("thrown");
-    let want = temp_support::expected_losat_bytes(ncbi_err("db.ptr.ps.b_descr_elem_null.asn"));
+    let want = expected_losat_bytes(ncbi_err("db.ptr.ps.b_descr_elem_null.asn"));
     let (file, missing) = (dir.join("f.asn"), dir.join("nodir").join("p.asn"));
     for target in [path(&file), "/dev/full", path(&missing)] {
         let output = losat_psiblast(&home)
@@ -1378,12 +1341,7 @@ fn a_pssm_file_that_fails_at_ncbis_throw_ends_with_the_throw_alone() {
 /// The file `name` of NCBI 2.17.0's frozen bytes (tests/fixtures/db_search), as NCBI wrote it.
 #[cfg(target_os = "linux")]
 fn ncbi_file(name: &str) -> Vec<u8> {
-    std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search")
-            .join(name),
-    )
-    .unwrap()
+    std::fs::read(fixture("db_search").join(name)).unwrap()
 }
 
 /// `losat <program> -db tests/db_search/paja -in_pssm tests/fixtures/pssm/ps9_xml_dl_ovf.xml
@@ -1459,7 +1417,7 @@ fn a_pssm_file_unwound_by_a_failed_read_gets_its_close_posts_before_the_exceptio
         assert_eq!(output.stdout, ncbi_out(out), "{target} {args:?}");
         assert_eq!(
             output.stderr,
-            temp_support::expected_losat_bytes(ncbi_err(err)),
+            expected_losat_bytes(ncbi_err(err)),
             "{target} {args:?}"
         );
     }
@@ -1524,7 +1482,7 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_pssm_file
         assert_eq!(output.stdout, ncbi_out(out), "{target} {args:?}");
         assert_eq!(
             output.stderr,
-            temp_support::expected_losat_bytes(ncbi_err(err)),
+            expected_losat_bytes(ncbi_err(err)),
             "{target} {args:?}"
         );
     }
@@ -1576,12 +1534,12 @@ fn a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_wri
         (
             "ps9_xml_dl_ovf_ratios.xml",
             &["-out_pssm", path(&asn), "-outfmt", "11"],
-            temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
+            expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
         ),
         (
             "ps9_xml_dl_ovf_ratios.xml",
             &["-outfmt", "11"],
-            temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
+            expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
         ),
         (
             "ps9_xml_dl_ovf_unscaled.xml",
@@ -1591,7 +1549,7 @@ fn a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_wri
         (
             "ps9_xml_dl_ovf_unscaled.xml",
             &["-out_pssm", path(&asn), "-outfmt", "11"],
-            temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
+            expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.file11.out")),
         ),
     ];
     for (pssm, args, out) in rows {
@@ -1613,7 +1571,7 @@ fn a_strategy_request_that_throws_writes_no_round_file_that_losat_refuses_to_wri
         assert_eq!(output.stdout, out, "{pssm} {args:?}");
         assert_eq!(
             output.stderr,
-            temp_support::expected_losat_bytes(ncbi_err("db.xml.ps.dl_ovf.strat")),
+            expected_losat_bytes(ncbi_err("db.xml.ps.dl_ovf.strat")),
             "{pssm} {args:?}"
         );
         assert_eq!(
@@ -1690,7 +1648,7 @@ fn a_pssm_file_that_fails_only_at_its_close_puts_ncbis_posts_in_the_archive() {
     ]
     .concat();
     assert_eq!(output.stdout, want);
-    let mut want = temp_support::expected_losat_bytes(ncbi_err("db.ps15b.dlpost.last.full11"));
+    let mut want = expected_losat_bytes(ncbi_err("db.ps15b.dlpost.last.full11"));
     want.extend_from_slice(b"BLAST failed to write output\n");
     assert_eq!(output.stderr, want);
 }
@@ -1711,11 +1669,7 @@ fn a_pssm_text_that_fails_before_its_null_element_ends_with_the_write_fault() {
     let pssm = base.join("d3b_descr_long_title_null.asn");
     let mut text = Vec::new();
     flate2::read::GzDecoder::new(
-        std::fs::File::open(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/pssm/d3b_descr_long_title_null.asn.gz"),
-        )
-        .unwrap(),
+        std::fs::File::open(fixture("pssm/d3b_descr_long_title_null.asn.gz")).unwrap(),
     )
     .read_to_end(&mut text)
     .unwrap();
@@ -1746,9 +1700,8 @@ fn a_pssm_text_that_fails_before_its_null_element_ends_with_the_write_fault() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(output.stdout.is_empty(), "{option} {target}");
-        let mut want = temp_support::expected_losat_bytes(ncbi_err(&format!(
-            "db.ptr.ps.descr_long_title_null.{row}"
-        )));
+        let mut want =
+            expected_losat_bytes(ncbi_err(&format!("db.ptr.ps.descr_long_title_null.{row}")));
         if rc == 6 {
             want.extend_from_slice(b"BLAST failed to write output\n");
         }
@@ -1770,12 +1723,7 @@ fn a_pssm_text_that_fails_before_its_null_element_ends_with_the_write_fault() {
 /// 2026-12-07; `fix-d48/probe-d48b2/mkin.sh` makes the same bytes).
 #[cfg(target_os = "linux")]
 fn pssm_variant(dir: &Path, name: &str, base: &str, edits: &[(&str, &str)]) -> PathBuf {
-    let mut text = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/pssm")
-            .join(base),
-    )
-    .unwrap();
+    let mut text = std::fs::read_to_string(fixture("pssm").join(base)).unwrap();
     for (from, to) in edits {
         assert_eq!(text.matches(from).count(), 1, "{base}: {from}");
         text = text.replace(from, to);
@@ -1965,7 +1913,7 @@ fn a_refused_query_value_ends_with_ncbis_exception_where_the_request_throws() {
         assert_eq!(output.stdout, out, "{name}");
         assert_eq!(
             output.stderr,
-            temp_support::expected_losat_bytes(ncbi_err("db.xml.ps.dl_ovf.strat")),
+            expected_losat_bytes(ncbi_err("db.xml.ps.dl_ovf.strat")),
             "{name}"
         );
         assert_eq!(std::fs::read(&file).unwrap(), ncbi_file(request), "{name}");
@@ -2019,7 +1967,7 @@ fn a_nucleotide_pssm_query_writes_round_1s_files_before_ncbis_set_up_error() {
         assert_eq!(output.stdout, ncbi_out("db.xml.ps.dl_ovf.strat"), "{name}");
         assert_eq!(
             output.stderr,
-            temp_support::expected_losat_bytes(ncbi_file("db.xml.ps.b2_m1.err")),
+            expected_losat_bytes(ncbi_file("db.xml.ps.b2_m1.err")),
             "{name} {with_ascii}"
         );
         assert_eq!(
@@ -2153,7 +2101,7 @@ fn ncbis_query_set_up_error_comes_after_round_1s_files_of_a_pssm_with_scores() {
         assert_eq!(output.stdout, ncbi_out("db.xml.ps.dl_ovf.strat"), "{name}");
         assert_eq!(
             output.stderr,
-            temp_support::expected_losat_bytes(ncbi_file(&format!("db.xml.ps.{err}.err"))),
+            expected_losat_bytes(ncbi_file(&format!("db.xml.ps.{err}.err"))),
             "{name} {with_ascii}"
         );
         if let Some(frozen) = frozen {
@@ -2222,7 +2170,7 @@ fn ncbis_query_set_up_error_ends_a_pssm_of_frequency_ratios_before_round_1s_file
         assert_eq!(output.stdout, ncbi_out("db.xml.ps.dl_ovf.strat"), "{name}");
         assert_eq!(
             output.stderr,
-            temp_support::expected_losat_bytes(ncbi_file(&format!("db.xml.ps.{err}.err"))),
+            expected_losat_bytes(ncbi_file(&format!("db.xml.ps.{err}.err"))),
             "{name}"
         );
         assert_eq!(names(&dir), ["s.asn"], "{name}");
@@ -2261,7 +2209,7 @@ fn a_refused_score_or_id_comes_after_round_1s_files_and_their_posts() {
     let posts = ncbi_file("db.xml.ps.b2_s40.pfull.err");
     let chain = &posts[..posts.windows(9).position(|w| w == b"Warning: ").unwrap()];
     let close_posts = [
-        temp_support::expected_losat_bytes(chain.to_vec()),
+        expected_losat_bytes(chain.to_vec()),
         score.as_bytes().to_vec(),
     ]
     .concat();
@@ -2385,7 +2333,7 @@ fn a_query_definition_named_after_its_feature_comes_after_round_1s_files() {
     );
     assert_eq!(
         output.stdout,
-        temp_support::expected_losat_bytes(ncbi_file("db.xml.ps.b2_annot_twin.out"))
+        expected_losat_bytes(ncbi_file("db.xml.ps.b2_annot_twin.out"))
     );
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     assert_eq!(
@@ -2414,10 +2362,7 @@ fn a_query_definition_named_after_its_feature_comes_after_round_1s_files() {
 fn a_refused_master_id_of_in_msa_comes_after_round_1s_files() {
     let (base, dir, home) = scratch("b2_in_msa_ids");
     let (file, asn, ascii) = (dir.join("s.asn"), dir.join("p.asn"), dir.join("a.txt"));
-    let alignment = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/msa/ps6_b_db_0.aln"),
-    )
-    .unwrap();
+    let alignment = std::fs::read_to_string(fixture("msa/ps6_b_db_0.aln")).unwrap();
     for (row, id, refusal) in [
         (
             "b2_gim",
@@ -2484,10 +2429,7 @@ fn a_refused_master_id_of_in_msa_comes_after_round_1s_files() {
 fn a_thrown_requests_post_comes_before_its_bytes_on_the_reports_standard_output() {
     let (base, _dir, home) = scratch("h3_7f");
     let input = base.join("h3_7f.xml");
-    let pssm = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pssm/ps9_xml_dl_ovf.xml"),
-    )
-    .unwrap();
+    let pssm = std::fs::read_to_string(fixture("pssm/ps9_xml_dl_ovf.xml")).unwrap();
     let titled = pssm.replace("rnd random", "rnd\u{7f}random");
     assert_ne!(titled, pssm);
     std::fs::write(&input, titled).unwrap();

@@ -3,7 +3,8 @@
 //! [`fixture`]), FASTA text and `makeblastdb`. A suite root declares this module once
 //! (`tests/suites/<name>.rs`) and its members use `crate::support::...`, so a test file holds what
 //! it tests and nothing else. The temporary directories (`temp`), the reach files (`reach`) and
-//! the `run_local` harness (`run_local`) are the older shared modules under one name.
+//! the `run_local` harness (`run_local`) are the older shared modules under one name;
+//! `manifest` holds the rows of `tests/db_search_manifest/`.
 #![allow(
     dead_code,
     unused_imports,
@@ -15,6 +16,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+pub mod manifest;
 #[path = "../reach_support/mod.rs"]
 pub mod reach;
 #[path = "../run_local_support/mod.rs"]
@@ -159,8 +161,8 @@ fn shown(command: &Command) -> String {
 }
 
 /// What a run gave: its exit status (`None` when a signal ended it), its standard output, and its
-/// standard error as text. Standard error that is not UTF-8 is kept with its bytes escaped
-/// (`\xff`), so two runs have equal texts only when they wrote the same bytes.
+/// standard error as text, whose bytes that are not UTF-8 are escaped (`\xff`), so that two runs
+/// that wrote other bytes there have other texts.
 #[derive(Debug, PartialEq)]
 pub struct Run {
     pub code: Option<i32>,
@@ -173,8 +175,11 @@ impl From<Output> for Run {
         Run {
             code: output.status.code(),
             stdout: output.stdout,
-            stderr: String::from_utf8(output.stderr)
-                .unwrap_or_else(|error| error.as_bytes().escape_ascii().to_string()),
+            stderr: output
+                .stderr
+                .utf8_chunks()
+                .map(|chunk| format!("{}{}", chunk.valid(), chunk.invalid().escape_ascii()))
+                .collect(),
         }
     }
 }

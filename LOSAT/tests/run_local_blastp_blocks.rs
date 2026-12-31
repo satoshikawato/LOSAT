@@ -17,16 +17,12 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-295
 
-mod run_local_support;
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::support::run_local::{assert_observer_ranges, field, Files};
+use crate::support::{clean, fasta, first_records, losat, scratch, LosatCommand, Run, TempPath};
 use losat::api::{read_fasta, Program, Role};
-use run_local_support::{assert_observer_ranges, field, temp_path, Files};
-
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";
@@ -41,47 +37,26 @@ const BLOCK_OFF: (&str, &str) = ("LOSAT_X_BPQBLOCK", "0");
 /// The child's instructions (set only in a child process).
 const CHILD: &str = "QBLOCK_WEB_CHILD";
 
-/// The first `count` records of a fixture, byte for byte, in a temporary file.
-fn fixture_prefix(name: &str, count: usize) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name);
-    let text = std::fs::read_to_string(source).expect("fixture FASTA");
-    let mut records = 0;
-    let mut kept = String::new();
-    for line in text.split_inclusive('\n') {
-        if line.starts_with('>') {
-            records += 1;
-            if records > count {
-                break;
-            }
-        }
-        kept.push_str(line);
-    }
-    let path = temp_path(&format!("qblockweb_{count}_{name}"));
-    std::fs::write(&path, kept).expect("write fixture prefix");
-    path
-}
-
 /// A query and a subject file: 20 SicyWSV proteins (11,114 letters, four batches of `BATCH` and so
 /// four blocks; 13 of them with hits, from the second to the last) against the 86 PajaWSV proteins.
 struct Inputs {
     query: PathBuf,
     subject: PathBuf,
+    _dir: TempPath,
 }
 
 impl Inputs {
     fn new() -> Self {
+        // The first 20 records of the fixture, byte for byte.
+        let dir = scratch("qblockweb");
+        let query = dir.join("qblockweb_20_SicyWSV.faa");
+        std::fs::write(&query, first_records(&fasta("SicyWSV.faa"), 20))
+            .expect("write fixture prefix");
         Self {
-            query: fixture_prefix("SicyWSV.faa", 20),
-            subject: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/PajaWSV.faa"),
+            query,
+            subject: fasta("PajaWSV.faa"),
+            _dir: dir,
         }
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.query);
     }
 }
 
@@ -115,7 +90,7 @@ impl Observe {
 
 /// One child's search.
 struct Child {
-    dir: PathBuf,
+    dir: TempPath,
     /// The `[TIMING] blastp_total` lines: one per search of a query set.
     searches: usize,
 }
@@ -124,33 +99,6 @@ impl Child {
     fn file(&self, name: &str) -> Vec<u8> {
         std::fs::read(self.dir.join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
     }
-}
-
-impl Drop for Child {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The environment of a child or CLI process: no `LOSAT_*` variable that chooses a path and no
-/// batch size of the test's environment, `LOSAT_BLASTX_WORKER_LOG` kept or set (a binary built with
-/// the `blastx-worker-probe` feature, `cargo test --all-features` as in CI, needs it at 2 or more
-/// threads; it selects nothing), then `vars`.
-fn clean_env(command: &mut Command, vars: &[(&str, &str)]) -> Option<TempFile> {
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(
-                &*text,
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | CHILD
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(command, "run_local_blastp_blocks_worker");
-    command.envs(vars.iter().copied());
-    log
 }
 
 /// Runs `child_search` in a child process with `vars` (and `LOSAT_TIMING`).
@@ -162,9 +110,7 @@ fn child(
     vars: &[(&str, &str)],
     tag: &str,
 ) -> Child {
-    let dir = temp_path(&format!("qblockweb_{tag}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("child directory");
+    let dir = scratch(&format!("qblockweb_{tag}"));
     let spec = [
         dir.display().to_string(),
         inputs.query.display().to_string(),
@@ -177,8 +123,9 @@ fn child(
     .collect::<Vec<_>>()
     .join("\n");
     let mut command = Command::new(std::env::current_exe().expect("test binary"));
-    let _log = clean_env(&mut command, vars);
+    clean(&mut command);
     let output = command
+        .vars(vars)
         .args([
             child_test_name().as_str(),
             "--exact",
@@ -190,48 +137,42 @@ fn child(
         .env("LOSAT_TIMING", "1")
         .output()
         .expect("run the child");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let run = Run::from(output);
     assert!(
-        output.status.success(),
-        "child {tag} failed: {}\n{stderr}",
-        String::from_utf8_lossy(&output.stdout)
+        run.code == Some(0),
+        "child {tag} failed: {}\n{}",
+        run.text(),
+        run.stderr
     );
     assert!(
         dir.join("done").exists(),
         "child {tag} did not search: {}",
-        String::from_utf8_lossy(&output.stdout)
+        run.text()
     );
     Child {
         dir,
-        searches: stderr
-            .lines()
-            .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-            .count(),
+        searches: run.lines("[TIMING] blastp_total:"),
     }
 }
 
 /// The CLI output file and standard error of one single-format run with `vars`.
 fn cli(inputs: &Inputs, outfmt: &str, threads: u32, vars: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>) {
-    let out = temp_path(&format!("qblockweb_cli_{}_{threads}.out", outfmt.len()));
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    let _log = clean_env(&mut command, vars);
-    let output = command
+    let dir = scratch("qblockweb_cli");
+    let out = dir.join("cli.out");
+    let run = losat()
+        .vars(vars)
         .arg("blastp")
-        .arg("-query")
-        .arg(&inputs.query)
-        .arg("-subject")
-        .arg(&inputs.subject)
-        .args(["-evalue", "0.001", "-num_threads", &threads.to_string()])
+        .query(&inputs.query)
+        .subject(&inputs.subject)
+        .args(["-evalue", "0.001"])
+        .threads(threads)
         .arg("-outfmt")
         .arg(outfmt)
         .arg("-out")
         .arg(&out)
-        .output()
-        .expect("run LOSAT CLI");
-    assert!(output.status.success(), "CLI failed: {output:?}");
+        .ok();
     let bytes = std::fs::read(&out).expect("CLI output");
-    let _ = std::fs::remove_file(&out);
-    (bytes, output.stderr)
+    (bytes, run.stderr.into_bytes())
 }
 
 /// Lines that do not start with `[TIMING]` (the child's warnings sink gets none; kept defensive).

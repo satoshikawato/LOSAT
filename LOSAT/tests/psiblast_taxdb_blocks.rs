@@ -10,71 +10,40 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-264
 
-use std::process::{Command, Output};
+use std::path::Path;
 
-mod temp_support;
-use temp_support::empty_home;
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, losat, scratch, test_file, LosatCommand, Run, TempPath};
 
 /// One `losat psiblast -db tests/db_search/tm_psi_u` from `LOSAT/` with
 /// `BLASTDB=tests/seqdb/taxdb/<taxdb>`, `LOSAT_X_BPQBLOCK=<block>` (`1`: a block per query batch,
 /// `0`: the search of all queries) and `LOSAT_TIMING` (a `[TIMING] blastp_total` line per search
 /// of a query set), without the other variables that change a search; `home` is an empty
 /// directory for HOME (no `~/.ncbirc`).
-fn psiblast(query: &str, taxdb: &str, block: &str, args: &[&str], home: &str) -> Output {
-    let mut command = Command::new(BIN);
+fn psiblast(query: &str, taxdb: &str, block: &str, args: &[&str], home: &Path) -> Run {
+    let mut command = losat();
     command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(crate_dir())
         .arg("psiblast")
-        .args(["-db", "tests/db_search/tm_psi_u"])
-        .args(["-query", &format!("tests/db_search/{query}")])
-        .args(["-num_threads", "1"])
-        .args(args);
-    for (name, _) in std::env::vars() {
-        // `LOSAT_BLASTX_WORKER_LOG` stays: an `--all-features` binary writes its probe there.
-        if name.starts_with("LOSAT_X_")
-            || name.starts_with("NCBI")
-            || matches!(
-                name.as_str(),
-                "BATCH_SIZE" | "BL2SEQ_LEGACY" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
+        .db("tests/db_search/tm_psi_u")
+        .query(format!("tests/db_search/{query}"))
+        .threads(1)
+        .args(args)
         .env("BLASTDB", format!("tests/seqdb/taxdb/{taxdb}"))
         .env("LOSAT_X_BPQBLOCK", block)
         .env("LOSAT_TIMING", "1");
     empty_home(&mut command, home);
-    command.output().expect("run LOSAT CLI")
+    command.run()
 }
 
-/// The searches of query sets that `output` timed.
-fn searches(output: &Output) -> usize {
-    String::from_utf8_lossy(&output.stderr)
-        .lines()
-        .filter(|line| line.starts_with("[TIMING] blastp_total"))
-        .count()
+/// The searches of query sets that `run` timed.
+fn searches(run: &Run) -> usize {
+    run.lines("[TIMING] blastp_total")
 }
 
-/// `output`'s standard error without the `[TIMING]` lines.
-fn messages(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr)
-        .lines()
-        .filter(|line| !line.starts_with("[TIMING]"))
-        .map(|line| format!("{line}\n"))
-        .collect()
-}
-
-fn home(tag: &str) -> String {
-    let home = std::env::temp_dir().join(format!(
-        "losat_psiblast_taxdb_blocks_{tag}_{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&home).unwrap();
-    home.to_str().unwrap().to_owned()
+/// The empty directory of a test, for HOME and the files that it makes.
+fn home(tag: &str) -> TempPath {
+    scratch(&format!("losat_psiblast_taxdb_blocks_{tag}"))
 }
 
 // `tm_psi_qb.faa` holds q3, without hits at `-evalue 1e-10`, then q1, with hits: with an empty
@@ -90,16 +59,16 @@ fn a_lookup_refused_in_a_later_block_comes_after_the_reports_before() {
     for block in ["1", "0"] {
         let run = psiblast("tm_psi_qb.faa", "btd_empty", block, &args, &home);
         let good = psiblast("tm_psi_qb.faa", "good", block, &args, &home);
-        let stderr = messages(&run);
-        assert!(!run.status.success(), "LOSAT_X_BPQBLOCK={block}: {stderr}");
-        assert!(good.status.success(), "LOSAT_X_BPQBLOCK={block}");
-        let good = String::from_utf8_lossy(&good.stdout);
+        let stderr = run.messages();
+        assert!(run.code != Some(0), "LOSAT_X_BPQBLOCK={block}: {stderr}");
+        assert!(good.code == Some(0), "LOSAT_X_BPQBLOCK={block}");
+        let good = good.text();
         let q1 = good.find("# Query: q1").expect("q1's lines");
         let before = &good[..good[..q1].rfind("# PSIBLAST").expect("q1's first line")];
         assert!(
             before.contains("# Query: q3") && run.stdout == before.as_bytes(),
             "LOSAT_X_BPQBLOCK={block}: {}",
-            String::from_utf8_lossy(&run.stdout)
+            run.text()
         );
         assert!(
             stderr.contains("reaches past the mapped end of the file (0 bytes)")
@@ -107,7 +76,6 @@ fn a_lookup_refused_in_a_later_block_comes_after_the_reports_before() {
             "LOSAT_X_BPQBLOCK={block}: {stderr}"
         );
     }
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 // A taxonomy database whose lookups write messages and cannot be refused: its open text (a wrong
@@ -124,18 +92,19 @@ fn blocks_write_the_prefetch_messages_of_the_search_of_all_queries() {
             let blocks = psiblast("tm_psi_q.faa", taxdb, "1", &args, &home);
             let label = format!("{taxdb} outfmt {outfmt}");
             assert!(
-                reference.status.success(),
+                reference.code == Some(0),
                 "{label}: {}",
-                messages(&reference)
+                reference.messages()
             );
-            assert!(blocks.status.success(), "{label}: {}", messages(&blocks));
+            assert!(blocks.code == Some(0), "{label}: {}", blocks.messages());
             assert_eq!(searches(&reference), 1, "{label}");
             assert_eq!(searches(&blocks), 3, "{label}: the block search ran");
             assert_eq!(blocks.stdout, reference.stdout, "{label}");
-            assert_eq!(messages(&blocks), messages(&reference), "{label}");
+            assert_eq!(blocks.messages(), reference.messages(), "{label}");
             if taxdb == "bad_magic" {
                 assert_eq!(
-                    messages(&blocks)
+                    blocks
+                        .messages()
                         .matches(
                             "Error: [psiblast] Error: Tax database file has wrong magic number."
                         )
@@ -146,7 +115,6 @@ fn blocks_write_the_prefetch_messages_of_the_search_of_all_queries() {
             }
         }
     }
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 /// The files of the folder `dir`, by name, which are removed.
@@ -168,13 +136,10 @@ fn take_files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
 /// The searches, exit status, messages and `-out` files (outfmt 13 and 14 with their side files) of
 /// `run`, which wrote into `dir`.
 fn answer(
-    run: Output,
+    run: Run,
     dir: &std::path::Path,
 ) -> (usize, (Option<i32>, String, Vec<(String, Vec<u8>)>)) {
-    (
-        searches(&run),
-        (run.status.code(), messages(&run), take_files(dir)),
-    )
+    (searches(&run), (run.code, run.messages(), take_files(dir)))
 }
 
 // psiblast's one round holds the report of a query until the next query's result, the last one
@@ -188,7 +153,7 @@ fn answer(
 #[test]
 fn blocks_make_the_last_held_report_of_one_round_at_the_epilog() {
     let home = home("held");
-    let dir = std::path::Path::new(&home).join("out");
+    let dir = home.join("out");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("o");
     for (query, block, blocks) in [
@@ -212,7 +177,6 @@ fn blocks_make_the_last_held_report_of_one_round_at_the_epilog() {
             );
         }
     }
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 /// The sequences that the queries `O` and `B` of [`letter_queries`] find.
@@ -221,13 +185,11 @@ const B_LETTERS: &str = "MFPYWMRFYHQW";
 
 /// `losat makeblastdb -dbtype prot` in `dir` with the words `args`.
 fn make_database(dir: &std::path::Path, args: &[&str]) {
-    let made = Command::new(BIN)
+    losat()
         .current_dir(dir)
         .args(["makeblastdb", "-dbtype", "prot"])
         .args(args)
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(made.status.success(), "{args:?}: {}", messages(&made));
+        .ok();
 }
 
 /// The databases of the held reports' loads in `dir`: `s`, of three sequences with parsed Seq-ids,
@@ -282,10 +244,11 @@ fn letter_queries(dir: &std::path::Path, order: &str) -> String {
 #[test]
 fn a_held_report_that_loads_is_made_by_one_search() {
     let home = home("loads");
-    let dir = std::path::Path::new(&home).join("made");
+    let dir = home.join("made");
     std::fs::create_dir_all(&dir).unwrap();
     make_databases(&dir);
-    let btd_empty = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/seqdb/taxdb/btd_empty");
+    let btd_empty = test_file("seqdb/taxdb/btd_empty");
+    let btd_empty = btd_empty.to_str().expect("a UTF-8 path");
     for (db, order, block, variable) in [
         ("s", "OB", "1", None),
         ("mix", "OB", "1", None),
@@ -296,38 +259,36 @@ fn a_held_report_that_loads_is_made_by_one_search() {
         let query = letter_queries(&dir, order);
         for outfmt in ["15", "16"] {
             let run = |block: &str| {
-                let mut command = Command::new(BIN);
+                let mut command = losat();
                 command
                     .current_dir(&dir)
                     .args(["psiblast", "-db", db, "-query", &query])
                     .args(["-evalue", "1", "-seg", "no", "-comp_based_stats", "0"])
                     .args(["-num_threads", "1", "-outfmt", outfmt])
-                    .env_remove("BLASTDB")
-                    .env_remove("PRE_FETCH_SEQS_LIMIT")
                     .env("BATCH_SIZE", "1")
                     .env("LOSAT_X_BPQBLOCK", block)
                     .env("LOSAT_TIMING", "1")
                     .envs(variable);
                 empty_home(&mut command, &home);
-                command.output().expect("run LOSAT CLI")
+                command.run()
             };
             let (reference, written) = (run("0"), run(block));
             let label = format!("{db} {order} outfmt {outfmt}");
             let refused = order == "OOOB";
             assert_eq!(
-                reference.status.code(),
+                reference.code,
                 Some(i32::from(refused)),
                 "{label}: {}",
-                messages(&reference)
+                reference.messages()
             );
             assert_eq!(
-                (written.status.code(), messages(&written)),
-                (reference.status.code(), messages(&reference)),
+                (written.code, written.messages()),
+                (reference.code, reference.messages()),
                 "{label}"
             );
             assert!(written.stdout == reference.stdout, "{label}: the reports");
             assert_eq!(searches(&written), 1, "{label}: the searches");
-            let text = String::from_utf8_lossy(&written.stdout);
+            let text = written.text();
             let count = |word: &str| text.matches(word).count();
             if refused {
                 let reports = count("\"query_id\"") + count("<query-id>");
@@ -337,7 +298,6 @@ fn a_held_report_that_loads_is_made_by_one_search() {
             }
         }
     }
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 // Against a database without parsed Seq-ids whose taxids' lookups cannot be refused, a held report
@@ -346,7 +306,7 @@ fn a_held_report_that_loads_is_made_by_one_search() {
 #[test]
 fn a_held_report_whose_taxids_are_looked_up_is_handed_on() {
     let home = home("names");
-    let dir = std::path::Path::new(&home).join("out");
+    let dir = home.join("out");
     std::fs::create_dir_all(&dir).unwrap();
     let out = dir.join("o");
     for taxdb in ["good", "bad_magic"] {
@@ -369,5 +329,4 @@ fn a_held_report_whose_taxids_are_looked_up_is_handed_on() {
             );
         }
     }
-    std::fs::remove_dir_all(&home).unwrap();
 }

@@ -25,14 +25,8 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
 mod thread_freeze_support;
-
-fn path(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
-}
+use crate::support::{argument, crate_dir, losat, scratch, LosatCommand, TempPath};
 
 struct Run {
     stdout: String,
@@ -63,30 +57,12 @@ fn search_in(
     threads: usize,
     env: &[(&str, &str)],
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        // `LOSAT_BLASTX_WORKER_LOG` is the log file of the build with `--all-features` (its worker
-        // probe), not a code path.
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "RAYON_NUM_THREADS"
-                    | "BLASTDB"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
     let mut paths = false;
     let subjects: Vec<std::ffi::OsString> = subjects
         .iter()
         .map(|&arg| {
             let value = if paths {
-                path(arg).into_os_string()
+                crate_dir().join(arg).into_os_string()
             } else {
                 arg.into()
             };
@@ -94,19 +70,18 @@ fn search_in(
             value
         })
         .collect();
-    let output = command
-        .envs(env.iter().copied())
+    let run = losat()
+        .vars(env)
         .arg(program)
-        .arg("-query")
-        .arg(path(query))
+        .query(crate_dir().join(query))
         .args(subjects)
-        .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
+        .args(["-outfmt", outfmt])
+        .threads(threads)
+        .run();
     Run {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
+        stdout: run.text(),
+        stderr: run.stderr,
+        code: run.code,
     }
 }
 
@@ -478,35 +453,35 @@ fn a_refused_batch_meets_the_setup_checks_before_the_search_read() {
     );
 }
 
-/// A query file in the temporary directory, removed when it is dropped (also where an assertion
-/// fails).
-struct QueryFile(String);
+/// A query file in a temporary directory of its own, removed when it is dropped.
+struct QueryFile {
+    path: String,
+    _dir: TempPath,
+}
 
 impl std::ops::Deref for QueryFile {
     type Target = str;
     fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Drop for QueryFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        &self.path
     }
 }
 
 /// A query file of the `index`-th record (from 0) of `source`, or of `letters` (`source` empty), in
-/// the temporary directory (`tag` names it).
+/// a temporary directory (`tag` names it).
 fn query_file(tag: &str, source: &str, index: usize, letters: &str) -> QueryFile {
     let text = if source.is_empty() {
         format!(">{tag}\n{letters}\n")
     } else {
-        let all = std::fs::read_to_string(path(source)).expect("read the queries");
+        let all = std::fs::read_to_string(crate_dir().join(source)).expect("read the queries");
         format!(">{}", all.split('>').nth(index + 1).expect("the record"))
     };
-    let file = std::env::temp_dir().join(format!("losat_bpgap_{tag}_{}.faa", std::process::id()));
+    let dir = scratch(&format!("losat-bpgap-{tag}"));
+    let file = dir.join(format!("losat_bpgap_{tag}.faa"));
     std::fs::write(&file, text).expect("write the query");
-    QueryFile(file.to_str().expect("a path").to_string())
+    QueryFile {
+        path: argument(&file),
+        _dir: dir,
+    }
 }
 
 // The chunks' stops come before the errors of the setup of the batch's first chunk (NCBI 2.17.0 exits
@@ -811,13 +786,12 @@ fn invalid_queries_meet_no_search_space_overflow() {
 // X-only queries) come first.
 #[test]
 fn the_long_subject_refusal_of_an_ungapped_search_follows_the_unsearched_batches() {
-    let dir = std::env::temp_dir().join(format!("losat-bp-sf1-long-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temporary directory");
+    let dir = scratch("losat-bp-sf1-long");
     let subject = dir.join("long.faa");
     let mut letters = "ACDEFGHIKLMNPQRSTVWY".repeat(250_001);
     letters.truncate(5_000_001);
     std::fs::write(&subject, format!(">long\n{letters}\n")).expect("long subject");
-    let subject = subject.to_str().expect("a UTF-8 path").to_string();
+    let subject = argument(&subject);
     // An ungapped search takes only `-comp_based_stats 0` (NCBI's option check).
     let subjects = [
         "-subject",
@@ -854,7 +828,6 @@ fn the_long_subject_refusal_of_an_ungapped_search_follows_the_unsearched_batches
         );
         assert_eq!(run.stdout, before, "n{threads}");
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 // Line RG item bp-SF2: NCBI's engine error of a batch's setup (`The average subject length is too

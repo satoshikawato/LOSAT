@@ -60,6 +60,10 @@ const REVALIDATION_REQUIRED_HEADERS = [
 const PUBLIC_FILES_TO_CHECK = [
   '/manifest.webmanifest',
   '/favicon.svg',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/llms.txt',
+  '/card.png',
   '/LICENSE.txt',
   '/THIRD_PARTY_NOTICES.txt',
   '/THIRD_PARTY_LICENSES.txt',

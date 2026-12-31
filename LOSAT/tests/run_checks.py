@@ -247,6 +247,7 @@ CHECKS_ELSEWHERE: dict[str, tuple[str, str]] = {
 # name the file.
 TESTS_ELSEWHERE: dict[str, tuple[str, str]] = {
     "python/tests/": ("pytest, a built `losat` and the pylosat wheel", "python.yml"),
+    "packaging/pypi/test_build_wheels.py": ("beside the packer that it imports", "losat-wheels.yml"),
     "web/tools/test_web_deploy_build.js": ("node", "web.yml"),
     "web/tools/test_web_deploy_tools.js": ("node", "web.yml"),
     "LOSAT/tests/test_simple_comparison.py": ("matplotlib and numpy (requirements-wasm-threading.txt)", "wasm-threading.yml"),

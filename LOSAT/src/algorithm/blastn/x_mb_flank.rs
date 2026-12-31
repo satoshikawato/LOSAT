@@ -232,7 +232,7 @@ fn mark(
             if bits != 0 {
                 let at = element(code >> (2 * half), marks.len());
                 prefetch(marks.as_ptr().wrapping_add(at));
-                let (at, bits) = std::mem::replace(&mut waiting[next % WAIT], (at, bits));
+                let (at, bits) = std::mem::replace(&mut waiting[next % waiting.len()], (at, bits));
                 if bits != 0 {
                     set(&marks[at], bits);
                 }

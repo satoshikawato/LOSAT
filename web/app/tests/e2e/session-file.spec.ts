@@ -5,7 +5,7 @@ import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { openParameters, openSearch, paste, pickRun, settled, storedOutputs, submit, waitStatus } from './support/search';
 import { message, open, said, save, SESSION_TIMEOUT } from './support/session-file';
-import { test } from './support/test';
+import { test, withStepTime } from './support/test';
 
 const QUERY = '>q1 first\nTTGACCGATCAAGGCATTCGGATCCATGCAAGTTCGACCTGAAGTCCATTGACGGTACCA\n>q2 second\nGGCATTCGGATCCATGCAAGTTCGACCTGAAG\n';
 const SUBJECT = '>s1\nACGTTTGACCGATCAAGGCATTCGGATCCATGCAAGTTCGACCTGAAGTCCATTGACGGTACCATTGG\n';
@@ -49,7 +49,7 @@ async function editSearch(page: Page, run: number, first = run): Promise<void> {
   await pickRun(page, run);
   await page.getByTestId('results-edit-search').click();
   for (const role of ['query', 'subject'] as const) {
-    await expect(page.getByTestId(`${role}-source-0`)).toContainText(`losat-run${first}-`, { timeout: SESSION_TIMEOUT });
+    await withStepTime(SESSION_TIMEOUT, () => expect(page.getByTestId(`${role}-source-0`)).toContainText(`losat-run${first}-`, { timeout: SESSION_TIMEOUT }));
     await settled(page, role);
   }
   await openParameters(page);

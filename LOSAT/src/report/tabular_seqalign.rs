@@ -305,9 +305,7 @@ pub(crate) fn row_plan(
 ) -> Result<RowPlan, ReadStop> {
     let spec = ctx.spec;
     let counts = spec.opens_counts(&scores.identities())
-        || (ctx.query_found
-            && ctx.subject_found
-            && scores.opens_block(align, spec, ctx.no_fetch));
+        || (ctx.query_found && ctx.subject_found && scores.opens_block(align, spec, ctx.no_fetch));
     let query_block = spec.has_any(&QUERY_FIELDS);
     let plan = |qcovhsp, ds, leaves| RowPlan {
         scores,

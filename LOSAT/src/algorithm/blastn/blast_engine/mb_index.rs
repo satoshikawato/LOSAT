@@ -214,6 +214,7 @@ enum Failed {
 }
 
 /// Why the search does not use an index that loaded ([`Loaded::into_index`]).
+#[derive(Debug)]
 enum Unused {
     /// LOSAT's refusal.
     Refused(String),

@@ -85,20 +85,25 @@ fn an_old_style_volume_has_the_place_of_its_sequences() {
     assert_eq!(Place::of(None, 0..2), Place::Unknown);
 }
 
-/// A super header whose number of index volumes NCBI's text-mode read leaves partly unset (on
-/// Windows a Ctrl-Z, here 26 index volumes) is refused (PD-LOSAT-NCBI-DEFECTS #2047), after the
-/// check of its number of sequences, which gives NCBI's error line first; on the other platforms
-/// the loader looks for its 26 index volumes and stops at the first one not found.
-#[test]
-fn a_number_of_index_volumes_that_the_text_read_cuts_is_refused() {
-    let database = BlastnDatabase::open(
+/// The database `tests/seqdb/db/nucl_v4`.
+fn nucl_v4() -> BlastnDatabase {
+    BlastnDatabase::open(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/seqdb/db/nucl_v4")
             .to_str()
             .unwrap(),
         &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// A super header whose number of index volumes NCBI's text-mode read leaves partly unset (on
+/// Windows a Ctrl-Z, here 26 index volumes) is refused (PD-LOSAT-NCBI-DEFECTS #2047), after the
+/// check of its number of sequences, which gives NCBI's error line first; on the other platforms
+/// the loader looks for its 26 index volumes and stops at the first one not found.
+#[test]
+fn a_number_of_index_volumes_that_the_text_read_cuts_is_refused() {
+    let database = nucl_v4();
     let dir = crate::utils::test_dir::TempDir::unique("mb-index-shd-text");
     let vol_name = crate::utils::os_bytes::path_bytes(&dir.join("v")).into_owned();
     let shd = [vol_name.as_slice(), b".shd"].concat();
@@ -177,6 +182,7 @@ fn an_old_style_index_volume_that_does_not_open_fails_as_ncbis_presearch() {
         return;
     }
     let bytes = |path: &Path| crate::utils::os_bytes::path_bytes(path).into_owned();
+    let database = nucl_v4();
     let loaded = |old_style: bool| Loaded {
         first: bytes(&first),
         old_style,
@@ -184,13 +190,14 @@ fn an_old_style_index_volume_that_does_not_open_fails_as_ncbis_presearch() {
             .into_iter()
             .map(|path| Entry {
                 path: bytes(path),
+                base: Vec::new(),
                 has_index: true,
                 n_oids: 2,
             })
             .collect(),
     };
     let index = loaded(true)
-        .into_index()
+        .into_index(&database)
         .expect("an old-style index loads up to the volume that does not open");
     assert_eq!(index.volumes.len(), 1);
     assert_eq!(index.volumes[0].n_oids, 2);
@@ -211,7 +218,7 @@ fn an_old_style_index_volume_that_does_not_open_fails_as_ncbis_presearch() {
         .concat()
     );
     let index = loaded(false)
-        .into_index()
+        .into_index(&database)
         .expect("a new-style index volume is read where the search reaches it");
     assert_eq!(index.volumes.len(), 2);
     assert!(index.load_failure.is_none());
@@ -237,6 +244,7 @@ fn an_old_style_index_volume_that_does_not_load_fails_as_ncbis_presearch() {
     let (_dir, good) = crate::dbindex::test_volume("oidx", &fasta, &options);
     let bytes = |path: &Path| crate::utils::os_bytes::path_bytes(path).into_owned();
     let good_bytes = std::fs::read(&good).unwrap();
+    let database = nucl_v4();
     for (name, at, word, what) in [
         ("version", 0, 7u32, b"wrong index version".as_slice()),
         ("header", 16, 16, b"index header validation failed"),
@@ -253,12 +261,13 @@ fn an_old_style_index_volume_that_does_not_load_fails_as_ncbis_presearch() {
                     .iter()
                     .map(|path| Entry {
                         path: bytes(path),
+                        base: Vec::new(),
                         has_index: true,
                         n_oids: 2,
                     })
                     .collect(),
             }
-            .into_index()
+            .into_index(&database)
             .expect("an old-style index loads up to the volume that does not load");
             assert_eq!(index.volumes.len(), before, "{name}");
             let error = crate::cli::NativeError::exception(

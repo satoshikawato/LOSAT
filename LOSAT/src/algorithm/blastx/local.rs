@@ -1291,8 +1291,6 @@ fn write_run(
     // batches' formats do (`SearchFormats`; the other programs write their epilogs within those
     // formats).
     let epilog_formats = archive.map(crate::report::archive::ArchiveHandle::formats);
-    let mut held = refusals.borrow_mut();
-    let refusals = &mut **held;
     // The first format that the search still writes, as in the batches.
     let first = crate::api::local_blast::FormatRefusal::first_written(
         refusals.iter().map(|refusal| &**refusal),

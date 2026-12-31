@@ -7,9 +7,9 @@ use std::process::Command;
 use std::process::Output;
 
 #[cfg(target_os = "linux")]
-use crate::support::crate_dir;
-#[cfg(target_os = "linux")]
 use crate::support::temp::empty_home;
+#[cfg(target_os = "linux")]
+use crate::support::{clean, crate_dir};
 use crate::support::{fixture, losat, scratch, test_file};
 
 fn run_losat(args: &[&str]) -> Output {
@@ -1272,6 +1272,7 @@ fn a_sam_report_one_byte_over_the_file_size_limit_ends_with_exit_status_6() {
     let short = work.join("sam_fsize_short.sam");
     let plain = search(&short);
     let mut command = Command::new("sh");
+    clean(&mut command);
     command
         .arg("-c")
         .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)
@@ -1279,12 +1280,6 @@ fn a_sam_report_one_byte_over_the_file_size_limit_ends_with_exit_status_6() {
         .arg((size - 1).to_string())
         .arg(plain.get_program())
         .args(plain.get_args());
-    for (variable, value) in plain.get_envs() {
-        match value {
-            Some(value) => command.env(variable, value),
-            None => command.env_remove(variable),
-        };
-    }
     let output = command.output().expect("run blastn under the size limit");
     assert_failed_write_ends_with_6(&output, &format!("fsize {}", size - 1));
 }
@@ -1703,9 +1698,7 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
             .env_remove("BLASTDB")
             .current_dir(env!("CARGO_TARGET_TMPDIR"));
         if closed {
-            let (reader, writer) = std::io::pipe().expect("make a pipe");
-            drop(reader);
-            command.stdout(writer);
+            command.stdout(crate::closed_pipe::closed_pipe());
         }
         command.output().expect("run LOSAT")
     };
@@ -1922,13 +1915,13 @@ fn the_alignments_last_flush_after_a_failed_standard_error_ends_as_ncbi() {
             let work = scratch("losat_cli_alignments_flush");
             let out = work.join(format!("alignments_flush_{outfmt}.out"));
             let err = work.join(format!("alignments_flush_{outfmt}.err"));
-            let plain = losat();
             let mut command = Command::new("sh");
+            clean(&mut command);
             command
                 .arg("-c")
                 .arg(r#"trap '' XFSZ; exec prlimit --fsize=600 -- "$@""#)
                 .arg("sh")
-                .arg(plain.get_program())
+                .arg(losat().get_program())
                 .args([
                     "blastn",
                     "-outfmt",
@@ -1942,12 +1935,6 @@ fn the_alignments_last_flush_after_a_failed_standard_error_ends_as_ncbi() {
                 .arg(dir.join("s.fa"))
                 .stdin(std::process::Stdio::null())
                 .stdout(fs::File::create(&out).expect("create the standard output file"));
-            for (variable, value) in plain.get_envs() {
-                match value {
-                    Some(value) => command.env(variable, value),
-                    None => command.env_remove(variable),
-                };
-            }
             if bad_stderr {
                 command.stderr(full());
             } else {

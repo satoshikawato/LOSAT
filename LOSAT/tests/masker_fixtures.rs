@@ -24,12 +24,11 @@ use crate::ncbi_windows_paths::{
     search_path_on_platform,
 };
 use crate::support::reports::merged_in_file;
+use crate::support::reports::short_btd::expected_short_btd;
 use crate::support::{clean, crate_dir, losat, scratch, test_file, TempPath};
 
 mod case_table_support;
-mod short_btd_support;
 mod windows_text_mode_support;
-use short_btd_support::expected_short_btd;
 use windows_text_mode_support::{
     refused_on_this_platform, windows_text_mode_refuses, NCBI_INVALID_ARCHIVE_STATUS,
     NCBI_INVALID_ARCHIVE_STDERR,

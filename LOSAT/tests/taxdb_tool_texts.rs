@@ -27,11 +27,9 @@ use std::process::Stdio;
 use crate::support::reports::merged_in_file;
 #[cfg(target_os = "linux")]
 use crate::support::reports::merged_on_pipe;
+use crate::support::reports::short_btd::{expected_short_btd, SHORT_BTD};
 use crate::support::temp::empty_home;
 use crate::support::{fixture, losat, scratch, test_file};
-
-mod short_btd_support;
-use short_btd_support::expected_short_btd;
 
 /// The cases: name (`<case>.<variant>`), taxonomy database (under `tests/seqdb/taxdb`), program,
 /// words, and whether the run writes its diagnostics to a `-logfile` file.
@@ -236,7 +234,7 @@ fn frozen(name: &str) -> Vec<u8> {
 #[test]
 fn one_warning_stands_where_the_first_post_of_a_short_btd_does() {
     let post = |prefix: &str| format!("Error: {prefix}Error: Offset error at end of taxdb file.\n");
-    let warning = |prefix: &str| format!("Warning: {prefix}{}: x\n", short_btd_support::SHORT_BTD);
+    let warning = |prefix: &str| format!("Warning: {prefix}{SHORT_BTD}: x\n");
     let p = "[blastp] ";
     let ncbi = format!("a{}b\n{}c", post(p), post(p));
     let same = |losat: &str, ncbi: &str| {

@@ -12,9 +12,7 @@ use std::process::Command;
 
 use crate::support::dbcmd::{self, frozen, run_dir, TestDir};
 use crate::support::reports::merged_in_file;
-
-mod short_btd_support;
-use short_btd_support::expected_short_btd;
+use crate::support::reports::short_btd::expected_short_btd;
 
 /// One run of `losat blastdbcmd words...` in `cwd`: stdout, stderr, exit status. `BLASTDB` is
 /// `blastdb` (a directory of `tests/blastdbcmd`) or unset; no registry file (`NCBI_CONFIG_PATH`

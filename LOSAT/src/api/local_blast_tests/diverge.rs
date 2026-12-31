@@ -850,13 +850,12 @@ fn tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1() {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // K1 beside an interim refusal in TBLASTN (the kept test of 54887df681, branch -2ltw, TTW
 // `held_batch`): with `BATCH_SIZE=1` and a taxonomy database of a bad magic number, query 2 of
-// `tc_qpsth.faa` reports OID 1 (`lcl|Query_2`, which the formats that read its Bioseq refuse as the
-// generated id of an earlier batch's query) and OID 0 (`lcl|pst1`, its second definition line's
-// title holding 0xE9). Outfmt 8 and 11 write NCBI BLAST+ 2.17.0's bytes and post 803.7 once (the
-// batch's Seq-aligns), outfmt 6 refuses `lcl|Query_2` after NCBI's post at the Seq-aligns and at its
-// prefetch's load of OID 0 (both before the batch's report, whose first row is `lcl|Query_2`'s);
-// [8, 6], [6, 8] and LOSAT Web's lists write and refuse as each format's run alone and post as their
-// first format alone. In a child with the variables.
+// `tc_qpsth.faa` reports OID 1 (`lcl|Query_2`, a record of its own, also where a query before has
+// that id) and OID 0 (`lcl|pst1`, its second definition line's title holding 0xE9). Outfmt 8 and 11
+// write NCBI BLAST+ 2.17.0's bytes and post 803.7 once (the batch's Seq-aligns), outfmt 6 refuses
+// the title of OID 0, whose posts at the loads of a database with parsed Seq-ids LOSAT does not
+// model; [8, 6], [6, 8] and LOSAT Web's lists write and refuse as each format's run alone and post
+// as their first format alone. In a child with the variables.
 #[test]
 fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
     let test = "tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1";
@@ -877,18 +876,16 @@ fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
     assert_ncbis(&each[0].0, &eight, "outfmt 8");
     assert_ncbis(&each[1].0, &archive, "outfmt 11");
     assert!(
-        each[2]
-            .0
-            .as_ref()
-            .is_err_and(|error| error.contains("has the Seq-id lcl|Query_2")),
-        "outfmt 6 alone refuses lcl|Query_2: {:?}",
+        each[2].0.as_ref().is_err_and(
+            |error| error.contains("database sequence 0 has a stored title with a byte")
+        ),
+        "outfmt 6 alone refuses the title of OID 0: {:?}",
         each[2].0
     );
-    let twice = [PST_POSTS, PST_POSTS].concat();
     for (outfmt, (_, posts), expected) in [
         ("8", &each[0], PST_POSTS),
         ("11", &each[1], PST_POSTS),
-        ("6", &each[2], twice.as_slice()),
+        ("6", &each[2], b""),
     ] {
         assert_eq!(
             String::from_utf8_lossy(posts),
@@ -897,7 +894,7 @@ fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
         );
     }
     let mut unlike = Vec::new();
-    for (outfmts, first) in [(["8", "6"], PST_POSTS), (["6", "8"], twice.as_slice())] {
+    for (outfmts, first) in [(["8", "6"], PST_POSTS), (["6", "8"], b"")] {
         unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
         for web in [true, false] {
             let formats: Vec<(&str, bool)> = outfmts

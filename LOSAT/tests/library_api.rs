@@ -1368,7 +1368,8 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
 /// length, identities and letters, as the command line's (rows `db.x76.blastp.own_lcl.p2.f*`,
 /// `db.x76.blastp.weak_unver.p2.f6`, `db.x76.blastn.own_lcl.p2.f*`, `db.x76.tblastx.own_lcl.p2.f*`),
 /// and so do those of a database sequence found as a query (rows `db.x72.bp.own_lcl.*`,
-/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; BLASTX's and TBLASTN's id and length).
+/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; BLASTX's id and length). Those of TBLASTN and
+/// TBLASTX are the subject's own.
 #[test]
 fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
     let fixture = |name: &str| {
@@ -1381,6 +1382,7 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
         (Program::Blastp, "qpp_own_lcl_2.faa", "kcp.fa"),
         (Program::Blastp, "qpp_weak_unver_2.faa", "kcp.fa"),
         (Program::Blastn, "qnn_own_lcl_2.fna", "kcn.fa"),
+        (Program::Tblastn, "qnp_own_ref_1.faa", "kcn.fa"),
         (Program::Tblastx, "qnn_own_lcl_2.fna", "kcn.fa"),
     ] {
         let case = Case {
@@ -1421,6 +1423,11 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
             "db_search/kb12c/kcn",
         ),
         (
+            Program::Tblastn,
+            "db_search/x76/qnp_weak_pir_2.faa",
+            "db_search/kb12c/kcn",
+        ),
+        (
             Program::Tblastx,
             "db_search/kb12c/qnn_own_lcl_2.fna",
             "db_search/kb12c/kcn",
@@ -1443,9 +1450,9 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
         };
         check_found_records(&context, collect, |outfmt| case.cli(outfmt));
     }
-    // Fix round F3 (review RR-c3b, N7): BLASTX's and TBLASTN's records of a database sequence
-    // found as a query hold the found query's `saccver` and `slen`, as their tables (whose letter
-    // columns NCBI refuses for such a sequence) print them; the reviewer's cells, one per case.
+    // Fix round F3 (review RR-c3b, N7): BLASTX's records of a database sequence found as a query
+    // hold the found query's `saccver` and `slen`, as its table (whose letter columns NCBI refuses
+    // for such a sequence) prints them; the reviewer's cells, one per case.
     const IDS: &str = "6 qseqid sseqid saccver slen evalue bitscore";
     for (program, query, db, found) in [
         (
@@ -1465,18 +1472,6 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
             "db_search/x76/qpn_weak_unver_2.fna",
             "db_search/kb12c/kcp",
             ("KCW91004.1", 960),
-        ),
-        (
-            Program::Tblastn,
-            "db_search/x76/qnp_own_ref_1.faa",
-            "db_search/kb12c/kcn",
-            ("NM_912002.1", 121),
-        ),
-        (
-            Program::Tblastn,
-            "db_search/x76/qnp_weak_pir_2.faa",
-            "db_search/kb12c/kcn",
-            ("KCPIR7", 320),
         ),
     ] {
         let case = DatabaseCase {
@@ -1847,12 +1842,13 @@ fn a_tblastx_call_places_the_seq_aligns_of_a_shared_id_by_the_subjects_own_lengt
 /// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[5, 6]`, `[6, 7, 18]` and `[0, 6, 7]`
 /// writes the bytes of its call alone, which are the command line's (SAM but for its `@PG` command
 /// line; TBLASTX's pairwise report writes the found query since line RG item X7-3 PR-D, rows
-/// `db.x73.tbx.own_lcl.mp1d.f0h` and `db.x73.tbx.weak_pir.mp2na1.f0g`). Step 5: TBLASTN's protein
-/// queries of the same ids against `kcn`, and BLASTX's nucleotide queries against `kcp`, write the
+/// `db.x73.tbx.own_lcl.mp1d.f0h` and `db.x73.tbx.weak_pir.mp2na1.f0g`). TBLASTN's protein
+/// queries of the same ids against `kcn`, whose hits are their own records, write every format as
+/// alone. Step 5: BLASTX's nucleotide queries against `kcp` write the
 /// Seq-annots, the organism report, a table of ids and the pairwise report alone (`[8, 18]`,
 /// `[18, 6 qaccver saccver sseqid]`, `[0, 8]`, `[8, 0]`; the pairwise report since X7-3 PR-D, rows
-/// `db.x73.tbn.own_lcl.mp2d.f0`, `db.x73.bx.own_lcl.mp2d.f0` and their `weak_pir` rows of the same
-/// query files' letters), and their BLAST XML and default tables refuse the finds alone, so a call
+/// `db.x73.bx.own_lcl.mp2d.f0` and its `weak_pir` row of the same
+/// query files' letters), and its BLAST XML and default tables refuse the finds alone, so a call
 /// with one of them fails with the error of its first format that fails alone (`FailsCall`), also
 /// where that format comes after one that writes the find (`[0, 5]`, `[8, 5]`: BLASTX's call
 /// judged the find by its first format's report alone and wrote the BLAST XML of `[8, 5]` that its
@@ -1893,8 +1889,14 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
                 "db_search/kb12c/qpp_weak_pir_2.faa",
             ],
             "db_search/kb12c/kcn",
-            protein_written,
-            protein_refused,
+            &[
+                &["8", "18"],
+                &["18", "6 qaccver saccver sseqid"],
+                &["0", "5"],
+                &["8", "5"],
+                &["6", "7", "18"],
+            ],
+            &[],
         ),
         (
             Program::Blastx,
@@ -5361,14 +5363,14 @@ fn blastp_split_call_whose_lookup_throws() {
     // list size is 500), of each program: against the lists of the rows above, and with the sums
     // that outfmt 0 refuses before the search (`db`: the protein list of the first rows). Outfmt 0
     // and 6 alone fail alike on BLASTN's and BLASTX's list without the sums, which is no row, and
-    // TBLASTX writes both there: it shows each hit's own record and looks none up.
+    // TBLASTN and TBLASTX write both there: they show each hit's own record and look none up.
     let sums_ld = format!("{sums} {sums} {db}");
     for (name, program, nucleotide_query, lists) in [
         ("blastp", Program::Blastp, false, &[&db, &sums_ld][..]),
         ("psiblast", Program::Psiblast, false, &[&db, &sums_ld][..]),
         ("blastn", Program::Blastn, true, &[&sums_ldn][..]),
         ("blastx", Program::Blastx, true, &[&sums_ld][..]),
-        ("tblastn", Program::Tblastn, false, &[&ldn, &sums_ldn][..]),
+        ("tblastn", Program::Tblastn, false, &[&sums_ldn][..]),
         ("tblastx", Program::Tblastx, true, &[&sums_ldn][..]),
     ] {
         let search = validate(program, &["-num_descriptions", "500"]).unwrap();
@@ -8132,11 +8134,16 @@ impl<'a> NcbiTable<'a> {
         }
     }
 
+    /// Whether LOSAT's program shows each hit as its own record, in a row of its own.
+    fn shows_own_records(&self) -> bool {
+        matches!(self.program, Program::Tblastn | Program::Tblastx)
+    }
+
     /// The names (`sseqid`) of the database sequences whose HSPs are in the table's row `shown`:
     /// the bit scores of NCBI's `-outfmt 6` for them add up to the row's Total Score.
     fn sequences(&self, shown: &str) -> &'static [&'static str] {
         let (kind, _) = self.name.split_once('.').unwrap();
-        if self.program == Program::Tblastx {
+        if self.shows_own_records() {
             // Each hit is its own record, in a row of its own.
             return match shown {
                 "AF000040.1" => &["gb|AF000040.1|"],
@@ -8170,8 +8177,10 @@ impl<'a> NcbiTable<'a> {
     /// ranges of the HSPs in NCBI's report, whose alignments are in the table's order, say which
     /// HSP is in which row.
     fn first_rows(&self) -> Option<[usize; 3]> {
+        if self.shows_own_records() {
+            return None;
+        }
         match self.name.split_once('.').unwrap() {
-            (_, "tblastx") => None,
             // One row: the sort leaves the HSPs' order.
             ("hs3-3", "blastn") => Some([0, 0, 0]),
             ("hs3-3", _) => Some([1, 1, 0]),
@@ -8202,7 +8211,7 @@ impl<'a> NcbiTable<'a> {
 
     /// Words of the refusal of the search's own `-outfmt 0`, if LOSAT refuses it.
     fn refusal(&self) -> Option<&'static str> {
-        if self.program == Program::Tblastx {
+        if self.shows_own_records() {
             return None;
         }
         match self.name.split_once('.').unwrap().0 {
@@ -8230,8 +8239,8 @@ impl<'a> NcbiTable<'a> {
 /// asked or not). A call whose own format is 0, which writes the names and the letters of the
 /// sequences, writes NCBI's table where they are copies or the sort makes them neighbours; it is
 /// refused as without the rows where they follow each other in the search's order and are not
-/// copies, and where the sort joins an id that NCBI finds no Bioseq for. TBLASTX has a row for
-/// each of the sequences, its own, and refuses none of these calls.
+/// copies, and where the sort joins an id that NCBI finds no Bioseq for. TBLASTN and TBLASTX have
+/// a row for each of the sequences, its own, and refuse none of these calls.
 #[test]
 fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
     let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");
@@ -8321,7 +8330,7 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
                 }
                 Ok::<_, Error>(found)
             };
-        if context.starts_with("kb12i.") && table.program != Program::Tblastx {
+        if context.starts_with("kb12i.") && !table.shows_own_records() {
             // The batches write outfmt 6, whose `saccver` NCBI stops at for the id that it finds
             // no Bioseq for: refused, whether or not the call asks for the rows.
             let refusal = batches(false).expect_err(context);
@@ -8481,9 +8490,9 @@ fn the_rows_of_an_empty_handle_that_the_sort_keeps_apart_are_its_own() {
 /// `gb|JHT00001|` of `ids/[np]sort_m1`, whose id NCBI finds as `gb|JHT00001.1|`. Each of the two
 /// has that row's values, those of NCBI BLAST+ 2.17.0 (rows `db.sortjoin.<program>.sh2.0` and
 /// `.m1.sh2.0` of tests/db_search_manifest), in the five programs, beside a table that reads
-/// nothing of the subject, an archive and a Seq-annot. TBLASTX has one row for the copies too, but
-/// shows the two records of `m1` as two hits, each with its own values (NCBI's table of the same
-/// search where the three records have ids that do not match).
+/// nothing of the subject, an archive and a Seq-annot. TBLASTN and TBLASTX have one row for the
+/// copies too, but show the two records of `m1` as two hits, each with its own values (NCBI's table
+/// of the same search where the three records have ids that do not match).
 #[test]
 fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
     let sort = &["-sorthits", "2"];
@@ -8500,8 +8509,9 @@ fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
             let report = std::fs::read_to_string(engine_tests(&report)).unwrap();
             let mut expected = Vec::new();
             for [name, cells @ ..] in table_rows(&report).concat() {
-                // The table of TBLASTX's `m1` has a row for each of the two.
-                if name == joined && (program, db) != (Program::Tblastx, "m1") {
+                // The table of TBLASTN's and TBLASTX's `m1` has a row for each of the two.
+                let own = matches!(program, Program::Tblastn | Program::Tblastx) && db == "m1";
+                if name == joined && !own {
                     expected.push(cells.clone());
                 }
                 expected.push(cells);

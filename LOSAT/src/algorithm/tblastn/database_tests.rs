@@ -646,9 +646,7 @@ fn the_run_prefetch_answers_at_its_own_limit() {
 // posts of the titles of the batches that NCBI's run reaches (`reached`, by the batch's first
 // query: none after the failed batch), and LOSAT's held refusals only where the run
 // reaches their batch: a batch's (`titled`) and the failed batch's (`failed_titled`). CLI cells
-// pin the failed batch's after such a load (`tests/prefetch_stop_title_posts.rs`); none reaches
-// a batch's there: with the prefetch off, LOSAT's refusal of a reported subject's title comes
-// first (`shared::check_reported_title`, `shared::TitleReads::Reports`).
+// pin the failed batch's (`tests/prefetch_stop_title_posts.rs`).
 #[test]
 fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
     let reads = |titled: Vec<(usize, Result<shared::TitlePosts>)>| CallReads {

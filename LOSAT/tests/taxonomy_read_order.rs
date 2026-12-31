@@ -649,13 +649,14 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
 // (`found.<program>.txt`), an empty standard error. BLASTP and BLASTN write the same
-// (their prefetch leaves the found sequence out); BLASTX and TBLASTN, whose prefetch notes no
-// find, still refuse it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch`). TBLASTX loads each hit's own record,
-// taxid 9606 too: the same rows, and the text of the damaged file that NCBI writes, once, where
-// the sequence's id is lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
+// (their prefetch leaves the found sequence out); BLASTX, whose prefetch notes no
+// find, still refuses it, with no text of the taxonomy database
+// before the refusal (`common::database::batch_prefetch`). TBLASTN and TBLASTX load each hit's own
+// record, taxid 9606 too: the same rows (TBLASTN's `found.tblastn.txt`: NCBI's run where the
+// sequence's id is another), and the text of the damaged file that NCBI writes, once, where the
+// sequence's id is lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
 #[test]
-fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastx() {
+fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastn_and_tblastx() {
     for (program, db, query) in [
         ("blastp", "r4ptaxo1", "r4qa.fa"),
         ("blastx", "r4ptaxo1", "r4nq.fa"),
@@ -698,7 +699,7 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastx() {
             .expect("run LOSAT CLI");
         std::fs::remove_dir_all(&home).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if matches!(program, "blastx" | "tblastn") {
+        if program == "blastx" {
             assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
             assert!(output.stdout.is_empty(), "{program}");
             assert_eq!(stderr.lines().count(), 1, "{program}: {stderr}");
@@ -711,6 +712,7 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastx() {
         let expected = expected_taxonomy_fixture(&format!("found.{program}.txt"));
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
         let posted = match program {
+            "tblastn" => "Error: [tblastn] Error: Tax database file has wrong magic number.\n",
             "tblastx" => "Error: [tblastx] Error: Tax database file has wrong magic number.\n",
             _ => "",
         };
@@ -730,19 +732,20 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastx() {
 // NCBI writes batch 1's texts, then that load's text of the damaged `bad_magic`, before it formats
 // the batch. Under X7-2b BLASTP's table (`-outfmt "6 qseqid sseqid stitle"`) writes NCBI's bytes
 // (`second.blastp.txt`, exit 0) with that prefetch text on stderr, and under X7-2c BLASTP
-// `-outfmt 5` too (its bytes are row `db.x7.bp.tax.n2.f5`'s), while TBLASTN
-// (`tblastn::database::HeldBatch`) writes that text and then its refusal (exit 1).
+// `-outfmt 5` too (its bytes are row `db.x7.bp.tax.n2.f5`'s). TBLASTN writes the text once, then
+// the rows of each hit's own record (`second.tblastn.txt`: NCBI's run where the copy's id is
+// another).
 #[test]
-fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
-    for (program, db, outfmt, writes_ncbi) in [
-        ("blastp", "r4ptax", "6 qseqid sseqid stitle", true),
-        ("blastp", "r4ptax", "5", true),
-        ("tblastn", "r4ntax", "6 qseqid sseqid stitle", false),
+fn a_second_batchs_rows_follow_the_text_of_its_prefetch() {
+    for (program, db, outfmt) in [
+        ("blastp", "r4ptax", "6 qseqid sseqid stitle"),
+        ("blastp", "r4ptax", "5"),
+        ("tblastn", "r4ntax", "6 qseqid sseqid stitle"),
     ] {
         let home = std::env::temp_dir().join(format!(
             "losat-taxonomy-read-order-{}-second-{program}-{}",
             std::process::id(),
-            if writes_ncbi { "ok" } else { "refuse" }
+            outfmt.len()
         ));
         std::fs::create_dir_all(&home).unwrap();
         let mut command = Command::new(BIN);
@@ -776,49 +779,29 @@ fn a_second_batchs_refusal_follows_the_texts_of_its_prefetch() {
         std::fs::remove_dir_all(&home).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         let text = format!("Error: [{program}] Error: Tax database file has wrong magic number.");
-        let lines: Vec<&str> = stderr.lines().collect();
         assert_eq!(
-            lines.iter().filter(|line| **line == text).count(),
-            1,
+            output.status.code(),
+            Some(0),
             "{program} ({outfmt}): {stderr}"
         );
-        if writes_ncbi {
-            assert_eq!(
-                output.status.code(),
-                Some(0),
-                "{program} ({outfmt}): {stderr}"
-            );
-            assert_eq!(lines, vec![text.as_str()], "{program} ({outfmt}): {stderr}");
-            if outfmt == "5" {
-                assert!(
-                    output.stdout.ends_with(b"</BlastOutput>\n\n"),
-                    "{program} ({outfmt}):\n{}",
-                    String::from_utf8_lossy(&output.stdout)
-                );
-                continue;
-            }
-            let expected = expected_taxonomy_fixture(&format!("second.{program}.txt"));
+        // TBLASTN's warning of the query without hits comes before it.
+        let lines: Vec<&str> = (stderr.lines())
+            .filter(|line| !line.starts_with("Warning: [tblastn] Query_1 qn "))
+            .collect();
+        assert_eq!(lines, [text.as_str()], "{program} ({outfmt}): {stderr}");
+        if outfmt == "5" {
             assert!(
-                output.stdout == expected,
-                "{program}:\n{}",
+                output.stdout.ends_with(b"</BlastOutput>\n\n"),
+                "{program} ({outfmt}):\n{}",
                 String::from_utf8_lossy(&output.stdout)
             );
             continue;
         }
-        assert_eq!(
-            output.status.code(),
-            Some(1),
-            "{program} ({outfmt}): {stderr}"
-        );
-        assert!(output.stdout.is_empty(), "{program} ({outfmt})");
-        // The prefetch's text once, last before the refusal.
+        let expected = expected_taxonomy_fixture(&format!("second.{program}.txt"));
         assert!(
-            lines.len() >= 2 && lines[lines.len() - 2] == text,
-            "{program} ({outfmt}): {stderr}"
-        );
-        assert!(
-            lines[lines.len() - 1].contains("has the Seq-id lcl|Query_2"),
-            "{program} ({outfmt}): {stderr}"
+            output.stdout == expected,
+            "{program}:\n{}",
+            String::from_utf8_lossy(&output.stdout)
         );
     }
 }

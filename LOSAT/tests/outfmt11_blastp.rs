@@ -465,14 +465,6 @@ const KEPT_REFUSALS: &[Kept] = &[
         UNSURE_FIND,
     ),
     kept(
-        "tn_q_ns1",
-        "tblastn",
-        &[],
-        "na_q.faa",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
-    kept(
         "bn_nq_ns1",
         "blastn",
         &[],
@@ -527,13 +519,19 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
     }
 }
 
-/// TBLASTX lists each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose Seq-ids match.
-/// NCBI BLAST+ 2.17.0's archive (`na_tx_nq_ns1.out`) lists the first record in both places; where
-/// the second one has the name `ZZ12`, which matches no other, NCBI lists it after the first as
-/// `tests/fasta/outfmt11/na_ns1.fna` holds it (2026-12-31), and nothing else of the archive differs.
+/// TBLASTN and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose
+/// Seq-ids match. NCBI BLAST+ 2.17.0's archive (`na_tn_q_ns1.out`, `na_tx_nq_ns1.out`) lists the
+/// first record in both places; where the second one has the name `ZZ12`, which matches no other,
+/// NCBI lists it after the first as `tests/fasta/outfmt11/na_ns1.fna` holds it (2026-12-31 and
+/// 2027-01-01), and nothing else of the archive differs.
 #[test]
-fn tblastx_lists_a_name_alone_record_as_itself() {
-    let ncbi = std::fs::read(engine().join("tests/fixtures/outfmt11/na_tx_nq_ns1.out")).unwrap();
+fn tblastn_and_tblastx_list_a_name_alone_record_as_itself() {
+    list_a_name_alone_record_as_itself("tblastn", "na_q.faa", "na_tn_q_ns1.out");
+    list_a_name_alone_record_as_itself("tblastx", "na_nq.fna", "na_tx_nq_ns1.out");
+}
+
+fn list_a_name_alone_record_as_itself(program: &str, query: &str, archive: &str) {
+    let ncbi = std::fs::read(engine().join("tests/fixtures/outfmt11").join(archive)).unwrap();
     let mut want = String::from_utf8(crate::outfmt11_blastx::expected_losat_bytes(ncbi)).unwrap();
     for (found, own) in [
         (
@@ -543,11 +541,11 @@ fn tblastx_lists_a_name_alone_record_as_itself() {
         (">lcl|AB12|gb||AB12 name rec", ">pir|AB12| pir rec"),
         ("title \"name rec\"", "title \"pir rec\""),
     ] {
-        assert_eq!(want.matches(found).count(), 2, "{found}");
+        assert_eq!(want.matches(found).count(), 2, "{program}: {found}");
         let second = want.rfind(found).unwrap();
         want.replace_range(second..second + found.len(), own);
     }
-    let query = input("na_nq.fna");
+    let query = input(query);
     let subject = input("na_ns1.fna");
     let args = [
         "-query",
@@ -559,14 +557,11 @@ fn tblastx_lists_a_name_alone_record_as_itself() {
         "11",
     ];
     for threads in ["1", "4"] {
-        let output = run_program("tblastx", &[], &args, threads);
-        assert_eq!(output.status.code(), Some(0), "threads {threads}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            want,
-            "threads {threads}"
-        );
-        assert!(output.stderr.is_empty(), "threads {threads}");
+        let output = run_program(program, &[], &args, threads);
+        let cell = format!("{program} threads {threads}");
+        assert_eq!(output.status.code(), Some(0), "{cell}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), want, "{cell}");
+        assert!(output.stderr.is_empty(), "{cell}");
     }
 }
 

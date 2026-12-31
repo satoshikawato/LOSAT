@@ -1023,19 +1023,9 @@ impl BlastnDatabase {
         self
     }
 
-    /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
-    /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`).
-    pub(super) fn keeping_scope(
-        mut self,
-        keeps: bool,
-        separate_xml2: bool,
-        record_keeps: Option<bool>,
-    ) -> Self {
-        self.taxdb.set_keeps_scope(keeps);
+    /// Whether NCBI's formatter keeps its scope across query batches (`SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5).
+    pub(super) fn keeping_scope(mut self, keeps: bool, record_keeps: Option<bool>) -> Self {
         self.db.set_formatter_keeps_scope(keeps);
-        self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
@@ -1049,7 +1039,7 @@ impl BlastnDatabase {
 
     /// `model`, the reads of one query batch, in the state of the run alone of another answer's
     /// formats (`shared::TaxdbRun::as_answer_run`), whose lookups `reset_scope` resets too.
-    pub(super) fn as_answer_run<T>(&self, answer: (usize, bool), model: impl FnOnce() -> T) -> T {
+    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
         self.taxdb.as_answer_run(&self.db, answer, model)
     }
 

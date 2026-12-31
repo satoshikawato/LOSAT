@@ -3383,11 +3383,6 @@ impl SeqDb {
         self.find_volume(ordinal).map(|at| at.volume)
     }
 
-    /// The number of the volume that holds NCBI's OID `oid` ([`SeqDb::locate_oid`]).
-    pub fn oid_volume(&self, oid: u32) -> Result<usize, SeqDbError> {
-        self.locate_oid(oid).map(|at| at.volume)
-    }
-
     /// Opens the one database at the path `name` (without extension), taken
     /// as it is: a space or a double quote in it is a character of the path
     /// (`alias::resolve_one_name`). Everything else is as in [`SeqDb::open`],
@@ -4969,7 +4964,7 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// Sets whether NCBI's formatter keeps its scope across the query batches (`keeps`: BLAST XML,
     /// outfmt 5, which does not call `ResetScopeHistory`; `report::db_subject::FormatThrow::
-    /// scope_flags`), for the model of the blobs that a batch's prefetch meets (`batch_blobs`).
+    /// first_keeps_scope`), for the model of the blobs that a batch's prefetch meets (`batch_blobs`).
     pub fn set_formatter_keeps_scope(&mut self, keeps: bool) {
         self.formatter_keeps_scope = keeps;
     }
@@ -6827,35 +6822,6 @@ impl SeqDb {
             return true;
         }
         vol.visit_defline_taxids(
-            range.first,
-            range.end,
-            header_piece_bytes(),
-            &mut |oid, taxids| match self.range_ordinal(range, oid) {
-                Some(ordinal) => visit(ordinal, taxids),
-                None => true,
-            },
-        )
-    }
-
-    /// [`SeqDb::visit_defline_taxids`] for a database of any Seq-ids: the taxid of every
-    /// definition line of each sequence of `range` (0 for none), decoded as [`SeqDb::defline_set`]
-    /// decodes the definition lines (parsed Seq-ids too), read as `visit_deflines` reads them.
-    pub fn visit_defline_set_taxids(
-        &self,
-        range: BlockRange,
-        mut visit: impl FnMut(u32, Result<Vec<i32>, SeqDbError>) -> bool,
-    ) -> bool {
-        let Some(vol) = self.volumes.get(range.volume) else {
-            return if range.is_empty() {
-                true
-            } else {
-                visit(range.first_ordinal, Err(volume_range_error(range, self)))
-            };
-        };
-        if self.excludes_all(range) {
-            return true;
-        }
-        vol.visit_defline_set_taxids(
             range.first,
             range.end,
             header_piece_bytes(),

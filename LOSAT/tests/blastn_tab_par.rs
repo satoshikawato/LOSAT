@@ -38,8 +38,10 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod reach_support;
+mod short_btd_support;
 mod temp_support;
 use reach_support::Reach;
+use short_btd_support::{short_btd_warnings, SHORT_BTD};
 use temp_support::{home_and_worker_log, RunFiles};
 
 const OFF: (&str, &str) = ("LOSAT_X_BNTABPAR", "0");
@@ -426,8 +428,8 @@ const TAXONOMY_LISTS: [&str; 2] = [
 /// `taxonomy_texts_do_not_depend_on_the_switch`, each with texts that the reports' standard
 /// output shows, texts it does not show and texts that standard error shows, as NCBI 2.17.0's
 /// runs of the same command lines: in `ids/txr_n` A has taxid 9606 and B 99990;
-/// `offset_last_past_end` writes the offset error at the lookups of 99990 (between A's rows and
-/// B's), `index_one_entry` does not find 99990 (`N/A`, no text), and `no_bti` is no taxonomy
+/// `offset_last_past_end` gives 99990 no name and LOSAT's one warning (NCBI: a post at each lookup,
+/// between A's rows and B's), `index_one_entry` does not find 99990 (`N/A`, no text), and `no_bti` is no taxonomy
 /// database (every name `N/A`, the warning that names taxdb before each query).
 const TAXONOMY_DATABASES: [(&str, &[&str], &[&str], &[&str]); 4] = [
     ("good", &["Homo sapiens", "Last entry sp."], &["N/A"], &[]),
@@ -435,7 +437,7 @@ const TAXONOMY_DATABASES: [(&str, &[&str], &[&str], &[&str]); 4] = [
         "offset_last_past_end",
         &["Homo sapiens", "N/A"],
         &["Last entry sp."],
-        &["Offset error at end of taxdb file."],
+        &[SHORT_BTD],
     ),
     (
         "index_one_entry",
@@ -515,6 +517,11 @@ fn taxonomy_texts_do_not_depend_on_the_switch() {
                             "{what}: no '{text}' on standard error"
                         );
                     }
+                    assert_eq!(
+                        short_btd_warnings(&default.stderr),
+                        usize::from(texts.contains(&SHORT_BTD)),
+                        "{what}: one warning a run"
+                    );
                     assert_same_streams(&what, &default, &off);
                     assert_eq!(
                         reach.sides("LOSAT_X_BNTABPAR"),

@@ -236,7 +236,7 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
-        held.open(
+        let database = held.open(
             name,
             first_query_ordinal,
             stream,
@@ -244,7 +244,11 @@ impl BlastxDatabase {
             |diagnostics, _| {
                 Self::open_restricted(name, settings, list, mask, diagnostics, program)
             },
-        )
+        )?;
+        // RPSTBLASTN's opening gives its database other files and lines than BLASTX's
+        // (`SearchProfiles::Rps`): the searches of a call or session are one program's.
+        debug_assert_eq!(database.program, program.refusal);
+        Ok(database)
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:

@@ -2116,8 +2116,9 @@ Rebuilding less:
   (`diag_spec.rs`) a rejected seed inserts as a failed extension does, so the check in ordinal order sees the same hits
   with the bound and without it. A sequence that this check searches again has its seeds in the counts each time, and one
   that it scans a second time those of the buckets in question, up to the first decision that differs (LOSAT_TIMING's
-  counts take them back); `[X_STATS] DIAGSPEC second_scans=<n> again=<n>`, printed when there was one, counts these scans
-  and the searches again, of every blastn search.
+  counts take them back); `[X_STATS] DIAGSPEC second_scans=<n> again=<n> letters=<n>`, printed when there was one, counts
+  these scans, the searches again and the letters of these, of every blastn search. A sequence whose chunks the pool
+  searches is checked and merged at its hand-over chunk by chunk, and only a chunk is searched again.
   Tests: lib tests in `x_ungap_count_tests.rs` (the batch's thresholds reject only what every context's do),
   `x_pair_seed_na_tests.rs` (the fold in both forms against the fold without a bound); `tests/blastn_seed_bound.rs`
   (reports and counts against `=0`, with contexts of unequal cutoffs, subjects shorter than a word and its letters,
@@ -2292,7 +2293,8 @@ Rebuilding less:
   Stage D1: with the switch on a pool, a subject whose chunks go to the pool in a batch of more than one job hands
   them, from that batch to its last chunk, to an ordered claim (`x_bnunits::x_claim_chunks`): the subject's thread and
   claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for
-  merges the lists in chunk order with the batches' statements, so the subject's list is the batches'. While a
+  merges the lists in chunk order with the batches' statements, so the subject's list is the batches' (a worker's
+  subject on a one-hit diagonal hash keeps them apart, and its hand-over merges them so: `diag_spec.rs`). While a
   claimant job is spawned and not yet started, a thread of a pass over the subjects runs a pending job of the pool
   before it claims a new subject; with none, it claims first, as before. With `=0`, and on one thread, the batches run
   as before.

@@ -1244,8 +1244,11 @@ impl DiagHashTable {
         if self.apart.is_empty() {
             return spec.found.hand_over();
         }
-        let Searched { words, start, .. } = std::mem::take(&mut spec.found);
+        let Searched {
+            mut words, start, ..
+        } = std::mem::take(&mut spec.found);
         debug_assert_eq!(start, words.len(), "its own chunks are apart");
+        words.shrink_to_fit();
         HandOver::Apart(Box::new(Apart {
             before: words,
             chunks: std::mem::take(&mut self.apart),

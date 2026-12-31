@@ -2,7 +2,8 @@
 //!
 //! Python cannot stop a thread inside its process, so a search stops where `losat::api` lets a
 //! caller stop: between two of NCBI's query batches. `Batches` returns to Python after each
-//! batch, and `run` without reports looks for a signal between them (Ctrl-C).
+//! batch, and `run` without reports looks for a signal between them (Ctrl-C). A report that
+//! cannot be written ends a search too: `run_into`'s object can fail (`sink`).
 
 use std::borrow::Cow;
 use std::io::{Read, Write};
@@ -19,7 +20,7 @@ use self_cell::{self_cell, MutBorrow};
 use crate::session::{Refusal, Turn};
 use crate::table::{of_records, HspTable, SubjectRow};
 use crate::table_row::TableRow;
-use crate::{exception, message_list, Failure, Written};
+use crate::{exception, message_list, sink, Failure, Written};
 
 /// A FASTA input: its bytes, or the name of a file.
 #[derive(FromPyObject)]
@@ -244,6 +245,21 @@ impl Call {
         }
     }
 
+    /// By reference: the caller ends the call.
+    fn run_into(
+        &self,
+        outfmt: &str,
+        report: &mut (dyn Write + Send),
+        diagnostics: &mut Vec<u8>,
+    ) -> Result<(), api::Error> {
+        let loaded = &self.loaded;
+        let reports: &mut [(&str, &mut (dyn Write + Send))] = &mut [(outfmt, report)];
+        match self.session() {
+            Some(session) => session.run(loaded.queries(false), reports, diagnostics),
+            None => api::run(&loaded.search, loaded.inputs(false), reports, diagnostics),
+        }
+    }
+
     fn batches(self, subject_rows: bool) -> Result<Running, Failure> {
         Running::try_new(self, |call| {
             let loaded = &call.loaded;
@@ -441,6 +457,54 @@ pub fn report_file<'py>(
     Ok(PyBytes::new(py, &diagnostics))
 }
 
+/// The report of `outfmt` written to `output`, a Python object with a `write` method, as the search
+/// makes it (`sink`); returns the bytes that the command line writes to its standard error.
+/// `phi_pattern` as `run`'s. An error of the search carries the diagnostics written before it and
+/// the count of the bytes that `output` took; an error of `output` comes back as it is, with that
+/// count.
+#[pyfunction]
+#[pyo3(signature = (program, argv, query, subject, outfmt, output, phi_pattern=None))]
+#[allow(clippy::too_many_arguments)]
+pub fn run_into<'py>(
+    program: &str,
+    argv: Vec<String>,
+    query: NamedQuery,
+    subject: NamedSubject,
+    outfmt: &str,
+    output: &Bound<'py, PyAny>,
+    phi_pattern: Option<PyBackedBytes>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let read = || Call::read(checked(program, &argv)?, query, subject, phi_pattern, None);
+    report_into(read, outfmt, output)
+}
+
+/// The report of the call that `read` gives in the object `output`, as `run_into` writes it. The
+/// call ends after the last use of `output`, so its session is taken for every one of them.
+pub fn report_into<'py>(
+    read: impl FnOnce() -> Result<Call, api::Error> + Send,
+    outfmt: &str,
+    output: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    sink::run_into(output, |report| {
+        let mut diagnostics = Vec::new();
+        let (ran, call) = match read() {
+            Ok(call) => (call.run_into(outfmt, report, &mut diagnostics), Some(call)),
+            Err(error) => (Err(error), None),
+        };
+        let ran = match ran {
+            Ok(()) => Ok(diagnostics),
+            Err(error) => {
+                let written = Box::new(Written {
+                    diagnostics,
+                    ..Written::default()
+                });
+                Err(Failure { error, written })
+            }
+        };
+        (ran, call)
+    })
+}
+
 /// A tool of the library API (`api::run_makeblastdb` and the others).
 type Tool = fn(&[&str], &mut dyn Read, &mut dyn Write, &mut dyn Write) -> Result<(), api::Error>;
 
@@ -595,6 +659,17 @@ pub fn blast_formatter<'py>(
     input: PyBackedBytes,
 ) -> PyResult<ToolBytes<'py>> {
     run_tool(py, argv, input, api::run_blast_formatter)
+}
+
+/// `rpsbproc` with the command line's words: `input` is its standard input (the BLAST archive,
+/// without `-i`). Returns what it writes to standard output and to standard error.
+#[pyfunction]
+pub fn rpsbproc<'py>(
+    py: Python<'py>,
+    argv: Vec<String>,
+    input: PyBackedBytes,
+) -> PyResult<ToolBytes<'py>> {
+    run_tool(py, argv, input, api::run_rpsbproc)
 }
 
 /// `outcome` without reports. An error carries the diagnostics and the queries' messages of the

@@ -1,3 +1,5 @@
+<!-- description: Choose LOSAT BLAST -outfmt 0 to 18 and 20 formats: pairwise, HTML, XML, JSON, ASN.1 archives, SAM, organism reports, and all 50 custom tabular fields. -->
+
 # Output formats
 
 `-outfmt` (default `0`) selects the report format. Output matches NCBI BLAST+ 2.17.0 except version strings: `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+` (line 1 of `0`–`4`, `# BLASTN` in `7`, version fields in `5`, `13`–`16`), and `LOSAT 0.2.0` where NCBI writes `2.17.0+` (`ident` in `11`, `VN:` in `17`; [Differences](differences.md#the-version-line-and-the-error-prefixes-name-losat)). Invalid values get NCBI's error (`19` and `21` belong to `igblastn`/`magicblast` and error everywhere); unsupported NCBI formats fail before reading inputs (`output format N is not supported by LOSAT's PROGRAM`).

@@ -152,7 +152,8 @@
 //!   then, with the command line's text after `Error: `, whatever the call's inputs. With `-dryrun`
 //!   ([`Search::dry_run`]) a call ends after the start, the settings and the parse of the argv with
 //!   the call's kind of subject (`-subject_loc` with a database fails as without `-dryrun`): no
-//!   record or `-outfmt` value is read, no report is written. The versions and `-xmlhelp`, whose
+//!   record or `-outfmt` value is read, no report is written ([`resolve_database`], which searches
+//!   nothing, finds the database all the same). The versions and `-xmlhelp`, whose
 //!   texts only the command line writes, are refused ([`validate`]); the tools print the versions.
 //!   [`validate`] parses the argv without the start, which runs with each search: an argv that the
 //!   parser refuses makes no `-logfile` file (the command line's start has made it before its
@@ -221,9 +222,9 @@
 //!   over-represented nucleotide regions, [`run_convert2blastmask`] the converter of lower case
 //!   masks, [`run_makembindex`] the writer of megablast indices, [`run_makeprofiledb`] the builder
 //!   of databases of profiles, [`run_blastdb_aliastool`] the writer of alias files and binary id
-//!   lists, [`run_blastdbcheck`] the check of databases and [`run_blast_formatter`] the formatter
-//!   of BLAST archives: the command line's words, with the caller's reader and writers for its
-//!   standard streams.
+//!   lists, [`run_blastdbcheck`] the check of databases, [`run_blast_formatter`] the formatter of
+//!   BLAST archives and [`run_rpsbproc`] the finder of the conserved domains in rpsblast's results:
+//!   the command line's words, with the caller's reader and writers for its standard streams.
 //!
 //! # Items
 //!
@@ -233,6 +234,8 @@
 //!   [`Role`], [`FastaRecord`], [`PackedRecords`], [`Inputs`], [`InputRecords`], [`QueryEnd`],
 //!   [`QueryError`]
 //! - The options: [`validate`], [`Search`], [`API_OWNED`], [`Strategy`]
+//! - The database of a search before it runs: [`resolve_database`], [`ResolvedDatabase`],
+//!   [`Molecule`]
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
 //!   [`run_batches`], [`run_batches_written`]
 //! - The session: [`open_session`], [`Session`], [`Queries`]
@@ -244,7 +247,7 @@
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
 //!   [`run_makeprofiledb`], [`run_blastdb_aliastool`], [`run_blastdbcheck`],
-//!   [`run_blast_formatter`]
+//!   [`run_blast_formatter`], [`run_rpsbproc`]
 //! - The failures: [`Error`], [`Failed`]
 //! - The engine's version: [`VERSION`]
 
@@ -264,6 +267,7 @@ mod parts;
 pub(crate) mod held;
 pub(crate) mod local_blast;
 mod program;
+mod resolve;
 mod run;
 mod search;
 mod session;
@@ -287,6 +291,7 @@ pub use input::{
 };
 pub use packed::PackedRecords;
 pub use program::Program;
+pub use resolve::{resolve_database, Molecule, ResolvedDatabase};
 pub(crate) use run::{report_counts_of, search_database, search_groups};
 pub use run::{
     run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryMessage,
@@ -298,7 +303,7 @@ pub use strategy::Strategy;
 pub use tools::{
     run_blast_formatter, run_blastdb_aliastool, run_blastdbcheck, run_blastdbcmd,
     run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_makeprofiledb,
-    run_segmasker, run_windowmasker,
+    run_rpsbproc, run_segmasker, run_windowmasker,
 };
 pub use view::{QueryHits, SubjectHits};
 

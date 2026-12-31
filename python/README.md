@@ -46,7 +46,7 @@ For development, `maturin develop` builds the extension into the active virtual 
 
 ## Programs
 
-`pylosat.PROGRAMS` names the search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` are functions of their own (below). `rpsblast`, `rpstblastn` and `rpsbproc` run only on the command line.
+`pylosat.PROGRAMS` names the search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` are functions of their own (below). `rpsblast`, `rpstblastn`, `deltablast` and `cleanup-blastdb-volumes.py` run only on the command line.
 
 ## Options
 
@@ -87,6 +87,15 @@ psiblast's rounds of each query follow one another in the table, round 1 first: 
 
 `search.run_to_file(query, subject, outfmt="14", path="report.xml")` is the command line's `-out`, and the way to outfmt 13 and 14: their side files lie next to `path`. It returns a `FileOutcome`: what the command line writes to its standard error, as `diagnostics_bytes` and as the text `diagnostics`.
 
+`search.run_into(query, subject, outfmt="0", output=file)` writes the same bytes to an object of yours that takes bytes, as the search makes them, so that pylosat never holds a large report whole. It returns a `FileOutcome` too:
+
+```python
+with gzip.open("report.txt.gz", "wb") as file:
+    search.run_into(query, subject, outfmt="0", output=file)
+```
+
+`output` is a file opened in binary mode, or any object with a `write` method that takes bytes: a pipe, a socket's file, an `io.BytesIO`. You close it. An exception that it raises stops the search at its next write of the report and comes back as it is, with `bytes_written`, the count of the bytes that it had taken. Outfmt 13 and 14 need `run_to_file`.
+
 ## Long searches
 
 ```python
@@ -98,11 +107,11 @@ for batch in batches:
 
 `batches` searches one of NCBI's query batches at a time, so a run holds the results of one batch. Their rows and statistics, one batch after the other, are those of the whole search. Leaving the loop stops the search.
 
-The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports is one call of the engine, and Ctrl-C takes effect when it returns.
+The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports, a `run_to_file` and a `run_into` are one call of the engine, and Ctrl-C takes effect when it returns (in `run_into` also in a call of your `output` that lets Python handle signals: Python code, or a buffered file).
 
 ## Searching one database many times
 
-Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
+Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file`, `run_into` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
 
 ```python
 seen = set()
@@ -118,7 +127,7 @@ with search.open_session(pylosat.Database("db")) as session:
         query = pylosat.Sequences.from_pairs([(hit.subject_id, seq)])
 ```
 
-## Databases and masks
+## Tools
 
 ```python
 pylosat.makeblastdb("-dbtype", "prot", "-title", "proteins", "-out", "proteins", input=fasta_text)
@@ -130,13 +139,15 @@ print(pylosat.convert2blastmask("-masking_algorithm", "other", "-masking_options
 print(pylosat.blast_formatter("-archive", "results.asn", "-outfmt", "8").text)
 ```
 
-`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` take the command line's words and return a `ToolOutput`: what the tool writes to standard output (`bytes`, `text`) and to standard error (`diagnostics_bytes`, `diagnostics`). `input` is what the command line reads as standard input, so a database can be built from FASTA in memory (with `-title`, which makeblastdb needs for standard input), ids given to `blastdbcmd -entry_batch -`, sequences in memory masked, and the lower case letters of FASTA in memory turned into masking information, and the reports of a BLAST archive (`-outfmt 11`) written again.
+`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` take the command line's words and return a `ToolOutput`: what the tool writes to standard output (`bytes`, `text`) and to standard error (`diagnostics_bytes`, `diagnostics`), with the same results as `losat`, except that `-xmlhelp` is refused.
+
+`input` is what the command line reads as standard input, such as FASTA in memory for `makeblastdb` (with `-title`, which it needs there), ids for `blastdbcmd -entry_batch -`, sequences or lower-case masked FASTA for the masking tools, a list of profile files for `makeprofiledb -in - -out NAME`, a list of ids for `blastdb_aliastool -seqid_file_in - -seqid_file_out FILE`, or an `-outfmt 11` archive for `blast_formatter -archive -`. With `rpsbproc`, omit `-i` to process an `rpsblast` or `rpstblastn` `-outfmt 11` archive in memory; `-d` names the folder of its domain data files. By default `blastdbcheck` checks a random sample of up to 200 sequences in each volume, and `-full` checks every sequence. A database that fails the check raises `SearchError`, whose `output_bytes` holds the report.
 
 ## Errors
 
 `ArgumentError` (the options), `InputError` (a FASTA input that does not open, or a subject record that the reader refuses) and `SearchError` (the search, a query record that the reader refuses, in its query batch as on the command line, subject records that only the search's format refuses under `-parse_deflines`, such as an accession with and without a version where one of the two records has no title, or a tool) derive from `LosatError`, each with the command line's message for the same failure: `message_bytes` holds its bytes, and `str(error)` is the text. A search's message of NCBI's keeps its newlines; LOSAT's own refusals have no `Error: ` and no last newline; an input's error, a tool's and that of a start that ends the program are the command line's text without its last newlines; text that a search writes before the failure, such as a warning, is not in the message.
 
-Every text that pylosat gives of what the command line writes (`str(error)`, `outcome.diagnostics`, `batch.diagnostics`, `ToolOutput.diagnostics` and `.text`, `FileOutcome.diagnostics` from `run_to_file`) has one U+FFFD per maximal ill-formed subpart of its bytes, as `bytes.decode("utf-8", "replace")` gives; the bytes are `message_bytes`, `diagnostics_bytes` and `ToolOutput.bytes`.
+Every text that pylosat gives of what the command line writes (`str(error)`, `outcome.diagnostics`, `batch.diagnostics`, `ToolOutput.diagnostics` and `.text`, `FileOutcome.diagnostics` from `run_to_file` and `run_into`) has one U+FFFD per maximal ill-formed subpart of its bytes, as `bytes.decode("utf-8", "replace")` gives; the bytes are `message_bytes`, `diagnostics_bytes` and `ToolOutput.bytes`.
 
 ## Development
 

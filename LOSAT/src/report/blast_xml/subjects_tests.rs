@@ -274,7 +274,7 @@ fn xml2_descriptions_stop_at_a_definition_line_without_a_seq_id() {
     assert!(caught.accession.is_empty() && caught.title.is_none() && caught.taxid == 0);
     assert_eq!(caught.taxonomy, HitTaxonomy::Unnamed);
     assert!(names.defline_thrown);
-    let missing = HitTaxonomy::NotFound(vec!["not found".to_owned()]);
+    let missing = HitTaxonomy::NotFound;
     let names = SubjectNames::of_parsed(&titled, &[named("Homo sapiens"), missing.clone()]);
     assert_eq!(names.descriptions.len(), 2);
     assert_eq!(names.descriptions[1].id, titled.alignment_fasta());

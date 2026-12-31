@@ -557,17 +557,6 @@ pub(crate) fn composition_mode(value: impl AsRef<[u8]>) -> u8 {
         Ok((CompositionMode::NoCompositionBasedStats, _)) | Err(_) => 0,
     }
 }
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:43-49
-/// The fields that ABI v1 accepts (`web::v1_outfmt`, frozen, plan TD-1): the custom fields
-/// of BLASTX's report before it wrote them through the shared tabular writer.
-#[cfg(any(losat_web_abi_v1, test))]
-pub const FIELDS: &[&str] = &[
-    "qseqid", "qacc", "qaccver", "qlen", "sseqid", "sacc", "saccver", "slen", "qstart", "qend",
-    "sstart", "send", "qseq", "sseq", "evalue", "bitscore", "score", "length", "pident", "nident",
-    "mismatch", "positive", "gapopen", "gaps", "ppos", "qframe", "sframe", "frames", "btop",
-    "stitle",
-];
-
 #[derive(Debug, Clone)]
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blastx_options.cpp:57-70
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_prot_options.cpp:131-146
@@ -799,7 +788,7 @@ impl BlastxArgs {
         self.resolve_with_format(&choice)
     }
 
-    /// `resolve` with the format already read (Web ABI v1 reads it its own way, `web.rs`).
+    /// `resolve` with the format already read (`local.rs`).
     pub(crate) fn resolve_with_format(
         &self,
         choice: &crate::blastinput::app::FormatChoice,

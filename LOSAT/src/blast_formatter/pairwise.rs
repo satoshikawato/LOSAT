@@ -8644,10 +8644,9 @@ impl<'a> LookupOrder<'a> {
 
 impl<'a> ReadHits<'a> {
     /// The Seq-aligns that the report reads of `set`, those of one query (`iter_set` of `set`,
-    /// `ungapped`), under the sort `sort` (`prefetched`: after
-    /// the prefetch) and TBLASTX (`tblastx`); `counts`: the hits of the description table (0 where
-    /// none runs; none runs either where the first Seq-align is `type global`) and of the
-    /// alignments.
+    /// `ungapped`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
+    /// (`tblastx`); `counts`: the hits of the description table (0 where none runs; none runs
+    /// either where the first Seq-align is `type global`) and of the alignments.
     fn of_query(
         set: &[crate::report::serial::asn_types::view::V<'a>],
         ungapped: bool,
@@ -8737,8 +8736,8 @@ impl<'a> ReadHits<'a> {
     }
 
     /// The subject index that NCBI's read of the Seq-align `at` found for its subject id `id`,
-    /// whose lookup throws (`registered`); of a Seq-align that no read of the order asked, that of the
-    /// read of the id before it (else after it). `None` for the other ids.
+    /// whose lookup throws (`registered`); of a Seq-align that no read of the order asked, that of
+    /// the read of the id before it (else after it). `None` for the other ids.
     fn registered_read(&self, at: usize, id: &ParsedSeqId) -> Option<usize> {
         let reads = self.registered.get(id)?;
         let next = reads.partition_point(|&(read, _)| read <= at);

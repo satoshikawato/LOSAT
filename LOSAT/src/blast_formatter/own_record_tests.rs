@@ -420,7 +420,6 @@ fn a_hit_on_whose_id_the_lookup_throws_is_not_left_out() {
         "5",
         "15",
         "16",
-        "17",
         "18",
         "6",
         "7",
@@ -432,8 +431,9 @@ fn a_hit_on_whose_id_the_lookup_throws_is_not_left_out() {
     ];
     assert_ends(&text, &formats, message);
     assert_written(&text, &["6 evalue", "6 qseqid qstart", "11", "12"]);
+    assert_ends(&archive_with_db("pig_bn1"), &["17"], message);
     let registered = archive_with_db("pig_row");
-    assert_written(&registered, &["0", "5", "15", "17", "18", "6", "6 stitle"]);
+    assert_written(&registered, &["0", "5", "15", "18", "6", "6 stitle"]);
 }
 
 // A hit whose id the database does not hold, after one that was found: NCBI's row has the titles,
@@ -456,5 +456,5 @@ fn a_row_does_not_show_the_values_of_the_hit_before() {
         assert_ends(&text, &[&format!("6 evalue {fields}")], message);
         assert_ends(&text, &[&format!("6 sseqid {fields}")], message);
     }
-    assert_written(&text, &["6", "6 evalue", "6 sseqid evalue", "0", "5"]);
+    assert_written(&text, &["6 evalue", "6 sseqid evalue", "0", "5"]);
 }

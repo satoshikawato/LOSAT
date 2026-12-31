@@ -2480,11 +2480,10 @@ fn linux_online_cpu_parsers_match_sysfs_and_proc_stat() {
 
 // Line DBID hr-2 (review 1 M2): one decision of what the tables read of a holder besides its
 // record, for every program: a table whose only field of the subject is `slen` writes the light
-// length; identities counted on the search's letters are TBLASTN's alone (the default fields too),
-// and a table with the aligned letters counts them on its rows.
+// length.
 #[test]
 fn the_tables_read_of_a_holder_by_one_rule() {
-    use crate::blastinput::app::{FormatChoice, Program, ReportFormat};
+    use crate::blastinput::app::{FormatChoice, ReportFormat};
     let spec = |fields: &str| {
         crate::report::tabular::TabularSpec::of_app(
             ReportFormat::Tabular,
@@ -2498,40 +2497,12 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         .unwrap()
     };
     let (light, ids) = (spec("qseqid slen evalue"), spec("qseqid sseqid pident"));
-    let rows = spec("qseqid pident sseq");
-    for program in [
-        Program::Blastn,
-        Program::Blastp,
-        Program::Blastx,
-        Program::Tblastn,
-        Program::Tblastx,
-    ] {
-        let tables = |specs: &[Option<&crate::report::tabular::TabularSpec>]| {
-            HolderTables::of(program, specs.iter().copied())
-        };
-        assert_eq!(tables(&[]), HolderTables::default());
-        assert!(tables(&[Some(&ids), Some(&light)]).light_length);
-        assert!(!tables(&[Some(&ids), None]).light_length);
-        let search = program == Program::Tblastn;
-        assert_eq!(tables(&[None]).search_identities, search, "{program:?}");
-        assert_eq!(tables(&[Some(&ids)]).search_identities, search);
-        assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
-    }
-}
-
-// Review 1 of item DBID hr2c3, fix round 1 (probe tn/tx.0aP_a.3, 0mP_m.3): a query-anchored row
-// of a holder (751 bases, ordinal 0) and its copy (600 bases, its letters placed at 600) reads the
-// holder's store, which holds the holder's HSPs past base 600; of two placed copies of an
-// unreported holder, the one that holds more of its letters; a sequence of its own reads itself.
-#[test]
-fn a_bioseq_is_read_from_the_rank_that_holds_most_of_it() {
-    assert_eq!(bioseq_ranks(&[(0, 751), (0, 600)]), [0, 0]);
-    assert_eq!(bioseq_ranks(&[(0, 600), (0, 751)]), [1, 1]);
-    assert_eq!(
-        bioseq_ranks(&[(5, 520), (5, 751), (5, 751), (3, 9)]),
-        [1, 1, 1, 3]
-    );
-    assert!(bioseq_ranks(&[]).is_empty());
+    let tables = |specs: &[Option<&crate::report::tabular::TabularSpec>]| {
+        HolderTables::of(specs.iter().copied())
+    };
+    assert_eq!(tables(&[]), HolderTables::default());
+    assert!(tables(&[Some(&ids), Some(&light)]).light_length);
+    assert!(!tables(&[Some(&ids), None]).light_length);
 }
 
 // Line DBID hr2dl, review B1 and N1: the refusal of a description line's display id that is a

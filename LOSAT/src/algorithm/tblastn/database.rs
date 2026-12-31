@@ -1279,10 +1279,7 @@ fn parsed_shown(
         .map(|format| super::tabular::tabular_spec(format.outfmt))
         .collect();
     crate::algorithm::common::database::ParsedShown {
-        holder_tables: shared::HolderTables::of(
-            crate::blastinput::app::Program::Tblastn,
-            tables.iter().map(Option::as_ref),
-        ),
+        holder_tables: shared::HolderTables::of(tables.iter().map(Option::as_ref)),
         tabular: formats.iter().any(|format| {
             matches!(
                 super::stage_e_report::format_number(format.outfmt),

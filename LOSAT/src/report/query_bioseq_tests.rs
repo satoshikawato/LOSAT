@@ -1128,30 +1128,6 @@ fn tables_that_read_letters_keep_the_refusal() {
 }
 
 #[test]
-fn ncbi_frame_matches_get_frame_formula() {
-    // Plus strand: `(start0 % 3) + 1` regardless of Bioseq length.
-    assert_eq!(ncbi_frame(true, 301, 50), 1);
-    assert_eq!(ncbi_frame(true, 302, 50), 2);
-    assert_eq!(ncbi_frame(true, 303, 50), 3);
-    // Minus strand: `-(((len - start0 - 1) % 3) + 1)` with C++ signed remainder.
-    assert_eq!(ncbi_frame(false, 659, 660), -2);
-    assert_eq!(ncbi_frame(false, 659, 661), -3);
-    assert_eq!(ncbi_frame(false, 659, 662), -1);
-    assert_eq!(ncbi_frame(false, 659, 50), -1);
-    assert_eq!(ncbi_frame(false, 659, 51), 1);
-    assert_eq!(ncbi_frame(false, 659, 52), 0);
-    assert_eq!(ncbi_frame(false, 360, 220), 1);
-    assert_eq!(ncbi_frame(false, 360, 221), 0);
-    // Subject starts of 2^31 or more (line RG-D2 item ls): the same formula in 64 bits.
-    assert_eq!(ncbi_frame(true, (1 << 31) + 1, 50), 3);
-    assert_eq!(ncbi_frame(true, 1 << 32, 50), 1);
-    assert_eq!(ncbi_frame(true, (1 << 33) + 6, 50), 2);
-    assert_eq!(ncbi_frame(false, 1 << 32, 50), 1);
-    assert_eq!(ncbi_frame(false, 360, 222), -1);
-    assert_eq!(ncbi_frame(false, 194, 220), -3);
-}
-
-#[test]
 fn hides_ordinal_requires_every_reporting_query() {
     let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
     let mut seen = FoundShown::default();

@@ -3609,7 +3609,6 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
         named: vec![local("s1"), local("s3")],
         queries: vec![0, 2],
         archived: vec![(1, 0), (3, 2)],
-        deferred: Vec::new(),
     };
     assert_eq!(set.queries(), &[0, 2]);
     assert_eq!(set.archived(), &[(1, 0), (3, 2)]);
@@ -3891,58 +3890,4 @@ fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as
         run(&[VERSIONED, qa, qb], 2),
         (vec![(0, 0), (2, 2)], 3, Some(vec![0]), None)
     );
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:466-492
-// TBLASTN stops at the batch of the later query that has the `-subject` record's id, not at that of
-// the query that NCBI finds the record as: NCBI's remap ends the run after an earlier batch's
-// search (`eBadAlignment`, exit 255: `tblastn -query (gb|KCW91004.1|, gb|KCW91004|) -subject
-// (gb|KCW91004|) -parse_deflines` with one query a batch). The batches between refuse the record
-// where they report it, and always in the archive, which holds every subject.
-#[test]
-fn a_tblastn_run_searches_the_batches_before_a_later_query_with_a_subject_records_id() {
-    const SUBJECT: &str = ">gb|KCW91004| s\nMKVLA\n";
-    const VERSIONED: &str = ">gb|KCW91004.1| a\nMKVLAW\n";
-    const OTHER: &str = ">gb|KCW91004| b\nMKVLAY\n";
-    const QA: &str = ">qa\nMKV\n";
-    let program = (crate::blastinput::app::Program::Tblastn, "TBLASTN");
-    let id = &parsed_records(VERSIONED.as_bytes())[0];
-    let refusal =
-        crate::seqid::id_scope::subject_find_refusal(&id.believed().unwrap().ids[0], "TBLASTN")
-            .to_string();
-    // The queries, whether the last batch stops the run itself, the batches searched, and the
-    // number of input records that the batches before the found query's hold.
-    for (queries, stops, searched, before) in [
-        (vec![VERSIONED, SUBJECT], false, 1, 0),
-        (vec![VERSIONED, OTHER], false, 1, 0),
-        (vec![VERSIONED, SUBJECT, QA], false, 1, 0),
-        (vec![VERSIONED, QA, SUBJECT], false, 2, 0),
-        (vec![QA, VERSIONED, SUBJECT], false, 2, 1),
-        (vec![QA, VERSIONED, SUBJECT], true, 2, 1),
-    ] {
-        let (batches, finds) = run_with_subject(SUBJECT, &queries, (1, stops), program);
-        assert_eq!(batches.starts.len(), searched, "{queries:?}");
-        assert_eq!(batches.searched_done, searched, "{queries:?}");
-        // A run that its last batch stops keeps that stop.
-        let stop = batches.stop.map(|(_, error)| error.to_string());
-        assert_eq!(stop, (!stops).then(|| refusal.clone()), "{queries:?}");
-        let finds = finds.expect("a deferred record");
-        assert!(finds.finds().is_empty() && !finds.is_empty(), "{queries:?}");
-        let refused = |end: usize, archive: bool, reported: &[u32]| {
-            finds
-                .deferred_refusal(end, archive, reported.iter().copied(), "TBLASTN")
-                .map(|error| error.to_string())
-        };
-        for end in 1..=searched {
-            let shown = (end > before).then(|| refusal.clone());
-            assert_eq!(refused(end, false, &[7, 0]), shown, "{queries:?} {end}");
-            assert_eq!(refused(end, true, &[]), shown, "{queries:?} {end}");
-            assert_eq!(refused(end, false, &[7]), None, "{queries:?} {end}");
-        }
-    }
-    // Both queries of one batch, and the later query alone: nothing is deferred.
-    for (queries, batch) in [(vec![VERSIONED, SUBJECT], 100), (vec![QA, SUBJECT], 1)] {
-        let (batches, finds) = run_with_subject(SUBJECT, &queries, (batch, false), program);
-        assert!(batches.stop.is_none() && finds.is_none(), "{queries:?}");
-    }
 }

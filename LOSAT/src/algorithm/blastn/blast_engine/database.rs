@@ -2914,7 +2914,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
     let prefetch = loads_format(output_formats);
     ParsedShown {
         holder_tables: shared::HolderTables::of(
-            crate::blastinput::app::Program::Blastn,
             output_formats
                 .iter()
                 .filter(|format| format.is_tabular())

@@ -1303,7 +1303,6 @@ impl ReportedAsks {
             later: None,
             scopes_apart: false,
             holder_tables: crate::algorithm::common::database::HolderTables::of(
-                crate::blastinput::app::Program::Blastx,
                 matches!(options.outfmt, 6 | 7 | 10 | 20).then_some(options.tabular),
             ),
             throw: crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt))

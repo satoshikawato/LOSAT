@@ -3395,6 +3395,7 @@ impl LoadsBefore {
     }
 
     /// No record, after calls whose loads no record holds where `unrecorded`.
+    #[cfg(test)]
     pub fn after_calls(unrecorded: bool) -> Self {
         LoadsBefore {
             unrecorded,
@@ -3433,7 +3434,7 @@ impl LoadsBefore {
 
     /// Whether `other` is the same record as these loads, as it was (no note since).
     fn same_record(&self, other: &LoadsBefore) -> bool {
-        // Two records with no note (`TaxdbRun::calls_before` makes one each time) are the same.
+        // Two records with no note are the same.
         let empty = |loads: &LoadsBefore| (loads.notes, loads.loads) == (0, 0);
         (std::sync::Arc::ptr_eq(&self.record, &other.record) || (empty(self) && empty(other)))
             && (self.notes, self.loads, self.unrecorded)
@@ -12993,6 +12994,7 @@ impl HitLoads {
     /// [`HitLoads::describes_thrown_in`]): two subjects of one Bioseq in a batch read one by one
     /// are two in a batch that the prefetch loaded. A call whose reports are of one scope keeps
     /// none.
+    #[cfg(test)]
     pub fn of_call<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         before: LoadsBefore,
         run: impl Into<FormatThrow>,

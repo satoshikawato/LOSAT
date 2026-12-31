@@ -3907,7 +3907,7 @@ fn only_blast_xml_keeps_its_scope_across_the_batches() {
 }
 
 /// XML2 and JSON written beside a run's first format share the run's taxonomy handle, its texts of
-/// opening and its warning of a short taxdb.btd, each given once, and `calls_before`.
+/// opening and its warning of a short taxdb.btd, each given once.
 #[test]
 fn xml2_beside_the_first_format_repeats_no_text_of_the_run() {
     let cwd = empty_cwd("sep_xml2_shared");

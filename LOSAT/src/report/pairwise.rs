@@ -6834,13 +6834,6 @@ impl<'a> ReportedFinds<'a> {
         }
     }
 
-    /// Whether some reported sequence is found as a query by its Seq-align id (not only
-    /// described as one, `FoundFrom::any`).
-    #[inline]
-    pub(crate) fn any(self) -> bool {
-        self.seen.any()
-    }
-
     /// The query Bioseq that the scope of the call's query `q_idx` finds for the sequence of rank
     /// `rank` by its Seq-align id (`FoundFrom::of`).
     #[inline]
@@ -7002,12 +6995,6 @@ impl<'a> AnchoredFinds<'a> {
             proteins,
             subject_protein,
         }
-    }
-
-    /// Whether the scope finds no reported sequence as a query: nothing then reads a find.
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.proteins.is_empty()
     }
 
     /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported

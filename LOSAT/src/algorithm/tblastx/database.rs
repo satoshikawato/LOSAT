@@ -973,7 +973,6 @@ pub(crate) fn parsed_shown(
     let pairwise = formats.iter().any(|format| format.is_pairwise());
     ParsedShown {
         holder_tables: shared::HolderTables::of(
-            crate::blastinput::app::Program::Tblastx,
             formats
                 .iter()
                 .filter(|format| format.is_tabular())

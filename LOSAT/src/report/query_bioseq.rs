@@ -1714,26 +1714,6 @@ pub struct ScopeFinds {
     pub generated: bool,
 }
 
-/// The frame that NCBI's tabular formatter computes for a translated subject whose Bioseq handle
-/// has length `bioseq_len`, from its 1-based alignment start `start1` (`s_start` in `tabular.cpp`,
-/// which is the higher end on a minus strand) and strand `plus`.
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1079-1083
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
-/// NCBI's `int` arithmetic, in 64 bits for a subject start of 2^31 or more (line RG-D2 item ls,
-/// Owner Q-LS-OUT=A, 2026-11-30): a start and a length below 2^31 never overflow an `int` here,
-/// so every frame of such values is NCBI's. The frame is -3..=3.
-pub fn ncbi_frame(plus: bool, start1: i64, bioseq_len: usize) -> i32 {
-    let start0 = start1 - 1;
-    let frame = if plus {
-        (start0 % 3) + 1
-    } else {
-        let diff = i64::from(bioseq_len as i32) - start0 - 1;
-        -((diff % 3) + 1)
-    };
-    frame as i32
-}
-
 /// One report of a run as the table of line RG item X7 sorts it: what it shows of a reported
 /// database sequence that NCBI's scope finds as a query (`FoundWriters`).
 #[derive(Clone, Copy, Debug)]

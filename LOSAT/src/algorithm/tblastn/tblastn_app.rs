@@ -1554,13 +1554,11 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = args.db_filter.resolve(
-        &settings,
-        "tblastn",
-        &mut crate::report::archive::RunDiagnostics::new(
-            &mut *outputs.diagnostics,
-            args.archive.as_ref(),
-        ),
+    let list = held.list(
+        args.database_name().as_deref(),
+        &mut *outputs.diagnostics,
+        args.archive.as_ref(),
+        |writes| args.db_filter.resolve(&settings, "tblastn", writes),
     )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run_io`); the formatting
     // handler's checks come after it.

@@ -347,6 +347,12 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
+    /// Whether the letters of subject `index` are a holder's, another database sequence's
+    /// (`ReportedSubjects::reads_holder`).
+    pub(crate) fn reads_holder(&self, index: usize) -> bool {
+        matches!(self, ShownSubjects::Database { reported, .. } if reported.reads_holder(index))
+    }
+
     /// The archive's listing of the run's `-subject` records (`RecordsParsed::with_listing`);
     /// each its own for a database.
     pub(crate) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {

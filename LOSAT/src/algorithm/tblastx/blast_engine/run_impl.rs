@@ -1836,13 +1836,14 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = args.db_filter.resolve(
-        &settings,
-        args.app().ncbi_name(),
-        &mut crate::report::archive::RunDiagnostics::new(
-            &mut *outputs.diagnostics,
-            args.archive.as_ref(),
-        ),
+    let list = held.list(
+        args.database_name().as_deref(),
+        &mut *outputs.diagnostics,
+        args.archive.as_ref(),
+        |writes| {
+            args.db_filter
+                .resolve(&settings, args.app().ncbi_name(), writes)
+        },
     )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;

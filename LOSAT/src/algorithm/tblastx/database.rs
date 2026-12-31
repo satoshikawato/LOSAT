@@ -589,6 +589,8 @@ pub(crate) struct ReportedStore {
     /// the masked bases; otherwise the stream's store, which `shown` is too where NCBI's data
     /// loader gives the same letters): the engine's identities and positives.
     pub(crate) engine: Arc<PackedNucleotide>,
+    /// Whether `shown` is a holder's, another sequence than the subject (`holding`).
+    pub(crate) held: bool,
 }
 
 impl ReportedStore {
@@ -614,7 +616,11 @@ impl ReportedStore {
                 stream.fetched_to(ordinal, end, stream.traceback_fetch())?;
             }
         }
-        Ok(Self { shown, engine })
+        Ok(Self {
+            shown,
+            engine,
+            held: false,
+        })
     }
 
     /// A holder's store (another sequence's, whose record NCBI writes for a subject: `self`) for
@@ -627,6 +633,7 @@ impl ReportedStore {
         Self {
             shown: self.shown,
             engine: Arc::clone(&own.engine),
+            held: true,
         }
     }
 
@@ -637,7 +644,7 @@ impl ReportedStore {
     fn placed(self, length: usize) -> Self {
         Self {
             shown: Arc::new(self.shown.placed(length)),
-            engine: self.engine,
+            ..self
         }
     }
 }

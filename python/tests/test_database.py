@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import gzip
+import json
+import os
+import pickle
+import shutil
+import sys
 from pathlib import Path
 
 import pylosat
@@ -495,3 +501,181 @@ def test_blastdbcheck_writes_the_report_of_the_command_line(
         with pytest.raises(pylosat.SearchError) as raised:
             pylosat.blastdbcheck(*failing)
         assert (raised.value.output_bytes, raised.value.diagnostics_bytes) == (stdout, stderr)
+
+
+# `Search.resolve`: (program, database, volumes, alias files). A name without a directory is found
+# by `BLASTDB`, which names the directories `LISTS`; the others are under LOSAT/tests.
+LISTS = ("blastdbcmd/j/lst", "blastdbcmd/j/jd")
+RESOLVED = [
+    ("blastp", "db_search/paja", 1, 0),
+    ("blastx", "blastdbcmd/j/lst/dv4", 3, 1),
+    ("psiblast", "blastdbcmd/j/lst/pal", 2, 1),
+    ("blastp", "db_search/paja blastdbcmd/j/lst/dv4", 4, 1),
+    ("blastn", "blastdbcmd/j/lst/n5", 1, 0),
+    ("tblastn", "blastn_mb_index/in/mv", 3, 1),
+    ("tblastx", "blastdbcmd/j/lst/n5 blastn_mb_index/in/mv", 4, 1),
+    ("blastp", "p5", 1, 0),
+    ("blastx", "dv4 am12", 4, 1),
+    ("blastn", "n4", 1, 0),
+]
+
+
+@pytest.fixture
+def searched_folders(monkeypatch):
+    """`BLASTDB` names the folders of `LISTS`; no `.ncbirc` of the user's."""
+    monkeypatch.setenv("BLASTDB", os.pathsep.join(engine_file(name) for name in LISTS))
+    monkeypatch.setenv("NCBI_CONFIG_PATH", engine_file("blastdbcmd/in"))
+
+
+@pytest.mark.parametrize("case", RESOLVED, ids=lambda case: f"{case[0]}-{case[1]}")
+def test_a_resolved_database_is_the_one_that_blastdbcmd_shows(case, losat, searched_folders):
+    program, names, volumes, aliases = case
+    name = " ".join(engine_file(part) if "/" in part else part for part in names.split())
+    resolved = pylosat.Search(program).resolve(pylosat.Database(name))
+    protein = program in ("blastp", "blastx", "psiblast")
+    kind = "prot" if protein else "nucl"
+    metadata = json.loads(losat("blastdbcmd", "-db", name, "-dbtype", kind, "-metadata")[0])
+    [search_path] = losat("blastdbcmd", "-show_blastdb_search_path")[0].decode().splitlines()
+    assert resolved.search_path == search_path
+    assert engine_file(LISTS[0]) in resolved.search_path
+    assert resolved.name == name
+    assert " ".join(os.path.basename(part) for part in name.split()) == metadata["dbname"]
+    assert resolved.molecule == metadata["dbtype"] == ("Protein" if protein else "Nucleotide")
+    assert list(resolved.files) == metadata["files"]
+    assert len(resolved.volumes) == metadata["number-of-volumes"] == volumes
+    assert len(resolved.alias_files) == aliases
+    assert (resolved.diagnostics_bytes, resolved.diagnostics) == (b"", "")
+    # The paths are those of files, which `files` names.
+    index = ".pin" if protein else ".nin"
+    for path in [*(volume + index for volume in resolved.volumes), *resolved.alias_files]:
+        assert os.path.isfile(path)
+        assert os.path.basename(path) in resolved.files
+
+
+def test_a_resolved_database_is_frozen_and_can_be_pickled():
+    name = engine_file("blastdbcmd/j/lst/pal")
+    resolved = pylosat.Search("blastp").resolve(pylosat.Database(name))
+    assert isinstance(resolved, pylosat.ResolvedDatabase)
+    for values in (resolved.volumes, resolved.alias_files, resolved.files):
+        assert type(values) is tuple and values
+    assert type(resolved.diagnostics_bytes) is bytes
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        resolved.name = "other"
+    assert pickle.loads(pickle.dumps(resolved)) == resolved
+    assert len({resolved, pylosat.Search("blastp").resolve(pylosat.Database(name))}) == 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a file name that is not UTF-8")
+def test_the_paths_of_a_resolved_database_open_again(tmp_path, monkeypatch):
+    folder = os.path.join(os.fsencode(tmp_path), b"d\xff")
+    os.mkdir(folder)
+    for path in (ENGINE_TESTS / "seqdb/db").glob("prot_v5.*"):
+        shutil.copy(path, os.path.join(folder, os.fsencode(path.name)))
+    with open(os.path.join(folder, b"both.pal"), "wb") as alias:
+        alias.write(b"TITLE an alias\nDBLIST prot_v5\n")
+    monkeypatch.setenv("BLASTDB", os.fsdecode(folder))
+    resolved = pylosat.Search("blastp").resolve(pylosat.Database("both"))
+    assert os.fsdecode(folder) in resolved.search_path
+    [volume], [alias] = resolved.volumes, resolved.alias_files
+    assert os.fsencode(volume) == os.path.join(folder, b"prot_v5")
+    with open(volume + ".pin", "rb") as index, open(alias, "rb") as names:
+        assert index.read() == (ENGINE_TESTS / "seqdb/db/prot_v5.pin").read_bytes()
+        assert names.read().endswith(b"DBLIST prot_v5\n")
+
+
+def wrong_database(directory: Path, change: str) -> str:
+    """A protein database of `directory` that `change` says what is wrong with."""
+    name = str(directory / "db")
+    if change == "absent":
+        return name
+    if change == "alias":
+        Path(name + ".pal").write_text("TITLE an alias\nDBLIST no_such_volume\n")
+        return name
+    records = f">ref|NP_000001.1| a title\n{PROTEIN}\n"
+    words = ["-dbtype", "prot", "-title", "db", "-out", name, "-taxid", "9606"]
+    pylosat.makeblastdb(*words, *([] if change == "plain" else ["-parse_seqids"]), input=records)
+    if change.startswith("."):
+        Path(name + change).unlink()
+    return name
+
+
+# What is wrong with the database, the options (`{L}`: a list of the id of its record), a text of
+# the error, and whether a warning comes before it.
+FAILURES = [
+    ("absent", {}, "No alias or index file found", False),
+    ("alias", {}, "Could not find volume or alias", False),
+    (".pin", {}, "No alias or index file found", False),
+    ("plain", {"seqidlist": "{L}"}, "DB contains no accession info", True),
+    (".pos", {"negative_seqidlist": "{L}"}, "db.pos", True),
+    (".ptf", {"taxids": "9606", "no_taxid_expansion": True}, "db.ptf", False),
+    ("whole", {"taxids": "1", "no_taxid_expansion": True}, "Taxonomy ID(s) not found in", False),
+    ("whole", {"db_soft_mask": "30"}, "Masking algorithm ID 30 is not supported in", False),
+    ("whole", {"db_hard_mask": "30", "taxids": "9606"}, "Masking algorithm ID 30", True),
+]
+
+
+@pytest.mark.parametrize("case", FAILURES, ids=lambda case: "-".join([case[0], *case[1]]))
+def test_a_database_that_does_not_resolve_is_the_searchs_error(case, tmp_path, monkeypatch):
+    change, options, text, warned = case
+    # A folder without NCBI's taxonomy file: `taxids` is then a warning and no list.
+    monkeypatch.setenv("BLASTDB", str(tmp_path))
+    monkeypatch.setenv("NCBI_CONFIG_PATH", engine_file("blastdbcmd/in"))
+    ids = tmp_path / "ids.txt"
+    ids.write_text("NP_000001.1\n")
+    options = {name: str(ids) if value == "{L}" else value for name, value in options.items()}
+    search = pylosat.Search("blastp", **options)
+    database = pylosat.Database(wrong_database(tmp_path, change))
+    query = pylosat.Sequences.from_text(f">q\n{PROTEIN}\n")
+    errors = []
+    for call in (lambda: search.resolve(database), lambda: search.run(query, database)):
+        with pytest.raises(pylosat.LosatError) as raised:
+            call()
+        errors.append(raised.value)
+    of_resolve, of_run = errors
+    assert type(of_resolve) is type(of_run) is pylosat.SearchError
+    assert of_resolve.message_bytes == of_run.message_bytes != b""
+    assert str(of_resolve) == str(of_run)
+    assert text in str(of_resolve)
+    assert of_resolve.diagnostics_bytes == of_run.diagnostics_bytes
+    assert bool(of_resolve.diagnostics_bytes) == warned
+    assert (of_resolve.output_bytes, of_resolve.reports) == (b"", [])
+
+
+def test_a_resolved_database_has_the_warnings_of_its_opening(tmp_path, monkeypatch):
+    monkeypatch.setenv("BLASTDB", str(tmp_path))
+    monkeypatch.setenv("NCBI_CONFIG_PATH", engine_file("blastdbcmd/in"))
+    database = pylosat.Database(engine_file("seqdb/db/prot_v5"))
+    search = pylosat.Search("blastp", taxids="9606")
+    resolved = search.resolve(database)
+    run = search.run(pylosat.Sequences.from_text(f">q\n{PROTEIN}\n"), database)
+    assert resolved.diagnostics_bytes == run.diagnostics_bytes != b""
+    assert resolved.diagnostics == run.diagnostics
+    assert resolved.files == pylosat.Search("blastp").resolve(database).files
+
+
+def test_a_database_resolves_for_every_kind_of_query(losat):
+    # The options of psiblast's alignment query, which its parser takes with `-in_msa` only; and a
+    # dry run, whose search opens no database.
+    database = pylosat.Database(engine_file("db_search/paja"))
+    metadata = json.loads(losat("blastdbcmd", "-db", database.name, "-metadata")[0])
+    for words in (
+        ["-msa_master_idx", "2"],
+        ["-msa_master_idx=2"],
+        ["-ignore_msa_master"],
+        ["-dryrun"],
+    ):
+        resolved = pylosat.Search.from_argv("psiblast", words).resolve(database)
+        assert (resolved.name, resolved.volumes) == (database.name, (database.name,))
+        assert list(resolved.files) == metadata["files"]
+        assert resolved.diagnostics_bytes == b""
+    # An option that no search of a database takes.
+    with pytest.raises(pylosat.ArgumentError, match="subject_loc"):
+        pylosat.Search("blastp", subject_loc="1-2").resolve(database)
+
+
+def test_only_a_database_resolves():
+    search = pylosat.Search("blastp")
+    name = engine_file("seqdb/db/prot_v5")
+    for wrong in (name, Path(name), None, pylosat.Sequences.from_text(FASTA_TEXT)):
+        with pytest.raises(TypeError, match="resolve takes a Database, not"):
+            search.resolve(wrong)

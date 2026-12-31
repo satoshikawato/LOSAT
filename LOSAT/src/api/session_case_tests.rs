@@ -248,6 +248,55 @@ fn calls_with_a_database_mask_or_a_gi_list_are_as_alone() {
     }
 }
 
+// A call whose formats need searches of their own (`-num_alignments` limits outfmt 0 alone) reads
+// its list once, as it opens its database once.
+#[test]
+fn a_call_of_several_searches_reads_its_list_once() {
+    use crate::blastinput::db_filter::LIST_READS;
+    let test = "a_call_of_several_searches_reads_its_list_once";
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let list = tests_path("db_search/seqidlist/sl_tfp.txt");
+    let database = tests_path("db_search/taxfilter/tfp");
+    let queries = records(Program::Blastp, "db_search/seqidlist/q_multi.faa");
+    let argv = ["-num_alignments", "1", "-seqidlist", text(&list)];
+    let search = validate(Program::Blastp, &argv).unwrap();
+    let counts = || [&SEARCH_OPENINGS, &HELD_SEARCHES, &LIST_READS].map(|n| n.load(Relaxed));
+    let inputs = Inputs::database(&queries, text(&database));
+    let call = run_collect(&search, inputs, &["0", "6"]).unwrap();
+    assert!(!call.hsps.is_empty(), "hits");
+    let [openings, held, lists] = counts();
+    assert!(held > 0, "several searches");
+    assert_eq!([openings, lists], [1, 1]);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:223
+// psiblast with a pattern and rounds runs its option handlers a second time, the list's too, whose
+// messages come again: also in the calls that find the list in the open database.
+#[test]
+fn the_second_options_of_a_phi_search_write_the_lists_messages_again() {
+    let test = "the_second_options_of_a_phi_search_write_the_lists_messages_again";
+    if !in_child(module_path!(), test, &[("BLASTDB", "")]) {
+        return;
+    }
+    let _dir = scratch("api-session-phi-list");
+    let database = tests_path("db_search/taxfilter/tfp");
+    let query = records(Program::Psiblast, "db_search/aliaskeys/q_hba_long.faa");
+    let pattern = std::fs::read(tests_path("fixtures/phi/gkvg.pat")).unwrap();
+    // No taxonomy file is on the search path: the read of the list warns.
+    let argv = ["-num_iterations", "2", "-taxids", "9443"];
+    let search = validate(Program::Psiblast, &argv).unwrap();
+    // One query: LOSAT refuses rounds with a pattern for several.
+    let ask = Ask::Pattern(&query[..1], &pattern);
+    let steps = assert_calls_as_alone(&search, text(&database), &[ask, ask], &FORMATS);
+    for step in [0, 1] {
+        let diagnostics = String::from_utf8_lossy(&outcome(&steps, step).diagnostics);
+        let warnings = diagnostics.matches("requires additional data files");
+        assert!(warnings.count() > 1, "{diagnostics}");
+    }
+}
+
 // blastn's `-filtering_db`: each call searches the repeats' database, which it opens itself, as
 // alone; the searched database is opened by the session alone.
 #[test]

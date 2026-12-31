@@ -3296,15 +3296,18 @@ impl UngappedHit {
 // No NCBI counterpart: only where LOSAT keeps its buffers (no value changes).
 /// EXPERIMENT (LOSAT_X_BNMAPPED, a switch of the strict set, `utils/xswitch.rs`: on unless it is
 /// `0`): the large per-subject buffers of BLASTN (the
-/// blocks and sequences read from a database and their BLASTNA letters, `database.rs`; the
+/// blocks and sequences read from a database and their BLASTNA letters, `database.rs`; megablast's
+/// one-byte copy of a chunk on its first fenced greedy call, `alignment/x_greedy_prelim.rs`
+/// `XPrelimChunkCopy`, made in `prelim_subject.rs`; the
 /// ungapped hits of a subject as the seed stages push them, `x_push_ungapped`, and the scratch of
 /// their stable sort by score (LOSAT_X_BNSORTINPLACE at `0`), outside the per-query groups of
 /// `LOSAT_X_QGROUPPAR` and the merge of the
 /// folded strips, `x_pair_seed_part.rs`) are kept in buffers that glibc maps
 /// from 1 MiB on, so that they are returned when they are dropped instead of staying in the
-/// arena of the worker thread that freed them; the database's buffers and the sort's scratch go
-/// to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so that the next
-/// thread that needs one takes it with its pages resident. A worker of the preliminary stage
+/// arena of the worker thread that freed them; the database's buffers and the chunk copies (when
+/// the chunk's gapped stage ends) and the sort's scratch go to shared pools
+/// (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so that the next thread that needs
+/// one takes it with its pages resident. A worker of the preliminary stage
 /// reads its blocks below 1 MiB into one buffer that it keeps from one block to the next, only its
 /// bytes past those of the last block zeroed (`database.rs` `x_read_block`; a block of 1 MiB or
 /// more, one long sequence, and one job's bytes of a longer one, `StageWindow`, take a buffer of
@@ -8376,13 +8379,14 @@ fn search_database(
     held: &mut HeldBlastn,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = args.db_filter.resolve(
-        &settings,
-        args.app().ncbi_name(),
-        &mut crate::report::archive::RunDiagnostics::new(
-            &mut *outputs.diagnostics,
-            args.archive.as_ref(),
-        ),
+    let list = held.list(
+        args.database_name().as_deref(),
+        &mut *outputs.diagnostics,
+        args.archive.as_ref(),
+        |writes| {
+            args.db_filter
+                .resolve(&settings, args.app().ncbi_name(), writes)
+        },
     )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;

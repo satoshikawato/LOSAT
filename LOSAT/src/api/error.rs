@@ -99,8 +99,9 @@ pub enum Error {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:178-181
     /// The caller stopped the search ([`Inputs::stop`](super::Inputs::stop),
     /// [`Queries::stop`](super::Queries::stop)). The call gives no result; the writers and the
-    /// `-out` file keep what was written before, a report cut at some place. The message is NCBI's of an interrupted search, `BLAST search interrupted at user's
-    /// request`; it is not written to the diagnostics.
+    /// `-out` file keep what was written before, a report cut at some place. The message is NCBI's
+    /// of an interrupted search, `BLAST search interrupted at user's request`; it is not written to
+    /// the diagnostics.
     Stopped,
 }
 

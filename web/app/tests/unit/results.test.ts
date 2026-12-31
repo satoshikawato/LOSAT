@@ -9,7 +9,7 @@ import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type Ru
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { SessionFile } from '../../src/application/session-file';
 import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
-import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
+import type { DescriptionsSource, ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { Store } from '../../src/application/store';
 import type { ExtractionRegion } from '../../src/domain/extraction';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
@@ -2897,6 +2897,85 @@ describe('ResultsBrowser', () => {
   });
 });
 
+// --- the rows of NCBI's "Descriptions Table (CSV)" (application/sequence-files.ts `describe`) ----
+
+describe('ResultsBrowser: the rows of the CSV file of the Descriptions', () => {
+  /** The rows with their descriptions, each as its title or its reason. */
+  const read = async ({ rows }: DescriptionsSource) => Promise.all(rows.map(async ({ title, ...row }) => ({ ...row, ...(await title()) })));
+
+  it('are the subjects asked for in their order, with the texts of their cells, and descriptions read though no row in view asked them', async () => {
+    const { results, view } = setup({ made: madeText(), specs: SPECS.map((spec) => (spec.s === 0 ? { ...spec, noValues: true } : spec)) });
+    await results.open('r1');
+    const source = results.descriptions([2, 0, 1]);
+    expect(source.run).toEqual({ runId: 'r1', number: view.snapshot.number, program: 'blastn' });
+    const text = (s: number) => subjectOf(results, s).values!.text;
+    expect(results.state.get().headings.size).toBe(0);
+    expect(await read(source)).toEqual([
+      { id: 's2', length: subjectOf(results, 2).length, values: text(2), title: 's2 subject two, made' },
+      { id: 's0', length: subjectOf(results, 0).length, values: null, title: 's0 subject number 0' },
+      { id: 's1', length: subjectOf(results, 1).length, values: { ...text(1)!, max_score: '90 bits', total_score: '130 bits' }, title: 's1 subject number 1' },
+    ]);
+    expect(() => results.descriptions([7])).toThrow('do not list subject 7');
+  });
+
+  it("are those of a PHI-BLAST occurrence's table, with the values of that table", async () => {
+    const { results } = setup({ specs: PHI, argv: PHI_ARGV });
+    await results.open('r1');
+    results.selectRound(1);
+    const scores = (occurrence: number) => results.descriptions([2], occurrence).rows.map(({ values }) => values?.max_score);
+    expect([scores(1), scores(2)]).toEqual([['3.6 bits'], ['5.8 bits']]);
+    expect((await read(results.descriptions([2, 0], 2))).map((row) => 'title' in row && row.title)).toEqual(['s2 subject number 2', 's0 subject number 0']);
+    expect(() => results.descriptions([1], 2)).toThrow('do not list subject 1');
+  });
+
+  it('say why a description is not shown, as its cell does, and ask the made text again after a failure that is not the run\'s answer', async () => {
+    const { results, madeAsked, setMade } = setup({ made: new Error('The Data worker stopped') });
+    await results.open('r1');
+    const [row] = await read(results.descriptions([2]));
+    expect(row).toMatchObject({ missing: 'The description and alignments of this subject are not shown: The Data worker stopped.' });
+    expect(subjectOf(results, 2).noHeading).toBe('missing' in row! ? row.missing : undefined);
+    setMade(madeText());
+    expect(await read(results.descriptions([2, 1]))).toMatchObject([{ title: 's2 subject two, made' }, { title: 's1 subject number 1' }]);
+    expect(madeAsked).toHaveLength(2);
+
+    const unmatched = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await unmatched.results.open('r1');
+    const [none] = await read(unmatched.results.descriptions([2]));
+    expect(none).toEqual(expect.objectContaining({ missing: subjectOf(unmatched.results, 2).noHeading }));
+  });
+
+  it('reject where a stored description cannot be read, and read it at the next request', async () => {
+    const { results, failRanges } = setup();
+    await results.open('r1');
+    failRanges(true);
+    await expect(results.descriptions([0]).rows[0]!.title()).rejects.toThrow('the stored output is gone');
+    failRanges(false);
+    expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: 's0 subject number 0' });
+  });
+
+  it('are read on while another list is shown, also the stored ones of a run that was left; one not made by then is refused', async () => {
+    const { results, holdMade, releaseMade } = setup({ made: madeText() });
+    await results.open('r1');
+    const source = results.descriptions([1, 2]);
+    results.selectQuery(1);
+    results.setSubjectSort({ key: 'e_value', descending: true });
+    expect(await read(source)).toMatchObject([{ title: 's1 subject number 1' }, { title: 's2 subject two, made' }]);
+
+    await results.open('r1');
+    const left = results.descriptions([1, 2, 0]);
+    await results.open('r1');
+    expect(await left.rows[0]!.title()).toEqual({ title: 's1 subject number 1' });
+    await expect(left.rows[1]!.title()).rejects.toThrow('run 1 is no longer shown, and its descriptions were not made yet');
+    expect(await left.rows[2]!.title()).toEqual({ title: 's0 subject number 0' });
+    // The same while the text is made.
+    holdMade(true);
+    const making = results.descriptions([2]).rows[0]!.title();
+    await results.open('r1');
+    releaseMade();
+    await expect(making).rejects.toThrow('run 1 is no longer shown');
+  });
+});
+
 // --- NCBI's "Download" of hit sequences as FASTA (SubjectTable, AlignmentsView) ---------------
 
 /** A file of NCBI's "Download" written for one subject (ui/fasta-files.ts). */
@@ -2911,6 +2990,7 @@ function pageFiles(asked?: AskedFile): FastaFiles {
     flanks: shallowRef({ left: '100', right: '100' }),
     phase: computed(() => undefined),
     extract: () => {},
+    describe: () => {},
     cancel: () => {},
     problem: () => undefined,
   };

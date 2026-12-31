@@ -4,7 +4,7 @@
 import { effectScope, nextTick, shallowRef } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AppState, LettersJobView } from '../../src/application/coordinator';
-import type { ClippedSequence, ExtractOptions, NotWritten, OutputResult, SequenceFiles, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
+import type { ClippedSequence, DescribeOptions, DescriptionsSummary, ExtractOptions, FileSummary, NotWritten, OutputResult, SequenceFiles, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { told } from '../../src/ui/announcer';
 import { withoutTags } from '../../src/domain/made-outfmt0';
 import { FASTA_FILES, fastaFiles, flankOf, FLANKING_FILE, flanksOf, savedText } from '../../src/ui/fasta-files';
@@ -12,6 +12,8 @@ import FastaFileStatus from '../../src/ui/FastaFileStatus.vue';
 import { renderHtml } from './support/ssr';
 
 const SEQUENCES: SequencesSummary = { fileName: 'run-3.sequences.fa', hsps: 4, sequences: 3, bytes: 485, notWritten: [], clipped: [] };
+const TABLE: DescriptionsSummary = { fileName: 'run-3.descriptions.csv', sequences: 3, bytes: 485, notWritten: [] };
+const DESCRIBE = { source: { run: { runId: 'r3' }, rows: [] }, fileName: 'run-3.descriptions.csv' } as unknown as DescribeOptions;
 const EXTRACT = { sources: [], fileName: 'run-3.sequences.fa', region: { kind: 'whole' } } as unknown as ExtractOptions;
 const LIST = 'run-1/0/0';
 const SUBJECT = 'run-1/0/0/subject 2';
@@ -25,24 +27,26 @@ function files() {
   const state = shallowRef<SequenceFilesState>({});
   const app = shallowRef({ runs: [] } as unknown as AppState);
   const calls: string[] = [];
-  let end: (result: OutputResult<SequencesSummary>) => void = () => {};
+  let end: (result: OutputResult<FileSummary>) => void = () => {};
+  const write = (call: string, busy: 'sequences' | 'descriptions') => () => {
+    calls.push(call);
+    state.value = { busy };
+    return new Promise<OutputResult<FileSummary>>((resolve) => {
+      end = (result) => {
+        state.value = {};
+        resolve(result);
+      };
+    });
+  };
   const sequenceFiles = {
-    extract: () => {
-      calls.push('extract');
-      state.value = { busy: 'sequences' };
-      return new Promise<OutputResult<SequencesSummary>>((resolve) => {
-        end = (result) => {
-          state.value = {};
-          resolve(result);
-        };
-      });
-    },
+    extract: write('extract', 'sequences'),
+    describe: write('describe', 'descriptions'),
     cancel: () => calls.push('cancel'),
   } as unknown as SequenceFiles;
   const scope = effectScope();
   stop = () => scope.stop();
   const asked = scope.run(() => fastaFiles(sequenceFiles, state, app))!;
-  return { files: asked, app, calls, end: (result: OutputResult<SequencesSummary>) => end(result) };
+  return { files: asked, app, calls, end: (result: OutputResult<FileSummary>) => end(result) };
 }
 
 /** The texts told, once the watcher, the ended file and the announcer have run. */
@@ -203,6 +207,50 @@ describe('fastaFiles', () => {
     expect(page.files.phase.value).toBe('Waiting');
     page.app.value = { ...page.app.value, letters: letters({ startedAt: 5 }) };
     expect(page.files.phase.value).toBe('Reading the sequences…');
+  });
+});
+
+describe('the CSV file of the Descriptions', () => {
+  it('has the place, the words and the Cancel of the FASTA files, one file at a time with them', async () => {
+    const page = files();
+    page.files.describe(LIST, DESCRIBE);
+    page.files.extract(SUBJECT, EXTRACT);
+    page.files.describe(SUBJECT, DESCRIBE);
+    expect([page.calls, page.files.asked.value]).toEqual([['describe'], { place: LIST }]);
+    expect(page.files.phase.value).toBe('Reading the descriptions…');
+    page.files.cancel();
+    expect(page.calls).toEqual(['describe', 'cancel']);
+    const result = { ok: true, summary: { ...TABLE, notWritten: [{ subjects: ['s1', 's2'], reason: 'No.' }] } } as const;
+    page.end(result);
+    expect((await toldNow()).status).toBe('Saved run-3.descriptions.csv: 3 sequences, 485 bytes. 2 descriptions not written');
+    expect(page.files.asked.value).toEqual({ place: LIST, result });
+  });
+
+  it("says what its descriptions wait for while the engine makes the text of their run, and not another run's", () => {
+    const page = files();
+    const formats = (job: object) => [{ runId: 'r3', runNumber: 3, value: '0', alignments: true, ...job }] as unknown as NonNullable<AppState['formats']>;
+    const running = [{ snapshot: { number: 4 }, status: 'running' }] as unknown as AppState['runs'];
+    page.files.describe(LIST, DESCRIBE);
+    page.app.value = { ...page.app.value, runs: running, formats: formats({}) };
+    expect(page.files.phase.value).toBe('Waiting for run 4');
+    page.app.value = { ...page.app.value, runs: [], formats: formats({ startedAt: 5 }) };
+    expect(page.files.phase.value).toBe('Waiting for the alignments of run 3');
+    page.app.value = { ...page.app.value, formats: formats({ runId: 'r1', startedAt: 5 }) };
+    expect(page.files.phase.value).toBe('Reading the descriptions…');
+  });
+
+  it('shows whose descriptions it does not have, and why', async () => {
+    const page = files();
+    page.files.describe(LIST, DESCRIBE);
+    const many = Array.from({ length: 23 }, (_, i) => `s${i + 1}`);
+    page.end({ ok: true, summary: { ...TABLE, notWritten: [{ subjects: ['x1'], reason: 'No.' }, { subjects: many, reason: 'Not shown.' }] } });
+    await toldNow();
+    const html = await renderHtml(FastaFileStatus, { files: page.files, place: LIST });
+    expect([...html.matchAll(/data-testid="fasta-not-written">([^<]*)</g)].map((match) => match[1])).toEqual([
+      'Description of x1: No.',
+      `Descriptions of ${many.slice(0, 20).join(', ')} and 3 more: Not shown.`,
+    ]);
+    expect(html).not.toContain('fasta-shorter');
   });
 });
 

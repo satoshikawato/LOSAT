@@ -10,6 +10,7 @@ import { foundQueries, queriesWithText, recordName, subjectLength } from '../dom
 import { frame, hspLabel, out0Range, out0SubjectRange, out6Range, subjectSpan, translates, type HspTable } from '../domain/hsp-table';
 import { largestHitList, MadeOutfmt0Indexer, mapMadeOutfmt0, type MadeMap } from '../domain/made-outfmt0';
 import { mapSeqIds, negativeList, SeqIdsReader, SEVERAL_LINES } from '../domain/made-seqids';
+import { headingLine } from '../domain/outfmt0';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { programById, residueUnit } from '../domain/programs';
 import {
@@ -40,7 +41,7 @@ import { toolTakesValue } from '../domain/tools';
 import type { RunStore, ToolRunStore } from '../ports/data';
 import { NotMadeError, type AnyRunView, type AppState, type MadeOutput, type RunView, type ToolRunView } from './coordinator';
 import { archiveOf, failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
-import type { HitRecord, HitRun, HitSource } from './sequence-files';
+import type { DescriptionsSource, DescriptionTitle, HitRecord, HitRun, HitSource } from './sequence-files';
 import { Store } from './store';
 
 /** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
@@ -329,7 +330,7 @@ export class ResultsBrowser {
   /** Outfmt 0 sections of the loaded run read or being read, by `${qIdx}:${round}:${rank}`; another run drops them. */
   private sections = new Map<string, Promise<string | undefined>>();
   /** Outfmt 0 subject headings of the loaded run read or being read, by subject record index. */
-  private headingReads = new Map<number, Promise<string | undefined>>();
+  private headingReads = new Map<number, Promise<string>>();
   /** The made text of the loaded run (`madeText`): asked once, and again after a failure that is not the run's answer. */
   private madeRead: Promise<MadeText | undefined> | undefined;
   /** Its map, once made (the lists' `text`, `refresh`). */
@@ -615,13 +616,7 @@ export class ResultsBrowser {
     if (loaded === undefined) throw new Error('no run is shown, so it has no HSPs to take');
     const { snapshot, record } = loaded.run;
     const { table } = loaded.index;
-    const run: HitRun = {
-      runId: snapshot.runId,
-      number: snapshot.number,
-      // The frames and the letters are of the program that searched, which a search strategy file can name.
-      program: searchedProgram(loaded.run) ?? snapshot.program,
-      ...(snapshot.database === undefined ? {} : { database: true }),
-    };
+    const run = hitRun(loaded.run);
     const foundAs = foundQueries(runInputRecords(loaded.run, 'query'), record.shownIds);
     const unit = residueUnit(loaded.kinds.subject);
     // One object for each subject, which its HSPs share.
@@ -655,6 +650,53 @@ export class ResultsBrowser {
         coordinates: { s_start: table.sStart[row]!, s_end: table.sEnd[row]! },
       };
     });
+  }
+
+  /**
+   * What the CSV file of the Descriptions takes of subjects of the shown list, or of the table of a pattern occurrence
+   * (`occurrence`), in the order given (application/sequence-files.ts): the texts of their cells as they are now, and their
+   * descriptions, each read when it is asked (`title`), whatever is shown meanwhile. Only the made text needs its run to
+   * stay open until it is made (`madeText`).
+   */
+  descriptions(sIdxs: readonly number[], occurrence?: number): DescriptionsSource {
+    const { loaded, qIdx, round, subjects, occurrences, headings } = this.state.get();
+    if (loaded === undefined) throw new Error('no run is shown, so it has no Descriptions to take');
+    const listed = occurrence === undefined ? subjects : occurrences.find((one) => one.occurrence === occurrence)?.subjects;
+    const entries = new Map(listed?.map((entry) => [entry.sIdx, entry]));
+    // A subject's heading is the round's, whichever occurrence's table it is in (`listSubjects`).
+    const groups = new Map(queryRound(loaded.index.queries.get(qIdx ?? -1), round)?.subjects.map((group) => [group.sIdx, group]));
+    const token = this.loadToken;
+    const reads = this.headingReads;
+    let made: Promise<MadeText | { readonly failed: string }> | undefined;
+    // Asked once for the file, whose request makes it again after a failure that is not the run's answer, as a section's.
+    const madeOnce = () =>
+      (made ??= (token === this.loadToken ? this.madeText(loaded, true) : Promise.resolve(undefined)).then(
+        (text) => {
+          if (text === undefined) throw new Error(`run ${loaded.run.snapshot.number} is no longer shown, and its descriptions were not made yet`);
+          return text;
+        },
+        (error: unknown) => ({ failed: failureText(error).message }),
+      ));
+    const title = async (sIdx: number, row: number): Promise<DescriptionTitle> => {
+      const known = headings.get(sIdx);
+      if (known) return { title: headingLine(known) };
+      const stored = out0SubjectRange(loaded.index.table, row);
+      if (stored !== undefined) return { title: stored[1] > stored[0] ? headingLine(await this.headingRead(loaded, sIdx, stored, undefined, reads)) : '' };
+      const text = await madeOnce();
+      if ('failed' in text) return { missing: notShown(text.failed) };
+      const missing = noMadeHeading(loaded, text.map, text.seqIds, row);
+      if (missing !== undefined) return { missing };
+      return { title: headingLine(await this.headingRead(loaded, sIdx, [text.map.headingStart[row]!, text.map.headingEnd[row]!], text.id, reads)) };
+    };
+    return {
+      run: hitRun(loaded.run),
+      rows: sIdxs.map((sIdx) => {
+        const [entry, group] = [entries.get(sIdx), groups.get(sIdx)];
+        if (entry === undefined || group === undefined) throw new RangeError(`the Descriptions of run ${loaded.run.snapshot.number} do not list subject ${sIdx}`);
+        const row = headingRow(loaded.index.table, group);
+        return { id: entry.first.sseqid, length: entry.length, values: entry.values?.text, title: () => title(sIdx, row) };
+      }),
+    };
   }
 
   /**
@@ -858,11 +900,10 @@ export class ResultsBrowser {
     );
   }
 
-  /** Reads a subject's heading from a range of outfmt 0 (stored, or the made text's `made`), once per run. */
-  private headingRead(loaded: LoadedRun, sIdx: number, range: readonly [number, number], made?: string): Promise<string | undefined> {
-    let read = this.headingReads.get(sIdx);
+  /** Reads a subject's heading from a range of outfmt 0 (stored, or the made text's `made`), once per run (`reads`: the run's). */
+  private headingRead(loaded: LoadedRun, sIdx: number, range: readonly [number, number], made?: string, reads = this.headingReads): Promise<string> {
+    let read = reads.get(sIdx);
     if (read === undefined) {
-      const reads = this.headingReads;
       read = this.readOutfmt0(loaded, range, made);
       reads.set(sIdx, read);
       // A read that fails is tried again at the next request.
@@ -963,7 +1004,7 @@ export class ResultsBrowser {
     if (made === undefined) return undefined;
     const { map } = made;
     const [start, end] = part === 'heading' ? [map.headingStart[row]!, map.headingEnd[row]!] : [map.sectionStart[row]!, map.sectionEnd[row]!];
-    if (start < 0 || (part === 'heading' && withheld(loaded, map, made.seqIds, row) !== undefined)) return undefined;
+    if (start < 0 || (part === 'heading' && noMadeHeading(loaded, map, made.seqIds, row) !== undefined)) return undefined;
     return { id: made.id, range: [start, end] };
   }
 
@@ -973,9 +1014,9 @@ export class ResultsBrowser {
     if ((heading ? out0SubjectRange(table, row) : out0Range(table, row)) !== undefined) return { text: 'stored' };
     const map = this.madeMap;
     if (map !== undefined) {
-      if ((heading ? map.headingStart[row]! : map.sectionStart[row]!) < 0) return { text: 'missing', noHeading: notShown(UNMATCHED) };
-      const flag = heading ? withheld(loaded, map, this.madeSeqIds, row) : undefined;
-      return flag === undefined ? { text: 'made' } : { text: 'made', noHeading: withheldReason(flag) };
+      if (!heading) return map.sectionStart[row]! < 0 ? { text: 'missing', noHeading: notShown(UNMATCHED) } : { text: 'made' };
+      const noHeading = noMadeHeading(loaded, map, this.madeSeqIds, row);
+      return { text: map.headingStart[row]! < 0 ? 'missing' : 'made', ...(noHeading === undefined ? {} : { noHeading }) };
     }
     const made = this.state.get().made;
     return made?.phase === 'failed' ? { text: 'missing', noHeading: notShown(made.reason) } : { text: 'making' };
@@ -1311,6 +1352,24 @@ function withheld(loaded: LoadedRun, map: MadeMap, seqIds: Uint8Array | undefine
   const lines = seqIds?.[row];
   if (lines !== undefined && lines !== 0) return lines === SEVERAL_LINES ? flag : undefined;
   return map.definitionLines[row]! > 1 ? flag : undefined;
+}
+
+/** A run as the files of its hits name it (application/sequence-files.ts). */
+function hitRun({ snapshot, record }: RunView): HitRun {
+  return {
+    runId: snapshot.runId,
+    number: snapshot.number,
+    // The frames and the letters are of the program that searched, which a search strategy file can name.
+    program: searchedProgram({ snapshot, record }) ?? snapshot.program,
+    ...(snapshot.database === undefined ? {} : { database: true }),
+  };
+}
+
+/** Why the heading of `row`'s subject is not shown from the made text; undefined where it is. */
+function noMadeHeading(loaded: LoadedRun, map: MadeMap, seqIds: Uint8Array | undefined, row: number): string | undefined {
+  if (map.headingStart[row]! < 0) return notShown(UNMATCHED);
+  const flag = withheld(loaded, map, seqIds, row);
+  return flag === undefined ? undefined : withheldReason(flag);
 }
 
 function withheldReason(flag: string): string {

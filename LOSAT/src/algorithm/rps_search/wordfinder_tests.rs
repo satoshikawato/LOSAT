@@ -191,17 +191,17 @@ fn by_ranges(
 }
 
 const SMALL: RpsRangeSizes = RpsRangeSizes {
-    buckets: 1,
+    entries: 2_048,
     pass_hits: 50,
     scan_hits: 40_000,
-    row_buckets: 2,
+    section_words: 90,
 };
 
-/// How the plan reads its query.
-fn kind(plan: &RpsScanPlan<'_>, subject: &[u8]) -> usize {
+/// How the plan reads its query: one diagonal an entry (0), or several, in some ranges (1) or one (2).
+fn kind(plan: &RpsScanPlan<'_>) -> usize {
     match () {
-        _ if plan.by_rows => 2,
-        _ if plan.shape.diagonals(subject.len()) > plan.shape.length => 1,
+        _ if plan.shared && plan.ranges == 1 => 2,
+        _ if plan.shared => 1,
         _ => 0,
     }
 }
@@ -321,16 +321,9 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
                         let shape = RpsScanShape::new(num_rows, concat_length, window, sizes);
                         let plan = RpsScanPlan::new(shape, sorted.table(), file.table(), &subject);
                         assert!(plan.ranges <= shape.most_ranges(letters));
-                        let kind = kind(&plan, &subject);
+                        let kind = kind(&plan);
                         kinds[kind] += 1;
                         cut[kind] += usize::from(plan.scans.len() > 1);
-                        // `L` is 4,096 here: scans of up to 2,048 words read diagonal by diagonal.
-                        if (num_rows, shape.length, letters) == (6_100, 4_096, 2_050) {
-                            assert_eq!(kind, 1);
-                        }
-                        if (num_rows, shape.length, letters) == (6_100, 4_096, 2_051) {
-                            assert_eq!(kind == 2, plan.scans.len() == 1);
-                        }
                         // One of the two extensions (the test of `extend_pair` compares them).
                         query_number += 1;
                         let pair = lcg(&mut state).is_multiple_of(2);
@@ -355,8 +348,7 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
 
 // Diagonals `L` apart share an entry (`(q - s) & mask`) across buckets: NCBI drops the pair of hits
 // on the upper one where a hit of the lower one, read before, lies later in the query. A longer
-// table (an `Lc` above the rows) keeps it. The words of the query span less than `L - 2,048`: two
-// diagonals of one range.
+// table (an `Lc` above the rows) keeps it. In one range of all entries, and in ranges of 2,048.
 #[test]
 fn diagonals_a_table_length_apart_share_an_entry_across_buckets() {
     let mut rows = vec![[3i32; 28]; 8_100];
@@ -374,16 +366,18 @@ fn diagonals_a_table_length_apart_share_an_entry_across_buckets() {
     query[303..306].fill(4);
     let params = fixture.params(40);
     let mut scratches = Default::default();
-    let mut hits = |concat_length: i32| {
-        let shape = RpsScanShape::new(8_100, concat_length, 40, RpsRangeSizes::SEARCH);
+    let mut hits = |concat_length: i32, sizes: RpsRangeSizes| {
+        let shape = RpsScanShape::new(8_100, concat_length, 40, sizes);
         let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &query);
         let found = by_ranges(&params, &plan, 0, &mut scratches, &query, true);
-        (shape.length, kind(&plan, &query), found)
+        (shape.length, kind(&plan), found)
     };
-    assert_eq!(hits(8_100), (8_192, 1, Vec::new()));
-    let (length, kind, apart) = hits(8_200);
-    assert_eq!((length, kind, apart.len()), (16_384, 0, 1));
-    assert_eq!((apart[0].q_off, apart[0].s_off), (7_005, 303));
+    for (sizes, shared) in [(RpsRangeSizes::SEARCH, 2), (SMALL, 1)] {
+        assert_eq!(hits(8_100, sizes), (8_192, shared, Vec::new()));
+        let (length, kind, apart) = hits(8_200, sizes);
+        assert_eq!((length, kind, apart.len()), (16_384, 0, 1));
+        assert_eq!((apart[0].q_off, apart[0].s_off), (7_005, 303));
+    }
 }
 
 // Past a scan of `L - 2,048` words, two hits of one entry can lie in one bucket of rows, where NCBI
@@ -405,13 +399,15 @@ fn a_long_scan_reads_a_shared_entry_in_the_order_of_the_buckets() {
     query[2_060..2_063].fill(1);
     let mut params = fixture.params(40);
     params.rows.length = 4_000;
-    let shape = RpsScanShape::new(6_200, 4_000, 40, RpsRangeSizes::SEARCH);
-    let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &query);
-    assert_eq!((shape.length, kind(&plan, &query)), (4_096, 2));
-    let found = by_ranges(&params, &plan, 0, &mut Default::default(), &query, true);
-    assert_eq!((found.len(), found[0].s_off), (1, 6));
     let ncbi = ncbi_word_finder(&params, &fixture.table(), 4_000, 4_000_000, &query);
-    assert_eq!(found, ncbi);
+    assert_eq!((ncbi.len(), ncbi[0].s_off), (1, 6));
+    for (sizes, shared) in [(RpsRangeSizes::SEARCH, 2), (SMALL, 1)] {
+        let shape = RpsScanShape::new(6_200, 4_000, 40, sizes);
+        let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &query);
+        assert_eq!((shape.length, kind(&plan)), (4_096, shared));
+        let found = by_ranges(&params, &plan, 0, &mut Default::default(), &query, true);
+        assert_eq!(found, ncbi);
+    }
 }
 
 // Stale entries of earlier ranges read as no hit, also after NCBI's clear at a quarter of
@@ -456,7 +452,7 @@ fn a_used_table_gives_the_hits_of_a_fresh_one() {
     assert_eq!(scratch.diag.window, 0);
 }
 
-// The entries of a range's table, not of the volume's: 32,768 at most.
+// The entries of a range's table, not of the volume's: 65,536 at most.
 #[test]
 fn a_worker_holds_the_table_of_one_range() {
     let mut state = 5;
@@ -465,7 +461,7 @@ fn a_worker_holds_the_table_of_one_range() {
     let shape = RpsScanShape::new(70_000, 70_000, 40, RpsRangeSizes::SEARCH);
     let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &subject);
     // 78,997 diagonals.
-    assert_eq!((plan.ranges, plan.scans.len(), plan.by_rows), (3, 1, false));
+    assert_eq!((plan.ranges, plan.scans.len(), plan.shared), (2, 1, false));
     let mut scratches = Default::default();
     by_ranges(
         &fixture.params(40),
@@ -475,7 +471,7 @@ fn a_worker_holds_the_table_of_one_range() {
         &subject,
         true,
     );
-    assert_eq!(scratches[0].diag.array.len(), 32_768);
+    assert_eq!(scratches[0].diag.array.len(), 65_536);
 }
 
 /// LOSAT_X_RPSPAIR: `x_pair::extend_pair` gives the initial HSPs of `pssm_extend_two_hit` (`=0`)

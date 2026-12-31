@@ -1,6 +1,6 @@
 use super::*;
 use crate::algorithm::rps_search::scan::{
-    place, s_place, word_count, RpsBuckets, RpsCursors, RpsWindow,
+    q_place, s_place, word_count, RpsBuckets, RpsDiagonals, RpsWordList,
 };
 use crate::seqdb::rps::tests::write_wide_volume;
 use crate::seqdb::rps::RPS_BACKBONE_SIZE;
@@ -45,21 +45,21 @@ fn marked(marks: &CheckedMarks) -> Vec<usize> {
 /// Every hit of a scan of `subject` in NCBI's order, as (row of the word's first letter, query
 /// offset).
 fn scanned(table: &RpsTable<'_>, subject: &[u8]) -> Vec<(u32, u32)> {
-    let mut buckets = RpsBuckets::default();
-    buckets.open(ROWS / 2048 + 1);
-    let window = RpsWindow {
-        from: 0,
-        end: word_count(subject.len()),
-        first: 0,
-        most_hits: usize::MAX,
-        known: false,
+    let words = word_count(subject.len());
+    let all = RpsDiagonals {
+        first: 1 - words as i32,
+        width: 0,
+        every: None,
     };
-    buckets.fill::<true>(table, subject, &window, &mut RpsCursors::default());
+    let mut list = RpsWordList::default();
+    list.make(table, subject, 0..words, ROWS, all);
+    let mut buckets = RpsBuckets::default();
+    buckets.open(0..ROWS, words);
+    buckets.fill(table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
     let mut hits = Vec::new();
     buckets.drain(|block| {
         for &entry in block.entries {
-            let row = block.bucket as u32 * 2048 + place(entry);
-            hits.push((row, block.s_base + s_place(entry)));
+            hits.push((block.q_base + q_place(entry), block.s_base + s_place(entry)));
         }
     });
     hits

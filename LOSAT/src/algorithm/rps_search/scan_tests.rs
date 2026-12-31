@@ -42,25 +42,32 @@ impl Table {
     }
 }
 
-/// Every hit of `buckets` as (bucket, place, query offset), in the order they are read.
-fn drained(buckets: &mut RpsBuckets) -> Vec<(usize, u32, u32)> {
+/// Every hit of `buckets` as (row, query offset), in the order they are read.
+fn drained(buckets: &mut RpsBuckets) -> Vec<(u32, u32)> {
     let mut hits = Vec::new();
     buckets.drain(|block| {
         for &entry in block.entries {
-            hits.push((block.bucket, place(entry), block.s_base + s_place(entry)));
+            hits.push((block.q_base + q_place(entry), block.s_base + s_place(entry)));
         }
     });
     hits
 }
 
-fn window(from: usize, end: usize, first: i32) -> RpsWindow {
-    RpsWindow {
-        from,
-        end,
-        first,
-        most_hits: usize::MAX,
-        known: false,
-    }
+/// All hits of the words `words` of `subject`, on a volume of `rows` rows.
+fn all_hits(
+    table: &Table,
+    subject: &[u8],
+    words: std::ops::Range<usize>,
+    rows: usize,
+) -> RpsWordList {
+    let mut list = RpsWordList::default();
+    let all = RpsDiagonals {
+        first: 1 - words.end as i32,
+        width: 0,
+        every: None,
+    };
+    list.make(&table.view(), subject, words, rows, all);
+    list
 }
 
 // NCBI's buckets: hits go to the bucket of their row in the order of the scan; a cell's overflow run
@@ -71,23 +78,23 @@ fn hits_fill_the_buckets_of_rows_in_scan_order() {
     table.set(word([1, 2, 3]), &[4100, 10]);
     table.set(word([2, 3, 1]), &[20, 2060, 30, 2050, 5000]);
     let subject = [1u8, 2, 3, 1, 2, 3];
+    let mut list = all_hits(&table, &subject, 0..4, 5_100);
     let mut buckets = RpsBuckets::default();
-    buckets.open(3);
-    let mut cursors = RpsCursors::default();
-    let end = buckets.fill::<true>(&table.view(), &subject, &window(0, 4, 0), &mut cursors);
-    assert_eq!(end, 4);
+    buckets.open(0..5_100, 4);
+    let end = buckets.fill(&table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
+    assert_eq!(end, list.len());
     assert_eq!(
         drained(&mut buckets),
         [
-            (0, 8, 0),
-            (0, 18, 1),
-            (0, 28, 1),
-            (0, 8, 3),
-            (1, 10, 1),
-            (1, 0, 1),
-            (2, 2, 0),
-            (2, 902, 1),
-            (2, 2, 3),
+            (8, 0),
+            (18, 1),
+            (28, 1),
+            (8, 3),
+            (2058, 1),
+            (2048, 1),
+            (4098, 0),
+            (4998, 1),
+            (4098, 3),
         ]
     );
     assert!(drained(&mut buckets).is_empty());
@@ -113,13 +120,11 @@ fn lcg(state: &mut u64) -> u32 {
     (*state >> 33) as u32
 }
 
-// The windows of diagonals of a query have every hit once, in the bucket of its diagonal, each
-// diagonal's in the order of the query, whole across a segment of 2^21 query offsets, whether a pass
-// stops early, the cursors know the lists or they are searched.
-#[test]
-fn the_windows_of_diagonals_have_every_hit_once() {
+/// The words `[1, 1, 1]`, `[1, 1, 2]`, `[2, 1, 1]` and `[1, 2, 1]` with ascending lists of 900, 3, 4
+/// and 1 rows below 9,000, and a query that has them across a segment of 2^21 offsets, with its hits
+/// as (diagonal, query offset) in ascending order.
+fn across_a_segment() -> (Table, Vec<u8>, Vec<(i32, u32)>) {
     let mut state = 12_345u64;
-    let rows = 9_000i32;
     let mut table = Table::new();
     let mut lists = Vec::new();
     for (letters, hits) in [
@@ -129,7 +134,7 @@ fn the_windows_of_diagonals_have_every_hit_once() {
         ([1, 2, 1], 1),
     ] {
         let mut list: Vec<i32> = (0..hits)
-            .map(|_| 2 + (lcg(&mut state) % (rows as u32 - 3)) as i32)
+            .map(|_| 2 + (lcg(&mut state) % 8_997) as i32)
             .collect();
         list.sort_unstable();
         list.dedup();
@@ -138,74 +143,108 @@ fn the_windows_of_diagonals_have_every_hit_once() {
     }
     let start = (1usize << SEGMENT_SHIFT) - 60;
     let mut subject = vec![20u8; start + 120];
-    for letter in &mut subject[start..] {
-        *letter = if lcg(&mut state).is_multiple_of(5) {
-            2
-        } else {
-            1
-        };
-    }
-    let words = word_count(subject.len());
-    let mut expected = Vec::new();
-    for s in start - 2..words {
+    subject[start..].fill_with(|| 1 + u8::from(lcg(&mut state).is_multiple_of(5)));
+    let mut hits = Vec::new();
+    for s in start - 2..word_count(subject.len()) {
         for (letters, list) in &lists {
             if subject[s..s + 3] == letters[..] {
-                expected.extend(list.iter().map(|&entry| (entry - 2 - s as i32, s as u32)));
+                hits.extend(list.iter().map(|&entry| (entry - 2 - s as i32, s as u32)));
             }
         }
     }
-    expected.sort_unstable();
-    let lowest = -(words as i32 - 1);
-    let count = 3usize;
-    for (known, most_hits) in [
+    hits.sort_unstable();
+    (table, subject, hits)
+}
+
+// The ranges of diagonals of a query have every hit once, each diagonal's in the order of the
+// query, whole across a segment of 2^21 query offsets, whether a scan stops early, the list goes on
+// from the range before or is made for each.
+#[test]
+fn the_ranges_of_diagonals_have_every_hit_once() {
+    let (table, subject, expected) = across_a_segment();
+    let words = word_count(subject.len());
+    let start = (1usize << SEGMENT_SHIFT) - 62;
+    let (width, lowest) = (4_096i32, 1 - words as i32);
+    for (goes_on, most_hits) in [
         (false, usize::MAX),
         (true, usize::MAX),
         (true, 700),
         (false, 1),
     ] {
-        let mut buckets = RpsBuckets::default();
-        buckets.open(count);
-        let mut cursors = RpsCursors::default();
-        cursors.prepare(words);
+        let (mut buckets, mut list) = (RpsBuckets::default(), RpsWordList::default());
         let mut found = Vec::new();
-        // The windows from the first that can have a hit of the words after `start`.
-        let width = (count * 2048) as i32;
-        let mut first = lowest;
-        while first < rows {
-            let mut from = start - 2;
-            while from < words {
-                let window = RpsWindow {
-                    from,
-                    end: words,
+        for first in (lowest..9_000).step_by(width as usize) {
+            if !goes_on || first == lowest {
+                let of = RpsDiagonals {
                     first,
-                    most_hits,
-                    known: known && first > lowest,
+                    width,
+                    every: None,
                 };
-                let next = buckets.fill::<false>(&table.view(), &subject, &window, &mut cursors);
-                assert!(next > from);
-                from = next;
+                list.make(&table.view(), &subject, start..words, 9_000, of);
+            }
+            buckets.open(first.max(0) as usize..9_000, words);
+            let mut read = 0;
+            while read < list.len() {
+                let at = (first, width as u32 - 1);
+                let next = buckets.fill(&table.overflow, &mut list, read, at, most_hits);
+                assert!(next > read);
+                read = next;
                 let mut last = None;
-                for (bucket, place, s) in drained(&mut buckets) {
-                    assert!(last.is_none_or(|last| last <= bucket));
-                    last = Some(bucket);
-                    found.push((first + (bucket * 2048) as i32 + place as i32, s));
+                for (row, s) in drained(&mut buckets) {
+                    let hit = Some((row / 2_048, s));
+                    assert!(last <= hit, "{last:?} {hit:?}");
+                    last = hit;
+                    let diagonal = row as i32 - s as i32;
+                    assert!((first..first + width).contains(&diagonal));
+                    found.push((diagonal, s));
                 }
             }
-            first += width;
         }
-        let by_diagonal = |hits: &[(i32, u32)]| {
-            let mut hits = hits.to_vec();
-            hits.sort_by_key(|&(diagonal, _)| diagonal);
-            hits
-        };
-        assert_eq!(by_diagonal(&found), expected, "{known} {most_hits}");
+        // (Stable: a diagonal's hits stay in the order they were read.)
+        found.sort_by_key(|&(diagonal, _)| diagonal);
+        assert_eq!(found, expected, "{goes_on} {most_hits}");
     }
 }
 
-// The windows of rows give NCBI's buckets: each one's hits in the order of the scan, a word's in the
-// order of its cell (lists in any order), whole across a segment of 2^21 query offsets.
+// The hits of the diagonals of a range and of those a table's length apart: each once, and in one
+// bucket in the order of the query.
 #[test]
-fn the_windows_of_rows_give_ncbis_buckets_across_a_segment() {
+fn a_range_has_the_hits_of_the_diagonals_a_table_length_apart() {
+    let (table, subject, expected) = across_a_segment();
+    let words = word_count(subject.len());
+    let start = (1usize << SEGMENT_SHIFT) - 62;
+    let (width, length) = (2_048i32, 4_096i32);
+    // The first diagonal of the words from `start` on.
+    let lowest = 1 - words as i32;
+    let mut found = Vec::new();
+    for first in [lowest, lowest + width] {
+        let mut list = RpsWordList::default();
+        let of = RpsDiagonals {
+            first,
+            width,
+            every: Some(length),
+        };
+        list.make(&table.view(), &subject, start..words, 9_000, of);
+        let mut buckets = RpsBuckets::default();
+        buckets.open(0..9_000, words);
+        buckets.fill(&table.overflow, &mut list, 0, (first, u32::MAX), usize::MAX);
+        let mut last = None;
+        for (row, s) in drained(&mut buckets) {
+            assert!(last <= Some((row / 2_048, s)));
+            last = Some((row / 2_048, s));
+            let diagonal = row as i32 - s as i32;
+            assert!((diagonal - first).rem_euclid(length) < width);
+            found.push((diagonal, s));
+        }
+    }
+    found.sort_unstable();
+    assert_eq!(found, expected);
+}
+
+// NCBI's buckets of rows across a segment of 2^21 query offsets: each one's hits in the order of the
+// scan, a word's in the order of its cell (lists in any order).
+#[test]
+fn the_buckets_of_rows_are_ncbis_across_a_segment() {
     let lists: [([u8; 3], &[i32]); 3] = [
         ([1, 2, 3], &[12_000, 10, 4_100]),
         ([2, 3, 1], &[5_000, 30, 2_060, 20, 2_050]),
@@ -228,19 +267,11 @@ fn the_windows_of_rows_give_ncbis_buckets_across_a_segment() {
             expected[position as usize / 2_048].push((position, s as u32));
         }
     }
-    for count in [1usize, 3, 64] {
-        let mut buckets = RpsBuckets::default();
-        buckets.open(count);
-        let mut found = Vec::new();
-        for first in (0..rows).step_by(count * 2_048) {
-            let all = window(0, words, first as i32);
-            buckets.fill::<true>(&table.view(), &subject, &all, &mut RpsCursors::default());
-            for (bucket, place, s) in drained(&mut buckets) {
-                found.push(((first + bucket * 2_048) as u32 + place, s));
-            }
-        }
-        assert_eq!(found, expected.concat(), "{count}");
-    }
+    let mut list = all_hits(&table, &subject, 0..words, rows);
+    let mut buckets = RpsBuckets::default();
+    buckets.open(0..rows, words);
+    buckets.fill(&table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
+    assert_eq!(drained(&mut buckets), expected.concat());
 }
 
 // The blocks of a bucket come back once they are read, and the next scan takes them again.
@@ -251,15 +282,14 @@ fn the_blocks_are_used_again() {
     table.set(word([1, 1, 1]), &list);
     let subject = [1u8; 12];
     let mut buckets = RpsBuckets::default();
-    buckets.open(1);
     let blocks = |buckets: &RpsBuckets| {
-        let heads = buckets.heads.iter().filter(|head| !head.block.is_empty());
-        heads.count() + buckets.free.len() + buckets.chains.iter().map(Vec::len).sum::<usize>()
+        let chained = buckets.chains.iter().map(Vec::len).sum::<usize>();
+        buckets.heads.len() + buckets.free.len() + chained
     };
-    assert_eq!(blocks(&buckets), 0);
     for _ in 0..3 {
-        let all = window(0, 10, 0);
-        buckets.fill::<true>(&table.view(), &subject, &all, &mut RpsCursors::default());
+        let mut list = all_hits(&table, &subject, 0..10, 2_000);
+        buckets.open(0..2_000, 10);
+        buckets.fill(&table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
         assert_eq!(drained(&mut buckets).len(), 20_000);
         assert_eq!(blocks(&buckets), 20_000usize.div_ceil(BLOCK_ENTRIES));
     }

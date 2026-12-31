@@ -520,7 +520,6 @@ export LOSAT_X_RPTSTREAM=1
 export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
 export LOSAT_X_SEEDUNMAP=1
-export LOSAT_X_SWINC=1
 export LOSAT_X_TBNBATCHRULE=1
 export LOSAT_X_TBNDIAGPACK=1
 export LOSAT_X_TBNFLOWHELP=1
@@ -7218,94 +7217,11 @@ Scheduling (each value computed by one thread with the original function; order 
   (8 pairs), instructions x1.0001 (`=0` x1.0000; the first form +0.27 %); the blastx case x0.990 (8 pairs),
   instructions x1.0000; at 1 thread 16 proteins x E. coli and fly proteins x fly genome 81.420 G / 127.235 G
   instructions in all three arms (base, default, `=0`). Max RSS within 3 % of the base everywhere.
-- `LOSAT_X_SWINC=1` blastp, blastx, tblastn, psiblast, rpsblast and rpstblastn with `-use_sw_tback` (speed; in the
-  strict set from the pull request that added it, 2026-11-30; `=0` runs the previous path: the scan of every row at
-  every round, `smith_waterman_score_only`, as on dev before it; always on, no rule on sizes, threads or options;
-  `core/composition_adjustment/smith_waterman.rs` `smith_waterman_score_only_recorded`, `recorded_scan`,
-  `ScanRecord`, `ForbiddenRanges::changed`, chosen in `window_rounds`): NCBI's Smith-Waterman round loop
-  (`redo_alignment.c` 1438-1529) scans every row of the window again after each alignment it forbids, though a new
-  forbidden range changes only its own rows and, through the columns, the rows after them until the columns come
-  back to what they were. In a window of more than one HSP (the loop's own test of whether a round can follow,
-  `redo_alignment.c` 1517 and 1529; a window of one HSP makes one round and keeps the scan of every row, which
-  records nothing) the scan keeps, on the thread's scratch, a record in tiles (`tile_shape`): of the first form
-  (one strip, segments of u rows, u = `ceil(rows / (7 + ceil(16384 / columns)))`) and the tilings of k strips of
-  nearly equal width (the last narrower by the rounding), k from `ceil(columns / max(16384, 12 * rows))` to
-  `ceil(columns / 16384)`, each with segments of `min(rows, u * k)` rows (at least as many tiles as the first
-  form's segments, each about as large), the one whose words and tile bests take the fewest bytes; a window of at
-  most 16,384 columns or of 1 row is the first form, and no window takes more bytes than the first form; for each tile its
-  best cell, for each segment but the last the columns after it (a checkpoint), each column coded exactly in 4 bytes from the column
-  before it in its strip (S minus the S before it, S minus C; a strip's first column from 0 in the first strip and from its own
-  score, kept in a word, in the others; a column whose values do not fit is kept whole), and for each
-  boundary between strips a cut, what every row carries across it (the gap along the row, the score without it and
-  the score of the row before at the strip's last column, 12 bytes a row). A cell reads only up, left and up-left,
-  so a tile's cells depend only on its rows, the checkpoint above it and the cut on its left: a scan after the
-  window's first visits the tiles from the segment of the first row and the strip of the first column that a range
-  pushed since the last scan holds (`ForbiddenRanges::changed`, a rectangle), computes a tile that meets the
-  rectangle or whose top edge or left cut this scan changed, keeps every other tile's record, and combines the tile
-  bests by score and then the first cell in row order (NCBI's strict `>` from 0, `smith_waterman.c` 326-330: the
-  cell of the largest score with the smallest query and then subject position). Every score, end and report stays
-  the same (unit tests `the_incremental_scan_equals_the_full_scan_in_every_round` (random windows, several rounds of
-  the loop's pushes, overlapping and adjacent ranges, low-entropy letters for ties, 0 to a few hundred rows and
-  columns, a few of up to 1,500 rows and 4,000 columns, windows whose costs keep a column of every checkpoint whole,
-  and every other window in tiles the test forces, strips of 1 column up; against the scan of every row and, on
-  small windows, NCBI's whole-matrix recurrence; the same tile bests, checkpoints and cuts as the record of every
-  tile; fewer cells computed after the first rounds), `a_wide_window_scans_its_changed_tiles_only` (40 x 70,000 on
-  the law, 2 segments by 5 strips, 12 rounds), `ties_across_strips_keep_the_first_cell_of_the_window`,
-  `a_resumed_first_round_scans_every_row_next` (the round loop, resumed or not, windows of one HSP among them),
-  `the_tile_law_bounds_the_record` (the tiles and bytes of every window up to 2,000 rows, titin's length, 1.2 M
-  columns, against the first form's bytes), `a_thread_keeps_no_more_than_the_first_form_over_its_windows` (one
-  record through sequences of windows, against the first form's buffers each at its largest),
-  `a_thread_of_one_strip_windows_keeps_the_first_forms_buffers` (threads of windows of one strip, a tblastn's and a
-  blastp's among them: the first form's buffers, lengths and capacities, after every window),
-  `a_thread_keeps_the_first_forms_capacities_of_words_lists_and_tile_bests` (threads of windows of several strips
-  and of one: the first form's capacities of the coded columns, lists and segment bests after every window, 400 x
-  1,201,040 among them), `a_coded_checkpoint_round_trips_and_compares_exactly` (the
-  4-byte coding, in strips too, and the comparison with the recorded columns, values at and past the coding's
-  reach, `i32`'s wrap) and `a_strips_first_column_is_kept_whole_only_where_the_first_form_kept_it` (strips of 1 to
-  6,000 columns whose first columns score above 32,767: the columns kept whole are the first form's);
-  `tests/redo_sw_inc.rs`: the default report equals `LOSAT_X_SWINC=0`'s and NCBI's frozen bytes on a blastp, a
-  blastx and an rpsblast `-use_sw_tback` case, and the `[X_STATS] SWINC scans=N cells=C full_cells=F` line shows
-  fewer cells computed by default and every cell with `=0`). Memory per thread, kept for its next windows (the
-  buffers only grow): the tile bests, as many as the first form's segments, have a buffer of their own, as the first
-  form's segment bests had; the coded columns, the cuts, for each strip past the first a word for the top edge of its
-  next tile (the scan's state, strip 0's outside the buffers) and one for its first column's score at each
-  checkpoint, and the tile bests past the first form's segments (12 bytes each) share one buffer of 4-byte words, so
-  the thread uses the words of its largest window, never more than the first form's coded columns (a tiling has at
-  least as many tiles as the first form's segments), which stay below `28 * C + 65,536` bytes (C columns; up to 28
-  bytes per subject letter); list headers of 24 bytes, one per strip of a checkpoint, never more than the first
-  form's one per checkpoint (at most 393,360 bytes; under 14 KB for 30 columns or more). Before the words and the
-  lists grow, the record reserves the first form's coded columns and lists (`ScanRecord::resize_tiles`; a `Vec` grows
-  from its capacity and the length asked alone), and the tile bests' buffer grows to the first form's segments, so
-  after every window of a thread the three take exactly the first form's capacities, through the same allocations in
-  the same order, and a window of several strips writes only part of them. Without the reserve, a tiled window left
-  the words shorter than the first form's coded columns and a later window could double them past those (a
-  5,000-letter query against 16,385 letters, then 7,250: 513,248 bytes where the first form kept 458,780); with a
-  tile best for every tile in their own buffer, 400 x 1,201,040 kept 74 tile bests where the first form keeps 8
-  segment bests. A window of one strip (every window of at most 16,384 columns or of 1 row, and others where
-  `tile_shape` takes the first form) sizes and writes exactly the first form's buffers. Besides, 8 bytes per column
-  kept whole, at least 32 a list, whose capacity the thread keeps from earlier windows where columns did not fit:
-  each column is coded from the one before it in its strip, as in the first form, and a strip's first column from
-  its own score, so a checkpoint's columns kept whole are among the first form's, which keeps columns whole only
-  where scores and gap costs are far beyond NCBI's accepted ones. A query of at most 1,364 letters against a subject
-  of more than 114,688 writes under 1 byte per subject letter (one segment, no checkpoint). In use, with their list
-  headers: titin x titin (34,350 x 34,350), 4 segments by 2 strips, 824,656 bytes (first form 962,064); a
-  400-letter query against a 1,201,040-letter subject, one segment by 74 strips, 351,580 bytes (the first form kept 7
-  checkpoints of every column there, 33.6 MB, 28 bytes per subject letter); one thread through a titin-length query
-  against subjects of 25,000 and 26,000 letters, 724,480 bytes (first form 728,264; both allocate 1,400,264 bytes;
-  with the coded columns, cuts and tile bests in buffers of their own, 1,112,464; with the tile bests among the
-  words, 724,464 and a byte per strip), 2026-12-06. Every tile best in the words had made a
-  tblastn window of 190 x 380 grow that buffer to 143,656 bytes where the first form grew its coded columns to
-  142,504 beside 576 bytes of segment bests (one more heap page kept per thread on that run); the tile bests past
-  the first form's segments fit in the room of its coded columns.
-  The first form (rows only, 961,896 bytes for titin x titin) against the dev before it (ws node 1, 16 cores, 8
-  rounds per cell,
-  every report NCBI's bytes, 2026-12-01): blastx of a 200 kb query against a protein database x0.123-0.127
-  at 4, 8 and 16 threads (`BATCH_SIZE=40000`) and x0.122 (default batch, 16 threads), of a 9 kb query x0.131
-  (4 threads); rpsblast x0.20-0.33; tblastn x0.28-0.42; blastp of one 6,729 x 6,157 window of 7 HSPs x0.49, of
-  proteins against their tandem duplicates (every rescan full) x0.855, of 14 VP664 homologs at 16 threads
-  x0.814, against a protein database x0.875-0.917; one-HSP windows, rpstblastn of 2 rows and blastx without
-  rounds (controls) x1.00. Max RSS x0.93-1.08: the largest rises +2.4 MiB (+10.3 %) at blastp 8 threads (wall
-  x0.883) and +6.6 MiB (+6.9 %) at 16 threads (x0.814).
+- SWINC (graduated 2027-01-01; no variable, no previous path): with `-use_sw_tback`, a window of more than one HSP
+  records its Smith-Waterman scans, and each scan after the first computes only the tiles that the new forbidden
+  ranges can change (`core/composition_adjustment/smith_waterman.rs` `smith_waterman_score_only_recorded`,
+  `ScanRecord`); a window of one HSP keeps the scan of every row. `[X_STATS] SWINC scans=N cells=C full_cells=F`
+  counts the scans, the cells computed and those of a scan of every row.
 - `LOSAT_X_TBNKEEPFEW=1` tblastn (memory; in the strict set from the pull request that added it,
   2026-10-19, with `TBNFRAMEREUSE` (graduated 2026-10-27); `=0` turns it off; `tblastn/search_seed.rs`
   `XSubjectSide::kept_within_threads`, `tblastn/stage_d_pipeline.rs` `x_searched_side_by_side`): a

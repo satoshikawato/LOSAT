@@ -19,26 +19,6 @@ fn v1_output_format_reads_the_frozen_numbers() {
     assert!(parse("06").is_err());
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:485-651
-#[test]
-fn fasta_store_allocates_and_releases_handles() {
-    let mut store = FastaStore::default();
-
-    let first = store
-        .insert(1, "query".to_string(), b">q1\nACGT\n".to_vec())
-        .expect("first handle");
-    let second = store
-        .insert(1, "subject".to_string(), b">s1\nACGT\n".to_vec())
-        .expect("second handle");
-
-    assert_eq!(first, 1);
-    assert_eq!(second, 2);
-    assert!(store.entries.contains_key(&first));
-    store.release(first).expect("release existing handle");
-    assert!(!store.entries.contains_key(&first));
-    assert!(store.release(first).is_err());
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2800-2803
 #[test]
 fn tblastx_web_args_reject_unimplemented_outfmt() {
@@ -86,7 +66,7 @@ fn blastp_web_pair_keeps_v1_error_order_and_fields() {
 }
 
 // Line RG item X-evalue-nan: ABI v1's BLASTP and TBLASTX read `-evalue` with NCBI's CArg_Double
-// (`web_v1_argv::ncbi_double`), as the CLI and v1's BLASTN, BLASTX and TBLASTN: a signed infinity,
+// (`web_v1_argv::ncbi_double`), as the CLI and v1's BLASTN and TBLASTN: a signed infinity,
 // NaN with its sign and `n-char-sequence` and `1e999`, not a bare `inf` or `nan`, which NCBI's
 // reader refuses (v1 read them with Rust's `str::parse`). BLASTP then refuses an infinite value with
 // its composition-based redo (decision D12) and searches it without; TBLASTX searches any.
@@ -247,108 +227,30 @@ fn inputs_are_read_by_ncbis_reader() {
     }
 }
 
-// BLASTP's handles read the stored bytes as `run_pair` reads the call's, with the labels.
-#[test]
-fn blastp_handles_read_the_stored_bytes_as_the_call_does() {
-    let fasta = b">q\nMKVLAAGIVGLLLAQPAMAAEIPVDPALAVKLTSGQTVEFRWDNGHYCPIM\n".to_vec();
-    let text = std::str::from_utf8(&fasta).expect("UTF-8");
-    let expected = run_pair("blastp", text, text, "6", "");
-    assert!(expected.as_ref().is_ok_and(|report| !report.is_empty()));
-    let stored = |label: &str| {
-        fasta_store()
-            .lock()
-            .expect("store")
-            .insert(
-                count_stored_records(&fasta).expect("records"),
-                label.to_string(),
-                fasta.clone(),
-            )
-            .expect("handle")
-    };
-    let (query, subject) = (stored("query"), stored("subject"));
-    assert_eq!(
-        run_pair_handles("blastp", query, subject, "6", ""),
-        expected
-    );
-    let mut store = fasta_store().lock().expect("store");
-    store.release(query).expect("release");
-    store.release(subject).expect("release");
-}
-
-// The store counts the records of NCBI's reader: white space and comments have none, and
-// the letters before the first defline are a record (`fDLOptional`).
-#[test]
-fn the_store_counts_the_records_of_ncbis_reader() {
-    assert_eq!(count_stored_records(b""), Ok(0));
-    assert_eq!(count_stored_records(b" \n\n"), Ok(0));
-    assert_eq!(count_stored_records(b";comment\n"), Ok(0));
-    assert_eq!(count_stored_records(b">a\nACGT\n>b\nMKV\n"), Ok(2));
-    assert_eq!(count_stored_records(b"ACGT\n"), Ok(1));
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:213-219
-// TBLASTN (added on the Owner's request, 2026-11-04): both exports return the bytes of the
+// TBLASTN (added on the Owner's request, 2026-11-04): `run_pair` returns the bytes of the
 // shared vector (`tblastn::web::vector`), which `tests/web_v1_tblastn.rs` holds to the CLI.
 #[test]
-fn tblastn_web_pair_and_handles_return_the_cli_bytes_of_the_shared_vector() {
+fn tblastn_web_pair_returns_the_cli_bytes_of_the_shared_vector() {
     use crate::algorithm::tblastn::web::vector;
-    let stored = |file: &str, label: &str| {
-        let bytes = vector::read(file);
-        fasta_store()
-            .lock()
-            .expect("store")
-            .insert(
-                // The store takes only inputs with one record or more.
-                count_stored_records(&bytes).unwrap_or_default(),
-                label.to_string(),
-                bytes,
-            )
-            .ok()
-    };
     for case in vector::cases() {
         let extra = case.extra.join("\0");
         let expected = case
             .expected
             .map_err(|message| String::from_utf8(message).expect("UTF-8 message"));
-        // `run_pair` names the subject `subject`.
-        if case.label == "subject" {
-            let (query, subject) = (vector::read(&case.query), vector::read(&case.subject));
-            assert_eq!(
-                run_pair(
-                    "tblastn",
-                    std::str::from_utf8(&query).expect("UTF-8 query"),
-                    std::str::from_utf8(&subject).expect("UTF-8 subject"),
-                    &case.outfmt,
-                    &extra
-                ),
-                expected,
-                "{} (run_pair)",
-                case.name
-            );
-        }
-        // The handles of the inputs that the store takes (not the blank ones).
-        let handles = (
-            stored(&case.query, "query"),
-            stored(&case.subject, &case.label),
+        let (query, subject) = (vector::read(&case.query), vector::read(&case.subject));
+        assert_eq!(
+            run_pair(
+                "tblastn",
+                std::str::from_utf8(&query).expect("UTF-8 query"),
+                std::str::from_utf8(&subject).expect("UTF-8 subject"),
+                &case.outfmt,
+                &extra
+            ),
+            expected,
+            "{}",
+            case.name
         );
-        if let (Some(query_handle), Some(subject_handle)) = handles {
-            assert_eq!(
-                run_pair_handles(
-                    "tblastn",
-                    query_handle,
-                    subject_handle,
-                    &case.outfmt,
-                    &extra
-                ),
-                expected,
-                "{} (run_pair_handles)",
-                case.name
-            );
-        }
-        let mut store = fasta_store().lock().expect("store");
-        for handle in [handles.0, handles.1].into_iter().flatten() {
-            store.release(handle).expect("release");
-        }
     }
     let query = vector::read("query.faa");
     let subject = vector::read("subject.fna");
@@ -388,38 +290,23 @@ fn tblastn_web_pair_and_handles_return_the_cli_bytes_of_the_shared_vector() {
     .is_err());
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
+// The programs of ABI v1. BLASTX is none of them since the Owner's decision of 2026-12-31 (Q5): its
+// word gets the error of any other unknown program.
 #[test]
-fn fasta_store_rejects_empty_and_unknown_handles() {
-    let mut store = FastaStore::default();
-
-    assert!(store.insert(0, "empty".to_string(), Vec::new()).is_err());
-    assert!(store.release(42).is_err());
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1427
-#[test]
-fn fasta_store_clear_removes_entries_and_resets_handles() {
-    let mut store = FastaStore::default();
-    let handle = store
-        .insert(1, "query".to_string(), b">q1\nACGT\n".to_vec())
-        .expect("stored handle");
-
-    assert_eq!(handle, 1);
-    store.clear();
-    assert!(store.entries.is_empty());
-
-    let next = store
-        .insert(1, "query2".to_string(), b">q2\nACGT\n".to_vec())
-        .expect("stored handle after clear");
-    assert_eq!(next, 1);
+fn a_program_that_v1_does_not_run_is_refused_by_name() {
+    for program in ["blastx", "psiblast", "BLASTN", ""] {
+        assert_eq!(
+            run_pair(program, ">q\nACGT\n", ">s\nMKV\n", "6", ""),
+            Err(format!("unsupported LOSAT program: {program}"))
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:234-238 and 2570-2572
 // `-searchsp` and `-dbsize` (added on gbdraw's request, 2026-11-10, so that a comparison's
 // E-values have the scale of its genomes): `losat_web_run_pair` returns the bytes of the shared
 // vector (`tests/fixtures/web_v1_search_space/`), which `tests/web_v1_search_space.rs` holds to
-// the CLI; BLASTP's handles return them too.
+// the CLI.
 #[test]
 fn search_space_and_database_size_give_the_cli_bytes_of_the_shared_vector() {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -448,28 +335,8 @@ fn search_space_and_database_size_give_the_cli_bytes_of_the_shared_vector() {
                 &extra
             ),
             expected,
-            "{name} (run_pair)"
+            "{name}"
         );
-        if program == "blastp" {
-            let store = |bytes: &Vec<u8>, label: &str| {
-                fasta_store()
-                    .lock()
-                    .expect("store")
-                    .insert(
-                        count_stored_records(bytes).expect("records"),
-                        label.to_string(),
-                        bytes.clone(),
-                    )
-                    .expect("handle")
-            };
-            let (query, subject) = (store(&query, "query"), store(&subject, "subject"));
-            assert_eq!(
-                run_pair_handles("blastp", query, subject, outfmt, &extra),
-                expected,
-                "{name} (run_pair_handles)"
-            );
-            fasta_store().lock().expect("store").clear();
-        }
         count += 1;
     }
     assert_eq!(count, 12);

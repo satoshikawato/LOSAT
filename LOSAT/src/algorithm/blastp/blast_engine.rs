@@ -7626,6 +7626,12 @@ fn held_query_id(record: &FastaRecord) -> std::borrow::Cow<'_, crate::seqid::Par
     }
 }
 
+/// Whether two queries' Seq-ids match as NCBI's formatter joins their results into one held report
+/// (`CSeq_id::Match`, `seqid::defline_set::compare`).
+fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
+    crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
 /// The searched query whose first result makes the held report of the searched query `query`,
@@ -7656,7 +7662,7 @@ fn held_report_maker(
     let maker = searched
         .get(after..batches.searched_done.min(searched.len()))?
         .iter()
-        .position(|record| !crate::seqid::relation::matches(&held_query_id(record), &id))?;
+        .position(|record| !same_held_id(&held_query_id(record), &id))?;
     Some(after + maker)
 }
 
@@ -7803,7 +7809,7 @@ fn refuse_rounds_join(
     let lead = batches.held_lead(span.end - 1);
     for query in [span.start, lead] {
         let id = held_query_id(&searched[query]);
-        if crate::blastinput::query_batch::same_held_id(&id, &next_id) {
+        if same_held_id(&id, &next_id) {
             let mut label = Vec::new();
             crate::seqid::label::fasta(&id, &mut label);
             anyhow::bail!(
@@ -11570,23 +11576,6 @@ impl LaterMaker<'_> {
     /// The batch whose query makes the held report (`NextBatch::after`).
     pub(super) fn batch(self) -> Option<NextBatch> {
         NextBatch::after(self.batches, self.searched, self.last)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
-    /// Where the searched query `query` starts a batch and NCBI joins its result to the report held
-    /// from the batch before, but LOSAT does not (`query_batch::same_held_id`): the batch of the
-    /// query whose result makes NCBI's report (`None` in it: the epilog does).
-    pub(super) fn maker_past(self, query: usize) -> Option<Option<NextBatch>> {
-        let last = query.checked_sub(1)?;
-        let (held, next) = (
-            self.searched.get(self.batches.held_lead(last))?,
-            self.searched.get(query)?,
-        );
-        let (held, next) = (held_query_id(held), held_query_id(next));
-        (self.batches.searched_span(query).start == query
-            && crate::seqid::relation::matches(&held, &next)
-            && !crate::blastinput::query_batch::same_held_id(&held, &next))
-        .then(|| NextBatch::after(self.batches, self.searched, last))
     }
 }
 

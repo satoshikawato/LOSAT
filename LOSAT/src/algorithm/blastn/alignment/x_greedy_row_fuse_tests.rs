@@ -1,8 +1,9 @@
 use super::super::{
     blast_greedy_align, format_gap_prelim_edit_block_for_trace, x_greedy_row_any,
-    x_greedy_row_avx2, GapPrelimEditBlock, GreedyNonAffineMem, GreedySeed, XGreedyRowKernel,
-    X_GREEDY_ROW_TEST_KERNEL,
+    GapPrelimEditBlock, GreedyNonAffineMem, GreedySeed, XGreedyRowKernel, X_GREEDY_ROW_TEST_KERNEL,
 };
+#[cfg(target_arch = "x86_64")]
+use super::super::{x_greedy_row_avx2, x_greedy_row_cpu};
 use super::*;
 
 struct Rng(u64);
@@ -22,13 +23,6 @@ impl Rng {
     fn range(&mut self, low: i32, high: i32) -> i32 {
         low + self.below((high - low + 1) as u64) as i32
     }
-}
-
-fn avx2() -> bool {
-    std::is_x86_feature_detected!("avx2")
-        && std::is_x86_feature_detected!("bmi1")
-        && std::is_x86_feature_detected!("bmi2")
-        && std::is_x86_feature_detected!("lzcnt")
 }
 
 /// A pair of related sequences of `len` template bases (identity, substitutions, indels,
@@ -215,7 +209,7 @@ type RowFn = unsafe fn(
 fn run(f: RowFn, r: &Row) -> (bool, Vec<i32>, XGreedyRowState) {
     let mut current = r.current.clone();
     let mut st = r.st;
-    // SAFETY: the lengths lie within the vectors (bytes follow them) and the CPU has AVX2.
+    // SAFETY: the lengths lie within the vectors (bytes follow them), and the CPU runs `f`.
     let stopped = unsafe {
         f(
             r.reverse,
@@ -235,18 +229,14 @@ fn run(f: RowFn, r: &Row) -> (bool, Vec<i32>, XGreedyRowState) {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537-553,571-614
-/// Single distances on random rows: the fused build leaves the return value, every cell of
-/// the row (stale cells included) and every field of the state that `x_greedy_row_avx2`
-/// (`LOSAT_X_GREEDYROWFUSE=0`) and the plain build leave. The generator must reach the
+/// Single distances on random rows: the two passes leave the return value, every cell of
+/// the row (stale cells included) and every field of the state that the three passes
+/// (`LOSAT_X_GREEDYROWFUSE=0`) leave, in the plain builds and in those of an AVX2 CPU. The generator must reach the
 /// eight-byte test's outcomes (a slide length, a long slide, a stop at the fence byte, offsets
 /// outside a sequence), rows of several blocks, rows with fewer than eight bytes or the fence
 /// hit on entry, and fence stops.
 #[test]
 fn x_greedy_row_fused_matches_three_passes_on_random_rows() {
-    if !avx2() {
-        eprintln!("x_greedy_row_fused_matches_three_passes_on_random_rows: no AVX2, skipped");
-        return;
-    }
     let rows: usize = std::env::var("LOSAT_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -267,9 +257,17 @@ fn x_greedy_row_fused_matches_three_passes_on_random_rows() {
             r.xdrop_score,
             r.st
         );
-        let expected = run(x_greedy_row_avx2, &r);
-        assert_eq!(run(x_greedy_row_fused_avx2, &r), expected, "{what}: fused");
-        assert_eq!(run(x_greedy_row_any, &r), expected, "{what}: plain");
+        let expected = run(x_greedy_row_any, &r);
+        assert_eq!(run(x_greedy_row_fused_any, &r), expected, "{what}: fused");
+        #[cfg(target_arch = "x86_64")]
+        if x_greedy_row_cpu() {
+            assert_eq!(
+                run(x_greedy_row_fused_avx2, &r),
+                expected,
+                "{what}: fused avx2"
+            );
+            assert_eq!(run(x_greedy_row_avx2, &r), expected, "{what}: avx2");
+        }
 
         blocks += usize::from(r.current.len() > X_GREEDY_BLOCK);
         short += usize::from(r.len1 < 8 || r.len2 < 8);
@@ -399,14 +397,16 @@ fn assert_same_memory(a: &GreedyNonAffineMem, b: &GreedyNonAffineMem, what: &str
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:509-537,682-751
 /// Sequences of whole alignments on one scratch per build, so that the cells earlier calls
 /// left matter: traceback calls and score-only calls with the fence hit on entry, on related
-/// sequences of up to about 3,000 bases with megablast's and other costs. The fused build
-/// returns the values, the edit script and the seed of `x_greedy_row_avx2`
-/// (`LOSAT_X_GREEDYROWFUSE=0`) and of the plain build, and leaves the same scratch.
+/// sequences of up to about 3,000 bases with megablast's and other costs. The two passes
+/// return the values, the edit script and the seed of the three (`LOSAT_X_GREEDYROWFUSE=0`), and
+/// leave the same scratch, in every build the CPU runs.
 #[test]
 fn x_greedy_row_fused_matches_three_passes_on_alignments() {
-    if !avx2() {
-        eprintln!("x_greedy_row_fused_matches_three_passes_on_alignments: no AVX2, skipped");
-        return;
+    #[allow(unused_mut, reason = "only x86-64 has more builds")]
+    let mut builds = vec![XGreedyRowKernel::Fused];
+    #[cfg(target_arch = "x86_64")]
+    if x_greedy_row_cpu() {
+        builds.extend([XGreedyRowKernel::FusedAvx2, XGreedyRowKernel::Avx2]);
     }
     let histories: usize = std::env::var("LOSAT_FUZZ_CASES")
         .ok()
@@ -416,8 +416,7 @@ fn x_greedy_row_fused_matches_three_passes_on_alignments() {
     let (mut calls, mut converged, mut stopped, mut fences, mut long) = (0, 0, 0, 0, 0);
     for history in 0..histories {
         let mut three = GreedyNonAffineMem::new();
-        let mut fused = GreedyNonAffineMem::new();
-        let mut plain = GreedyNonAffineMem::new();
+        let mut others: Vec<_> = builds.iter().map(|_| GreedyNonAffineMem::new()).collect();
         for step in 0..1 + rng.below(8) {
             let len = match rng.below(4) {
                 0 => rng.below(40),
@@ -442,13 +441,12 @@ fn x_greedy_row_fused_matches_three_passes_on_alignments() {
                      xdrop={xdrop} costs={match_cost}/{mismatch_cost} max_dist={max_dist} \
                      traceback={traceback}"
             );
-            let expected = align(XGreedyRowKernel::Avx2, &mut three, input, costs, traceback);
-            let got = align(XGreedyRowKernel::Fused, &mut fused, input, costs, traceback);
-            assert_eq!(got, expected, "{what}: fused");
-            assert_same_memory(&fused, &three, &format!("{what}: fused"));
-            let got = align(XGreedyRowKernel::Plain, &mut plain, input, costs, traceback);
-            assert_eq!(got, expected, "{what}: plain");
-            assert_same_memory(&plain, &three, &format!("{what}: plain"));
+            let expected = align(XGreedyRowKernel::Plain, &mut three, input, costs, traceback);
+            for (&build, mem) in builds.iter().zip(&mut others) {
+                let got = align(build, mem, input, costs, traceback);
+                assert_eq!(got, expected, "{what}: {build:?}");
+                assert_same_memory(mem, &three, &format!("{what}: {build:?}"));
+            }
 
             calls += 1;
             long += usize::from(len >= 340);

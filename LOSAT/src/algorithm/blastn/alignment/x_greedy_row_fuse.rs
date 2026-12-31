@@ -281,11 +281,11 @@ unsafe fn x_greedy_row_fused<const REVERSE: bool>(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
-/// `x_greedy_row_fused` for the C `reverse` argument, compiled for AVX2/BMI (`tzcnt` / `lzcnt`).
+/// `x_greedy_row_fused` for the C `reverse` argument.
 ///
-/// SAFETY: as `x_greedy_row_avx2` (the CPU must support the features).
-#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
-pub(super) unsafe fn x_greedy_row_fused_avx2(
+/// SAFETY: as `x_greedy_row_fused`.
+#[inline(always)]
+pub(super) unsafe fn x_greedy_row_fused_any(
     reverse: bool,
     seq1: *const u8,
     seq2: *const u8,
@@ -325,6 +325,40 @@ pub(super) unsafe fn x_greedy_row_fused_avx2(
             st,
         )
     }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
+/// `x_greedy_row_fused_any` compiled for AVX2/BMI (`tzcnt` / `lzcnt`).
+///
+/// SAFETY: as `x_greedy_row_avx2` (the CPU must support the features).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
+pub(super) unsafe fn x_greedy_row_fused_avx2(
+    reverse: bool,
+    seq1: *const u8,
+    seq2: *const u8,
+    len1: i32,
+    len2: i32,
+    previous: &[i32],
+    current: &mut [i32],
+    tmp_diag_lower: i32,
+    diag_origin: i32,
+    xdrop_score: i32,
+    st: &mut XGreedyRowState,
+) -> bool {
+    x_greedy_row_fused_any(
+        reverse,
+        seq1,
+        seq2,
+        len1,
+        len2,
+        previous,
+        current,
+        tmp_diag_lower,
+        diag_origin,
+        xdrop_score,
+        st,
+    )
 }
 
 #[cfg(test)]

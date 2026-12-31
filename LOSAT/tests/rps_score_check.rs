@@ -44,12 +44,7 @@ fn file(program: &str, extension: &str) -> Vec<u8> {
     if program == "deltablast" {
         return std::fs::read(root().join("tests/db_search/delta").join(name)).unwrap();
     }
-    let path = root().join(format!("tests/db_search/rps/{name}.gz"));
-    let mut bytes = Vec::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
-        .read_to_end(&mut bytes)
-        .unwrap();
-    bytes
+    inflated(&name)
 }
 
 /// The NCBIstdaa letters of the three profiles of `program`'s database.
@@ -125,9 +120,14 @@ fn lengthen_profile_0(db: &Path, count: u32) {
     std::fs::write(path, index).unwrap();
 }
 
-/// The letters of the profiles `which` of `program`'s database as FASTA, for rpstblastn one codon
-/// for each letter.
+/// The letters of the profiles `which` of `program`'s database as FASTA (`fasta`).
 fn queries(program: &str, which: &[usize]) -> String {
+    fasta(program, &profiles(program), which)
+}
+
+/// The letters of the profiles `which` of `profiles` as FASTA, for rpstblastn one codon for each
+/// letter.
+fn fasta(program: &str, profiles: &[Vec<u8>], which: &[usize]) -> String {
     const LETTERS: &[u8] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
     let codon = |letter: u8| match letter {
         b'A' => "GCT",
@@ -152,7 +152,6 @@ fn queries(program: &str, which: &[usize]) -> String {
         b'Y' => "TAT",
         _ => "NNN",
     };
-    let profiles = profiles(program);
     let mut text = String::new();
     for &query in which {
         text.push_str(&format!(">q{query}\n"));
@@ -414,6 +413,104 @@ fn the_rows_of_the_next_profile_that_a_traceback_reads_are_checked() {
             let refused = without(&db, threads);
             assert_sum_refused(&refused, program, 0, &case);
             assert_eq!(refused.stdout, "", "{case}");
+        }
+    }
+}
+
+/// The bytes of the file `name` of `tests/db_search/rps`, which is kept as `name.gz`.
+fn inflated(name: &str) -> Vec<u8> {
+    let path = root().join(format!("tests/db_search/rps/{name}.gz"));
+    let mut bytes = Vec::new();
+    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
+        .read_to_end(&mut bytes)
+        .unwrap();
+    bytes
+}
+
+/// A copy of `rps_mini3v`, three volumes of one profile each, with `edit` applied to the file
+/// `rps_mini3v.01.EXTENSION`.
+fn three_volumes(name: &str, extension: &str, edit: impl FnOnce(&mut [u8])) -> (TempPath, PathBuf) {
+    let dir = unique_dir(&format!("rps_score_check_3v_{name}"));
+    std::fs::write(dir.join("rps_mini3v.pal"), inflated("rps_mini3v.pal")).unwrap();
+    for volume in ["00", "01", "02"] {
+        for kind in [
+            "aux", "freq", "loo", "pdb", "phr", "pin", "pos", "pot", "psq", "ptf", "pto", "rps",
+        ] {
+            let file = format!("rps_mini3v.{volume}.{kind}");
+            std::fs::write(dir.join(&file), inflated(&file)).unwrap();
+        }
+    }
+    let path = dir.join(format!("rps_mini3v.01.{extension}"));
+    let mut bytes = std::fs::read(&path).unwrap();
+    edit(&mut bytes);
+    std::fs::write(path, bytes).unwrap();
+    let base = dir.join("rps_mini3v");
+    (dir, base)
+}
+
+// What the run has checked of a volume stands for that volume alone: the first volume's profile 0 is
+// aligned and its cell used before the second volume's, which are bad, in the two-hit and the
+// one-hit walks.
+#[test]
+fn the_checks_of_one_volume_do_not_stand_for_another() {
+    // The place in a `.loo` file of the cell of a word, and the hits it counts.
+    let cell_at = |word: usize| 40 + 16 * word;
+    let hits = |table: &[u8], word: usize| {
+        i32::from_le_bytes(table[cell_at(word)..][..4].try_into().unwrap())
+    };
+    let letters: Vec<Vec<u8>> = ["00", "01"]
+        .iter()
+        .map(|volume| {
+            let psq = inflated(&format!("rps_mini3v.{volume}.psq"));
+            let letters = psq[1..psq.len() - 1].to_vec();
+            assert!(!letters.contains(&0), "one profile in volume {volume}");
+            letters
+        })
+        .collect();
+    // A word of the first volume's profile that both volumes' tables list.
+    let tables = ["00", "01"].map(|volume| inflated(&format!("rps_mini3v.{volume}.loo")));
+    let word = letters[0]
+        .windows(3)
+        .map(|word| {
+            word.iter()
+                .fold(0, |index, &letter| index << 5 | usize::from(letter))
+        })
+        .find(|&word| tables.iter().all(|table| hits(table, word) > 0))
+        .expect("a word of both volumes");
+
+    let (_plain_dir, plain) = three_volumes("plain", "rps", |_| {});
+    let (_low_dir, low) = three_volumes("low", "rps", |rows| {
+        // Row 5 of the one profile, after the header of two numbers and the profile's two offsets.
+        let at = 16 + 4 * (28 * 5 + UNREAD[0]);
+        rows[at..at + 4].copy_from_slice(&i32::MIN.to_le_bytes());
+    });
+    let (_cell_dir, cell) = three_volumes("cell", "loo", |table| {
+        for (k, value) in [1, 1_000_000, 0, 0i32].into_iter().enumerate() {
+            let at = cell_at(word) + 4 * k;
+            table[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    });
+    for program in ["rpsblast", "rpstblastn"] {
+        let first = fasta(program, &letters, &[0]);
+        let both = fasta(program, &letters, &[0, 1]);
+        for threads in ["1", "4"] {
+            for window in ["40", "0"] {
+                let args = ["-num_threads", threads, "-window_size", window];
+                let case = format!("{program} {args:?}");
+                let expected = run(program, &plain, &first, &args, &[]);
+                assert_eq!(expected.status, Some(0), "{case}: {}", expected.stderr);
+                assert!(!expected.stdout.is_empty(), "{case}");
+                // The first volume's profile alone is aligned.
+                let unmet = run(program, &low, &first, &args, &[]);
+                assert_eq!(unmet.status, Some(0), "{case}: {}", unmet.stderr);
+                assert_eq!(unmet.stdout, expected.stdout, "{case}");
+                let refused = run(program, &low, &both, &args, &[]);
+                assert_refused(&refused, &low_refusal(program, i32::MIN), &case);
+                let refused = run(program, &cell, &first, &args, &[]);
+                let refusal =
+                    format!("whose .loo word {word} names a position outside the profiles' rows");
+                assert_refused(&refused, &refusal, &case);
+            }
         }
     }
 }

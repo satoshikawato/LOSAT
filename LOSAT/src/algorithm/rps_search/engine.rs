@@ -54,8 +54,7 @@ pub struct RpsSearch {
     /// PR, item PS12c); without them NCBI's traceback does not read it.
     pub(crate) use_sw_tback: bool,
     /// Whether this RPS search is DELTA-BLAST's domain search (`CDeltaBlast::x_FindDomainHits`):
-    /// refusals name `"DELTABLAST"`, and the one-time `.loo` hit check reads the overflow array
-    /// through a 1 MiB sliding buffer so unused `.loo` pages are not faulted into the resident set.
+    /// refusals name `"DELTABLAST"`.
     pub(crate) domain_search: bool,
     /// Where NCBI looks for the file of an `.aux` matrix name that its tables do not have
     /// (rpsblast and the domain search; rpstblastn's comes with its database).

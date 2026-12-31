@@ -7069,12 +7069,13 @@ Scheduling (each value computed by one thread with the original function; order 
   multi-pass fallback, on the rows of a whole file or of an alias length `Lc`) extends a pair of hits with
   `x_pair::extend_pair`: the word's three scores are read once, the turning point is chosen from them and the walk to
   the left takes them again instead of reading the rows a second time, then walks two letters a step; the walk to the
-  right is `pssm_extend_right`, the one `pssm_extend_two_hit` calls, with NCBI's step past the rows. `=0` runs
-  `pssm_extend_two_hit`. Class `always` (no `x_reach!`, line SPD-RT decision 5); with `LOSAT_X_STATS` (and the
-  `xstats` feature) the line `[X_STATS] RPSPAIR extensions=N` at exit counts the extensions it ran (no line with
-  `=0`). PSI-BLAST's and tblastn `-in_pssm`'s two-hit extensions keep `pssm_extend_two_hit` (the kernel is
-  RPS-BLAST's word of three letters).
-  Tests: unit `extend_pair_matches_the_general_two_hit_extension` (100,000 random draws on three row types),
+  right is `pssm_extend_right`, the one `pssm_extend_two_hit` calls, with NCBI's step past the rows. A pair whose 32-bit
+  sums did not hold (`ungapped::Sum::held`; scores of a hand-made `.rps` file, or a raw X-drop of 2^30 or more) is
+  extended again by `pssm_extend_two_hit_exact`. `=0` runs `pssm_extend_two_hit`. Class `always` (no `x_reach!`, line
+  SPD-RT decision 5); with `LOSAT_X_STATS` (and the `xstats` feature) the line `[X_STATS] RPSPAIR extensions=N` at
+  exit counts the extensions it ran (no line with `=0`). PSI-BLAST's and tblastn `-in_pssm`'s two-hit extensions keep
+  `pssm_extend_two_hit` (the kernel is RPS-BLAST's word of three letters).
+  Tests: unit `extend_pair_matches_the_general_two_hit_extension` (120,000 random draws on three row types),
   `extend_pair_keeps_the_first_strict_maximum_of_the_word`,
   `extend_pair_gives_the_hits_of_the_general_extension`; integration `LOSAT/tests/rps_pair.rs` (reports of the default
   and of `=0` equal, the counter above zero by default). Evidence (#2361; instructions against dev, release builds, one

@@ -114,7 +114,9 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
             PROGRAM,
         )?;
         let strategy_db_length = requests.then(|| units.strategy_db_length()).flatten();
-        // LOSAT's refusals of the volumes' files come before the first byte, as rpsblast's do;
+        // LOSAT's refusals of what the opening of the volumes' files reads come before the first
+        // byte, as rpsblast's do (those of a profile's scores and of a lookup table's hits come in
+        // the search of the batch that meets them, `rps_search::{score_check, cell_check}`);
         // NCBI's own errors of the files stay where NCBI's search of a batch raises them, as
         // LOSAT's refusal of `-ungapped` does (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());

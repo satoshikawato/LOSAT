@@ -20,7 +20,7 @@ pub(crate) trait Sum: Copy + Ord {
     /// How far a sum lies below the walk's best one.
     type Fall: Copy + Ord;
     fn plus(self, score: i32) -> Self;
-    /// The sum `sum`, or `INT4_MAX` for one that `i32` does not hold.
+    /// The sum `sum`, 0 or more, or `INT4_MAX` for one above it that `i32` does not hold.
     fn of(sum: i64) -> Self;
     fn wide(self) -> i64;
     /// `self > other`, by value: with `PartialOrd::gt`, which takes references, LLVM keeps a walk's

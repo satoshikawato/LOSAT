@@ -15,7 +15,8 @@
 //! `word_length`; nothing is written for it)
 //!
 //! The table (`XFlanks`) has one 64-bit element per 4 positions of the word loop (2 bytes a
-//! position). The lookup word chooses the element; the letters of each side choose three of its bits.
+//! position). The lookup word chooses the element; the word with the letters of each side chooses three of its
+//! bits.
 //! A bit set by another word lets a hit through that the extension then drops, as it does without
 //! the test; no pair that the extension keeps is lost. A word whose neighbours the test cannot read
 //! (at an end of the scan range or in the last bytes of a subject) goes through untested.
@@ -40,7 +41,9 @@ const BITS_PER_POSITION: usize = 16;
 const MAX_HALF: usize = 8;
 /// No NCBI counterpart: the word starts that one job of a build on the pool marks.
 const JOB: usize = 1 << 16;
+/// No NCBI counterpart: the multipliers of the hashes of `element` and `side_bits`.
 const MULTIPLIER: u64 = 0x9E37_79B9_7F4A_7C15;
+const SIDE_MULTIPLIER: u64 = 0xD6E8_FEB8_6659_FD93;
 
 /// No NCBI counterpart: the marks of the query's lookup words with their neighbours (module
 /// comment).
@@ -50,13 +53,13 @@ pub(crate) struct XFlanks {
     lut: u32,
 }
 
-/// The three bits of one side's letters (`side`: 0 left, 1 right). At two bytes a position about
-/// 8 % of the hits beside other letters find all three set by other words (two bits: 11 %).
+/// The three bits of a lookup word with the letters of one side (`side`: 0 left, 1 right). At two
+/// bytes a position about 8 % of the hits beside other letters find all three set by other words
+/// (two bits: 11 %). (`SIDE_MULTIPLIER`: with `MULTIPLIER` the words of one element would differ in
+/// their side's letters only.)
 #[inline(always)]
 fn side_bits(letters: u64, side: u64) -> u64 {
-    let h = (letters << 1 | side)
-        .wrapping_add(1)
-        .wrapping_mul(MULTIPLIER);
+    let h = (letters << 1 | side).wrapping_mul(SIDE_MULTIPLIER);
     1u64 << (h >> 58) | 1u64 << (h >> 52 & 63) | 1u64 << (h >> 46 & 63)
 }
 
@@ -150,8 +153,8 @@ impl XFlanks {
     /// Whether the query may have the word with the same letters on one of its sides.
     #[inline(always)]
     pub(crate) fn has(&self, look: XLook) -> bool {
-        let left = side_bits(look.wide >> (2 * (self.lut + self.half)), 0);
-        let right = side_bits(look.wide & ((1 << (2 * self.half)) - 1), 1);
+        let left = side_bits(look.wide >> (2 * self.half), 0);
+        let right = side_bits(look.wide & ((1 << (2 * (self.lut + self.half))) - 1), 1);
         let marks = self.marks[look.at];
         (marks & left == left) | (marks & right == right)
     }
@@ -184,7 +187,7 @@ fn as_atomic(marks: &mut [u64]) -> &[AtomicU64] {
 #[inline(always)]
 fn mark(seq: &[u8], a: usize, b: usize, lut: usize, half: usize, mut set: impl FnMut(u64, u64)) {
     let n = lut + half;
-    let (word, side) = ((1u64 << (2 * lut)) - 1, (1u64 << (2 * half)) - 1);
+    let (word, all) = ((1u64 << (2 * lut)) - 1, (1u64 << (2 * n)) - 1);
     let from = a.saturating_sub(half);
     let to = (b - 1 + n).min(seq.len());
     let (mut code, mut run) = (0u64, 0usize);
@@ -193,7 +196,7 @@ fn mark(seq: &[u8], a: usize, b: usize, lut: usize, half: usize, mut set: impl F
             run = 0;
             continue;
         }
-        code = code << 2 | u64::from(base);
+        code = (code << 2 | u64::from(base)) & all;
         run += 1;
         if run < n {
             continue;
@@ -201,10 +204,10 @@ fn mark(seq: &[u8], a: usize, b: usize, lut: usize, half: usize, mut set: impl F
         // the last `n` letters: a side and the word that starts at `i + 1 - lut`, and the word that
         // starts at `i + 1 - n` and a side
         if (a..b).contains(&(i + 1 - lut)) {
-            set(code & word, side_bits(code >> (2 * lut) & side, 0));
+            set(code & word, side_bits(code, 0));
         }
         if (a..b).contains(&(i + 1 - n)) {
-            set(code >> (2 * half) & word, side_bits(code & side, 1));
+            set(code >> (2 * half), side_bits(code, 1));
         }
     }
 }

@@ -1611,6 +1611,50 @@ fn the_mixer_is_ncbis() {
     assert_eq!(mixer.batch_size(None), 300_000);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:65-81
+// The size from the hits that a batch has saved so far: NCBI's size after the batch where its
+// conversion fits `Int4`, the largest where it does not, and never smaller than with more hits.
+#[test]
+fn the_size_so_far_falls_to_the_size_after_the_batch() {
+    let mut clamped = BatchSizeMixer::new(999_000);
+    clamped.batch_size(Some(4_999));
+    let mut mixed = BatchSizeMixer::new(4_999_000);
+    mixed.batch_size(Some(9_999));
+    let mut large = BatchSizeMixer::new(4_999_000);
+    large.set_target_hits(35_229_450);
+    for mixer in [BatchSizeMixer::new(39_000), clamped, mixed, large] {
+        let mut before = i32::MAX;
+        for hits in [0, 1, 2, 3, 500, 9_999, 131_233, 2_000_000, i32::MAX - 1] {
+            let (mut so_far, mut after) = (mixer.clone(), mixer.clone());
+            let size = so_far.batch_size_so_far(hits);
+            let beyond = after.mixed(hits) > f64::from(i32::MAX);
+            let expected = if beyond {
+                mixer.max_batch_size
+            } else {
+                mixer.clone().batch_size(Some(hits))
+            };
+            assert_eq!(size, expected, "{mixer:?} {hits}");
+            assert!(size <= before, "{mixer:?} {hits}");
+            before = size;
+        }
+        assert!(before < mixer.max_batch_size, "{mixer:?}");
+    }
+    // The first batch of a small database without a hit yet: NCBI's size after it is the smallest.
+    let first = LoopBatchSizes::of_blastn_app(0, 39_000, 90_000);
+    let (mut so_far, mut after) = (first.clone(), first.clone());
+    assert_eq!(so_far.searched_so_far(0), 39_000);
+    after.searched(0);
+    assert_eq!(after.current(), 100);
+    assert_eq!(first.target_extensions(), Some(1_000_000));
+    // A count that NCBI's `Int4` holds as a negative number leaves the size.
+    assert_eq!(first.clone().searched_so_far(-1), 5_000);
+    let mut fixed = LoopBatchSizes::Fixed(20_000);
+    assert_eq!(
+        (fixed.searched_so_far(0), fixed.target_extensions()),
+        (20_000, None)
+    );
+}
+
 /// `QueryScopes::xml_show` of every query of `fasta`, added in batches of `batch` records to the
 /// scopes of `span`, as (label, joins_held), and `held_start_of` of the whole run.
 fn xml_shows(

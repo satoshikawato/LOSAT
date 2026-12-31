@@ -40,6 +40,7 @@
 use super::super::super::extension::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, UngappedData,
 };
+use super::db_pass::LiveBatches;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -70,6 +71,9 @@ pub(super) struct TableBatches {
     letters: Vec<Range<usize>>,
     /// The batch of each context.
     of_context: Vec<u32>,
+    /// The batches of a pass over the database that are searched still (`db_pass.rs`); `None` where
+    /// all of them are to the end.
+    pub(super) live: Option<Arc<LiveBatches>>,
     /// The test that asked for a batch per query: what the hand-over did.
     #[cfg(test)]
     noted: Option<Arc<tests::Noted>>,
@@ -101,6 +105,7 @@ impl TableBatches {
         Self {
             letters,
             of_context,
+            live: None,
             #[cfg(test)]
             noted: None,
         }
@@ -142,6 +147,21 @@ impl TableBatches {
         self.of_context[context] as usize
     }
 
+    /// Whether `batch` is searched to the end of the pass, as far as that is decided.
+    fn is_live(&self, batch: usize) -> bool {
+        (self.live.as_ref()).is_none_or(|live| live.searched().has(batch))
+    }
+
+    /// Takes the HSPs of batches no longer searched out of `hits`, a subject's list.
+    pub(super) fn keep_live(&self, hits: &mut Vec<PrelimHit>) {
+        if let Some(live) = &self.live {
+            let queries = live.queries();
+            if hits.iter().any(|hit| hit.query_idx as usize >= queries) {
+                hits.retain(|hit| (hit.query_idx as usize) < queries);
+            }
+        }
+    }
+
     /// `again`, the HSPs that a search of `batch` alone gives, in place of the batch's in `hits`, a
     /// chunk's or a subject's list (module doc, on the order).
     fn replace(&self, hits: &mut Vec<PrelimHit>, batch: usize, again: Vec<PrelimHit>) {
@@ -178,6 +198,12 @@ impl BatchSet {
 
     fn one(batch: usize) -> Self {
         Self(1 << batch)
+    }
+
+    /// The first `count` batches.
+    pub(super) fn first_of(count: usize) -> Self {
+        debug_assert!((1..=PASS_BATCHES).contains(&count));
+        Self(u32::MAX >> (u32::BITS as usize - count))
     }
 
     #[inline(always)]
@@ -435,6 +461,8 @@ pub(super) struct BatchHashes {
     pub(super) searched: BatchSet,
     /// Whether the one batch searched is in its second scan (`diag_spec.rs`).
     second_scan: bool,
+    /// `TableBatches::live`, for a scratch that searches a database's blocks (`follow`).
+    live: Option<Arc<LiveBatches>>,
 }
 
 impl BatchHashes {
@@ -444,6 +472,28 @@ impl BatchHashes {
             rest: (1..batches).map(|_| DiagHashTable::new(window)).collect(),
             searched: BatchSet::ALL,
             second_scan: false,
+            live: None,
+        }
+    }
+
+    /// The hashes search blocks of a database for the batches `batches`, from the start of a block
+    /// on those that are live there (`begin_block`).
+    pub(super) fn follow(&mut self, batches: &TableBatches) {
+        self.live.clone_from(&batches.live);
+    }
+
+    /// The start of a block: nothing waits in the hashes for a hand-over, so a batch that is no longer
+    /// searched ends here. Its hash is not read again.
+    pub(super) fn begin_block(&mut self) {
+        if let Some(live) = &self.live {
+            self.searched = live.begin_block();
+        }
+    }
+
+    /// The end of a block whose search counted `counted` (`BatchExtensions`).
+    pub(super) fn block_searched(&self, counted: &[u64; PASS_BATCHES]) {
+        if let Some(live) = &self.live {
+            live.block_searched(counted);
         }
     }
 
@@ -827,6 +877,11 @@ impl OrdinalCheck {
     ) -> Result<(), E> {
         let batches = batch.query_batches;
         for (alone, found) in refused.0 {
+            // What was found for a batch that is no longer searched is not used, and its check, whose
+            // lengths stay behind here, decides nothing more.
+            if !batches.is_live(alone) {
+                continue;
+            }
             let again = self.batch(alone).search_again(
                 found,
                 state,

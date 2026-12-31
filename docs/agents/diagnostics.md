@@ -1700,7 +1700,8 @@ Rebuilding less:
   has batches of one table shape and at most `PASS_BATCHES` of them, and as many letters as keep its table within the bytes
   of NCBI's for the largest batch. The strips of a long sequence serve it too: a partition of a seed stage has the seeds of
   one batch (`x_pair_seed_part.rs`). None with `-filtering_db` or a MegaBLAST index. `LOSAT_X_STATS=1` prints
-  `[X_STATS] BNDBPASS passes= guesses= taken= refused=`.
+  `[X_STATS] BNDBPASS passes= guesses= taken= refused= dropped=` (`dropped=`: guesses that a pass gave up, because the
+  extensions so far showed that the loop would cut another batch, or because the guesses cost too much).
 - `LOSAT_X_BNDBSMALL=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (perf/bn-db-small-blocks, v4-D12 s29-s30, evidence at the end of this entry): on unless it is `0`; acts for `-db` at
   more than one thread) the largest block of `LOSAT_X_BNDBCUT`'s cut is 256 KiB of the sequence file

@@ -3799,6 +3799,10 @@ fn run_preliminary_subjects(
     pool: Option<&SearchPool<'_>>,
     observer: Option<&mut StageDBoundaryTrace>,
 ) -> Result<Vec<Option<KappaResultHitList>>> {
+    // The diagonal table's length is of the concatenated query: each query and the sentinel
+    // after it but the last's.
+    let letters: i32 = inputs.query_lengths.iter().map(|&length| length + 1).sum();
+    crate::blastinput::app::check_diag_table_window(letters - 1, inputs.search.window, "TBLASTN")?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:303-342
     // `-best_hit_overhang` / `-best_hit_score_edge` select NCBI's best hit writer, else
     // `-culling_limit` its culling writer, in place of the collector, once per call (the options

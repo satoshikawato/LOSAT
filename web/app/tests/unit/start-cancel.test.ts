@@ -9,7 +9,7 @@ import StartCancel from '../../src/ui/StartCancel.vue';
 import { runSetup } from './support/component-setup';
 import { DiskFile } from './support/disk-file';
 import { runEnd } from './support/run-end';
-import { settingsForm, type SettingsForm } from './support/settings-form';
+import { folderFile, settingsForm, type SettingsForm } from './support/settings-form';
 import { settle, until } from './support/wait';
 
 afterEach(() => {
@@ -27,7 +27,10 @@ async function form(): Promise<SettingsForm> {
   const form = settingsForm({
     // The engine reads the -conffile file at each validation, and says at the start its name, and that a run prints the version
     // (the fake one does neither).
-    start: (argv) => (argv.includes('-conffile') ? named('share.ini') : argv.includes('-version') ? named(null, 'version') : undefined),
+    start: (argv) => {
+      const prints = argv.includes('-version') ? 'version' : null;
+      return argv.includes('-conffile') ? named('share.ini', prints) : prints === null ? undefined : named(null, prints);
+    },
     validate: async (_argv, file) => {
       await file?.file.arrayBuffer();
       return { ok: true, dataLoaders: true, parseDeflines: false };
@@ -74,6 +77,13 @@ const conffile = (disk: DiskFile) => ({
   },
   letGo: ({ draft }: SettingsForm) => draft.setExtra(''),
 });
+const conffileOfVersion = (disk: DiskFile) => ({
+  ...conffile(disk),
+  choose: ({ draft }: SettingsForm) => {
+    draft.setExtra('-version -conffile share.ini');
+    draft.setConffile(disk);
+  },
+});
 
 it.each([
   ['a FASTA file, dead at its first search', subject, false],
@@ -82,6 +92,7 @@ it.each([
   ['a search strategy file, dead when it is chosen', strategy, true],
   ['a -conffile file, dead at the search', conffile, false],
   ['a -conffile file, dead when it is chosen', conffile, true],
+  ['a -conffile file beside the word -version, dead at the press', conffileOfVersion, false],
 ] as const)('Cancel ends the start of a search with %s, makes no run, and the next search starts', async (_name, input, atChoice) => {
   const it = await form();
   const { draft, coordinator } = it;
@@ -144,6 +155,13 @@ const deadCheck = async ({ draft, data }: SettingsForm) => {
   draft.addFiles('subject', [new File([S], 'share.fa')]);
   await until(() => checks.mock.calls.length > 0);
 };
+/** A file whose source, or whose records, the Data worker does not give: one that waits there for the place of another file. */
+const waitingCall = (call: 'addSource' | 'indexSource') => async ({ draft, data }: SettingsForm) => {
+  draft.setPaste('subject', '');
+  const calls = vi.spyOn(data, call as 'addSource').mockImplementationOnce(() => new Promise(() => undefined));
+  draft.addFiles('subject', [new File([S], 'share.fa')]);
+  await until(() => calls.mock.calls.length > 0);
+};
 const pasted = ({ draft, sources }: SettingsForm) => {
   draft.removeSource('subject', sources('subject')[0]!.key);
   draft.setPaste('subject', S);
@@ -162,6 +180,9 @@ const NOT_TAKEN: ReadonlyArray<readonly [string, (it: SettingsForm) => unknown, 
   ['a repeats database, and "Restore default search parameters"', repeatsFolder, ({ draft }) => draft.resetFields(['-filtering_db'])],
   ['a FASTA file too large to search that is removed', largeFile, pasted],
   ['a FASTA file whose check does not end and that is removed', deadCheck, pasted],
+  ['a FASTA file that is not added yet and that is removed', waitingCall('addSource'), pasted],
+  ['a FASTA file whose records are not read yet and that is removed', waitingCall('indexSource'), pasted],
+  ['a search strategy file in whose place another one is chosen', strategyFile, ({ draft }) => draft.setStrategy(new File(['x'], 's.ss'))],
 ];
 
 it.each(NOT_TAKEN)('a file that does not answer and that the search does not take holds no search: %s', async (_name, choose, leave) => {
@@ -220,6 +241,123 @@ it('a repeats database whose folder answers after "Restore default search parame
   await settle();
   expect(it.draft.state.get().filteringDb).toEqual({});
   expect(it.draft.state.get().values.blastn['-filtering_db']).toBeUndefined();
+});
+
+it('a FASTA file too large to search that is removed ends the reading of its first lines', async () => {
+  const it = await form();
+  await largeFile(it);
+  const signal = vi.mocked(it.data.previewFile).mock.calls[0]![2]!;
+  expect(signal.aborted).toBe(false);
+  pasted(it);
+  expect(signal.aborted).toBe(true);
+});
+
+it('the source of a FASTA file that comes after the file was removed is dropped', async () => {
+  const it = await form();
+  const { draft, data, sources } = it;
+  draft.setPaste('subject', '');
+  const source = await data.addSource(new File([S], 'share.fa'));
+  let answer!: () => void;
+  const adds = vi.spyOn(data, 'addSource').mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(source))));
+  draft.addFiles('subject', [new File([S], 'share.fa')]);
+  await until(() => adds.mock.calls.length > 0);
+  draft.removeSource('subject', sources('subject')[0]!.key);
+  await settle();
+  const drops = vi.spyOn(data, 'dropSource');
+  answer();
+  await settle();
+  expect(drops).toHaveBeenCalledWith(source.sourceId);
+});
+
+it('settings that are put into the form wait for a database folder, not for a FASTA file', async () => {
+  const it = await form();
+  const { draft } = it;
+  draft.addFiles('subject', [dead('s.fa')]);
+  databaseFolder(it);
+  void draft.applySettings({ program: 'blastp', options: [], threads: 1 }, { maxThreads: 8, downloading: () => undefined });
+  await settle();
+  expect(draft.state.get().program).toBe('psiblast');
+  draft.clearSubjectDatabase();
+  await until(() => draft.state.get().program === 'blastp');
+});
+
+it('a -conffile file that can be read no more, on a disk that then does not answer, holds no check of the options once it is let go', async () => {
+  const disk = new DiskFile('[BLAST]\n', 'share.ini');
+  const { draft } = settingsForm({
+    start: (argv) => (argv.includes('-conffile') ? named('share.ini') : undefined),
+    validate: (argv) => {
+      if (!argv.includes('-conffile')) return { ok: true, dataLoaders: true, parseDeflines: false };
+      disk.dead = true;
+      throw Object.assign(new Error('The object can not be found here.'), { name: 'FileReadError' });
+    },
+  });
+  draft.setProgram('psiblast');
+  draft.setExtra('-import_search_strategy s.ss -conffile share.ini');
+  draft.setStrategy(new File(['x'], 's.ss'));
+  draft.setConffile(disk);
+  await until(() => disk.reads > 0);
+  expect(draft.state.get().validation.state).toBe('checking');
+  draft.setExtra('');
+  await until(() => draft.state.get().validation.state === 'ok');
+});
+
+it('a start that was cancelled keeps no source of the form once its file has answered', async () => {
+  const it = await form();
+  const { draft, data, sources } = it;
+  const disk = new DiskFile(S, 'share.fa');
+  disk.dead = true;
+  draft.setPaste('subject', '');
+  draft.addFiles('subject', [disk]);
+  const started = draft.submit();
+  await settle();
+  draft.cancelSubmit();
+  await started;
+  disk.answer();
+  await draft.idle();
+  await settle();
+  const { key, sourceId } = sources('subject')[0]!;
+  const drops = vi.spyOn(data, 'dropSource');
+  draft.removeSource('subject', key);
+  await settle();
+  expect(drops).toHaveBeenCalledWith(sourceId);
+});
+
+it('a start that was cancelled does not remember the database again that was cleared since, once its PSSM has answered', async () => {
+  const it = await form();
+  const { draft, remembered } = it;
+  const disk = new DiskFile('pssm', 'q.pssm');
+  draft.setQuerySource('pssm');
+  draft.setQueryFile(disk);
+  await draft.setSubjectDatabaseFiles([folderFile('db/nr.pin'), folderFile('db/nr.phr'), folderFile('db/nr.psq')]);
+  await draft.idle();
+  disk.dead = true;
+  const started = draft.submit();
+  await until(() => disk.reads > 0);
+  draft.cancelSubmit();
+  await started;
+  draft.clearSubjectDatabase();
+  expect(remembered).toEqual({});
+  disk.answer();
+  await settle();
+  await settle();
+  expect(remembered).toEqual({});
+});
+
+it('a search that is cancelled while it waits for the turn of another one asks the engine nothing', async () => {
+  const { coordinator, engine } = await form();
+  const request = { program: 'blastp', query: { text: Q }, subject: { text: S }, parameters: [], requestedThreads: 1 } as const;
+  const [first, second] = [new AbortController(), new AbortController()];
+  const starts = vi.spyOn(engine, 'start');
+  const waiting = [
+    coordinator.enqueueAll([{ ...request, extra: ['-conffile', 'share.ini'], conffile: dead('share.ini') }], first.signal),
+    coordinator.enqueueAll([request], second.signal),
+  ];
+  await until(() => starts.mock.calls.length > 0);
+  second.abort(new Error('second'));
+  first.abort(new Error('first'));
+  expect((await Promise.allSettled(waiting)).map((end) => end.status === 'rejected' && (end.reason as Error).message)).toEqual(['first', 'second']);
+  await settle();
+  expect(starts).toHaveBeenCalledTimes(1);
 });
 
 /** A start that is cancelled while an input, the query or then the subject, is still being read: `answer` ends that reading. */
@@ -326,11 +464,12 @@ it('a -conffile file is read once for changes of other options while its disk do
   expect(draft.state.get().validation).toEqual({ state: 'ok' });
 });
 
-it('a validation without a -conffile file is waited for when the program changes: only that file can take for ever', async () => {
+it('a validation without a -conffile file is waited for when one is chosen meanwhile: only that file can take for ever', async () => {
   const validate = vi.fn(() => new Promise<never>(() => undefined));
   const { draft } = settingsForm({ validate });
   await vi.waitFor(() => expect(validate).toHaveBeenCalled());
-  draft.setProgram('tblastx');
+  draft.setExtra('-conffile share.ini');
+  draft.setConffile(new File(['[BLAST]\n'], 'share.ini'));
   await settle();
   await settle();
   expect(validate).toHaveBeenCalledTimes(1);
@@ -351,6 +490,14 @@ it('Cancel comes once the start has lasted 0.4 s, and goes with it', async () =>
   expect(told.status.value.text).toBe('Starting…');
   now.starting = false;
   await nextTick();
+  expect(state.waited).toBe(false);
+  // One that ends sooner leaves nothing that comes later.
+  now.starting = true;
+  await nextTick();
+  vi.advanceTimersByTime(200);
+  now.starting = false;
+  await nextTick();
+  vi.advanceTimersByTime(400);
   expect(state.waited).toBe(false);
   stop();
 });

@@ -1223,6 +1223,21 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     await expect(next).resolves.toMatchObject({ ok: true });
   });
 
+  it('goes on with the check of an input when a source after the one that the reader ends it in is dropped', async () => {
+    let checked!: () => void;
+    const engine = new Promise<void>((resolve) => (checked = resolve));
+    const checker: InputChecker = { check: async () => (await engine, { ok: true, records: recordColumns([]) }) };
+    const { data } = service({ checker });
+    const added = await Promise.all(['>a\nACGT\n>c\n$$$$\n', '>b\nACGT\n'].map((text) => data.addSource(new File([text], 'x.fa'))));
+    const [ends, after] = await Promise.all(added.map(({ sourceId }) => data.indexSource(sourceId, NUCLEOTIDE)));
+    expect(ends!.readerError).toBeDefined();
+    const check = data.checkInput(NUCLEOTIDE, [ends!.revisionId, after!.revisionId]);
+    await settle();
+    await data.dropSource(added[1]!.sourceId);
+    checked();
+    await expect(check).resolves.toMatchObject({ ok: true });
+  });
+
   it('opens no scan for a compressed source that was stopped while it waited for its turn to be inflated', async () => {
     const { inflater, calls } = scripted({ compression: 'gzip' });
     const stop = new AbortController();

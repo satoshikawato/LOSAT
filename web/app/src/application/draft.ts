@@ -3687,10 +3687,10 @@ export class SearchDraft {
     return unavailable;
   }
 
-  /** What the reading of a -conffile file is for: the program, the name that the words give the file, and the file. */
+  /** What the reading of a -conffile file is for: the name that the words give the file, and the file. */
   private conffileNow(): readonly unknown[] {
     const { program, conffiles, extra } = this.state.get();
-    return [program, conffileNameOf(extra[program]), conffiles[program]];
+    return [conffileNameOf(extra[program]), conffiles[program]];
   }
 
   /** The registry file of the argv's `-conffile`: the chosen file under the argv's name (`registryName`); undefined without either. */

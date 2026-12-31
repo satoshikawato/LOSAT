@@ -618,8 +618,8 @@ export class Coordinator {
   /**
    * Validates every request and, if all are valid, freezes them as queued runs in order.
    * Two or more requests are one group of separate searches (plan §5.2): they share a
-   * group ID, and `cancelGroup` cancels them together. Rejects with the reason of `signal` once that is given, and queues
-   * nothing then: a file on a disk that does not answer keeps no later enqueue waiting.
+   * group ID, and `cancelGroup` cancels them together. Rejects with the reason of `signal` once that is given (while it
+   * waits for its turn, at that turn), and queues nothing then: a file on a disk that does not answer keeps no later enqueue waiting.
    */
   async enqueueAll(requests: readonly SearchRequest[], signal?: AbortSignal): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to search.' };

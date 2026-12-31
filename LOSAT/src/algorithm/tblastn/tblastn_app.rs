@@ -2647,7 +2647,7 @@ fn search(
         // the search's batches (`database::fetch_excluded`), and their reads of headers.
         // The first format, whose prefetch each batch asks, at the run's limit (`RunPrefetch`).
         let prefetch = super::database::RunPrefetch::of(&outputs.formats);
-        let reads = CallReads::of(database, (prefetch, resolved.gapped), || {
+        let reads = CallReads::of(database, prefetch, || {
             query_input.batches(batch_size)
         });
         // Graduated 2026-10-22 (was LOSAT_X_TBNSSIDE, LOSAT_X_TBNBATCH): the batches of the
@@ -2918,7 +2918,6 @@ fn search(
         let failed_at = failed.as_ref().map(|(range, _)| range.start);
         let reading = super::database::ReportReading {
             formats: prefetch.with(&outputs.formats),
-            pairwise: pairwise_reading(&resolved, &outputs.formats),
             gapped: resolved.gapped,
         };
         let titled = (database, &titles, reading, pssm.is_some());

@@ -237,7 +237,6 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {
         formats: RunPrefetch::at(&[], None).with(&[]),
-        pairwise: None,
         gapped: true,
     }
 }
@@ -660,7 +659,6 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
         titled: std::sync::Mutex::new(titled),
         failed_titled: std::sync::Mutex::new(Some((4, Err(anyhow::anyhow!("failed batch 4"))))),
         prefetch: RunPrefetch::at(&[], Some(2)),
-        gapped: true,
         title_loads: Default::default(),
     };
     let posts = || {
@@ -709,7 +707,6 @@ fn the_failed_batchs_title_posts_are_its_own_and_its_refusal_comes_where_the_run
         titled: std::sync::Mutex::new(titled),
         failed_titled: std::sync::Mutex::new(None),
         prefetch: RunPrefetch::at(&[], Some(0)),
-        gapped: true,
         title_loads: Default::default(),
     };
     let posts = || {

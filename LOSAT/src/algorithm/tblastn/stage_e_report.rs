@@ -2030,7 +2030,7 @@ fn recount_shown_counts(
 ) -> Result<()> {
     let code = GeneticCode::try_from_id(genetic_code).map_err(anyhow::Error::msg)?;
     let mut x_window = Vec::new();
-    for (q_idx, (query, hitlist)) in query_records.iter().zip(hitlists.iter_mut()).enumerate() {
+    for (query, hitlist) in query_records.iter().zip(hitlists.iter_mut()) {
         let letters = QueryLetters::new(query.seq(), query_bioseq);
         let recount_all = hard_masked || letters.shows_other_letters();
         if !recount_all && !has_nullb {

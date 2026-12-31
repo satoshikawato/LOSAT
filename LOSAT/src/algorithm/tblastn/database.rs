@@ -99,12 +99,6 @@ impl TblastnDatabase {
         self.db.oid_map()
     }
 
-    /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
-    /// (`shared::TaxdbRun::loads_write_texts`).
-    pub(super) fn loads_write_texts(&self) -> bool {
-        self.taxdb.loads_write_texts(&self.db)
-    }
-
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(super) fn showing_gis(mut self, show_gis: bool) -> Self {
         self.db.set_reports_show_gis(show_gis);
@@ -631,8 +625,6 @@ pub(super) struct CallReads<'a> {
     failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
     /// The run's prefetch, with what the call's reports read of the subjects (`titles`).
     prefetch: RunPrefetch,
-    /// Whether the search is gapped, for a batch's Seq-aligns ([`seq_aligns_of`], `titles`).
-    gapped: bool,
     /// The check of each batch's prefetch loads among the posts of its titles, by the batch's
     /// first query (`shared::TitleLoads`, `titles`), asked as the batch's prefetch begins
     /// (`ask_title_loads`).
@@ -642,11 +634,10 @@ pub(super) struct CallReads<'a> {
 impl<'a> CallReads<'a> {
     /// The reads of a call of `database` (`None`: the subjects are records) whose batches
     /// `batches` makes (each with its searched queries), whose reports read the subjects'
-    /// titles as the run's prefetch `prefetch` shows them (`ParsedShown::titles`), of a `gapped`
-    /// search or an ungapped one.
+    /// titles as the run's prefetch `prefetch` shows them (`ParsedShown::titles`).
     pub(super) fn of(
         database: Option<&'a TblastnDatabase>,
-        (prefetch, gapped): (RunPrefetch, bool),
+        prefetch: RunPrefetch,
         batches: impl FnOnce() -> Vec<crate::blastinput::seq_range::RangedBatch>,
     ) -> Self {
         let excluded = database.and_then(fetch_excluded);
@@ -665,7 +656,6 @@ impl<'a> CallReads<'a> {
             titled: Default::default(),
             failed_titled: Default::default(),
             prefetch,
-            gapped,
             title_loads: Default::default(),
         }
     }
@@ -1786,8 +1776,6 @@ fn x_list_parts(
 pub(super) struct ReportReading<'a, 'f> {
     /// The run's formats, with their prefetch (`RunPrefetch`).
     pub(super) formats: RunFormats<'a, 'f>,
-    /// How the pairwise reports read each query's subjects (`pairwise_read_order`).
-    pub(super) pairwise: Option<crate::report::pairwise::PairwiseReading>,
     /// Whether the search is gapped (`shared::subject_seq_aligns`).
     pub(super) gapped: bool,
 }

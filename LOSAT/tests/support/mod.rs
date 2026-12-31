@@ -6,7 +6,8 @@
 //! the `run_local` harness (`run_local`) are the older shared modules under one name;
 //! `manifest` holds the rows of `tests/db_search_manifest/`, `nucl` the nucleotide inputs that
 //! several files search, `dbcmd` the runs of `blastdbcmd`, `dbfiles` the tables and the files of the
-//! database tools, `unreadable` directories that a run cannot read, `rps` the profile databases.
+//! database tools, `unreadable` directories that a run cannot read, `rps` the profile databases,
+//! `reports` the comparison of whole runs with frozen ones.
 #![allow(
     dead_code,
     unused_imports,
@@ -24,6 +25,7 @@ pub mod manifest;
 pub mod nucl;
 #[path = "../reach_support/mod.rs"]
 pub mod reach;
+pub mod reports;
 pub mod rps;
 #[path = "../run_local_support/mod.rs"]
 pub mod run_local;
@@ -106,7 +108,7 @@ pub fn losat_in(dir: &Path, args: &[&str]) -> Run {
 
 /// `program` in `dir` in the environment of NCBI's probes (`env -i PATH HOME`), with nothing on
 /// standard input.
-pub fn bare(program: &str, dir: &Path) -> Command {
+pub fn bare(program: impl AsRef<OsStr>, dir: &Path) -> Command {
     let mut command = Command::new(program);
     command.env_clear().env("PATH", "/usr/bin:/bin");
     temp::empty_home(&mut command, "/nonexistent");

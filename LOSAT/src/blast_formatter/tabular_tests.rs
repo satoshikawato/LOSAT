@@ -1725,7 +1725,10 @@ fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
         "\"Subject_2\"\n",
         &format!("\"Subject_2\",\n            {GENBANK}\n"),
     );
-    let both = text.replace(OWN_IDS, &both_ids);
+    // (A search names it by the genbank id, its best one.)
+    let own_genbank = OWN_IDS.replace("local str \"Subject_2\"", GENBANK);
+    assert_eq!(genbank.matches(&own_genbank).count(), 1);
+    let both = genbank.replace(&own_genbank, &both_ids);
     let (status, _, err) = run_on(both.as_bytes(), "6", "");
     assert_ne!(status, 0);
     assert!(err.contains(REFUSAL), "{err}");

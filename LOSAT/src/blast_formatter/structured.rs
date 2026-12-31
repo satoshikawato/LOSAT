@@ -23,7 +23,7 @@ use super::archive::{
     psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
-use super::own_record::{HitIds, Hits, UserQueries};
+use super::own_record::{HitIds, Hits, JoinQuery, LastQuery, QueryPlace, UserQueries};
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
@@ -416,6 +416,10 @@ pub(super) struct Document {
     /// The queries of the last object without a PSSM, whose letters the later rounds show
     /// (`own_record::round_query`; XML2 and JSON).
     user_queries: Option<UserQueries>,
+    /// The query of the last result held (`held_iters`), and its place in its object until that
+    /// is written; `None` where no later object's query is known to be the same.
+    last_query: Option<LastQuery>,
+    last_place: Option<QueryPlace>,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
     buf: Vec<u8>,
@@ -724,6 +728,8 @@ impl Document {
             head,
             stale_queries: Vec::new(),
             user_queries: None,
+            last_query: None,
+            last_place: None,
             held_iters: Vec::new(),
             buf,
             hit_data: HitData::default(),
@@ -738,9 +744,13 @@ impl Document {
             .map(|(name, protein)| (name.as_slice(), *protein))
     }
 
-    /// Keeps the query records `queries` of the object just written for the rounds after it
-    /// (locations are kept by `object`, which finds their sequences).
-    pub(super) fn keep_queries(&mut self, queries: Queries) {
+    /// Keeps the query records `queries` of the object just written, of the subject `subject`, for
+    /// the rounds after it (locations are kept by `object`, which finds their sequences), and its
+    /// last query for the join of a later object's results.
+    pub(super) fn keep_queries(&mut self, mut queries: Queries, subject: Subject) {
+        if let Some(place) = self.last_place.take() {
+            self.last_query = LastQuery::of(place, &mut queries, subject);
+        }
         if self.writer.is_xml2() && matches!(queries, Queries::BioseqSet(_)) {
             self.user_queries = Some(UserQueries::Records(queries));
         }
@@ -1116,6 +1126,19 @@ impl Document {
         let holds_back = self.writer.holds_back();
         // Only a PSSM object holds a later round of the query before it.
         let later_round = matches!(request_queries, Queries::Pssm(_));
+        // The query of the result `q` as the join compares it.
+        let join_query = |q: usize| {
+            let entry = match blocks.get(q) {
+                Some(&at) => lookups.entry(&queries, at),
+                None => queries.get(q)?,
+            };
+            match (locs.get(q), entry.bioseq(), entry.database_sequence()) {
+                (None, Some(record), _) => Some(JoinQuery::Record(record)),
+                (Some(&loc), Some(record), _) => Some(JoinQuery::Listed(loc, record)),
+                (Some(&loc), None, Some((ordinal, _))) => Some(JoinQuery::Database(loc, ordinal)),
+                _ => None,
+            }
+        };
         let object_subjects = ObjectSubjects {
             subjects: &subjects,
             names: &subject_names,
@@ -1135,7 +1158,17 @@ impl Document {
             // report is held until NCBI makes it (`flush_held_iters`), any other is written now.
             if is_xml2 {
                 if holds_back {
-                    if ends_held(&self.held_iters, q_stale.result_id.as_ref(), later_round) {
+                    let same_query = |first: &HeldIter<'_>| {
+                        later_round
+                            || first.masks == q_masks
+                                && join_query(q_idx).is_some_and(|query| match q_idx {
+                                    0 => (self.last_query.as_ref())
+                                        .is_some_and(|l| l.is(self.user_queries.as_ref(), query)),
+                                    _ => join_query(q_idx - 1).is_some_and(|l| l.is(query)),
+                                })
+                    };
+                    if ends_held(&self.held_iters, q_stale.result_id.as_ref(), same_query) {
+                        self.last_query = None;
                         flush_held_iters(
                             &mut self.held_iters,
                             &mut self.writer,
@@ -1292,6 +1325,19 @@ impl Document {
                 &self.buf, &hit_posts, q_idx, serial_end, &mut carry, output, diag,
             )?;
         }
+        if holds_back && !later_round {
+            // The last query, where the results reach it.
+            let last = sets.len().checked_sub(1);
+            let last = last.filter(|&last| last + 1 == queries.len());
+            self.last_query = None;
+            self.last_place = last.and_then(|q| match join_query(q)? {
+                JoinQuery::Record(_) => Some(QueryPlace::Record(q)),
+                JoinQuery::Listed(_, record) => (subject_bioseqs.iter())
+                    .position(|listed| listed.place() == record.place())
+                    .map(|at| QueryPlace::Listed(q, at)),
+                JoinQuery::Database(_, ordinal) => Some(QueryPlace::Database(q, ordinal)),
+            });
+        }
         Ok(())
     }
 
@@ -1311,7 +1357,7 @@ impl Document {
                 if ends_held(
                     &self.held_iters,
                     self.stale_queries[q_idx].result_id.as_ref(),
-                    same_query,
+                    |_| same_query,
                 ) {
                     flush_held_iters(
                         &mut self.held_iters,
@@ -1405,19 +1451,20 @@ impl Document {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2385
 /// Whether the held XML2/JSON report of `held` ends before the results of the query id
-/// `result_id` (`StaleQuery::result_id`): it holds results, and either the archive does not tell
-/// that these are of the same query (`same_query`: a later round's object, or one without queries
-/// after an object of one query), or the first one's query id does not match `result_id`
-/// (`CSeq_id::Match`; no id matches none). NCBI asks for the match alone, and so shows a query
-/// under the title, length and masks of another one whose id matches (two searches of a
-/// `Query_1`; PD-LOSAT-NCBI-DEFECTS #2577).
-fn ends_held(held: &[HeldIter<'_>], result_id: Option<&ParsedSeqId>, same_query: bool) -> bool {
+/// `result_id` (`StaleQuery::result_id`): it holds results, and either the first one's query id
+/// does not match `result_id` (`CSeq_id::Match`; no id matches none), or the archive does not tell
+/// that these are of the same query (`same_query` of the first one: a later round's object, one
+/// without queries after an object of one query, or an equal query with the masks of the first
+/// one). NCBI asks for the match alone, and so shows a query under the title, length and masks of
+/// another one whose id matches (two searches of a `Query_1`; PD-LOSAT-NCBI-DEFECTS #2577).
+fn ends_held(
+    held: &[HeldIter<'_>],
+    result_id: Option<&ParsedSeqId>,
+    same_query: impl FnOnce(&HeldIter<'_>) -> bool,
+) -> bool {
     held.first().is_some_and(|first| {
-        !same_query
-            || match (first.result_id.as_deref(), result_id) {
-                (Some(a), Some(b)) => compare(a, b) != Sic::Yes,
-                _ => true,
-            }
+        let ids = (first.result_id.as_deref(), result_id);
+        !matches!(ids, (Some(a), Some(b)) if compare(a, b) == Sic::Yes) || !same_query(first)
     })
 }
 

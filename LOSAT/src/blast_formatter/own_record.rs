@@ -5,7 +5,8 @@
 //! looks each record up by its id again, and a query location is an id alone, also in an object
 //! with a database), so where a record can stand in another's place the archive's own count of
 //! identical letters tells whether it is the aligned one ([`prove`], [`prove_located`]). What it
-//! does not tell is refused.
+//! does not tell is refused, and so is an id by which no search names the record that has it
+//! ([`names`]).
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -20,9 +21,9 @@ use super::tabular::{
 };
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
-use crate::report::archive::read::request::{Bioseq, Queries, Request};
+use crate::report::archive::read::request::{Bioseq, Queries, Request, Subject};
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
-use crate::report::serial::asn_types::table::member;
+use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
 use crate::report::serial::seqalign::Strand;
@@ -47,6 +48,17 @@ struct Records<'r> {
 
 fn equal(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
     one.place() == other.place() || one.value().value == other.value().value
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:463
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqvec.cpp:61-77
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1579-1586, 1770-1773
+/// Whether a search names the sequence of `record` by `id`: by its best id
+/// (`FindBestChoice(CSeq_id::BestRank)`), which the locations of the queries and of the `-subject`
+/// sequences have, and so the Seq-aligns. Where the record has `id` as another of its ids, the
+/// sequence searched was another one.
+fn names(record: Bioseq<'_>, id: &ParsedSeqId) -> bool {
+    record.best_id() == Some(id)
 }
 
 impl<'r> Records<'r> {
@@ -87,6 +99,11 @@ impl<'r> Records<'r> {
     }
 }
 
+/// Whether NCBI's lookup of `id` takes the id `held`, or may.
+fn matches(id: &ParsedSeqId, held: &ParsedSeqId) -> bool {
+    compare(id, held) == Sic::Yes || weak_match_may_hold(id, held)
+}
+
 /// The record of a hit's subject.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Own {
@@ -104,6 +121,9 @@ pub(super) struct OwnRecords<'r> {
     by_subject: Records<'r>,
     /// Whether the object is the archive's first, where the first of unlike records counts.
     first_object: bool,
+    /// The ids of the queries' records that the `-subject` list holds too, by their keys
+    /// (`match_keys_hashed`).
+    listed_queries: FxHashMap<u64, Vec<&'r ParsedSeqId>>,
     /// The ids asked that match no record.
     held_by_none: RefCell<FxHashSet<ParsedSeqId>>,
 }
@@ -122,8 +142,28 @@ impl<'r> OwnRecords<'r> {
             queries,
             subjects,
             first_object,
+            listed_queries: FxHashMap::default(),
             held_by_none: RefCell::default(),
         }
+    }
+
+    /// The records with `listed_queries`, which [`OwnRecords::in_a_like_place`] reads.
+    fn with_listed_queries(mut self) -> Self {
+        for query in self.queries.iter().flatten() {
+            let listed = |id| {
+                let mut places = self.by_subject.holding(id);
+                places.any(|at| equal(self.subjects[at], *query))
+            };
+            if !query.ids().any(listed) {
+                continue;
+            }
+            for id in query.ids() {
+                match_keys_hashed::<FxHasher>(id, |key| {
+                    self.listed_queries.entry(key).or_default().push(id);
+                });
+            }
+        }
+        self
     }
 
     /// The `-subject` record of a query location's Seq-id; `None` where no record matches it.
@@ -187,30 +227,59 @@ impl<'r> OwnRecords<'r> {
             return Ok(());
         }
         let mut bioseqs = self.queries.iter().flatten().chain(&self.subjects);
-        let matches =
-            |held: &ParsedSeqId| compare(id, held) == Sic::Yes || weak_match_may_hold(id, held);
-        if bioseqs.any(|bioseq| bioseq.ids().any(matches)) {
+        if bioseqs.any(|bioseq| bioseq.ids().any(|held| matches(id, held))) {
             return Err(lost(id));
         }
         self.held_by_none.borrow_mut().insert(id.clone());
         Ok(())
     }
 
-    /// Whether another sequence than the aligned one can stand in the place of a record of a row
-    /// of the query `q` whose subject is `own`: a query's record in a subject's place, or a record
-    /// that has an id of another place, also an equal one (NCBI lists one of two unlike records in
-    /// both places).
-    fn shared(&self, q: usize, own: Own) -> bool {
-        self.by_query.repeated.contains(&q)
-            || match own {
-                Own::Query(_) => true,
-                Own::Subject(at) => self.by_subject.repeated.contains(&at),
-            }
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-884
+    /// Whether the `-subject` list holds a query's record under an id that only matches the hit's
+    /// `id`: NCBI's lookup of `id` takes that record before a `-subject` one of exactly `id`, so
+    /// the one of `id` stands in the place of another sequence.
+    fn in_a_like_place(&self, id: &ParsedSeqId) -> bool {
+        if self.listed_queries.is_empty() {
+            return false;
+        }
+        let mut like = false;
+        let is_like = |&held: &&ParsedSeqId| held != id && matches(id, held);
+        // An accession alone of these two can match a name, whose key is another.
+        if matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_)) {
+            return self
+                .listed_queries
+                .values()
+                .flatten()
+                .any(|held| is_like(held));
+        }
+        match_keys_hashed::<FxHasher>(id, |key| {
+            let mut held = self.listed_queries.get(&key).into_iter().flatten();
+            like |= held.any(|held| is_like(held));
+        });
+        like
     }
 
-    /// Whether the record of the query `q` has exactly the id `id`.
-    fn names_query(&self, q: usize, id: &ParsedSeqId) -> bool {
-        (self.queries[q]).is_some_and(|record| record.ids().any(|held| held == id))
+    /// The record of the hit's subject `id`, and whether no other sequence can stand in its place.
+    /// A hit that is shown (`hits`) is refused where two places of the `-subject` list hold its
+    /// id, and where no search names the record by it ([`names`]).
+    fn hit(&self, id: &ParsedSeqId, hits: Hits) -> Result<Option<(Own, bool)>> {
+        let Some(own) = self.subject(id)? else {
+            return Ok(None);
+        };
+        let record = match own {
+            Own::Query(at) => self.queries[at],
+            Own::Subject(at) => Some(self.subjects[at]),
+        };
+        let named = record.is_some_and(|record| names(record, id));
+        if hits == Hits::Shown && (!named || self.by_subject.held_twice.contains(id)) {
+            return Err(lost(id));
+        }
+        let alone = match own {
+            Own::Query(_) => false,
+            Own::Subject(at) => named && !self.by_subject.repeated.contains(&at),
+        };
+        Ok(Some((own, alone && !self.in_a_like_place(id))))
     }
 }
 
@@ -294,11 +363,13 @@ pub(super) fn lost(id: &ParsedSeqId) -> anyhow::Error {
 /// whose record is not the sequence aligned is refused: the identical letters of the two records
 /// along the Seq-align are not the archive's count (`num_ident`). A letter that a search replaces,
 /// or an ambiguous one, may count or not (tblastn's counts leave out masked letters, which is not
-/// told here: refused). A row whose records can stand in no other's place
-/// ([`OwnRecords::shared`]) reads no letter; a Seq-align without a count is left to the formats.
+/// told here: refused). A row whose records can stand in no other's place ([`OwnRecords::hit`])
+/// reads no letter; a Seq-align without a count is left to the formats.
 ///
-/// A shown hit whose id two places of the `-subject` list hold is refused whatever its count:
-/// NCBI lists one of two unlike records in both places, and near variants have equal counts.
+/// Near variants have equal counts, so of what is shown these are refused whatever the count: a
+/// hit whose id two places of the `-subject` list hold (NCBI lists one of two unlike records in
+/// both), and a hit, a query or a query's location of an id by which no search names the record
+/// that has it ([`names`]).
 pub(super) fn prove(
     inputs: &ObjectInputs<'_>,
     request: &Request,
@@ -319,13 +390,20 @@ pub(super) fn prove(
     let queries: Vec<Option<Bioseq<'_>>> =
         request.queries.bioseqs().into_iter().map(Some).collect();
     let mut records = OwnRecords::new(queries, subjects, first_object);
+    let shown = hits == Hits::Shown;
     // The places of the locations' records, and which of them a whole hit proves to be the query's.
     let mut places: Vec<Option<usize>> = Vec::new();
     let mut whole: Vec<bool> = Vec::new();
     if records.queries.is_empty() {
         for loc in request.queries.seq_locs() {
             places.push(match super::tabular::location_id(&loc) {
-                Some(id) => records.located(id)?,
+                Some(id) => {
+                    let at = records.located(id)?;
+                    if shown && at.is_some_and(|at| !names(records.subjects[at], id)) {
+                        return Err(lost(id));
+                    }
+                    at
+                }
                 None => None,
             });
         }
@@ -359,20 +437,24 @@ pub(super) fn prove(
         });
     }
     let located = !places.is_empty();
+    let records = records.with_listed_queries();
     // The maps read last: the rows of a query and a hit read the same two.
     let mut maps: [Option<(usize, SeqMap<'_>)>; 2] = [None, None];
+    // The subject's id of the row before, and what `OwnRecords::hit` gives for it.
+    let mut last: Option<(&ParsedSeqId, Option<(Own, bool)>)> = None;
     for (q, set) in sets.iter().enumerate() {
-        // The query's id of the row before, and whether the query's record has it.
+        // The query's id of the row before, and whether the query's record alone has its place.
         let mut named: Option<(&ParsedSeqId, bool)> = None;
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             let Ok(id) = align.seq_id(1) else { continue };
-            let (Some(own), Some(&Some(query))) = (records.subject(id)?, records.queries.get(q))
-            else {
+            let found = match last.filter(|&(of, _)| of == id) {
+                Some((_, found)) => found,
+                None => records.hit(id, hits)?,
+            };
+            last = Some((id, found));
+            let (Some((own, alone)), Some(&Some(query))) = (found, records.queries.get(q)) else {
                 continue;
             };
-            if hits == Hits::Shown && records.by_subject.held_twice.contains(id) {
-                return Err(lost(id));
-            }
             let query_id = align.seq_id(0).unwrap_or(id);
             // A record of the other molecule under the query's id is another sequence too.
             if nucleotide_query == bioseq_aa(query) {
@@ -383,19 +465,23 @@ pub(super) fn prove(
                 // subject's too.
                 whole[q]
                     && match own {
-                        Own::Subject(at) => !records.by_subject.repeated.contains(&at),
+                        Own::Subject(_) => alone,
                         Own::Query(at) => {
                             let length = records.queries[at].and_then(Bioseq::length);
                             whole[at] && length.is_some_and(|len| subject_within(&align, len))
                         }
                     }
             } else {
-                let (_, named) = *named.insert(
-                    named
-                        .filter(|&(last, _)| last == query_id)
-                        .unwrap_or_else(|| (query_id, records.names_query(q, query_id))),
-                );
-                named && !records.shared(q, own)
+                let (_, query_alone) = match named.filter(|&(last, _)| last == query_id) {
+                    Some(known) => known,
+                    None if names(query, query_id) => {
+                        (query_id, !records.by_query.repeated.contains(&q))
+                    }
+                    None if shown => return Err(lost(query_id)),
+                    None => (query_id, false),
+                };
+                named = Some((query_id, query_alone));
+                query_alone && alone
             };
             if proven {
                 continue;
@@ -494,6 +580,89 @@ pub(super) enum UserQueries {
     Records(Queries),
     /// The database sequences that the object's locations name: the Seq-id and the ordinal id.
     Database(Vec<(ParsedSeqId, u32)>),
+}
+
+/// A query as a joined XML2 or JSON report compares it with the one before: a query Bioseq, or a
+/// location with the sequence found for it.
+#[derive(Clone, Copy)]
+pub(super) enum JoinQuery<'r> {
+    Record(Bioseq<'r>),
+    Listed(V<'r>, Bioseq<'r>),
+    Database(V<'r>, u32),
+}
+
+impl JoinQuery<'_> {
+    /// Whether the two are one query: the whole records are equal, and the locations.
+    pub(super) fn is(self, other: JoinQuery<'_>) -> bool {
+        match (self, other) {
+            (JoinQuery::Record(one), JoinQuery::Record(other)) => equal(one, other),
+            (JoinQuery::Listed(at, one), JoinQuery::Listed(loc, other)) => {
+                at.value == loc.value && equal(one, other)
+            }
+            (JoinQuery::Database(at, one), JoinQuery::Database(loc, other)) => {
+                at.value == loc.value && one == other
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Where the last query of an object is, among its queries and, for a location, the sequences.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum QueryPlace {
+    Record(usize),
+    /// The location and the `-subject` record.
+    Listed(usize, usize),
+    /// The location and the ordinal id of the database's sequence.
+    Database(usize, u32),
+}
+
+/// The last query of the objects before, without a PSSM, for [`JoinQuery`].
+pub(super) enum LastQuery {
+    /// A record of [`UserQueries::Records`], by its place.
+    Record(usize),
+    Listed(Value, Value),
+    Database(Value, u32),
+}
+
+impl LastQuery {
+    /// The query at `place` of an object of the queries `queries` and the subject `subject`, which
+    /// no longer needs them (the records of a Bioseq-set are kept as [`UserQueries`]).
+    pub(super) fn of(place: QueryPlace, queries: &mut Queries, subject: Subject) -> Option<Self> {
+        let mut location = |at: usize| match queries {
+            Queries::SeqLocList(locs) if at < locs.len() => Some(locs.swap_remove(at)),
+            _ => None,
+        };
+        match (place, subject) {
+            (QueryPlace::Record(at), _) => Some(LastQuery::Record(at)),
+            (QueryPlace::Listed(q, at), Subject::Sequences(mut records)) if at < records.len() => {
+                Some(LastQuery::Listed(location(q)?, records.swap_remove(at)))
+            }
+            (QueryPlace::Listed(..), _) => None,
+            (QueryPlace::Database(q, ordinal), _) => {
+                Some(LastQuery::Database(location(q)?, ordinal))
+            }
+        }
+    }
+
+    /// Whether the query is `query`; `users` are the records kept.
+    pub(super) fn is(&self, users: Option<&UserQueries>, query: JoinQuery<'_>) -> bool {
+        let location = |loc| V::new(named::SEQ_LOC, loc);
+        match self {
+            &LastQuery::Record(at) => match users {
+                Some(UserQueries::Records(queries)) => (queries.bioseqs().get(at))
+                    .is_some_and(|&record| JoinQuery::Record(record).is(query)),
+                _ => false,
+            },
+            LastQuery::Listed(loc, record) => {
+                let record = Bioseq::of(V::new(named::BIOSEQ, record));
+                JoinQuery::Listed(location(loc), record).is(query)
+            }
+            LastQuery::Database(loc, ordinal) => {
+                JoinQuery::Database(location(loc), *ordinal).is(query)
+            }
+        }
+    }
 }
 
 /// The query record `bioseq` of a later round's PSSM with the letters of the user's query, for an

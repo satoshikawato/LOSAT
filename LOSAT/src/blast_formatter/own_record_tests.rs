@@ -333,6 +333,50 @@ fn an_id_of_two_places_of_the_subject_list_is_refused_whatever_its_count() {
     assert_written(&twice, &["11"]);
 }
 
+/// `own_equal` with another id for the second `-subject` place, `ids` as the ids of the first one's
+/// record, and its first hit of the id `hit`.
+fn with_ids(ids: &str, hit: &str) -> String {
+    let text = archive("own_equal");
+    let parts: Vec<&str> = text.split("genbank {").collect();
+    let after = |part: &str| part[part.find('}').unwrap() + 1..].to_owned();
+    let of = |accession: &str| format!("genbank {{ accession \"{accession}\", version 1 }}");
+    assert_eq!(parts.len(), 5);
+    let ids = [ids, &of("AAA00012"), hit, &of("AAA00001")];
+    let others = ids.iter().zip(&parts[1..]);
+    let others = others.map(|(id, part)| format!("{id}{}", after(part)));
+    parts[0].to_owned() + &others.collect::<String>()
+}
+
+// blastp -parse_deflines against `gb|AAA00001.1|`, in whose place the archive holds a query's, and
+// `gi|3|gb|AAA00001.1|`, whose hits NCBI names `gi|3`: a hit of the other id is the other
+// sequence's, also where its count is that of this record.
+#[test]
+fn a_hit_of_an_id_that_does_not_name_its_record_is_refused() {
+    const BEST: &str = "genbank { accession \"AAA00001\", version 1 }";
+    let lost = "does not hold the sequence of gb|AAA00001.1| ";
+    let other = with_ids(&format!("gi 3, {BEST}"), "gi 3");
+    assert_refused(&other, &FORMATS, lost);
+    assert_written(&other, &["11"]);
+    // The id names the record where the others rank after it.
+    assert_written(&with_ids(BEST, BEST), &FORMATS);
+    let general = "general { db \"DB\", tag str \"x\" }";
+    assert_written(&with_ids(&format!("{general}, {BEST}"), BEST), &FORMATS);
+}
+
+// blastp -parse_deflines of `gi|3|gb|AAA00001.1|` and `gb|AAA00001.1|`: the archive holds the first
+// query alone, under both ids, and a query without hits is told by its location's id alone.
+#[test]
+fn a_location_of_an_id_that_does_not_name_its_record_is_refused() {
+    let located = own_hit_alone();
+    let at = located.find("subject sequences").unwrap();
+    let (queries, records) = located.split_at(at);
+    let with_gi = records.replacen("genbank {", "gi 3, genbank {", 1);
+    let lost = "does not hold the sequence of gb|AAA00001.1| ";
+    let text = format!("{queries}{with_gi}");
+    assert_refused(&text, &FORMATS, lost);
+    assert_written(&text, &["11"]);
+}
+
 // The range that a location may end at is its own object's, not the first object's.
 #[test]
 fn a_query_range_is_the_one_of_its_object() {
@@ -496,4 +540,45 @@ fn a_row_does_not_show_the_values_of_the_hit_before() {
         assert_ends(&text, &[&format!("6 sseqid {fields}")], message);
     }
     assert_written(&text, &["6 evalue", "6 sseqid evalue", "0", "5"]);
+}
+
+/// `own_hit_alone` with its first query alone.
+fn one_location() -> String {
+    let text = own_hit_alone();
+    let end = text.find("subject sequences").unwrap();
+    let queries = &text[..end];
+    let cut = queries.rfind("int {").unwrap();
+    let first = queries[..cut].trim_end().trim_end_matches(',');
+    format!("{first} }}, {}", &text[end..])
+}
+
+// One search twice in a file is one report, as NCBI writes it, where the whole query and its masks
+// are equal: a query record (own_join's first search), a location of a `-subject` record, one of a
+// database's sequence.
+#[test]
+fn a_report_holds_the_searches_of_an_equal_query() {
+    let joined = archive("own_join");
+    let first = &joined[..joined.rfind("Blast4-archive").unwrap()];
+    let title = "one first plain".to_owned();
+    let twice = |other: &str| reported_queries(&format!("{first}{other}"));
+    assert_eq!(twice(first), [[title.clone(), title.clone()]]);
+    let apart = [[title.clone()], [title]];
+    assert!(first.contains("from 20,"));
+    assert_eq!(twice(&first.replacen("from 20,", "from 21,", 1)), apart);
+    assert!(first.contains("PEGAHGLEAP"));
+    assert_eq!(twice(&first.replacen("PEGAHGLEAP", "PEGAHGLEAA", 1)), apart);
+
+    let located = one_location();
+    let title = "one".to_owned();
+    let twice = |other: &str| reported_queries(&format!("{located}{other}"));
+    assert_eq!(twice(&located), [[title.clone(), title.clone()]]);
+    let other = located.replacen("strand unknown", "strand plus", 1);
+    assert_eq!(twice(&other), [[title.clone()], [title]]);
+
+    let rounds = archive_with_db("own_loc");
+    let title = "the query in the database".to_owned();
+    assert_eq!(
+        reported_queries(&format!("{rounds}{rounds}")),
+        [vec![title; 4]]
+    );
 }

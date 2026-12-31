@@ -978,7 +978,9 @@ fn an_octet_string_in_parts_is_the_string_in_one_call() {
         .collect();
     macro_rules! check {
         ($name:literal, $make:expr) => {
-            for fill in (0..=4096).step_by(409) {
+            // At 2936 and 2937 NCBI's buffer of the text is full, or a byte short of full, where a
+            // part ends; at 4000 the binary string's last part does not fit it.
+            for fill in (0..=4096).step_by(409).chain([2936, 2937, 4000]) {
                 for length in [0, 1, OCTETS_PART, OCTETS_PART + 1, data.len()] {
                     let data = &data[..length];
                     let case = format!("{}: fill {fill}, length {length}", $name);

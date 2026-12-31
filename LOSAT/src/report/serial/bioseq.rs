@@ -154,8 +154,9 @@ pub fn database_descr<'a>(
 /// Writes the Bioseq of the ids `ids`, the descriptors `descr` (in their order; no `descr` member
 /// when there is none) and the instance `inst`: as the element it is in a `SEQUENCE OF` / `SET OF`
 /// (the caller has called `element()`), the value of a member, or a document the caller began.
-/// `hand_on` is called inside a long `Seq-data` (`encoder::write_octets`), where the encoder's
-/// final bytes may be handed on.
+/// `hand_on` is called between the parts of a long OCTET STRING (`encoder::write_octets`; a
+/// nucleotide `Seq-data`, not the letters of `ncbieaa`), where the encoder's final bytes may be
+/// handed on.
 pub fn write_bioseq<E: Encoder>(
     enc: &mut E,
     ids: &[SeqId<'_>],
@@ -179,7 +180,7 @@ pub fn write_bioseq<E: Encoder>(
         enc.begin_list(true);
         for desc in descr {
             enc.element();
-            write_seqdesc(enc, desc);
+            write_seqdesc(enc, desc, hand_on);
         }
         enc.end_list();
         enc.end_named();
@@ -192,7 +193,7 @@ pub fn write_bioseq<E: Encoder>(
     enc.end_sequence();
 }
 
-fn write_seqdesc<E: Encoder>(enc: &mut E, desc: &Seqdesc<'_>) {
+fn write_seqdesc<E: Encoder>(enc: &mut E, desc: &Seqdesc<'_>, hand_on: &mut dyn FnMut(&mut E)) {
     match desc {
         Seqdesc::Title(title) => {
             enc.variant("Seqdesc", "title", 4);
@@ -201,7 +202,7 @@ fn write_seqdesc<E: Encoder>(enc: &mut E, desc: &Seqdesc<'_>) {
         }
         Seqdesc::User(user) => {
             enc.variant("Seqdesc", "user", 13);
-            write_user_object(enc, user);
+            write_user_object(enc, user, hand_on);
             enc.end_variant();
         }
         Seqdesc::Source(source) => {
@@ -216,7 +217,11 @@ fn write_seqdesc<E: Encoder>(enc: &mut E, desc: &Seqdesc<'_>) {
     }
 }
 
-fn write_user_object<E: Encoder>(enc: &mut E, user: &UserObject<'_>) {
+fn write_user_object<E: Encoder>(
+    enc: &mut E,
+    user: &UserObject<'_>,
+    hand_on: &mut dyn FnMut(&mut E),
+) {
     enc.begin_sequence("User-object");
     enc.member("type", 1);
     enc.variant("Object-id", "str", 1);
@@ -247,7 +252,7 @@ fn write_user_object<E: Encoder>(enc: &mut E, user: &UserObject<'_>) {
             enc.variant("User-field_data", "oss", 9);
             enc.begin_list(false);
             enc.element();
-            enc.octets(bytes);
+            write_octets(enc, bytes, hand_on);
             enc.end_list();
         }
     }

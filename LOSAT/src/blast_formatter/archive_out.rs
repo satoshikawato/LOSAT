@@ -705,8 +705,8 @@ fn located_endpoint<'a>(
 }
 
 /// Encodes `doc` into `enc` (`writer::write_archive_document`), `hand_on` after each element of a
-/// list and before a step of a Seq-align's writer (where the encoder's final bytes may be handed
-/// on: `Spill`, `archive_pass`).
+/// list, before a step of a Seq-align's writer and between the parts of a long
+/// OCTET STRING (where the encoder's final bytes may be handed on: `Spill`, `archive_pass`).
 fn encode_archive<E: Encoder>(enc: &mut E, doc: &ArchiveDoc<'_>, hand_on: &mut dyn FnMut(&mut E)) {
     let written = write_archive_document(enc, hand_on, &doc.request, &mut &doc.results, &[]);
     written.expect("the read Seq-aligns are written without an error");

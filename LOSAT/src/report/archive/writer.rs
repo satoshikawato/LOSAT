@@ -167,7 +167,7 @@ impl<'s, E: Encoder> ArchiveOut<'s, E> {
 
     /// Runs `write` with the encoder and a function that hands the encoder's final bytes to
     /// the sink once enough have gathered (`FLUSH_BYTES`; the writers call it after each element
-    /// of a long list); after a failed hand-on it drops them (`Encoder::drop_final`: NCBI's
+    /// of a long list and between the parts of a long OCTET STRING); after a failed hand-on it drops them (`Encoder::drop_final`: NCBI's
     /// stream writes nothing more, and the rest of the document holds no more memory than before).
     pub fn write_with<R>(&mut self, write: impl FnOnce(&mut E, &mut dyn FnMut(&mut E)) -> R) -> R {
         let ArchiveOut {
@@ -279,7 +279,7 @@ pub(crate) trait RequestSource {
     /// The PSSM, the Seq-loc or the Bioseq `index` of the queries (`queries` their list). A value
     /// that nests to any depth (one read from a file) is written by the writer that calls
     /// `hand_on`, the request's `flush`, inside it (`asn_types::write::ValueWriter::write`), and
-    /// so is a long `Seq-data` (`encoder::write_octets`).
+    /// so is a long `Seq-data` of octets (`encoder::write_octets`).
     fn write_query<E: Encoder>(
         &self,
         enc: &mut E,
@@ -415,7 +415,8 @@ pub(crate) fn write_ka_block<E: Encoder>(enc: &mut E, block: &KaBlock) {
 /// Writes the `body` member of a `Blast4-request`: the `queue-search` request of `request`. The
 /// archive (`write_archive_document`) and the search strategy file
 /// (`strategy::StrategyExport::write_request`) share it, as NCBI builds both with
-/// `CExportStrategy`; `flush` hands the encoder's final bytes on after each element of a list.
+/// `CExportStrategy`; `flush` hands the encoder's final bytes on after each element of a list and
+/// between the parts of a long OCTET STRING.
 pub(crate) fn write_request_body<E: Encoder, R: RequestSource>(
     enc: &mut E,
     flush: &mut dyn FnMut(&mut E),
@@ -698,8 +699,8 @@ impl RequestSource for BatchRequest<'_> {
 /// A value of a file as read (a query or subject Bioseq, a Seq-loc, the PSSM), written by the
 /// one writer of blast_formatter's Seq-aligns too, which calls `hand_on` (the request's `flush`)
 /// before a step, and between the parts of an OCTET STRING, once the encoder holds `FLUSH_BYTES`:
-/// a value nested to any depth or with a long `Seq-data` is handed on while it is written, not
-/// held whole.
+/// a value nested to any depth or with a long `Seq-data` of octets is handed on while it is
+/// written, not held whole.
 pub(crate) fn write_read<E: Encoder>(enc: &mut E, value: V<'_>, hand_on: &mut dyn FnMut(&mut E)) {
     ValueWriter::new().write(enc, value.ty, value.value, FLUSH_BYTES, hand_on);
 }

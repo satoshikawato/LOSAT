@@ -1739,12 +1739,12 @@ fn write_batch(
 }
 
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
-/// Where the device fails inside the `Seq-data` of a long subject, it has got the insertions
-/// before that write as in a run that does not fail, and the second encoding that decides NCBI's
-/// end (`archive_pass`) gives all of them and the archive's bytes, holding little: in each
-/// encoding.
+/// Where the device fails inside the `Seq-data` of a long subject or query, it has got the
+/// insertions before that write as in a run that does not fail, and the second encoding that
+/// decides NCBI's end (`archive_pass`) gives all of them and the archive's bytes, holding little:
+/// in each encoding.
 #[test]
-fn a_write_that_fails_inside_a_long_subject_comes_after_the_same_insertions() {
+fn a_write_that_fails_inside_a_long_subject_or_query_comes_after_the_same_insertions() {
     use crate::blastinput::fasta_reader::FastaRecord;
     use crate::report::archive::requests::{RequestPolicy, RunRequests};
     use crate::report::ostream::{FailedDevice, ObjectPieces, ReportWrite};
@@ -1788,12 +1788,20 @@ fn a_write_that_fails_inside_a_long_subject_comes_after_the_same_insertions() {
         FastaRecord::new("Subject_2", b"short", b"ACGT"),
     ];
     let queries = [FastaRecord::new("Query_1", b"query", b"ACGT")];
-    let requests = RunRequests::new(policy, Some(&subjects[..]));
-    for encoding in [
+    let (long_first, short) = (&subjects[..], &queries[..]);
+    for (encoding, queries, subjects) in [
         ArchiveEncoding::Text,
         ArchiveEncoding::Binary,
         ArchiveEncoding::Xml,
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|encoding| {
+        [
+            (encoding, short, long_first),
+            (encoding, &long_first[..1], short),
+        ]
+    }) {
+        let requests = RunRequests::new(policy, Some(subjects));
         let handle = ArchiveHandle::new(
             encoding,
             ArchiveRequest {
@@ -1812,7 +1820,7 @@ fn a_write_that_fails_inside_a_long_subject_comes_after_the_same_insertions() {
                 room,
                 ..Device::default()
             };
-            write_batch(&handle, &requests, &queries, &mut device);
+            write_batch(&handle, &requests, queries, &mut device);
             device
         };
         let whole = written(usize::MAX);

@@ -2561,12 +2561,12 @@ impl FetchedUtf8 {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
 /// The most NCBI query batches whose queries one lookup table holds. The table's size sets it: a
 /// table takes at most the memory of NCBI's own for its largest batch, which holds about 12 million
 /// query letters, two or three of MegaBLAST's largest batches (5 million letters).
 pub(crate) const PASS_BATCHES: usize = 4;
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
 /// How far NCBI's scan of a database read, as the drivers of a preliminary stage return it (of one
 /// block, or of all): NCBI's multithreaded scan ends at a sequence of negative length (a damaged
 /// index), and by the time LOSAT's threads reach it they can have searched later blocks. Nothing

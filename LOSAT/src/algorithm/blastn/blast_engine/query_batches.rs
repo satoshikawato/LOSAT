@@ -694,7 +694,11 @@ impl TableBatches {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(
+    test,
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 impl<'s> StageHashes<'s> {
     /// The hash of a table of one batch.
     pub(super) fn one(first: &'s mut DiagHashTable) -> Self {

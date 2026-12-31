@@ -4,7 +4,8 @@
 //! (`tests/suites/<name>.rs`) and its members use `crate::support::...`, so a test file holds what
 //! it tests and nothing else. The temporary directories (`temp`), the reach files (`reach`) and
 //! the `run_local` harness (`run_local`) are the older shared modules under one name;
-//! `manifest` holds the rows of `tests/db_search_manifest/`.
+//! `manifest` holds the rows of `tests/db_search_manifest/`, `nucl` the nucleotide inputs that
+//! several files search.
 #![allow(
     dead_code,
     unused_imports,
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 pub mod manifest;
+pub mod nucl;
 #[path = "../reach_support/mod.rs"]
 pub mod reach;
 #[path = "../run_local_support/mod.rs"]
@@ -247,6 +249,28 @@ impl Run {
             .lines()
             .filter(|line| line.starts_with(start))
             .count() as u64
+    }
+
+    /// Takes the `[X_STATS]` lines out of standard error and gives the fields of the one named
+    /// `name`, so that what is left can be compared with a run that prints none.
+    #[track_caller]
+    pub fn take_stats(&mut self, name: &str) -> HashMap<String, String> {
+        let start = format!("[X_STATS] {name} ");
+        assert_eq!(self.lines(&start), 1, "one {name} line:\n{}", self.stderr);
+        let (stats, rest): (Vec<&str>, Vec<&str>) = self
+            .stderr
+            .split_inclusive('\n')
+            .partition(|line| line.starts_with("[X_STATS] "));
+        let fields = stats
+            .iter()
+            .find_map(|line| line.strip_prefix(&start))
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|field| field.split_once('='))
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        self.stderr = rest.concat();
+        fields
     }
 
     /// The searches of query sets that ran to their reports, with `LOSAT_TIMING=1`: the blocks of

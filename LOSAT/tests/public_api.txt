@@ -879,6 +879,8 @@ pub fn losat::api::run(&losat::api::Search, losat::api::Inputs<'_>, &mut [(&str,
 pub fn losat::api::run_batches<'a>(&'a losat::api::Search, losat::api::Inputs<'a>) -> core::result::Result<losat::api::Batches<'a>, losat::api::Error>
 pub fn losat::api::run_batches_written<'a>(&'a losat::api::Search, losat::api::Inputs<'a>) -> core::result::Result<losat::api::Batches<'a>, losat::api::Failed>
 pub fn losat::api::run_blast_formatter(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
+pub fn losat::api::run_blastdb_aliastool(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
+pub fn losat::api::run_blastdbcheck(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_blastdbcmd(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_collect(&losat::api::Search, losat::api::Inputs<'_>, &[&str]) -> core::result::Result<losat::api::Outcome, losat::api::Error>
 pub fn losat::api::run_collect_written(&losat::api::Search, losat::api::Inputs<'_>, &[&str]) -> core::result::Result<losat::api::Outcome, losat::api::Failed>
@@ -886,6 +888,7 @@ pub fn losat::api::run_convert2blastmask(&[&str], &mut dyn std::io::Read, &mut d
 pub fn losat::api::run_dustmasker(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_makeblastdb(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_makembindex(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
+pub fn losat::api::run_makeprofiledb(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_segmasker(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_to_file(&losat::api::Search, losat::api::Inputs<'_>, &str, &std::path::Path, &mut (dyn std::io::Write + core::marker::Send)) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_windowmasker(&[&str], &mut dyn std::io::Read, &mut dyn std::io::Write, &mut dyn std::io::Write) -> core::result::Result<(), losat::api::Error>

@@ -550,6 +550,42 @@ pub fn makembindex<'py>(
     run_tool(py, argv, input, api::run_makembindex)
 }
 
+/// `makeprofiledb` with the command line's words: `input` is its standard input (`-in -`,
+/// `-taxid_map -`). Returns what it writes to standard output and to standard error; the database's
+/// files are written where the command line writes them.
+#[pyfunction]
+pub fn makeprofiledb<'py>(
+    py: Python<'py>,
+    argv: Vec<String>,
+    input: PyBackedBytes,
+) -> PyResult<ToolBytes<'py>> {
+    run_tool(py, argv, input, api::run_makeprofiledb)
+}
+
+/// `blastdb_aliastool` with the command line's words: `input` is its standard input (`-` for
+/// `-gi_file_in`, `-seqid_file_in`, `-dblist_file` or `-vdblist_file`). Returns what it writes to
+/// standard output and to standard error; the alias file and the binary lists are written where the
+/// command line writes them.
+#[pyfunction]
+pub fn blastdb_aliastool<'py>(
+    py: Python<'py>,
+    argv: Vec<String>,
+    input: PyBackedBytes,
+) -> PyResult<ToolBytes<'py>> {
+    run_tool(py, argv, input, api::run_blastdb_aliastool)
+}
+
+/// `blastdbcheck` with the command line's words: it reads no standard input, so `input` is not
+/// read. Returns what it writes to standard output and to standard error.
+#[pyfunction]
+pub fn blastdbcheck<'py>(
+    py: Python<'py>,
+    argv: Vec<String>,
+    input: PyBackedBytes,
+) -> PyResult<ToolBytes<'py>> {
+    run_tool(py, argv, input, api::run_blastdbcheck)
+}
+
 /// `blast_formatter` with the command line's words: `input` is its standard input (`-archive -`).
 /// Returns what it writes to standard output and to standard error.
 #[pyfunction]

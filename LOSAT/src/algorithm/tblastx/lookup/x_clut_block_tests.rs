@@ -122,10 +122,12 @@ impl XSink for XCountSink {
 
 // No NCBI counterpart: one block of `batch_locs` by the two steps the search runs, Pass 1
 // (`x_pass1_close_block`) and its finish (`x_finish_block_one_wave`, `x_finish_block_waves`), with
-// the vectors taken and made between them as in `x_bp_compressed_block_finish`. Those two entries
-// fix what a test sets here: small record blocks (`BLOCK`) and counting chunks (`CHUNK`), `k_most`
-// and `max_appends` (`None`: the search's). Returns the outcome, the batches in the block, the
-// largest batch so far and the carry; `None` for a word size without a compressed alphabet.
+// the vectors taken and made between them. `x_bp_compressed_block_finish` does the same for a block
+// whose hits are not lent; this helper has no lent hits, so the debt is all of them. The search's
+// entries fix what a test sets here: small record blocks (`BLOCK`) and counting chunks (`CHUNK`),
+// `k_most` and `max_appends` (`None`: the search's). Returns the outcome, the batches in the block,
+// the largest batch so far and the carry; `None` for a word size without a compressed alphabet or a
+// matrix without compressed scores.
 #[allow(clippy::too_many_arguments)]
 fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     scores: S,

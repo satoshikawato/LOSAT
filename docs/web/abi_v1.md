@@ -202,8 +202,8 @@ older source (LOSAT v0.2.0 among them) still has them.
   is 10. The strands are both.
 - `blastp`: the default task is `blastp` and `-comp_based_stats` is `2`.
 - The other options of `blastn`, `blastp` and `tblastx` take the program's defaults on
-  the command line (`StrategyArgs::defaults`). Ranges (`-query_loc`, `-subject_loc`),
-  masking, and database options are not available in v1, apart from TBLASTN.
+  the command line (`StrategyArgs::defaults`). These three programs take only
+  the words of the table above: no ranges (`-query_loc`, `-subject_loc`) and no database (`-db`).
 - `tblastn` runs `losat tblastn -query query -subject subject <extra words> -outfmt
   <outfmt>` over the call's bytes, read as the files with the same bytes (`TblastnArgs::run_in_memory`,
   `LOSAT/src/algorithm/tblastn/tblastn_app.rs`). NCBI's registry is not read (no

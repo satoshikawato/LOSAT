@@ -375,8 +375,8 @@ fn invalid_search_space_and_database_size_are_refused_as_the_cli_refuses_them() 
 }
 
 /// What v1 states itself on top of the programs' defaults (`StrategyArgs::defaults`), and the
-/// defaults that `docs/web/abi_v1.md` names: a default that changes on the command line does not
-/// change v1 unseen.
+/// defaults that `docs/web/abi_v1.md` names. The other options follow the command line, whose
+/// defaults `tests/fixtures/options/golden.txt` holds.
 #[test]
 fn v1_starts_from_the_programs_defaults_with_its_own_values() {
     let empty = Some(PathBuf::new());

@@ -12,7 +12,9 @@
 
 use std::path::Path;
 
-use crate::support::{letters, scratch, tabular_search, ShortHsp};
+use crate::support::{
+    count_in_parenthesis, letters, scratch, tabular_search, tblastx_path, ShortHsp,
+};
 
 const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
@@ -151,20 +153,6 @@ fn check_stage_lines(stderr: &str, subjects: u64, what: &str) {
     );
 }
 
-/// The value of `name=<integer>` in the parenthesis that ends a linking line.
-fn count(line: &str, name: &str) -> u64 {
-    let key = format!("{name}=");
-    let tail = line
-        .split_once('(')
-        .and_then(|(_, tail)| tail.split_once(key.as_str()))
-        .unwrap_or_else(|| panic!("no {name}= in {line}"))
-        .1;
-    tail.split(|c: char| !c.is_ascii_digit())
-        .next()
-        .and_then(|digits| digits.parse().ok())
-        .unwrap_or_else(|| panic!("no number after {name}= in {line}"))
-}
-
 /// Checks the two linking lines of one run against its `x_subject` line. `timed` says whether
 /// the run's linking calls take the path the timer is in (the in-place path): then the first
 /// call is counted for at least one subject and at most `subjects`, and the second for no more
@@ -213,10 +201,10 @@ fn check_link_lines(stderr: &str, subjects: u64, timed: bool, what: &str) {
         let (kernel_sum, kernel_max) = (millis(fields[5]), millis(fields[7]));
         assert!(kernel_max <= kernel_sum + 1, "{what}: {name}:\n{stderr}");
         let (n, hsps, groups, largest) = (
-            count(line, "calls"),
-            count(line, "hsps"),
-            count(line, "groups"),
-            count(line, "largest_group"),
+            count_in_parenthesis(line, "calls"),
+            count_in_parenthesis(line, "hsps"),
+            count_in_parenthesis(line, "groups"),
+            count_in_parenthesis(line, "largest_group"),
         );
         // Every timed call has a list of at least one HSP in at least one group.
         assert!(
@@ -318,12 +306,9 @@ fn every_path_of_a_subject_is_timed_and_the_report_is_the_same() {
                     tblastx(subject, threads, &[path, &[STATS][..]].concat());
                 assert!(!expected.is_empty(), "{what}: no hits");
                 if !path.contains(&("LOSAT_DEBUG_CUTOFFS", "1")) {
-                    let line = plain_stderr
-                        .lines()
-                        .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
-                        .unwrap_or_else(|| panic!("{what}: no PAIRPAR line:\n{plain_stderr}"));
+                    let [units, _] = tblastx_path(&plain_stderr);
                     assert!(
-                        line.split_whitespace().any(|field| field == "units=0") != path.is_empty(),
+                        (units == 0) != path.is_empty(),
                         "{what}: the path:\n{plain_stderr}"
                     );
                 }

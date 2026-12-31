@@ -525,8 +525,9 @@ What the tests share is in `tests/support/`: the binary in a cleaned environment
 of a run (`.run()`, `.ok()`, `.silent()`), `makeblastdb`, the paths of the test files, FASTA text and
 scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`) and
 its files write `use crate::support::{losat, LosatCommand};`. The suites `blastx`, `tblastn` and `tblastx`
-use it; the others follow suite by suite. Until then their files declare the older helper directories (`temp_support/`,
-`reach_support/`, `run_local_support/`) themselves: such a module is compiled once per file that
+(but for `tblastx_db_search.rs` and `tblastx_few_groups.rs`) use it; the others follow suite by suite.
+Until then their files declare the older helper directories (`temp_support/`, `reach_support/`,
+`run_local_support/`) themselves: such a module is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.
 
 The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`

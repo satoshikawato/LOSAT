@@ -10,7 +10,7 @@
 //! tells that the path ran by default and did not run with `=0`. Two tests also compare with what
 //! NCBI BLAST+ 2.17.0 wrote; `tblastx_frame_par.rs` does so for a genome of two windows.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::support::temp::expected_losat_bytes;
 use crate::support::{
@@ -120,8 +120,7 @@ fn the_codon_tables_are_those_of_the_genetic_code() {
     let db = dir.join("subject");
     let query = "tests/fasta/outfmt0/tblastx_code4_query.fasta";
     let subject = "tests/fasta/outfmt0/tblastx_code4_subject.fasta";
-    // The relative path as given to `-in` (cargo runs the tests from `LOSAT/`).
-    let db = makeblastdb(Path::new(subject), "nucl", &db, &[]);
+    let db = makeblastdb(&crate_dir().join(subject), "nucl", &db, &[]);
     let db = db.as_str();
     let run = |source: [&str; 2], code: &str| {
         let args = [

@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::support::{
-    expect_counts, fasta, letters, losat, scratch, test_file, write_fasta, LosatCommand,
+    fasta, letters, losat, scratch, tblastx_path, test_file, write_fasta, LosatCommand,
 };
 
 /// A file of one record, the first `length` bases of `name`.
@@ -59,11 +59,7 @@ fn tblastx(
         .threads(threads)
         .args(extra)
         .ok();
-    let [units, gate] = expect_counts(
-        &run.stderr,
-        "[X_STATS] PAIRPAR ",
-        ["units", "fallback_gate"],
-    );
+    let [units, gate] = tblastx_path(&run.stderr);
     (run.stdout, units, gate)
 }
 
@@ -221,7 +217,7 @@ fn the_frame_loop_reads_each_subjects_cutoffs() {
             .args(["-evalue", evalue, "-num_threads", "1"])
             .args(["-outfmt", "6 std score"])
             .ok();
-        let [units] = expect_counts(&searched.stderr, "[X_STATS] PAIRPAR ", ["units"]);
+        let [units, _] = tblastx_path(&searched.stderr);
         (searched.stdout, units == 0)
     };
     for evalue in ["10", "1"] {

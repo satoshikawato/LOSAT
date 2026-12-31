@@ -23,7 +23,7 @@ use crate::support::{
 const OFF: (&str, &str) = ("LOSAT_X_TBXRPTPAR", "0");
 const THREADS: [u32; 5] = [1, 2, 4, 8, 16];
 
-/// The query and the subject files of one test, removed when the value is dropped. The reports
+/// The query and the subject files of one test in a `scratch` directory. The reports
 /// (outfmt 0 and 7) name the files, so the runs of one test, which are compared, all use these.
 /// The queries are two from AP027131 (the second with a title of several words) and a record
 /// without letters between them, which has a warning before its report; the subject is from

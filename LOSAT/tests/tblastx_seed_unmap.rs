@@ -22,7 +22,7 @@
 //! 3,000 bases against 210,000 and the reverse (one side of about 1,000 letters: the arenas keep
 //! the blocks).
 
-use crate::support::{expect_counts, GenomePieces};
+use crate::support::{counted_search, counts, expect_counts, GenomePieces};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_SEEDUNMAP", "0");
 const GLIBC: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
@@ -43,8 +43,8 @@ impl Inputs {
     /// One TBLASTX search (`-outfmt 6`) with `switches` and `LOSAT_X_STATS`; returns the report and
     /// the standard error.
     fn tblastx(&self, threads: usize, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-        let variables = [&[("LOSAT_X_STATS", "1")][..], switches].concat();
-        self.0.tblastx(threads, &variables)
+        let GenomePieces { query, subject, .. } = &self.0;
+        counted_search("tblastx", query, subject, &[], threads, switches)
     }
 
     /// The report with the switch off: no SEEDUNMAP line, at least one hit.
@@ -52,7 +52,7 @@ impl Inputs {
         let (report, stderr) = self.tblastx(threads, &[SWITCH_OFF]);
         assert!(!report.is_empty(), "threads {threads}: no hits");
         assert_eq!(
-            line(&stderr, "[X_STATS] SEEDUNMAP "),
+            counts(&stderr, "[X_STATS] SEEDUNMAP ", []),
             None,
             "threads {threads}:\n{stderr}"
         );
@@ -63,10 +63,6 @@ impl Inputs {
 /// Both sides long: the rule holds for every unit.
 fn rule_holds(test: &str) -> Inputs {
     Inputs::new(test, LONG, LONG)
-}
-
-fn line<'a>(stderr: &'a str, prefix: &str) -> Option<&'a str> {
-    stderr.lines().find(|line| line.starts_with(prefix))
 }
 
 /// The units the unit path ran (`[X_STATS] PAIRPAR units=`).

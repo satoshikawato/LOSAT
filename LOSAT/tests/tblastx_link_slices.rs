@@ -14,7 +14,7 @@
 //! The fixture pair has one query and one subject: each run makes the subject's two linking
 //! calls, so a run with the path on counts two linkings.
 
-use crate::support::{counts, ShortHsp};
+use crate::support::{count_in_parenthesis, counts, tblastx_path, ShortHsp};
 
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const THREADS: [u32; 4] = [1, 4, 8, 16];
@@ -44,8 +44,7 @@ fn in_place_stats(stderr: &str) -> Option<[u64; 3]> {
 
 /// `[X_STATS] PAIRPAR`: the search takes its units (`units>0`) at every thread count.
 fn check_path(stderr: &str, what: &str) {
-    let [units] = counts(stderr, "[X_STATS] PAIRPAR ", ["units"])
-        .unwrap_or_else(|| panic!("{what}: no [X_STATS] PAIRPAR line:\n{stderr}"));
+    let [units, _] = tblastx_path(stderr);
     assert!(units > 0, "{what}: the unit path:\n{stderr}");
 }
 
@@ -139,20 +138,6 @@ fn link_timing(stderr: &str) -> (Vec<(String, i64)>, String) {
     (pairs, line.to_string())
 }
 
-/// The value of `name=<integer>` in the parenthesis that ends a linking line.
-fn count(line: &str, name: &str) -> u64 {
-    let key = format!("{name}=");
-    let tail = line
-        .split_once('(')
-        .and_then(|(_, tail)| tail.split_once(key.as_str()))
-        .unwrap_or_else(|| panic!("no {name}= in {line}"))
-        .1;
-    tail.split(|c: char| !c.is_ascii_digit())
-        .next()
-        .and_then(|digits| digits.parse().ok())
-        .unwrap_or_else(|| panic!("no number after {name}= in {line}"))
-}
-
 // No NCBI counterpart (a timer). The `x_link1` line of LOSAT_TIMING is printed with its seven
 // steps in their order, and the steps add up to its `sum` (seven values rounded to a
 // millisecond against their rounded sum). No time is compared with a bound.
@@ -184,6 +169,6 @@ fn the_timer_counts_the_steps_of_the_linking_call() {
             "{what}: the steps add up to {step_sum} ms, sum is {} ms: {line}",
             sum[0].1
         );
-        assert!(count(&line, "calls") >= 1, "{what}: {line}");
+        assert!(count_in_parenthesis(&line, "calls") >= 1, "{what}: {line}");
     }
 }

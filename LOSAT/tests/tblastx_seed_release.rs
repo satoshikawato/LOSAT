@@ -22,7 +22,9 @@
 
 use std::path::Path;
 
-use crate::support::{counted_search, expect_counts, letters, scratch, write_fasta, ShortHsp};
+use crate::support::{
+    counted_search, expect_counts, letters, scratch, tblastx_path, write_fasta, ShortHsp,
+};
 
 /// The route to the reference frame loop: the diagnostic chunk scan, a gate of the unit path
 /// (`decide` in `src/algorithm/tblastx/x_pair_par.rs`) at every thread count.
@@ -40,11 +42,6 @@ fn tblastx(subject: &Path, threads: usize, switches: &[(&str, &str)]) -> (Vec<u8
         threads,
         switches,
     )
-}
-
-/// The counters `units` and `fallback_gate` of the `[X_STATS] PAIRPAR` line.
-fn pair_par(stderr: &str) -> [u64; 2] {
-    expect_counts(stderr, "[X_STATS] PAIRPAR ", ["units", "fallback_gate"])
 }
 
 /// The five counters of the `[X_STATS] SEEDRELEASE` line: batches, tables_released,
@@ -94,7 +91,7 @@ fn the_frame_loop_releases_the_tables_and_its_worker_table() {
     let subject = ShortHsp::subject();
     let (report, stderr) = tblastx(&subject, 1, &[FRAME_LOOP]);
     assert_eq!(report, expected);
-    assert_eq!(pair_par(&stderr), [0, 1], "{stderr}");
+    assert_eq!(tblastx_path(&stderr), [0, 1], "{stderr}");
     assert_eq!(counters(&stderr), [1, 1, 0, 0, 1], "{stderr}");
 }
 
@@ -147,7 +144,7 @@ fn several_subjects_with_a_short_one_give_one_report_on_every_path() {
                 let what = format!("{stem} {path:?} threads {threads}");
                 let (report, stderr) = tblastx(&subjects, threads, path);
                 assert_eq!(report, expected, "{what}");
-                let [units, _] = pair_par(&stderr);
+                let [units, _] = tblastx_path(&stderr);
                 assert_eq!(units == 0, frame_loop, "{what}:\n{stderr}");
                 let [batches, tables_released, unit_tables_released, without_worker_table, worker_tables_released] =
                     counters(&stderr);

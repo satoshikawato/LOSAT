@@ -20,7 +20,7 @@ use crate::support::{fasta, letters, losat, scratch, write_fasta, LosatCommand, 
 
 const OFF: (&str, &str) = ("LOSAT_X_TBXQFRAMES", "0");
 
-/// The query and subject files, removed when dropped. Queries: 8 pieces of the first 60,000
+/// The query and subject files in a `scratch` directory. Queries: 8 pieces of the first 60,000
 /// letters of MelaMJNV, of 1,200 to 3,300 letters, every second with a run of codons that SEG
 /// masks in some frames (`CAG`, `GCA`, `AAAAAG`, `CCTCCA` repeats), then a query of four letters
 /// and one of two letters. Subject: those 60,000 letters.

@@ -49,7 +49,7 @@ const TIE_SEGMENT: &[u8] = b"TGGTGTCATTATATGTTT";
 const TIE_SEGMENT_START: usize = 432;
 const TIE_A_RUN: (usize, usize) = (3000, 30);
 
-/// The subject of 15,000,300 letters named `name`, in a directory removed when dropped.
+/// The subject of 15,000,300 letters named `name`, in a directory of its own (`scratch`).
 struct Subject {
     path: PathBuf,
     _dir: TempPath,

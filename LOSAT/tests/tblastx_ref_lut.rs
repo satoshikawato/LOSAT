@@ -15,7 +15,9 @@
 
 use std::path::Path;
 
-use crate::support::{fasta, letters, losat, scratch, write_fasta, LosatCommand, Run};
+use crate::support::{
+    fasta, letters, losat, scratch, tblastx_path, write_fasta, LosatCommand, Run,
+};
 
 /// One run (outfmt 6 on standard output).
 fn tblastx(
@@ -52,7 +54,7 @@ fn tblastx_with(
         .ok();
     if switches.contains(&REFERENCE) {
         // The chunk-switch gate sends every batch to the reference frame loop: no unit runs.
-        let [units, fallback_gate] = pair_par(&run);
+        let [units, fallback_gate] = tblastx_path(&run.stderr);
         assert_eq!(
             (units, fallback_gate >= 1),
             (0, true),
@@ -61,11 +63,6 @@ fn tblastx_with(
         );
     }
     run
-}
-
-/// `[X_STATS] PAIRPAR`: units, fallback_gate.
-fn pair_par(run: &Run) -> [u64; 2] {
-    ["units", "fallback_gate"].map(|name| run.number("[X_STATS] PAIRPAR ", name))
 }
 
 const REFERENCE: (&str, &str) = ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1");
@@ -165,7 +162,7 @@ fn the_one_hit_loop_reports_the_same_at_other_word_sizes_and_matrices() {
             );
             // Both runs took the reference frame loop, whose table the switch builds.
             for stats in [&base, &with] {
-                let [units, fallback_gate] = pair_par(stats);
+                let [units, fallback_gate] = tblastx_path(&stats.stderr);
                 assert_eq!(
                     (units, fallback_gate >= 1),
                     (0, true),

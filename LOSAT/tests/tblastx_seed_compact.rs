@@ -23,7 +23,8 @@
 use std::path::Path;
 
 use crate::support::{
-    expect_counts, fasta, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand, ShortHsp,
+    counts, expect_counts, fasta, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand,
+    ShortHsp,
 };
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_SEEDCOMPACT", "0");
@@ -47,10 +48,6 @@ fn tblastx(
         .vars(switches)
         .ok();
     (run.stdout, run.stderr)
-}
-
-fn line<'a>(stderr: &'a str, prefix: &str) -> Option<&'a str> {
-    stderr.lines().find(|line| line.starts_with(prefix))
 }
 
 /// The four counters of `[X_STATS] SEEDCOMPACT`: subjects, units, records, bytes_saved.
@@ -113,7 +110,7 @@ fn the_switch_follows_its_variable() {
         let (report, stderr) = ShortHsp::tblastx(threads, &[STATS, SWITCH_OFF]);
         assert_eq!(report, expected, "{what}");
         assert_eq!(
-            line(&stderr, "[X_STATS] SEEDCOMPACT "),
+            counts(&stderr, "[X_STATS] SEEDCOMPACT ", []),
             None,
             "{what}:\n{stderr}"
         );
@@ -169,7 +166,7 @@ fn a_database_search_gives_the_report_of_the_search_without_the_switch() {
         let (expected, off_stderr) = tblastx(&query, &["-db", &db], threads, &[STATS, SWITCH_OFF]);
         assert!(!expected.is_empty(), "{what}: no hits");
         assert_eq!(
-            line(&off_stderr, "[X_STATS] SEEDCOMPACT "),
+            counts(&off_stderr, "[X_STATS] SEEDCOMPACT ", []),
             None,
             "{what}:\n{off_stderr}"
         );

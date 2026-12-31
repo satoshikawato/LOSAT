@@ -30,7 +30,7 @@ fn bases(path: PathBuf, name: &str, n: usize) -> PathBuf {
     write_fasta(path, &[(title, &letters[..n])], n)
 }
 
-/// The query and subject files, removed when dropped.
+/// The query and subject files in a `scratch` directory.
 struct Inputs {
     _dir: TempPath,
     query: PathBuf,

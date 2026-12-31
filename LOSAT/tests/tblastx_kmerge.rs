@@ -17,7 +17,7 @@
 use std::path::Path;
 
 use crate::support::{
-    expect_counts, fasta, letters, scratch, tabular_search, write_fasta, ShortHsp,
+    counts, expect_counts, fasta, letters, scratch, tabular_search, write_fasta, ShortHsp,
 };
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_TBXKMERGE", "0");
@@ -33,10 +33,6 @@ fn tblastx(
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
     tabular_search("tblastx", query, subject, &[], threads, switches)
-}
-
-fn line<'a>(stderr: &'a str, prefix: &str) -> Option<&'a str> {
-    stderr.lines().find(|line| line.starts_with(prefix))
 }
 
 /// The five counters of `[X_STATS] TBXKMERGE`: subjects, chunks, tie_runs, k1_fallback,
@@ -94,7 +90,7 @@ fn the_switch_follows_its_variable() {
         let (report, stderr) = ShortHsp::tblastx(threads, &[STATS, SWITCH_OFF]);
         assert_eq!(report, expected, "{what}");
         assert_eq!(
-            line(&stderr, "[X_STATS] TBXKMERGE "),
+            counts(&stderr, "[X_STATS] TBXKMERGE ", []),
             None,
             "{what}:\n{stderr}"
         );
@@ -149,7 +145,7 @@ fn tied_hsps_of_two_queries_give_the_report_of_the_switch_off() {
     );
     let (expected, off_stderr) = tblastx(&query, &subject, 1, &[STATS, SWITCH_OFF]);
     assert!(!expected.is_empty(), "no hits");
-    assert_eq!(line(&off_stderr, "[X_STATS] TBXKMERGE "), None);
+    assert_eq!(counts(&off_stderr, "[X_STATS] TBXKMERGE ", []), None);
     for threads in THREADS {
         let what = format!("threads {threads}");
         let (report, stderr) = tblastx(&query, &subject, threads, &[STATS]);

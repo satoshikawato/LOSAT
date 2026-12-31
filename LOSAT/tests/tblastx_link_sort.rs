@@ -18,7 +18,7 @@
 //! tests cover is the dispatch at the two sort sites, the single final sort and the summary
 //! line, at one thread and on pools of four, eight and sixteen.
 
-use crate::support::{counts, ShortHsp};
+use crate::support::{counts, tblastx_path, ShortHsp};
 
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const THREADS: [u32; 4] = [1, 4, 8, 16];
@@ -40,8 +40,7 @@ fn stats(stderr: &str) -> Option<[u64; 5]> {
 
 /// `[X_STATS] PAIRPAR`: the search takes its units (`units>0`) at every thread count.
 fn check_path(stderr: &str, what: &str) {
-    let [units] = counts(stderr, "[X_STATS] PAIRPAR ", ["units"])
-        .unwrap_or_else(|| panic!("{what}: no [X_STATS] PAIRPAR line:\n{stderr}"));
+    let [units, _] = tblastx_path(stderr);
     assert!(units > 0, "{what}: the unit path:\n{stderr}");
 }
 

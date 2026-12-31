@@ -16,8 +16,8 @@ use crate::support::{
     fasta, fixture, letters, losat, scratch, write_fasta, LosatCommand, ShortHsp,
 };
 
-/// One TBLASTX run (`-outfmt 6` on standard output) with only the given
-/// `LOSAT_*` variables set. Returns the report and the standard error.
+/// One TBLASTX run (`-outfmt 6` on standard output) with the variables
+/// `switches`. Returns the report and the standard error.
 fn tblastx(query: &Path, subject: &Path, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
     let run = losat()
         .arg("tblastx")

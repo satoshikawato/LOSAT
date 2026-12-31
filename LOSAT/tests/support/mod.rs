@@ -271,6 +271,28 @@ pub fn expect_counts<const N: usize>(stderr: &str, start: &str, names: [&str; N]
     counts(stderr, start, names).unwrap_or_else(|| panic!("no line {start:?}:\n{stderr}"))
 }
 
+/// The value of `name=<integer>` in the parenthesis that ends a `[TIMING]` line.
+#[track_caller]
+pub fn count_in_parenthesis(line: &str, name: &str) -> u64 {
+    let key = format!("{name}=");
+    let tail = line
+        .split_once('(')
+        .and_then(|(_, tail)| tail.split_once(key.as_str()))
+        .unwrap_or_else(|| panic!("no {name}= in {line}"))
+        .1;
+    tail.split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or_else(|| panic!("no number after {name}= in {line}"))
+}
+
+/// Which path TBLASTX took, from the line `[X_STATS] PAIRPAR`: the units searched by the unit path,
+/// and the batches that a gate sent to the reference frame loop (`units`, `fallback_gate`).
+#[track_caller]
+pub fn tblastx_path(stderr: &str) -> [u64; 2] {
+    expect_counts(stderr, "[X_STATS] PAIRPAR ", ["units", "fallback_gate"])
+}
+
 /// `losat makeblastdb` of the FASTA file `input` as the database `out`, with `options` after
 /// `-dbtype` and `-out`; returns `out` as an argument.
 #[track_caller]
@@ -434,8 +456,9 @@ impl Inputs {
 // Inputs that several files search
 // ---------------------------------------------------------------------------------------------
 
-/// The pair `tests/fixtures/tblastx_link_fast/short_hsp.*`, on which TBLASTX links a short HSP that
-/// is followed by the answer of its tree (`make_short_hsp.py` beside it).
+/// The pair `tests/fixtures/tblastx_link_fast/short_hsp.*` for TBLASTX: a short HSP whose search in
+/// the tree finds a long HSP that follows it in list order. NCBI does not link the two
+/// (`make_short_hsp.py` beside the files).
 pub struct ShortHsp;
 
 impl ShortHsp {

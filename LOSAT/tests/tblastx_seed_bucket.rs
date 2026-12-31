@@ -16,7 +16,7 @@
 //! (`tests/fixtures/tblastx_link_fast/short_hsp.ncbi_2.17.0.fmt6.out`) was produced by NCBI
 //! BLAST+ 2.17.0, which runs the loop above.
 
-use crate::support::{losat, LosatCommand, Run, ShortHsp};
+use crate::support::{losat, tblastx_path, LosatCommand, Run, ShortHsp};
 
 /// The variables that bring the fixture search to the scan loop with several buckets and
 /// several flushes per scan, and print the counters. The run is at one thread (the default), where
@@ -42,11 +42,6 @@ fn tblastx(switches: &[(&str, &str)]) -> Run {
         .ok()
 }
 
-/// The counters `units` and `fallback_gate` of the `[X_STATS] PAIRPAR` line.
-fn pair_par(run: &Run) -> [u64; 2] {
-    ["units", "fallback_gate"].map(|name| run.number("[X_STATS] PAIRPAR ", name))
-}
-
 /// One counter of the `[X_STATS] SEEDBUCKET` line.
 fn counter(run: &Run, name: &str) -> u64 {
     run.number("[X_STATS] SEEDBUCKET ", name)
@@ -60,7 +55,11 @@ fn the_bucketed_order_runs_by_default_and_matches_ncbi() {
     let run = tblastx(&[]);
     let stderr = &run.stderr;
     assert_eq!(run.stdout, ShortHsp::ncbi_report(), "default");
-    assert_eq!(pair_par(&run), [0, 1], "the scan loop:\n{stderr}");
+    assert_eq!(
+        tblastx_path(&run.stderr),
+        [0, 1],
+        "the scan loop:\n{stderr}"
+    );
     let scans = counter(&run, "bucketed_scans");
     assert!(scans > 0, "the bucketed order did not run:\n{stderr}");
     assert!(
@@ -78,6 +77,10 @@ fn a_table_below_the_threshold_keeps_the_scan_order() {
     let run = tblastx(&[below]);
     let stderr = &run.stderr;
     assert_eq!(run.stdout, ShortHsp::ncbi_report(), "{below:?}");
-    assert_eq!(pair_par(&run), [0, 1], "the scan loop:\n{stderr}");
+    assert_eq!(
+        tblastx_path(&run.stderr),
+        [0, 1],
+        "the scan loop:\n{stderr}"
+    );
     assert_eq!(counter(&run, "bucketed_scans"), 0, "{below:?}:\n{stderr}");
 }

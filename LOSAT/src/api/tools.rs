@@ -250,9 +250,9 @@ pub fn run_makembindex(
 /// [`run_dustmasker`], for a database of profiles (`-dbtype rps` for rpsblast and rpstblastn,
 /// `-dbtype delta` for deltablast) from the PSSM files that the list of `-in` names. `input` is
 /// what the command line reads as standard input (`-in -`, the list, or `-taxid_map -`), what it
-/// writes to standard output goes to `output`, what it writes to standard error to `diagnostics`, and a failure is an
-/// error whose message is that text without its last newlines. The database's files are written
-/// where the command line writes them.
+/// writes to standard output goes to `output`, what it writes to standard error to `diagnostics`,
+/// and a failure is an error whose message is that text without its last newlines. The database's
+/// files are written where the command line writes them.
 pub fn run_makeprofiledb(
     argv: &[&str],
     input: &mut dyn Read,
@@ -265,12 +265,12 @@ pub fn run_makeprofiledb(
 
 /// Runs `blastdb_aliastool` with the words after the program name, as on the command line: as
 /// [`run_dustmasker`], for the alias file of BLAST databases (`-db`, `-dblist`, `-dblist_file`,
-/// `-num_volumes`) and for the binary forms of GI and sequence id lists. `input` is what the command
-/// line reads as standard input (`-` for `-gi_file_in`, `-seqid_file_in`, `-dblist_file` or
-/// `-vdblist_file`), what it writes to standard output
-/// (`-seqid_file_info`) goes to `output`, what it writes to standard error (the `Converted ...`
-/// and `Created ...` lines too) to `diagnostics`, and a failure is an error whose message is that
-/// text without its last newlines. The files are written where the command line writes them.
+/// `-num_volumes`) and for the binary forms of GI and sequence id lists. `input` is what the
+/// command line reads as standard input (`-` for `-gi_file_in`, `-seqid_file_in`, `-dblist_file` or
+/// `-vdblist_file`), what it writes to standard output (`-seqid_file_info`) goes to `output`, what
+/// it writes to standard error (the `Converted ...` and `Created ...` lines too) to `diagnostics`,
+/// and a failure is an error whose message is that text without its last newlines. The files are
+/// written where the command line writes them.
 pub fn run_blastdb_aliastool(
     argv: &[&str],
     input: &mut dyn Read,

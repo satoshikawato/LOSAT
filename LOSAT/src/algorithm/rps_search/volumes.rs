@@ -1226,8 +1226,8 @@ impl RpsVolumeSetup {
     }
 
     /// The files of `volume` (with its frequency ratios when `cbs`, composition-based
-    /// statistics) after LOSAT's checks (`check_files`): `Ok(Err(error))` is NCBI's own error of the
-    /// files, which the caller reports where NCBI's search raises it; `Err` is LOSAT's refusal.
+    /// statistics) after LOSAT's checks (`check_files`): `Ok(Err(error))` is NCBI's own error of
+    /// the files, which the caller reports where NCBI's search raises it; `Err` is LOSAT's refusal.
     /// The profiles' letters come when the search needs them (`ProfileLetters`). A volume that this
     /// set-up has checked opens as `reopen` opens it where its files are still those it checked
     /// (asked after they are open), and NCBI's own errors of them come again where each search

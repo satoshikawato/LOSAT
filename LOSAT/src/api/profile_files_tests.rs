@@ -73,7 +73,8 @@ fn with_far_hits(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// The `.rps` file `bytes` with the lowest score there is for the letter O in every row. No query
-/// here, nor a frame of one, has the letter, so a search without the check reports what it reports on `bytes`.
+/// here has the letter, nor a frame of one, so a search without the check reports what it reports
+/// on `bytes`.
 fn with_low_scores(bytes: &[u8]) -> Vec<u8> {
     const O: usize = 26;
     let profiles = number(bytes, 4);

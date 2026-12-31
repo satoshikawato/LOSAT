@@ -158,7 +158,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
         },
         Commands::Blastp(args) => blastp_options(args),
         // Their searches are blastp's engine's, of these arguments (`run::psiblast_args`,
-        // `run::run_local_database`).
+        // `run::search_database`).
         Commands::Psiblast(args) => blastp_options(&args.clone().into_blastp_args()?),
         Commands::Rpsblast(args) => blastp_options(&args.clone().into_blastp_args()?),
         Commands::Blastx(args) => blastx_options(args),

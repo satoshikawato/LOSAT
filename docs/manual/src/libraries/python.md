@@ -116,7 +116,7 @@ Searches release the GIL. Ctrl-C takes effect between query batches (`batches` a
 
 ## Tools
 
-`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` take CLI words plus `input=` (text or bytes for stdin) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`), matching the `losat` command (`-xmlhelp` runs on the command line only).
+`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` take CLI words plus `input=` (text or bytes for stdin) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`), matching the `losat` command, except that `-xmlhelp` is refused.
 
 Use `input=` for in-memory FASTA databases (`makeblastdb` requires `-title` with stdin), `blastdbcmd -entry_batch -`, in-memory masking, profile file lists (`makeprofiledb -in - -out NAME`), ID lists (`blastdb_aliastool -seqid_file_in - -seqid_file_out FILE`), and [`-outfmt 11` archive reformatting](#re-formatting-a-saved-archive). For `rpsbproc`, omit `-i` to process an `rpsblast` or `rpstblastn` `-outfmt 11` archive in memory; `-d` sets the folder with its domain data files. By default `blastdbcheck` checks a random sample of up to 200 sequences in each volume; `-full` checks every sequence ([what it tests](../programs/blastdbcheck.md#what-it-tests)). A database that fails the check raises `SearchError`, whose `output_bytes` holds the report.
 

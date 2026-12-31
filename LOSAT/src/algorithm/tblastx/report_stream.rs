@@ -62,13 +62,11 @@
 //!   the batch's report call before it writes (a `-subject` record without a
 //!   tabular id, `tabular_subject_ids`; with `-db` a sequence's stored data as the reports read
 //!   it, `database::reported_subjects`: the header, the stored title, the tabular id, the parsed
-//!   Seq-ids, two sequences that the reports would join, a load that NCBI's places give another
-//!   sequence; the refusals of the pairwise formats, `anchored::refuse_pairwise_reports`), and
+//!   Seq-ids; the refusals of the pairwise formats, `anchored::refuse_pairwise_reports`), and
 //!   those that the loop meets between the batch's search and its reports
-//!   (`BatchReports::write_before_refusal`: the titles' reading, a `-db` sequence with the id of
-//!   a query under `-parse_deflines`, `common::database::refuse_reported_ids_of_queries`, the
-//!   reported sequences' reads, the prefetch's taxids and taxonomy database, NCBI's taxonomy
-//!   cache, the reports' loads one by one). None is looked for before the search (before
+//!   (`BatchReports::write_before_refusal`: the titles' reading, the reported sequences' reads,
+//!   the prefetch's taxids and taxonomy database, NCBI's taxonomy cache, the reports' loads one
+//!   by one). None is looked for before the search (before
 //!   D-SO-5, the stream was off where one could come after the first batch: `Off::Window`,
 //!   `SubjectIds`, `Unreadable`, `LargeParsed`, `TaxonomyCache`, `Database`, `QueryIds`, and a
 //!   `-db`'s headers were all read before the search). The
@@ -77,9 +75,7 @@
 //!   `check`): the exception of NCBI's merge in a query's section (a query record that is also a
 //!   `-subject` record, `query_anchored::write_section`) is NCBI's error, after the reports of the
 //!   batches before and of the batch's queries before, and the query's report up to its
-//!   description table, without the epilog, as NCBI's; the refusal of a `-db` sequence whose
-//!   generated id (`lcl|Query_N`) is that of a query of its batch (NCBI's scope is the batch's,
-//!   `ResetScopeHistory`) comes before that batch's first byte, after the batches before. With
+//!   description table, without the epilog, as NCBI's. With
 //!   one batch (the first batch takes every query record) the one call is that batch's. LOSAT's
 //!   internal invariant errors and panics are not argued; a write error of the output stops the
 //!   run where it happens (at the end without the stream).
@@ -175,11 +171,9 @@ pub(super) fn check(
         return Err(Off::CustomTabular);
     }
     // Outfmt 1 to 4 are written per batch as outfmt 0 (line RG T3c fix 1): NCBI's exception of a
-    // section's merge comes where NCBI's does (`query_anchored::write_section`), and the refusal of
-    // a `-db` sequence whose generated id is that of a query of its batch
-    // (`anchored::refuse_pairwise_reports`) before that batch's first byte, after the batches
-    // before, as NCBI's error in a later batch's format (DECISIONS T3a-7 (2) of line RG, BLASTN's
-    // and BLASTP's per batch and block).
+    // section's merge comes where NCBI's does (`query_anchored::write_section`), and the refusals
+    // of a batch's description lines (`anchored::refuse_pairwise_reports`) before that batch's
+    // first byte, after the batches before.
     if !(format.is_pairwise() || format.is_tabular()) {
         return Err(Off::Format);
     }

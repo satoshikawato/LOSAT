@@ -28,7 +28,7 @@
 
 use super::x_mb_lookup_par::Words;
 use super::{build_unmasked_ranges, BLAST2NA_MASK};
-use crate::utils::x_hint::prefetch;
+use crate::utils::x_hint::{prefetch, X_HINT};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -51,7 +51,7 @@ const MAX_HALF: usize = 8;
 /// No NCBI counterpart: the word starts that one job of a build on the pool marks.
 const JOB: usize = 1 << 16;
 /// No NCBI counterpart: the words between the prefetch of an element and its marks (`mark`).
-const WAIT: usize = 32;
+const WAIT: usize = if X_HINT { 32 } else { 1 };
 /// No NCBI counterpart: the multipliers of the hashes of `element` and `side_bits`.
 const MULTIPLIER: u64 = 0x9E37_79B9_7F4A_7C15;
 const SIDE_MULTIPLIER: u64 = 0xD6E8_FEB8_6659_FD93;
@@ -194,8 +194,8 @@ fn as_atomic(marks: &mut [u64]) -> &[AtomicU64] {
 }
 
 /// No NCBI counterpart: calls `set(element, bits)` once for each lookup word of `seq` that starts in
-/// `a..b`, with the bits of both sides: of a side whose `half` letters are in the sequence and none
-/// of them ambiguous (another side matches no subject letters). The elements lie anywhere in the
+/// `a..b` and has a side, with the bits of both: a side whose `half` letters are in the sequence and none
+/// of them ambiguous (others match no subject letters). The elements lie anywhere in the
 /// table: each is asked for `WAIT` words before it is set.
 #[inline(always)]
 fn mark(
@@ -212,7 +212,7 @@ fn mark(
     let (mut code, mut run) = (0u64, 0usize);
     // the left bits of the last words, by start, until their right letters are read
     let mut lefts = [0u64; MAX_HALF];
-    // (no bits: a place not yet taken)
+    // (no bits: a place not yet taken, and nothing to set: the threads of a build would share its line)
     let mut waiting = [(0usize, 0u64); WAIT];
     let mut next = 0;
     for i in a.saturating_sub(half)..b - 1 + n {
@@ -233,7 +233,9 @@ fn mark(
                 let at = element(code >> (2 * half), marks.len());
                 prefetch(marks.as_ptr().wrapping_add(at));
                 let (at, bits) = std::mem::replace(&mut waiting[next % WAIT], (at, bits));
-                set(&marks[at], bits);
+                if bits != 0 {
+                    set(&marks[at], bits);
+                }
                 next += 1;
             }
         }
@@ -243,7 +245,9 @@ fn mark(
         }
     }
     for (at, bits) in waiting {
-        set(&marks[at], bits);
+        if bits != 0 {
+            set(&marks[at], bits);
+        }
     }
 }
 

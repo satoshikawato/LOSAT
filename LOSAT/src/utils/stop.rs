@@ -168,6 +168,12 @@ impl<'a> Stop<'a> {
         }
     }
 
+    /// Whether anybody can ask: a long unit is cut into parts with a look before each only then.
+    #[inline]
+    pub(crate) fn can_be_asked(self) -> bool {
+        self.0.is_some()
+    }
+
     /// The search takes `path`: a test asserts that its input reaches it.
     #[cfg(test)]
     pub(crate) fn note(self, path: &'static str) {

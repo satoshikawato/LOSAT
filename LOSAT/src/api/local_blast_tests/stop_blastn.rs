@@ -101,6 +101,27 @@ fn a_stop_in_each_word_finder_leaves_no_trace() {
     });
 }
 
+/// One thread scans a chunk of dc-megablast in one strip, which is cut into parts for the looks: a
+/// stop in the first part leaves the others, and the parts give what the whole strip gives.
+#[test]
+fn a_stop_in_a_dc_megablast_scan_of_one_thread_leaves_the_other_parts() {
+    watched("blastn a_stop_in_a_dc_megablast_scan", || {
+        let a = fixture_sequence("LC738884.fasta");
+        let far = diverged(part(&a, 0, 30_000));
+        for (table, query) in [("hash", 12_000), ("array", 3_000)] {
+            let case = case(&[part(&a, 0, query)], &[&far]);
+            let search = search(1, &["-task", "dc-megablast"]);
+            let path = "disc strip scans";
+            let [[all, scanned]] = times_from_a_stop_at(&search, &case, path, [path]);
+            assert!(all > 2 && scanned == 1, "{table}: {scanned} of {all} parts");
+            let watched = case.inputs().stop(&StopSignal::new());
+            let watched = run_collect(&search, watched, case.formats).expect("search");
+            let alone = run_collect(&search, case.inputs(), case.formats).expect("search");
+            assert_eq!(watched, alone, "{table}");
+        }
+    });
+}
+
 /// Many HSPs of one pair, whose loops have the pool's other threads compute ahead of them, and
 /// several queries against one subject, each query's loops a task of the pool.
 #[test]

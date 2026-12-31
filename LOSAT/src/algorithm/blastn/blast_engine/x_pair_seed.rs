@@ -1560,6 +1560,10 @@ fn run_strips<T: Send>(
 /// list of strips, for nobody else takes one; the seeds go into one list, which `fold` takes
 /// whenever it is full (`FoldedList`), as NCBI extends its full offset array, and once at the end.
 /// Returns the number of strips.
+///
+/// Where the caller can ask the search to stop (`Inputs::stop`), a range is cut into parts of a
+/// 256th of the subject (at least 4,096 words), as `plan_strips` cuts it for a pool: `scan` looks
+/// before each. The parts give the seeds of the whole range in the same order.
 fn run_ranges_alone(
     x: &Inputs<'_>,
     template_length: usize,
@@ -1573,6 +1577,11 @@ fn run_ranges_alone(
         fold,
         fold_ns: timed.then_some(0),
     };
+    let part = if x.stop.can_be_asked() {
+        (x.s_len / 256).max(4096)
+    } else {
+        usize::MAX
+    };
     let t0 = timed.then(std::time::Instant::now);
     let mut strips = 0;
     scan_ranges(
@@ -1582,13 +1591,22 @@ fn run_ranges_alone(
         template_length,
         x.subject_masked,
         |start, end| {
-            let job = StripJob {
-                start,
-                end,
-                s_range: end.saturating_add(template_length),
-            };
-            scan(&job, &mut out);
-            strips += 1;
+            let s_range = end.saturating_add(template_length);
+            let mut from = start;
+            loop {
+                let to = end.min(from.saturating_add(part - 1));
+                let job = StripJob {
+                    start: from,
+                    end: to,
+                    s_range,
+                };
+                scan(&job, &mut out);
+                strips += 1;
+                if to == end {
+                    break;
+                }
+                from = to + 1;
+            }
         },
     );
     if !out.list.is_empty() {

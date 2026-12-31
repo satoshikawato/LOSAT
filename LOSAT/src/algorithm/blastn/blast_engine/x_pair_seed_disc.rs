@@ -33,7 +33,8 @@
 //! trace or window diagnostics. The threads of the stage: those of the pool when the subject's
 //! owner searches it by itself on a pool of two threads or more (one subject, or several one at a
 //! time under LOSAT_X_BNFEWSUBJ); otherwise, with LOSAT_X_BNDCONE, the thread the chunk is on
-//! alone, which scans each range as one strip and folds as it goes (`run_ranges_alone`): a search on one thread, or a subject or
+//! alone, which scans each range as one strip (in parts where the caller can ask the search to
+//! stop) and folds as it goes (`run_ranges_alone`): a search on one thread, or a subject or
 //! chunk that is itself a task of the pool, one of many (`Inputs::one_subject_owner` false; its
 //! stage starts no task and waits for none). A masked subject is scanned in its `seq_ranges` as the reference
 //! scans it, the words of each range with that range's `s_range`. A contiguous table in
@@ -321,6 +322,8 @@ pub(super) fn scan_strip_disc_from<O: SeedOut, const PIECE: bool>(
     if x.stop.asked() {
         return None;
     }
+    #[cfg(test)]
+    x.stop.note("disc strip scans");
     if emit_hoist_on() {
         if timing_env() {
             EMIT_HOIST_STRIPS.fetch_add(1, Ordering::Relaxed);

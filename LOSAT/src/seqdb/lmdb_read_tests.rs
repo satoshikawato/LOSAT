@@ -734,8 +734,8 @@ fn values_of_keys_reads_a_page_once_and_refuses_keys_out_of_order() {
 }
 
 /// The taxid table of a database of many organisms, such as `nt`: 60,000 taxids written by
-/// LOSAT's writer make a tree of three levels, whose lower branch pages have keys of the root on
-/// both sides.
+/// LOSAT's writer make a tree of three levels, whose lower branch pages lie before or after a key
+/// of the root.
 #[test]
 fn values_of_keys_equals_values_in_a_tree_of_three_levels() {
     use crate::writedb::lmdb::{lmdb_file_name, LmdbEnvSettings, WriteDbTaxId};

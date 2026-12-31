@@ -7,6 +7,7 @@ import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordIds, recordKeys, type MessagePlace
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import { SessionFile } from '../../src/application/session-file';
 import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { Store } from '../../src/application/store';
@@ -991,7 +992,7 @@ describe('archiveOf', () => {
 
   // blast_formatter refuses a PHI-BLAST search's -outfmt 11 (WUX-WEB-PHI), which stays an output of the run as written.
   it("says that blast_formatter cannot read a PHI-BLAST search's archive, stored or lost; its file is served as 11", () => {
-    const unreadable = { unreadable: PHI_WHY.slice(0, -1) };
+    const unreadable = { unreadable: PHI_WHY.slice(0, -1), remedy: 'run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search)' };
     for (const argv of [PHI_ARGV, ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern=p.pat']]) {
       const phi = view({ argv });
       expect(archiveOf(phi)).toEqual(unreadable);
@@ -1010,6 +1011,21 @@ describe('archiveOf', () => {
     const psi = view({ argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-num_iterations', '2'] });
     expect(archiveOf(psi)).toEqual({ output: ARCHIVE_STREAM });
     expect(formatProblem(psi, '5')).toBeUndefined();
+  });
+
+  // A session file only names the database of a run (domain/saved-session-runs.ts), and the archive has no letters of it.
+  it('says that a run opened from a session file is without its database; its file is served as 11', () => {
+    const searched = view();
+    const database = { name: 'mydb/nr', kind: 'protein', fileCount: 1, totalBytes: 9, files: [], taxdb: false, sqlite: false } as const;
+    const inSession: RunView = { ...searched, snapshot: { ...searched.snapshot, number: 3, database } };
+    const opened: RunView = { ...searched, snapshot: { ...searched.snapshot, number: 3, database: { ...database, notHeld: true } } };
+    expect(formatProblem(inSession, '5')).toBeUndefined();
+    expect(['0', '6', '7', '11'].map((value) => formatProblem(opened, value))).toEqual([undefined, undefined, undefined, undefined]);
+    expect(formatSourceOf(opened, '11')).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveProblemParts(formatProblem(opened, '5')!, opened).map((part) => part.text).join('')).toBe(
+      'Other formats cannot be made from this run: blast_formatter needs the files of the database, and run 3 was opened from a session file, which does not have those of mydb/nr. ' +
+        'To get another format, run the search again (Edit Search asks for the database).',
+    );
   });
 
   it('gives none for a run that is not a completed search with a result', () => {
@@ -1724,6 +1740,9 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
   });
 });
 
+/** "Save session" and "Open session…" of the panel, which these tests do not use. */
+const noSession = () => new SessionFile(() => Promise.reject(new Error('not used')));
+
 describe('what a run read otherwise than its record tables (ResultsPanel)', () => {
   // Review 2 of WPUB-DB-READ (2026-12-26): each draw of the panel compared all records of a role up to four times.
   it('is told for each role from one pass over its records', async () => {
@@ -1754,7 +1773,7 @@ describe('what a run read otherwise than its record tables (ResultsPanel)', () =
     await results.open('r1');
     // The chosen HSP's alignment is read by now: a panel measures the page at each change of the results.
     await settle();
-    const props = { coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), marks: NO_MARKS, runs: [view] };
+    const props = { session: noSession(), coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), marks: NO_MARKS, runs: [view] };
     // Its setup listens to the document.
     vi.stubGlobal('document', new EventTarget());
     const { state, stop } = runSetup<{ readonly readDiffs: typeof said; view: string }>(ResultsPanel, () => props);
@@ -1786,7 +1805,7 @@ describe("the Run select's options (ResultsPanel)", () => {
     const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
     // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
     const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
-    const html = await renderHtml(ResultsPanel, { coordinator, results, files: pageFiles(), runs, marks: NO_MARKS });
+    const html = await renderHtml(ResultsPanel, { coordinator, results, files: pageFiles(), session: noSession(), runs, marks: NO_MARKS });
     expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');

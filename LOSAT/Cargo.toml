@@ -226,13 +226,18 @@ panic = "abort"
 opt-level = 3
 
 # Optimized test code; the test profile keeps the dev profile's debug assertions
-# and overflow checks. CI builds it at opt-level 3 (CARGO_PROFILE_TEST_* in
-# .github/workflows/ci.yml and platform-checks.yml): the tests ran 5 % faster than at
-# level 1. Line tables only: they cut the build by a fifth, and with full debug
-# information the wasm32 test binary passed the 1 GiB that Node compiles (#2285).
+# and overflow checks. The workflows build with these settings; none sets its own, but
+# dev-quick.yml for one text test. The rustc of the unit tests alone takes most of the 16 GB of
+# GitHub's Linux runner (peaks with 4 jobs, 2026-12-30): 14.0 GB as set here, 16.2 GB with line
+# tables; at opt-level 3 with line tables 16.3 GB, and 18.3 GB with the default LTO within the
+# crate and 16 codegen units. A panic still names its file and line; a backtrace names functions
+# only (CARGO_PROFILE_TEST_DEBUG=line-tables-only gives it lines). With full debug information the
+# wasm32 test binary passed the 1 GiB that Node compiles (#2285).
 [profile.test]
 opt-level = 1
-debug = "line-tables-only"
+debug = false
+lto = "off"
+codegen-units = 64
 
 # Lint levels of every target of the package (lib, bins, tests, examples).
 # A lint is allowed here only with a reason. A single place that keeps a lint's shape on purpose

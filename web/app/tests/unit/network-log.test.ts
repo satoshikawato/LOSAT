@@ -11,7 +11,7 @@ import { createServer, type Server } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { setTimeout as pause } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { Markers, NetworkLog, REPORTS } from '../e2e/support/network-log';
+import { BROWSERS_OWN, Markers, NetworkLog, REPORTS } from '../e2e/support/network-log';
 import { E2E_ORIGIN } from '../e2e/support/origin';
 
 const MARKER = 'privatemarkerword';
@@ -32,9 +32,9 @@ afterEach(async () => {
   site.close();
 });
 
-/** Posts `body` to `url` through the proxy, its headers first and the body once the proxy could have answered them; returns the answer. */
-async function post(url: string, body: string): Promise<string> {
-  const socket = connect(Number(new URL(net.proxy.server).port), '127.0.0.1');
+/** Posts `body` to `url` through the proxy of `through`, its headers first and the body once the proxy could have answered them; returns the answer. */
+async function post(url: string, body: string, through = net): Promise<string> {
+  const socket = connect(Number(new URL(through.proxy.server).port), '127.0.0.1');
   let answer = '';
   socket.on('data', (chunk: Buffer) => (answer += chunk.toString()));
   // The proxy may have closed the connection as the body is sent.
@@ -45,6 +45,14 @@ async function post(url: string, body: string): Promise<string> {
   socket.write(body);
   await closed;
   return answer.split('\r\n')[0]!;
+}
+
+/** Asks `through` for a tunnel to `host`, as a browser does for https. */
+async function tunnel(through: NetworkLog, host: string): Promise<void> {
+  const socket = connect(Number(new URL(through.proxy.server).port), '127.0.0.1');
+  socket.resume();
+  socket.write(`CONNECT ${host} HTTP/1.1\r\nHost: ${host}\r\n\r\n`);
+  await once(socket, 'close');
 }
 
 /** Asks `through` for `url` as a browser asks its proxy, with the header lines `more`; returns the answer. */
@@ -110,6 +118,27 @@ describe("a proxy that has the port of another test's stopped site", () => {
 
   it('still reports what its own browser asks of that address', async () => {
     expect(await ask(net, `${net.proxy.server}/release.json`)).toContain('403');
+    expect(net.take()).toEqual([expect.objectContaining({ check: 'allow-list', seenBy: 'proxy' })]);
+  });
+});
+
+describe('the tunnels that a browser opens for itself', () => {
+  it('are left out for that browser alone, by their whole address; the reports of the policy still name the host', async () => {
+    const edge = await NetworkLog.start(new Markers([MARKER]), BROWSERS_OWN['msedge']);
+    try {
+      await tunnel(edge, 'edge.microsoft.com:443');
+      expect(edge.take()).toEqual([]);
+      for (const host of ['edge.microsoft.com:8443', 'losat.edge.microsoft.com:443', 'elsewhere.example:443']) {
+        await tunnel(edge, host);
+        expect(edge.take(), host).toEqual([expect.objectContaining({ check: 'allow-list', seenBy: 'proxy' })]);
+      }
+      const report = { 'csp-report': { 'effective-directive': 'connect-src', 'blocked-uri': 'https://edge.microsoft.com/' } };
+      await post(`${E2E_ORIGIN}${REPORTS}`, JSON.stringify(report), edge);
+      expect(edge.take()).toEqual([expect.objectContaining({ check: 'allow-list', seenBy: 'policy' })]);
+    } finally {
+      await edge.stop();
+    }
+    await tunnel(net, 'edge.microsoft.com:443');
     expect(net.take()).toEqual([expect.objectContaining({ check: 'allow-list', seenBy: 'proxy' })]);
   });
 });

@@ -516,7 +516,7 @@ binding は API が持つものを Python の形にするだけで、engine の�
 - `makeblastdb(*words, input=b"")`、`blastdbcmd(*words)`：`ToolOutput`（`bytes`、`text`、`diagnostics`）を返す。失敗は `SearchError`、引数の誤りは `ArgumentError`。
 
 ### 13.7 残ること
-- ~~`-db` のバッチごとの再利用：`run_batches` はバッチごとにデータベースを開き直す（§11.3 の測定の続き）。taxonomy データベースについて NCBI が 1 回だけ書くメッセージも、読むバッチごとに出る。~~ 線 LIB-SESSION PR A（#2431）で解決した：1 回の呼び出しはデータベースを 1 度だけ開き、taxonomy データベースを開くときのメッセージも 1 回だけ出る。`Offset error at end of taxdb file.` は、最後の項目を引くバッチごとに出る。
+- ~~`-db` のバッチごとの再利用：`run_batches` はバッチごとにデータベースを開き直す（§11.3 の測定の続き）。taxonomy データベースについて NCBI が 1 回だけ書くメッセージも、読むバッチごとに出る。~~ 線 LIB-SESSION PR A（#2431）で解決した：1 回の呼び出しはデータベースを 1 度だけ開き、taxonomy データベースを開くときのメッセージも 1 回だけ出る。`taxdb.btd` が `taxdb.bti` より短いときの LOSAT の警告も 1 回だけ出る。
 
 ## 14. 公開の準備（2026-11-06）
 
@@ -688,6 +688,7 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 | 項目 | Rust（`losat::api`） | Python（`pylosat`） | NCBI の対応物 | 受け入れ条件 |
 |---|---|---|---|---|
 | DB の道具 3 つ | `run_makeprofiledb`、`run_blastdb_aliastool`、`run_blastdbcheck`。形は `run_makembindex` と同じ（引数の語、標準入力の代わりの reader、標準出力と標準エラーの代わりの writer） | `makeprofiledb`、`blastdb_aliastool`、`blastdbcheck` | `makeprofiledb.cpp:1920-1923`、`blastdb_aliastool.cpp:704-707`、`blastdbcheck.cpp:1555-1559` の `main` | 作る file、標準出力、標準エラー、失敗の文が、同じ commit のコマンドラインと一致する。`blastdbcheck` の無作為抽出は呼び出しごとに変わるので、抽出の無い検査で比べる |
+| `rpsbproc` | `run_rpsbproc`。形は `run_blast_formatter` と同じ。ドメインのデータファイルはディスクから読む | `rpsbproc` | `rpsbproc_main.cpp:1870`（RpsbProc 0.5.1）の `main` | 標準出力、標準エラー、`-o` の file、失敗の文が、同じ commit のコマンドラインと一致する |
 
 LOSAT Web には足さない。
 

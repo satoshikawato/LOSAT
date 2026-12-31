@@ -429,7 +429,7 @@ export interface StrategyInputs {
   /**
    * The range of `query` that the run searches, where the strategy stores one: as `-query_loc` counts it (from 1, `to` included),
    * for each of its records; without `to`, to the end of the record. Not there where the argv gives `-query_loc` itself. It is to
-   * be shown, not put into an argv: it can be a range that `-query_loc` refuses (10 to 10, "range cannot be empty").
+   * be shown, not put into an argv.
    */
   readonly queryRange?: { readonly from: number; readonly to: number | undefined };
   readonly subject?: Blob;

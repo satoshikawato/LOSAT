@@ -5,10 +5,11 @@
 //! letters of FASTA input into masking information, `makembindex` writes the megablast index
 //! of a BLAST database or of FASTA input, `makeprofiledb` builds a database of profiles,
 //! `blastdb_aliastool` writes alias files and binary id lists, `blastdbcheck` checks BLAST
-//! databases, and `blast_formatter` writes the reports of a BLAST archive (`-outfmt 11`) again.
-//! They take the command line's words, read the caller's reader where the command line reads its
-//! standard input, and write what it writes, to the caller's writers; none touches the process's
-//! standard streams.
+//! databases, `blast_formatter` writes the reports of a BLAST archive (`-outfmt 11`) again, and
+//! `rpsbproc` writes the conserved domains, superfamilies and sites of an rpsblast or rpstblastn
+//! result. They take the command line's words, read the caller's reader where the command line
+//! reads its standard input, and write what it writes, to the caller's writers; none touches the
+//! process's standard streams.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1360-1363
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1295-1298
@@ -21,6 +22,7 @@
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:704-707
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1555-1559
 //! NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:588-592
+//! NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:1853-1871
 #![warn(missing_docs, unused)]
 
 use std::ffi::OsString;
@@ -325,6 +327,35 @@ pub fn run_blast_formatter(
     )
 }
 
+/// Runs `rpsbproc` with the words after the program name, as on the command line: as
+/// [`run_dustmasker`], for the conserved domains, superfamilies and sites of an rpsblast or
+/// rpstblastn result (`-i`, a BLAST archive or BLAST XML). `input` is what the command line reads
+/// as standard input (the result without `-i`), what it writes to standard output (the report
+/// without `-o`) goes to `output`, what it writes to standard error (its progress lines too, not
+/// with `-q`) to `diagnostics`, and a failure is an error whose message is that text without its
+/// last newlines. The data files (`cddid.tbl`, ...) are read from the disk, from `data` in the
+/// folder of `-d`, or that folder; without `-d` they are looked for where the command line looks:
+/// in `data` of the working directory, in the working directory, then at the folder of the
+/// process's program, which is the caller's program here, so give `-d`.
+///
+/// Unlike the command line, where a failed read ends the input as NCBI's does, a read of the result
+/// that fails (`input`'s, or the file's of `-i`) ends the call with an error that names it, after
+/// the sessions read before it: the report is not cut without a word.
+pub fn run_rpsbproc(
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    run_tool(
+        crate::cli::reader::run_rpsbproc_with,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1041
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1134-1136
 /// Runs `makeblastdb` with the words after the program name, as on the command line, which
@@ -556,8 +587,7 @@ fn makeblastdb_started(
     // (`ncbi_app::print`: exit status 6 and its text on the diagnostics).
     if let Some(text) = crate::cli::ncbi_version_request(words()) {
         let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
-        // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
-        diag.ignore_sigpipe();
+        diag.in_a_callers_process();
         let status = crate::ncbi_app::print(output, text.as_bytes(), &mut diag);
         drop(diag);
         return (status, outcome(status, recorded.bytes));
@@ -587,8 +617,7 @@ fn makeblastdb_started(
         }
     };
     let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
-    // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
-    diag.ignore_sigpipe();
+    diag.in_a_callers_process();
     let read = crate::ncbi_app::read(
         tool,
         &words,
@@ -601,7 +630,9 @@ fn makeblastdb_started(
     drop(diag);
     let args = match read {
         Ok(args) => args,
-        Err(crate::ncbi_app::ReadEnd::Exit(0)) => return (0, Ok(())),
+        Err(crate::ncbi_app::ReadEnd::Exit(0)) => {
+            return ended_well(&opened.target, recorded, tool)
+        }
         // The help on `output` failed: the run's end, as the version's above.
         Err(crate::ncbi_app::ReadEnd::WriteFailed(status)) => {
             return (status, outcome(status, recorded.bytes))
@@ -617,7 +648,7 @@ fn makeblastdb_started(
     // (`cli::main_entry`).
     if dryrun {
         return match opened.start.settings() {
-            Ok(_) => (0, Ok(())),
+            Ok(_) => ended_well(&opened.target, recorded, tool),
             Err(reason) => (1, Err(refused(recorded, reason.as_bytes()))),
         };
     }
@@ -672,5 +703,26 @@ fn makeblastdb_started(
         (input, output, &mut recorded),
         files,
     );
+    if status == 0 {
+        return ended_well(&opened.target, recorded, tool);
+    }
+    (status, outcome(status, recorded.bytes))
+}
+
+/// The end of a makeblastdb run whose exit status is 0: a failed write where the file of `-logfile`
+/// (`target`) did not take a post of the configuration load, as on the command line
+/// (`cli::log_end`: `BLAST failed to write output`, exit status 6).
+fn ended_well(
+    target: &DiagTarget,
+    mut recorded: Recorded<'_>,
+    tool: &'static crate::ncbi_app::Tool,
+) -> (i32, Result<(), Error>) {
+    if !target.write_failed() {
+        return (0, Ok(()));
+    }
+    let mut diag = crate::ncbi_app::Diag::new(target, &mut recorded, tool);
+    diag.in_a_callers_process();
+    let status = diag.write_failure();
+    drop(diag);
     (status, outcome(status, recorded.bytes))
 }

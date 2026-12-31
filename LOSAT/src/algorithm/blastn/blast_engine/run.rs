@@ -83,7 +83,7 @@ use crate::report::record::QueryNames;
 // EXPERIMENT (LOSAT_X_BNSTORE): the subjects' letters read from the records or from packed subjects.
 use super::super::x_subject_store::{
     x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, PackedRecords,
-    SubjectLetters,
+    SubjectLetters, XRangeLetters,
 };
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
@@ -9600,7 +9600,10 @@ struct BlastnSubjectRef<'a> {
     /// EXPERIMENT (LOSAT_X_BNSTORE): the packed subject of a subject set's record that keeps
     /// no letters: its lowercase masks and the traceback's BLASTNA letters come from it.
     store: Option<&'a PackedNucleotide>,
-    /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
+    /// EXPERIMENT (LOSAT_X_BNTBRANGE): a subject set's record decoded for its traceback in the
+    /// ranges of its HSPs only (`traceback_subject::trace_record`), in place of `blastna`.
+    x_ranges: Option<&'a XRangeLetters>,
+    /// EXPERIMENT (LOSAT_X_BNTBRANGE): with the letters decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
     /// `database::traceback_listed` traces the sequence again whole (a subject set's record:
     /// `traceback_subject::trace_record`). `None` otherwise.
@@ -9691,6 +9694,7 @@ impl<'a> BlastnSubjectRef<'a> {
             packed: SubjectPacked::InBlock(packed),
             letters: Some(record.seq()),
             blastna: None,
+            x_ranges: None,
             store: None,
             x_fenced: None,
             block: None,
@@ -9705,6 +9709,7 @@ impl<'a> BlastnSubjectRef<'a> {
             packed: SubjectPacked::InBlock(store.packed()),
             letters: None,
             blastna: None,
+            x_ranges: None,
             store: Some(store),
             x_fenced: None,
             block: None,

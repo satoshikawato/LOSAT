@@ -2348,7 +2348,7 @@ fn a_traceback_start_far_outside_its_context_aligns_on_a_long_subject() {
         let start: traceback_hsp::TraceStart = (q_start, s_start, shift, s_len, s_adj);
         let (qs, qe, ss, se, score, _, ops) = greedy_gapped_alignment_with_traceback(
             query,
-            traceback_hsp::adjusted_subject(&subject, &start),
+            traceback_hsp::adjusted_subject((&subject, 0), &start),
             q_start,
             s_adj,
             1,

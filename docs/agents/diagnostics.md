@@ -2177,13 +2177,15 @@ Rebuilding less:
   `-subject` (perf/spd-rm-5): a record of 1 Mi bases or more takes the same ranges, fences and second traceback
   (`blastn/blast_engine/traceback_subject.rs` `trace_record`); NCBI has such a record whole. Before, every query batch
   decoded the whole record again for its traceback, and an `-ungapped` search once more for the re-evaluation of its
-  HSPs (`prelim_subject.rs` `finish_ungapped_prelim`, now the ranges too, one after the other without the bases
-  between, `x_subject_store.rs` `XRangeLetters`: the preliminary stage's tables are held there, and a mapped buffer of
-  the record's length came on top of the free room that the whole letters took). The letters come from the packed subject
-  (`LOSAT_X_BNSTORE`) or from the record's letters (`-subject_loc`, `-outfmt 11`), in pieces of 128 Ki bases on the
-  search pool (`blastn/x_subject_store.rs` `x_blastna_ranges`). Tests: `tests/blastn_subject_ranges.rs` (every task,
-  `-ungapped` and `-subject_loc`, one and four threads, also with `LOSAT_X_BNTBRANGEPAD=16`), the unit test of
-  `x_blastna_ranges`. @@NUM@@
+  HSPs (`prelim_subject.rs` `finish_ungapped_prelim`, now the ranges too). The ranges with their fences lie one after
+  the other without the bases between (`x_subject_store.rs` `XRangeLetters`), in a buffer never longer than the whole
+  letters: these took the free room that a table of the preliminary stage leaves, and a mapped buffer of the record's
+  length came on top of that room (measured: +3 MB max RSS). So an HSP is read from its range's bytes, its subject
+  offsets counted from their start (`TraceLetters::around`), and `AdjustSubjectRange`'s range is cut to them
+  (`traceback_hsp.rs` `prepare_traceback`). The letters come from the packed subject (`LOSAT_X_BNSTORE`) or from the
+  record's letters (`-subject_loc`, `-outfmt 11`), in pieces of 128 Ki bases on the search pool. Tests:
+  `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also with
+  `LOSAT_X_BNTBRANGEPAD=16`), the unit test of `XRangeLetters`. @@NUM@@
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume

@@ -22,6 +22,7 @@ use super::{
     BlastnTiming, ContextKarlin, IndexMethod, QueryContext, TreeHsp,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
+use crate::algorithm::blastn::x_subject_store::TraceLetters;
 
 /// The values of one subject's search that its traceback reads: these two steps, the traceback
 /// loop (`traceback_list`), the traceback of one HSP (`traceback_hsp`) and the subject's side
@@ -38,7 +39,7 @@ pub(super) struct TracebackCtx<'a> {
     pub(super) s_idx: usize,
     pub(super) s_id: &'a str,
     /// The subject's letters in blastna.
-    pub(super) s_seq_blastna: &'a [u8],
+    pub(super) s_seq_blastna: TraceLetters<'a>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): the subject's fence flag (`alignment::x_fence`), `None`
     /// unless its letters are decoded in ranges.
     pub(super) x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
@@ -165,7 +166,7 @@ pub(super) fn traceback_post_purge(
         let ctx = &query_contexts[context_idx];
         let query = context_query(encoded_query_concat_blastna, ctx);
         let query_nomask = context_query(encoded_query_concat_nomask, ctx);
-        let s_seq_eval = s_seq_blastna;
+        let s_seq_eval = s_seq_blastna.around(hit.internal_s_offset_0);
         let reeval_start = if timing_enabled {
             Some(std::time::Instant::now())
         } else {

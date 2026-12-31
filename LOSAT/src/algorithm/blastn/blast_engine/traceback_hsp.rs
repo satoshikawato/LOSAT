@@ -108,44 +108,55 @@ pub(super) fn prepare_traceback(
     );
     let mut trace_q_start = prelim.seed_qs;
     let mut trace_s_start = prelim.seed_ss;
+    // The letters the HSP is read from: the subject's, or those of the HSP's range, whose offsets
+    // start at `s_from`.
+    let (s_letters, s_from) = s_seq_blastna.around(prelim.prelim_ss);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-460
     if trace_q_start == 0 && trace_s_start == 0 {
         let (q_start, s_start) = blast_get_offsets_for_gapped_alignment(
             query.buf,
-            s_seq_blastna,
+            s_letters,
             query.at(prelim.prelim_qs),
             query.at(prelim.prelim_qe),
-            prelim.prelim_ss,
-            prelim.prelim_se,
+            prelim.prelim_ss - s_from,
+            prelim.prelim_se - s_from,
             score_matrix,
         )?;
         trace_q_start = (q_start as isize - query.start as isize) as i32;
-        trace_s_start = s_start;
+        trace_s_start = s_start + s_from;
     } else {
         let (q_start, s_start) = blast_get_start_for_gapped_alignment_nucl(
             query,
-            s_seq_blastna,
+            s_letters,
             prelim.prelim_qs,
             prelim.prelim_qe,
-            prelim.prelim_ss,
-            prelim.prelim_se,
+            prelim.prelim_ss - s_from,
+            prelim.prelim_se - s_from,
             trace_q_start,
-            trace_s_start,
+            trace_s_start - s_from,
         );
         trace_q_start = q_start;
-        trace_s_start = s_start;
+        trace_s_start = s_start + s_from;
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:466-472
     let mut trace_s_start_adj = trace_s_start as i32;
     let mut adjusted_s_len = s_seq_blastna.len() as i32;
-    let start_shift = adjust_subject_range(
+    let mut start_shift = adjust_subject_range(
         &mut trace_s_start_adj,
         &mut adjusted_s_len,
         trace_q_start,
         query.len,
     );
+    // EXPERIMENT (LOSAT_X_BNTBRANGE): the part of that range in the letters of the HSP's range,
+    // which end with a fence where the subject goes on: an alignment that reaches a cut end meets
+    // the fence first, and the subject is traced again whole. (On whole letters nothing is cut.)
+    let cut = (s_from as i32 - start_shift).max(0);
+    let range_end = (start_shift + adjusted_s_len).min((s_from + s_letters.len()) as i32);
+    start_shift += cut;
+    trace_s_start_adj -= cut;
+    adjusted_s_len = range_end - start_shift;
 
     Some((
         trace_q_start,
@@ -157,17 +168,22 @@ pub(super) fn prepare_traceback(
 }
 
 /// NCBI's `adjusted_subject` and `adjusted_s_length` of the traceback that starts at `start`, on
-/// the subject `s_seq` (`AdjustedSubject`): the whole subject, the pointer at `start_shift`, which
+/// the subject's letters `(s_seq, s_from)` that the HSP is read from (`AdjustedSubject`;
+/// `TraceLetters::around`): the whole subject, or the HSP's range of it, the pointer at
+/// `start_shift`, which
 /// is 0 or `s_offset - max_extension_left > 0` (never below 0, past the subject's end for a start
 /// far before its context), and the signed length.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:466-469
 #[inline]
-pub(super) fn adjusted_subject<'a>(s_seq: &'a [u8], start: &TraceStart) -> AdjustedSubject<'a> {
+pub(super) fn adjusted_subject<'a>(
+    (s_seq, s_from): (&'a [u8], usize),
+    start: &TraceStart,
+) -> AdjustedSubject<'a> {
     let &(_, _, start_shift, adjusted_s_len, _) = start;
     AdjustedSubject {
         buf: s_seq,
-        start: start_shift as usize,
+        start: start_shift as usize - s_from,
         len: adjusted_s_len,
     }
 }
@@ -203,7 +219,7 @@ pub(super) fn greedy_trace_call(
             encoded_query_concat_blastna,
             &query_contexts[prelim.context_idx as usize],
         ),
-        adjusted_subject(s_seq_blastna, start),
+        adjusted_subject(s_seq_blastna.around(prelim.prelim_ss), start),
         q_start,
         s_start,
         reward,
@@ -250,9 +266,10 @@ pub(super) fn dp_trace_call(
         in_context(adjusted_s_len),
         in_context(s_start),
     );
+    let (s_letters, s_from) = s_seq_blastna.around(prelim.prelim_ss);
     extend_gapped_heuristic_with_traceback_with_scratch(
         encoded_queries_blastna[prelim.context_idx as usize],
-        &s_seq_blastna[start_shift..start_shift + adjusted_s_len],
+        &s_letters[start_shift - s_from..start_shift - s_from + adjusted_s_len],
         q_start,
         s_start,
         1,
@@ -756,11 +773,12 @@ pub(super) fn trace_build_hsp(
     // into the query (`mask_query_letters`) these slices alias.
     // A dynamic-programming HSP lies in its context (`dp_trace_call`).
     let (matches, mismatches, gaps, gap_letters, aln_len) = if use_dp {
+        let (s_letters, s_from) = s_seq_blastna.around(prelim.prelim_ss);
         let (matches, mismatches, gaps, gap_letters) = stats_from_edit_ops(
             q_seq_nomask_blastna,
-            s_seq_blastna,
+            s_letters,
             final_qs as usize,
-            final_ss,
+            final_ss - s_from,
             &edit_ops,
         );
         (

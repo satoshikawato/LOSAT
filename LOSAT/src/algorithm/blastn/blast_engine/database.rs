@@ -1881,6 +1881,7 @@ fn block_subject<'a>(
         packed,
         letters: None,
         blastna: None,
+        x_ranges: None,
         store: None,
         x_fenced: None,
         block: Some(block),
@@ -2525,6 +2526,7 @@ fn x_listed_subject<'a>(
         letters: None,
         // The kernel's BLASTNA has no sentinel bytes.
         blastna: Some(&blastna[1..=length]),
+        x_ranges: None,
         store: None,
         x_fenced: fenced,
         block: None,

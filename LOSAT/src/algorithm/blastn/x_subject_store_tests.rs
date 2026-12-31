@@ -324,10 +324,10 @@ fn the_word_counts_read_the_packed_records() {
     assert!(counts(Some(&packed)) == want);
 }
 
-/// `x_blastna_ranges` gives the letters of the whole decode inside the ranges, a fence before and
-/// after each range within the record and zero elsewhere, from the packed subject and from the
-/// letters, on one thread and on a pool (ranges of several pieces, `RANGE_PIECE`); `XRangeLetters`
-/// gives the letters of the range that holds a base.
+/// `XRangeLetters` gives for a base in one of the ranges the letters of that range as the whole
+/// decode has them, with a fence before and after the range within the record, from the packed
+/// subject and from the letters, on one thread and on a pool (ranges of several pieces,
+/// `RANGE_PIECE`); it holds no more bytes than the record has bases.
 #[test]
 fn a_record_in_ranges_has_the_whole_records_letters_there() {
     let mut rng = Rng(0x5eed_4a11);
@@ -351,27 +351,28 @@ fn a_record_in_ranges_has_the_whole_records_letters_there() {
         }
         sets.push(short);
         for ranges in sets {
-            let mut want = vec![0u8; long];
-            for &(from, to) in &ranges {
-                want[from..to].copy_from_slice(&whole[from..to]);
-                if from > 0 {
-                    want[from - 1] = FENCE_SENTRY;
-                }
-                if to < long {
-                    want[to] = FENCE_SENTRY;
-                }
-            }
             for threads in [1, 4] {
                 with_search_pool(threads, "blastn", |pool| {
-                    let packed = x_blastna_ranges(Some(&store), None, long, &ranges, pool);
-                    let kept = x_blastna_ranges(None, Some(&seq), long, &ranges, pool);
-                    assert!(packed == want, "packed, {threads} threads, {ambiguous}");
-                    assert!(kept == want, "letters, {threads} threads, {ambiguous}");
                     for (store, seq) in [(Some(&store), None), (None, Some(&seq[..]))] {
-                        let compact = XRangeLetters::new(store, seq, ranges.clone(), pool);
+                        let ranged = XRangeLetters::new(store, seq, long, &ranges, pool);
+                        assert!(ranged.letters.len() <= long);
+                        assert_eq!(TraceLetters::InRanges(&ranged).len(), long);
                         for &(from, to) in &ranges {
+                            let (first, end) = (from.saturating_sub(1), (to + 1).min(long));
+                            let mut want = whole[first..end].to_vec();
+                            if from > 0 {
+                                want[0] = FENCE_SENTRY;
+                            }
+                            if to < long {
+                                want[to - first] = FENCE_SENTRY;
+                            }
                             for at in [from, (from + to) / 2, to - 1] {
-                                assert_eq!(compact.range_of(at), (&whole[from..to], from));
+                                let (got, got_from) = ranged.range_of(at);
+                                assert_eq!(got_from, first);
+                                assert!(
+                                    got == want,
+                                    "{from}..{to}, {threads} threads, {ambiguous}"
+                                );
                             }
                         }
                     }

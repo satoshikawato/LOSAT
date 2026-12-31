@@ -24,6 +24,8 @@ const DEAD_FILES = `(() => {
 })();`;
 
 async function openWithDeadFiles(page: Page): Promise<void> {
+  // A listener that stays keeps Firefox's own file dialog away, as settings.spec.ts says.
+  page.on('filechooser', () => undefined);
   await page.addInitScript(DEAD_FILES);
   await page.context().route(/\/assets\/data-worker-[^/]*\.js/, async (route) => {
     const response = await route.fetch();

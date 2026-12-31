@@ -2047,9 +2047,9 @@ export class SearchDraft {
    * What `applySettings` with `run` does with the inputs of the form: which roles keep their FASTA and which options their files,
    * because they are what the run read, and what goes for good, which none of `runs`, the searches of the session, has read (a
    * run gives back what it read). An input that cannot be read (a file that changed on the disk) is neither. `counts` is what
-   * the engine says of the counts that the run read (`RunRecord.windowMasker`). Rejects where a part of LOSAT fails, and with the
-   * reason of `signal`, after which no reading begins. No time limit ends the wait for a file on a disk that does not answer:
-   * `signal` does, and the user who takes the file out of the form.
+   * the engine says of the counts that the run read (`RunRecord.windowMasker`). Rejects where a part of LOSAT fails. No time
+   * limit ends the wait for a file on a disk that does not answer: the user does, who takes the file out of the form, or for whom
+   * `signal` is given. The caller waits for no answer then, and no reading begins any more.
    */
   async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[], signal: AbortSignal, counts?: CountsUse): Promise<RunInputs> {
     // A run that printed the help or the version read no input, so the form keeps its own.
@@ -2060,10 +2060,9 @@ export class SearchDraft {
       filteringDb: run.filteringDb !== undefined,
       strategy: strategyNameOf(this.state.get().extra[program]) !== undefined,
     });
-    await this.filesRead(takes, signal);
+    await this.filesRead(takes);
     if (run.prints !== undefined) {
       const files = await this.filesOf(run, counts, signal);
-      signal.throwIfAborted();
       return { kept: ROLES, unsearched: this.unsearchedStrategy(run, files.files), ...files, of: inputsOf(this.state.get(), run) };
     }
     const searched = [run, ...runs].flatMap(({ query, subject }) => [query, subject]);
@@ -2075,7 +2074,7 @@ export class SearchDraft {
     const longest = searched.reduce((most, input) => Math.max(most, inputSize(input)), 0) + COMPRESSED_MORE;
     const wanted = ({ status, origin, size }: DraftSource) => status === 'indexing' && (origin === 'paste' || size <= longest);
     const isRead = () => ROLES.some((role) => this.role(role).sources.some(wanted));
-    if (isRead()) await this.sourcesRead(isRead, signal);
+    if (isRead()) await this.sourcesRead(isRead);
 
     const state = this.state.get();
     const kept: InputRole[] = [];
@@ -2094,8 +2093,6 @@ export class SearchDraft {
       if (parts.length > 0) unsearched.push({ role, parts });
     }
     const files = await this.filesOf(run, counts, signal);
-    // The error of a reading that the signal ended was taken for that of a file that cannot be read.
-    signal.throwIfAborted();
     unsearched.push(...this.unsearchedStrategy(run, files.files));
     const of = inputsOf(state, run);
     // What came into the form meanwhile has not been looked at.
@@ -2103,8 +2100,8 @@ export class SearchDraft {
   }
 
   /**
-   * What `read`, a reading for "Edit Search", gives. It is waited for only while the form has each of `files`, and until `signal`:
-   * rejects then, also before it begins.
+   * What `read`, a reading for "Edit Search", gives. It is waited for only while the form has each of `files`: rejects once one of
+   * them is let go. None begins after `signal`.
    */
   private async whileInForm<T>(files: readonly File[], signal: AbortSignal, read: () => Promise<T>): Promise<T> {
     const letGo = new AbortController();
@@ -2114,8 +2111,8 @@ export class SearchDraft {
     const stop = this.state.subscribe(look);
     try {
       look();
-      for (const end of [signal, letGo.signal]) end.throwIfAborted();
-      return await untilAborted(untilAborted(read(), letGo.signal), signal);
+      signal.throwIfAborted();
+      return await untilAborted(read(), letGo.signal);
     } finally {
       stop();
     }
@@ -2291,14 +2288,13 @@ export class SearchDraft {
 
   /**
    * Settles once the validation of the argv, which can have the inputs read again, has run and `reads` says that none of those
-   * asked for is being read; rejects with the reason of `signal` before.
+   * asked for is being read.
    */
-  private async sourcesRead(reads: () => boolean, signal?: AbortSignal): Promise<void> {
-    await untilAborted(this.validationSettled(), signal);
+  private async sourcesRead(reads: () => boolean): Promise<void> {
+    await this.validationSettled();
     while (reads()) {
-      this.runTimers();
-      await this.until(() => !reads(), signal);
-      await untilAborted(this.validationSettled(), signal);
+      await this.until(() => !reads());
+      await this.validationSettled();
     }
   }
 
@@ -2363,22 +2359,18 @@ export class SearchDraft {
    */
   async idle(takes?: () => readonly string[]): Promise<void> {
     for (;;) {
-      this.runTimers();
+      if (this.timers.size > 0) {
+        for (const name of [...this.timers.keys()]) {
+          clearTimeout(this.timers.get(name));
+          this.timers.delete(name);
+          this.runTimer(name);
+        }
+        continue;
+      }
       const works = this.working(takes?.());
       if (works.length === 0) return;
       if (takes === undefined) await Promise.allSettled(works);
       else await this.whileTaken(takes, Promise.allSettled(works));
-    }
-  }
-
-  /** Runs the waiting work at once. */
-  private runTimers(): void {
-    while (this.timers.size > 0) {
-      for (const name of [...this.timers.keys()]) {
-        clearTimeout(this.timers.get(name));
-        this.timers.delete(name);
-        this.runTimer(name);
-      }
     }
   }
 
@@ -2399,8 +2391,8 @@ export class SearchDraft {
     await Promise.race([work, changed]).finally(stop);
   }
 
-  /** Settles once `holds` is true of the form; rejects with the reason of `signal` before. */
-  private async until(holds: () => boolean, signal: AbortSignal | undefined): Promise<void> {
+  /** Settles once `holds` is true of the form. */
+  private async until(holds: () => boolean): Promise<void> {
     if (holds()) return;
     let stop!: () => void;
     const held = new Promise<void>((resolve) => {
@@ -2408,7 +2400,7 @@ export class SearchDraft {
         if (holds()) resolve();
       });
     });
-    await untilAborted(held, signal).finally(stop);
+    await held.finally(stop);
   }
 
   /** Resolves when the race requests have ended; idle does not wait for them, nor does Run (tests). */
@@ -3904,7 +3896,7 @@ export class SearchDraft {
   }
 
   /** Settles once no database or search strategy file that `takes` names is being read; rejects with the reason of `signal` before. */
-  private async filesRead(takes: () => TakenFiles, signal: AbortSignal | undefined): Promise<void> {
+  private async filesRead(takes: () => TakenFiles, signal?: AbortSignal): Promise<void> {
     const reads = () => this.readingsOf(takes());
     const tasks = () => inputTasks({ ...takes(), fasta: [] });
     while (reads().length > 0) await this.whileTaken(tasks, untilAborted(Promise.allSettled(reads()), signal));

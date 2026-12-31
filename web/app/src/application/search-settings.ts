@@ -164,7 +164,6 @@ export class SearchSettingsFiles {
       show();
       return this.notLoaded('run', failed, error);
     } finally {
-      delete this.editing;
       const { asking, ...rest } = this.state.get();
       void asking;
       this.state.set(rest);

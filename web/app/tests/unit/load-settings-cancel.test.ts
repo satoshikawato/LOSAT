@@ -206,14 +206,67 @@ it('"Load settings" without a subrange waits for no FASTA file on such a share, 
   expect(form.draft.settings().options).toEqual(['-evalue', '2', '-query_loc', '3-9']);
 });
 
-it('settings without a subrange take away the one that the input had under the reader of their program', async () => {
+it('settings without a subrange take away that of an input which is being read again as they come', async () => {
+  form = settingsForm({ validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }) });
+  form.draft.addFiles('query', [fasta('q.fa', DNA)]);
+  form.draft.addFiles('subject', [fasta('s.fa', DNA)]);
+  await form.draft.idle();
   form.draft.setRegion('query', { start: '3', stop: '9' });
-  form.draft.setProgram('blastp');
+  let answer!: () => void;
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  const index = form.data.indexSource.bind(form.data);
+  vi.spyOn(form.data, 'indexSource').mockImplementation((...args) => gate.then(() => index(...args)));
+  form.draft.setExtra('-parse_deflines');
+  await until(() => form.sources('query')[0]!.status === 'indexing');
+  const load = form.files.load(settingsFile(['-evalue', '1', '-parse_deflines']));
+  await settle();
+  answer();
+  await load;
   await form.draft.idle();
+  expect(form.sources('query')[0]!.status).toBe('ready');
   expect(form.draft.region('query')).toBeUndefined();
-  await form.files.load(settingsFile(['-evalue', '1']));
+});
+
+it.each([
+  ['the subject, for a subrange of the query', ['-query_loc', '3-9'], (): void => undefined],
+  [
+    'sequences beside the database that is chosen, of which one had a subrange',
+    ['-db', 'dbs/a'],
+    () => {
+      form.draft.setRegion('subject', { start: '3', stop: '9' });
+      void form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin')]);
+      form.draft.setSubjectSource('database');
+    },
+  ],
+] as const)('"Load settings" does not wait for a dead FASTA file of %s', async (_name, options, prepare) => {
+  prepare();
   await form.draft.idle();
-  expect(form.draft.region('query')).toBeUndefined();
+  form.data.addSource = () => new Promise(() => undefined);
+  form.draft.addFiles('subject', [fasta('dead.fa', DNA)]);
+  const isDone = hasSettled(form.files.load(settingsFile(['-evalue', '1', ...options])));
+  await settle();
+  await settle();
+  expect(await isDone()).toBe(true);
+  expect(files()).toMatchObject({ busy: false, message: { kind: 'info' } });
+  expect(form.draft.settings().options.join(' ')).toContain(options.join(' '));
+});
+
+it('"Load settings" does not wait for a search strategy file that the settings do not name', async () => {
+  form.draft.setStrategy(held(new File(['x'], 's.ss')).file);
+  const isDone = hasSettled(form.files.load(settingsFile(['-evalue', '1'])));
+  await settle();
+  expect(await isDone()).toBe(true);
+});
+
+it('"Load settings" waits for a database that an option of the form -db=name names', async () => {
+  const { file, answer } = held(folderFile('dbs/all.nal', 'TITLE all\nDBLIST a\n'));
+  void form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin'), folderFile('dbs/b.nin'), file]);
+  const load = form.files.load(settingsFile(['-db=dbs/b', '-evalue', '1']));
+  await settle();
+  expect(files()).toEqual({ busy: true, reading: true });
+  answer();
+  await load;
+  expect(form.draft.state.get().database.selected).toBe('dbs/b');
 });
 
 it('a settings file that is refused, or cannot be read, leaves nothing to cancel, and says why', async () => {

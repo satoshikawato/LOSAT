@@ -2,7 +2,7 @@
 // wait, so does taking the file out of the form, and a file that the decision does not need is not waited for.
 // tests/e2e/dead-share.spec.ts shows it on the page.
 import type { StartResult } from 'losat/ports';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import type { RunSnapshot } from '../../src/domain/run';
 import { DiskFile } from './support/disk-file';
 import { fasta, folderFile, settingsForm, type SettingsForm } from './support/settings-form';
@@ -158,6 +158,33 @@ const HELD: ReadonlyArray<readonly [string, () => Promise<Held>]> = [
       return { form, run, file, letGo: () => form.draft.clearSubjectDatabase(), after: 'Loaded Run 1. Choose the database dbs/a again.' };
     },
   ],
+  [
+    'the folder of the repeats database of the run',
+    async () => {
+      const form = await made();
+      void form.draft.setFilteringDbFiles([folderFile('dbs/a.nin')]);
+      form.draft.setField('-filtering_db', 'dbs/a');
+      await form.draft.idle();
+      const run = await search(form);
+      const file = goes(disk('TITLE all\nDBLIST a\n', 'all.nal', 'dbs/all.nal'));
+      void form.draft.setFilteringDbFiles([folderFile('dbs/a.nin'), file]);
+      return { form, run, file, letGo: () => form.draft.clearFilteringDb(), after: 'Loaded Run 1.' };
+    },
+  ],
+  [
+    'a list of the database',
+    async () => {
+      const form = await made();
+      void form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin')]);
+      form.draft.setSubjectSource('database');
+      const file = disk('9606\n', 'share.txt');
+      form.draft.setDatabaseFilterFile('-taxidlist', file);
+      await form.draft.idle();
+      const run = await search(form);
+      goes(file);
+      return { form, run, file, letGo: () => form.draft.setDatabaseFilterFile('-taxidlist', undefined), after: 'Loaded Run 1.' };
+    },
+  ],
 ];
 
 it.each(HELD)('Cancel ends an "Edit Search" that waits for %s: no message, the form as it was, and a second press works', async (_name, begin) => {
@@ -215,6 +242,58 @@ it('a late answer of the disk changes nothing after Cancel, and is not followed 
   expect(form.draft.state.get()).toBe(before);
   expect(settings(form)).toEqual({ busy: false });
   expect(subject.reads).toBe(reads);
+});
+
+it('begins no reading of a file that was taken out of the form while it read another one', async () => {
+  const [query, subject] = [disk(Q, 'q-share.fa'), disk(S, 's-share.fa')];
+  const form = await made(subject);
+  removeAll(form, 'query');
+  form.draft.addFiles('query', [query]);
+  await form.draft.idle();
+  const run = await search(form);
+  goes(query);
+  const editing = form.files.edit(run);
+  await pause();
+  const { reads } = subject;
+  removeAll(form, 'subject');
+  query.answer();
+  expect(await editing).toBe(true);
+  expect(subject.reads).toBe(reads);
+});
+
+it('waits for no file that is larger than every input of a run beside one that is not', async () => {
+  const form = await made();
+  const run = await search(form);
+  const [small, large] = [goes(disk(S, 'small.fa')), goes(disk(`>l\n${'ACGT'.repeat(40_000)}\n`, 'large.fa'))];
+  removeAll(form, 'subject');
+  form.draft.addFiles('subject', [small, large]);
+  const editing = form.files.edit(run);
+  await pause();
+  expect(settings(form)).toEqual({ busy: false, asking: true });
+  small.answer();
+  await until(() => settings(form).question !== undefined);
+  expect(settings(form).question!.text).toContain('large.fa');
+  form.files.answer(true);
+  expect(await editing).toBe(true);
+});
+
+it('waits for the check of options that changed while it waited for a file, which can have the file read again', async () => {
+  const form = await made();
+  const run = await search(form);
+  const file = goes(disk(S, 'share.fa'));
+  removeAll(form, 'subject');
+  form.draft.addFiles('subject', [file]);
+  const editing = form.files.edit(run);
+  await pause();
+  const conffile = goes(disk('[BLAST]\n', 'share.ini'));
+  form.draft.setExtra('-conffile share.ini');
+  form.draft.setConffile(conffile);
+  await pause();
+  file.answer();
+  await pause();
+  expect(settings(form)).toEqual({ busy: false, asking: true });
+  form.draft.setExtra('');
+  expect(await editing).toBe(true);
 });
 
 it('of joined files on such a share each ends its reading as it is removed, and "Edit Search" asks about the form as it is then', async () => {
@@ -336,11 +415,15 @@ it('gives a run back its search strategy file beside one that the words no longe
   expect(settings(form).message).toBeUndefined();
 });
 
-it('waits for a search strategy file that is chosen while it reads another file, and asks about it once', async () => {
+it.each([true, false])('waits for a search strategy file that is chosen while it reads another file (one that the form has read: %s), and asks about it once', async (isRead) => {
   const file = disk(S, 'share.fa');
-  const form = await made(file);
+  const form = await made(isRead ? file : fasta('s.fa', S));
   const run = await search(form);
   goes(file);
+  if (!isRead) {
+    removeAll(form, 'subject');
+    form.draft.addFiles('subject', [file]);
+  }
   const editing = form.files.edit(run);
   await pause();
   const strategy = goes(disk('strategy', 's.ss'));
@@ -352,6 +435,54 @@ it('waits for a search strategy file that is chosen while it reads another file,
   strategy.answer();
   await until(() => settings(form).question !== undefined);
   form.files.answer(true);
+  expect(await editing).toBe(true);
+});
+
+it('waits for a database folder that is chosen while it waits for the query of a run of a database', async () => {
+  const form = await made();
+  void form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin')]);
+  form.draft.setSubjectSource('database');
+  await form.draft.idle();
+  const run = await search(form);
+  const query = goes(disk(Q, 'share.fa'));
+  removeAll(form, 'query');
+  form.draft.addFiles('query', [query]);
+  const editing = form.files.edit(run);
+  await pause();
+  const folder = goes(disk('TITLE all\nDBLIST a\n', 'all.nal', 'dbs/all.nal'));
+  void form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin'), folder]);
+  query.answer();
+  await pause();
+  expect(settings(form)).toEqual({ busy: false, asking: true });
+  folder.answer();
+  // Another folder than that of the run: it is asked about.
+  await until(() => settings(form).question !== undefined);
+  expect(settings(form).question!.title).toBe('Replace the subject with that of Run 1?');
+  form.files.answer(true);
+  expect(await editing).toBe(true);
+});
+
+it('does not wait for a file that was taken out of the form while it read another one, also where a search is being started with it', async () => {
+  const [query, subject] = [disk(Q, 'q-share.fa'), disk(S, 's-share.fa')];
+  const form = await made();
+  const run = await search(form);
+  for (const [role, file] of [['query', query], ['subject', subject]] as const) {
+    removeAll(form, role);
+    form.draft.addFiles(role, [file]);
+  }
+  await form.draft.idle();
+  [query, subject].forEach(goes);
+  const editing = form.files.edit(run);
+  // The search that is started keeps the sources of its files until it has ended.
+  const started = form.draft.submit();
+  await pause();
+  expect(settings(form)).toEqual({ busy: false, asking: true });
+  removeAll(form, 'subject');
+  query.answer();
+  await pause();
+  expect(settings(form).asking).toBeUndefined();
+  form.draft.cancelSubmit();
+  await started;
   expect(await editing).toBe(true);
 });
 
@@ -371,7 +502,7 @@ it('Cancel answers no question, and a press that has ended leaves nothing to can
   expect(settings(form)).toBe(before);
 });
 
-it('the run of a printed version waits for its -conffile file until Cancel', async () => {
+it('the run of a printed version waits for its -conffile file until Cancel, which begins no other reading', async () => {
   const form = await made();
   const file = disk('[BLAST]\n', 'share.ini');
   form.draft.setExtra('-conffile share.ini');
@@ -379,10 +510,9 @@ it('the run of a printed version waits for its -conffile file until Cancel', asy
   await form.draft.idle();
   const run = { ...(await search(form)), prints: 'version' as const };
   goes(file);
-  const inputs = vi.spyOn(form.draft, 'inputsFor');
   const editing = form.files.edit(run);
   await pause();
   form.files.cancelEdit();
   expect(await editing).toBe(false);
-  await expect(inputs.mock.results[0]!.value).rejects.toMatchObject({ name: 'AbortError' });
+  expect(settings(form)).toEqual({ busy: false });
 });

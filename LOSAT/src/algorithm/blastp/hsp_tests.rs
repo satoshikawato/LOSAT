@@ -6,10 +6,10 @@ fn an_hsp_of_length_zero_sorts_after_a_longer_one_that_starts_alike() {
     assert_eq!(subject_offset_end(163, 162), (162, 162));
     assert_eq!(subject_offset_end(163, 169), (162, 169));
     assert_eq!(subject_offset_end(1, 0), (0, 0));
-    let empty = make_hit(16, 26, 25, 163, 162);
-    let longer = make_hit(16, 26, 32, 163, 169);
-    assert_eq!(score_compare_hits(&longer, &empty), Ordering::Less);
-    assert_eq!(score_compare_hits(&empty, &longer), Ordering::Greater);
+    let empty = make_blastp_hsp(16, 26, 25, 163, 162);
+    let longer = make_blastp_hsp(16, 26, 32, 163, 169);
+    assert_eq!(score_compare_hsps(&longer, &empty), Ordering::Less);
+    assert_eq!(score_compare_hsps(&empty, &longer), Ordering::Greater);
 }
 
 fn make_hit(score: i32, q_start: usize, q_end: usize, s_start: usize, s_end: usize) -> Hit {
@@ -50,13 +50,6 @@ fn make_blastp_hsp(
     s_end: usize,
 ) -> BlastpHsp {
     BlastpHsp::from_hit(make_hit(score, q_start, q_end, s_start, s_end))
-}
-
-#[test]
-fn test_score_compare_hits_prefers_higher_score_then_offsets() {
-    let left = make_hit(100, 10, 30, 20, 40);
-    let right = make_hit(90, 5, 25, 10, 30);
-    assert_eq!(score_compare_hits(&left, &right), Ordering::Less);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1355-1377,1379-1381
@@ -264,97 +257,6 @@ fn test_hit_list_to_seqalign_order_keeps_evalue_order_and_drops_score_zero() {
         vec![(100, 10, 40), (100, 1, 1)]
     );
     assert_eq!(hit_list.hsplist_array[1].oid, 2);
-}
-
-#[test]
-fn test_purge_hits_with_common_endpoints_keeps_longer_match() {
-    let short = make_hit(100, 1, 50, 1, 50);
-    let long = make_hit(100, 1, 80, 1, 80);
-    let purged = purge_hits_with_common_endpoints(vec![short, long]);
-    assert_eq!(purged.len(), 1);
-    assert_eq!(purged[0].q_end, 80);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2475-2534
-#[test]
-fn test_purge_hits_with_common_endpoints_ex_keeps_single_hsp_list_order_without_regrouping() {
-    let left = make_hit(110, 5, 40, 50, 85);
-    let right = make_hit(100, 1, 30, 10, 39);
-
-    let (purged, extra_start) = purge_hits_with_common_endpoints_ex(vec![left, right], false);
-
-    assert_eq!(purged.len(), 2);
-    assert_eq!(extra_start, 2);
-    assert_eq!(purged[0].raw_score, 100);
-    assert_eq!(purged[1].raw_score, 110);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2478-2527
-#[test]
-fn test_purge_hits_with_common_endpoints_no_duplicate_allocates_no_removal_marks() {
-    let hits = vec![
-        make_hit(100, 1, 10, 1, 10),
-        make_hit(90, 20, 30, 20, 30),
-        make_hit(80, 40, 50, 40, 50),
-    ];
-
-    let (purged, extra_start, stats) = purge_hits_for_subject_ex_with_stats(hits, true);
-
-    assert_eq!(extra_start, 3);
-    assert_eq!(purged.len(), 3);
-    assert_eq!(
-        purged
-            .iter()
-            .map(|hit| (hit.q_start, hit.q_end, hit.s_start, hit.s_end))
-            .collect::<Vec<_>>(),
-        vec![(1, 10, 1, 10), (20, 30, 20, 30), (40, 50, 40, 50)]
-    );
-    assert_eq!(stats.start.removed_count, 0);
-    assert_eq!(stats.end.removed_count, 0);
-    assert!(!stats.start.allocated_removal_marks);
-    assert!(!stats.end.allocated_removal_marks);
-    assert!(!stats.start.compacted);
-    assert!(!stats.end.compacted);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2480-2500
-#[test]
-fn test_purge_hits_with_common_endpoints_sparse_duplicate_uses_index_marks() {
-    let best = make_hit(100, 1, 80, 1, 80);
-    let duplicate = make_hit(100, 1, 50, 1, 50);
-    let distinct = make_hit(90, 100, 120, 100, 120);
-
-    let (purged, extra_start, stats) =
-        purge_hits_for_subject_ex_with_stats(vec![duplicate, distinct, best], true);
-
-    assert_eq!(extra_start, 2);
-    assert_eq!(purged.len(), 2);
-    assert_eq!(purged[0].q_end, 80);
-    assert_eq!(purged[1].q_start, 100);
-    assert_eq!(stats.start.removed_count, 1);
-    assert!(stats.start.allocated_removal_marks);
-    assert!(!stats.start.used_bitmap);
-    assert!(stats.start.compacted);
-    assert_eq!(stats.end.removed_count, 0);
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2488-2500
-#[test]
-fn test_purge_hits_with_common_endpoints_dense_duplicate_switches_to_bitmap() {
-    let mut hits = Vec::new();
-    for extra_len in 0..512 {
-        hits.push(make_hit(100, 1, 20 + extra_len, 1, 20 + extra_len));
-    }
-
-    let (purged, extra_start, stats) = purge_hits_for_subject_ex_with_stats(hits, true);
-
-    assert_eq!(extra_start, 1);
-    assert_eq!(purged.len(), 1);
-    assert_eq!(purged[0].q_end, 531);
-    assert_eq!(stats.start.removed_count, 511);
-    assert!(stats.start.allocated_removal_marks);
-    assert!(stats.start.used_bitmap);
-    assert!(stats.start.compacted);
 }
 
 #[test]

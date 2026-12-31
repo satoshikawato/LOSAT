@@ -1707,6 +1707,50 @@ fn a_stalled_stage_lets_the_helpers_leave() {
     }
 }
 
+// A stage in pieces holds slots for the participants in it, not for its seats: 8 seats on a pool
+// of 2 threads are at most 2 participants at a time. The owner holds strip 0 until every helper
+// has left (`Slow::OwnerFirstScan`), so no piece can go back meanwhile, and the helpers scan as
+// many strips ahead as they may: 6 slots with 3 per participant, all 16 of the window with 3 per
+// seat.
+#[test]
+fn a_stage_in_pieces_holds_slots_for_its_participants() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut reference_hash = DiagHashTable::new(16);
+    let mut hash = copy_hash(&reference_hash);
+    let mut scratch = PartScratch {
+        // (every strip is one piece)
+        x_pieces: Some(4_000),
+        ..PartScratch::default()
+    };
+    let (n, mut s) = (2_000, 50i32);
+    let ops = random_ops(&mut Lcg(0x5107_5EA7), n, &mut s, 300);
+    let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+    let cuts: Vec<usize> = (0..=40).map(|k| k * n / 40).collect();
+    let (got, _, _) = partitioned_on(
+        &pool,
+        8,
+        Some(Slow::OwnerFirstScan),
+        &mut hash,
+        &mut scratch,
+        &ops,
+        0,
+        &cuts,
+        8,
+        16,
+        40,
+        false,
+        false,
+        true,
+    );
+    assert_eq!(got, expected, "hits");
+    assert_eq!(hash_state(&hash), hash_state(&reference_hash), "table");
+    let used = scratch.arenas.iter().filter(|a| a.allocated()).count();
+    assert!(used <= piece::PIECES_PER_THREAD * 2, "{used} arenas");
+}
+
 // A helper looks at the stage on every turn without work after the spinning ones (`Stall`),
 // so it leaves on the first look after the stage has made no progress for `HELPER_STALL`,
 // however few turns that took (one turn that yields can take a scheduler quantum on a loaded

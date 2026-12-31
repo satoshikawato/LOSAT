@@ -25,7 +25,8 @@
 //! of a page of seeds taken in order from the front of the arena (`Links`), so that a piece
 //! touches the pages of its seeds and a partition's seeds after its first block lie in pages of
 //! seeds of its own. The arenas are a pool of `PIECES_PER_THREAD * threads + RESERVED` slots,
-//! allocated at their size once and kept in the subject scratch, so a stage holds at most that
+//! allocated at their size once and kept in the subject scratch (with helpers allocated by each
+//! stage and freed before its merge), so a stage holds at most that
 //! many pieces whatever the subject, the query or the density of the seeds (and arenas only for
 //! as many pieces as it had at once: a piece takes
 //! the slot of one every partition has folded before a slot no piece has used, `Sched::take`, as
@@ -313,7 +314,7 @@ impl Links {
 /// No NCBI counterpart (scheduling only): the seeds and their positions in the strip's scan
 /// order of every slot of the pool, slot `s` at `s * len..(s + 1) * len` from the first page of
 /// each buffer (`len`: an arena's blocks of `BLOCK` seeds), kept in the subject scratch from one
-/// stage to the next.
+/// stage to the next (with helpers freed before the stage's merge).
 ///
 /// Each buffer is one allocation whose capacity is above glibc's ceiling of the mmap threshold
 /// (`utils/x_mapped.rs` `x_unthresholded_capacity`), not initialized: glibc maps it, its free
@@ -669,7 +670,7 @@ struct Sched {
 }
 
 impl Sched {
-    /// The slots taken: those of the pieces not every partition has folded.
+    /// The slots taken: those handed out and not given back.
     fn taken(&self) -> usize {
         self.fresh as usize - self.free.len()
     }

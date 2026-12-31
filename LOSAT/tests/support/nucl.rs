@@ -304,3 +304,62 @@ pub fn few_seed_queries() -> &'static PathBuf {
     static FILE: OnceLock<PathBuf> = OnceLock::new();
     FILE.get_or_init(|| cut_queries("few", 100, |_| 24))
 }
+
+/// `length` pseudorandom bases (xorshift64, the lowest two bits); `seed` must not be 0.
+pub fn random_bases(seed: u64, length: usize) -> Vec<u8> {
+    let mut state = seed;
+    (0..length)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            b"ACGT"[(state % 4) as usize]
+        })
+        .collect()
+}
+
+/// The first `bases` letters of the one-record file `tests/fasta/<name>` under its title, 60 letters
+/// per line.
+#[track_caller]
+pub fn genome_start(name: &str, bases: usize) -> String {
+    let (title, letters) = super::records(&fasta(name)).swap_remove(0);
+    let mut text = Vec::new();
+    push_record(
+        &mut text,
+        title.as_bytes(),
+        &letters.as_bytes()[..bases],
+        60,
+    );
+    String::from_utf8(text).expect("ASCII letters")
+}
+
+/// The inputs of the searches with a compressed lookup table (word sizes 5 to 7): the first 30
+/// proteins of AP027131 and the first 150 of the related AP027133, and the first 30,000 and 60,000
+/// bases of the two genomes.
+pub struct RelatedGenomes {
+    pub dir: TempPath,
+    pub proteins: PathBuf,
+    pub subjects: PathBuf,
+    pub genome: PathBuf,
+    pub subject_genome: PathBuf,
+}
+
+impl RelatedGenomes {
+    pub fn new(label: &str) -> RelatedGenomes {
+        let dir = scratch(label);
+        let write = |name: &str, text: String| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).expect("write an input");
+            path
+        };
+        let proteins = super::first_records(&fasta("AP027131.faa"), 30);
+        let subjects = super::first_records(&fasta("AP027133.faa"), 150);
+        RelatedGenomes {
+            proteins: write("proteins.faa", proteins),
+            subjects: write("subjects.faa", subjects),
+            genome: write("genome.fna", genome_start("AP027131.fasta", 30_000)),
+            subject_genome: write("subject_genome.fna", genome_start("AP027133.fasta", 60_000)),
+            dir,
+        }
+    }
+}

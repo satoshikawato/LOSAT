@@ -5,7 +5,7 @@
 //! it tests and nothing else. The temporary directories (`temp`), the reach files (`reach`) and
 //! the `run_local` harness (`run_local`) are the older shared modules under one name;
 //! `manifest` holds the rows of `tests/db_search_manifest/`, `nucl` the nucleotide inputs that
-//! several files search.
+//! several files search, `dbcmd` the runs of `blastdbcmd`, `rps` the profile databases.
 #![allow(
     dead_code,
     unused_imports,
@@ -17,10 +17,12 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+pub mod dbcmd;
 pub mod manifest;
 pub mod nucl;
 #[path = "../reach_support/mod.rs"]
 pub mod reach;
+pub mod rps;
 #[path = "../run_local_support/mod.rs"]
 pub mod run_local;
 #[path = "../temp_support/mod.rs"]
@@ -82,6 +84,20 @@ pub fn losat() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     clean(&mut command);
     command
+}
+
+/// `losat args...` with `dir` as its current directory, its home and the only place of a registry
+/// file, in UTC and the C locale, without NCBI's usage report.
+pub fn losat_in(dir: &Path, args: &[&str]) -> Run {
+    let mut command = losat();
+    temp::empty_home(&mut command, dir)
+        .env("NCBI_CONFIG_PATH", dir)
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .env("BLAST_USAGE_REPORT", "false")
+        .current_dir(dir)
+        .args(args)
+        .run()
 }
 
 /// Takes the caller's variables that LOSAT or NCBI's libraries read out of `command`'s environment.
@@ -463,6 +479,20 @@ pub fn argument(path: &Path) -> String {
 /// The crate's directory `LOSAT/`, from which the manifests' rows run.
 pub fn crate_dir() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// `fs::canonicalize` without the `\\?\` prefix that Windows puts on its result: a verbatim path
+/// takes `/` as a character of a name (`{O}/B23.out` is not a file of the directory `{O}` then),
+/// and the product prints the paths it lists without the prefix.
+pub fn canonical(path: &Path) -> PathBuf {
+    let path = std::fs::canonicalize(path).unwrap();
+    #[cfg(windows)]
+    if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        if plain.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(plain);
+        }
+    }
+    path
 }
 
 /// `LOSAT/tests/<name>`.

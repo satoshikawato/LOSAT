@@ -22,121 +22,34 @@
 //! 3,000 bases against 210,000 and the reverse (one side of about 1,000 letters: the arenas keep
 //! the blocks).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{expect_counts, GenomePieces};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_SEEDUNMAP", "0");
-const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const GLIBC: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
 /// The bases of a long piece: frames of about 70,000 letters, above the rule's 65,536.
 const LONG: usize = 210_000;
 /// The bases of a short piece.
 const SHORT: usize = 3_000;
 
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
-
-/// The letters of a one-record FASTA file.
-fn letters(name: &str) -> String {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect()
-}
-
-/// A FASTA record of `letters` in lines of 70.
-fn record(defline: &str, letters: &str) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.as_bytes().chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
-}
-
-/// The query and subject files of one test: the first `query_bases` of MelaMJNV and the first
-/// `subject_bases` of PemoMJNVA, in a directory of the test's own.
-struct Inputs {
-    dir: PathBuf,
-    query: PathBuf,
-    subject: PathBuf,
-}
+/// The files of one test: the first `query_bases` of MelaMJNV and `subject_bases` of PemoMJNVA.
+struct Inputs(GenomePieces);
 
 impl Inputs {
     fn new(test: &str, query_bases: usize, subject_bases: usize) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-tblastx-seed-unmap-{test}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let query = dir.join("q.fna");
-        let subject = dir.join("s.fna");
-        std::fs::write(
-            &query,
-            record(
-                "mela MelaMJNV piece",
-                &letters("MelaMJNV.fasta")[..query_bases],
-            ),
-        )
-        .unwrap();
-        std::fs::write(
-            &subject,
-            record(
-                "pemo PemoMJNVA piece",
-                &letters("PemoMJNVA.fasta")[..subject_bases],
-            ),
-        )
-        .unwrap();
-        Self {
-            dir,
-            query,
-            subject,
-        }
+        let label = format!("losat-tblastx-seed-unmap-{test}");
+        Self(GenomePieces::new(&label, query_bases, subject_bases))
     }
 
-    /// One TBLASTX search on standard output (`-outfmt 6`); returns the report and the standard
-    /// error.
-    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-        let output = losat(switches)
-            .arg("tblastx")
-            .arg("-query")
-            .arg(&self.query)
-            .arg("-subject")
-            .arg(&self.subject)
-            .args(["-outfmt", "6"])
-            .args(["-num_threads", &threads.to_string()])
-            .output()
-            .expect("run LOSAT");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(
-            output.status.success(),
-            "{switches:?} threads {threads}: {stderr}"
-        );
-        (output.stdout, stderr)
+    /// One TBLASTX search (`-outfmt 6`) with `switches` and `LOSAT_X_STATS`; returns the report and
+    /// the standard error.
+    fn tblastx(&self, threads: usize, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
+        let variables = [&[("LOSAT_X_STATS", "1")][..], switches].concat();
+        self.0.tblastx(threads, &variables)
     }
 
     /// The report with the switch off: no SEEDUNMAP line, at least one hit.
-    fn report_without_the_switch(&self, threads: u32) -> Vec<u8> {
-        let (report, stderr) = self.tblastx(threads, &[STATS, SWITCH_OFF]);
+    fn report_without_the_switch(&self, threads: usize) -> Vec<u8> {
+        let (report, stderr) = self.tblastx(threads, &[SWITCH_OFF]);
         assert!(!report.is_empty(), "threads {threads}: no hits");
         assert_eq!(
             line(&stderr, "[X_STATS] SEEDUNMAP "),
@@ -144,12 +57,6 @@ impl Inputs {
             "threads {threads}:\n{stderr}"
         );
         report
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -162,29 +69,15 @@ fn line<'a>(stderr: &'a str, prefix: &str) -> Option<&'a str> {
     stderr.lines().find(|line| line.starts_with(prefix))
 }
 
-/// The counters `names` of the line that starts with `prefix`.
-fn fields<const N: usize>(stderr: &str, prefix: &str, names: [&str; N]) -> [u64; N] {
-    let found = line(stderr, prefix).unwrap_or_else(|| panic!("no {prefix} line:\n{stderr}"));
-    names.map(|name| {
-        let key = format!("{name}=");
-        found
-            .split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {found}"))
-            .parse()
-            .expect("counter")
-    })
-}
-
 /// The units the unit path ran (`[X_STATS] PAIRPAR units=`).
 fn units(stderr: &str) -> u64 {
-    fields(stderr, "[X_STATS] PAIRPAR ", ["units"])[0]
+    expect_counts(stderr, "[X_STATS] PAIRPAR ", ["units"])[0]
 }
 
 /// Whether the switch acts in the process (`active`), and the three counters of
 /// `[X_STATS] SEEDUNMAP`: diag, records, copies. `active` is 0 or 1, and 0 off Linux with glibc.
 fn unmap(stderr: &str) -> (bool, [u64; 3]) {
-    let [active, diag, records, copies] = fields(
+    let [active, diag, records, copies] = expect_counts(
         stderr,
         "[X_STATS] SEEDUNMAP ",
         ["active", "diag", "records", "copies"],
@@ -208,14 +101,14 @@ fn where_the_rule_holds_the_blocks_are_mapped_and_the_report_is_the_same() {
     let inputs = rule_holds("holds");
 
     let expected = inputs.report_without_the_switch(1);
-    let (report, stderr) = inputs.tblastx(1, &[STATS]);
+    let (report, stderr) = inputs.tblastx(1, &[]);
     assert_eq!(report, expected, "threads 1");
     assert!(units(&stderr) > 0, "threads 1:\n{stderr}");
     assert_eq!(unmap(&stderr).1, [0, 0, 0], "threads 1:\n{stderr}");
 
     let threads = 4;
     let expected = inputs.report_without_the_switch(threads);
-    let (report, stderr) = inputs.tblastx(threads, &[STATS]);
+    let (report, stderr) = inputs.tblastx(threads, &[]);
     assert_eq!(report, expected, "threads 4");
     assert!(units(&stderr) > 0, "threads 4:\n{stderr}");
     let (active, [diag, records, copies]) = unmap(&stderr);
@@ -234,7 +127,7 @@ fn without_the_compact_lists_only_the_tables_are_mapped() {
     let inputs = rule_holds("nocompact");
     let threads = 4;
     let expected = inputs.report_without_the_switch(threads);
-    let (report, stderr) = inputs.tblastx(threads, &[STATS, ("LOSAT_X_SEEDCOMPACT", "0")]);
+    let (report, stderr) = inputs.tblastx(threads, &[("LOSAT_X_SEEDCOMPACT", "0")]);
     assert_eq!(report, expected);
     let (active, [diag, records, copies]) = unmap(&stderr);
     assert_eq!(diag > 0, active, "{stderr}");
@@ -252,7 +145,7 @@ fn where_the_rule_does_not_hold_nothing_is_mapped() {
         let inputs = Inputs::new(test, query_bases, subject_bases);
         let what = format!("{query_bases} bases against {subject_bases}");
         let expected = inputs.report_without_the_switch(threads);
-        let (report, stderr) = inputs.tblastx(threads, &[STATS]);
+        let (report, stderr) = inputs.tblastx(threads, &[]);
         assert_eq!(report, expected, "{what}");
         assert!(units(&stderr) > 0, "{what}:\n{stderr}");
         assert_eq!(unmap(&stderr).1, [0, 0, 0], "{what}:\n{stderr}");

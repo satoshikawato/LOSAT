@@ -20,130 +20,47 @@
 //! only frees memory, so the property under test is that the report does not depend on the path
 //! or the thread count. That those reports equal NCBI's is the business of the fixture suites.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_link_fast")
-        .join(name)
-}
+use crate::support::{counted_search, expect_counts, letters, scratch, write_fasta, ShortHsp};
 
 /// The route to the reference frame loop: the diagnostic chunk scan, a gate of the unit path
 /// (`decide` in `src/algorithm/tblastx/x_pair_par.rs`) at every thread count.
 const FRAME_LOOP: (&str, &str) = ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1");
-const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
-const THREADS: [u32; 4] = [1, 4, 8, 16];
+const THREADS: [usize; 4] = [1, 4, 8, 16];
 
-/// One TBLASTX run of the fixture query against `subject` (`-outfmt 6` on standard output)
-/// with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more
-/// than one thread, and it selects nothing.
-/// Returns the report and the standard error.
-fn tblastx(subject: &Path, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .arg("tblastx")
-        .arg("-query")
-        .arg(fixture("short_hsp.query.fna"))
-        .arg("-subject")
-        .arg(subject)
-        .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+/// One TBLASTX run of the fixture query against `subject` (`-outfmt 6` on standard output) with
+/// `switches` and `LOSAT_X_STATS`. Returns the report and the standard error.
+fn tblastx(subject: &Path, threads: usize, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
+    counted_search(
+        "tblastx",
+        &ShortHsp::query(),
+        subject,
+        &[],
+        threads,
+        switches,
+    )
 }
 
 /// The counters `units` and `fallback_gate` of the `[X_STATS] PAIRPAR` line.
 fn pair_par(stderr: &str) -> [u64; 2] {
-    let line = stderr
-        .lines()
-        .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
-        .unwrap_or_else(|| panic!("no [X_STATS] PAIRPAR line:\n{stderr}"));
-    ["units", "fallback_gate"].map(|name| {
-        let key = format!("{name}=");
-        line.split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {line}"))
-            .parse()
-            .expect("counter")
-    })
-}
-
-fn ncbi_report() -> Vec<u8> {
-    std::fs::read(fixture("short_hsp.ncbi_2.17.0.fmt6.out")).expect("NCBI output")
-}
-
-fn stats_line(stderr: &str) -> Option<&str> {
-    stderr
-        .lines()
-        .find(|line| line.starts_with("[X_STATS] SEEDRELEASE "))
+    expect_counts(stderr, "[X_STATS] PAIRPAR ", ["units", "fallback_gate"])
 }
 
 /// The five counters of the `[X_STATS] SEEDRELEASE` line: batches, tables_released,
 /// unit_tables_released, batches_without_worker_table, worker_tables_released.
 fn counters(stderr: &str) -> [u64; 5] {
-    let line =
-        stats_line(stderr).unwrap_or_else(|| panic!("no [X_STATS] SEEDRELEASE line:\n{stderr}"));
-    [
-        "batches",
-        "tables_released",
-        "unit_tables_released",
-        "batches_without_worker_table",
-        "worker_tables_released",
-    ]
-    .map(|name| {
-        let key = format!("{name}=");
-        line.split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {line}"))
-            .parse()
-            .expect("counter")
-    })
-}
-
-fn fasta_sequence(path: &Path) -> String {
-    std::fs::read_to_string(path)
-        .expect("FASTA")
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect()
-}
-
-struct TempFasta(PathBuf);
-
-impl TempFasta {
-    fn new(stem: &str, records: &[(&str, &str)]) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "losat_seed_release_{}_{stem}.fna",
-            std::process::id()
-        ));
-        let text: String = records
-            .iter()
-            .map(|(name, sequence)| format!(">{name}\n{sequence}\n"))
-            .collect();
-        std::fs::write(&path, text).expect("write FASTA");
-        Self(path)
-    }
-}
-
-impl Drop for TempFasta {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
+    expect_counts(
+        stderr,
+        "[X_STATS] SEEDRELEASE ",
+        [
+            "batches",
+            "tables_released",
+            "unit_tables_released",
+            "batches_without_worker_table",
+            "worker_tables_released",
+        ],
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1604-1605
@@ -153,10 +70,10 @@ impl Drop for TempFasta {
 // report is NCBI's.
 #[test]
 fn the_unit_path_releases_the_tables_and_holds_no_worker_table() {
-    let expected = ncbi_report();
-    let subject = fixture("short_hsp.subject.fna");
+    let expected = ShortHsp::ncbi_report();
+    let subject = ShortHsp::subject();
     for threads in THREADS {
-        let (report, stderr) = tblastx(&subject, threads, &[STATS]);
+        let (report, stderr) = tblastx(&subject, threads, &[]);
         assert_eq!(report, expected, "threads {threads}");
         assert_eq!(
             counters(&stderr),
@@ -173,9 +90,9 @@ fn the_unit_path_releases_the_tables_and_holds_no_worker_table() {
 // NCBI's.
 #[test]
 fn the_frame_loop_releases_the_tables_and_its_worker_table() {
-    let expected = ncbi_report();
-    let subject = fixture("short_hsp.subject.fna");
-    let (report, stderr) = tblastx(&subject, 1, &[STATS, FRAME_LOOP]);
+    let expected = ShortHsp::ncbi_report();
+    let subject = ShortHsp::subject();
+    let (report, stderr) = tblastx(&subject, 1, &[FRAME_LOOP]);
     assert_eq!(report, expected);
     assert_eq!(pair_par(&stderr), [0, 1], "{stderr}");
     assert_eq!(counters(&stderr), [1, 1, 0, 0, 1], "{stderr}");
@@ -191,8 +108,8 @@ fn the_frame_loop_releases_the_tables_and_its_worker_table() {
 // runs take no unit (`units=0`) at either thread count.
 #[test]
 fn several_subjects_with_a_short_one_give_one_report_on_every_path() {
-    let first = fasta_sequence(&fixture("short_hsp.subject.fna"));
-    let second = fasta_sequence(&fixture("short_hsp.query.fna"));
+    let first = letters(&ShortHsp::subject());
+    let second = letters(&ShortHsp::query());
     let third: String = first.chars().rev().collect();
     let short = "ACGTACGTAC";
     let layouts = [
@@ -219,15 +136,16 @@ fn several_subjects_with_a_short_one_give_one_report_on_every_path() {
         ),
     ];
     for (stem, records, serial_worker_tables) in &layouts {
-        let subjects = TempFasta::new(stem, records);
-        let (expected, _) = tblastx(&subjects.0, 1, &[STATS, FRAME_LOOP]);
+        let dir = scratch("losat_seed_release");
+        // One line per sequence.
+        let subjects = write_fasta(dir.join(format!("{stem}.fna")), records, usize::MAX);
+        let (expected, _) = tblastx(&subjects, 1, &[FRAME_LOOP]);
         assert!(!expected.is_empty(), "{stem}: no hits");
         for path in [&[][..], &[FRAME_LOOP][..]] {
             let frame_loop = !path.is_empty();
             for threads in [1, 4] {
                 let what = format!("{stem} {path:?} threads {threads}");
-                let switches = [&[STATS][..], path].concat();
-                let (report, stderr) = tblastx(&subjects.0, threads, &switches);
+                let (report, stderr) = tblastx(&subjects, threads, path);
                 assert_eq!(report, expected, "{what}");
                 let [units, _] = pair_par(&stderr);
                 assert_eq!(units == 0, frame_loop, "{what}:\n{stderr}");

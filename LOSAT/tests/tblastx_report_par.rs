@@ -14,120 +14,76 @@
 //! `docs/release/tblastx_v0.1.0_certification.md`), so the identities, the outfmt 0 rows and the
 //! tabular rows are cut into several chunks on the pool.
 
-use std::path::Path;
-use std::process::{Command, Output};
+use std::path::PathBuf;
 
-mod reach_support;
-mod temp_support;
-use temp_support::TempFile;
+use crate::support::{
+    fasta, letters, losat, scratch, write_fasta, LosatCommand, Reach, Run, TempPath,
+};
 
 const OFF: (&str, &str) = ("LOSAT_X_TBXRPTPAR", "0");
 const THREADS: [u32; 5] = [1, 2, 4, 8, 16];
 
-fn letters(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name);
-    std::fs::read(path)
-        .expect("test FASTA")
-        .split(|&b| b == b'\n')
-        .filter(|line| !line.starts_with(b">"))
-        .flatten()
-        .copied()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect()
-}
-
-/// A FASTA file of `records` (title, letters) in a temporary directory of its own, removed with
-/// the file when the value is dropped (kept when the test panics, to be looked at).
-fn write_fasta(file: &str, records: &[(&str, &[u8])]) -> TempFile {
-    let path = TempFile::keep_on_failure("losat-tbxrptpar", file);
-    let mut text = Vec::new();
-    for (title, seq) in records {
-        text.extend_from_slice(format!(">{title}\n").as_bytes());
-        for line in seq.chunks(70) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(&path, text).expect("write FASTA");
-    path
-}
-
-/// Two queries from AP027131 (the second with a title of several words) and a record without
-/// letters between them, which has a warning before its report; written per test (see `Files`).
-fn queries() -> TempFile {
-    let a = letters("AP027131.fasta");
-    write_fasta(
-        "queries.fa",
-        &[
-            ("a", &a[..120_000]),
-            ("empty record", b""),
-            ("a second part", &a[400_000..430_000]),
-        ],
-    )
-}
-
-/// A subject from AP027133 (a title of several words), written per test (see `Files`).
-fn subjects() -> TempFile {
-    let b = letters("AP027133.fasta");
-    write_fasta("subjects.fa", &[("b first part", &b[..120_000])])
-}
-
 /// The query and the subject files of one test, removed when the value is dropped. The reports
 /// (outfmt 0 and 7) name the files, so the runs of one test, which are compared, all use these.
+/// The queries are two from AP027131 (the second with a title of several words) and a record
+/// without letters between them, which has a warning before its report; the subject is from
+/// AP027133 (a title of several words).
 struct Files {
-    queries: TempFile,
-    subjects: TempFile,
+    queries: PathBuf,
+    subjects: PathBuf,
+    _dir: TempPath,
 }
 
 impl Files {
     fn new() -> Files {
+        let dir = scratch("losat-tbxrptpar");
+        let a = letters(&fasta("AP027131.fasta"));
+        let queries = write_fasta(
+            dir.join("queries.fa"),
+            &[
+                ("a", &a[..120_000]),
+                ("empty record", ""),
+                ("a second part", &a[400_000..430_000]),
+            ],
+            70,
+        );
+        let b = letters(&fasta("AP027133.fasta"));
+        let subjects = write_fasta(
+            dir.join("subjects.fa"),
+            &[("b first part", &b[..120_000])],
+            70,
+        );
         Files {
-            queries: queries(),
-            subjects: subjects(),
+            queries,
+            subjects,
+            _dir: dir,
         }
     }
 }
 
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path
-/// (`LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature needs it
-/// as soon as a search has more than one thread, and it selects nothing).
-fn tblastx(files: &Files, threads: u32, outfmt: &str, switches: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
+/// One search with the given variables as its only variables that choose a code path.
+fn tblastx(files: &Files, threads: u32, outfmt: &str, switches: &[(&str, &str)]) -> Run {
+    losat()
+        .vars(switches)
         .arg("tblastx")
-        .arg("-query")
-        .arg(&files.queries)
-        .arg("-subject")
-        .arg(&files.subjects)
+        .query(&files.queries)
+        .subject(&files.subjects)
         .args(["-query_gencode", "4", "-db_gencode", "4"])
         .args(["-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT")
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+        .threads(threads)
+        .run()
 }
 
 fn check_format(outfmt: &str) {
     let files = Files::new();
     let off = tblastx(&files, 1, outfmt, &[OFF]);
-    assert!(off.status.success(), "{}", stderr(&off));
+    assert_eq!(off.code, Some(0), "{}", off.stderr);
     assert!(!off.stdout.is_empty(), "the pairs have hits");
     // LOSAT writes no warning with outfmt 8.
     assert!(
-        outfmt == "8" || stderr(&off).contains("empty record"),
+        outfmt == "8" || off.stderr.contains("empty record"),
         "the empty record has a warning: {}",
-        stderr(&off)
+        off.stderr
     );
     if matches!(outfmt, "6" | "7") {
         // The first query's rows are formatted in windows of chunks (more than 1,024 rows).
@@ -141,15 +97,11 @@ fn check_format(outfmt: &str) {
         );
     }
     for threads in THREADS {
-        let reach = reach_support::Reach::new("rptpar");
+        let reach = Reach::new("rptpar");
         let on = tblastx(&files, threads, outfmt, &[reach.var()]);
-        assert!(on.status.success(), "threads {threads}: {}", stderr(&on));
+        assert_eq!(on.code, Some(0), "threads {threads}: {}", on.stderr);
         assert_eq!(on.stdout, off.stdout, "outfmt {outfmt}, threads {threads}");
-        assert_eq!(
-            stderr(&on),
-            stderr(&off),
-            "outfmt {outfmt}, threads {threads}"
-        );
+        assert_eq!(on.stderr, off.stderr, "outfmt {outfmt}, threads {threads}");
         // The pooled stage runs with two threads or more, not with one.
         let sides = reach.sides("LOSAT_X_TBXRPTPAR");
         assert_eq!(

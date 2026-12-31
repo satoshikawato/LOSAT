@@ -14,56 +14,11 @@
 //! ambiguity codes in a block of its own, and short ones in blocks of several.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path, then `env`.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(env: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.env_remove("BATCH_SIZE");
-    command.envs(env.iter().copied());
-    command
-}
-
-/// A temporary directory of this test.
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-tblastx-db-stream-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use crate::support::{fasta, losat, makeblastdb, scratch, write_fasta, LosatCommand, Run};
 
 fn letters(name: &str) -> Vec<u8> {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .flat_map(|line| line.trim().bytes())
-        .collect()
-}
-
-fn record(defline: &str, letters: &[u8]) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
+    crate::support::letters(&fasta(name)).into_bytes()
 }
 
 /// The MelaMJNV genome with an ambiguity code every 1000 bases (runs of one, the old format), and
@@ -87,7 +42,7 @@ fn inputs(dir: &Path) -> (String, PathBuf) {
     for (start, length) in [(20_000, 300), (60_000, 40)] {
         pemo[start..start + length].fill(b'N');
     }
-    let mut set = record("pemo PemoMJNVA with N blocks", &pemo);
+    let mut set = vec![("pemo PemoMJNVA with N blocks".to_owned(), pemo.clone())];
     for piece in 0..40 {
         let source = if piece % 2 == 0 { &mela } else { &pemo };
         let start = (piece * 7_919) % (source.len() - 1_500);
@@ -95,55 +50,41 @@ fn inputs(dir: &Path) -> (String, PathBuf) {
         if piece % 4 == 1 {
             letters[700] = b'N';
         }
-        set += &record(&format!("piece{piece}"), &letters);
+        set.push((format!("piece{piece}"), letters));
     }
-    set += &record("mela_amb MelaMJNV with ambiguity codes", &mela);
-    let set_file = dir.join("set.fna");
-    std::fs::write(&set_file, set).unwrap();
-    let db = dir.join("set").to_str().unwrap().to_string();
-    let output = losat(&[])
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&set_file)
-        .args(["-dbtype", "nucl", "-out", &db, "-max_file_sz", "20000"])
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
+    set.push((
+        "mela_amb MelaMJNV with ambiguity codes".to_owned(),
+        mela.clone(),
+    ));
+    let set_file = write_fasta(dir.join("set.fna"), &set, 70);
+    let db = makeblastdb(
+        &set_file,
+        "nucl",
+        &dir.join("set"),
+        &["-max_file_sz", "20000"],
     );
-    let queries = record("nn all N", &[b'N'; 60])
-        + &record("mje6k", &letters("MjeNMV.fasta")[..6000])
-        + &record("mela3k", &mela[100_000..103_000])
-        + &record("pemo3k", &letters("PemoMJNVA.fasta")[30_000..33_000]);
-    let query = dir.join("q.fna");
-    std::fs::write(&query, queries).unwrap();
+    let queries = [
+        ("nn all N", vec![b'N'; 60]),
+        ("mje6k", letters("MjeNMV.fasta")[..6000].to_vec()),
+        ("mela3k", mela[100_000..103_000].to_vec()),
+        (
+            "pemo3k",
+            letters("PemoMJNVA.fasta")[30_000..33_000].to_vec(),
+        ),
+    ];
+    let query = write_fasta(dir.join("q.fna"), &queries, 70);
     (db, query)
 }
 
-/// One search of `query` on `db` with `outfmt` at `threads` threads; returns the exit status, the
-/// report and the standard error.
-fn tblastx(
-    query: &Path,
-    db: &str,
-    outfmt: &str,
-    threads: u32,
-    env: &[(&str, &str)],
-) -> (Option<i32>, Vec<u8>, String) {
-    let output = losat(env)
+/// One search of `query` on `db` with `outfmt` at `threads` threads, whatever its exit status is.
+fn tblastx(query: &Path, db: &str, outfmt: &str, threads: u32, env: &[(&str, &str)]) -> Run {
+    losat()
+        .vars(env)
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(["-db", db, "-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    (
-        output.status.code(),
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+        .threads(threads)
+        .run()
 }
 
 /// A custom tabular report of every field that reads the letters of the subjects.
@@ -154,14 +95,14 @@ const LETTERS: &str =
 // each search is compared with the search at one thread in the same batches.
 #[test]
 fn the_reports_do_not_depend_on_the_threads_or_the_switches() {
-    let dir = temp_dir("reports");
+    let dir = scratch("losat-tblastx-db-stream-reports");
     let (db, query) = inputs(&dir);
     let batches = [("BATCH_SIZE", "1")];
     for outfmt in [LETTERS, "0", "7", "5"] {
         for env in [&[][..], &batches[..]] {
             let reference = tblastx(&query, &db, outfmt, 1, env);
-            assert_eq!(reference.0, Some(0), "{outfmt}: {}", reference.2);
-            assert!(reference.1.len() > 10_000, "{outfmt}: a short report");
+            assert_eq!(reference.code, Some(0), "{outfmt}: {}", reference.stderr);
+            assert!(reference.stdout.len() > 10_000, "{outfmt}: a short report");
             assert!(
                 tblastx(&query, &db, outfmt, 4, env) == reference,
                 "{outfmt}: 4 threads {env:?}"
@@ -176,7 +117,6 @@ fn the_reports_do_not_depend_on_the_threads_or_the_switches() {
             "{switch}=0"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A custom tabular report without a field that reads the letters of the subjects does not read
@@ -184,11 +124,11 @@ fn the_reports_do_not_depend_on_the_threads_or_the_switches() {
 /// columns are those of the report that reads them.
 #[test]
 fn a_report_without_letters_gives_the_columns_of_one_with_them() {
-    let dir = temp_dir("columns");
+    let dir = scratch("losat-tblastx-db-stream-columns");
     let (db, query) = inputs(&dir);
     let env = [("BATCH_SIZE", "1")];
     let with = tblastx(&query, &db, LETTERS, 4, &env);
-    assert_eq!(with.0, Some(0), "{}", with.2);
+    assert_eq!(with.code, Some(0), "{}", with.stderr);
     let columns = |report: &[u8], delimiter: char, picked: &[usize]| -> Vec<String> {
         String::from_utf8_lossy(report)
             .lines()
@@ -203,7 +143,7 @@ fn a_report_without_letters_gives_the_columns_of_one_with_them() {
             })
             .collect()
     };
-    let rows = columns(&with.1, '\t', &[0, 1, 14, 15]);
+    let rows = columns(&with.stdout, '\t', &[0, 1, 14, 15]);
     assert!(rows.len() > 100, "{} rows", rows.len());
     for (outfmt, delimiter) in [
         ("6 qseqid sseqid evalue bitscore score", '\t'),
@@ -211,14 +151,13 @@ fn a_report_without_letters_gives_the_columns_of_one_with_them() {
         ("10 qseqid sseqid evalue bitscore", ','),
     ] {
         let without = tblastx(&query, &db, outfmt, 4, &env);
-        assert_eq!(without.0, Some(0), "{outfmt}: {}", without.2);
+        assert_eq!(without.code, Some(0), "{outfmt}: {}", without.stderr);
         assert_eq!(
-            columns(&without.1, delimiter, &[0, 1, 2, 3]),
+            columns(&without.stdout, delimiter, &[0, 1, 2, 3]),
             rows,
             "{outfmt}"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // local_blast.cpp:177-224 (`CheckInternalData`): NCBI does not search a query batch without a
@@ -232,7 +171,7 @@ fn a_report_without_letters_gives_the_columns_of_one_with_them() {
 // (outfmt 7) or after the loop (outfmt 5).
 #[test]
 fn a_damaged_database_fails_the_same_batch_with_the_same_error() {
-    let dir = temp_dir("damaged");
+    let dir = scratch("losat-tblastx-db-stream-damaged");
     let (db, query) = inputs(&dir);
     let (mela, runs) = mela_with_codes();
     let last = std::fs::read_dir(&dir)
@@ -282,18 +221,18 @@ fn a_damaged_database_fails_the_same_batch_with_the_same_error() {
             let one = tblastx(&query, &db, outfmt, 1, &env);
             match error {
                 Some(error) => {
-                    assert_ne!(one.0, Some(0), "{what}: {}", one.2);
-                    assert!(one.2.contains(error), "{what}: {}", one.2);
+                    assert_ne!(one.code, Some(0), "{what}: {}", one.stderr);
+                    assert!(one.stderr.contains(error), "{what}: {}", one.stderr);
                     // NCBI's error and LOSAT's refusal come after the first batch's report.
-                    let engine = one.0 == Some(3);
+                    let engine = one.code == Some(3);
                     assert_eq!(engine, error == "Database memory map file error", "{what}");
-                    let report = String::from_utf8_lossy(&one.1);
+                    let report = String::from_utf8_lossy(&one.stdout);
                     assert!(report.contains("nn all N"), "{what}: {report}");
                     assert!(!report.contains("mje6k"), "{what}: {report}");
                 }
                 None => {
-                    assert_eq!(one.0, Some(0), "{what}: {}", one.2);
-                    assert!(!one.1.is_empty(), "{what}");
+                    assert_eq!(one.code, Some(0), "{what}: {}", one.stderr);
+                    assert!(!one.stdout.is_empty(), "{what}");
                 }
             }
             for (threads, switch) in [
@@ -315,5 +254,4 @@ fn a_damaged_database_fails_the_same_batch_with_the_same_error() {
         }
         std::fs::write(&last, &original).unwrap();
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }

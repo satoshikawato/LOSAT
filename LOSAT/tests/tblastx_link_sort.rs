@@ -18,70 +18,14 @@
 //! tests cover is the dispatch at the two sort sites, the single final sort and the summary
 //! line, at one thread and on pools of four, eight and sixteen.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_link_fast")
-        .join(name)
-}
+use crate::support::{counts, ShortHsp};
 
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const THREADS: [u32; 4] = [1, 4, 8, 16];
 
-/// One TBLASTX run of the fixture pair (`-outfmt 6` on standard output) with the given
-/// variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more
-/// than one thread, and it selects nothing. The run must exit with 0. Returns the report and
-/// the standard error.
-fn tblastx(threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .arg("tblastx")
-        .arg("-query")
-        .arg(fixture("short_hsp.query.fna"))
-        .arg("-subject")
-        .arg(fixture("short_hsp.subject.fna"))
-        .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
-}
-
-fn ncbi_report() -> Vec<u8> {
-    std::fs::read(fixture("short_hsp.ncbi_2.17.0.fmt6.out")).expect("NCBI output")
-}
-
-/// The counters `names` of the line that starts with `prefix`, or `None` without such a line.
-fn counters<const N: usize>(stderr: &str, prefix: &str, names: [&str; N]) -> Option<[u64; N]> {
-    let line = stderr.lines().find(|line| line.starts_with(prefix))?;
-    Some(names.map(|name| {
-        let key = format!("{name}=");
-        line.split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {line}"))
-            .parse()
-            .expect("counter")
-    }))
-}
-
 /// `[X_STATS] LINKSORT`: sorts, indices, parallel_sorts, parallel_indices, composite_sorts.
 fn stats(stderr: &str) -> Option<[u64; 5]> {
-    counters(
+    counts(
         stderr,
         "[X_STATS] LINKSORT ",
         [
@@ -96,7 +40,7 @@ fn stats(stderr: &str) -> Option<[u64; 5]> {
 
 /// `[X_STATS] PAIRPAR`: the search takes its units (`units>0`) at every thread count.
 fn check_path(stderr: &str, what: &str) {
-    let [units] = counters(stderr, "[X_STATS] PAIRPAR ", ["units"])
+    let [units] = counts(stderr, "[X_STATS] PAIRPAR ", ["units"])
         .unwrap_or_else(|| panic!("{what}: no [X_STATS] PAIRPAR line:\n{stderr}"));
     assert!(units > 0, "{what}: the unit path:\n{stderr}");
 }
@@ -126,7 +70,7 @@ fn check_stats(stderr: &str, what: &str) -> (u64, u64) {
 // than a run without it.
 #[test]
 fn the_default_search_gives_ncbis_report_with_one_final_sort_per_linking_call() {
-    let expected = ncbi_report();
+    let expected = ShortHsp::ncbi_report();
     let mut full_sorts = None;
     for merge in [&[("LOSAT_X_TBXKMERGE", "0")][..], &[][..]] {
         let mut seen = Vec::new();
@@ -134,7 +78,7 @@ fn the_default_search_gives_ncbis_report_with_one_final_sort_per_linking_call() 
             let what = format!("{merge:?} threads {threads}");
             let mut switches = vec![STATS];
             switches.extend_from_slice(merge);
-            let (report, stderr) = tblastx(threads, &switches);
+            let (report, stderr) = ShortHsp::tblastx(threads, &switches);
             assert_eq!(report, expected, "{what}");
             check_path(&stderr, &what);
             seen.push(check_stats(&stderr, &what));

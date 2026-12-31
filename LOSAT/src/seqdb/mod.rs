@@ -2499,7 +2499,7 @@ fn strip_ascii_suffix<'a>(bytes: &'a [u8], suffix: &[u8]) -> Option<&'a [u8]> {
     tail.eq_ignore_ascii_case(suffix).then_some(head)
 }
 
-// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdb.hpp:1132-1154
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdb.hpp:1129-1154
 /// The names of a database's volumes and alias files (`FindVolumePaths`, recursive: each once, in
 /// NCBI's order, `SeqDb::compare_volume_paths`).
 #[derive(Debug, Default)]

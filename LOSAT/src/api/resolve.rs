@@ -18,7 +18,7 @@ use crate::algorithm::blastn::blast_engine::HeldBlastn;
 use crate::algorithm::blastp::args::BlastpArgs;
 use crate::algorithm::blastp::blast_engine::HeldBlastp;
 use crate::algorithm::blastx::database::HeldBlastx;
-use crate::algorithm::common::database_names::{DatabaseNames, DatabaseOptions};
+use crate::algorithm::common::database_names::{DatabaseNames, DatabaseOptions, SearchProfiles};
 use crate::algorithm::tblastn::HeldTblastn;
 use crate::algorithm::tblastx::blast_engine::HeldTblastx;
 use crate::cli::Commands;
@@ -46,12 +46,12 @@ pub struct ResolvedDatabase {
     /// `BLASTDB`, and those of the registry's `[BLAST] BLASTDB`.
     pub search_path: OsString,
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1079-1083
-    /// The name of the database as the search keeps it and its reports show it: the value of
-    /// `-db` without the white space at its ends, one or several names.
+    /// The name of the database as the search keeps it (`# Database:` of outfmt 7): the value of
+    /// `-db` without the white space at its ends, one or several names, with their directories.
     pub name: OsString,
     /// What its sequences are.
     pub molecule: Molecule,
-    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdb.hpp:1132-1154
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdb.hpp:1129-1154
     /// The paths of its volumes without extension, each once, also those that an alias file names.
     pub volumes: Vec<PathBuf>,
     /// The paths of its alias files (`.nal`, `.pal`), also those that another alias file names.
@@ -73,9 +73,9 @@ pub struct ResolvedDatabase {
 /// search strategy. The query is not read. Inputs of subject records are an [`Error::Argv`].
 ///
 /// The error is the one of [`run`](super::run()) for the same failure of the start or of the
-/// database (no such database, a list or a masking that the database cannot serve). `diagnostics`
-/// receives what the search writes for its start and its database, also before an error; with
-/// `-logfile` the file gets what the search writes there.
+/// database (no such database, an id list that the database cannot serve, the id of a masking
+/// that it does not have). `diagnostics` receives what the search writes for its start and its
+/// database, also before an error; with `-logfile` the file gets what the search writes there.
 ///
 /// ```no_run
 /// use losat::api::{resolve_database, validate, Inputs, Program};
@@ -95,15 +95,18 @@ pub struct ResolvedDatabase {
 /// - Only `-db` is resolved: not the database of `-filtering_db`, a MegaBLAST index
 ///   (`-use_index`), a window masker file or the taxonomy name files.
 /// - A file that a search opens first when it reads a sequence, a header or an id (`.nsq`, `.nhr`,
-///   `.nog` and their protein forms) is not checked. A search of a database without it fails there;
-///   [`ResolvedDatabase::files`] does not have its name. The ids of the hits, which a search
-///   looks up in its database, are not looked up here.
+///   the indexes of the ids, and their protein forms) is not checked. A search that comes to read
+///   one that is missing fails there; [`ResolvedDatabase::files`] does not have its name. The ids
+///   of the hits, which a search looks up in its database, are not looked up here.
 /// - Errors and warnings of the other options (`-matrix`, `-word_size`, `-outfmt`), which `run`
 ///   may report before those of the database, the warnings of a search strategy's import, and
-///   LOSAT's refusals that depend on a report's format or on the word size are the search's alone.
-/// - The id list of an alias file that gives its counts (`NSEQ` and `LENGTH`), which a search reads
-///   at its first request of sequences, is not read. Its lines are not in `diagnostics`, and a
-///   list that is missing or damaged is no error here: the search fails at its start.
+///   LOSAT's refusals after the opening (of a report's format, the word size, the data of the
+///   database's masks, a count of 0 sequences) are the search's alone.
+/// - An alias file that gives its counts (`NSEQ` and `LENGTH`) and names an id list or an OID list
+///   file (`OIDLIST`) that cannot be read: a search meets the error, and writes the list's lines,
+///   at its first request of sequences, so neither is reported here. A search with a list of its
+///   own (`-taxids`, `-seqidlist`, `-gilist` and the like) has the error at the opening, and so
+///   has this function.
 /// - Nothing stays open or locked: a search sees files that changed after this call.
 /// - `-dryrun` changes nothing here: the database is resolved.
 pub fn resolve_database(
@@ -118,7 +121,7 @@ pub fn resolve_database(
                 .into(),
         ));
     }
-    let mut start = CallStart::new(search, inputs, &[], &mut *diagnostics)?;
+    let mut start = CallStart::new(search, inputs, &[], None, &mut *diagnostics)?;
     // The call's own diagnostic stream, which `run_end` reads.
     let _run = start.enter();
     let mut log = start.take_log();
@@ -146,6 +149,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             seqtype: HeldBlastn::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
+            profiles: SearchProfiles::None,
             program: args.app().name(),
             app: args.app().ncbi_name(),
         },
@@ -157,6 +161,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             seqtype: HeldBlastx::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
+            profiles: SearchProfiles::None,
             program: args.program().refusal,
             app: args.program().app,
         },
@@ -165,6 +170,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             seqtype: HeldTblastn::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
+            profiles: SearchProfiles::None,
             program: "TBLASTN",
             app: "tblastn",
         },
@@ -173,6 +179,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             seqtype: HeldTblastx::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
+            profiles: SearchProfiles::None,
             program: args.app().name(),
             app: args.app().ncbi_name(),
         },
@@ -202,6 +209,7 @@ fn blastp_options(args: &BlastpArgs) -> DatabaseOptions {
         seqtype: HeldBlastp::SEQTYPE,
         filter: args.db_filter.clone(),
         mask: args.db_mask.option(),
+        profiles: SearchProfiles::None,
         program: args.app.name(),
         app: args.app.ncbi_name(),
     }

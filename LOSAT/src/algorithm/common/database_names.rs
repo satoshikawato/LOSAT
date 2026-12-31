@@ -12,7 +12,8 @@ use crate::blastinput::db_filter::DbFilterArgs;
 use crate::blastinput::db_mask::DbMaskOption;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::archive::RunDiagnostics;
-use crate::seqdb::{SearchProfiles, SeqDb, SeqType, VolumePaths};
+pub(crate) use crate::seqdb::SearchProfiles;
+use crate::seqdb::{SeqDb, SeqType, VolumePaths};
 use crate::writedb::metadata::db_files_metadata;
 
 /// The options of a search that its opening of `-db` reads, as its program's search takes them.
@@ -22,14 +23,16 @@ pub(crate) struct DatabaseOptions {
     pub(crate) seqtype: SeqType,
     pub(crate) filter: DbFilterArgs,
     pub(crate) mask: Option<DbMaskOption>,
+    /// What else the search opens (`Rps` for the searches of a profile database).
+    pub(crate) profiles: SearchProfiles,
     /// The program that LOSAT's refusals name.
     pub(crate) program: &'static str,
     /// The running application, the prefix of the warnings.
     pub(crate) app: &'static str,
 }
 
-/// What an opened database is made of, as `blastdbcmd -metadata` and `-show_blastdb_search_path`
-/// print it (`api::ResolvedDatabase`, whose fields say what each value is).
+/// What an opened database is made of (`api::ResolvedDatabase`, whose fields say what each value
+/// is and which of them `blastdbcmd` prints).
 pub(crate) struct DatabaseNames {
     pub(crate) search_path: Vec<u8>,
     pub(crate) name: Vec<u8>,
@@ -66,8 +69,7 @@ impl DatabaseOptions {
             settings,
             list: list.as_ref(),
             mask,
-            // The RPS searches', which the library does not run.
-            profiles: SearchProfiles::None,
+            profiles: self.profiles,
             program,
             app,
         };

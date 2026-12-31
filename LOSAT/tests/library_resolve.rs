@@ -246,9 +246,15 @@ fn the_values_are_ncbis_frozen_bytes() {
     };
     // Each name of the probe's runs (in `tests/blastdbcmd`) with its directory.
     let placed = |names: &str| {
+        // Of its parts: `-metadata` cuts a name at the system's own separator.
+        let path = |name: &str| {
+            let parts = name.split('/');
+            let path = parts.fold(directory.clone(), |path, part| path.join(part));
+            path.display().to_string()
+        };
         let place = |name: &str| match name.strip_prefix('"') {
-            Some(name) => format!("\"{}", directory.join(name).display()),
-            None => directory.join(name).display().to_string(),
+            Some(name) => format!("\"{}", path(name)),
+            None => path(name),
         };
         let names: Vec<String> = names.split(' ').map(place).collect();
         names.join(" ")
@@ -306,9 +312,9 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
         }
     }
     assert_eq!(checked, 24);
-    // Every alias file of the id lists. Where the alias file gives its counts (`late`), a search
-    // reads the list at its first request of sequences, after its opening, and `-metadata` reads
-    // it too: a list that is missing or damaged is an error of these two alone.
+    // Every alias file of the id lists. Where the alias file gives its counts (`late`), a list
+    // that is missing or damaged is an error of a search at its first request of sequences, after
+    // its opening, and of `-metadata`, and none of the resolution.
     let mut resolutions = [0, 0];
     let mut late = Vec::new();
     let mut names: Vec<String> = std::fs::read_dir(tests_dir().join("db_search/idlist"))
@@ -350,6 +356,24 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
         late,
         ["g_hashl", "g_missl", "g_sqml", "g_til", "g_txel", "g_txml", "gu_gil"]
     );
+    // The same of an OID list file (`OIDLIST`).
+    for (program, name) in [(Program::Blastp, "p_missl"), (Program::Blastn, "n_missl")] {
+        let name = tests_dir().join("db_search/oidlist").join(name);
+        let name = name.to_str().unwrap();
+        assert!(resolved(program, name).is_ok(), "{name}");
+        assert!(searched(program, &[], name).0.is_err(), "{name}");
+    }
+    // With a list of the search's own the error is the opening's.
+    let list = tests_dir().join("db_search/idlist/gi_101.txt");
+    let options = ["-gilist", list.to_str().unwrap()];
+    let search = validate(Program::Blastp, &options).unwrap();
+    for name in ["g_missl", "g_hashl"] {
+        let mut lines = Vec::new();
+        let result = resolve_database(&search, Inputs::database(&[], name), &mut lines);
+        assert!(result.is_err(), "{name}");
+        let result = result.map(|_| ());
+        assert_eq!((result, lines), searched(Program::Blastp, &options, name));
+    }
 }
 
 /// The FASTA text of one valid query of `program`.

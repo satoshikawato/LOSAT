@@ -152,7 +152,8 @@
 //!   then, with the command line's text after `Error: `, whatever the call's inputs. With `-dryrun`
 //!   ([`Search::dry_run`]) a call ends after the start, the settings and the parse of the argv with
 //!   the call's kind of subject (`-subject_loc` with a database fails as without `-dryrun`): no
-//!   record or `-outfmt` value is read, no report is written. The versions and `-xmlhelp`, whose
+//!   record or `-outfmt` value is read, no report is written ([`resolve_database`], which searches
+//!   nothing, finds the database all the same). The versions and `-xmlhelp`, whose
 //!   texts only the command line writes, are refused ([`validate`]); the tools print the versions.
 //!   [`validate`] parses the argv without the start, which runs with each search: an argv that the
 //!   parser refuses makes no `-logfile` file (the command line's start has made it before its

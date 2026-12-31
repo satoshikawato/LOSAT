@@ -15,19 +15,16 @@ export const RELEASE_META = 'losat-release';
  */
 export const RELEASE_FORMAT = 1;
 /**
- * The folder of the files that index.html itself names, its script and its style sheet (vite.config.ts puts them there).
- * _headers says nothing of their caching, so a browser asks the site for them at every visit. The host gives a missing file
- * the headers of its path: were they immutable, a browser that was once told "not found" would keep that answer, and no code
- * of LOSAT would run to ask again.
+ * Where Vite writes the page's own files: scripts, styles, fonts, worker scripts. No browser may keep one without asking the
+ * site again (public/_headers says why). Not Vite's own /assets/: earlier releases let browsers keep for a year what that
+ * folder answers.
  */
-export const ENTRY_FOLDER = '/entry/';
-/** The folders of Vite's other files and of the engine modules, which _headers marks immutable (tests/unit/headers.test.ts compares the two). */
-export const IMMUTABLE_FOLDERS: readonly string[] = ['/assets/', '/engine/'];
-/** The folders whose files are named by their content: one name never means two contents. */
-const CONTENT_NAMED_FOLDERS: readonly string[] = [ENTRY_FOLDER, ...IMMUTABLE_FOLDERS];
+export const BUILT_FILES_FOLDER = '/app/';
+/** The folders whose files are named by their content (Vite's files, the engine modules): one name never means two contents. */
+export const CONTENT_NAMED_FOLDERS: readonly string[] = [BUILT_FILES_FOLDER, '/engine/'];
 
 export interface ReleaseFile {
-  /** The path on the site: "/assets/…", and "/" for index.html, as the host serves it. */
+  /** The path on the site: "/app/…", and "/" for index.html, as the host serves it. */
   readonly path: string;
   /** The SHA-256 of the file's bytes, 64 hex digits. */
   readonly sha256: string;
@@ -37,6 +34,11 @@ export interface ReleaseFile {
 
 /** A rule of the site's response headers (public/_headers): a path, or how it starts before a final "*", and the headers that such paths get. */
 export type HeaderRule = readonly [pattern: string, headers: Readonly<Record<string, string>>];
+
+/** Whether `caching`, a Cache-Control, makes a browser ask the site again at every use. */
+export function asksAgain(caching: string): boolean {
+  return !/\bimmutable\b/i.test(caching) && /\b(?:no-cache|no-store|max-age=0)\b/i.test(caching);
+}
 
 export function matchesPattern(pattern: string, path: string): boolean {
   return pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern;

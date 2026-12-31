@@ -6,24 +6,20 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
-# What Vite writes (the JavaScript chunks, the fonts, the worker scripts), but the script and the
-# style sheet that index.html names: their file names carry a digest of their content, so a
-# changed file gets a new URL and a browser may keep these for good.
-# Cloudflare gives a 404 the headers of its path too, so a browser may also keep the "not found" of
-# a file that was missing for a moment. LOSAT's code can ask past that, but only once it runs. The
-# two files that index.html names are therefore in a folder without a rule, /entry/
-# (src/domain/release.ts, ENTRY_FOLDER), though their names carry a digest too.
-# The other files keep their names, so none of them may be served immutable
-# (tests/unit/headers.test.ts; web/tools/check_web_dist.mjs checks the built site). They need no
-# rule: Cloudflare's own Cache-Control for a static asset is `public, max-age=0, must-revalidate`,
-# with an ETag, so a browser asks again at every use. /release.json, /sw.js and /entry/ must stay so:
-# a browser would learn of a new release late, or keep a "not found"
-# (web/tools/check_deploy_headers.mjs checks the live site).
-/assets/*
-  Cache-Control: public, max-age=31536000, immutable
+# No rule for any other file but the engine's: Cloudflare's own Cache-Control for a static asset is
+# `public, max-age=0, must-revalidate`, with an ETag, so a browser asks again at every use and gets a
+# short 304 where the file is the same. This holds for what Vite writes to /app/ too (scripts, styles,
+# fonts, worker scripts), although those names carry a digest of the content: Cloudflare gives a "not
+# found" the headers of its path, so with a lasting rule Chromium kept the 404 of a script that was
+# missing for the seconds of a deploy, and the page stayed empty at every later visit. /release.json
+# and /sw.js must stay so too, or a browser would learn of a new release late.
+# (tests/unit/headers.test.ts; web/tools/check_web_dist.mjs checks the built site,
+# web/tools/check_deploy_headers.mjs the live one.)
 # The engine modules, stored as gzip files (build/reactors.ts): their file names carry the
 # SHA-256 of the module, so a changed module gets a new URL and a browser may keep these for
-# good; a later visit reads them from the browser's HTTP cache. The page decompresses them itself
+# good (they are 9 MB each); a later visit reads them from the browser's HTTP cache, and the page
+# asks past it where the cache has a 404 (web/packages/losat/src/infra/reactor/download.ts). The
+# page decompresses them itself
 # (web/packages/losat/src/infra/reactor/instance.ts, loadReactor), so no rule here may mark them
 # Content-Encoding (tests/unit/headers.test.ts). Their names end in `.gzip`, which Cloudflare
 # gives no type, so this rule gives the type.

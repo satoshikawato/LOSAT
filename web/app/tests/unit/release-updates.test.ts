@@ -14,16 +14,16 @@ import { settle, until } from './support/wait';
 const HOUR = 60 * 60 * 1000;
 /** Releases that share the engine and differ in the page and the app; C's app is larger. */
 const FILES = {
-  a: { '/': 'page a', '/assets/app-aaaaaaaa.js': 'app a', '/engine/serial-01.wasm.gzip': 'the engine' },
-  b: { '/': 'page b', '/assets/app-bbbbbbbb.js': 'app b', '/engine/serial-01.wasm.gzip': 'the engine' },
-  c: { '/': 'page c', '/assets/app-cccccccc.js': 'the larger app c', '/engine/serial-01.wasm.gzip': 'the engine' },
+  a: { '/': 'page a', '/app/app-aaaaaaaa.js': 'app a', '/engine/serial-01.wasm.gzip': 'the engine' },
+  b: { '/': 'page b', '/app/app-bbbbbbbb.js': 'app b', '/engine/serial-01.wasm.gzip': 'the engine' },
+  c: { '/': 'page c', '/app/app-cccccccc.js': 'the larger app c', '/engine/serial-01.wasm.gzip': 'the engine' },
 };
 const [ID_A, ID_B, ID_C] = ['a', 'b', 'c'].map((digit) => digit.repeat(16)) as [string, string, string];
 const [A, B, C] = [ID_A, ID_B, ID_C].map(releaseCacheName) as [string, string, string];
 /** What an update from A downloads: the page and the app. */
 const BYTES_B = 11;
 const BYTES_C = 22;
-const NEW_FILES_B = ['/', '/assets/app-bbbbbbbb.js'];
+const NEW_FILES_B = ['/', '/app/app-bbbbbbbb.js'];
 
 const runs = (...statuses: RunStatus[]) => ({ runs: statuses.map((status) => ({ status })) }) as unknown as AppState;
 
@@ -216,9 +216,9 @@ describe('the first visit', () => {
 
   it('leaves the release that another tab made the one of the next visit meanwhile', async () => {
     const browser = newBrowser();
-    const app = heldBack(browser, '/assets/app-bbbbbbbb.js', FILES.b['/assets/app-bbbbbbbb.js']);
+    const app = heldBack(browser, '/app/app-bbbbbbbb.js', FILES.b['/app/app-bbbbbbbb.js']);
     const other = browser.tab(ID_B).store.keep(browser.site.publish('b', FILES.b));
-    await until(() => browser.site.downloaded.includes('/assets/app-bbbbbbbb.js'));
+    await until(() => browser.site.downloaded.includes('/app/app-bbbbbbbb.js'));
     browser.site.publish('a', FILES.a);
     const tab = open(browser, ID_A);
     tab.updates.start();
@@ -233,10 +233,10 @@ describe('the first visit', () => {
 
   it('says so when the site changes during the download; trying again then offers the newer release', async () => {
     const browser = newBrowser();
-    const app = heldBack(browser, '/assets/app-aaaaaaaa.js', 'another app');
+    const app = heldBack(browser, '/app/app-aaaaaaaa.js', 'another app');
     const tab = open(browser, ID_A);
     tab.updates.start();
-    await until(() => browser.site.downloaded.includes('/assets/app-aaaaaaaa.js'));
+    await until(() => browser.site.downloaded.includes('/app/app-aaaaaaaa.js'));
     browser.site.publish('b', FILES.b);
     app.go();
     await tab.quiet();
@@ -365,7 +365,7 @@ describe('an update', () => {
 
   it('asks before it reloads when that would lose work, also work of after the click', async () => {
     const { browser, tab } = await offered();
-    const app = heldBack(browser, '/assets/app-bbbbbbbb.js', FILES.b['/assets/app-bbbbbbbb.js']);
+    const app = heldBack(browser, '/app/app-bbbbbbbb.js', FILES.b['/app/app-bbbbbbbb.js']);
     const update = tab.updates.update();
     await until(() => browser.site.downloaded.length === NEW_FILES_B.length);
     tab.page.workOpen = true;
@@ -434,7 +434,7 @@ describe('an update', () => {
 
   it('that is cancelled is offered as before, and leaves nothing behind', async () => {
     const { browser, tab } = await offered();
-    for (const path of ['/release.json', '/assets/app-bbbbbbbb.js']) {
+    for (const path of ['/release.json', '/app/app-bbbbbbbb.js']) {
       heldBack(browser, path, '');
       const update = tab.updates.update();
       await until(() => browser.site.asked.at(-1)?.path === path);
@@ -489,9 +489,9 @@ describe('an update', () => {
   it('takes the release that the site has now, when that is newer than the one offered', async () => {
     const { browser, tab } = await offered();
     browser.site.publish('c', FILES.c);
-    heldBack(browser, '/assets/app-cccccccc.js', '');
+    heldBack(browser, '/app/app-cccccccc.js', '');
     const cancelled = tab.updates.update();
-    await until(() => browser.site.downloaded.includes('/assets/app-cccccccc.js'));
+    await until(() => browser.site.downloaded.includes('/app/app-cccccccc.js'));
     tab.updates.cancel();
     await cancelled;
     // Its id and its size, not those of the first offer.
@@ -512,7 +512,7 @@ describe('an update', () => {
 
   it('is left alone by a question that is asked meanwhile', async () => {
     const { browser, tab } = await offered();
-    const app = heldBack(browser, '/assets/app-bbbbbbbb.js', FILES.b['/assets/app-bbbbbbbb.js']);
+    const app = heldBack(browser, '/app/app-bbbbbbbb.js', FILES.b['/app/app-bbbbbbbb.js']);
     const update = tab.updates.update();
     await until(() => browser.site.downloaded.length === NEW_FILES_B.length);
     const asked = browser.site.asked.length;
@@ -713,7 +713,7 @@ describe('a browser that keeps no release', () => {
 
   it('as it has come to block service workers during a download leaves the update as it is until it ends', async () => {
     const { browser, tab } = await offered();
-    const app = heldBack(browser, '/assets/app-bbbbbbbb.js', FILES.b['/assets/app-bbbbbbbb.js']);
+    const app = heldBack(browser, '/app/app-bbbbbbbb.js', FILES.b['/app/app-bbbbbbbb.js']);
     const update = tab.updates.update();
     await until(() => browser.site.downloaded.length === NEW_FILES_B.length);
     browser.workers.behaviour = 'blocked';

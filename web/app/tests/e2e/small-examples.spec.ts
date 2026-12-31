@@ -55,7 +55,7 @@ test('the small example is the first set of every mode and loads without a reque
 });
 
 test('a small example that cannot be loaded says what to do, leaves the boxes as they were, and loads when pressed again', async ({ page }) => {
-  await page.route('**/assets/small-examples-*.js', (route) => route.abort('failed'));
+  await page.route('**/app/small-examples-*.js', (route) => route.abort('failed'));
   await openSearch(page);
   await paste(page, 'query', OLD);
   await paste(page, 'subject', OLD);
@@ -74,7 +74,7 @@ test('a small example that cannot be loaded says what to do, leaves the boxes as
   await page.getByTestId('tab-search').click();
   await expect(error).toHaveText(`${says}; the results of this session are then lost.`);
   // The network is back.
-  await page.unroute('**/assets/small-examples-*.js');
+  await page.unroute('**/app/small-examples-*.js');
   await page.getByTestId('example-small-16s').click();
   await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
   await expect(error).toHaveCount(0);

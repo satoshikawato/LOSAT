@@ -433,7 +433,7 @@ test('the scripts that only a press loads are kept with the others: "Getting sta
   await offlineReady(page);
   // The results of a run made with -html read them with a script of its own (application/results.ts).
   const byPress = ['GettingStarted', 'SelfTestPanel', 'self-test-run', 'small-example-digests', 'small-examples', 'outfmt0-html'].map((name) => {
-    const [path, ...others] = paths(release).filter((path) => path.startsWith(`/assets/${name}-`) && isScript(path));
+    const [path, ...others] = paths(release).filter((path) => path.startsWith(`/app/${name}-`) && isScript(path));
     expect([path, others], name).toEqual([expect.any(String), []]);
     return path!;
   });

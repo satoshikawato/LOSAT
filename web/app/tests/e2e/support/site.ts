@@ -8,12 +8,12 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { basename, dirname, extname, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyticsTag } from '../../../build/analytics';
 import { HEADERS_FILE, parseHeadersFile, pathHeaders } from '../../../build/headers';
 import { filesUnder, releaseErrors, writeRelease } from '../../../build/release-list';
-import { isNamedByContent, parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release } from '../../../src/domain/release';
+import { parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release } from '../../../src/domain/release';
 
 /** The site that playwright.config.ts builds before the tests. */
 export const DIST = fileURLToPath(new URL('../../../dist/', import.meta.url));
@@ -45,15 +45,18 @@ export function releaseIn(dist: string): Release {
  */
 export function buildNextRelease(from: string, to: string): Release {
   cpSync(from, to, { recursive: true });
-  const scripts = filesUnder(to).filter((file) => file.rel.endsWith('.js') && isNamedByContent(`/${file.rel}`));
-  const names = new Map(scripts.map(({ rel }) => [basename(rel), `next-${createHash('sha256').update(basename(rel)).digest('hex').slice(0, 8)}.js`]));
+  const names = new Map(
+    filesUnder(join(to, 'app'))
+      .filter((file) => file.rel.endsWith('.js'))
+      .map((file) => [file.rel, `next-${createHash('sha256').update(file.rel).digest('hex').slice(0, 8)}.js`]),
+  );
   for (const { abs, rel } of filesUnder(to)) {
     if (!/\.(?:js|html)$/.test(rel)) continue;
     let text = readFileSync(abs, 'utf8');
     for (const [name, next] of names) text = text.replaceAll(name, next);
     writeFileSync(abs, rel.endsWith('.js') ? `${text}\n// next` : text);
   }
-  for (const { abs } of scripts) renameSync(abs, join(dirname(abs), names.get(basename(abs))!));
+  for (const [name, next] of names) renameSync(join(to, 'app', name), join(to, 'app', next));
   return listAgain(to);
 }
 

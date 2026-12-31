@@ -7,38 +7,32 @@ import { createApp as createVueApp } from 'vue';
 import AppView from './ui/AppView.vue';
 import { createApp } from './composition';
 import { pageMeasurementId, startGoogleTag } from './infra/browser/analytics';
-import { askAgainForLostParts } from './infra/browser/lost-parts';
 
-/** Not an `await` of the module: the build would then split this script, and index.html would need more files (web/tools/check_web_dist.mjs). */
-function start(): void {
-  const { coordinator, draft, searchSettings, sessionFile, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, engineDownloads, results, sequenceFiles, attention, availability, selfTest, releases, usesFakeEngine } =
-    createApp();
-  const measurementId = pageMeasurementId();
-  createVueApp(AppView, {
-    coordinator,
-    draft,
-    searchSettings,
-    sessionFile,
-    toolDraft,
-    maskingDraft,
-    blastFormatterDraft,
-    makeblastdbDraft,
-    examples,
-    counts,
-    subjectDatabase,
-    engineDownloads,
-    results,
-    sequenceFiles,
-    attention,
-    availability,
-    selfTest,
-    releases,
-    version: __LOSAT_VERSION__,
-    usesFakeEngine,
-    countsVisits: measurementId !== undefined,
-  }).mount('#app');
-  releases.start();
-  if (measurementId !== undefined) startGoogleTag(measurementId);
-}
-
-void askAgainForLostParts().then(start);
+const { coordinator, draft, searchSettings, sessionFile, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, engineDownloads, results, sequenceFiles, attention, availability, selfTest, releases, usesFakeEngine } =
+  createApp();
+const measurementId = pageMeasurementId();
+createVueApp(AppView, {
+  coordinator,
+  draft,
+  searchSettings,
+  sessionFile,
+  toolDraft,
+  maskingDraft,
+  blastFormatterDraft,
+  makeblastdbDraft,
+  examples,
+  counts,
+  subjectDatabase,
+  engineDownloads,
+  results,
+  sequenceFiles,
+  attention,
+  availability,
+  selfTest,
+  releases,
+  version: __LOSAT_VERSION__,
+  usesFakeEngine,
+  countsVisits: measurementId !== undefined,
+}).mount('#app');
+releases.start();
+if (measurementId !== undefined) startGoogleTag(measurementId);

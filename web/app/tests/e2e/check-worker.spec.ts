@@ -37,7 +37,7 @@ const REFUSED_LOCKS = "LockManager.prototype.request = () => Promise.reject(new 
 const test = base.extend<{ site: { readonly origin: string; readonly held: () => number; readonly release: () => void; readonly stop: () => Promise<void>; readonly notIsolated: () => void; readonly withoutLocks: () => () => number; readonly silence: (limitMs?: number) => { readonly asked: () => number; readonly end: () => void } } }>({
   site: async ({}, use) => {
     const site = new DeployedSite(DIST);
-    const scriptOf = (worker: string) => readdirSync(join(DIST, 'assets')).find((file) => file.startsWith(`${worker}-`) && file.endsWith('.js'))!;
+    const scriptOf = (worker: string) => readdirSync(join(DIST, 'app')).find((file) => file.startsWith(`${worker}-`) && file.endsWith('.js'))!;
     const name = scriptOf('check-worker');
     const gate =
       '{ const ask = (path) => { const request = new XMLHttpRequest(); request.open("GET", path, false); request.send(); return request.responseText; }; ' +
@@ -53,7 +53,7 @@ const test = base.extend<{ site: { readonly origin: string; readonly held: () =>
       'return read.call(this); }; }\n';
     const answer = (body: string, type = 'text/plain') => ({ type, body });
     for (const [script, first] of [[name, gate], [scriptOf('data-worker'), dataGate]] as const) {
-      site.instead.set(`/assets/${script}`, answer(first + readFileSync(join(DIST, 'assets', script), 'utf8'), 'text/javascript'));
+      site.instead.set(`/app/${script}`, answer(first + readFileSync(join(DIST, 'app', script), 'utf8'), 'text/javascript'));
     }
     site.instead.set(HELD_START, answer(''));
     site.instead.set(HELD, answer('held'));
@@ -67,7 +67,7 @@ const test = base.extend<{ site: { readonly origin: string; readonly held: () =>
       withoutLocks: () => {
         const start = `{ const request = new XMLHttpRequest(); request.open('GET', '${STARTED}', false); request.send(); }\n`;
         for (const [script, first] of [[scriptOf('data-worker'), REFUSED_LOCKS], [name, REFUSED_LOCKS + start]] as const) {
-          site.instead.set(`/assets/${script}`, answer(first + readFileSync(join(DIST, 'assets', script), 'utf8'), 'text/javascript'));
+          site.instead.set(`/app/${script}`, answer(first + readFileSync(join(DIST, 'app', script), 'utf8'), 'text/javascript'));
         }
         site.instead.set(STARTED, answer(''));
         return () => site.asked.filter((path) => path === STARTED).length;
@@ -75,10 +75,10 @@ const test = base.extend<{ site: { readonly origin: string; readonly held: () =>
       // The requests for the script get no answer until `end`, which answers the later ones only. `limitMs`: the limit of a start,
       // by a line before the script of the worker that starts it, as `page.clock` does not reach a worker.
       silence: (limitMs) => {
-        const path = `/assets/${name}`;
+        const path = `/app/${name}`;
         site.silent.add(path);
         if (limitMs !== undefined) {
-          const data = `/assets/${scriptOf('data-worker')}`;
+          const data = `/app/${scriptOf('data-worker')}`;
           const line = `{ const set = self.setTimeout; self.setTimeout = (work, ms, ...rest) => set(work, ms === ${DOWNLOAD_STALL_MS} ? ${limitMs} : ms, ...rest); }\n`;
           site.before = (asked) => (asked === data ? line : undefined);
         }

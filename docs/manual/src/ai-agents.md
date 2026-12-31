@@ -62,5 +62,6 @@ Use `pylosat.Sequences.from_fasta("file.fna")` for FASTA files, `pylosat.Databas
 
 ## Where else
 
+- Ready-to-use [Agent Skill](https://agentskills.io) for installing and using LOSAT (copy the folder into the agent's skills folder): [skills/losat on GitHub](https://github.com/satoshikawato/LOSAT/tree/main/skills/losat)
 - Plain-text overview for AI tools: <https://losat.app/llms.txt>
 - Local browser searches without installing (sequences stay on your computer): [LOSAT Web](https://losat.app) ([guide](web.md))

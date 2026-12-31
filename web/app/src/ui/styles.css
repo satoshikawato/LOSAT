@@ -2827,6 +2827,11 @@ pre.range-text > .output-chunk {
   overflow-wrap: anywhere;
 }
 
+/* Text with a name or a value as it is typed (CommandText, the note under a command): no space of it is left out. */
+.as-typed {
+  white-space: pre-wrap;
+}
+
 .command-line {
   margin: 4px 0 8px;
 }

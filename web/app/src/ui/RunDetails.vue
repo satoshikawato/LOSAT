@@ -252,7 +252,7 @@ const inputs = computed(() => {
       <p v-if="ncbiCommand" class="command-line">
         NCBI BLAST+: <code data-testid="run-command-ncbi"><CommandText :words="ncbiCommand" :takes-value="takesValue" /></code>
       </p>
-      <p v-if="inputsNote" class="muted small" data-testid="run-command-inputs">{{ inputsNote }}</p>
+      <p v-if="inputsNote" class="muted small as-typed" data-testid="run-command-inputs">{{ inputsNote }}</p>
       <p v-if="snapshot.database?.blastdbEnv" class="muted small" data-testid="run-database-blastdb">
         {{ ncbiCommand ? 'Run either command' : 'Run it' }} in the folder that holds
         <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template

@@ -293,7 +293,7 @@ watch(
         Command: <code data-testid="result-command"><template v-for="(step, i) in command" :key="i">{{ i === 0 ? '' : ' && ' }}<CommandText :words="step" /></template></code>
       </p>
       <!-- An input that the command reads under a name of its own, as Run details says it (REV-NCBICMD2 O1, O2). -->
-      <p v-if="inputsNote" class="muted small" data-testid="result-command-inputs">{{ inputsNote }}</p>
+      <p v-if="inputsNote" class="muted small as-typed" data-testid="result-command-inputs">{{ inputsNote }}</p>
       <!-- Where the command names a file that LOSAT made, the user needs it to run the command (line WQA's D22, 2026-11-23). -->
       <p v-for="made in madeInputs" :key="made.role" class="command" :data-testid="`outputs-${made.role}-file`">
         <OptionName :name="`-${made.role}`" /> {{ made.name }} is {{ made.from }}.

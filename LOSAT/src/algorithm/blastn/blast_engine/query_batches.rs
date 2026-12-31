@@ -758,6 +758,17 @@ impl<'s> StageHashes<'s> {
             searched: BatchSet::ALL,
         }
     }
+
+    /// The hashes of a table of several batches, of which `searched` are.
+    pub(super) fn of_searched(hashes: &'s mut [DiagHashTable], searched: &[usize]) -> Self {
+        let (first, rest) = hashes.split_first_mut().expect("a hash");
+        let searched = (searched.iter()).fold(0, |set, &batch| set | BatchSet::one(batch).0);
+        Self {
+            first,
+            rest,
+            searched: BatchSet(searched),
+        }
+    }
 }
 
 /// The chain lengths of each batch's one-thread table between two chunks.

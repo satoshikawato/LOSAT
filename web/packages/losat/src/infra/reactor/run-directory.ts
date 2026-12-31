@@ -63,7 +63,7 @@
 // The list itself is the same on every thread: the Engine worker gives it to each thread that the run starts
 // (thread-host.ts, `start`), and a File crosses to a worker without its bytes; each thread builds the same files and
 // folders from it, in the same order.
-import { fileReaderSync, type BlobReader } from './input-source.js';
+import { fileReaderSync, giveBack, type BlobReader } from './input-source.js';
 import { isInstanceOf } from '../../domain/failure.js';
 import type { DirectoryFile } from '../../domain/run-files.js';
 import type { DirectoryFrame } from '../../domain/tool-frames.js';
@@ -294,6 +294,8 @@ export class RunDirectory {
   private nextIno = 2n;
   private readonly slots: Int32Array;
   private readonly positions: BigInt64Array;
+  private readonly read: BlobReader | undefined;
+  private readonly giveBack: typeof giveBack | undefined;
   /** Per slot of a writable directory, what its descriptor may do (MODE_*); 0 for a read-only directory's. */
   private readonly modes = new Uint8Array(OPEN_FILES);
   /** Per slot of a folder that is being listed, the entries as the listing began (`fd_readdir`). */
@@ -313,13 +315,15 @@ export class RunDirectory {
   /**
    * @param table the table of descriptors (`TABLE_BYTES`), a SharedArrayBuffer that every thread of the threaded
    *   instance shares, or an ArrayBuffer of the serial instance's own
-   * @param read the read of a Blob (`fileReaderSync` in a worker); undefined where there is none, and a read then
-   *   fails with EIO
+   * @param read the read of a Blob; without it `fileReaderSync`, whose arrays the store gives back (`giveBack`), and where
+   *   there is none (Node) a read fails with EIO
    */
   constructor(
     readonly table: ArrayBuffer | SharedArrayBuffer = new ArrayBuffer(TABLE_BYTES),
-    private readonly read: BlobReader | undefined = fileReaderSync(),
+    read?: BlobReader,
   ) {
+    this.read = read ?? fileReaderSync();
+    this.giveBack = read === undefined ? giveBack : undefined;
     this.slots = new Int32Array(table, 0, OPEN_FILES);
     this.positions = new BigInt64Array(table, 4 * OPEN_FILES, OPEN_FILES);
     this.take([], undefined);
@@ -461,7 +465,7 @@ export class RunDirectory {
     this.fileNodes = fileNodes;
     this.dirNodes = dirNodes;
     this.storeBuffer = kept;
-    this.store = kept === undefined ? undefined : new KeptStore(kept);
+    this.store = kept === undefined ? undefined : new KeptStore(kept, this.giveBack);
     this.nextIno = BigInt(files.length + 1 + dirNodes.length);
   }
 

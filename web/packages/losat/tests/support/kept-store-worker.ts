@@ -2,7 +2,7 @@
 // (src/infra/reactor/kept-store.ts) on the buffer that the threads share, as a thread worker's directory does. Its read of
 // the "Blob" makes the file's bytes from their position, and can hold until the test lets it go (`hold`: the thread then
 // stays inside its read, on pages being filled) and fail (`fail`). It reports each read's bytes, its own reads of the
-// file, the timeout of each wait of the store (`waits`: every wait waits in slices) and how each ended (`ended`), or, for a
+// file, the timeout of each wait of the store (`waits`: every wait waits in slices) and how each ended (`ended`) and how many of its arrays it gave back (`given`), or, for a
 // `race`, how many of its reads here and there gave a wrong byte. Run by Node itself (type
 // stripping), so it uses no syntax that needs a transform.
 import { parentPort, workerData } from 'node:worker_threads';
@@ -22,7 +22,13 @@ interface Race {
 }
 
 const { buffer, gate } = workerData as { buffer: SharedArrayBuffer; gate: SharedArrayBuffer };
-const store = new KeptStore(buffer);
+let given = 0;
+const store = new KeptStore(buffer, (data) => {
+  // As input-source.ts `giveBack`, which Node cannot run by stripping types: an array used after this throws.
+  given++;
+  (data.buffer as ArrayBuffer).transfer(0);
+  return undefined;
+});
 // gate[0]: set to 1 once a held read has begun; gate[1]: set to 1 by the test to let it go.
 const words = new Int32Array(gate);
 // The files' bytes repeat after 251, so that every page differs from its neighbours.
@@ -51,7 +57,7 @@ function race({ sizes, count, seed }: Race['race']): number {
     const start = inTurn ? (Atomics.add(words, 0, 1) * BLOCK) % size : below(size);
     const end = Math.min(size, start + (inTurn ? BLOCK : 1 + below(below(4) === 0 ? 300_000 : 3000)));
     let next = 0;
-    store.read(file, size, start, end, (from, to) => bytesOf(file, from, to), (part, at) => {
+    store.read(file, size, start, end, (from, to) => bytesOf(file, from, to).slice(), (part, at) => {
       if (at !== next || Buffer.compare(part, bytesOf(file, start + at, start + at + part.length)) !== 0) wrong++;
       next = at + part.length;
     });
@@ -65,6 +71,7 @@ parentPort!.on('message', (ask: Ask | Race) => {
   const reads: Array<[number, number]> = [];
   waits = [];
   ended = [];
+  given = 0;
   try {
     // The bytes as the store puts them, in the file's order (`next`: where the next part must begin).
     const bytes = new Uint8Array(ask.end - ask.start);
@@ -77,15 +84,15 @@ parentPort!.on('message', (ask: Ask | Race) => {
         wait(words, 1, 0);
       }
       if (ask.fail === true) throw new Error('the file changed');
-      return bytesOf(ask.file, start, end);
+      return bytesOf(ask.file, start, end).slice();
     }, (part, at) => {
       if (at !== next) throw new Error(`a part at ${at}, not ${next}`);
       bytes.set(part, at);
       next = at + part.length;
     });
     const right = next === bytes.length && Buffer.compare(bytes, bytesOf(ask.file, ask.start, ask.end)) === 0;
-    parentPort!.postMessage({ reads, right, waits, ended });
+    parentPort!.postMessage({ reads, right, waits, ended, given });
   } catch (error) {
-    parentPort!.postMessage({ reads, error: String(error), waits, ended });
+    parentPort!.postMessage({ reads, error: String(error), waits, ended, given });
   }
 });

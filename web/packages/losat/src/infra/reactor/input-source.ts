@@ -24,6 +24,20 @@ export function fileReaderSync(): BlobReader | undefined {
   return (blob, start, end) => new Uint8Array(reader.readAsArrayBuffer(blob.slice(start, end)));
 }
 
+/**
+ * Frees the memory of an array that `fileReaderSync` made, now, and gives one of the same length in its place, which the
+ * caller holds until the next. A browser collects a worker's garbage by the bytes of its arrays, and the slices of the
+ * Blobs and the store of an ended run (kept-store.ts) go only then: the new array counts as `data` did, and takes no memory,
+ * as nobody writes it. Without it Chromium kept the store of every run before.
+ */
+export function giveBack(data: Uint8Array): ArrayBuffer | undefined {
+  const buffer = data.buffer as ArrayBuffer;
+  const { byteLength } = buffer;
+  if (typeof buffer.transfer !== 'function') return undefined;
+  buffer.transfer(0);
+  return new ArrayBuffer(byteLength);
+}
+
 /** Where each of parts of these lengths ends, when they follow each other. */
 function endsOf(lengths: ArrayLike<number>): Float64Array {
   const ends = new Float64Array(lengths.length);

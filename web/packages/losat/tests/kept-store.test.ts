@@ -3,6 +3,7 @@
 // inside its read of the Blob while another reads.
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { giveBack } from '../src/infra/reactor/input-source.ts';
 import { AHEAD_BYTES, KEEP_BYTES, KeptStore, makeStore, PAGE_BYTES, STORE_BYTES, WAIT_SLICE_MS } from '../src/infra/reactor/kept-store.ts';
 
 const P = PAGE_BYTES;
@@ -18,12 +19,18 @@ type Store = ArrayBuffer | SharedArrayBuffer;
 
 /** A thread of a run on its store: its reads of the Blobs, in pages (`reads`), and `get`, a read whose bytes are checked. */
 function threadOf(buffer: Store, sizes: readonly number[]) {
-  const store = new KeptStore(buffer);
+  let given = 0;
+  // Every read's array goes back: one used after that throws.
+  const store = new KeptStore(buffer, (data) => {
+    given++;
+    return giveBack(data);
+  });
   const reads: Array<[file: number, from: number, to: number]> = [];
   let fail = false;
   return {
     store,
     reads,
+    given: () => given,
     failNext: () => (fail = true),
     get(file: number, start: number, end: number): void {
       let next = 0;
@@ -343,10 +350,29 @@ describe('a thread that another one overtakes', () => {
   });
 });
 
+describe('the arrays of the reads', () => {
+  it('go back once each, and an array of their length counts in their place', () => {
+    const sizes = [200 * P + 5];
+    const t = threadOf(makeStore(sizes, 1, true), sizes);
+    t.get(0, 0, sizes[0]!);
+    t.get(0, 0, sizes[0]!);
+    expect(t.reads.length).toBeGreaterThan(0);
+    expect(t.given()).toBe(t.reads.length);
+    const data = new Uint8Array(3 * P);
+    expect(giveBack(data)!.byteLength).toBe(3 * P);
+    expect(data.buffer.byteLength).toBe(0);
+    const old = new Uint8Array(P);
+    Object.defineProperty(old.buffer, 'transfer', { value: undefined });
+    expect(giveBack(old)).toBeUndefined();
+    expect(old.byteLength).toBe(P);
+  });
+});
+
 describe('threads that read at the same time', () => {
   interface Answer {
     readonly reads: Array<[number, number]>;
     readonly right?: boolean;
+    readonly given: number;
     readonly error?: string;
     readonly waits: Array<number | undefined>;
     readonly ended: string[];
@@ -423,15 +449,15 @@ describe('threads that read at the same time', () => {
   });
 
   it('a thread that would wait reads the pages after those being read, then waits', async () => {
-    const { threads: [a, b], store, held, letGo } = run([100 * P], 2);
+    const { threads: [a, b], store, held, letGo } = run([1000 * P], 2);
     a!.ask(0, 0, 10, { hold: true });
     await held();
     b!.ask(0, 5, 10);
     await until(() => expect(store.waiting).toBe(1));
     letGo();
     await until(() => expect(b!.answers.length).toBe(1));
-    // Two reads of 2 MiB (32 pages) from page 1 on: as far as a thread reads on.
-    expect(b!.answers).toMatchObject([{ reads: [[P, 33 * P], [33 * P, 65 * P]], right: true }]);
+    // Reads of 2 MiB (32 pages) from page 1 on, over half of the 16 MiB that a run of two threads begins with.
+    expect(b!.answers).toMatchObject([{ reads: [0, 1, 2, 3].map((k) => [(1 + 32 * k) * P, (33 + 32 * k) * P]), right: true, given: 4 }]);
     expect(a!.answers).toMatchObject([{ reads: [[0, P]], right: true }]);
   });
 

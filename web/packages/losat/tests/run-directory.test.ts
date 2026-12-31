@@ -582,6 +582,36 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(directory.kept).toBeUndefined();
   });
 
+  it("gives back the arrays of the browser's own reads, and leaves those of a reader that it was given", () => {
+    const bytes = Uint8Array.from({ length: 3 * PAGE_BYTES }, (_, k) => k % 251);
+    const file = new File([bytes], 'a');
+    const made: ArrayBuffer[] = [];
+    const scope = globalThis as { FileReaderSync?: unknown };
+    const before = scope.FileReaderSync;
+    scope.FileReaderSync = class {
+      readAsArrayBuffer(blob: Blob): ArrayBuffer {
+        made.push(new ArrayBuffer(blob.size));
+        return made.at(-1)!;
+      }
+    };
+    let own: RunDirectory;
+    try {
+      own = new RunDirectory();
+    } finally {
+      scope.FileReaderSync = before;
+    }
+    for (const directory of [own, new RunDirectory(undefined, (_, start, end) => bytes.subarray(start, end))]) {
+      directory.open([{ name: 'a', file }]);
+      const g = guest(directory);
+      const { fd } = g.open('a');
+      g.view().setUint32(3072, 4096, true);
+      g.view().setUint32(3076, 100, true);
+      expect(g.wasi.fd_pread!(fd, 3072, 1, 0n, 2048)).toBe(ERRNO.SUCCESS);
+    }
+    expect(made.map((array) => array.byteLength)).toEqual([0]);
+    expect(bytes.byteLength).toBe(3 * PAGE_BYTES);
+  });
+
   /** fd_pread of `length` bytes at `offset` through `g`, checked against `bytes`. */
   function preadChecked(g: ReturnType<typeof guest>, fd: number, bytes: Uint8Array, offset: number, length: number) {
     g.view().setUint32(3072, 4096, true);

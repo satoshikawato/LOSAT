@@ -19,7 +19,8 @@
 // read alone. The threads of a search take a database's blocks in turn, so the read-ahead belongs to the place in the file
 // (AHEAD of the page before), not to a thread. A thread that would wait for a page of a read in order reads the pages
 // after it meanwhile (`readOn`): the more threads wait, the more reads of the Blobs run side by side, which is what makes
-// them fast (Chromium: one worker reads 0.3 GB/s in pieces of 1 MiB, 16 workers 2.2 GB/s in pieces of 8 MiB).
+// them fast (Chromium: one worker reads 0.3 GB/s in pieces of 1 MiB, 16 workers 2.2 GB/s in pieces of 8 MiB). They read
+// at most half of what the store begins with ahead, so that a page read ahead is still kept when its read comes.
 //
 // Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
 // lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
@@ -27,8 +28,8 @@
 // mm/workingset.c): the store then keeps a frame more, up to STORE_BYTES. So a search that reads a database once keeps
 // what it kept at its start, and one that reads it for each batch of its queries keeps it all where it fits. A frame's
 // memory is taken when it is first written, and goes when the workers of the ended run next collect their garbage. The
-// arrays of the Blobs' reads are left to the collector too: a worker that gives them back at once (`transfer`) makes so
-// little garbage that Chromium kept the store of every run before.
+// array of a Blob's read is given back as soon as its bytes are copied (input-source.ts `giveBack`): left to the
+// collector, the arrays of 16 threads took 5 GB in Firefox.
 //
 // The module uses only syntax that Node can run by stripping its types (tests/support/kept-store-worker.ts).
 
@@ -149,7 +150,13 @@ export class KeptStore {
   /** The page of each file where this thread's last read ended: the next read's use of it is the same use. */
   private readonly lastPages = new Map<number, number>();
 
-  constructor(buffer: ArrayBuffer | SharedArrayBuffer) {
+  /** Takes the array of each read once its bytes are copied, and gives what this worker holds in its place. */
+  private readonly giveBack: ((data: Uint8Array) => ArrayBuffer | undefined) | undefined;
+  private inPlace: ArrayBuffer | undefined;
+
+  /** `giveBack`: for reads whose arrays nobody else has (input-source.ts `giveBack`); the others are left to the collector. */
+  constructor(buffer: ArrayBuffer | SharedArrayBuffer, giveBack?: (data: Uint8Array) => ArrayBuffer | undefined) {
+    this.giveBack = giveBack;
     const head = new Int32Array(buffer, 0, HEAD_INTS);
     this.frames = head[FRAMES]!;
     this.mostAhead = head[MOST_AHEAD]!;
@@ -196,6 +203,7 @@ export class KeptStore {
         const data = this.fill(first, page, stop, pagesOf(end), ahead, size, read);
         const length = Math.min(end - at, data.length - from);
         put(data.subarray(from, from + length), at - start);
+        this.inPlace = this.giveBack?.(data);
         at += length;
       }
     }
@@ -259,18 +267,19 @@ export class KeptStore {
 
   /**
    * In place of a wait: reads the next pages of the file from `from` on that are neither kept nor being read, where they
-   * begin within two reads ahead; false where there are none, or where the read fails: this thread did not ask for these
-   * bytes, and one that does reads them itself and reports the error.
+   * begin within half of the frames that the store began with; false where there are none, or where the read fails: this
+   * thread did not ask for these bytes, and one that does reads them itself and reports the error.
    */
   private readOn(first: number, from: number, size: number, read: PieceRead): boolean {
     const pages = pagesOf(size);
-    const until = Math.min(pages, from + 2 * this.mostAhead);
+    const until = Math.min(pages, from + Math.floor(this.ints[START]! / 2));
     let page = from;
     while (page < until && !this.claim(first + page)) page++;
     if (page >= until) return false;
     const stop = this.claimTo(first, page + 1, Math.min(pages, page + this.mostAhead));
     try {
-      this.fill(first, page, stop, page, this.mostAhead, size, read);
+      const data = this.fill(first, page, stop, page, this.mostAhead, size, read);
+      this.inPlace = this.giveBack?.(data);
     } catch {
       return false;
     }

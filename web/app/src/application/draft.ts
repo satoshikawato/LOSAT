@@ -567,7 +567,10 @@ export class SearchDraft {
   /** The validations that run or wait for their turn. */
   private validationsOpen = 0;
   private nextKey = 1;
-  /** The copies of search strategy files that searches of this form were started with, which "Edit Search" puts back (`filesOf`). */
+  /**
+   * The copies of search strategy files that searches of this form were started with, which "Edit Search" puts back (`filesOf`):
+   * each is held as long as its run is, that is until the page closes. A file that no search was started with goes with the form's.
+   */
   private readonly searchedStrategies = new Set<File>();
   /** The reading of each search strategy file that the user chose into the page's copy, which takes its place in the state. */
   private readonly strategyReads = new WeakMap<File, Promise<void>>();
@@ -2285,7 +2288,6 @@ export class SearchDraft {
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
     const strategy = this.strategyFile(program)?.file;
-    if (strategy !== undefined) this.searchedStrategies.add(strategy);
 
     // Assemble local BLAST database metadata and read-only run directory files (WQA D12b + RG-D4 W2).
     // The files of the options, the lists of its filters and the query's PSSM or alignment are read as they are on the disk
@@ -2405,7 +2407,9 @@ export class SearchDraft {
         }
       }
     }
-    return this.queue(requests);
+    const result = await this.queue(requests);
+    if (result.ok && strategy !== undefined) this.searchedStrategies.add(strategy);
+    return result;
   }
 
   /**

@@ -628,6 +628,16 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     expect((await run()).snapshot).toMatchObject({ supplied: { roles: [], program: 'blastx' }, subject: { reader: { program: 'blastx' } } });
   }, 60_000);
 
+  it('keeps no file of a search that did not start', async () => {
+    await form('blastn.sub_strand');
+    const { blastn: refused } = draft.state.get().strategies;
+    vi.spyOn(session.coordinator, 'enqueueAll').mockResolvedValueOnce({ ok: false, reason: 'argv', message: 'refused' });
+    expect(await draft.submit()).toMatchObject({ ok: false });
+    draft.setStrategy(strategyFile('blastn.sub_strand'));
+    await draft.idle();
+    expect(draft.state.get().strategies.blastn).not.toBe(refused);
+  }, 60_000);
+
   it('compares, fetches and keeps the sequences of the form as the program of the file reads them', async () => {
     await form('blastx.sub', 'tblastx');
     draft.setPaste('subject', '>p1\nMFPCDVENWCTHCDQQDIDVQ\n>p2\nMKVLAAGIVGLLLAQWERTYIP\n');

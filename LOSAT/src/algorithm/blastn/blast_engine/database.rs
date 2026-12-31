@@ -2778,13 +2778,6 @@ pub(super) fn loads_format(output_formats: &[BlastnOutputFormat]) -> shared::Pre
 /// The Seq-aligns of the results `hit_lists` that NCBI's prefetch counts against
 /// `PRE_FETCH_SEQS_LIMIT` (`shared::prefetch_off`): one for each HSP of a `gapped` search, one
 /// for each subject of an ungapped one (`shared::subject_seq_aligns`).
-/// The query batches of a call before a batch's prefetch that the loop holds
-/// (`shared::LoadedBefore`, read by `BlastnDatabase::loaded_subjects`): their final hit lists by
-/// query (`hits`), the queries of each batch (`spans`; those past `hits` are not held), the
-/// `PRE_FETCH_SEQS_LIMIT` read where it is made (`limit`, `shared::prefetch_seqs_limit`), and which
-/// rows of the first format read a subject where a batch's prefetch is off (`rows`).
-pub(super) type LoadedBefore<'a> = shared::LoadedBefore<'a, Option<BlastnHitList>>;
-
 pub(super) fn seq_aligns_of(hit_lists: &[Option<BlastnHitList>], gapped: bool) -> usize {
     seq_align_lists(hit_lists)
         .map(|hsp_list| shared::subject_seq_aligns(hsp_list.hsps.len(), gapped))

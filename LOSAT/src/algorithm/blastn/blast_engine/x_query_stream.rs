@@ -1066,14 +1066,10 @@ impl BatchRecords<'_> {
     }
 
     /// The searched records for the batch's search: EXPERIMENT (LOSAT_X_BNQPACK) held by the loop
-    /// alone when taken out of the `Store` (the letters of the records at the positions `keep`
-    /// kept, `x_query_drop::BatchQueries::Held`), else shared.
-    pub(super) fn batch_queries<'s>(
-        &'s mut self,
-        keep: &'s [usize],
-    ) -> super::x_query_drop::BatchQueries<'s> {
+    /// alone when taken out of the `Store` (`x_query_drop::BatchQueries::Held`), else shared.
+    pub(super) fn batch_queries(&mut self) -> super::x_query_drop::BatchQueries<'_> {
         match self {
-            BatchRecords::Taken(records) => super::x_query_drop::BatchQueries::Held(records, keep),
+            BatchRecords::Taken(records) => super::x_query_drop::BatchQueries::Held(records),
             other => super::x_query_drop::BatchQueries::Shared(other.searched()),
         }
     }
@@ -1106,12 +1102,6 @@ impl<'a> Queries<'a> {
         matches!(self, Queries::Streamed(store) if store.is_live())
     }
 
-    /// The `-query_loc` flag of every record of the run (`QueryInput::skipped`) for the found
-    /// queries' check, held unless a live stream reads the records batch by batch (`Mode::Live`).
-    pub(super) fn run_skipped<'q>(&self, input: &'q QueryInput) -> Option<&'q [bool]> {
-        (!self.is_live()).then_some(input.skipped.as_slice())
-    }
-
     /// Whether the input has 0 records and ends at normal EOF (the empty-report path before the
     /// batch loop).
     pub(super) fn is_empty_input(&self, reading_is_end: bool) -> bool {
@@ -1136,14 +1126,6 @@ impl<'a> Queries<'a> {
                 store.live().lock().next_batch(batch_size)
             }
             _ => unreachable!("next_live_batch called on non-live Queries"),
-        }
-    }
-
-    /// Total number of input records when known up front (`None` for a one-pass live stream).
-    pub(super) fn total_input_records(&self) -> Option<usize> {
-        match self {
-            Queries::Streamed(store) if store.is_live() => None,
-            _ => Some(self.input_count()),
         }
     }
 

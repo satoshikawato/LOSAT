@@ -59,10 +59,9 @@ pub(crate) fn write_blastn_seqalign(
         queries,
         writer,
         warnings,
-        |q_idx, hit_list, subject_records, hsp_records| {
+        |_, hit_list, subject_records, hsp_records| {
             query_records(
                 hit_list,
-                q_idx,
                 &subjects,
                 subject_placements,
                 subject_records,
@@ -76,7 +75,6 @@ pub(crate) fn write_blastn_seqalign(
 /// write), replacing the contents of `subject_records` and `hsp_records`.
 pub(crate) fn query_records<'a>(
     hit_list: &'a BlastnHitList,
-    q_idx: usize,
     subjects: &SubjectNames<'a>,
     subject_placements: &Placements,
     subject_records: &mut Vec<SubjectRecord<'a>>,

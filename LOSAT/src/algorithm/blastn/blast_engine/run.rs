@@ -6585,7 +6585,6 @@ fn post_process_hits_and_write(
                     &mut writer,
                     query_ids,
                     &subject_ids,
-                    &crate::report::db_subject::HitLoads::default(),
                     output_format,
                     query_titles,
                     subject_title,
@@ -7449,13 +7448,6 @@ fn search_cli(
         query_range: query_range.is_some(),
         hit_records: outputs.hits.is_some(),
         strategy: args.strategy.is_some(),
-        // A `-subject` record read under `-parse_deflines` can be found as a query too: its finds
-        // are resolved before each batch's search (`resolve_subject_finds`; line RG-XT item X7-6),
-        // and the batch keeps the letters of the queries found alone
-        // (`SubjectFindRun::kept_letters`).
-        found_queries: database
-            .as_ref()
-            .is_some_and(database::BlastnDatabase::parsed_seqids),
     }
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
@@ -7979,7 +7971,7 @@ fn run_local_formats(
         records: query_records,
         packed: packed.and_then(|packed| packed.query),
     };
-    let queries = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats, false);
+    let queries = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats);
     search(
         args,
         queries.as_search_queries(),
@@ -8284,7 +8276,7 @@ fn search_database(
         &mut *held,
     )?
     .ok_or_else(app::missing_subject_error)?;
-    let queries = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats, true);
+    let queries = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats);
     let no_placements = Placements::default();
     held.search_opened(database, |database| {
         search(
@@ -8319,23 +8311,18 @@ impl<'a> LocalQueries<'a> {
     /// The queries as the search of `formats` holds them. Packed records are unpacked batch by
     /// batch (`x_query_drop::Store::of_set`), the batches with their letters where a report reads
     /// them after the search (`x_query_drop::Rule`), and all of them here where the search reads
-    /// the records of the run at once: to cut them to `query_range`, and with a caller's ids in
-    /// outfmt 5 against a database, which finds a query of any batch for a sequence and reads the
-    /// ids of the batches before by the reader's numbers where the loop takes the batches one by
-    /// one (`check_batch_found_queries`).
+    /// the records of the run at once: to cut them to `query_range`.
     fn for_search(
         self,
         args: &BlastnArgs,
         query_range: Option<&SequenceRange>,
         outputs: &ReportOutputs<'_>,
         formats: &[BlastnOutputFormat],
-        database: bool,
     ) -> HeldQueries<'a> {
         let Some(side) = self.packed else {
             return HeldQueries::Records(self.records);
         };
-        let run_ids = database && formats.contains(&BlastnOutputFormat::Xml);
-        if query_range.is_some() || (run_ids && side.has_pushed()) {
+        if query_range.is_some() {
             return HeldQueries::Unpacked(side.unpacked_queries(self.records));
         }
         let drops_letters = x_query_drop::Rule {
@@ -8343,8 +8330,6 @@ impl<'a> LocalQueries<'a> {
             query_range: false,
             hit_records: outputs.hits.is_some(),
             strategy: args.strategy.is_some(),
-            // Whether the database has parsed Seq-ids is read later (`make_formatter`).
-            found_queries: database,
         }
         .acts();
         let store = x_query_drop::Store::of_set(self.records, side, !drops_letters);
@@ -10236,7 +10221,6 @@ fn run_in_pool(
     // outfmt 5 reads the queries' letters, which keeps the records read before the search
     // (`x_query_drop::Rule`), and `-parse_deflines` reads no query as a stream.
     let subject_records = matches!(source, SubjectSource::Prepared(_));
-    let xml = output_formats.contains(&BlastnOutputFormat::Xml);
     let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, &output_formats);
     // The run's subjects as each report takes them (`ReportSubjects`).
     macro_rules! report_subjects {
@@ -10401,7 +10385,7 @@ fn run_in_pool(
             start,
             end,
             records: mut batch_records,
-            input_lengths: batch_input_lengths,
+            input_lengths: _,
             skipped: batch_skipped,
             searched_lengths: batch_lengths,
             offsets: batch_offsets,
@@ -10730,7 +10714,7 @@ fn run_in_pool(
         // LOSAT's refusal of a diagonal table that NCBI never sizes (`check_batch_window`): in
         // the batch whose concatenated query is too long, after the reports of the batches
         // before (in both paths of LOSAT_X_RPTSTREAM) and the batch's reader messages.
-        if let Err(error) = check_batch_window(&args, batch_records.batch_queries(&[]).records()) {
+        if let Err(error) = check_batch_window(&args, batch_records.batch_queries().records()) {
             fail_batch!(error);
         }
         // The batch of LOSAT's refusal (`scope_refusal` above, without a request): NCBI's error of
@@ -10783,7 +10767,7 @@ fn run_in_pool(
         let searched = if args.ungapped {
             search_query_batch::<true>(
                 &args,
-                batch_records.batch_queries(&[]),
+                batch_records.batch_queries(),
                 source,
                 &subject_metadata,
                 Some((&mut *outputs, &output_formats)),
@@ -10806,7 +10790,7 @@ fn run_in_pool(
         } else {
             search_query_batch::<false>(
                 &args,
-                batch_records.batch_queries(&[]),
+                batch_records.batch_queries(),
                 source,
                 &subject_metadata,
                 Some((&mut *outputs, &output_formats)),

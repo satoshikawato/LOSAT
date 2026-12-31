@@ -294,7 +294,6 @@ pub(crate) fn write_output<W: ReportWrite>(
     writer: &mut W,
     query_ids: &[&[u8]],
     subject_ids: &[SubjectId],
-    loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
     query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
@@ -305,13 +304,12 @@ pub(crate) fn write_output<W: ReportWrite>(
     left_of_record: Option<(&crate::blastinput::seq_range::Placements, bool)>,
 ) -> io::Result<Option<crate::report::tabular::RowStop>> {
     match pool {
-        // The serial writer writes the rows of subjects whose load throws or whose id fails, the
+        // The serial writer writes the rows of subjects whose id fails, the
         // rows that stop (`write_output_blastn_hitlists_to_writer`), and reports with a `-db` HSP
         // starting left of its query record.
         Some(pool)
             if probe.is_none()
                 && !super::tracing::enabled()
-                && !loads.any_throws()
                 && !subject_ids.iter().any(Option::is_none)
                 && left_of_record.is_none() =>
         {
@@ -343,7 +341,6 @@ pub(crate) fn write_output<W: ReportWrite>(
                 writer,
                 query_ids,
                 subject_ids,
-                loads,
                 output_format,
                 query_titles,
                 subject_title,
@@ -429,41 +426,19 @@ impl SubjectRows {
         if tab.subjects.any_throws() {
             return None;
         }
-        // The subjects whose rows show their own values, and the (subject, query) pairs whose
-        // rows show a query's Bioseq (none where no scope finds one, `seen_at`).
-        let (mut own, mut seen) = (Vec::new(), Vec::new());
-        for q_idx in 0..hit_lists.len() {
-            for first in lists_of(hit_lists, q_idx)
-                .iter()
-                .filter_map(|list| list.hsps.first())
-            {
-                match tab.subjects.seen_at(q_idx, first.s_idx as usize) {
-                    Some(_) => seen.push((first.s_idx, Some(q_idx))),
-                    None => own.push(first.s_idx),
-                }
-            }
-        }
-        own.sort_unstable();
-        own.dedup();
-        let mut asks: Vec<(u32, Option<usize>)> =
-            own.into_iter().map(|s_idx| (s_idx, None)).collect();
-        if !seen.is_empty() {
-            asks.append(&mut seen);
-            asks.sort_unstable();
-            asks.dedup();
-        }
+        let mut asks: Vec<u32> = (0..hit_lists.len())
+            .flat_map(|q_idx| lists_of(hit_lists, q_idx))
+            .filter_map(|list| list.hsps.first().map(|hsp| hsp.s_idx))
+            .collect();
+        asks.sort_unstable();
+        asks.dedup();
         let version = report_version();
         let lines = TabularLines::new(tab, &version);
         let (spec, program) = (tab.spec, tab.app.name());
         let posts = warns && tab.names.is_some();
-        let made = map(pool, &asks, &|&(s_idx, seen): &(u32, Option<usize>)| {
-            let values = match seen {
-                Some(q_idx) => tab
-                    .subjects
-                    .values_for(q_idx, s_idx as usize, spec, program),
-                // No load throws (above), so these are the same for every query.
-                None => tab.subjects.values(0, s_idx as usize, spec, program),
-            };
+        let made = map(pool, &asks, &|&s_idx: &u32| {
+            // A subject's values are the same for every query.
+            let values = tab.subjects.values(0, s_idx as usize, spec, program);
             values
                 .ok()
                 .filter(|values| values.finds_every_lookup())
@@ -480,15 +455,9 @@ impl SubjectRows {
             subjects: Vec::new(),
             bytes: Vec::new(),
         };
-        for (&(s_idx, _), bytes) in asks.iter().zip(made) {
-            let bytes = bytes?;
-            match (rows.subjects.last(), rows.bytes.last_mut()) {
-                (Some(&last), Some(most)) if last == s_idx => *most = (*most).max(bytes),
-                _ => {
-                    rows.subjects.push(s_idx);
-                    rows.bytes.push(bytes);
-                }
-            }
+        for (s_idx, bytes) in asks.into_iter().zip(made) {
+            rows.subjects.push(s_idx);
+            rows.bytes.push(bytes?);
         }
         Some(rows)
     }

@@ -69,7 +69,7 @@ pub(super) fn refuse_pairwise_reports(
     });
     crate::report::query_bioseq::refuse_pairwise_formats(formats, views, |view| {
         // The description lines of outfmt 0 to 4 (line RG-KB item 12 review 1).
-        if let (Some((ordinals, reader)), Some(oids)) = (database, &oids) {
+        if let (Some((ordinals, _)), Some(oids)) = (database, &oids) {
             crate::algorithm::common::database::refuse_described_lines(
                 hit_lists.len(),
                 reported_ranks,

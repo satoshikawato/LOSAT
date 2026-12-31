@@ -264,9 +264,6 @@ pub(super) struct Written<'a> {
     /// A later call of the stream writes more of the run's reports (a batch's call): a call
     /// without the epilog does not end the run (`BlastnReportInputs::stops`).
     pub(super) continues: bool,
-    /// The hits of the `-subject` records in the batches so far, this call's added by the call
-    /// (`db_subject::RecordHits`; `None`: the off path's one call, which holds its own).
-    pub(super) record_hits: Option<&'a mut crate::report::db_subject::RecordHits>,
     /// The call's own SAM documents (outfmt 17) take its records and are not written: the off
     /// path's call before a batch at which the run stops with no SAM bytes (`SamAtStop::Unwritten`).
     pub(super) sam_unwritten: bool,
@@ -292,8 +289,6 @@ pub(super) struct Stream {
     /// written, the start, the held report of a `-subject` run and its refusal; the sizes of the
     /// writer's buffers; a subject set's names).
     xml: Option<Mutex<XmlCarry>>,
-    /// The hits of the `-subject` records in the batches written so far (`Written::record_hits`).
-    record_hits: crate::report::db_subject::RecordHits,
     batches: u64,
     queries: usize,
     one_batch: bool,
@@ -366,7 +361,6 @@ impl Stream {
             cache,
             sam,
             xml,
-            record_hits: crate::report::db_subject::RecordHits::default(),
             batches: 0,
             queries: 0,
             one_batch,
@@ -420,7 +414,6 @@ impl Stream {
             sam: self.sam.as_mut(),
             xml: self.xml.as_ref(),
             continues: !epilog,
-            record_hits: Some(&mut self.record_hits),
             sam_unwritten: false,
         };
         let result = write(outputs, written);
@@ -448,15 +441,6 @@ impl Stream {
             writer.flush()?;
             Ok(())
         })
-    }
-
-    /// Drops the run's SAM document with the records of the batches taken so far, so that
-    /// `finish_sam` writes no bytes: the run stops at a batch's refusal of a `-subject` find
-    /// (`SamAtStop::Unwritten`; line RG-XT item X7-6).
-    #[cold]
-    #[inline(never)]
-    pub(super) fn drop_sam(&mut self) {
-        self.sam = None;
     }
 }
 

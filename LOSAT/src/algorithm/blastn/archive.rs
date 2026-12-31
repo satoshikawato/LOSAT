@@ -331,7 +331,6 @@ impl<'a> AlignSource for BlastnAligns<'a> {
             };
             super::seqalign::query_records(
                 hit_list,
-                self.first + offset,
                 &self.subjects,
                 self.subject_placements,
                 &mut subject_records,

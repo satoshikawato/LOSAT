@@ -250,13 +250,13 @@ test('Cancel beside "Load settings…" ends the wait for a settings file, or a f
 
 /**
  * On a share that does not answer: no reading of a file whose name starts with "dead" ends, on the page or in a worker, nor of one
- * whose name starts with "share" once the share is gone (`shareGoes`).
+ * whose name starts with "share" once the share is gone (`shareGoes`); the text of a run, which has the same name, has another date.
  */
 const DEAD_FILES = `(() => {
   const [dead, share] = [new WeakSet(), new WeakSet()];
   let gone = false;
   new BroadcastChannel('share').onmessage = () => { gone = true; };
-  const isOf = (blob, name, parts) => (blob instanceof File && blob.name.startsWith(name)) || parts.has(blob);
+  const isOf = (blob, name, parts) => (blob instanceof File && blob.name.startsWith(name) && blob.lastModified === 1_700_000_000_000) || parts.has(blob);
   const isDead = (blob) => isOf(blob, 'dead', dead) || (gone && isOf(blob, 'share', share));
   const { arrayBuffer, slice, stream } = Blob.prototype;
   Blob.prototype.slice = function (...range) { const part = slice.apply(this, range); if (isOf(this, 'dead', dead)) dead.add(part); if (isOf(this, 'share', share)) share.add(part); return part; };
@@ -398,7 +398,9 @@ test('Edit Search takes the run where a database folder, which the run does not 
   await answer(page);
   await dialog.getByRole('button', { name: 'Replace' }).click();
   await expect(page.getByTestId('tab-search')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('query-input')).toHaveValue(QUERY);
+  await expect(page.getByTestId('query-input')).toHaveValue('');
+  await settled(page, 'query');
+  await expect(page.getByTestId('query-source-0')).toBeVisible();
   await expect(page.getByTestId('settings-message')).toHaveCount(0);
 });
 

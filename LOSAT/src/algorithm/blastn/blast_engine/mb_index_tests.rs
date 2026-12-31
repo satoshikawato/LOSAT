@@ -27,10 +27,10 @@ fn old_style_names_split_and_parse_as_ncbi() {
     }
 }
 
-/// The names of an old-style index stand in the order of the database's volumes, by base name,
-/// however the names are typed: on Windows with '/' too.
+/// The names of an old-style index are ordered by what follows the last separator, on Windows '/' as
+/// well as '\\'; two with the same base name by their whole text.
 #[test]
-fn old_style_names_stand_in_the_order_of_the_database() {
+fn old_style_names_are_ordered_by_base_name() {
     let texts = |names: &[u8]| -> Vec<Vec<u8>> {
         old_style_names(names)
             .into_iter()

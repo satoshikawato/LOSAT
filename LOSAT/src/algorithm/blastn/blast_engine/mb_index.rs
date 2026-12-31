@@ -680,8 +680,8 @@ pub(crate) struct OldStyleName {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_dbindex.cpp:944-1028
 /// The names of `indexnames` that `CIndexedDb_Old` reads, in its order (`SeqDB_CompareVolume` of
-/// the names that `split_old_style_names` gives, with the separators that the database's names
-/// have; none for an empty value): the run's loader
+/// the names that `split_old_style_names` gives, on Windows with each '/' as a '\\'; none for an
+/// empty value): the run's loader
 /// (`Loader::old_style`) and the check of `-logfile` against the run's inputs
 /// (`report::log_inputs`) read the same names.
 pub(crate) fn old_style_names(indexnames: &[u8]) -> Vec<OldStyleName> {
@@ -689,18 +689,18 @@ pub(crate) fn old_style_names(indexnames: &[u8]) -> Vec<OldStyleName> {
         return Vec::new();
     }
     let mut dbnames = split_old_style_names(indexnames);
-    // The index numbers its OIDs in this order, so it must be the database's. On Windows the reader
-    // makes each '/' of the database's names a '\\' (`alias::fix_delimiters`), and NCBI sorts these
-    // names as typed: `d1/a d0/b` gives each database the seeds of the other there.
+    // The index numbers its OIDs in this order, and the search takes it for the database's. On
+    // Windows the database's names have only '\\' (`alias::fix_delimiters`), but NCBI sorts these as
+    // typed: `d1/a d0/b` gives each database the seeds of the other there.
     let rules = PathRules::HOST;
-    let as_database = |name: &[u8]| -> Vec<u8> {
+    let host_form = |name: &[u8]| -> Vec<u8> {
         let host = |&byte: &u8| match rules.is_dir_separator(byte) {
             true => rules.separator(),
             false => byte,
         };
         name.iter().map(host).collect()
     };
-    dbnames.sort_by(|a, b| volume_order(&as_database(a), &as_database(b)));
+    dbnames.sort_by(|a, b| volume_order(&host_form(a), &host_form(b)));
     dbnames
         .into_iter()
         .map(|text| {

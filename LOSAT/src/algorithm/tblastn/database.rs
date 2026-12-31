@@ -1246,7 +1246,7 @@ pub(super) struct ReportedSubjects {
     /// HSP, else one for each subject (`seq_aligns_of`).
     pub(super) gapped: bool,
     /// The ranks (ascending) of the subjects whose holders' records the pairwise reports, or the
-    /// tables that print identities without rows (`shared::HolderTables::search_identities`),
+    /// tables that print identities (`shared::HolderTables::search_identities`),
     /// write with other letters than the subjects' (`ShownHolders::shown`): their identities are
     /// counted again on the holder's letters (`stage_e_report::recount_shown_counts`), and the
     /// stores are kept for it.
@@ -2257,7 +2257,7 @@ pub(super) fn reported_subjects(
                 let taxdb =
                     shown.pairwise && *taxdb_found.get_or_insert_with(|| database.db.taxdb_found());
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
-                // Outfmt 0 to 4 and the tables that print the search's identities without rows
+                // Outfmt 0 to 4 and the tables that print the search's identities
                 // (`HolderTables::search_identities`) count them again on the holder's letters
                 // (`recounted`), as NCBI counts them on the letters of the Bioseq it writes.
                 let recounts = shown.pairwise || shown.holder_tables.search_identities;

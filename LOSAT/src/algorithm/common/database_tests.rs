@@ -2515,7 +2515,8 @@ fn the_tables_read_of_a_holder_by_one_rule() {
         let search = program == Program::Tblastn;
         assert_eq!(tables(&[None]).search_identities, search, "{program:?}");
         assert_eq!(tables(&[Some(&ids)]).search_identities, search);
-        assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
+        assert_eq!(tables(&[Some(&rows)]).search_identities, search);
+        assert!(!tables(&[Some(&light)]).search_identities);
     }
 }
 

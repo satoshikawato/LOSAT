@@ -107,9 +107,9 @@ pub(crate) fn read_index(dir: &Path, trace: &mut Trace) {
     }
     trace.note_bytes(volume.seq_store());
 
-    // Pieces of the first and the last sequence, the second over the ends of several chunks.
-    let [first, _, last] = sequences();
-    let query: Vec<u8> = [&first[50..250], &last[300..900]]
+    // Pieces of the first and the longest sequence, the second over the ends of several chunks.
+    let [first, _, longest, ..] = sequences();
+    let query: Vec<u8> = [&first[50..250], &longest[300..900]]
         .concat()
         .bytes()
         .map(|letter| match letter {

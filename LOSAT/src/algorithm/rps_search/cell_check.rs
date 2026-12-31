@@ -19,8 +19,7 @@ use crate::seqdb::rps::{refused_database, RpsVolumeFiles};
 #[derive(Clone, Copy)]
 pub(crate) struct CellCheck<'a> {
     pub(crate) files: &'a RpsVolumeFiles,
-    /// The cells whose hits a search of the run has found inside the rows and in groups of
-    /// buckets in order; `None` for a volume that the set-up has not checked: every question
+    /// The cells whose hits a search of the run has found inside the rows and in ascending order; `None` for a volume that the set-up has not checked: every question
     /// reads the hits.
     pub(crate) checked: Option<&'a CheckedMarks>,
     /// The program of LOSAT's refusals.
@@ -31,17 +30,17 @@ impl<'a> CellCheck<'a> {
     /// The table for a scan of `subject` (a context's letters), or the refusal of the first of its
     /// words whose cell lists a hit outside the profiles' rows.
     ///
-    /// It is the file's own table unless a word's cell lists its hits not in groups of buckets in
-    /// order, as the scan needs them (`RpsBuckets::fill_group`): then it is the regrouped copy
-    /// (`RpsVolumeFiles::grouped_table`), which gives the scan the same hits in the same order.
-    /// Such a cell gets no mark, so every scan that has its word, in this mapping of the volume or
-    /// a later one, comes to the copy, and the marks need no order between threads: a thread that
-    /// does not see a mark yet checks the cell again, with the same result.
+    /// It is the file's own table unless a word's cell lists its hits not in ascending order, as
+    /// the scan needs them (`RpsBuckets::fill`): then it is the sorted copy
+    /// (`RpsVolumeFiles::sorted_table`), which gives the scan the same hits. Such a cell gets no
+    /// mark, so every scan that has its word, in this mapping of the volume or a later one, comes
+    /// to the copy, and the marks need no order between threads: a thread that does not see a mark
+    /// yet checks the cell again, with the same result.
     #[inline(never)]
     pub(crate) fn table_for(&self, subject: &[u8]) -> Result<RpsTable<'a>> {
         let refused = |what: String| anyhow::anyhow!(refused_database(&what, self.program));
         let pv = self.files.pv();
-        let mut grouped = true;
+        let mut ascending = true;
         for word in subject_words(subject) {
             if pv[word / 64] >> (word % 64) & 1 == 0
                 || self.checked.is_some_and(|checked| checked.contains(word))
@@ -49,21 +48,31 @@ impl<'a> CellCheck<'a> {
                 continue;
             }
             if !self.files.check_cell(word).map_err(refused)? {
-                grouped = false;
+                ascending = false;
             } else if let Some(checked) = self.checked {
                 checked.insert(word);
             }
         }
-        let (cells, overflow) = if grouped {
+        let (cells, overflow) = if ascending {
             self.files.file_table()
         } else {
-            self.files.grouped_table().map_err(refused)?
+            self.files.sorted_table().map_err(refused)?
         };
         Ok(RpsTable {
             cells,
             overflow,
             pv,
         })
+    }
+
+    /// The table as the file has it, for a scan in NCBI's order.
+    pub(crate) fn file_table(&self) -> RpsTable<'a> {
+        let (cells, overflow) = self.files.file_table();
+        RpsTable {
+            cells,
+            overflow,
+            pv: self.files.pv(),
+        }
     }
 }
 

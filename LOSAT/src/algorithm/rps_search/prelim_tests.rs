@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
+use crate::core::subject_split::MAX_DBSEQ_LEN;
 
 fn prelim_list(oid: u32, score: i32, e_value: f64) -> BlastpHspList<XPrelimHsp> {
     BlastpHspList {
@@ -152,38 +153,26 @@ fn chunk_hsp(q: (i32, i32), s: (i32, i32), score: i32) -> BlastpPreliminaryHsp {
     }
 }
 
-/// The chunks searched and the merged HSPs of a context of `length` letters whose first chunk
-/// gives `first` and second chunk gives `second` (chunk positions).
+/// The chunks (first letter and letters) and the merged HSPs of a context of `length` letters whose
+/// first chunk gives `first` and second chunk gives `second` (chunk positions).
 fn merged_chunks(
     length: usize,
     first: Vec<BlastpPreliminaryHsp>,
     second: Vec<BlastpPreliminaryHsp>,
 ) -> (Vec<(usize, usize)>, Vec<BlastpPreliminaryHsp>) {
-    let mut calls = Vec::new();
-    let mut merged = Vec::new();
     let subject_seq = vec![0u8; length + 1];
-    search_context(
-        &subject_seq,
-        &mut merged,
-        -2,
-        "RPSTBLASTN",
-        |piece, hsps| {
-            let chunk: &[BlastpPreliminaryHsp] = match calls.len() {
-                0 => &first,
-                1 => &second,
-                _ => &[],
-            };
-            hsps.extend_from_slice(chunk);
-            // The chunk's first letter and its letters (the piece ends with its sentinel).
-            calls.push((
-                piece.as_ptr() as usize - subject_seq.as_ptr() as usize,
-                piece.len() - 1,
-            ));
-            Ok(())
-        },
-    )
-    .unwrap();
-    (calls, merged)
+    let chunks = context_chunks(length).unwrap();
+    let pieces = chunks.iter().map(|chunk| {
+        let piece = chunk_letters(&subject_seq, chunk);
+        // (The piece ends with its sentinel.)
+        let first = piece.as_ptr() as usize - subject_seq.as_ptr() as usize;
+        (first, piece.len() - 1)
+    });
+    let pieces = pieces.collect();
+    let mut merged = Vec::new();
+    let found = chunks.iter().zip([Ok(first), Ok(second)]);
+    join_chunks(&mut merged, -2, "RPSTBLASTN", found).unwrap();
+    (pieces, merged)
 }
 
 // blast_engine.c:221-276,475-591, blast_hits.c:2857-3035: a context of 5,000,300 letters is
@@ -254,8 +243,8 @@ fn a_context_of_max_dbseq_len_letters_is_one_chunk() {
     assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN)]);
     let (calls, _) = merged_chunks(MAX_DBSEQ_LEN + 1, Vec::new(), Vec::new());
     assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN), (4_999_900, 101)]);
-    assert_eq!(scan_length(MAX_DBSEQ_LEN + 1), MAX_DBSEQ_LEN);
-    assert_eq!(scan_length(1234), 1234);
+    let (calls, _) = merged_chunks(1234, Vec::new(), Vec::new());
+    assert_eq!(calls, vec![(0, 1234)]);
 }
 
 // blast_hits.c:1513-1515: two HSPs of no profile letters at the same point of the overlap strip
@@ -267,20 +256,14 @@ fn a_context_of_max_dbseq_len_letters_is_one_chunk() {
 fn an_undefined_merge_across_the_overlap_is_the_refusal_of_the_frame() {
     let first = chunk_hsp((100, 100), (4_999_950, 4_999_950), 30);
     let second = chunk_hsp((100, 100), (50, 50), 30);
-    let subject_seq = vec![0u8; MAX_DBSEQ_LEN + 301];
+    let chunks = context_chunks(MAX_DBSEQ_LEN + 300).unwrap();
     for (frame, program, target) in [
         (-2, "RPSTBLASTN", "query frame -2"),
         (0, "RPSBLAST", "query"),
     ] {
-        let mut calls = 0;
         let mut merged = Vec::new();
-        let error = search_context(&subject_seq, &mut merged, frame, program, |_, hsps| {
-            hsps.push(if calls == 0 { first } else { second });
-            calls += 1;
-            Ok(())
-        })
-        .unwrap_err();
-        assert_eq!(calls, 2);
+        let found = chunks.iter().zip([Ok(vec![first]), Ok(vec![second])]);
+        let error = join_chunks(&mut merged, frame, program, found).unwrap_err();
         assert!(merged.is_empty());
         assert!(error
             .downcast_ref::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>()
@@ -293,5 +276,22 @@ fn an_undefined_merge_across_the_overlap_is_the_refusal_of_the_frame() {
                  score); LOSAT's {program} does not support it"
             )
         );
+    }
+}
+
+// The first error in the chunks' order ends the context.
+#[test]
+fn the_first_error_of_the_chunks_is_the_contexts() {
+    let chunks = context_chunks(MAX_DBSEQ_LEN + 300).unwrap();
+    let hsp = chunk_hsp((0, 150), (10, 160), 300);
+    for (first, second, error) in [
+        (Ok(vec![hsp]), Err(anyhow::anyhow!("b")), "b"),
+        (Err(anyhow::anyhow!("a")), Err(anyhow::anyhow!("b")), "a"),
+    ] {
+        let mut out = Vec::new();
+        let found = chunks.iter().zip([first, second]);
+        let ended = join_chunks(&mut out, 0, "RPSBLAST", found).unwrap_err();
+        assert_eq!(ended.to_string(), error);
+        assert!(out.is_empty());
     }
 }

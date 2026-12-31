@@ -1,32 +1,47 @@
 //! The word finders of RPS-BLAST (`s_BlastRPSWordFinder_TwoHit`, `s_BlastRPSWordFinder_OneHit`):
-//! the scan's hits, bucket by bucket, on NCBI's diagonal table of the concatenation, extended on
-//! the whole concatenation: a pair of hits by `x_pair::extend_pair` (LOSAT_X_RPSPAIR, default on;
-//! its walk to the right is PS4a's `pssm_extend_right`), or with `LOSAT_X_RPSPAIR=0` by PS4a's
+//! the scan's hits on NCBI's diagonal table of the concatenation, extended on the whole
+//! concatenation: a pair of hits by `x_pair::extend_pair` (LOSAT_X_RPSPAIR, default on; its walk
+//! to the right is PS4a's `pssm_extend_right`), or with `LOSAT_X_RPSPAIR=0` by PS4a's
 //! `pssm_extend_two_hit`, and a single hit (`-window_size 0`) by PS4a's `pssm_extend_one_hit`.
 //!
-//! The diagonal table has `L` entries, `L` the smallest power of two at least the concatenated
-//! length `Lc` plus the window (`s_BlastDiagTableNew` of `concat_db.length`,
-//! `RpsRun::concat_length`: the volume's rows, or an alias file's `LENGTH` and `NSEQ` over one
-//! volume, so that `L` may be below the rows or above them), and is indexed with `mask = L - 1`:
-//! the two-hit finder reads `(q - s) & mask`, the one-hit finder `(s - q) & mask`. Where a query
-//! is longer than `L` less the concatenation, two diagonals share an entry, as in NCBI.
+//! NCBI's table has `L` entries (`diag_array_length` of the volume's `Lc`, `RpsRun::concat_length`)
+//! and a hit (row `q`, query offset `s`) reads and writes the entry of its diagonal `q - s` modulo
+//! `L`, and no other. NCBI reads the hits of one scan (up to 4,000,000) bucket of rows by bucket of
+//! rows, each bucket's in the order of `s`.
+//!
+//! Here the search of a query is cut into ranges of entries (`RpsScanPlan`), which any threads
+//! search in any order (`search_range`), each on a table of its range alone. Joined in the ranges'
+//! order and sorted (`prelim::sort_init_hsps_by_score`), their initial HSPs are NCBI's:
+//! * An entry's hits are on the diagonals `d`, `d + L`, `d + 2L`, ... . On one diagonal `q` grows
+//!   with `s`, so NCBI reads its hits in the order of `s`, whatever the buckets and scans.
+//! * Where the volume and the query have at most `L` diagonals, an entry has one diagonal: its
+//!   hits may be made in any windows of buckets and stopped at any word.
+//! * Else, of two hits of one entry in one scan whose words span at most `L - 2,048`, the one on
+//!   the lower diagonal has its row more than a bucket before the other's, and NCBI reads it first:
+//!   a range reads, scan by scan, the hits of its diagonals `d`, then those of `d + L`, and so on.
+//!   Where a scan spans more, the query is one range, read in NCBI's order (`search_by_rows`).
+//! * An extension reads the rows and the query's letters only, so an entry's initial HSPs depend on
+//!   its hits alone.
+//! * The sort is stable, and two initial HSPs that it leaves in place have the same start, so they
+//!   lie on one diagonal, of one range, in the order NCBI found them.
 //!
 //! NCBI keeps one table for the queries of a batch, moving `diag_offset` on by the query's
 //! length and the window after each (`Blast_ExtendWordExit`); an entry that an earlier query
 //! wrote then reads as "no hit on this diagonal yet" in both finders, as an entry never written
-//! does. A worker's table here follows the same rule for the queries it searches, so every query
-//! gets NCBI's hits whatever queries came before it.
+//! does. A worker's table here follows the same rule for the ranges it searches.
+//!
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
 
 use super::scan::{
-    q_place, s_place, scan_group0, scan_subject, RpsBlockPool, RpsBuckets, RpsHits, RpsReadCursor,
-    RpsTable, MAX_SCAN_HITS,
+    ncbi_scans, place, s_place, word_count, RpsBuckets, RpsCursors, RpsHits, RpsTable, RpsWindow,
 };
 use super::x_pair;
 use super::RpsRows;
 use crate::algorithm::blastp::extension::BlastpUngappedData;
 use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
-use crate::seqdb::rps::{RPS_BUCKET_BITS, RPS_BUCKET_SIZE, RPS_WORDSIZE};
+use crate::seqdb::rps::{RPS_BUCKET_BITS, RPS_BUCKET_SIZE, RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
 
 /// One entry of the diagonal table (`DiagStruct`: a 31-bit signed `last_hit` and a 1-bit
 /// `flag`), packed in a `u32` as NCBI's bit fields are. The table is a `Vec<u32>` so that a
@@ -56,84 +71,30 @@ impl RpsDiag for u32 {
     }
 }
 
-/// The diagonal table of one worker (`BLAST_DiagTable` of `ewp`).
+/// The diagonal table of one worker (`BLAST_DiagTable` of `ewp`): the entries of the range that it
+/// searches, or NCBI's whole table for a query read in NCBI's order.
+#[derive(Default)]
 pub(crate) struct RpsDiagTable {
     array: Vec<u32>,
-    mask: i32,
     offset: i32,
     window: i32,
-    /// NCBI's full table length (`diag_array_length(concat_length, window)`), or `0` when
-    /// initialized directly via `reset_for` (tests that fix a table length).
-    ncbi_len: i32,
-    /// Concatenated rows of the current volume (`prepare_for_volume`).
-    num_rows: usize,
 }
 
 impl RpsDiagTable {
-    /// An empty table (sized by `reset_for` or `prepare_for_volume`).
-    pub(crate) fn new() -> Self {
-        Self {
-            array: Vec::new(),
-            mask: 0,
-            offset: 0,
-            window: 0,
-            ncbi_len: 0,
-            num_rows: 0,
-        }
-    }
-
-    /// `BlastExtendWordNew` for `concat_length`: a zeroed table of the unit's length. The
-    /// table is allocated zeroed and not written (NCBI's `calloc`): only the pages of the
-    /// diagonals that the queries hit become resident, whatever the window.
+    /// `length` entries that hold no hit, and their offset (`diag_offset`). A new table is
+    /// allocated zeroed and not written (`BlastExtendWordNew`'s `calloc`).
     ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:145-146
-    ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-62
-    /// The table has `length` entries (`diag_table_length`).
-    #[cfg(test)]
-    pub(crate) fn reset_for(&mut self, length: i32, window: i32) {
-        self.array = vec![0u32; length as usize];
-        self.mask = length - 1;
-        self.offset = window;
-        self.window = window;
-        self.ncbi_len = 0;
-        self.num_rows = 0;
-    }
-
-    /// The table for a volume of `num_rows` concatenated rows, concatenated length
-    /// `concat_length`, word window `window`, and queries of at most `longest` letters.
-    ///
-    /// When `num_rows + longest <= diag_array_length(concat_length, window)`, no two distinct
-    /// diagonals collide modulo NCBI's table length, so the word finder can process the volume
-    /// bucket by bucket on a sliding ring of `(RPS_BUCKET_SIZE + subject.len()).next_power_of_two()`
-    /// entries (16 KiB for typical proteins, vs. 32 MiB on `cdd_delta`), keeping the exact same
-    /// per-diagonal hit sequence and sorted `init_hsps` as NCBI. Where diagonals wrap modulo
-    /// NCBI's length, the full NCBI length is kept.
-    pub(crate) fn prepare_for_volume(
-        &mut self,
-        num_rows: usize,
-        concat_length: i32,
-        window: i32,
-        longest: usize,
-    ) {
-        let ncbi = diag_array_length(concat_length, window);
-        let no_wrap = (num_rows as u64).saturating_add(longest as u64) <= ncbi as u64;
-        let length = if no_wrap {
-            bucket_ring_length(longest).min(ncbi as u64) as i32
-        } else {
-            diag_table_length(concat_length, window, num_rows, longest)
-        };
-        if self.array.len() != length as usize || self.window != window {
-            self.array = vec![0u32; length as usize];
-            self.mask = length - 1;
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-62,145-146
+    fn open(&mut self, length: usize, window: i32) -> (&mut [u32], i32) {
+        if self.array.len() < length || self.window != window {
+            self.array = vec![0u32; length];
             self.offset = window;
             self.window = window;
         }
-        self.ncbi_len = ncbi;
-        self.num_rows = num_rows;
+        (&mut self.array[..length], self.offset)
     }
 
-    /// `Blast_ExtendWordExit`: the offset after a query of `subject_length` letters.
+    /// `Blast_ExtendWordExit`: the offset after a search of a query of `subject_length` letters.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:167-178
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:102-104 (`s_BlastDiagClear`)
@@ -149,20 +110,8 @@ impl RpsDiagTable {
     }
 }
 
-/// Power-of-two ring length for sliding bucket-by-bucket over a query of `subject_len` letters:
-/// spans one bucket (`RPS_BUCKET_SIZE` rows) plus the `subject_len - 1` diagonals shared with
-/// earlier buckets, so every diagonal in the current bucket maps to a unique slot and every new
-/// bucket's `RPS_BUCKET_SIZE` slots are disjoint from the carried-over overlap.
-#[inline]
-pub(crate) fn bucket_ring_length(subject_len: usize) -> u64 {
-    (RPS_BUCKET_SIZE as u64)
-        .saturating_add(subject_len as u64)
-        .next_power_of_two()
-}
-
 /// NCBI's length of the diagonal table of a concatenated length `concat_length` (`Lc`, also 0
-/// or negative) and the word window `window` (`s_BlastDiagTableNew`, cited at
-/// `RpsDiagTable::reset_for`): the power of 2 from 1 up that is at least their sum (1 entry where
+/// or negative) and the word window `window` (`s_BlastDiagTableNew`): the power of 2 from 1 up that is at least their sum (1 entry where
 /// the sum is 1 or less; the sum is at most 2^30, `RpsUnit::check_engine_length`).
 pub(crate) fn diag_array_length(concat_length: i32, window: i32) -> i32 {
     let mut length = 1i32;
@@ -170,33 +119,6 @@ pub(crate) fn diag_array_length(concat_length: i32, window: i32) -> i32 {
         length <<= 1;
     }
     length
-}
-
-/// The entries of the diagonal table of a search of `rows` concatenated rows and queries (frames)
-/// of at most `longest` letters with NCBI's length `diag_array_length(concat_length, window)`:
-/// that length, or the power of 2 from 1 up that is at least `rows + longest` where that is
-/// smaller (review B of D1a-4, SF2). The word finders' diagonal of a hit is `(q - s) & mask` with
-/// `q` within the rows and `s` within the query: the `rows + longest - 1` diagonals of a query are
-/// apart in a table of either length, so no two share an entry in NCBI's table where it is the
-/// longer one, nor in this one, and each entry reads and writes as NCBI's (the offset of `exit`
-/// and its clear are the same for every entry). Where NCBI's table is the shorter one (an `Lc`
-/// below the rows) its diagonals share entries as NCBI's do. One worker's table of NCBI's length
-/// is 4 GiB at `Lc + window` of 2^30, where NCBI searches the volume with one table.
-pub(crate) fn diag_table_length(
-    concat_length: i32,
-    window: i32,
-    rows: usize,
-    longest: usize,
-) -> i32 {
-    let ncbi = diag_array_length(concat_length, window);
-    let apart = (rows as u64)
-        .saturating_add(longest as u64)
-        .next_power_of_two();
-    if apart < ncbi as u64 {
-        apart as i32
-    } else {
-        ncbi
-    }
 }
 
 /// NCBI's `BlastInitHSP` with its `BlastUngappedData` (`BlastSaveInitHsp`).
@@ -207,10 +129,9 @@ pub(crate) struct RpsInitHsp {
     pub(crate) ungapped: BlastpUngappedData,
 }
 
-/// What the word finder of one (query, volume) reads.
+/// What the word finder of one (query, volume) reads besides its plan.
 pub(crate) struct RpsWordParams<'a> {
     pub(crate) rows: RpsRows<'a>,
-    pub(crate) table: RpsTable<'a>,
     /// `-window_size`; 0 is the one-hit finder.
     pub(crate) window: i32,
     /// `cutoffs->cutoff_score` of the query.
@@ -219,207 +140,368 @@ pub(crate) struct RpsWordParams<'a> {
     pub(crate) dropoff: i32,
 }
 
-/// The scratch of one worker's word finder: its diagonal table and buckets.
+/// The sizes of a query's ranges, which its results do not depend on (tests read others).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RpsRangeSizes {
+    /// The buckets of 2,048 table entries of a range.
+    pub(crate) buckets: usize,
+    /// The hits at which a pass over the query's words stops, to be read before the next: what
+    /// bounds the hits that a worker holds (by one word's more).
+    pub(crate) pass_hits: usize,
+    /// The hits of one of NCBI's scans (`RPS_MAX_SCAN_HITS`).
+    pub(crate) scan_hits: i32,
+}
+
+impl RpsRangeSizes {
+    /// 32,768 entries: a CDD volume has 10 to 30 ranges for a protein, and the range's table and
+    /// buckets (128 KB and at least 64 KB) stay in a core's cache. 262,144 hits: 1 MB.
+    pub(crate) const SEARCH: Self = Self {
+        buckets: 16,
+        pass_hits: 1 << 18,
+        scan_hits: RPS_MAX_SCAN_HITS,
+    };
+
+    /// The ranges of a table of `entries` entries (one for none).
+    fn ranges(&self, entries: usize) -> usize {
+        entries.div_ceil(self.buckets * RPS_BUCKET_SIZE).max(1)
+    }
+}
+
+/// A volume as the plans of its queries read it: its concatenated rows and NCBI's `L`.
+#[derive(Clone, Copy)]
+pub(crate) struct RpsScanShape {
+    rows: usize,
+    length: usize,
+    sizes: RpsRangeSizes,
+}
+
+impl RpsScanShape {
+    /// The shape of a volume of `rows` concatenated rows searched with the concatenated length
+    /// `concat_length` (`Lc`) and `-window_size` `window`.
+    pub(crate) fn new(rows: usize, concat_length: i32, window: i32, sizes: RpsRangeSizes) -> Self {
+        Self {
+            rows,
+            length: diag_array_length(concat_length, window) as usize,
+            sizes,
+        }
+    }
+
+    /// The diagonals of a query of `letters` letters: from its last word on the first row to its
+    /// first word on the last row.
+    fn diagonals(&self, letters: usize) -> usize {
+        match word_count(letters) {
+            0 => 0,
+            words => self.rows + words - 1,
+        }
+    }
+
+    /// The most ranges that the plan of a query of `letters` letters has.
+    pub(crate) fn most_ranges(&self, letters: usize) -> usize {
+        self.sizes.ranges(self.diagonals(letters).min(self.length))
+    }
+}
+
+/// How a query (or a chunk of a long one) is searched on a volume: in `ranges` parts, each by one
+/// call of `search_range`.
+pub(crate) struct RpsScanPlan<'a> {
+    table: RpsTable<'a>,
+    shape: RpsScanShape,
+    /// The entries of the table that the query's diagonals use, from its first diagonal's on.
+    entries: usize,
+    /// The word after the last one of each scan: NCBI's scans where diagonals share entries, else
+    /// one of all words.
+    scans: Vec<usize>,
+    /// Whether the query is one range that is read in NCBI's order.
+    by_rows: bool,
+    pub(crate) ranges: usize,
+}
+
+impl<'a> RpsScanPlan<'a> {
+    /// The plan of `subject` on a volume of `shape`, whose table is `table` with ascending lists
+    /// and `file_table` as its file has it, which NCBI's order reads.
+    pub(crate) fn new(
+        shape: RpsScanShape,
+        table: RpsTable<'a>,
+        file_table: RpsTable<'a>,
+        subject: &[u8],
+    ) -> Self {
+        let diagonals = shape.diagonals(subject.len());
+        let mut plan = Self {
+            table,
+            shape,
+            entries: diagonals.min(shape.length),
+            scans: vec![word_count(subject.len())],
+            by_rows: false,
+            ranges: shape.most_ranges(subject.len()),
+        };
+        if diagonals > shape.length {
+            plan.scans = ncbi_scans(&table, subject, shape.sizes.scan_hits);
+            let mut from = 0;
+            let longest = plan
+                .scans
+                .iter()
+                .map(|&end| end - std::mem::replace(&mut from, end))
+                .max();
+            if longest.unwrap_or(0) + RPS_BUCKET_SIZE > shape.length {
+                plan.table = file_table;
+                plan.by_rows = true;
+                plan.ranges = 1;
+            }
+        }
+        plan
+    }
+}
+
+/// The scratch of one worker's word finder: its diagonal table, its buckets and where the words of
+/// the query that it searches stand in their lists.
+#[derive(Default)]
 pub(crate) struct RpsWordScratch {
-    pub(crate) diag: RpsDiagTable,
-    pub(crate) buckets: RpsBuckets,
+    diag: RpsDiagTable,
+    buckets: RpsBuckets,
+    cursors: RpsCursors,
 }
 
 impl RpsWordScratch {
-    /// A scratch without a table, its buckets' blocks from the run's `pool` (sized by
-    /// `prepare_for`).
-    pub(crate) fn new(pool: std::sync::Arc<RpsBlockPool>) -> Self {
-        Self {
-            diag: RpsDiagTable::new(),
-            buckets: RpsBuckets::new(0, pool),
-        }
-    }
-
-    /// The table of a search of the concatenated length `concat_length` (`Lc`,
-    /// `RpsRun::concat_length`: `BlastExtendWordNew` for `concat_db.length`) whose queries (frames)
-    /// have at most `longest` letters (`diag_table_length`) and the buckets of a volume of
-    /// `num_rows` concatenated rows (`RpsDiagTable::prepare_for`, `RpsBuckets::reset_for`): what
-    /// the scratch kept stays.
-    pub(crate) fn prepare_for(
-        &mut self,
-        num_rows: usize,
-        concat_length: i32,
-        window: i32,
-        longest: usize,
-    ) {
-        self.diag
-            .prepare_for_volume(num_rows, concat_length, window, longest);
-        self.buckets.reset_for(num_rows);
+    /// The start of a volume's search, whose queries are other plans than the last volume's.
+    pub(crate) fn start_volume(&mut self) {
+        self.cursors.at = None;
     }
 }
 
-/// `BlastRPSWordFinder` on `subject` (the query's letters): the initial HSPs into `init_hsps`
-/// (not sorted; the caller sorts them, `Blast_InitHitListSortByScore`).
+/// The part of `BlastRPSWordFinder` on `subject` (the query's letters) that the range `range` of
+/// `plan` has: its initial HSPs into `init_hsps`. `query` tells the plans of a run apart.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:265-283
 ///
-/// The bucket-sliding finder's extensions read the rows as `RpsRowsWhole` where `Lc` is the rows'
-/// count (every search but one over an alias file whose `LENGTH` and `NSEQ` give another `Lc`),
-/// else as `RpsRows` with `Lc` and NCBI's step past the rows, out of line
-/// (`word_finder_sliding_other`): the same scan, whose common instantiation carries neither the
-/// bound nor the step (fix rounds 6 and 8 of line RG D1a-4). The full-table finder
-/// (`word_finder_full`, out of line) and the bucket-sliding finder's multi-pass fallback (a scan of
-/// more than `MAX_SCAN_HITS` hits, `run_sliding_multipass`) read them as `RpsRows` in every search.
+/// The extensions read the rows as `RpsRowsWhole` where `Lc` is the rows' count (every search but
+/// one over an alias file whose `LENGTH` and `NSEQ` give another `Lc`, or one in NCBI's order), else
+/// as `RpsRows` with `Lc` and NCBI's step past the rows, out of line: the common instantiation carries neither the bound
+/// nor the step (fix rounds 6 and 8 of line RG D1a-4).
 ///
-/// LOSAT_X_RPSPAIR (`x_pair`, default on) picks the extension of a pair of hits for every two-hit
-/// finder below once here; `=0` runs `pssm_extend_two_hit`.
-pub(crate) fn word_finder(
+/// LOSAT_X_RPSPAIR (`x_pair`, default on) picks the extension of a pair of hits once here; `=0`
+/// runs `pssm_extend_two_hit`.
+pub(crate) fn search_range(
     params: &RpsWordParams<'_>,
+    plan: &RpsScanPlan<'_>,
+    (query, range): (usize, usize),
     scratch: &mut RpsWordScratch,
     subject: &[u8],
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
-    if x_pair::on() {
-        word_finder_with::<true>(params, scratch, subject, init_hsps);
-    } else {
-        word_finder_with::<false>(params, scratch, subject, init_hsps);
-    }
+    search_range_with(
+        params,
+        plan,
+        (query, range),
+        scratch,
+        subject,
+        init_hsps,
+        x_pair::on(),
+    );
 }
 
-/// `word_finder` with a pair of hits extended by `x_pair::extend_pair` (`PAIR`) or by
+/// `search_range` with a pair of hits extended by `x_pair::extend_pair` (`pair`) or by
 /// `pssm_extend_two_hit`.
 #[inline(always)]
-fn word_finder_with<const PAIR: bool>(
+fn search_range_with(
     params: &RpsWordParams<'_>,
+    plan: &RpsScanPlan<'_>,
+    at: (usize, usize),
     scratch: &mut RpsWordScratch,
     subject: &[u8],
     init_hsps: &mut Vec<RpsInitHsp>,
+    pair: bool,
 ) {
-    if subject.len() >= RPS_WORDSIZE {
-        let ncbi = scratch.diag.ncbi_len;
-        let ring = bucket_ring_length(subject.len());
-        let use_sliding = ncbi > 0
-            && (scratch.diag.num_rows as u64).saturating_add(subject.len() as u64) <= ncbi as u64
-            && ring < ncbi as u64;
-        if use_sliding {
-            let ring_len = ring as usize;
-            if scratch.diag.array.len() < ring_len {
-                scratch.diag.array.resize(ring_len, 0);
-            }
-            match params.rows.whole() {
-                Some(rows) => {
-                    if params.window > 0 {
-                        two_hit_sliding::<_, PAIR>(
-                            params, &rows, scratch, subject, ring_len, init_hsps,
-                        );
-                    } else {
-                        one_hit_sliding(params, &rows, scratch, subject, ring_len, init_hsps);
-                    }
-                }
-                None => {
-                    word_finder_sliding_other::<PAIR>(params, scratch, subject, ring_len, init_hsps)
-                }
-            }
-        } else {
-            word_finder_full::<PAIR>(params, scratch, subject, init_hsps);
-        }
-    }
-    scratch.diag.exit(subject.len() as i32);
-}
-
-/// Bucket-sliding finder when `Lc` is not the rows' count (`RpsRows`).
-#[cold]
-#[inline(never)]
-fn word_finder_sliding_other<const PAIR: bool>(
-    params: &RpsWordParams<'_>,
-    scratch: &mut RpsWordScratch,
-    subject: &[u8],
-    ring_len: usize,
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    if params.window > 0 {
-        run_sliding_fast::<_, true, PAIR>(
-            params,
-            &params.rows,
-            scratch,
-            subject,
-            ring_len,
-            init_hsps,
-        );
-    } else {
-        run_sliding_fast::<_, false, false>(
-            params,
-            &params.rows,
-            scratch,
-            subject,
-            ring_len,
-            init_hsps,
-        );
-    }
-}
-
-/// Full-table finder (used when diagonals wrap modulo NCBI's length or the ring is not smaller
-/// than NCBI's table). Uses `RpsRows` so `RpsRowsWhole` keeps a single call site on the hot
-/// sliding path.
-#[cold]
-#[inline(never)]
-fn word_finder_full<const PAIR: bool>(
-    params: &RpsWordParams<'_>,
-    scratch: &mut RpsWordScratch,
-    subject: &[u8],
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    if params.window > 0 {
-        two_hit::<_, PAIR>(params, &params.rows, scratch, subject, init_hsps);
-    } else {
-        one_hit(params, &params.rows, scratch, subject, init_hsps);
-    }
-}
-
-/// Advances the bucket-sliding ring from `*prev` to `bucket`, clearing the `RPS_BUCKET_SIZE` new
-/// diagonal slots for every bucket in `(*prev + 1)..=bucket`. `*prev == usize::MAX` marks the
-/// first non-empty bucket of a query (whose ring entries are already stale via `diag_offset`).
-#[inline(never)]
-fn advance_bucket_cold(table: &mut [u32], mask: usize, prev: &mut usize, bucket: usize) {
-    let prev_b = *prev;
-    *prev = bucket;
-    if prev_b == usize::MAX {
+    if plan.entries == 0 {
         return;
     }
-    let gap = bucket - prev_b;
-    let slots = table.len() >> RPS_BUCKET_BITS;
-    if gap >= slots {
-        table.fill(0);
+    let whole = params.rows.whole().is_some() && !plan.by_rows;
+    let search = match (whole, params.window > 0, pair) {
+        (true, true, true) => search_whole::<true, true>,
+        (true, true, false) => search_whole::<true, false>,
+        (true, false, _) => search_whole::<false, false>,
+        (false, true, true) => search_other::<true, true>,
+        (false, true, false) => search_other::<true, false>,
+        (false, false, _) => search_other::<false, false>,
+    };
+    search(params, plan, at, scratch, subject, init_hsps);
+}
+
+#[inline(never)]
+fn search_whole<const TWO_HIT: bool, const PAIR: bool>(
+    params: &RpsWordParams<'_>,
+    plan: &RpsScanPlan<'_>,
+    at: (usize, usize),
+    scratch: &mut RpsWordScratch,
+    subject: &[u8],
+    init_hsps: &mut Vec<RpsInitHsp>,
+) {
+    let rows = params.rows.whole().expect("asked by the caller");
+    search_diagonals::<_, TWO_HIT, PAIR>(params, &rows, plan, at, scratch, subject, init_hsps);
+}
+
+#[cold]
+#[inline(never)]
+fn search_other<const TWO_HIT: bool, const PAIR: bool>(
+    params: &RpsWordParams<'_>,
+    plan: &RpsScanPlan<'_>,
+    at: (usize, usize),
+    scratch: &mut RpsWordScratch,
+    subject: &[u8],
+    init_hsps: &mut Vec<RpsInitHsp>,
+) {
+    let rows = &params.rows;
+    if plan.by_rows {
+        search_by_rows::<_, TWO_HIT, PAIR>(params, rows, plan, subject, init_hsps);
     } else {
-        for b in (prev_b + 1)..=bucket {
-            let start = (b << RPS_BUCKET_BITS) & mask;
-            table[start..start + RPS_BUCKET_SIZE].fill(0);
-        }
+        search_diagonals::<_, TWO_HIT, PAIR>(params, rows, plan, at, scratch, subject, init_hsps);
     }
 }
 
-/// Processes one block of hits for `two_hit` (both full-table and bucket-sliding modes).
+/// One range of a query's table entries (module doc).
+#[inline(always)]
+fn search_diagonals<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
+    params: &RpsWordParams<'_>,
+    rows: &R,
+    plan: &RpsScanPlan<'_>,
+    (query, range): (usize, usize),
+    scratch: &mut RpsWordScratch,
+    subject: &[u8],
+    init_hsps: &mut Vec<RpsInitHsp>,
+) {
+    let RpsScanShape {
+        rows: num_rows,
+        length,
+        sizes,
+    } = plan.shape;
+    let words = word_count(subject.len());
+    let first_entry = range * sizes.buckets * RPS_BUCKET_SIZE;
+    // (The last range of a table whose entries are shared ends at a bucket's end: `L` is then a
+    // multiple of 2,048.)
+    let count = (plan.entries - first_entry)
+        .div_ceil(RPS_BUCKET_SIZE)
+        .min(sizes.buckets);
+    let RpsWordScratch {
+        diag,
+        buckets,
+        cursors,
+    } = scratch;
+    let (table, diag_offset) = diag.open(count * RPS_BUCKET_SIZE, params.window);
+    buckets.open(count);
+    cursors.prepare(words);
+    // A worker that goes on with the next range of a query finds its words' lists where the range
+    // before ended, unless that range read them for several diagonals of an entry.
+    let known = cursors.at == Some((query, range));
+    let shared = plan.entries == length;
+    cursors.at = (!shared).then_some((query, range + 1));
+    let mut from = 0;
+    for &end in &plan.scans {
+        let mut first = first_entry as i64 - (words as i64 - 1);
+        while first < num_rows as i64 {
+            let mut next = from;
+            while next < end {
+                let window = RpsWindow {
+                    from: next,
+                    end,
+                    first: first as i32,
+                    most_hits: sizes.pass_hits,
+                    known,
+                };
+                next = buckets.fill::<false>(&plan.table, subject, &window, cursors);
+                buckets.drain(|hits| {
+                    let start = hits.bucket << RPS_BUCKET_BITS;
+                    let entries = &mut table[start..start + RPS_BUCKET_SIZE];
+                    read_block::<R, TWO_HIT, PAIR, false>(
+                        params,
+                        rows,
+                        subject,
+                        entries,
+                        RPS_BUCKET_SIZE as i32 - 1,
+                        diag_offset,
+                        first as i32 + start as i32,
+                        hits,
+                        init_hsps,
+                    );
+                });
+            }
+            first += length as i64;
+        }
+        from = end;
+    }
+    diag.exit(subject.len() as i32);
+}
+
+/// A whole query in NCBI's order, on NCBI's table: scan by scan, bucket of rows by bucket of rows.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
+#[cold]
+#[inline(never)]
+fn search_by_rows<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
+    params: &RpsWordParams<'_>,
+    rows: &R,
+    plan: &RpsScanPlan<'_>,
+    subject: &[u8],
+    init_hsps: &mut Vec<RpsInitHsp>,
+) {
+    // The table and the buckets are of the whole volume: not kept.
+    let (mut diag, mut buckets) = (RpsDiagTable::default(), RpsBuckets::default());
+    let length = plan.shape.length;
+    let (table, diag_offset) = diag.open(length, params.window);
+    buckets.open(plan.shape.rows / RPS_BUCKET_SIZE + 1);
+    let mut from = 0;
+    for &end in &plan.scans {
+        let window = RpsWindow {
+            from,
+            end,
+            first: 0,
+            most_hits: usize::MAX,
+            known: false,
+        };
+        buckets.fill::<true>(&plan.table, subject, &window, &mut RpsCursors::default());
+        buckets.drain(|hits| {
+            let first = (hits.bucket << RPS_BUCKET_BITS) as i32;
+            read_block::<R, TWO_HIT, PAIR, true>(
+                params,
+                rows,
+                subject,
+                table,
+                length as i32 - 1,
+                diag_offset,
+                first,
+                hits,
+                init_hsps,
+            );
+        });
+        from = end;
+    }
+}
+
+/// The body of both word finders' loops on the hits of one block. `table` has `mask + 1` entries:
+/// the bucket's own, whose place is the hit's (`first` is their first diagonal), or with `BY_ROW`
+/// NCBI's whole table (`first` is the bucket's first row).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn two_hit_block<R: PssmRows, const PAIR: bool>(
+fn read_block<R: PssmRows, const TWO_HIT: bool, const PAIR: bool, const BY_ROW: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     subject: &[u8],
     table: &mut [u32],
-    diag_mask: i32,
+    mask: i32,
     diag_offset: i32,
+    first: i32,
     hits: RpsHits<'_>,
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
     let wordsize = RPS_WORDSIZE as i32;
     let window = params.window;
-    // Slice to `mask + 1` so `(coord & diag_mask) as usize` is statically in bounds.
-    let table = &mut table[..=diag_mask as usize];
-    let RpsHits {
-        entries,
-        q_base,
-        s_base,
-    } = hits;
-    // Each hit as its places in the block (`RpsHits`): `query_offset - subject_offset` is
-    // `q - s + diag_base` and `subject_offset + diag_offset` is `s + s_diag_offset`, the
-    // same 32-bit values; the extension reads the offsets whole.
-    let (q_base, s_base) = (q_base as i32, s_base as i32);
-    let diag_base = q_base.wrapping_sub(s_base);
+    // Slice to `mask + 1` so that a masked place is statically in bounds.
+    let table = &mut table[..=mask as usize];
+    let entries = hits.entries;
+    let s_base = hits.s_base as i32;
+    // `subject_offset + diag_offset` is `s + s_diag_offset`.
     let s_diag_offset = diag_offset.wrapping_add(s_base);
     // LOSAT_X_RPSPAIR: the extensions of `PAIR`, for the `xstats` line at exit (added once a
     // block; without the feature the count is not kept).
@@ -427,12 +509,44 @@ fn two_hit_block<R: PssmRows, const PAIR: bool>(
     // An index loop (the slice iterator's step took six instructions per hit here).
     let mut next = 0;
     while next < entries.len() {
-        let hit_entry = entries[next];
+        let hit = entries[next];
         next += 1;
-        let q = q_place(hit_entry) as i32;
-        let s = s_place(hit_entry) as i32;
-        let diag_coord = (q.wrapping_sub(s).wrapping_add(diag_base) & diag_mask) as usize;
-        let entry = &mut table[diag_coord];
+        let at = place(hit) as i32;
+        let s = s_place(hit) as i32;
+        let diagonal = if BY_ROW {
+            (first + at).wrapping_sub(s_base + s)
+        } else {
+            at
+        };
+        let entry = &mut table[(diagonal & mask) as usize];
+        let query_offset = if BY_ROW {
+            first + at
+        } else {
+            first + at + s_base + s
+        };
+        let subject_offset = s_base + s;
+        if !TWO_HIT {
+            if s < entry.last_hit() - s_diag_offset {
+                continue;
+            }
+            let hit = pssm_extend_one_hit(
+                rows,
+                subject,
+                subject_offset,
+                query_offset,
+                params.dropoff,
+                wordsize,
+            );
+            if hit.ungapped_data.score >= params.cutoff {
+                init_hsps.push(RpsInitHsp {
+                    q_off: query_offset,
+                    s_off: subject_offset,
+                    ungapped: hit.ungapped_data,
+                });
+            }
+            entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, entry.flag());
+            continue;
+        }
         if entry.flag() {
             if s + s_diag_offset < entry.last_hit() {
                 continue;
@@ -449,8 +563,6 @@ fn two_hit_block<R: PssmRows, const PAIR: bool>(
             if diff < wordsize {
                 continue;
             }
-            let query_offset = q_base + q;
-            let subject_offset = s_base + s;
             let first_end = s_base + last_hit + wordsize;
             let hit = if PAIR {
                 pairs += 1;
@@ -489,504 +601,6 @@ fn two_hit_block<R: PssmRows, const PAIR: bool>(
     }
     if PAIR {
         x_pair::count(pairs);
-    }
-}
-
-/// Processes one block of hits for `one_hit`: when `Q_MINUS_S` is false, indexes `(s - q) & mask`
-/// (NCBI's full-table sign); when true (bucket-sliding mode, where no diagonals collide), indexes
-/// `(q - s) & mask` so bucket transitions clear the same contiguous `[b * B, (b + 1) * B)` slots
-/// as `two_hit`.
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn one_hit_block<R: PssmRows, const Q_MINUS_S: bool>(
-    params: &RpsWordParams<'_>,
-    rows: &R,
-    subject: &[u8],
-    table: &mut [u32],
-    diag_mask: i32,
-    diag_offset: i32,
-    hits: RpsHits<'_>,
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    let wordsize = RPS_WORDSIZE as i32;
-    // Slice to `mask + 1` so `(coord & diag_mask) as usize` is statically in bounds.
-    let table = &mut table[..=diag_mask as usize];
-    let RpsHits {
-        entries,
-        q_base,
-        s_base,
-    } = hits;
-    let (q_base, s_base) = (q_base as i32, s_base as i32);
-    let diag_base = q_base.wrapping_sub(s_base);
-    let s_diag_offset = diag_offset.wrapping_add(s_base);
-    // An index loop (the slice iterator's step took six instructions per hit here).
-    let mut next = 0;
-    while next < entries.len() {
-        let hit_entry = entries[next];
-        next += 1;
-        let q = q_place(hit_entry) as i32;
-        let s = s_place(hit_entry) as i32;
-        let diag_coord = if Q_MINUS_S {
-            (q.wrapping_sub(s).wrapping_add(diag_base) & diag_mask) as usize
-        } else {
-            (s.wrapping_sub(q).wrapping_sub(diag_base) & diag_mask) as usize
-        };
-        let entry = &mut table[diag_coord];
-        let diff = s - (entry.last_hit() - s_diag_offset);
-        if diff >= 0 {
-            let query_offset = q_base + q;
-            let subject_offset = s_base + s;
-            let hit = pssm_extend_one_hit(
-                rows,
-                subject,
-                subject_offset,
-                query_offset,
-                params.dropoff,
-                wordsize,
-            );
-            if hit.ungapped_data.score >= params.cutoff {
-                init_hsps.push(RpsInitHsp {
-                    q_off: query_offset,
-                    s_off: subject_offset,
-                    ungapped: hit.ungapped_data,
-                });
-            }
-            entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, entry.flag());
-        }
-    }
-}
-
-/// Group-major, bucket-sliding word finder (fast single-pass path): scans `subject` with
-/// `scan_subject`, and whenever all hits across the volume fit within `MAX_SCAN_HITS` (every
-/// normal query), walks groups `0..buckets.groups()` using `RpsBuckets::start_group` (exact
-/// single-pass `fill_group`) on the `ring_len` diagonal ring. If total hits exceed
-/// `MAX_SCAN_HITS`, delegates to the cold multi-pass group handler.
-#[inline(always)]
-fn run_sliding_fast<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
-    params: &RpsWordParams<'_>,
-    rows: &R,
-    scratch: &mut RpsWordScratch,
-    subject: &[u8],
-    ring_len: usize,
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    let wordsize = RPS_WORDSIZE as i32;
-    let last_offset = subject.len() as i32 - wordsize;
-    let RpsWordScratch { diag, buckets } = scratch;
-    let mut first_offset = 0i32;
-    scan_subject(
-        &params.table,
-        subject,
-        &mut first_offset,
-        buckets,
-        MAX_SCAN_HITS,
-    );
-    if first_offset <= last_offset {
-        run_sliding_multipass::<TWO_HIT, PAIR>(
-            params,
-            scratch,
-            subject,
-            ring_len,
-            MAX_SCAN_HITS,
-            init_hsps,
-        );
-        return;
-    }
-    let diag_offset = diag.offset;
-    let diag_mask = (ring_len - 1) as i32;
-    let table = &mut diag.array[..=diag_mask as usize];
-    let mut prev_bucket = usize::MAX;
-    for group in 0..buckets.groups() {
-        if !buckets.needs_pass(group) {
-            continue;
-        }
-        let cursor = buckets.start_group(&params.table, subject, group);
-        drain_sliding_group::<R, TWO_HIT, PAIR>(
-            params,
-            rows,
-            subject,
-            table,
-            diag_mask,
-            diag_offset,
-            buckets,
-            cursor,
-            &mut prev_bucket,
-            init_hsps,
-        );
-    }
-}
-
-/// Cold group-major, bucket-sliding fallback when a query's total hits across all groups exceed
-/// `max_hits` (`MAX_SCAN_HITS`): scans group 0 with `scan_group0` and later groups with
-/// `fill_group_bounded`, switching any group that itself exceeds `max_hits` to
-/// `finish_multipass_group`. Always uses `&params.rows` (`RpsRows`) so `RpsRowsWhole` keeps a
-/// single hot call site.
-#[cold]
-#[inline(never)]
-fn run_sliding_multipass<const TWO_HIT: bool, const PAIR: bool>(
-    params: &RpsWordParams<'_>,
-    scratch: &mut RpsWordScratch,
-    subject: &[u8],
-    ring_len: usize,
-    max_hits: i32,
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    let rows = &params.rows;
-    let wordsize = RPS_WORDSIZE as i32;
-    let last_offset = subject.len() as i32 - wordsize;
-    let RpsWordScratch { diag, buckets } = scratch;
-    let diag_offset = diag.offset;
-    let diag_mask = (ring_len - 1) as i32;
-    let table = &mut diag.array[..=diag_mask as usize];
-    let mut prev_bucket = usize::MAX;
-
-    let mut s = 0i32;
-    scan_group0(&params.table, subject, &mut s, buckets, max_hits);
-    let cursor = buckets.start_group(&params.table, subject, 0);
-    if s > last_offset {
-        drain_sliding_group::<_, TWO_HIT, PAIR>(
-            params,
-            rows,
-            subject,
-            table,
-            diag_mask,
-            diag_offset,
-            buckets,
-            cursor,
-            &mut prev_bucket,
-            init_hsps,
-        );
-    } else {
-        finish_multipass_group::<_, TWO_HIT, PAIR>(
-            params,
-            rows,
-            subject,
-            table,
-            diag_mask,
-            diag_offset,
-            buckets,
-            0,
-            cursor,
-            s,
-            0,
-            last_offset,
-            max_hits,
-            &mut prev_bucket,
-            init_hsps,
-        );
-    }
-
-    let num_groups = buckets.groups();
-    for group in 1..num_groups {
-        if !buckets.needs_pass(group) {
-            continue;
-        }
-        let mut s = 0i32;
-        let mut word_pos = 0usize;
-        let cursor = buckets.fill_group_bounded(
-            &params.table,
-            subject,
-            group,
-            &mut s,
-            &mut word_pos,
-            max_hits,
-        );
-        if s > last_offset {
-            drain_sliding_group::<_, TWO_HIT, PAIR>(
-                params,
-                rows,
-                subject,
-                table,
-                diag_mask,
-                diag_offset,
-                buckets,
-                cursor,
-                &mut prev_bucket,
-                init_hsps,
-            );
-        } else {
-            finish_multipass_group::<_, TWO_HIT, PAIR>(
-                params,
-                rows,
-                subject,
-                table,
-                diag_mask,
-                diag_offset,
-                buckets,
-                group,
-                cursor,
-                s,
-                word_pos,
-                last_offset,
-                max_hits,
-                &mut prev_bucket,
-                init_hsps,
-            );
-        }
-    }
-}
-
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn drain_sliding_group<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
-    params: &RpsWordParams<'_>,
-    rows: &R,
-    subject: &[u8],
-    table: &mut [u32],
-    diag_mask: i32,
-    diag_offset: i32,
-    buckets: &mut RpsBuckets,
-    mut cursor: RpsReadCursor,
-    prev_bucket: &mut usize,
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    while let Some(hits) = buckets.next_block(&mut cursor) {
-        let bucket = (hits.q_base >> RPS_BUCKET_BITS) as usize;
-        if bucket != *prev_bucket {
-            advance_bucket_cold(table, diag_mask as usize, prev_bucket, bucket);
-        }
-        if TWO_HIT {
-            two_hit_block::<_, PAIR>(
-                params,
-                rows,
-                subject,
-                table,
-                diag_mask,
-                diag_offset,
-                hits,
-                init_hsps,
-            );
-        } else {
-            one_hit_block::<R, true>(
-                params,
-                rows,
-                subject,
-                table,
-                diag_mask,
-                diag_offset,
-                hits,
-                init_hsps,
-            );
-        }
-    }
-}
-
-/// Handles a single group whose hits alone exceed `MAX_SCAN_HITS`: runs all `s`-passes of that
-/// group on a group-wide ring `(group_span + subject.len()).next_power_of_two()` (1 MiB for
-/// typical proteins), carrying the `subject.len() - 1` overlap diagonals across the group
-/// boundaries.
-#[cold]
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn finish_multipass_group<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
-    params: &RpsWordParams<'_>,
-    rows: &R,
-    subject: &[u8],
-    table: &mut [u32],
-    diag_mask: i32,
-    diag_offset: i32,
-    buckets: &mut RpsBuckets,
-    group: usize,
-    mut cursor: RpsReadCursor,
-    mut s: i32,
-    mut word_pos: usize,
-    last_offset: i32,
-    max_hits: i32,
-    prev_bucket: &mut usize,
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    let s_len = subject.len();
-    let (g0, g1) = buckets.group_bucket_range(group);
-    let g0_q = (g0 << RPS_BUCKET_BITS) as i32;
-    let g1_q = (g1 << RPS_BUCKET_BITS) as i32;
-    let group_span = (g1 - g0) << RPS_BUCKET_BITS;
-    let g_len = group_span.saturating_add(s_len).next_power_of_two();
-    let g_mask = (g_len - 1) as i32;
-    let mut g_table = vec![0u32; g_len];
-    if *prev_bucket != usize::MAX {
-        let prev_b = *prev_bucket;
-        let carry_start = g0_q - (s_len as i32 - 1);
-        let carry_end = ((prev_b + 1) << RPS_BUCKET_BITS) as i32;
-        for d in carry_start..carry_end {
-            g_table[(d & g_mask) as usize] = table[(d & diag_mask) as usize];
-        }
-    }
-    loop {
-        while let Some(hits) = buckets.next_block(&mut cursor) {
-            if TWO_HIT {
-                two_hit_block::<_, PAIR>(
-                    params,
-                    rows,
-                    subject,
-                    &mut g_table,
-                    g_mask,
-                    diag_offset,
-                    hits,
-                    init_hsps,
-                );
-            } else {
-                one_hit_block::<R, true>(
-                    params,
-                    rows,
-                    subject,
-                    &mut g_table,
-                    g_mask,
-                    diag_offset,
-                    hits,
-                    init_hsps,
-                );
-            }
-        }
-        if s > last_offset {
-            break;
-        }
-        if group == 0 {
-            scan_group0(&params.table, subject, &mut s, buckets, max_hits);
-            cursor = buckets.start_group(&params.table, subject, 0);
-        } else {
-            cursor = buckets.fill_group_bounded(
-                &params.table,
-                subject,
-                group,
-                &mut s,
-                &mut word_pos,
-                max_hits,
-            );
-        }
-    }
-    table.fill(0);
-    let tail_start = g1_q - (s_len as i32 - 1);
-    for d in tail_start..g1_q {
-        table[(d & diag_mask) as usize] = g_table[(d & g_mask) as usize];
-    }
-    *prev_bucket = g1 - 1;
-}
-
-#[inline(never)]
-fn two_hit_sliding<R: PssmRows, const PAIR: bool>(
-    params: &RpsWordParams<'_>,
-    rows: &R,
-    scratch: &mut RpsWordScratch,
-    subject: &[u8],
-    ring_len: usize,
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    run_sliding_fast::<R, true, PAIR>(params, rows, scratch, subject, ring_len, init_hsps);
-}
-
-#[inline(never)]
-fn one_hit_sliding<R: PssmRows>(
-    params: &RpsWordParams<'_>,
-    rows: &R,
-    scratch: &mut RpsWordScratch,
-    subject: &[u8],
-    ring_len: usize,
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    run_sliding_fast::<R, false, false>(params, rows, scratch, subject, ring_len, init_hsps);
-}
-
-/// `s_BlastRPSWordFinder_TwoHit`.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
-#[cold]
-#[inline(never)]
-fn two_hit<R: PssmRows, const PAIR: bool>(
-    params: &RpsWordParams<'_>,
-    rows: &R,
-    scratch: &mut RpsWordScratch,
-    subject: &[u8],
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    let wordsize = RPS_WORDSIZE as i32;
-    let RpsWordScratch { diag, buckets } = scratch;
-    let diag_offset = diag.offset;
-    let diag_mask = diag.mask;
-    // The table's entries: `mask + 1` of them (`RpsDiagTable::reset_for`), so that a diagonal
-    // masked with `mask` is inside.
-    let table = &mut diag.array[..=diag_mask as usize];
-    let last_offset = subject.len() as i32 - wordsize;
-    let mut first_offset = 0i32;
-    while first_offset <= last_offset {
-        scan_subject(
-            &params.table,
-            subject,
-            &mut first_offset,
-            buckets,
-            MAX_SCAN_HITS,
-        );
-        // The hits in passes of groups of buckets (`RpsBuckets::start_group`), each read as NCBI reads its
-        // buckets: the order of the hits is NCBI's whatever the grouping.
-        for group in 0..buckets.groups() {
-            if !buckets.needs_pass(group) {
-                continue;
-            }
-            let mut cursor = buckets.start_group(&params.table, subject, group);
-            while let Some(hits) = buckets.next_block(&mut cursor) {
-                two_hit_block::<_, PAIR>(
-                    params,
-                    rows,
-                    subject,
-                    table,
-                    diag_mask,
-                    diag_offset,
-                    hits,
-                    init_hsps,
-                );
-            }
-        }
-    }
-}
-
-/// `s_BlastRPSWordFinder_OneHit`: the diagonal is `(s - q) & mask`, the opposite sign of the
-/// two-hit finder's.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
-#[cold]
-#[inline(never)]
-fn one_hit<R: PssmRows>(
-    params: &RpsWordParams<'_>,
-    rows: &R,
-    scratch: &mut RpsWordScratch,
-    subject: &[u8],
-    init_hsps: &mut Vec<RpsInitHsp>,
-) {
-    let wordsize = RPS_WORDSIZE as i32;
-    let RpsWordScratch { diag, buckets } = scratch;
-    let diag_offset = diag.offset;
-    let diag_mask = diag.mask;
-    // (`two_hit`.)
-    let table = &mut diag.array[..=diag_mask as usize];
-    let last_offset = subject.len() as i32 - wordsize;
-    let mut first_offset = 0i32;
-    while first_offset <= last_offset {
-        scan_subject(
-            &params.table,
-            subject,
-            &mut first_offset,
-            buckets,
-            MAX_SCAN_HITS,
-        );
-        // The hits in passes of groups of buckets (`RpsBuckets::start_group`), each read as NCBI reads its
-        // buckets: the order of the hits is NCBI's whatever the grouping.
-        for group in 0..buckets.groups() {
-            if !buckets.needs_pass(group) {
-                continue;
-            }
-            let mut cursor = buckets.start_group(&params.table, subject, group);
-            while let Some(hits) = buckets.next_block(&mut cursor) {
-                one_hit_block::<R, false>(
-                    params,
-                    rows,
-                    subject,
-                    table,
-                    diag_mask,
-                    diag_offset,
-                    hits,
-                    init_hsps,
-                );
-            }
-        }
     }
 }
 

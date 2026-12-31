@@ -1,8 +1,10 @@
-//! The search of a run's queries against one profile volume: every (query, volume) pair alone,
-//! each valid context of each query (a protein query's one, a translated query's frames) a unit
-//! of the run's pool on a worker's scratch, the query's traceback run by the worker that searches
-//! its last context, the results in query order (series PR, item PS12s, D2). The outfmt 0 K of
-//! each query batch is computed from the queries' marks after (`batch_gapped_k`).
+//! The search of a run's queries against one profile volume: each valid context of each query (a
+//! protein query's one, a translated query's frames) is searched in ranges of the diagonal table
+//! (`wordfinder.rs`), which the run's threads share: a thread takes whole contexts while there are
+//! any, then ranges of the contexts that others still search. The worker that searches a context's
+//! last range does the rest of its preliminary stage, the one that ends a query's last context the
+//! query's traceback, and the results are in query order. The outfmt 0 K of each query batch is
+//! computed from the queries' marks after (`batch_gapped_k`).
 //!
 //! NCBI searches the queries of a batch one after another on one diagonal table, then traces the
 //! lists of the whole batch; a query's results depend on the volume, the options, the query and its
@@ -14,18 +16,18 @@
 
 use anyhow::Result;
 
-use super::prelim::{RpsPrelim, RpsPrelimScratch};
+use super::prelim::{chunk_letters, context_chunks, join_chunks, RpsPrelim, RpsPrelimScratch};
 use super::redo::RpsRedoParams;
-use super::scan::{RpsBlockPool, RpsTable};
 use super::traceback::{
     filter_results, formatter_identities, RpsTraceScratch, RpsTraceback, RpsTraced,
 };
-use super::wordfinder::{RpsWordParams, RpsWordScratch};
+use super::wordfinder::{RpsInitHsp, RpsRangeSizes, RpsScanPlan, RpsScanShape, RpsWordParams};
 use super::{RpsPastRows, RpsRows, RPS_K_MULT};
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::redo1::x_frame_seg::FrameSeg;
 use crate::algorithm::pssm_search::redo1::{RedoRun, SCALING_FACTOR};
+use crate::core::subject_split::HardChunk;
 use crate::seqdb::rps::RpsVolumeFiles;
 use crate::stats::setup::ContextEffLengths;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
@@ -402,6 +404,51 @@ pub(crate) struct MovedLengths {
     pub(crate) query: usize,
     pub(crate) context: usize,
     pub(crate) lengths: ContextEffLengths,
+}
+
+/// One chunk of a context of a query (the context itself up to `MAX_DBSEQ_LEN` letters) in a
+/// volume's search: its plan, the ranges that threads took and ended, and what they found.
+struct RpsPiece<'a> {
+    query: usize,
+    context: usize,
+    chunk: HardChunk,
+    /// Made by the first thread that comes to the piece; `None` where the table is refused
+    /// (`RpsFound::searched` has the refusal): one range without a search.
+    plan: std::sync::OnceLock<Option<RpsScanPlan<'a>>>,
+    taken: std::sync::atomic::AtomicUsize,
+    ended: std::sync::atomic::AtomicUsize,
+    found: std::sync::Mutex<RpsFound>,
+}
+
+/// What the search of a piece has found so far.
+#[derive(Default)]
+struct RpsFound {
+    /// The initial HSPs of each range that has some, in any order.
+    ranges: Vec<(usize, Vec<RpsInitHsp>)>,
+    /// Whether an extension read what NCBI cannot (`RpsPastRows::overran`).
+    overran: bool,
+    /// The piece's HSPs or its error, once its last range has ended.
+    searched: Option<Result<Vec<BlastpPreliminaryHsp>>>,
+}
+
+impl RpsPiece<'_> {
+    fn new(query: usize, context: usize, chunk: HardChunk) -> Self {
+        Self {
+            query,
+            context,
+            chunk,
+            plan: std::sync::OnceLock::new(),
+            taken: Default::default(),
+            ended: Default::default(),
+            found: Default::default(),
+        }
+    }
+
+    fn found(&self) -> std::sync::MutexGuard<'_, RpsFound> {
+        self.found
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 impl RpsRun<'_> {
@@ -842,24 +889,18 @@ impl RpsRun<'_> {
         let extension_length = concat_length.clamp(0, rows.len() as i32) as usize;
         let past_row =
             (i64::from(concat_length) > rows.len() as i64).then(|| files.row_after_rows());
-        // One for each context of each query (query after query, the same number of contexts
-        // each), with its flag.
-        let past_rows: Option<Vec<RpsPastRows<'_>>> = past_row.as_ref().map(|row| {
-            self.queries
-                .iter()
-                .flat_map(|query| &query.frames)
-                .map(|_| RpsPastRows {
-                    row,
-                    concat_length,
-                    overran: std::sync::atomic::AtomicBool::new(false),
-                })
-                .collect()
-        });
         let scores = letters.score_check(files);
         let cells = letters.cell_check(files);
+        let shape = RpsScanShape::new(
+            rows.len(),
+            concat_length,
+            self.window,
+            RpsRangeSizes::SEARCH,
+        );
         // The preliminary stage of one context of a query (NCBI's frame loop: each context
-        // scanned as a subject with its own cutoffs), which scans `table`.
-        let prelim_of = |q_idx: usize, context: usize, table| -> RpsPrelim<'_> {
+        // scanned as a subject with its own cutoffs), whose extensions have no row past the rows
+        // (`search_piece` adds it).
+        let prelim_of = |q_idx: usize, context: usize| -> RpsPrelim<'_> {
             let frame = &self.queries[q_idx].frames[context];
             let cutoffs = &cutoffs[q_idx][context];
             RpsPrelim {
@@ -867,11 +908,8 @@ impl RpsRun<'_> {
                     rows: RpsRows {
                         rows,
                         length: extension_length,
-                        past: past_rows
-                            .as_deref()
-                            .map(|past| &past[q_idx * self.queries[q_idx].frames.len() + context]),
+                        past: None,
                     },
-                    table,
                     window: self.window,
                     cutoff: cutoffs.word_cutoff,
                     dropoff: cutoffs.x_dropoff,
@@ -892,44 +930,40 @@ impl RpsRun<'_> {
                 program: self.program,
             }
         };
-        // The units of the volume's search (D2 of PS12s): each valid context of each query whose
-        // cutoffs exist, query by query in the context order, each searched on its own
-        // (`RpsPrelim::search_frame`) with its HSPs kept apart. A context's search reads nothing
-        // another context writes: the diagonal table's entries of earlier contexts read as empty
-        // (`wordfinder.rs`) and each context's scan starts its own runs of hits.
-        let mut units: Vec<(usize, usize)> = Vec::new();
-        // The longest piece of a context that one scan reads (a context above `MAX_DBSEQ_LEN`
-        // letters is searched in chunks, `prelim::scan_length`), which bounds the diagonals of the
-        // workers' tables (`wordfinder::diag_table_length`).
-        let mut longest = 0usize;
-        let mut first_unit = Vec::with_capacity(self.queries.len());
+        // The pieces of the volume's search: each valid context of each query whose cutoffs exist
+        // (a context above `MAX_DBSEQ_LEN` letters in its chunks), query by query in the context
+        // order. A piece's search reads nothing that another one writes: the diagonal table's
+        // entries of earlier ranges read as empty (`wordfinder.rs`).
+        let mut pieces: Vec<RpsPiece<'_>> = Vec::new();
+        let mut first_piece = Vec::with_capacity(self.queries.len() + 1);
         let mut remaining = Vec::with_capacity(self.queries.len());
+        let mut ranges = 0usize;
         for (q_idx, query) in self.queries.iter().enumerate() {
-            first_unit.push(units.len());
-            let searched = refused[q_idx].is_none();
-            if searched {
+            first_piece.push(pieces.len());
+            if refused[q_idx].is_none() {
                 for (context, frame) in query.frames.iter().enumerate() {
                     if frame.valid {
-                        units.push((q_idx, context));
-                        longest = longest.max(frame.length());
+                        let chunks = context_chunks(frame.length());
+                        let chunks = chunks.expect("a context's letters are an Int4");
+                        for chunk in chunks {
+                            ranges += shape.most_ranges(chunk.letters());
+                            pieces.push(RpsPiece::new(q_idx, context, chunk));
+                        }
                     }
                 }
+                if pieces.len() == first_piece[q_idx] {
+                    *results[q_idx]
+                        .get_mut()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Ok(RpsTraced {
+                        hit_list: None,
+                        k_mark: None,
+                    }));
+                }
             }
-            let count = units.len() - first_unit[q_idx];
-            if searched && count == 0 {
-                *results[q_idx]
-                    .get_mut()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Ok(RpsTraced {
-                    hit_list: None,
-                    k_mark: None,
-                }));
-            }
+            let count = pieces.len() - first_piece[q_idx];
             remaining.push(std::sync::atomic::AtomicUsize::new(count));
         }
-        // The longest context's length, at most `MAX_DBSEQ_LEN` (one test per volume).
-        let longest = super::prelim::scan_length(longest);
-        let searched_units: Vec<std::sync::Mutex<Option<Result<Vec<BlastpPreliminaryHsp>>>>> =
-            units.iter().map(|_| std::sync::Mutex::new(None)).collect();
+        first_piece.push(pieces.len());
         // The rest of a query's search on this volume, run by the worker that searched its last
         // context: its contexts' HSPs concatenated in the context order (`Blast_HSPListAppend`
         // of NCBI's frame loop), the e-values, the reap and the collector (`finish`), then the
@@ -948,23 +982,21 @@ impl RpsRun<'_> {
             let mut combined = std::mem::take(&mut scratch.prelim.combined);
             combined.clear();
             let mut failed = None;
-            let mut last = 0;
-            for unit in first_unit[q_idx]..first_unit[q_idx] + units_of(&first_unit, &units, q_idx)
-            {
-                let searched = searched_units[unit]
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .take()
-                    .expect("each context of a query is searched before its last one finishes");
-                match searched {
-                    Ok(hsps) if failed.is_none() => combined.extend(hsps),
-                    Ok(_) => {}
-                    Err(error) => {
-                        failed.get_or_insert(error);
-                    }
+            let of_query = &pieces[first_piece[q_idx]..first_piece[q_idx + 1]];
+            for chunks in of_query.chunk_by(|a, b| a.context == b.context) {
+                let context = chunks[0].context;
+                let searched = chunks.iter().map(|piece| {
+                    let searched = piece.found().searched.take();
+                    let searched =
+                        searched.expect("each piece of a query is searched before it is finished");
+                    (&piece.chunk, searched)
+                });
+                let frame = query.frames[context].frame;
+                if failed.is_none() {
+                    failed = join_chunks(&mut combined, frame, self.program, searched).err();
                 }
-                last = units[unit].1;
             }
+            let last = of_query.last().map_or(0, |piece| piece.context);
             // A list that has an HSP here gets e-values, which move Lambda (blast_engine.c:874-891),
             // whether or not they keep it.
             let moved = MovedSetUp::of(&traceback.set_ups, q_idx).filter(|_| !combined.is_empty());
@@ -974,8 +1006,7 @@ impl RpsRun<'_> {
                     Err(sum_stats_refusal(self.program))
                 }
                 None => {
-                    // (It scans nothing.)
-                    let prelim = prelim_of(q_idx, last, RpsTable::EMPTY);
+                    let prelim = prelim_of(q_idx, last);
                     Ok(prelim.finish(&mut combined, query.stat_length()))
                 }
             };
@@ -1025,44 +1056,93 @@ impl RpsRun<'_> {
             }
             Ok(traced)
         };
-        // One unit: its context's HSPs, kept until the query's last context is searched; the
-        // worker that searches that one finishes the query at once, so a query's preliminary
-        // HSPs live only while the query is in flight.
-        let run_unit = |scratch: &mut RpsScratch, unit: usize| {
-            let (q_idx, context) = units[unit];
+        // The ranges of one piece that no other thread has taken; the thread that ends the last
+        // one finishes the piece, and the query with its last piece, so a query's preliminary HSPs
+        // live only while the query is in flight.
+        let search_piece = |scratch: &mut RpsScratch, index: usize| {
+            use std::sync::atomic::Ordering;
+            let piece = &pieces[index];
+            let (q_idx, context) = (piece.query, piece.context);
             let frame = &self.queries[q_idx].frames[context];
-            // The worker's table (of the unit's length) and buckets (of the volume's rows) for
-            // this volume (what the worker kept stays).
-            scratch
-                .prelim
-                .word
-                .prepare_for(rows.len(), concat_length, self.window, longest);
-            let mut hsps = Vec::new();
-            let subject_seq = &frame.aa_seq[1..];
-            let searched = cells
-                .table_for(&subject_seq[..subject_seq.len() - 1])
-                .and_then(|table| {
-                    prelim_of(q_idx, context, table).search_frame(
-                        &mut scratch.prelim,
-                        subject_seq,
-                        frame.frame,
-                        &mut hsps,
-                    )
-                })
-                .map(|()| hsps);
-            *searched_units[unit]
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(searched);
-            if remaining[q_idx].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
-                // The rest of the query's search, out of line: the unit's search, whose scan is
-                // inlined here, does not take its code, so the scan's registers and stack slots do
-                // not depend on the traceback's code. A change there had moved them and made the
-                // scan's branches mispredict 3-4 % more (CDD searches 0.9-1.3 % slower; series
-                // PR, item PS10e).
-                let traced = out_of_line(|| finish_query(scratch, q_idx));
-                *results[q_idx]
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(traced);
+            let subject_seq = chunk_letters(&frame.aa_seq[1..], &piece.chunk);
+            let subject = &subject_seq[..subject_seq.len() - 1];
+            let plan = piece.plan.get_or_init(|| match cells.table_for(subject) {
+                Ok(table) => Some(RpsScanPlan::new(shape, table, cells.file_table(), subject)),
+                Err(refusal) => {
+                    piece.found().searched = Some(Err(refusal));
+                    None
+                }
+            });
+            let ranges = plan.as_ref().map_or(1, |plan| plan.ranges);
+            loop {
+                let range = piece.taken.fetch_add(1, Ordering::Relaxed);
+                if range >= ranges {
+                    return;
+                }
+                if let Some(plan) = plan {
+                    // One for each range, with its flag.
+                    let past = past_row.as_ref().map(|row| RpsPastRows {
+                        row,
+                        concat_length,
+                        overran: std::sync::atomic::AtomicBool::new(false),
+                    });
+                    let mut prelim = prelim_of(q_idx, context);
+                    prelim.word.rows.past = past.as_ref();
+                    let hsps =
+                        prelim.search_range(&mut scratch.prelim, plan, (index, range), subject);
+                    let overran = past.is_some_and(|past| past.overran.into_inner());
+                    if overran || !hsps.is_empty() {
+                        let mut found = piece.found();
+                        found.overran |= overran;
+                        found.ranges.push((range, hsps));
+                    }
+                }
+                if piece.ended.fetch_add(1, Ordering::AcqRel) + 1 < ranges {
+                    continue;
+                }
+                // Out of line, as the query's rest below: the scan's registers and stack slots do
+                // not depend on that code. A change there had made the scan's branches mispredict
+                // 3-4 % more (CDD searches 0.9-1.3 % slower; series PR, item PS10e).
+                out_of_line(|| {
+                    let found = std::mem::take(&mut *piece.found());
+                    let searched = found.searched.unwrap_or_else(|| {
+                        let mut ranges = found.ranges;
+                        ranges.sort_unstable_by_key(|&(range, _)| range);
+                        let mut hsps: Vec<RpsInitHsp> =
+                            ranges.into_iter().flat_map(|(_, hsps)| hsps).collect();
+                        prelim_of(q_idx, context).finish_chunk(
+                            &mut scratch.prelim,
+                            &mut hsps,
+                            found.overran,
+                            subject_seq,
+                            frame.frame,
+                        )
+                    });
+                    piece.found().searched = Some(searched);
+                });
+                if remaining[q_idx].fetch_sub(1, Ordering::AcqRel) == 1 {
+                    let traced = out_of_line(|| finish_query(scratch, q_idx));
+                    *results[q_idx]
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(traced);
+                }
+                return;
+            }
+        };
+        // What one thread does: pieces that no thread has begun, then what others have left of
+        // theirs.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let work = |scratch: &mut RpsScratch| {
+            scratch.prelim.word.start_volume();
+            loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if index >= pieces.len() {
+                    break;
+                }
+                search_piece(scratch, index);
+            }
+            for index in 0..pieces.len() {
+                search_piece(scratch, index);
             }
         };
         #[cfg(all(
@@ -1070,33 +1150,22 @@ impl RpsRun<'_> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         {
-            let active = pool.threads().min(units.len());
+            let active = pool.threads().min(ranges);
             if pool.enabled() && active > 1 {
                 use rayon::prelude::*;
-                let next = std::sync::atomic::AtomicUsize::new(0);
                 pool.install(|| {
-                    (0..active).into_par_iter().for_each(|_| {
-                        workers.with(|scratch| loop {
-                            let unit = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            if unit >= units.len() {
-                                break;
-                            }
-                            run_unit(scratch, unit);
-                        });
-                    });
+                    (0..active)
+                        .into_par_iter()
+                        .with_max_len(1)
+                        .for_each(|_| workers.with(work));
                 });
                 return take_results(refused, results, self.first_valid(), traceback.set_ups);
             }
         }
-        let _ = pool;
-        // Without a pool (or with a single unit) the units run on the caller's thread on one
-        // scratch from the free list.
-        if !units.is_empty() {
-            workers.with(|scratch| {
-                for unit in 0..units.len() {
-                    run_unit(scratch, unit);
-                }
-            });
+        let _ = (pool, ranges);
+        // Without a pool (or with a single range) the caller's thread does everything.
+        if !pieces.is_empty() {
+            workers.with(work);
         }
         take_results(refused, results, self.first_valid(), traceback.set_ups)
     }
@@ -1140,11 +1209,6 @@ impl RpsRun<'_> {
             .iter()
             .position(|query| query.frames.iter().any(|frame| frame.valid))
     }
-}
-
-/// The number of units of the query `q_idx` (`search_volume`).
-fn units_of(first_unit: &[usize], units: &[(usize, usize)], q_idx: usize) -> usize {
-    first_unit.get(q_idx + 1).copied().unwrap_or(units.len()) - first_unit[q_idx]
 }
 
 /// A volume's search of a run's queries (`RpsRun::search_volume`), read query batch by query
@@ -1268,34 +1332,29 @@ fn take_results(
 }
 
 /// The scratch of one worker of an RPS search: its preliminary stage's (the word finder's
-/// diagonal table and buckets, the gapped kernels' memory) and its traceback's.
+/// diagonal table, buckets and cursors, the gapped kernels' memory) and its traceback's.
 struct RpsScratch {
     prelim: RpsPrelimScratch,
     trace: RpsTraceScratch,
 }
 
 impl RpsScratch {
-    /// A worker's scratch, its buckets' blocks from the run's `pool`.
-    fn new(pool: &std::sync::Arc<RpsBlockPool>) -> Self {
+    fn new() -> Self {
         Self {
-            prelim: RpsPrelimScratch::new(RpsWordScratch::new(pool.clone())),
+            prelim: RpsPrelimScratch::new(),
             trace: RpsTraceScratch::new(),
         }
     }
 }
 
 /// The scratch of a run's workers (series PR, item PS12s, D3): handed out from a free list so
-/// the number of live diagonal tables never exceeds the peak number of concurrently running units
-/// (e.g. 1 for a single-query batch at any thread count), kept from volume to volume inside one
-/// search where each volume would otherwise allocate and fault in its own tables. A worker's
-/// diagonal table stays where the next volume's table has the same length
-/// (`RpsWordScratch::prepare_for`); the buckets' blocks come from one pool of the run
-/// (`RpsBlockPool`, M2), to which each bucket gives its blocks back as soon as its hits are read.
-/// A search's values do not depend on what its scratch held before (`wordfinder.rs`), so only the
-/// memory and its reuse change.
+/// the number of live scratches never exceeds the peak number of threads that search at one time,
+/// kept from volume to volume inside one search where each volume would otherwise allocate and
+/// fault in its own. A scratch holds the diagonal table and the hits of one range of a query
+/// (`RpsRangeSizes`), whatever the volume and the query. A search's values do not depend on what
+/// its scratch held before (`wordfinder.rs`).
 pub(crate) struct RpsWorkers {
     free: std::sync::Mutex<Vec<RpsScratch>>,
-    pool: std::sync::Arc<RpsBlockPool>,
 }
 
 impl RpsWorkers {
@@ -1303,7 +1362,6 @@ impl RpsWorkers {
     pub(crate) fn new(_threads: usize) -> Self {
         Self {
             free: std::sync::Mutex::new(Vec::new()),
-            pool: std::sync::Arc::new(RpsBlockPool::default()),
         }
     }
 
@@ -1312,7 +1370,7 @@ impl RpsWorkers {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .pop()
-            .unwrap_or_else(|| RpsScratch::new(&self.pool))
+            .unwrap_or_else(RpsScratch::new)
     }
 
     fn put(&self, scratch: RpsScratch) {

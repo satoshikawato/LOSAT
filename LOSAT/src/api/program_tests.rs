@@ -14,6 +14,14 @@ fn names_round_trip_and_the_tools_are_named() {
             "{error}"
         );
     }
+    for tool in ["makeprofiledb", "blastdb_aliastool", "blastdbcheck"] {
+        assert_eq!(
+            Program::parse(tool),
+            Err(Error::Argv(
+                format!("{tool} is not a search program: run_{tool} runs it").into()
+            ))
+        );
+    }
     // rpsblast and rpstblastn run on the command line only (line PS, PS11a, PS12a).
     for program in ["rpsblast", "rpstblastn"] {
         let error = Program::parse(program).unwrap_err();

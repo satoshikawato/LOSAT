@@ -66,6 +66,12 @@ In `blastn`, `tblastn` or `tblastx` `-outfmt 0` on a hit subject whose definitio
 
 In `blastn` when `CHUNK_SIZE` and `OVERLAP_CHUNK_SIZE` leave a split query chunk long enough to be split again, LOSAT searches each chunk once (matching NCBI at the largest non-resplitting overlap, within weak chunk-boundary alignments); NCBI stops with a null-pointer exception (exit status 3).
 
+### `-import_search_strategy` with a saved query range
+
+In `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` (on the command line, in LOSAT Web and in the library), `-import_search_strategy` searches the whole query range saved by `-export_search_strategy` from a run with `-query_loc`: a saved range of `10-100` searches letters 10 to 100, and `1-2` searches those two letters. NCBI BLAST+ 2.17.0 leaves out the last letter (`10` to `99`, which can shorten or miss a hit at the end of the range, and `-outfmt 11` saves that shorter range), and searches the whole query for `1-2`. Give the saved range with `-query_loc` (such as `-query_loc 10-100`) beside `-import_search_strategy` to get the same result from NCBI BLAST+ 2.17.0.
+
+Files without a range, `-export_search_strategy` files themselves, and runs with `-query` or `-query_loc` beside the file match NCBI. Both tools share the format's limit: a strategy file stores at most one range, the one searched in the first query, and applies it to every query on import, so a later longer query is cut to the first query's saved range unless you give `-query_loc` again. Saved ranges of fewer than two letters are refused ([What LOSAT refuses](refusals.md#all-five-search-programs)). Record: [approved exception #2626](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2626.md).
+
 ### `-culling_limit` near the largest 32-bit integer
 
 With `-culling_limit` `2147483645` to `2147483647` in any program, LOSAT culls nothing (as at `2147483644`); NCBI overflows signed 32-bit `+ 3` so `2147483646` and `2147483647` act as `1`. Other limits match NCBI.
@@ -144,6 +150,10 @@ In `-outfmt 18` (text and `-html`) across `blastp`, `blastn`, `blastx`, `tblastn
 ### A taxonomy record past NCBI's mapping of `taxdb.btd`
 
 On a damaged `taxdb.btd` whose record ends past NCBI's memory mapping, LOSAT writes NCBI's completed output when those out-of-map bytes are not written (NCBI may crash depending on memory layout). Outputs that would write those bytes are refused ([What LOSAT refuses](refusals.md)).
+
+### A taxonomy database whose `taxdb.btd` is too short
+
+When a taxonomy database (`taxdb.bti`, `taxdb.btd`) on the `BLASTDB` path has its last entry in `taxdb.bti` beginning past the end of a non-empty `taxdb.btd` (a broken download, or two files of different releases), the names of that one tax ID are missing; if a cut download leaves other entries reaching past the end too, LOSAT warns of the last one only and refuses names of the others ([the entry above](#a-taxonomy-record-past-ncbis-mapping-of-taxdbbtd)). In the searches, `blast_formatter`, `blastdbcmd`, `blastdbcheck`, `makembindex` and the maskers, NCBI BLAST+ writes `Offset error at end of taxdb file.` once or up to hundreds of times depending on its internal cache. In those programs, LOSAT writes NCBI's report and exit status with one warning a run, except for a few rare runs that still end with an error (listed in the record). That warning says what to do: download `taxdb.tar.gz` again and put both files in place together. An archive (`-outfmt 11`) holds that one warning where NCBI's holds each of its messages; `blast_formatter` also writes an archive's messages, so when formatting such an archive it can write two warnings: the archive's and its own. In some `deltablast -show_domain_hits` runs, LOSAT writes no warning at all where NCBI writes its message; the report and the exit status are NCBI's. Record: [approved exception #2544](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.d/2544.md).
 
 ### An index file whose header runs past NCBI's mapping
 

@@ -42,6 +42,7 @@ from ._api import (
     makeblastdb,
     makembindex,
     makeprofiledb,
+    rpsbproc,
     segmasker,
     windowmasker,
 )
@@ -103,6 +104,7 @@ __all__ = [
     "makeblastdb",
     "makembindex",
     "makeprofiledb",
+    "rpsbproc",
     "segmasker",
     "windowmasker",
 ]

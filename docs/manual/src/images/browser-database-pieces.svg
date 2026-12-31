@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 312" width="760" height="312" role="img">
-<title>BLAST+ on the command line keeps the files of a 27-GB database in memory as they are read; LOSAT built for WebAssembly, run outside a browser in Node.js, reads the same database piece by piece and peaks at 568 MiB, below the 4 GiB that a browser tab allows</title>
+<title>BLAST+ on the command line keeps the files of a 27-GB database in memory as they are read; LOSAT in a Chromium tab reads the same database piece by piece; the search uses 292 MiB, below the 4 GiB that a search can use in a tab, and the whole browser 5.0 GiB</title>
 <style>
 text{font-family:"Helvetica Neue",Helvetica,Arial,"Liberation Sans",sans-serif;font-size:13px;fill:#334155}
 .h{font-size:17px;font-weight:700}.b{font-size:14px;font-weight:700}.m{fill:#5B6B82}
@@ -28,7 +28,7 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <text class="m" x="44" y="146">memory of the program</text>
 <rect class="n2" x="35" y="152" width="316" height="18"/>
 <path class="ns thin" d="M35.5 178v7h51v-7"/>
-<text x="94" y="191">4 GiB, the most a tab can hold</text>
+<text x="94" y="191">4 GiB, the most for a search in a tab</text>
 <path class="ns" d="M194 93V148" marker-end="url(#an)"/>
 <text class="b nt" x="34" y="240">peak 25 GiB, mostly database files</text>
 <text x="34" y="259">megablast, ref_prok_rep_genomes, 16 threads</text>
@@ -42,14 +42,14 @@ text{fill:#CBD5E1}.m{fill:#94A3B8}
 <rect class="l3" x="590" y="73.5" width="5" height="15"/>
 <text class="m" x="602" y="107">pieces being read</text>
 <rect class="box" x="406" y="128" width="320" height="86" rx="4"/>
-<text class="m" x="716" y="146" text-anchor="end">memory of the program</text>
-<rect class="l3" x="417" y="160" width="7" height="18"/>
+<text class="m" x="716" y="146" text-anchor="end">memory of the search in the tab</text>
+<rect class="l3" x="417" y="160" width="3.6" height="18"/>
 <rect class="ld" x="417" y="160" width="51" height="18"/>
-<text x="478" y="167">dashed: 4 GiB, all that a tab allows</text>
-<text x="478" y="184">filled: 568 MiB at the peak</text>
+<text x="478" y="167">dashed: 4 GiB, the most for a search</text>
+<text x="478" y="184">filled: 292 MiB at the peak</text>
 <text class="m" x="417" y="205">pieces of up to 1 MiB, or one longer sequence</text>
 <path class="ls" d="M592 93C588 136 450 116 422 155" marker-end="url(#al)"/>
-<text class="b lt" x="406" y="240">peak 568 MiB</text>
+<text class="b lt" x="406" y="240">search 292 MiB, whole browser 5.0 GiB</text>
 <text x="406" y="259">megablast, ref_prok_rep_genomes, 16 threads</text>
-<text class="m" x="406" y="278">LOSAT built for WebAssembly, run outside a browser</text>
+<text class="m" x="406" y="278">LOSAT (development version) in Chromium</text>
 </svg>

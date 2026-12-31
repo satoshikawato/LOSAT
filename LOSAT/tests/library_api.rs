@@ -20,8 +20,9 @@ use losat::api::{
     describe, read_fasta, read_input_file, read_input_records, read_inputs, run, run_batches,
     run_blastdb_aliastool, run_blastdbcheck, run_blastdbcmd, run_collect, run_collect_written,
     run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_makeprofiledb,
-    run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord, HspRecord, Inputs,
-    MessageSeverity, Outcome, Program, QueryMessage, Role, Strand, TableRow, ValueKind, API_OWNED,
+    run_rpsbproc, run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord,
+    HspRecord, Inputs, MessageSeverity, Outcome, Program, QueryMessage, Role, Strand, TableRow,
+    ValueKind, API_OWNED,
 };
 
 /// One search: a program, two fixtures of `tests/fasta`, options and the formats to compare.
@@ -6271,7 +6272,7 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
     let not_fasta = not_fasta.to_str().unwrap();
     let db = work.join("db");
     let db = db.to_str().unwrap();
-    let runs: [(&str, Tool, Vec<&str>); 10] = [
+    let runs: [(&str, Tool, Vec<&str>); 11] = [
         ("blastdbcmd", run_blastdbcmd, vec!["-db", missing, "-info"]),
         (
             "dustmasker",
@@ -6289,6 +6290,7 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
             vec!["-ustat", missing, "-in", missing],
         ),
         ("makembindex", run_makembindex, vec!["-input", missing]),
+        ("rpsbproc", run_rpsbproc, vec!["-i", missing, "-d", missing]),
         (
             "makeprofiledb",
             run_makeprofiledb,
@@ -6399,7 +6401,7 @@ fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
         &mut dyn std::io::Write,
         &mut dyn std::io::Write,
     ) -> Result<(), Error>;
-    let tools: [(&str, Tool); 11] = [
+    let tools: [(&str, Tool); 12] = [
         ("makeblastdb", run_makeblastdb),
         ("blastdbcmd", run_blastdbcmd),
         ("dustmasker", run_dustmasker),
@@ -6411,6 +6413,7 @@ fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
         ("blastdb_aliastool", run_blastdb_aliastool),
         ("blastdbcheck", run_blastdbcheck),
         ("blast_formatter", losat::api::run_blast_formatter),
+        ("rpsbproc", run_rpsbproc),
     ];
     for (name, tool) in tools {
         for word in ["-version", "-version-full", "-help", "-h"] {
@@ -6624,7 +6627,7 @@ type ToolCall = fn(
 // read its arguments). A search has no output for it: `validate` gives the help as `Error::Argv`.
 #[test]
 fn a_help_word_is_the_tools_output_and_the_searchs_error() {
-    let tools: [(&str, ToolCall); 10] = [
+    let tools: [(&str, ToolCall); 11] = [
         ("makeblastdb", run_makeblastdb),
         ("blastdbcmd", run_blastdbcmd),
         ("dustmasker", run_dustmasker),
@@ -6635,6 +6638,7 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
         ("makeprofiledb", run_makeprofiledb),
         ("blastdb_aliastool", run_blastdb_aliastool),
         ("blastdbcheck", run_blastdbcheck),
+        ("rpsbproc", run_rpsbproc),
     ];
     for (name, tool) in tools {
         for word in ["-h", "-help"] {
@@ -6670,6 +6674,50 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
         match validate(Program::Blastp, &[word]) {
             Err(Error::Argv(help)) => assert_eq!(help, cli.stdout, "blastp {word}"),
             other => panic!("blastp {word}: {other:?}"),
+        }
+    }
+}
+
+// A post of the configuration load (NCBI's warning on a malformed `-conffile`) that the file of
+// `-logfile` does not take: a help or a dry run after it ends as a failed write, on the command
+// line and in the library, a tool of `ncbi_app` and makeblastdb alike (line RG's RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A: a failed run never ends well).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_after_a_post_that_the_logfile_does_not_take_is_a_failed_write() {
+    let malformed =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rpsbproc/conf/bom2.ini");
+    let start = ["-conffile", malformed.to_str().unwrap(), "-logfile"];
+    let runs: [(&str, ToolCall, &[&str]); 4] = [
+        ("dustmasker", run_dustmasker, &["-help"]),
+        ("dustmasker", run_dustmasker, &["-dryrun"]),
+        ("makeblastdb", run_makeblastdb, &["-help"]),
+        (
+            "makeblastdb",
+            run_makeblastdb,
+            &["-dryrun", "-in", "x.fa", "-dbtype", "nucl"],
+        ),
+    ];
+    let failure = "BLAST failed to write output";
+    for (name, tool, words) in runs {
+        for (log, status) in [("/dev/null", 0), ("/dev/full", 6)] {
+            let case = format!("{name} {words:?} -logfile {log}");
+            let words = [words, &start, &[log]].concat();
+            let cli = cli_output(name, &words);
+            assert_eq!(cli.status.code(), Some(status), "{case}");
+            let text = match status {
+                0 => String::new(),
+                _ => format!("{failure}\n"),
+            };
+            assert_eq!(String::from_utf8_lossy(&cli.stderr), text, "{case}");
+            let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = tool(&words, &mut std::io::empty(), &mut output, &mut diagnostics);
+            let expected = match status {
+                0 => Ok(()),
+                _ => Err(Error::Search(failure.into())),
+            };
+            assert_eq!(result, expected, "{case}");
+            assert_eq!((output, diagnostics), (cli.stdout, cli.stderr), "{case}");
         }
     }
 }

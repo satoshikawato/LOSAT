@@ -172,9 +172,9 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     // A batch without reported hits fetches nothing: the taxonomy database is not opened.
     assert_eq!(text(&database, &[]), "");
     // Two hits on sequence 1 and one on sequence 0, all of taxid 99990: one lookup.
-    let offset = "Error: [tblastx] Error: Offset error at end of taxdb file.\n";
-    assert_eq!(text(&database, &[1, 1, 0]), offset);
-    // The same volume and taxid in a later batch.
+    let warned = crate::seqdb::taxdb::tests::short_btd_fixture("tblastx");
+    assert_eq!(text(&database, &[1, 1, 0]), warned);
+    // Once a run: nothing in a later batch.
     assert_eq!(text(&database, &[0, 1]), "");
     let database = open_with_taxdb("x16_ntaxid", Some("bad_magic"), &cwd);
     assert_eq!(

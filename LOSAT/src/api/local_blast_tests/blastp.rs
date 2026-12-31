@@ -2591,17 +2591,14 @@ fn a_later_format_holds_a_once_per_process_warning_once_in_batches_by_size() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-// The run alone of the formats of the other answer of `s_PreFetchSeqs` resets its scope after each
-// batch as its own formatter does (never in outfmt 5), whatever the call's first format does: at
-// one query a batch, with an offset past the end of `taxdb.btd`, the later format's receiver holds
-// the offset errors of its run alone (NCBI BLAST+ 2.17.0, one run per format: tm_gi21, outfmt 8
-// none, 5 eleven, row `db.tm.bp.gi21.q2b1.5`; pslotscope_t5, outfmt 8 none, 0 two with the
-// warning of its failed prefetch, row `db.o4b2_10.bp.pslotscope.b1.0`), and where LOSAT refuses
-// the later format alone (rows `db.tm.bp.gi21.q2b1.6.reject`, `db.o4b2_10.bp.pslotscope.b1.5.reject`)
-// the call refuses that format and writes outfmt 8 (line WQA's walk F2, 2026-12-26).
+// The run alone of the formats of the other answer of `s_PreFetchSeqs` at one query a batch, with a
+// `taxdb.btd` shorter than `taxdb.bti` says: the later format's receiver holds the one warning of
+// its run alone, whatever its formatter's scope keeps across the batches (outfmt 5 all, 6 and 0
+// nothing), beside that of a failed prefetch (pslotscope_t5); outfmt 8's holds none (line WQA's
+// walk F2, 2026-12-26).
 #[test]
-fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
-    let test = "a_later_formats_own_run_resets_its_scope_after_each_batch";
+fn a_later_formats_receiver_holds_the_one_warning_of_a_short_btd() {
+    let test = "a_later_formats_receiver_holds_the_one_warning_of_a_short_btd";
     let taxdb = Path::new(env!("CARGO_MANIFEST_DIR"));
     let taxdb = taxdb.join("tests/seqdb/taxdb/offset_last_past_end");
     let taxdb = taxdb.display().to_string();
@@ -2609,14 +2606,13 @@ fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
     if !lib_child_support::in_child(module_path!(), test, &environment) {
         return;
     }
-    for (name, query, evalue, (written, offsets), refused) in [
-        ("tm_gi21", "tm_hd_q2.faa", "10", ("5", 11), "6"),
+    for (name, query, evalue, formats) in [
+        ("tm_gi21", "tm_hd_q2.faa", "10", ["5", "6"]),
         (
             "ids/pslotscope_t5",
             "ids/pordslotscope_q.faa",
             "1e-10",
-            ("0", 2),
-            "5",
+            ["0", "5"],
         ),
     ] {
         let database = db_search_volumes(&[name]);
@@ -2624,18 +2620,15 @@ fn a_later_formats_own_run_resets_its_scope_after_each_batch() {
         let argv = [
             "losat", "blastp", "-query", &query, "-db", &database, "-evalue", evalue,
         ];
-        let later = assert_later_receivers_as_alone(&argv, &["8", written]);
-        let own = String::from_utf8_lossy(&later[1]);
-        assert_eq!(
-            own.matches("Offset error at end of taxdb file").count(),
-            offsets,
-            "{name}: outfmt {written}'s receiver: {own:?}"
-        );
-        let refusals = assert_refusals_as_alone(&argv, &["8", refused]);
-        assert!(
-            refusals[0].is_none() && refusals[1].is_some(),
-            "{name}: {refusals:?}"
-        );
+        for format in formats {
+            let later = assert_later_receivers_as_alone(&argv, &["8", format]);
+            let own = String::from_utf8_lossy(&later[1]);
+            assert_eq!(
+                own.matches("The taxonomy database is damaged").count(),
+                1,
+                "{name}: outfmt {format}'s receiver: {own:?}"
+            );
+        }
     }
 }
 
@@ -2707,13 +2700,12 @@ fn a_formats_receiver_holds_the_wrong_magic_text_of_its_own_pssms_loads() {
     }
 }
 
-// The same with an offset past the end of `taxdb.btd`, whose text comes at each load of the
-// sequence of that taxid that the scope does not hold.
+// The same with a `taxdb.btd` shorter than `taxdb.bti` says, whose warning comes once a run.
 #[test]
-fn a_formats_receiver_holds_the_offset_text_of_its_own_pssms_loads() {
-    let test = "a_formats_receiver_holds_the_offset_text_of_its_own_pssms_loads";
+fn a_formats_receiver_holds_the_short_btds_warning_of_its_own_pssms_loads() {
+    let test = "a_formats_receiver_holds_the_short_btds_warning_of_its_own_pssms_loads";
     if in_taxdb_child(test, "offset_last_past_end") {
-        assert_pssm_texts_as_alone("Offset error at end of taxdb file");
+        assert_pssm_texts_as_alone("The taxonomy database is damaged");
     }
 }
 
@@ -2988,8 +2980,8 @@ fn a_formats_receiver_holds_no_post_of_a_refused_formats_prefetch() {
 
 // The third row of `outfmt_6_after_8_holds_the_pssm_rows_wrong_magic_text_once`'s comment.
 #[test]
-fn outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts() {
-    let test = "outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts";
+fn outfmt_6_after_8_holds_the_pssm_rows_one_warning_of_a_short_btd() {
+    let test = "outfmt_6_after_8_holds_the_pssm_rows_one_warning_of_a_short_btd";
     if !in_taxdb_child(test, "offset_last_past_end") {
         return;
     }
@@ -3005,7 +2997,7 @@ fn outfmt_6_after_8_holds_the_pssm_rows_six_offset_texts() {
     ];
     let later = assert_later_receivers_as_alone(&argv, &["8", "6"]);
     let own = String::from_utf8_lossy(&later[1]);
-    assert_eq!(own.matches("Offset error at end of taxdb file").count(), 6);
+    assert_eq!(own.matches("The taxonomy database is damaged").count(), 1);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753

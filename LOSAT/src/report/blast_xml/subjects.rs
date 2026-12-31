@@ -539,7 +539,7 @@ impl SubjectNames {
         let mut stop = lineless.map(|at| (at, HitTaxonomy::Unnamed));
         for at in 0..lineless.unwrap_or(descriptions.len()) {
             match taxonomy.get(at) {
-                Some(answer @ HitTaxonomy::NotFound(_)) => {
+                Some(answer @ HitTaxonomy::NotFound) => {
                     stop = Some((at, answer.clone()));
                     break;
                 }

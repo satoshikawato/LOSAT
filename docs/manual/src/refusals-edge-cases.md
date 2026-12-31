@@ -290,13 +290,13 @@ Refusals follow the stage at which NCBI BLAST+ reads each field (shared by `psib
 
 Details of NCBI deviations are in [the decision record on blastdbcmd output that NCBI gets wrong](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-BLASTDBCMD-DEVIATIONS.md).
 
-- **Taxonomy (`taxdb.btd`)**: refuses empty `taxdb.btd` record lookups, and damaged `taxdb.btd` names reaching past the file mapping (`%K` and `-tax_info` superkingdom, or any name when the record's third tab lies past the mapping; in-bounds names and other damaged-taxdb messages match NCBI).
+- **Taxonomy (`taxdb.btd`)**: refuses empty `taxdb.btd` record lookups, and damaged `taxdb.btd` names reaching past the file mapping (`%K` and `-tax_info` superkingdom, or any name when the record's third tab lies past the mapping; in-bounds names and other damaged-taxdb messages match NCBI, except when [the last entry begins past the end of a non-empty `taxdb.btd`](differences.md#a-taxonomy-database-whose-taxdbbtd-is-too-short), where LOSAT writes one warning a run).
 - **Output write failures**: after a failed write of the retrieved sequences the retrieval goes on, as NCBI's does, and ends with `BLAST failed to write output` (`exit status 6`; NCBI ends with `0`); a closed pipe ends it at once with the same message and `exit status 6` (NCBI is ended by the signal).
 - **Database metadata, masks, digits and ambiguities**: refuses unreadable `-metadata` DB dates, empty index files under `-list` with `%t`, damaged column files, alias volumes having masks without the algorithm, `%m` digits overflowing `int`, and nucleotide FASTA output (including `%f` and `-range`) when an ambiguity entry reaches past the sequence's letters (`%s` and `%h` run; `blastdbcheck`, and DB inputs of `windowmasker`, `dustmasker` and `makembindex`, refuse the same ambiguity entry).
 
 ## dustmasker
 
-- Refuses titles on which NCBI's definition line generator reads past the end, taxonomy-derived scientific-name titles whose damaged `taxdb.btd` record puts its third tab past the file mapping (stored or in-bounds titles and other damaged-taxdb messages match NCBI), and `Seq-loc` or `Blast-db-mask-info` objects that LOSAT's serial writer cannot write identically to NCBI.
+- Refuses titles on which NCBI's definition line generator reads past the end, taxonomy-derived scientific-name titles whose damaged `taxdb.btd` record puts its third tab past the file mapping (stored or in-bounds titles and other damaged-taxdb messages match NCBI, except when [the last entry begins past the end of a non-empty `taxdb.btd`](differences.md#a-taxonomy-database-whose-taxdbbtd-is-too-short), where LOSAT writes one warning a run), and `Seq-loc` or `Blast-db-mask-info` objects that LOSAT's serial writer cannot write identically to NCBI.
 
 ## windowmasker
 

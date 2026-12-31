@@ -48,17 +48,14 @@ Usage: python3 LOSAT/tests/check_tests_in_ci.py --root .
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_checks  # noqa: E402  (the table of the test files it does not run)
 
-SKIPPED_DIRS = frozenset({".git", ".worktrees", "target", "node_modules", ".venv", "__pycache__"})
-TEST_FILE_RE = re.compile(r"^test_.*\.(py|js)$")
 # A YAML comment: `#` at the start of a line or after a space (`'#'` inside a value is not one).
 YAML_COMMENT_RE = re.compile(r"(^|\s)#.*$")
 # Events that start a workflow without a person.
@@ -68,15 +65,6 @@ RUN_RE = re.compile(r"^(\s*(?:-\s+)?)run:\s*(.*)$")
 CALL_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*\./\.github/workflows/([^\s@]+)\s*$")
 # Directories whose test files a workflow runs as a whole: directory -> (workflow file, command).
 DIRECTORY_SUITES = {"python/tests": ("python.yml", re.compile(r"\bpytest tests(?:\s|$)"))}
-
-
-def test_files(root: Path) -> Iterable[str]:
-    """The repository-relative paths (with `/`) of the `test_*.py` and `test_*.js` files under `root`."""
-    for directory, subdirs, files in os.walk(root):
-        subdirs[:] = sorted(d for d in subdirs if d not in SKIPPED_DIRS)
-        for name in sorted(files):
-            if TEST_FILE_RE.match(name):
-                yield (Path(directory) / name).relative_to(root).as_posix()
 
 
 def indent(line: str) -> int:
@@ -160,13 +148,15 @@ def is_run(path: str, workflows: dict[str, str]) -> bool:
             return True
     name = path.rsplit("/", 1)[-1]
     token = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w.])")
+    if path in run_checks.TESTS_ELSEWHERE:  # its row says which workflow runs it: that one has to name it
+        return bool(token.search(workflows.get(run_checks.TESTS_ELSEWHERE[path][1], "")))
     return any(token.search(text) for text in workflows.values())
 
 
 def not_run(root: Path) -> tuple[list[str], list[str]]:
     """(files, the files no running workflow runs)."""
     workflows = automatic_run_texts(root)
-    files = list(test_files(root))
+    files = run_checks.all_test_files(root)
     return files, [path for path in files if not is_run(path, workflows)]
 
 
@@ -186,8 +176,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     for path in missing:
         print(
             f"NOT RUN\t{path}\tno workflow that runs on push, pull request or schedule runs it: add a "
-            "step (ci.yml `rust lint` for a quick test of a tool, wasm-threading.yml for one that needs the Wasm artifacts), or delete the test with the tool "
-            "it tests",
+            "step naming it, and its row in TESTS_ELSEWHERE of LOSAT/tests/run_checks.py (wasm-threading.yml for a test that needs the "
+            "Wasm artifacts); a `test_*.py` file of LOSAT/tests/ or tests/ needs neither (`run_checks.py --tests` runs it). Or delete the "
+            "test with the tool it tests",
         )
     print(f"tests in CI\tfiles={len(files)}\tnot_run={len(missing)}")
     return 0 if not missing else 1

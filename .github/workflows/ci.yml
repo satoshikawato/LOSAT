@@ -132,7 +132,7 @@ jobs:
       # an error. BASE_SHA is empty outside a pull request into dev (then the checks that compare with
       # the base run without that comparison, and the function-size margin is left out, as it was).
       # A check that needs `cargo-files` (the function-size margin) is left out for a pull request whose
-      # files cargo does not read (`scope`); two checks need the toolchain (third-party licenses, function size).
+      # files cargo does not read (`scope`); four rows need the toolchain (pure-Rust boundary, third-party licenses, function size, and the tests of prepare_release_candidate.py).
       - name: Checks (LOSAT/tests/run_checks.py)
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}

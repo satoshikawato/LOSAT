@@ -1,100 +1,115 @@
 #!/usr/bin/env python3
-"""A test file of a suite starts `losat` through `LOSAT/tests/support`, and holds no copy of it.
+"""A test file starts `losat` through `LOSAT/tests/support`, and gets no new copy of it.
 
 No NCBI counterpart: this checks the layout of LOSAT's own tests.
 
 `LOSAT/tests/support/mod.rs` is the one way to start the `losat` binary in a cleaned environment
-(`crate::support::losat()`, `Run`, `temp`, `reach`, `run_local`). A file that is a member of a suite
-(`#[path]` module of `LOSAT/tests/suites/<name>.rs`) fails here when it names
-`env!("CARGO_BIN_EXE_losat")` itself or declares `mod temp_support;`, `mod reach_support;` or
-`mod run_local_support;`: each of those is a second way to build the command, whose cleaned
-environment then drifts from the first. The owners stay out of the rule: the files below `support/`
-and the `*_support/` directories, and the `run_local_<program>.rs` harnesses.
+(`crate::support::losat()`, `Run`, `temp`, `reach`, `run_local`). Another way is a second command
+whose cleaned environment drifts from the first. A file below `LOSAT/tests/` (not `support/`, the
+owner, and not `suites/`) fails here when it names `env!("CARGO_BIN_EXE_losat")`, declares
+`mod temp_support;`, `mod reach_support;` or `mod run_local_support;` (any visibility), or points a
+`#[path]` into one of those directories, unless it did so in the base commit already (the same path,
+or the path it was renamed from). Files that do it today are the base's own, so no list is kept: a
+new file, a file that goes back to the old way and a new `*_support/` directory with its own `env!`
+are errors, and a conversion needs no edit besides the file.
 
-The files that do it today are rows of `LOSAT/tests/support_module_exceptions.txt`, one path per line,
-sorted. The list only shrinks: a row of a file that was converted, deleted or is no suite member is
-an error (it is stale), and `check_support_module.py --fix` removes such rows (and sorts the rest);
-`--fix` never adds one. Standard library only.
+  python3 -I LOSAT/tests/check_support_module.py --root . --base "$(git merge-base HEAD origin/dev)"
+
+Reads the base commit with `git archive` and `git diff` (it has to be in the repository; CI fetches
+it, depth 1), never fetches. Standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import re
+import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 TESTS = "LOSAT/tests"
-LIST = f"{TESTS}/support_module_exceptions.txt"
-FIX = "python3 LOSAT/tests/check_support_module.py --fix"
-PATH_ATTRIBUTE = re.compile(r'#\[path\s*=\s*"\.\./([^"]+\.rs)"\]')
-OWN_COMMAND = re.compile(r"CARGO_BIN_EXE_losat")
-OLD_MODULE = re.compile(r"^\s*(?:pub\s+)?mod\s+(?:temp|reach|run_local)_support\b", re.MULTILINE)
+RUST_FILES = f":(glob){TESTS}/**/*.rs"
+OLD_DIRS = "(?:temp|reach|run_local)_support"
+OLD_WAY = re.compile(rf'CARGO_BIN_EXE_losat|^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+{OLD_DIRS}\b|#\[path\s*=\s*"[^"]*\b{OLD_DIRS}/',
+                     re.MULTILINE)
+ADD_SUPPORT = ('If its suite (LOSAT/tests/suites/<suite>.rs) does not declare the module yet, add '
+               '`#[path = "../support/mod.rs"] mod support;` there.')
 
 
-def members(root: Path) -> list[str]:
-    """The files that a suite declares, relative to the repository root, less the owners."""
+def old_way(text: str) -> bool:
+    """Whether the Rust source starts `losat` itself or takes an older helper module (comment lines do not count)."""
+    return bool(OLD_WAY.search("".join(line for line in text.splitlines(keepends=True) if not line.lstrip().startswith("//"))))
+
+
+def owned(path: str) -> bool:
+    """The owner's files: below `support/`; the suite roots only list the files."""
+    return path.startswith(f"{TESTS}/support/") or path.startswith(f"{TESTS}/suites/")
+
+
+def git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False)
+
+
+def base_files(root: Path, base: str) -> set[str]:
+    """The files of the base commit that took the old way (the base commit that cannot be read ends the run)."""
+    if git(root, "cat-file", "-e", f"{base}^{{commit}}").returncode != 0:
+        sys.exit(f"check_support_module: the base commit {base} is not in this repository (fetch it)")
+    archive = subprocess.run(["git", "-C", str(root), "archive", "--format=tar", base, "--", RUST_FILES],
+                             capture_output=True, check=False)
+    if archive.returncode != 0:
+        sys.exit(f"check_support_module: git archive {base} failed: {archive.stderr.decode(errors='replace')}")
     found = set()
-    for suite in sorted((root / TESTS / "suites").glob("*.rs")):
-        for rel in PATH_ATTRIBUTE.findall(suite.read_text(encoding="utf-8")):
-            parts = rel.split("/")
-            if parts[0] == "support" or parts[0].endswith("_support") or parts[-1].startswith("run_local_"):
-                continue
-            found.add(f"{TESTS}/{rel}")
-    return sorted(found)
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        for member in tar:
+            data = tar.extractfile(member) if member.isfile() else None
+            if data is not None and old_way(data.read().decode("utf-8", errors="replace")):
+                found.add(member.name)
+    return found
 
 
-def uses_own_way(root: Path, path: str) -> bool:
-    file = root / path
-    if not file.is_file():
-        return False
-    text = "".join(line for line in file.read_text(encoding="utf-8").splitlines(keepends=True)
-                   if not line.lstrip().startswith("//"))
-    return bool(OWN_COMMAND.search(text) or OLD_MODULE.search(text))
-
-
-def read_rows(root: Path) -> tuple[list[str], list[str]]:
-    """(the comment and blank lines of the list file, its rows in file order)."""
-    file = root / LIST
-    lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
-    rows = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
-    return [line for line in lines if not line.strip() or line.lstrip().startswith("#")], rows
+def renamed_from(root: Path, base: str) -> dict[str, str]:
+    """new path -> old path, for the files that git sees as renamed since the base commit (tracked files)."""
+    out = git(root, "diff", "--name-status", "-M", "-z", base, "--", RUST_FILES).stdout.decode(errors="replace").split("\0")
+    moved, i = {}, 0
+    while i < len(out) and out[i]:
+        status = out[i]
+        if status.startswith(("R", "C")):
+            moved[out[i + 2]] = out[i + 1]
+            i += 3
+        else:
+            i += 2
+    return moved
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--root", default=".", type=Path)
-    parser.add_argument("--fix", action="store_true", help="remove the stale rows of the list and sort it")
+    parser.add_argument("--base", required=True, help="the commit that the pull request is compared with")
     options = parser.parse_args()
     root = options.root
-    header, rows = read_rows(root)
-    member_set = set(members(root))
-    offenders = {path for path in member_set if uses_own_way(root, path)}
-
-    stale = [row for row in rows if row not in offenders]
-    kept = sorted(set(rows) - set(stale))
-    if options.fix and (stale or kept != rows):
-        (root / LIST).write_text("\n".join([*header, *kept]) + "\n", encoding="utf-8")
-        print(f"{LIST}: removed {len(stale)} stale row(s), {len(kept)} left")
-        stale, rows = [], kept
-
-    problems = []
-    for path in sorted(offenders - set(rows)):
-        problems.append(f"{path}: starts `losat` itself (`env!(\"CARGO_BIN_EXE_losat\")`) or declares "
-                        "`mod temp_support;`/`mod reach_support;`/`mod run_local_support;`. Use the suite's "
-                        "`crate::support` (`support::losat()`, `support::temp`, `support::reach`, "
-                        f"`support::run_local`); {TESTS}/support/mod.rs is the one way, and {LIST} only shrinks.")
-    for row in stale:
-        why = ("a file that is no member of a suite" if row not in member_set
-               else "a file that no longer starts `losat` itself")
-        problems.append(f"{LIST}: stale row {row} ({why}). Remove it with: {FIX}")
-    if not stale and rows != sorted(set(rows)):
-        problems.append(f"{LIST}: rows must be sorted, one path per line, none twice. Fix it with: {FIX}")
+    if not list((root / TESTS / "suites").glob("*.rs")):
+        print(f"check_support_module: no suite root in {root / TESTS / 'suites'}: is --root the repository?", file=sys.stderr)
+        return 2
+    allowed = base_files(root, options.base)
+    moved = renamed_from(root, options.base)
+    problems, taken = [], 0
+    for file in sorted((root / TESTS).rglob("*.rs")):
+        path = file.relative_to(root).as_posix()
+        if owned(path) or not old_way(file.read_text(encoding="utf-8", errors="replace")):
+            continue
+        taken += 1
+        if path not in allowed and moved.get(path) not in allowed:
+            problems.append(f"{path}: starts `losat` itself (`env!(\"CARGO_BIN_EXE_losat\")`) or takes an older helper module "
+                            "(`temp_support`, `reach_support`, `run_local_support`), which it did not in the base commit. Use "
+                            f"`crate::support` (`support::losat()`, `support::temp`, `support::reach`, `support::run_local`), "
+                            f"{TESTS}/support/mod.rs. {ADD_SUPPORT}")
     for problem in problems:
         print(problem, file=sys.stderr)
     if problems:
         return 1
-    print(f"ok: {len(member_set)} suite members, {len(rows)} listed exceptions")
+    print(f"ok: {taken} files below {TESTS}/ keep the old way, all as in the base commit; none is new")
     return 0
 
 

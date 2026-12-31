@@ -150,6 +150,9 @@ class TestsInCiTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("NOT RUN\tLOSAT/tests/test_wasm_only.py\t", out)
                 write(root, ".github/workflows/ci.yml", workflow_text + "      - run: python3 -m unittest discover -s LOSAT/tests -p 'test_wasm_only.py'\n")
+                # named, but not by the workflow its row says runs it
+                self.assertEqual(run(root)[0], 1)
+                excluded["LOSAT/tests/test_wasm_only.py"] = ("node", "ci.yml")
                 self.assertEqual(run(root)[0], 0)
             finally:
                 checker.run_checks.TESTS_ELSEWHERE = original

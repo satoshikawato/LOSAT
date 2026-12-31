@@ -112,7 +112,7 @@ CHECKS: tuple[Check, ...] = (
           "No new project-owned native implementation boundary (NCBI reference (598d8ae6): "
           "c++/src/algo/blast/core/blast_hits.c:1379-1381 calls qsort for HSP ordering; "
           "c++/src/algo/blast/core/link_hsps.c:483-486).",
-          py("LOSAT/tests/check_pure_rust_runtime_boundary.py", "--root", ".")),
+          py("LOSAT/tests/check_pure_rust_runtime_boundary.py", "--root", "."), ("cargo",)),
     Check("lint-allow",
           "No new blanket `#![allow(warnings ...)]`, which silences the clippy `-D warnings` gate in its "
           "crate or module (SWEBOK 2026-11-04 audit, KA4). LOSAT/tests/lint_allow_warnings.tsv only shrinks.",
@@ -156,11 +156,12 @@ CHECKS: tuple[Check, ...] = (
           "a packaged source file (`check_inline_test_modules.py --fix` moves it).",
           py("LOSAT/tests/check_inline_test_modules.py", "--root", ".")),
     Check("support-module",
-          "A test file of a suite starts `losat` through LOSAT/tests/support (the cleaned environment), "
-          "not with its own `env!(\"CARGO_BIN_EXE_losat\")` or `mod temp_support;`/`mod reach_support;`/"
-          "`mod run_local_support;`. LOSAT/tests/support_module_exceptions.txt lists today's files and only "
-          "shrinks; `check_support_module.py --fix` removes the rows of converted or deleted files.",
-          py("LOSAT/tests/check_support_module.py", "--root", ".")),
+          "A test file below LOSAT/tests/ starts `losat` through LOSAT/tests/support (the cleaned environment): "
+          "no new file, and no file that goes back, with its own `env!(\"CARGO_BIN_EXE_losat\")` or an older "
+          "helper module (`temp_support`, `reach_support`, `run_local_support`). The files that do it in the base "
+          "commit (dev) may keep doing it until they are converted; no list is kept.",
+          lambda o: ["python3", "-I", "LOSAT/tests/check_support_module.py", "--root", ".", "--base", o.base or ""],
+          ("base",)),
     Check("tests-in-ci",
           "Every test file that this script does not run (TESTS_ELSEWHERE) is named in a `run:` command of a "
           "workflow that runs on push, pull request or schedule, and ci.yml runs `run_checks.py --tests` "
@@ -242,7 +243,8 @@ CHECKS_ELSEWHERE: dict[str, tuple[str, str]] = {
 
 # Test files (or directories, with a trailing `/`) that this script does not run: path -> (what the
 # test needs that the lint job has not, the workflow that runs it). check_tests_in_ci.py reads this
-# table and fails when that workflow, or no workflow that runs on its own, names a file.
+# table and fails when that workflow (for a directory row: its command that runs the directory) does not
+# name the file.
 TESTS_ELSEWHERE: dict[str, tuple[str, str]] = {
     "python/tests/": ("pytest, a built `losat` and the pylosat wheel", "python.yml"),
     "web/tools/test_web_deploy_build.js": ("node", "web.yml"),
@@ -258,6 +260,7 @@ TESTS_ELSEWHERE: dict[str, tuple[str, str]] = {
 TEST_NEEDS: dict[str, tuple[str, ...]] = {
     "test_check_github_yaml.py": ("pyyaml",),
     "test_check_function_size.py": ("cargo-files", "cargo"),
+    "test_prepare_release_candidate.py": ("rustc",),
 }
 
 
@@ -272,6 +275,7 @@ def have_pyyaml(o: Options) -> bool:
 TOOLS: dict[str, Callable[[Options], bool]] = {
     "pyyaml": have_pyyaml,
     "cargo": lambda o: shutil.which("cargo") is not None,
+    "rustc": lambda o: shutil.which("rustc") is not None,
 }
 CONTEXTS: dict[str, Callable[[Options], bool]] = {
     "base": lambda o: bool(o.base),
@@ -400,6 +404,15 @@ def run_one(check: Check, o: Options, root: Path) -> Result:
                   "" if done.returncode == 0 else f"exit {done.returncode}")
 
 
+# What a passing row still says: GitHub annotations (`::warning`), the words WARNING, NOTE and STALE
+# (check_owner_sites.py, check_module_edges.py) and the tests that unittest skipped.
+NOTE_RE = re.compile(r"^(?:::(?:warning|notice)\b.*|.*\b(?:WARNING|NOTE|STALE)\b.*|.*\bskipped=\d+.*)$", re.MULTILINE)
+
+
+def notes_of(output: str) -> list[str]:
+    return NOTE_RE.findall(output)
+
+
 def run_all(checks: Sequence[Check], o: Options, root: Path = ROOT, jobs: int | None = None, out=None) -> int:
     """Run the rows side by side, say one line per row as it ends, then the output of every failure. 0 or 1."""
     out = out or sys.stdout
@@ -415,6 +428,10 @@ def run_all(checks: Sequence[Check], o: Options, root: Path = ROOT, jobs: int | 
             print(f"{r.status:<8}{r.seconds:6.1f}s  {r.check.name}{note}", file=out, flush=True)
     failed = [r for r in results if r.status == "FAIL"]
     not_run = [r for r in results if r.status == "not run"]
+    for r in sorted((r for r in results if r.status == "ok"), key=lambda r: r.check.name):
+        if notes := notes_of(r.output):
+            print(f"\n----- {r.check.name}: what the passing row said -----", file=out)
+            print("\n".join(notes), file=out)
     for r in sorted(failed, key=lambda r: r.check.name):
         print(f"\n{'::group::' if github else ''}===== FAILED: {r.check.name} ({r.note}) =====", file=out)
         print(r.output.rstrip(), file=out)
@@ -466,7 +483,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.list:
         for r in rows:
             need = f"  [needs {', '.join(r.needs)}]" if r.needs else ""
-            print(f"{r.name}{need}\n    {' '.join(r.command(o))}")
+            print(f"{r.name}{need}\n    {' '.join(r.command(o))}\n    why: {r.why}")
         if args.tests:
             for key, (reason, workflow) in sorted(TESTS_ELSEWHERE.items()):
                 print(f"not run here: {key}  ({reason}; {workflow})")

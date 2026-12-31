@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import re
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,18 @@ class RunTests(unittest.TestCase):
         self.assertRegex(out, r"(?m)^ok +[0-9.]+s  two$")
         self.assertIn("2 ok, 0 failed", out)
         self.assertNotIn("hello", out, "the output of a passing row is not shown")
+
+    def test_what_a_passing_row_says_as_a_warning_is_shown(self) -> None:
+        code, out = run([row("quiet", "print('chatter')"),
+                         row("warns", "print('::warning file=a.md,line=3::EB has no row'); print('NOTE: one')\nprint('chatter')"),
+                         row("skips", "import sys; print('OK (skipped=2)', file=sys.stderr)"),
+                         row("stale", "print('STALE row x'); print('fine')")])
+        self.assertEqual(code, 0, out)
+        for line in ("::warning file=a.md,line=3::EB has no row", "NOTE: one", "OK (skipped=2)", "STALE row x"):
+            self.assertRegex(out, rf"(?m)^{re.escape(line)}$")
+        self.assertIn("----- warns: what the passing row said -----", out)
+        self.assertNotIn("chatter", out)
+        self.assertNotIn("quiet: what", out)
 
     def test_a_failing_row_fails_the_run_and_its_output_is_shown(self) -> None:
         code, out = run([row("fine", "pass"),
@@ -137,6 +150,7 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 0)
         for check in run_checks.CHECKS:
             self.assertIn(f"{check.name}", out)
+            self.assertIn(f"why: {check.why}", out)
         self.assertIn("python3 -I LOSAT/tests/check_function_size.py --root . --base abc", out)
         for script in run_checks.CHECKS_ELSEWHERE:
             self.assertIn(f"not run here: LOSAT/tests/{script}", out)

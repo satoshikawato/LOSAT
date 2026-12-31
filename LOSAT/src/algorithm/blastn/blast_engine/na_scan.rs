@@ -435,9 +435,8 @@ fn extend_hit<const DIAGNOSTICS: bool>(
 /// value of the others.
 ///
 /// On a hash searched without the one-thread history (`HASH_SPEC`) every hit that read its diagonal
-/// asks `DiagHashTable::decided`, before any bound: a rejected hit is noted there, and in the second
-/// scan of a sequence (`is_verify`) the hits of the buckets that are not in question are rejected
-/// there. A hit that passes inserts what it inserts on any other table, whether its extension or a
+/// asks `DiagHashTable::decided`, before any bound: a rejected hit is noted there.
+/// A hit that passes inserts what it inserts on any other table, whether its extension or a
 /// bound decided it, and the insert keeps what the check in ordinal order needs
 /// (`insert_first`, `insert_spec`). So a bound changes neither the hits that are compared nor what
 /// is handed over.
@@ -459,8 +458,6 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
     let s_end_pos = s_off_pos + safe_k;
     let bound = scan.seed_bound.zip(scan.seed_batch);
     let mut flanks = None;
-    // No NCBI counterpart: whether the table is in the second scan of a sequence (`diag_spec.rs`).
-    let verify = TABLE == HASH_SPEC && state.diag_hash.is_verify();
     for &q_off_1 in matches {
         if DIAGNOSTICS && scan.debug_enabled {
             *state.dbg_seeds_found += 1;
@@ -498,14 +495,12 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             // No NCBI counterpart: on a table searched without the one-thread history the hit is
             // noted for the check in ordinal order (`diag_spec.rs`; no test on any other table).
             let level = match TABLE {
-                HASH_SPEC => {
-                    state
-                        .diag_hash
-                        .decided::<false>(verify, diag as i32, s_off_pos as i32, level)
-                }
+                HASH_SPEC => state
+                    .diag_hash
+                    .decided::<false>(diag as i32, s_off_pos as i32, level),
                 _ => state
                     .diag_hash
-                    .decided::<true>(verify, diag as i32, s_off_pos as i32, level),
+                    .decided::<true>(diag as i32, s_off_pos as i32, level),
             };
             (level, saved)
         } else {

@@ -400,7 +400,7 @@ pub fn x_bnunits_print_summary() {
     x_bnunits::print_summary();
 }
 
-/// LOSAT_X_STATS: the summary line of the second scans of `diag_spec.rs`, which `main` prints at exit.
+/// LOSAT_X_STATS: the summary line of the replays of `diag_spec.rs`, which `main` prints at exit.
 /// No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_diag_spec_print_summary() {
     diag_spec::print_summary();

@@ -1250,7 +1250,7 @@ fn fold<const PT: bool, const HISTORY: bool>(
         let s_off_pos_i32 = s_off_pos as i32;
         // No NCBI counterpart: on a table searched without the one-thread history the rejected hit
         // is noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
-        let last_hit = diag_hash.decided::<HISTORY>(false, diag as i32, s_off_pos_i32, last_hit);
+        let last_hit = diag_hash.decided::<HISTORY>(diag as i32, s_off_pos_i32, last_hit);
 
         // Hit within explored area should be rejected
         if s_off_pos_i32 < last_hit {
@@ -2033,8 +2033,6 @@ pub(super) fn run(
         return false;
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", true);
-    // No NCBI counterpart: the second scan of a sequence asks for no stage (`diag_spec.rs`).
-    debug_assert!(!diag_hash.is_verify());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);

@@ -32,8 +32,8 @@
 //! threads are idle (seen once: 3,877 ungapped extensions at three threads, 3,879 at one). With the
 //! code before the check (dev 276e749556) every other test here fails but two, which guard the check
 //! itself: `megablast_partly_indexed_db_...` fails when an indexed chunk leaves its counts for
-//! the next one (`drop_counts`), `megablast_db_second_scan_that_passes_...` when a second scan
-//! leaves its own.
+//! the next one (`drop_counts`), `megablast_db_replay_that_passes_...` when a replay refuses or
+//! changes what stands.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-449, 832-948
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-182
@@ -322,12 +322,12 @@ fn megablast_db_after_a_tiny_first_sequence_matches_one_thread() {
 }
 
 /// The first 2,000 letters of each dense sequence: the second one's reach is above what the first
-/// one's few cells allow, and the second scan finds every decision to be the one-thread one, so
+/// one's few cells allow, and the replay finds every decision to be the one-thread one, so
 /// nothing is searched again (from a build that counts them; the longer pieces are). It guards the
-/// second scan's own effects: hits and counts it must not add. (Dev bc7b0f199c passes, 191 ungapped
+/// replay's effects: hits and counts it must not change. (Dev bc7b0f199c passes, 191 ungapped
 /// extensions at one and two threads.)
 #[test]
-fn megablast_db_second_scan_that_passes_matches_one_thread() {
+fn megablast_db_replay_that_passes_matches_one_thread() {
     let dense = dense_sequences();
     short_db_matches_one_thread(
         "losat-diag-history-second-scan",

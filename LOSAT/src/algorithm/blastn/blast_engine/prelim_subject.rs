@@ -2338,8 +2338,9 @@ impl<'m> ChunkMerge<'m> {
 
     /// Merges what the search of `chunk`, the next one in chunk order, found: its list, or on a one-hit
     /// diagonal hash that of its search again where its decisions are not the one-thread table's
-    /// (`OrdinalCheck::accepts_batches`, `search_batches_again`); where the check is another's (the hand-over of the
-    /// subjects), what it needs is kept instead (`append_spec_chunks`). `false` ends the subject: after
+    /// (`OrdinalCheck::accepts_batches`, `search_batches_again`); where the check is another's (the
+    /// hand-over of the subjects), what it needs is kept instead (`append_spec_chunks`). `false` ends the
+    /// subject: after
     /// a refused merge (recorded, `record_batch_chunk_merge_error`) or a failed read of a deferred
     /// sequence's bytes (the block's error).
     ///

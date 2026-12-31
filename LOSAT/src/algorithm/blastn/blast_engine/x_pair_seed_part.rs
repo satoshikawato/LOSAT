@@ -552,8 +552,9 @@ struct PartSeeds {
 }
 
 /// No NCBI counterpart (scheduling only, LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): the receiver
-/// of a strip's seeds that puts each seed in its partition's list (`parts`), numbering them in scan order, so the strip needs no cut: the
-/// lists are those of the stable counting sort of `seed_stage_home`'s `produce`.
+/// of a strip's seeds that puts each seed in its partition's list (`parts`), numbering them in scan
+/// order, so the strip needs no cut: the lists are those of the stable counting sort of
+/// `seed_stage_home`'s `produce`.
 pub(super) struct PartSink<'a, const SEVERAL: bool = false> {
     parts: &'a SeedParts,
     lists: &'a mut [PartSeeds],
@@ -841,7 +842,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// an `in_place_scope`, one per helper: `run_participants`) with the fold cut into `parts`
 /// partitions (module comment): `scan` makes the seeds of a strip, `fold` folds a partition's seeds
 /// of one strip (`PartOut::strip` set) into the partition's state; the hits go to `hits` and the
-/// table changes to `hash`, both as the reference fold makes them.
+/// table changes to the hash of their batch (`hashes`), both as the reference fold makes them.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn seed_stage_part<const SEVERAL: bool, FS, FF>(
     n: usize,
@@ -2315,11 +2316,10 @@ fn fill_hits(hits: &mut Vec<UngappedHit>, states: &[PartState]) {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:428-447
 /// The end of a partitioned stage of `strips` strips (module comment): the hits in key order
 /// after `hits`; the appended cells numbered `occ0 + rank` of their keys (`occ0`: the hash's cells
-/// before the stage); the chains of the
-/// changed buckets of every partition (of all its buckets where its folds did not record them,
-/// `PartOut::all_dirty`) written into `hash` with those numbers (each cell at its
-/// number, its link and the bucket's head mapped; the partition tables themselves are left as
-/// they are); the capacity of the reference's doublings. EXPERIMENT (LOSAT_X_DCLATEST): in a
+/// before the stage); the chains of the changed buckets of every partition (of all its buckets where
+/// its folds did not record them, `PartOut::all_dirty`) written into the hash with those numbers
+/// (each cell at its number, its link and the bucket's head mapped; the partition tables themselves
+/// are left as they are); the capacity of the reference's doublings. EXPERIMENT (LOSAT_X_DCLATEST): in a
 /// stage whose partitions folded into their maps (`PartOut::latest`) the hits only. On a one-hit table
 /// searched without the one-thread history (`diag_spec.rs`) the hits, the state of the buckets and
 /// their level bounds, no chain: the chunk's end empties them. The partitions of each NCBI batch

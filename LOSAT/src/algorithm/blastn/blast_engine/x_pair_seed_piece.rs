@@ -501,8 +501,8 @@ unsafe fn written<T>(s: &[MaybeUninit<T>]) -> &[T] {
 }
 
 /// No NCBI counterpart (scheduling only): the receiver of a piece's seeds: each seed to the
-/// block chain of its partition (`parts`), with its position in the strip's scan order (`k`, counted on from the pieces before), until
-/// `limit` (`room`, which `Cut` reads).
+/// block chain of its partition (`parts`), with its position in the strip's scan order (`k`, counted
+/// on from the pieces before), until `limit` (`room`, which `Cut` reads).
 pub(in super::super) struct PieceSink<'a, const SEVERAL: bool = false> {
     parts: &'a SeedParts,
     seeds: &'a mut [MaybeUninit<Seed>],

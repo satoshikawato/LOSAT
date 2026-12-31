@@ -90,7 +90,7 @@ function gateway(): WasmEngine {
   const unused = () => Promise.reject(new Error('unused'));
   return new WasmEngine({
     assets: { serial: asset, threads: { ...asset, transform: 'shared-memory guard' } },
-    control: { describe: unused, start: unused, validate: unused },
+    control: { describe: unused, start: unused, validate: unused, strategyInputs: unused },
     hardwareConcurrency: 1,
     createWorker: () => {
       const worker = new JoinedWorker();

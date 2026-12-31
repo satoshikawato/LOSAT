@@ -954,6 +954,11 @@ const BY_FIRST: JoinedHits = JoinedHits {
     by_previous: false,
     by_first: true,
 };
+/// Of formats of both kinds in one call.
+const BY_BOTH: JoinedHits = JoinedHits {
+    by_previous: true,
+    by_first: true,
+};
 
 /// The records of a subject that every load gives itself: its own is what the reports write.
 fn listed(
@@ -1211,10 +1216,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     // Not refused, and no subject has an empty handle.
     let hits = [(1, &held), (0, &first), (2, &second)];
     assert_eq!(refused(hits, BY_PREVIOUS), Ok(false));
-    assert_eq!(
-        refused(hits, BY_FIRST.or(BY_PREVIOUS)),
-        refused(hits, BY_FIRST)
-    );
+    assert_eq!(refused(hits, BY_BOTH), refused(hits, BY_FIRST));
     let error = refused(hits, BY_FIRST).unwrap_err();
     assert!(
         error.contains(
@@ -1227,7 +1229,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     );
     let hits = [(0, &first), (1, &held), (2, &second)];
     assert_eq!(refused(hits, BY_FIRST), Ok(false));
-    for joined in [BY_PREVIOUS, BY_PREVIOUS.or(BY_FIRST)] {
+    for joined in [BY_PREVIOUS, BY_BOTH] {
         let error = refused(hits, joined).unwrap_err();
         assert!(
             error.contains(

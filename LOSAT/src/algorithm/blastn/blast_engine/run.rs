@@ -44,9 +44,9 @@ use super::super::archive;
 use super::super::args::{BlastnArgs, QueryStrand};
 use super::super::blast_extend::DiagStruct;
 use super::super::coordination::{
-    chunk_query_masks, configure_task, finalize_task_config, prepare_sequence_data, query_masks,
-    reverse_mask_intervals, subject_metadata_from_records, x_archive_dust, LookupTables, MaskError,
-    QueryLetters, SequenceData, SubjectMetadata,
+    chunk_query_masks, configure_task, prepare_sequence_data, query_masks, reverse_mask_intervals,
+    subject_metadata_from_records, x_archive_dust, LookupTables, MaskError, QueryLetters,
+    SequenceData, SubjectMetadata,
 };
 use super::super::disc_lookup::{choose_disc_scan_subject, disc_word_scan_subject};
 use super::super::extension::{
@@ -337,6 +337,15 @@ mod x_query_scan_par;
 // uses the private types of this file).
 #[path = "batch_setup.rs"]
 mod batch_setup;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185 (the lookup table) and
+// c++/src/algo/blast/core/blast_parameters.c:166-233,455-482 (the diagonal container and the
+// gapped X-dropoffs).
+// What a query batch's search decides once from its queries (a child module, so that it uses the
+// private types of this file).
+#[path = "batch_shape.rs"]
+mod batch_shape;
+use batch_shape::BatchShape;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:455-532
 // (`BlastSetup_ScoreBlkInit`), :887-999 (`BLAST_GapAlignSetUp`) and :699-850
@@ -14249,10 +14258,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &buffer[1..query_concat_length + 1]
         });
 
-    // Finalize configuration with query-dependent parameters (adaptive lookup table selection)
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:46-48
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:62-67
-    let discontig_template = config.mb_template_length > 0;
     // The Karlin-Altschul blocks, alpha/beta and the gap-cost table check score with the engine
     // pair (`TaskConfig::score_reward`: 1/-3 under matrix-only scoring).
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:89-96
@@ -14267,41 +14272,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // (`x_query_prep_par.rs`).
     let context_ungapped =
         x_query_prep_par::ungapped_blocks(&encoded_queries_blastna, &scoring_spec, parallel_pool);
-    let (approx_table_entries, max_q_off) =
-        compute_lookup_query_stats(&query_contexts, &query_context_masks);
-    let max_query_length = max_q_off.saturating_add(1).max(1);
-    finalize_task_config(
-        &mut config,
-        approx_table_entries,
-        max_query_length,
-        discontig_template,
-    );
-
-    if args.verbose {
-        crate::report::ostream::diag_line!(
-            "[INFO] Adaptive lookup: approx_entries={}, max_q_off={}, lut_word_length={}, two_stage={}, scan_step={}",
-            approx_table_entries,
-            max_q_off,
-            config.lut_word_length,
-            config.use_two_stage,
-            config.scan_step
-        );
-    }
-    // The word extension of NCBI's small-query lookup table reads a compressed query in
-    // which ambiguity codes are bases (`build_compressed_query`); the other tables compare
-    // the query letters themselves.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:237-240
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1806-1819
-    let small_na_compressed_query =
-        if config.small_na_lookup && config.effective_word_size > config.lut_word_length {
-            build_compressed_query(encoded_query_concat_blastna)
-        } else {
-            Vec::new()
-        };
-    let small_na_aligned_one_byte = config.lut_word_length.is_multiple_of(COMPRESSION_RATIO)
-        && config.scan_step.is_multiple_of(COMPRESSION_RATIO)
-        && config.effective_word_size - config.lut_word_length <= 4;
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1002-1003
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-61
     // `query->length` is the whole query block (both strands and the sentinel, the
@@ -14385,6 +14355,43 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         },
         reborrow_outputs(&mut outputs),
     )?;
+    // The batch's shape (`batch_shape::BatchShape`): its lookup table, which the configuration
+    // takes, its diagonal container and its gapped X-dropoffs.
+    let (approx_table_entries, max_q_off) =
+        compute_lookup_query_stats(&query_contexts, &query_context_masks);
+    let shape = BatchShape::of(&batch_shape::ShapeInputs {
+        config: &config,
+        table_stats: (approx_table_entries, max_q_off),
+        diag_container_query_length,
+        context_karlin: &context_karlin,
+    });
+    shape.lookup.apply(&mut config);
+
+    if args.verbose {
+        crate::report::ostream::diag_line!(
+            "[INFO] Adaptive lookup: approx_entries={}, max_q_off={}, lut_word_length={}, two_stage={}, scan_step={}",
+            approx_table_entries,
+            max_q_off,
+            config.lut_word_length,
+            config.use_two_stage,
+            config.scan_step
+        );
+    }
+    // The word extension of NCBI's small-query lookup table reads a compressed query in
+    // which ambiguity codes are bases (`build_compressed_query`); the other tables compare
+    // the query letters themselves.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:237-240
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1806-1819
+    let small_na_compressed_query =
+        if config.small_na_lookup && config.effective_word_size > config.lut_word_length {
+            build_compressed_query(encoded_query_concat_blastna)
+        } else {
+            Vec::new()
+        };
+    let small_na_aligned_one_byte = config.lut_word_length.is_multiple_of(COMPRESSION_RATIO)
+        && config.scan_step.is_multiple_of(COMPRESSION_RATIO)
+        && config.effective_word_size - config.lut_word_length <= 4;
+
     if let BatchStage::ChunkPrelim { setup_only, .. } = stage {
         let (chunk, steps) =
             split_steps.expect("BatchStage::ChunkPrelim always carries SplitBatchSteps");
@@ -14662,10 +14669,10 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         parallel_pool,
         num_threads,
         two_stage_lookup_ref: lookup_tables.two_stage_lookup.as_ref(),
-        diag_container_query_length,
+        diag_array: shape.diag_array,
         window_size,
         small_na_compressed_query: &small_na_compressed_query,
-        context_karlin: &context_karlin,
+        x_drops: shape.x_drops,
         search_karlin: &search_karlin,
     })?;
 
@@ -14770,7 +14777,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let prelim_batch = prelim_subject::PrelimBatch {
         query_context_index: &query_context_index,
         query_concat_length,
-        diag_container_query_length,
+        diag_array: shape.diag_array,
         encoded_query_concat_blastna,
         encoded_query_concat_blastna_with_sentinels,
         encoded_queries_blastna: &encoded_queries_blastna,

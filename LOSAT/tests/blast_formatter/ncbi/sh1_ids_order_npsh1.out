@@ -1,0 +1,77 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: i
+           2 sequences; 460 total letters
+
+
+
+Query= lcl|pq1 query one
+
+Length=60
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+AAA00001.2 line two                                                   149      149    100%   2e-51  97%       
+AAA00001.1 line one                                                   137      137    100%   7e-47  90%       
+
+
+>AAA00001.2 line two
+Length=230
+
+ Score = 149 bits (375),  Expect = 2e-51
+ Identities = 58/60 (97%), Positives = 58/60 (97%), Gaps = 0/60 (0%)
+
+Query  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+           MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWW NEVD CYHSVQM
+Sbjct  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWKNEVDDCYHSVQM  60
+
+
+>AAA00001.1 line one
+Length=230
+
+ Score = 137 bits (344),  Expect = 7e-47
+ Identities = 54/60 (90%), Positives = 55/60 (92%), Gaps = 0/60 (0%)
+
+Query  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+           MFP DVENWCT CDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWW N+VD CYHSV M
+Sbjct  1   MFPVDVENWCTTCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWKNKVDDCYHSVVM  60
+
+
+
+Lambda      K        H
+   0.331    0.144    0.682 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 32604
+
+
+  Database: i
+    Posted date:  Dec 27, 2026  10:45 AM
+  Number of letters in database: 460
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

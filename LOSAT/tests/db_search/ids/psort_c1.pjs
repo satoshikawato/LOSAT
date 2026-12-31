@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "psort_c1",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "psort_c1",
+  "number-of-letters": 71,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-29T19:19:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49605,
+  "bytes-to-cache": 177,
+  "files": [
+    "psort_c1.pdb",
+    "psort_c1.phr",
+    "psort_c1.pin",
+    "psort_c1.pog",
+    "psort_c1.pos",
+    "psort_c1.pot",
+    "psort_c1.psq",
+    "psort_c1.ptf",
+    "psort_c1.pto"
+  ]
+}

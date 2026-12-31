@@ -352,6 +352,7 @@ fn translated_get_range_order_and_seg_match_ncbi_saved_calls() {
                     composition: BlastAminoAcidComposition::empty(),
                     eff_search_space: 1.0,
                     words: Some(build_query_word_hashes(query_data.data())),
+                    without_selenocysteine: std::sync::OnceLock::new(),
                 };
                 let mut old_near_identical = false;
                 let mut maybe_biased = true;
@@ -393,9 +394,8 @@ fn translated_get_range_order_and_seg_match_ncbi_saved_calls() {
                         let result = translated_subject_get_range(
                             &matching_seq,
                             &window.subject_range,
-                            &query_data,
+                            &query_info,
                             &window.query_range,
-                            query_info.words.as_deref(),
                             window.align.as_deref().unwrap(),
                             near_identical,
                             maybe_biased,
@@ -462,7 +462,7 @@ fn translated_redo_core_uses_ncbi_hard_seg_mode2_inputs() {
         incoming_align: &BlastCompoAlignment,
         rule: EMatrixAdjustRule,
         adjusted: Option<&AdjustedProteinMatrix>,
-        query: &BlastCompoSequenceData,
+        query: &BlastCompoQueryRange<'_>,
         query_range: &BlastCompoSequenceRange,
         _ccat_query_length: i32,
         subject: &BlastCompoSequenceData,
@@ -553,6 +553,7 @@ fn translated_redo_core_uses_ncbi_hard_seg_mode2_inputs() {
         composition,
         eff_search_space: 1.0,
         words: Some(build_query_word_hashes(&query)),
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
     let params = BlastRedoAlignParams {
         matrix_info: crate::core::composition_adjustment::adjust_scores::build_matrix_info(
@@ -694,6 +695,7 @@ fn test_windows_from_protein_aligns_preserves_incoming_order_after_reverse_only(
         composition: BlastAminoAcidComposition::empty(),
         eff_search_space: 1.0,
         words: None,
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
 
     let windows = windows_from_protein_aligns(&aligns, &query_info, 100).unwrap();
@@ -734,6 +736,7 @@ fn test_windows_from_protein_aligns_separates_queries_by_index() {
         composition: BlastAminoAcidComposition::empty(),
         eff_search_space: 1.0,
         words: None,
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
 
     let windows = windows_from_protein_aligns(&aligns, &query_info, 100).unwrap();
@@ -770,6 +773,7 @@ fn test_blast_redo_one_match_keeps_distinct_alignments_per_query_index() {
         composition: BlastAminoAcidComposition::empty(),
         eff_search_space: 1.0,
         words: None,
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3555-3567
     let matching_residues = vec![1u8; 100];
@@ -800,19 +804,18 @@ fn test_blast_redo_one_match_keeps_distinct_alignments_per_query_index() {
         cutoff_score: 1,
         do_link_hsps: false,
     };
-    fn test_get_range<'seq>(
+    fn test_get_range<'seq, 'q>(
         _matching_seq: &BlastCompoMatchingSequence<'seq>,
         subject_range: &BlastCompoSequenceRange,
-        orig_query: &BlastCompoSequenceData,
+        query_info: &'q BlastCompoQueryInfo,
         query_range: &BlastCompoSequenceRange,
-        _query_words: Option<&[u64]>,
         _align: &BlastCompoAlignment,
         _should_test_identical: bool,
         _subject_maybe_biased: bool,
         _params: &BlastRedoAlignParams,
-    ) -> Result<BlastRedoRangeResult> {
+    ) -> Result<BlastRedoRangeResult<'q>> {
         Ok(BlastRedoRangeResult {
-            query: orig_query.slice_range(query_range),
+            query: query_info.redo_range(query_range),
             subject: BlastCompoSequenceData::from_ncbistdaa(&vec![
                 1u8;
                 (subject_range.end - subject_range.begin)
@@ -827,7 +830,7 @@ fn test_blast_redo_one_match_keeps_distinct_alignments_per_query_index() {
         incoming_align: &BlastCompoAlignment,
         matrix_adjust_rule: EMatrixAdjustRule,
         _adjusted_matrix: Option<&AdjustedProteinMatrix>,
-        _query_data: &BlastCompoSequenceData,
+        _query_data: &BlastCompoQueryRange<'_>,
         _query_range: &BlastCompoSequenceRange,
         _ccat_query_length: i32,
         _subject_data: &BlastCompoSequenceData,
@@ -891,6 +894,7 @@ fn test_preliminary_test_near_identical_uses_cutoff_branch() {
         composition: BlastAminoAcidComposition::empty(),
         eff_search_space: 1.0,
         words: None,
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
     let window = window_info_new(0, 60, 0, 0, 60, 0, Some(make_align(240, 0, 59, 0, 59, 0)));
     let align = window.align.as_deref().unwrap();
@@ -942,14 +946,14 @@ fn test_find_num_identical_accepts_short_hash_slice_for_9aa_window() {
 #[test]
 fn test_test_near_identical_accepts_high_identity_alignment() {
     let residues = vec![1u8; 80];
-    let query = BlastCompoSequenceData::from_ncbistdaa(&residues);
+    let query: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&residues);
     let subject = BlastCompoSequenceData::from_ncbistdaa(&residues);
     let align = make_align(80, 0, 80, 0, 80, 0);
     let words = build_query_word_hashes(query.data());
     assert!(test_near_identical(
         &subject,
         0,
-        &query,
+        query.data(),
         0,
         Some(&words),
         &align,
@@ -958,14 +962,14 @@ fn test_test_near_identical_accepts_high_identity_alignment() {
 
 #[test]
 fn test_test_near_identical_rejects_low_identity_alignment() {
-    let query = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 80]);
+    let query: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 80]);
     let subject = BlastCompoSequenceData::from_ncbistdaa(&[2u8; 80]);
     let align = make_align(20, 0, 80, 0, 80, 0);
     let words = build_query_word_hashes(query.data());
     assert!(!test_near_identical(
         &subject,
         0,
-        &query,
+        query.data(),
         0,
         Some(&words),
         &align,
@@ -979,20 +983,69 @@ fn test_test_near_identical_keeps_fraction_check_when_middle_slice_has_no_words(
     // A short unresolved middle slice still flows to the final fraction
     // check; NCBI does not return FALSE just because there are no 8-mer
     // hashes left to inspect.
-    let mut query_residues = vec![1u8; 48];
-    query_residues.extend_from_slice(&[3, 4, 5, 6]);
-    query_residues.extend_from_slice(&[1u8; 48]);
+    // The middle is the 4 letters HHHH against 12 W: 96 of 100 identical.
+    let right = "KYQMVEFAGPRHSNITDLWCPRHSNITDLWCKYQMVEFAGWCKYQMVEFAGPRHSN";
+    let query = ncbistdaa(&format!("{WALK_LEFT}HHHH{right}"));
+    let subject = ncbistdaa(&format!("{WALK_LEFT}WWWWWWWWWWWW{right}"));
+    let query: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&query);
+    let subject = BlastCompoSequenceData::from_ncbistdaa(&subject);
+    let align = make_align(96, 0, 100, 0, 108, 0);
 
-    let mut subject_residues = vec![1u8; 48];
-    subject_residues.extend_from_slice(&[7, 8, 9, 10]);
-    subject_residues.extend_from_slice(&[1u8; 48]);
-
-    let query = BlastCompoSequenceData::from_ncbistdaa(&query_residues);
-    let subject = BlastCompoSequenceData::from_ncbistdaa(&subject_residues);
-    let align = make_align(96, 0, 100, 0, 100, 0);
-
-    assert!(test_near_identical(&subject, 0, &query, 0, None, &align));
+    assert!(test_near_identical(
+        &subject,
+        0,
+        query.data(),
+        0,
+        None,
+        &align
+    ));
 }
+
+/// The part of the walk's test sequences that the right extension covers.
+const WALK_LEFT: &str = "AGPRHSNITDLWCKYQMVEFDLWCKYQMVEFAGPRHSNIT";
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1339
+// The part between the two extensions: its place in the query and in the subject, its count, and
+// the final fraction (0.95 itself is not near-identical), in the walk's three callers.
+#[test]
+fn the_middle_of_the_near_identical_walk_counts_in_every_caller() {
+    let middle = "DLWCKYQMVEFAGPRHSNITEFAGPRHSNI";
+    let right = "KYQMVEFAGPRHSNITDLWCPRHSNITDLW";
+    let gap = "WWWWWWWWWW";
+    let other = "H".repeat(30);
+    for (query_middle, subject_middle, want) in [
+        // 70 at the ends + 26 of 100, then + 25.
+        (middle, "DLWCKYQMVEFAXPRHSXITEXAGPXHSNI", true),
+        (middle, "DLWCKYQMVEFAXPRXSNXTEXAGPXHSNI", false),
+        // The letters of the right end, in the middle of one sequence only.
+        (right, other.as_str(), false),
+        (other.as_str(), right, false),
+    ] {
+        let query_letters = ncbistdaa(&format!("{WALK_LEFT}{query_middle}{right}"));
+        let subject_letters = ncbistdaa(&format!("{WALK_LEFT}{gap}{subject_middle}{gap}{right}"));
+        let align = make_align(100, 0, 100, 0, 120, 0);
+        let query = BlastCompoSequenceData::from_ncbistdaa(&query_letters);
+        let subject = BlastCompoSequenceData::from_ncbistdaa(&subject_letters);
+        let words = build_query_word_hashes(&query_letters);
+        let case = format!("{query_middle} {subject_middle}");
+        assert_eq!(
+            test_near_identical(&subject, 0, query.data(), 0, Some(&words), &align),
+            want,
+            "table: {case}"
+        );
+        assert_eq!(
+            x_test_near_identical_on_residues(&subject, 0, &query, 0, &query_letters, &align),
+            want,
+            "residues: {case}"
+        );
+        assert_eq!(
+            walk_on_copy(&query_letters, &subject_letters, &align),
+            (want, false),
+            "copy: {case}"
+        );
+    }
+}
+
 // LOSAT_X_BXENDMEM: the test on the residues gives the table's answer: letters from small
 // alphabets (so that words repeat), ranges not starting at 0 (the table is read at the range's
 // offsets, as NCBI reads it), and subjects with runs of letter 0 (the table's last entry).
@@ -1014,7 +1067,7 @@ fn near_identical_on_residues_equals_the_table() {
         if end == begin {
             continue;
         }
-        let orig = BlastCompoSequenceData::from_ncbistdaa(&context);
+        let orig: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&context);
         let query = BlastCompoSequenceData::from_ncbistdaa(&context[begin..end]);
         let mut subject: Vec<u8> = (0..4 + next(120))
             .map(|_| {
@@ -1049,7 +1102,14 @@ fn near_identical_on_residues_equals_the_table() {
             None,
         );
         let table = build_query_word_hashes(orig.data());
-        let want = test_near_identical(&subject, 0, &query, begin as i32, Some(&table), &align);
+        let want = test_near_identical(
+            &subject,
+            0,
+            query.data(),
+            begin as i32,
+            Some(&table),
+            &align,
+        );
         let got = x_test_near_identical_on_residues(
             &subject,
             0,
@@ -1099,12 +1159,12 @@ fn the_walk_on_a_profile_copy_reports_reads_past_it() {
     let align = make_align(100, 0, 22, 0, 22, 0);
     let (identical, read_past) = walk_on_copy(&c1, &c1, &align);
     assert!(!read_past);
-    let query = BlastCompoSequenceData::from_ncbistdaa(&c1);
+    let query: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&c1);
     let words = build_query_word_hashes(&c1);
     let on_slices = test_near_identical(
         &BlastCompoSequenceData::from_ncbistdaa(&c1),
         0,
-        &query,
+        query.data(),
         0,
         Some(&words),
         &align,
@@ -1166,4 +1226,80 @@ fn the_copy_letters_end_after_their_zero_byte() {
     assert!(!read_past.get());
     assert_eq!(window.at(5), 0);
     assert!(read_past.get());
+}
+
+// The list of a repetitive subject is as long as its HSPs are many: freeing and cloning it take the
+// same stack for one alignment as for 200,000 (a WebKit Worker on macOS has 512 kB in all).
+#[test]
+fn a_long_alignment_list_is_cloned_and_freed_on_a_small_stack() {
+    let run = || {
+        let mut list: Option<Box<BlastCompoAlignment>> = None;
+        for score in 0..200_000 {
+            let mut align = blast_compo_alignment_new(
+                score,
+                EMatrixAdjustRule::DontAdjustMatrix,
+                0,
+                1,
+                0,
+                0,
+                1,
+                0,
+                Some(PreliminaryHspIndex(score as usize)),
+            );
+            align.next = list;
+            list = Some(align);
+        }
+        let copy = list.clone();
+        drop(list);
+        let mut current = copy.as_deref();
+        for score in (0..200_000).rev() {
+            let align = current.expect("an alignment of the copy");
+            assert_eq!(align.score, score);
+            assert_eq!(align.context, Some(PreliminaryHspIndex(score as usize)));
+            current = align.next.as_deref();
+        }
+        assert!(current.is_none());
+    };
+    std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(run)
+        .expect("a thread of 256 kB")
+        .join()
+        .expect("the list was cloned and freed");
+}
+
+/// A window of the whole query reads the query's own letters, one of a part of it a copy; a query
+/// with U (24) gets one block with C (3) that every window reads.
+#[test]
+fn redo_range_borrows_the_whole_query() {
+    let info = |letters: &[u8]| BlastCompoQueryInfo {
+        origin: 0,
+        seq: BlastCompoSequenceData::from_ncbistdaa(letters),
+        composition: BlastAminoAcidComposition::empty(),
+        eff_search_space: 1.0,
+        words: None,
+        without_selenocysteine: std::sync::OnceLock::new(),
+    };
+    let range = |begin, end| BlastCompoSequenceRange {
+        begin,
+        end,
+        context: 0,
+    };
+    let plain = info(&[1, 5, 9, 3]);
+    let whole = plain.redo_range(&range(0, 4));
+    assert_eq!(whole.data(), [1, 5, 9, 3]);
+    assert_eq!(&whole.buffer[..], [0, 1, 5, 9, 3, 0]);
+    assert!(std::ptr::eq(whole.data(), plain.seq.data()));
+    let part = plain.redo_range(&range(1, 3));
+    assert_eq!(part.data(), [5, 9]);
+    assert_eq!(&part.buffer[..], [0, 5, 9, 0]);
+
+    let with_u = info(&[24, 5, 24, 9]);
+    let first = with_u.redo_range(&range(0, 4));
+    let second = with_u.redo_range(&range(0, 4));
+    assert_eq!(first.data(), [3, 5, 3, 9]);
+    assert_eq!(&first.buffer[..], [0, 3, 5, 3, 9, 0]);
+    assert!(std::ptr::eq(first.data(), second.data()));
+    assert_eq!(with_u.redo_range(&range(2, 4)).data(), [3, 9]);
+    assert_eq!(with_u.seq.data(), [24, 5, 24, 9]);
 }

@@ -25,7 +25,7 @@ export const OUTPUT_STREAMS: readonly OutputStream[] = Object.freeze([0, 6, 7, 4
 
 /**
  * The messages of one run, in order: any number of chunks and discards, then one `end` that
- * states how many chunks and bytes were sent. A `discard` says that an output failed and where its
+ * states how many chunks, bytes and discards were sent. A `discard` says that an output failed and where its
  * error is (the engine's signal of stream 9, docs/web/abi_v2.md §5: it failed alone, or its search
  * failed in a run of two searches) and drops what arrived of it, which then stays empty; the totals
  * of `end` count every chunk sent, discarded or not. A run can be committed only after its `end`
@@ -42,8 +42,8 @@ export const OUTPUT_STREAMS: readonly OutputStream[] = Object.freeze([0, 6, 7, 4
 export type RunOutputMessage =
   | { readonly type: 'chunk'; readonly stream: OutputStream; readonly bytes: Uint8Array }
   | { readonly type: 'discard'; readonly stream: StoredOutput; readonly error: OutputPlace }
-  | { readonly type: 'end'; readonly chunks: number; readonly bytes: number }
-  | { readonly type: 'fail'; readonly chunks: number; readonly bytes: number };
+  | { readonly type: 'end'; readonly chunks: number; readonly bytes: number; readonly discards: number }
+  | { readonly type: 'fail'; readonly chunks: number; readonly bytes: number; readonly discards: number };
 
 /**
  * Whether `stream` is an output that the host stores as a file of the run (one of its outputs or its archive; not the

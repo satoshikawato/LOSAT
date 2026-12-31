@@ -19,3 +19,8 @@ pub fn run(
 ) -> anyhow::Result<()> {
     crate::algorithm::blastp::run(args.into_blastp_args()?, settings)
 }
+
+#[cfg(test)]
+mod damaged_tests;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;

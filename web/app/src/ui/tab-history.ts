@@ -70,7 +70,7 @@ export function tabNavigation(history: TabHistory, options: TabNavigationOptions
   const load = options.load ?? crypto.randomUUID();
   const now = options.now ?? (() => performance.now());
   history.scrollRestoration = 'manual';
-  /** The form tab (Search, WindowMasker, Masking or Format Archive) that Back from Results returns to. */
+  /** The tab other than Results (Search or a tool's) that Back from Results returns to. */
   let lastForm: FormTab = 'search';
   /** Whether the current entry is this load's own Results entry. */
   const onResultsEntry = (): boolean => isResultsEntry(history.state) && history.state.load === load;

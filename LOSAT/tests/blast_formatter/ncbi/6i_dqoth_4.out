@@ -1,0 +1,65 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: d
+           3 sequences; 781 total letters
+
+
+
+Query= AB000011.1 query record. [Homo sapiens] second part, [Mus musculus]
+end
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000011.1 query record. [Homo sapiens] second part, [Mus musculu...  555     2e-162
+AB000012.1 minus hit                                                  278     4e-79 
+
+
+
+AB000011.1  1    GTGTGAATCGCTTAAGGGTTAAGTAAGTGTGATGCATACGCCTTTACTTGCTGTGCATGC  60
+AB000011.1  1    GTGTGAATCGCTTAAGGGTTAAGTAAGTGTGATGCATACGCCTTTACTTGCTGTGCATGC  60
+AB000012.1  210                                                    CTGTGCATGC  201
+
+AB000011.1  61   GTAACTGGGATAAATACCGTACCGAACGTAACTTCTTCAACGGTAACTGGTTCCGTTACG  120
+AB000011.1  61   GTAACTGGGATAAATACCGTACCGAACGTAACTTCTTCAACGGTAACTGGTTCCGTTACG  120
+AB000012.1  200  GTAACTGGGATAAATACCGTACCGAACGTAACTTCTTCAACGGTAACTGGTTCCGTTACG  141
+
+AB000011.1  121  ATGGTTACCGTTACTACATGCGTGGTCGTTGGTGCATTTTCTGCTGGGATTACATTTGGC  180
+AB000011.1  121  ATGGTTACCGTTACTACATGCGTGGTCGTTGGTGCATTTTCTGCTGGGATTACATTTGGC  180
+AB000012.1  140  ATGGTTACCGTTACTACATGCGTGGTCGTTGGTGCATTTTCTGCTGGGATTACATTTGGC  81
+
+AB000011.1  181  AGGATTACTACGAAAAAGATTGGAACTACCGTGTGGAAAGCTGGTTCCTGCCGTACCCGA  240
+AB000011.1  181  AGGATTACTACGAAAAAGATTGGAACTACCGTGTGGAAAGCTGGTTCCTGCCGTACCCGA  240
+AB000012.1  80   AGGATTACTACGAAAAAGAT                                          61
+
+AB000011.1  241  AAATTGGTCAGGGTAACTACCTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCA  300
+AB000011.1  241  AAATTGGTCAGGGTAACTACCTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCA  300
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 216172
+
+
+  Database: d
+    Posted date:  Dec 26, 2026  9:14 AM
+  Number of letters in database: 781
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

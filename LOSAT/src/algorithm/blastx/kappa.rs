@@ -28,8 +28,10 @@ use crate::{
     },
 };
 use anyhow::{bail, ensure, Context, Result};
-use std::{cell::Cell, ffi::c_void, ptr::NonNull};
+use std::{cell::Cell, ffi::c_void, ptr::NonNull, sync::OnceLock};
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2336
+/// Each context's letters are the batch's own buffer, shared: the run's pooled redo workers keep
+/// this information (`KappaState::x_rebind`) and outlive the batch.
 pub fn query_infos(
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
@@ -39,15 +41,16 @@ pub fn query_infos(
         .iter()
         .zip(parameters)
         .map(|(c, p)| {
-            let query = &batch.sequence_start[1 + c.offset..1 + c.offset + c.length];
+            let seq = BlastCompoQuerySequence::in_ncbistdaa_block(batch.context_letters(c));
             BlastCompoQueryInfo {
                 origin: c.offset as i32,
-                seq: BlastCompoSequenceData::from_ncbistdaa(query),
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
                 composition: BlastAminoAcidComposition::empty(),
                 eff_search_space: p.search_space as f64,
                 // EXPERIMENT (LOSAT_X_BXENDMEM): no table; `get_range` reads the context's words.
-                words: (!x_end_mem()).then(|| build_query_word_hashes(query)),
+                words: (!x_end_mem()).then(|| build_query_word_hashes(seq.data())),
+                seq,
+                without_selenocysteine: OnceLock::new(),
             }
         })
         .collect()
@@ -184,19 +187,18 @@ struct RedoContext<'a> {
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1709
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1626-1646
-fn get_range<'a>(
+fn get_range<'a, 'q>(
     matching: &BlastCompoMatchingSequence<'a>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    query_info: &'q BlastCompoQueryInfo,
     query_range: &BlastCompoSequenceRange,
-    words: Option<&[u64]>,
     align: &BlastCompoAlignment,
     should_test: bool,
     biased: bool,
     params: &BlastRedoAlignParams,
-) -> Result<BlastRedoRangeResult> {
-    let query =
-        BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(orig_query, query_range);
+) -> Result<BlastRedoRangeResult<'q>> {
+    let query = query_info.redo_range(query_range);
+    let words = query_info.words.as_deref();
     let mut subject = BlastCompoSequenceData::from_ncbistdaa(matching.data);
     let mut biased = biased;
     if params.uses_composition_based_stats()
@@ -204,14 +206,14 @@ fn get_range<'a>(
         && (!should_test
             || !match words {
                 Some(_) => {
-                    test_near_identical(&subject, 0, &query, query_range.begin, words, align)
+                    test_near_identical(&subject, 0, query.data(), query_range.begin, words, align)
                 }
                 None => x_test_near_identical_on_residues(
                     &subject,
                     0,
                     &query,
                     query_range.begin,
-                    orig_query.data(),
+                    query_info.seq.data(),
                     align,
                 ),
             })
@@ -242,7 +244,7 @@ fn redo_alignment(
     incoming: &BlastCompoAlignment,
     rule: EMatrixAdjustRule,
     adjusted: Option<&AdjustedProteinMatrix>,
-    query: &BlastCompoSequenceData,
+    query: &BlastCompoQueryRange<'_>,
     qrange: &BlastCompoSequenceRange,
     _full_query: i32,
     subject: &BlastCompoSequenceData,

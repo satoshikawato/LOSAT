@@ -1,0 +1,70 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: v
+           3 sequences; 750 total letters
+
+
+
+Query= q
+
+Length=270
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+AAA00001.1 first                                                      452      832    100%   1e-131  97%       
+BBB00002.1 other                                                      366      366    100%   2e-105  90%       
+
+
+
+Query_1     1    TGGTGCCAGTCTTGGGCTCACCGTTCTAAAGGTTGCACCTCTATGGACATTAACTGCCAG  60
+AAA00001.1  1    ..............................ATG...........................  60
+AAA00001.1  1    ..............................ATG...........................  60
+BBB00002.1  1    ......GCT...............CAG.................................  60
+
+Query_1     61   TTCTACAACCCGCAGCTGAAACGTGGTCTGAACTTCCGTATTCGTTACCCGTGCTGGGCT  120
+AAA00001.1  61   ............................................................  120
+AAA00001.1  61   ............................................................  120
+BBB00002.1  61   .....................GT......................CTGAT....CC....  120
+
+Query_1     121  ATTTTCCACCTGGTTAACATTATGGTTCGTCAGTCTGACTGGATGACCGGTATTCAGATT  180
+AAA00001.1  121  ................................................CAC.........  180
+AAA00001.1  121  ................................................CAC.........  180
+BBB00002.1  121  .........TGC........................C.......................  180
+
+Query_1     181  TGCTGCTCTCTGTACGACGTTGACTTCCCGTGGAACTACTTCGAAGAACGTGGTCACAAC  240
+AAA00001.1  181  ......................TT......                                210
+AAA00001.1  181  ......................TT....................................  240
+BBB00002.1  181  .........AAC........................GTT................GT...  240
+
+Query_1     241  CAGCAGCGTATTAAATTCTACACCGGTGAA  270
+AAA00001.1  241  ..............................  270
+BBB00002.1  241  ..............................  270
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 184212
+
+
+  Database: v
+    Posted date:  Dec 28, 2026  8:41 AM
+  Number of letters in database: 750
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

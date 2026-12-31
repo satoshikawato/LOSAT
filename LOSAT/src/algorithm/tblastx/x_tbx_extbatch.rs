@@ -13,9 +13,9 @@
 //!
 //! The pending mark is `flag = 1` with the slot number (`0..BATCH`) in `last_hit`. A real cell
 //! with `flag = 1` holds `s_last_off - (wordsize - 1) + diag_offset`, and the unit's diag_offset
-//! is the window, so with `s_last_off >= 0` its `last_hit` is at least `window - wordsize + 1`;
+//! is at least the window, so with `s_last_off >= 0` its `last_hit` is at least `window - wordsize + 1`;
 //! the module runs only where `window >= wordsize + BATCH` (`active`), so a real flag-1 cell
-//! never reads as a mark. The unit path's guard `last_hit_fits` keeps every stored value below
+//! never reads as a mark. `XScratch::table` keeps every stored value below
 //! 2^29, so no value wraps into the slot range either. The mark is tested only in the `flag = 1`
 //! branch of the per-hit body.
 //!
@@ -34,9 +34,9 @@
 //!
 //! The rule (`active`): the switch is a value switch, the smallest largest-unit query-group span,
 //! in Ki letters, of a subject whose units take this path (built-in `X_EXTBATCH_MIN_KI`); the
-//! other subjects run `scan_unit`, whose machine code does not change. x86-64 only (the prefetch;
-//! elsewhere the path would only add work). The probes of LOSAT_TIMING / LOSAT_X_STATS run
-//! `scan_unit` (this path has none).
+//! other subjects run `scan_unit`, whose machine code does not change. Only targets with
+//! a prefetch instruction (`X_HINT`; elsewhere the path would only add work). The probes of
+//! LOSAT_TIMING / LOSAT_X_STATS run `scan_unit` (this path has none).
 
 use super::*;
 
@@ -60,12 +60,12 @@ const X_EXTBATCH_MAX_KI: usize = 1 << 22;
 // No NCBI counterpart: which scan the units of the unit path use (scheduling only). Read once per
 // process, as the other modes of x_pair_par.rs.
 /// LOSAT_X_TBXEXTBATCH: a strict-set value switch (`utils/xswitch.rs`). `None` when it is off
-/// (`0`) and on targets other than x86-64; otherwise the
+/// (`0`) and on targets without a prefetch instruction (`X_HINT`); otherwise the
 /// smallest largest-unit query-group span, in Ki letters, of a subject whose units take the path.
 fn min_span_ki() -> Option<usize> {
     static MIN: OnceLock<Option<usize>> = OnceLock::new();
     *MIN.get_or_init(|| {
-        if cfg!(target_arch = "x86_64") {
+        if crate::utils::x_hint::X_HINT {
             crate::utils::xswitch::value(
                 "LOSAT_X_TBXEXTBATCH",
                 2..=X_EXTBATCH_MAX_KI,
@@ -156,13 +156,15 @@ impl XPendBatch {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:575-605 (module doc)
-// The extension of one candidate and the cell write of `x_hit` (the statements after its call of
-// `extend_hit_two_hit_fitting`), the flag written with the value, since the cell holds the pending mark.
+// The extension of one candidate and the cell writes of `x_hit` (without a right extension, there
+// before the extension, and with one, after it), the flag written with the value, since the cell
+// holds the pending mark.
 /// Runs the extension of `c` and writes its cell as `x_hit` does (`SENT`: LOSAT_X_TBXUNGAPSENT, as
 /// in `x_hit`).
 ///
 /// SAFETY: `c.cell` is below the length of the table `diag_ptr` points into; with `SENT`, the unit
-/// is one `x_unit_sent` accepts.
+/// is one `x_unit_sent` accepts, `h.sent_keys` its keys (`x_unit_keys`) and `c` a hit of its scan (the
+/// word lies in the letters).
 #[inline(always)]
 unsafe fn resolve<M: TbxScore, const SENT: usize>(
     c: &mut XCand,
@@ -171,7 +173,7 @@ unsafe fn resolve<M: TbxScore, const SENT: usize>(
 ) {
     // SAFETY: the context index was returned by `get_context_idx` (below num_contexts).
     let ctx = unsafe { h.contexts.get_unchecked(c.ctx_idx as usize) };
-    let query_full = &ctx.aa_seq;
+    let query_full = ctx.aa_seq.as_slice();
     // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): as in `x_hit`; another matrix's extension as in `x_hit`.
     // The walks go on into the query batch past the context's ends, as in `x_hit`.
     let in_batch = h.query_batch.at(c.ctx_idx as usize, h.s_idx);
@@ -203,9 +205,10 @@ unsafe fn resolve<M: TbxScore, const SENT: usize>(
             // SAFETY: as in `x_hit` (the caller's).
             unsafe {
                 h.sc.sent_two_hit_of::<SENT>(
+                    h.sent_keys.unwrap_unchecked(),
                     query_full,
                     in_batch,
-                    h.subject_sent,
+                    h.subject_sent.into(),
                     c.s_left as usize,
                     c.s_right as usize,
                     c.q_raw as usize,
@@ -294,7 +297,8 @@ unsafe fn resolve_early<M: TbxScore, const SENT: usize>(
 /// Resolves every candidate of the batch, saves their init HSPs in slot order and empties it.
 /// Its own function, so that the scan loop keeps its values in registers.
 ///
-/// SAFETY: every candidate's cell is below the length of the table `diag_ptr` points into.
+/// SAFETY: every candidate's cell is below the length of the table `diag_ptr` points into; with
+/// `SENT`, `resolve`'s conditions on the unit and its candidates.
 #[inline(never)]
 pub(super) unsafe fn flush<S: XInitSink, M: TbxScore, const SENT: usize>(
     b: &mut XPendBatch,
@@ -335,27 +339,30 @@ pub(super) unsafe fn flush<S: XInitSink, M: TbxScore, const SENT: usize>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-606 (at `x_hit`)
-// The per-hit body of `x_hit`, statement for statement, with two changes (module doc): a hit on a
-// pending cell resolves that candidate first, and a hit that passes the two-hit test is recorded
-// in the batch, its first query and subject lines prefetched and its cell marked, instead of
-// extended at once.
-/// The two-hit test of one hit on its cell, recording the extension it starts.
+// The per-hit body of `x_hit`, statement for statement, with three changes (module doc): a hit on a
+// pending cell resolves that candidate first; a hit that passes the two-hit test is recorded in the
+// batch, its first query and subject lines prefetched and its cell marked, instead of extended at
+// once; and its subject offsets are recorded without the unit's bias.
+/// The two-hit test of one hit on its cell, recording the extension it starts. `s_scanned` is the
+/// hit's subject offset plus the unit's bias, as in `x_hit`.
 ///
 /// SAFETY: `cell` and the cell of every candidate of `b` are below the length of the table
-/// `diag_ptr` points into.
+/// `diag_ptr` points into; with `SENT`, `resolve`'s conditions on the unit, its candidates and this
+/// hit.
 #[inline(always)]
 pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>(
     diag_ptr: *mut DiagStruct,
     cell: usize,
     query_offset: u32,
-    subject_offset: u32,
+    s_scanned: u32,
     h: &XHitCtx<'_, M>,
     b: &mut XPendBatch,
     init_hsps: &mut S,
 ) {
-    let diag_offset = h.diag_offset;
     let window = h.window;
     let wordsize = h.wordsize;
+    // The hit's subject offset plus `diag_offset`, as in `x_hit`.
+    let subject_plus_offset = s_scanned.wrapping_add(window as u32);
     // SAFETY: the caller's bound. A raw pointer, not a reference: `resolve_early` writes the cell.
     let entry = unsafe { diag_ptr.add(cell) };
     loop {
@@ -372,7 +379,6 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
             }
             // Skip the hit if the offset-adjusted subject position precedes `last_hit`
             // (signed `Int4` comparison in NCBI; Rust compares unsigned).
-            let subject_plus_offset = subject_offset.wrapping_add(diag_offset as u32);
             // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
             if subject_plus_offset < unsafe { (*entry).last_hit() } as u32 {
                 return;
@@ -385,23 +391,23 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
             }
             return;
         }
-        // Recover the previous hit's subject offset by subtracting `diag_offset`.
         // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
-        let last_hit = unsafe { (*entry).last_hit() } - diag_offset;
-        // Compute the subject distance from `last_hit` to `subject_offset`.
-        let diff = subject_offset.wrapping_sub(last_hit as u32) as i32;
+        let last_hit = unsafe { (*entry).last_hit() };
+        // The subject distance from the previous hit: `subject_offset - (last_hit - diag_offset)`.
+        let diff = subject_plus_offset.wrapping_sub(last_hit as u32) as i32;
         // Outside the two-hit window: record this hit as the new `last_hit` and return.
         if diff >= window {
             // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
-            unsafe {
-                (*entry).set_last_hit(subject_offset.wrapping_add(diag_offset as u32) as i32)
-            };
+            unsafe { (*entry).set_last_hit(subject_plus_offset as i32) };
             return;
         }
         // Overlapping word hit: ignore without updating `last_hit`.
         if diff < wordsize {
             return;
         }
+        // The hit's subject offset, and the previous hit's (without `diag_offset`).
+        let subject_offset = s_scanned.wrapping_sub(h.bias());
+        let last_hit = last_hit - h.diag_offset;
         // Look up the query context containing `query_offset` (as `BSearchContextInfo`).
         let ctx_idx = h.context_of(query_offset);
         // SAFETY: context_of returns an index below num_contexts == contexts.len().
@@ -410,9 +416,7 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
         let q_minus_diff = query_offset.wrapping_sub(diff as u32);
         if q_minus_diff < ctx.frame_base as u32 {
             // SAFETY: `entry` (cell `cell`) is in the table by this function's contract.
-            unsafe {
-                (*entry).set_last_hit(subject_offset.wrapping_add(diag_offset as u32) as i32)
-            };
+            unsafe { (*entry).set_last_hit(subject_plus_offset as i32) };
             return;
         }
         let q_raw = query_offset.wrapping_sub(ctx.frame_base as u32);
@@ -422,18 +426,10 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
         // The extension's first reads: the word at the second hit and the residues before it in
         // the query (the left walk), the word in the subject. A prefetch never faults and has no
         // architectural effect (`wrapping_add` / `wrapping_sub`: no bound needed).
-        // SAFETY: `_mm_prefetch` needs only SSE, which every x86_64 target has, and never faults.
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            use core::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
-            let q_at = ctx.aa_seq.as_ptr().wrapping_add(1 + q_raw as usize);
-            _mm_prefetch(q_at as *const i8, _MM_HINT_T0);
-            _mm_prefetch(q_at.wrapping_sub(32) as *const i8, _MM_HINT_T0);
-            _mm_prefetch(
-                h.subject.as_ptr().wrapping_add(subject_offset as usize) as *const i8,
-                _MM_HINT_T0,
-            );
-        }
+        let q_at = ctx.aa_seq.as_ptr().wrapping_add(1 + q_raw as usize);
+        crate::utils::x_hint::prefetch(q_at);
+        crate::utils::x_hint::prefetch(q_at.wrapping_sub(32));
+        crate::utils::x_hint::prefetch(h.subject.as_ptr().wrapping_add(subject_offset as usize));
         let slot = b.n;
         debug_assert!(slot < b.len && b.len <= BATCH);
         // SAFETY: slot < b.len <= BATCH (a full batch is flushed below).
@@ -623,24 +619,16 @@ impl<M: TbxScore> XPairPar<M> {
                 .resize(offset_pairs_len, OffsetPair::default());
         }
         // LOSAT_X_TBXUNITMASK: a masked table has mask + 1 cells (`scan_unit_cells`).
-        let lo = group.q_min.wrapping_sub(chunk.length as u32 - 1);
-        let cells = C::of(lo, mask);
         let width = if C::MASKED {
             mask as usize + 1
         } else {
             x_unit_width(group, &chunk)
         };
-        if scratch.diag.capacity() < width
-            && x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length)
-        {
-            scratch.diag = Vec::with_capacity(x_mapped_len::<DiagStruct>(width));
-            SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
-        }
-        scratch.diag.clear();
-        scratch.diag.resize(width, DiagStruct::default());
+        let mapped = x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length);
+        let diag_offset = scratch.table(width, chunk.length, window, mapped);
 
         let h = XHitCtx {
-            diag_offset: window,
+            diag_offset,
             window,
             wordsize,
             lookup: sub,
@@ -650,6 +638,7 @@ impl<M: TbxScore> XPairPar<M> {
             x_dropoff_per_context: inp.x_dropoff_per_context,
             subject,
             subject_sent: if sent { subject_full } else { &[] },
+            sent_keys: self.x_unit_keys(sent),
             s_f_idx: unit.f,
             s_frame: s_frame.frame,
             s_idx: inp.s_idx,
@@ -657,6 +646,8 @@ impl<M: TbxScore> XPairPar<M> {
             sc: self.sc,
             query_batch: inp.query_batch(),
         };
+        // The unit's cells, as in `scan_unit_cells`.
+        let cells = C::of(h.x_unit_lo(group.q_min), mask);
         let mut b = XPendBatch {
             c: [XCand::default(); BATCH],
             n: 0,
@@ -665,96 +656,80 @@ impl<M: TbxScore> XPairPar<M> {
             early: 0,
         };
 
-        let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
-        let scan_interiors = tblastx_scan_interiors(chunk.length, None);
-        for (interior_start, interior_end) in scan_interiors {
-            let seq_ranges = clip_tblastx_seq_ranges_for_scan_interior(
-                &base_seq_ranges,
-                interior_start,
-                interior_end,
-                wordsize as usize,
-                subject.len(),
+        let seq_ranges = x_unit_seq_ranges(&chunk);
+        let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+        while scan_range[1] <= scan_range[2] {
+            let prev_scan_left = scan_range[1];
+            let hits = group.scan(
+                subject,
+                &seq_ranges,
+                &mut scratch.offset_pairs[..],
+                offset_array_size,
+                &mut scan_range,
+                h.bias(),
             );
-            if seq_ranges.is_empty() {
+            if hits == 0 && scan_range[1] == prev_scan_left {
+                break;
+            }
+            let diag_ptr = scratch.diag.as_mut_ptr();
+            let offset_pairs_ptr = scratch.offset_pairs.as_ptr();
+            // EXPERIMENT (LOSAT_X_TBXHITBF): the loop below, with the too-far and overlap
+            // outcomes taken without a branch (x_tbx_hitbf.rs).
+            if BF {
+                // SAFETY: as in `scan_unit_hits`; every candidate's cell is a cell of this
+                // unit's table.
+                unsafe {
+                    x_tbx_hitbf::x_hits_bf::<C, PF, STEP>(
+                        diag_ptr,
+                        offset_pairs_ptr,
+                        hits as usize,
+                        cells,
+                        width,
+                        window,
+                        wordsize,
+                        |cell, query_offset, subject_offset| {
+                            x_hit_batched::<S, _, SENT>(
+                                diag_ptr,
+                                cell,
+                                query_offset,
+                                subject_offset,
+                                &h,
+                                &mut b,
+                                init_hsps,
+                            );
+                        },
+                    )
+                };
                 continue;
             }
-            let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
-            while scan_range[1] <= scan_range[2] {
-                let prev_scan_left = scan_range[1];
-                let hits = group.scan(
-                    subject,
-                    &seq_ranges,
-                    &mut scratch.offset_pairs[..],
-                    offset_array_size,
-                    &mut scan_range,
-                );
-                if hits == 0 && scan_range[1] == prev_scan_left {
-                    break;
-                }
-                let diag_ptr = scratch.diag.as_mut_ptr();
-                let offset_pairs_ptr = scratch.offset_pairs.as_ptr();
-                // EXPERIMENT (LOSAT_X_TBXHITBF): the loop below, with the too-far and overlap
-                // outcomes taken without a branch (x_tbx_hitbf.rs).
-                if BF {
-                    // SAFETY: as in `scan_unit_hits`; every candidate's cell is a cell of this
-                    // unit's table.
+            for i in 0..hits as usize {
+                if PF && i + X_PREFETCH_AHEAD < hits as usize {
+                    // SAFETY: as in `scan_unit`.
                     unsafe {
-                        x_tbx_hitbf::x_hits_bf::<C, PF, STEP>(
-                            diag_ptr,
-                            offset_pairs_ptr,
-                            hits as usize,
-                            cells,
-                            width,
-                            window,
-                            wordsize,
-                            |cell, query_offset, subject_offset| {
-                                x_hit_batched::<S, _, SENT>(
-                                    diag_ptr,
-                                    cell,
-                                    query_offset,
-                                    subject_offset,
-                                    &h,
-                                    &mut b,
-                                    init_hsps,
-                                );
-                            },
-                        )
-                    };
-                    continue;
-                }
-                for i in 0..hits as usize {
-                    #[cfg(target_arch = "x86_64")]
-                    if PF && i + X_PREFETCH_AHEAD < hits as usize {
-                        // SAFETY: as in `scan_unit`.
-                        unsafe {
-                            let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
-                            let cell = cells.cell(ahead.q_off, ahead.s_off);
-                            core::arch::x86_64::_mm_prefetch(
-                                diag_ptr.wrapping_add(cell) as *const i8,
-                                core::arch::x86_64::_MM_HINT_T0,
-                            );
-                        }
+                        let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
+                        let cell = cells.cell(ahead.q_off, ahead.s_off);
+                        crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell));
                     }
-                    // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().
-                    let pair = unsafe { &*offset_pairs_ptr.add(i) };
-                    let query_offset = pair.q_off;
-                    let subject_offset = pair.s_off;
-                    let diag_coord = cells.cell(query_offset, subject_offset);
-                    debug_assert!(diag_coord < width, "unit diagonal outside its table");
-                    // SAFETY: diag_coord < width = scratch.diag.len() (as in `scan_unit`), and
-                    // every candidate's cell is such a cell of this unit.
-                    unsafe {
-                        x_hit_batched::<S, _, SENT>(
-                            diag_ptr,
-                            diag_coord,
-                            query_offset,
-                            subject_offset,
-                            &h,
-                            &mut b,
-                            init_hsps,
-                        )
-                    };
                 }
+                // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().
+                let pair = unsafe { &*offset_pairs_ptr.add(i) };
+                let query_offset = pair.q_off;
+                let subject_offset = pair.s_off;
+                let diag_coord = cells.cell(query_offset, subject_offset);
+                debug_assert!(diag_coord < width, "unit diagonal outside its table");
+                // SAFETY: diag_coord < width <= scratch.diag.len() (as in `scan_unit`), and
+                // every candidate's cell is such a cell of this unit.
+                unsafe {
+                    x_hit_batched::<S, _, SENT>(
+                        diag_ptr,
+                        diag_coord,
+                        query_offset,
+                        subject_offset,
+                        &h,
+                        &mut b,
+                        init_hsps,
+                    )
+                };
             }
         }
         if b.n > 0 {

@@ -5,12 +5,19 @@
 //! instead (no memory mapping), so that the same reader code serves native
 //! builds and WebAssembly, and the threads of a search read a file at the same
 //! time: `std`'s positioned read, and WASI's `fd_pread` through `rustix`, which
-//! `std` gives in no stable form. Only this file differs by platform.
+//! `std` gives in no stable form. Only this file differs by platform; it also
+//! grows the process's table of open files before a search's threads start
+//! (`reserve_descriptors`; deltablast's domain database is prepared while the
+//! pool of the search runs, the CLI's too, and its files are in the room of
+//! `-db`; blastn's `-filtering_db` repeat database opens before the threads
+//! start, and the table holds the larger of its room and the search's own
+//! database's).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use super::SeqDbError;
+use crate::utils::files_read::failed;
 
 /// The memory page of NCBI's mapping of a database file: 4 KiB, the page of the oracle platform
 /// (Linux x86-64) and the smallest of the systems NCBI BLAST+ runs on. NCBI maps a file whole
@@ -224,19 +231,21 @@ impl DbFile {
     /// Opens `path`, a file whose caller found it a regular file (`alias::exists`, as
     /// `isam::index_exists` does for both files of an ISAM), for reading: [`DbFile::open`] after
     /// its test, which the file then needs no second time. A file that cannot be opened is
-    /// [`SeqDbError::Open`], one whose first byte cannot be read [`SeqDbError::Map`].
+    /// [`SeqDbError::Open`], one whose first byte cannot be read [`SeqDbError::Map`]. The one
+    /// opening of a database's file, which records it for a session's call before its first read,
+    /// and marks the record where the system refuses the file, there or in a later read
+    /// (`utils::files_read`).
     pub(super) fn open_existing(path: &Path) -> Result<Self, SeqDbError> {
         let file = File::open(path).map_err(|source| SeqDbError::Open {
             path: path.to_path_buf(),
-            source,
+            source: failed(source),
         })?;
-        let len = file
-            .metadata()
-            .map_err(|source| SeqDbError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?
-            .len();
+        let len =
+            crate::utils::files_read::metadata_of(path, || file.metadata(), std::fs::Metadata::len)
+                .map_err(|source| SeqDbError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
         #[cfg(all(test, target_os = "linux"))]
         let file = refused_reads::handle(path, file);
         Self::opened(path, file, len)
@@ -261,7 +270,7 @@ impl DbFile {
                 .map_err(|source| SeqDbError::Map {
                     path: path.to_path_buf(),
                     len,
-                    source,
+                    source: failed(source),
                 })?;
         }
         Ok(opened)
@@ -352,7 +361,7 @@ impl DbFile {
         self.read_exact_at_impl(buf, offset)
             .map_err(|source| SeqDbError::Read {
                 path: self.path.clone(),
-                source,
+                source: failed(source),
             })
     }
 
@@ -367,7 +376,7 @@ impl DbFile {
             self.read_exact_at_impl(&mut buf[..held], offset)
                 .map_err(|source| SeqDbError::Read {
                     path: self.path.clone(),
-                    source,
+                    source: failed(source),
                 })?;
         }
         buf[held..].fill(0);
@@ -544,6 +553,8 @@ impl DbFile {
     #[cfg(unix)]
     fn read_exact_at_impl(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
         use std::os::unix::fs::FileExt;
+        #[cfg(all(test, target_os = "linux"))]
+        failing_ranges::check(&self.path, offset, buf.len())?;
         self.file.read_exact_at(buf, offset)
     }
 
@@ -568,6 +579,56 @@ impl DbFile {
         Ok(())
     }
 }
+
+// No NCBI counterpart: NCBI's threads also open the files of a search at their first use (a
+// volume's at its first read, `x_OpenSeqFile`, `x_OpenHdrFile`); this only moves the system's
+// growth of the process's table of open files for the files that a search opens whatever its hits,
+// at their first use while its threads run (`SeqDb::on_demand_files`), to before the threads
+// start.
+/// Grows the process's table of open files to hold the next `more` openings from the lowest free
+/// descriptor on, before a search's threads start (`SeqDb::reserve_on_demand_files`; those of a
+/// library call's run pool also start at the search, after it: `utils::threading::with_run_pool`;
+/// deltablast's domain database is prepared while the pool of a search runs, the CLI's too, and
+/// the room of `-db` holds its files: `seqdb::DOMAIN_FILES`; blastn's `-filtering_db` repeat
+/// database opens before the threads start, `RepeatFilter::open_before_threads`), and leaves no
+/// file open. Linux grows a table that threads share only after an RCU grace period (the kernel's
+/// `expand_fdtable`): the threads of a search waited ~100 ms at an opening past fd 63.
+/// Nothing is reserved past the limit of open files (`RLIMIT_NOFILE`); a failure reserves
+/// nothing, and the openings then grow the table as without the call.
+#[cfg(unix)]
+pub(crate) fn reserve_descriptors(more: usize) {
+    use rustix::io::fcntl_dupfd_cloexec;
+    use std::os::fd::AsRawFd;
+    let Some(above) = more.checked_sub(1).and_then(|n| u64::try_from(n).ok()) else {
+        return;
+    };
+    // The lowest free descriptor, which the next opening takes.
+    let Ok(low) = fcntl_dupfd_cloexec(rustix::stdio::stdin(), 0) else {
+        return;
+    };
+    let Ok(first) = u64::try_from(low.as_raw_fd()) else {
+        return;
+    };
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile)
+        .current
+        .unwrap_or(u64::MAX);
+    let Ok(last) = i32::try_from(first.saturating_add(above).min(limit.saturating_sub(1))) else {
+        return;
+    };
+    if last > low.as_raw_fd() {
+        // A descriptor at `last` makes the system grow the table to hold it; both close here.
+        drop(fcntl_dupfd_cloexec(&low, last));
+    }
+}
+
+/// No table of open files to grow before a search's threads start.
+#[cfg(not(unix))]
+pub(crate) fn reserve_descriptors(_more: usize) {}
+
+/// `reserve_descriptors` on Linux, in a child process of its own.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "file_reserve_tests.rs"]
+mod reserve_tests;
 
 /// One positioned read of `file`: the threads of a search read a file at the same time.
 #[cfg(windows)]
@@ -597,3 +658,11 @@ fn read_at(_: &File, _: &mut [u8], _: u64) -> std::io::Result<usize> {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "file_refused_reads_tests.rs"]
 pub(crate) mod refused_reads;
+
+/// The tests' failing byte ranges: a read of `DbFile` that overlaps a range registered for its
+/// path fails (`SeqDbError::Read` through `DbFile::read_exact_at`, naming the lowest such range),
+/// and the reads of a watched path are counted. Unlike `refused_reads`, which can fail only the
+/// bytes past a shorter file's end, it fails a middle range of a file whose later bytes read.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "file_failing_ranges_tests.rs"]
+pub(crate) mod failing_ranges;

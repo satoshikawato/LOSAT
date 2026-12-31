@@ -5,8 +5,8 @@
 //! failed to write output`, status 6 (Owner decisions RGCUT-1, 2026-12-04, Q-RGCUT=A, and
 //! 「失敗時は exit 6 に直す」, 2026-12-05, Q-WQA3=A). LOSAT saves each file at
 //! the same point among the report's writes (`algorithm::psiblast::pssm_save`), so a PSSM file that is
-//! also a report stream gets NCBI's bytes. The runs need Linux's `/dev/full` (every write fails with
-//! ENOSPC) and `/dev/stdout`.
+//! also a report stream gets NCBI's bytes. Most runs need Linux's `/dev/full` (every write fails with
+//! ENOSPC) or its `/dev/stdout`; the PSSM that goes into the run's own pipe is tested on every Unix.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:319-321
 
@@ -541,6 +541,39 @@ fn a_pssm_file_that_is_a_report_stream_gets_the_pssm_where_ncbi_saves_it() {
     assert!(std::fs::read(&same).unwrap() == asn);
 }
 
+// NCBI 2.17.0: `-out_pssm /dev/stdout` with the standard output a pipe writes the PSSM into that pipe
+// (Linux). macOS gives the name another device and inode than the pipe's own
+// (`algorithm::psiblast::pssm::descriptor_metadata`), and LOSAT refused it there as a named pipe. The
+// report goes to a file, so the pipe holds the PSSM alone.
+#[cfg(unix)]
+#[test]
+fn a_pssm_file_that_names_the_runs_own_pipe_goes_into_it() {
+    let (_base, dir, home) = scratch("own_pipe");
+    let report = dir.join("report");
+    let run = |pssm: &str| {
+        let output = losat_psiblast(&home)
+            .args(["-query", "tests/fasta/psiblast/q1b_gi.faa"])
+            .args(["-subject", "tests/fasta/psiblast/q1_subj_ids.faa"])
+            .args(["-num_threads", "1", "-save_pssm_after_last_round"])
+            .args(["-outfmt", "6", "-out", path(&report)])
+            .args(["-out_pssm", pssm])
+            .output()
+            .expect("run LOSAT CLI");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{pssm}: {error}");
+        assert!(error.is_empty(), "{pssm}: {error}");
+        (output.stdout, std::fs::read(&report).unwrap())
+    };
+    let file = dir.join("p.asn");
+    let (stdout, table) = run(path(&file));
+    assert!(stdout.is_empty());
+    let pssm = std::fs::read(&file).unwrap();
+    assert!(!pssm.is_empty() && !table.is_empty());
+    for name in ["/dev/stdout", "/dev/fd/1"] {
+        assert!(run(name) == (pssm.clone(), table.clone()), "{name}");
+    }
+}
+
 // NCBI 2.17.0 (the same run with -outfmt 5, -out_pssm or
 // -out_ascii_pssm /dev/stdout, strace): NCBI saves the PSSM after the query's XML report, before
 // the epilog writes `m_SerialXmlEnd` and a newline (blast_format.cpp:2242), when the report's first 8,192
@@ -589,6 +622,42 @@ fn an_xml_report_gets_the_pssm_before_its_end() {
         run(&ascii_args, Some(&stdout)) == file,
         "-out_ascii_pssm: a file"
     );
+}
+
+/// The `Iteration`s of an XML report, each without its number, and what follows the last.
+#[cfg(target_os = "linux")]
+fn iterations(report: &str) -> (Vec<&str>, &str) {
+    let (rest, end) = report.rsplit_once("</Iteration>\n").unwrap();
+    let texts = rest.split("</Iteration>\n");
+    let texts = texts.map(|text| text.split_once("</Iteration_iter-num>\n").unwrap().1);
+    (texts.collect(), end)
+}
+
+// PD-LOSAT-NCBI-DEFECTS exception #2513: the second query has 1,025 letters and the first has
+// reported it. NCBI 2.17.0 ends after its first round with `BLAST engine error: Cannot get sequence
+// data`, exit status 3; LOSAT writes both rounds, as NCBI does with the two queries in the other
+// order (row db.xmllong.ps.1025.ab.5).
+#[cfg(target_os = "linux")]
+#[test]
+fn an_xml_report_goes_on_where_ncbi_cannot_read_a_long_query() {
+    let (_base, _files, home) = scratch("long_query");
+    let other_order = String::from_utf8(ncbi_out("db.xmllong.ps.1025.ab.5")).unwrap();
+    let (ncbi, ncbi_end) = iterations(&other_order);
+    for threads in ["1", "4"] {
+        let output = losat_psiblast(&home)
+            .args(["-db", "tests/db_search/psi_xml_long/p1025"])
+            .args(["-query", "tests/db_search/psi_xml_long/p1025_ba.faa"])
+            .args(["-parse_deflines", "-num_iterations", "2"])
+            .args(["-outfmt", "5", "-num_threads", threads])
+            .output()
+            .expect("run LOSAT CLI");
+        assert_eq!(output.status.code(), Some(0), "{threads}");
+        assert!(output.stderr.is_empty(), "{threads}");
+        let report = String::from_utf8(output.stdout).unwrap();
+        let (own, end) = iterations(&report);
+        assert_eq!(own, [ncbi[2], ncbi[3], ncbi[0], ncbi[1]], "{threads}");
+        assert_eq!(end, ncbi_end, "{threads}");
+    }
 }
 
 // NCBI 2.17.0: in iterative XML2 and JSON (-outfmt 13..16), CBlastFormat holds each query's

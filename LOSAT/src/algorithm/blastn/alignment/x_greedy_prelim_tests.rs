@@ -56,10 +56,10 @@ fn x_unpack_ncbi2na_gives_the_resolved_bases() {
                 .collect::<Vec<u8>>(),
         );
         assert_eq!(x_unpack_ncbi2na(&packed, len), codes, "length {len}");
-        let subject = XPrelimSubject::new(true, &packed);
+        let subject = XPrelimSubject::new(true);
         for pool in [None, Some(&POOL)] {
             if len >= 4 {
-                let tail = XPrelimChunkCopy::new(pool);
+                let tail = XPrelimChunkCopy::new(&packed[1..], pool);
                 assert_eq!(
                     subject.chunk(&tail, 4, len - 4).expect("enabled"),
                     &codes[4..]
@@ -72,13 +72,13 @@ fn x_unpack_ncbi2na_gives_the_resolved_bases() {
                 );
             }
             if len >= 9 {
-                let inner = XPrelimChunkCopy::new(pool);
+                // The bytes of letters 4..9 and the byte after them, as the chunk holds them.
+                let held = &packed[1..(9 / 4 + 1).min(packed.len())];
+                let inner = XPrelimChunkCopy::new(held, pool);
                 assert_eq!(subject.chunk(&inner, 4, 5).expect("enabled"), &codes[4..9]);
             }
-            let off = XPrelimChunkCopy::new(pool);
-            assert!(XPrelimSubject::new(false, &packed)
-                .chunk(&off, 0, len)
-                .is_none());
+            let off = XPrelimChunkCopy::new(&packed, pool);
+            assert!(XPrelimSubject::new(false).chunk(&off, 0, len).is_none());
         }
     }
 }
@@ -102,12 +102,12 @@ fn a_chunk_copy_holds_the_chunk_s_bases_in_both_arms() {
         .collect();
     let (packed, codes) = x_random_subject(X_MAPPED_FROM + 8, 0x0DDB_1A5E_5BAD_5EED);
     static POOL: XPool<u8> = XPool::new(|| 64 << 20);
-    let subject = XPrelimSubject::new(true, &packed);
+    let subject = XPrelimSubject::new(true);
     for &len in &lens {
         let need = len.div_ceil(COMPRESSION_RATIO) * COMPRESSION_RATIO;
         for pool in [None, Some(&POOL)] {
             for chunk_offset in [0usize, 4] {
-                let copy = XPrelimChunkCopy::new(pool);
+                let copy = XPrelimChunkCopy::new(&packed[chunk_offset / COMPRESSION_RATIO..], pool);
                 let got = subject.chunk(&copy, chunk_offset, len).expect("enabled");
                 assert!(
                     got == &codes[chunk_offset..chunk_offset + len],
@@ -134,7 +134,7 @@ fn a_chunk_copy_holds_the_chunk_s_bases_in_both_arms() {
 fn a_pooled_chunk_copy_overwrites_what_its_buffer_held() {
     let len = X_MAPPED_FROM + X_MAPPED_FROM / 2 + 1;
     let (packed, codes) = x_random_subject(len + 4, 0x5EED_00C0_FFEE_0001);
-    let subject = XPrelimSubject::new(true, &packed);
+    let subject = XPrelimSubject::new(true);
     static LONGER: XPool<u8> = XPool::new(|| 64 << 20);
     static SHORTER: XPool<u8> = XPool::new(|| 64 << 20);
     let mut longer = vec![0xFFu8; 4 << 20];
@@ -143,7 +143,7 @@ fn a_pooled_chunk_copy_overwrites_what_its_buffer_held() {
     for (pool, stale) in [(&LONGER, &mut longer), (&SHORTER, &mut shorter)] {
         let addr = stale.as_ptr() as usize;
         assert_eq!(pool.give(stale), X_MAPPED_ALLOCATOR);
-        let copy = XPrelimChunkCopy::new(Some(pool));
+        let copy = XPrelimChunkCopy::new(&packed[1..], Some(pool));
         let got = subject.chunk(&copy, 4, len).expect("enabled");
         assert_eq!(got.len(), len);
         assert!(got == &codes[4..4 + len], "stale bytes left in the copy");
@@ -167,19 +167,19 @@ fn a_pooled_chunk_copy_overwrites_what_its_buffer_held() {
 fn a_chunk_copy_goes_back_only_when_pooled_and_from_1_mib() {
     let len = 2 * X_MAPPED_FROM;
     let (packed, _) = x_random_subject(len, 0xB0B0_CAFE_F00D_0001);
-    let subject = XPrelimSubject::new(true, &packed);
+    let subject = XPrelimSubject::new(true);
     static POOL: XPool<u8> = XPool::new(|| 64 << 20);
     // Without the pool: a `Vec`, freed. A copy made with `None` holds no pool, so this cannot
     // give to `POOL`; it shows that the `None` arm gives nothing, not that `LOSAT_X_BNMAPPED=0`
     // makes `None`: that is the wiring in `blast_engine/prelim_subject.rs` (`chunk_hsp_list`:
-    // `XPrelimChunkCopy::new(super::x_bn_mapped().then_some(&X_BYTES))`), which this unit test
+    // `XPrelimChunkCopy::new(s_seq_packed, super::x_bn_mapped().then_some(&X_BYTES))`), which this unit test
     // does not cover (the switch is read once per process, and `X_BYTES` is shared by the tests).
-    let plain = XPrelimChunkCopy::new(None);
+    let plain = XPrelimChunkCopy::new(&packed, None);
     subject.chunk(&plain, 0, len).expect("enabled");
     drop(plain);
     assert_eq!(POOL.x_idle_count(), 0);
     // Below 1 MiB (its reserve of `4 * ceil(len / 4)` bytes): not pooled.
-    let small = XPrelimChunkCopy::new(Some(&POOL));
+    let small = XPrelimChunkCopy::new(&packed, Some(&POOL));
     subject
         .chunk(&small, 0, X_MAPPED_FROM - 4)
         .expect("enabled");
@@ -187,11 +187,11 @@ fn a_chunk_copy_goes_back_only_when_pooled_and_from_1_mib() {
     assert_eq!(POOL.x_idle_count(), 0);
     assert_eq!(POOL.x_lent_count(), 0);
     // No fenced call: no copy, nothing given.
-    drop(XPrelimChunkCopy::new(Some(&POOL)));
+    drop(XPrelimChunkCopy::new(&packed, Some(&POOL)));
     assert_eq!(POOL.x_idle_count(), 0);
     // From 1 MiB on (its reserve crosses at `X_MAPPED_FROM - 3` bases): pooled.
     for bases in [X_MAPPED_FROM - 3, len] {
-        let pooled = XPrelimChunkCopy::new(Some(&POOL));
+        let pooled = XPrelimChunkCopy::new(&packed, Some(&POOL));
         let addr = subject.chunk(&pooled, 0, bases).expect("enabled").as_ptr() as usize;
         drop(pooled);
         assert_eq!(
@@ -279,8 +279,13 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
                 .into_iter()
                 .flat_map(|scores| [(scores, None), (scores, Some(&POOL))])
         {
-            let subject = XPrelimSubject::new(true, &packed);
-            let chunk_copy = XPrelimChunkCopy::new(pool);
+            let subject = XPrelimSubject::new(true);
+            // The chunk's bytes as the chunk's search holds them (`SubjectChunk::packed_range`).
+            let held = (chunk_offset + subject_len) / COMPRESSION_RATIO + 1;
+            let chunk_copy = XPrelimChunkCopy::new(
+                &packed[chunk_offset / COMPRESSION_RATIO..held.min(packed.len())],
+                pool,
+            );
             let (mut windows, mut copy) = (GreedyAlignScratch::new(), GreedyAlignScratch::new());
             for &(q_off, s_seed) in &seeds {
                 if s_seed < chunk_offset || s_seed >= chunk_offset + subject_len {
@@ -398,8 +403,9 @@ fn fenced_calls_on_pooled_copies_read_only_the_chunk() {
             start: 0,
             len: query.len() as i32,
         };
-        let prelim = XPrelimSubject::new(true, &packed);
-        let chunk_copy = XPrelimChunkCopy::new(Some(&POOL));
+        let prelim = XPrelimSubject::new(true);
+        let chunk_copy =
+            XPrelimChunkCopy::new(&packed[chunk_offset / COMPRESSION_RATIO..], Some(&POOL));
         let (mut windows, mut whole) = (GreedyAlignScratch::new(), GreedyAlignScratch::new());
         let got = prelim.score_only(
             &chunk_copy,
@@ -447,5 +453,70 @@ fn fenced_calls_on_pooled_copies_read_only_the_chunk() {
             assert_eq!(POOL.x_idle_count(), 1);
             assert_eq!(POOL.x_lent_count(), 0);
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:254-258, 276
+// A hard range that ends past the subject's letters, in its last packed byte: its chunk is as long
+// as the range, so the chunk's copy that an alignment past the window reads holds the range's
+// letters (a copy of the subject's letters alone is too short for `right_of`, a panic).
+#[test]
+fn score_only_of_a_hard_chunk_reads_the_letters_past_the_subject() {
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let text: Vec<u8> = (0..2504)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            b"ACGT"[(state % 4) as usize]
+        })
+        .collect();
+    let packed = encode_subject_ncbi2na_packed(&text);
+    let codes = x_unpack_ncbi2na(&packed, 2504);
+    // A deletion past the middle keeps the greedy band wide enough to read on to the end.
+    let mut query = codes.clone();
+    query.remove(1250);
+    let context = ContextQuery {
+        buf: &query,
+        start: 0,
+        len: query.len() as i32,
+    };
+    // The stored bytes of a subject of 2,501 to 2,503 letters.
+    let packed = &packed[..626];
+    for right in 2502..=2504 {
+        let subject = XPrelimSubject::new(true);
+        let chunk_copy = XPrelimChunkCopy::new(packed, None);
+        let fences = x_fence::x_fence_count();
+        let got = subject.score_only(
+            &chunk_copy,
+            0,
+            right,
+            (100, 200),
+            context,
+            150,
+            150,
+            1,
+            -2,
+            0,
+            0,
+            20,
+            &mut GreedyAlignScratch::new(),
+        );
+        assert_ne!(x_fence::x_fence_count(), fences, "the window is left");
+        let want = x_greedy_gapped_alignment_score_only(
+            &codes,
+            context,
+            right,
+            150,
+            150,
+            1,
+            -2,
+            0,
+            0,
+            20,
+            &mut GreedyAlignScratch::new(),
+        );
+        assert!(want.is_some());
+        assert_eq!(got, want, "range to {right}");
     }
 }

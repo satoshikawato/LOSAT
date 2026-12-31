@@ -36,9 +36,10 @@ Contents:
   1. Crates (Cargo dependencies)
   2. The Rust standard library, linked into every build
   3. wasi-libc, linked into the WASI builds and LOSAT Web
-  4. What zig links into the Linux wheels of pylosat
-  5. NOTICE files of Apache-2.0 crates
-  6. Apache License, Version 2.0
+  4. What zig links into the Linux files
+  5. Microsoft's C runtime in losat.exe
+  6. NOTICE files of Apache-2.0 crates
+  7. Apache License, Version 2.0
 
 
 1. CRATES (Cargo dependencies)
@@ -258,7 +259,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-NOTICE: see section 5, NOTICE 1 (shared by 7 crates)
+NOTICE: see section 6, NOTICE 1 (shared by 7 crates)
 
 ================================================================================
 arrow-buffer 60.1.0
@@ -273,7 +274,7 @@ Apache License 2.0: the full text is at the end of this file.
 arrow-array/src/delta.rs: MIT
 This file is derived from the chronoutil crate. The full MIT license
 text is in arrow-array/LICENSE-MIT.
-NOTICE: see section 5, NOTICE 1 (shared by 7 crates)
+NOTICE: see section 6, NOTICE 1 (shared by 7 crates)
 
 ================================================================================
 arrow-cmp 60.1.0
@@ -288,7 +289,7 @@ Apache License 2.0: the full text is at the end of this file.
 arrow-array/src/delta.rs: MIT
 This file is derived from the chronoutil crate. The full MIT license
 text is in arrow-array/LICENSE-MIT.
-NOTICE: see section 5, NOTICE 1 (shared by 7 crates)
+NOTICE: see section 6, NOTICE 1 (shared by 7 crates)
 
 ================================================================================
 arrow-data 60.1.0
@@ -303,7 +304,7 @@ Apache License 2.0: the full text is at the end of this file.
 arrow-array/src/delta.rs: MIT
 This file is derived from the chronoutil crate. The full MIT license
 text is in arrow-array/LICENSE-MIT.
-NOTICE: see section 5, NOTICE 1 (shared by 7 crates)
+NOTICE: see section 6, NOTICE 1 (shared by 7 crates)
 
 ================================================================================
 arrow-ipc 60.1.0
@@ -318,7 +319,7 @@ Apache License 2.0: the full text is at the end of this file.
 arrow-array/src/delta.rs: MIT
 This file is derived from the chronoutil crate. The full MIT license
 text is in arrow-array/LICENSE-MIT.
-NOTICE: see section 5, NOTICE 1 (shared by 7 crates)
+NOTICE: see section 6, NOTICE 1 (shared by 7 crates)
 
 ================================================================================
 arrow-schema 60.1.0
@@ -333,7 +334,7 @@ Apache License 2.0: the full text is at the end of this file.
 arrow-array/src/delta.rs: MIT
 This file is derived from the chronoutil crate. The full MIT license
 text is in arrow-array/LICENSE-MIT.
-NOTICE: see section 5, NOTICE 1 (shared by 7 crates)
+NOTICE: see section 6, NOTICE 1 (shared by 7 crates)
 
 ================================================================================
 arrow-select 60.1.0
@@ -348,7 +349,7 @@ Apache License 2.0: the full text is at the end of this file.
 arrow-array/src/delta.rs: MIT
 This file is derived from the chronoutil crate. The full MIT license
 text is in arrow-array/LICENSE-MIT.
-NOTICE: see section 5, NOTICE 1 (shared by 7 crates)
+NOTICE: see section 6, NOTICE 1 (shared by 7 crates)
 
 ================================================================================
 bitflags 2.13.2
@@ -1443,7 +1444,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-jiff 1.0.2
+jiff 1.1.1
 License: Unlicense OR MIT (used under MIT)
 Repository: https://github.com/BurntSushi/jiff
 Linked into: losat CLI (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64, WASI, WASI threads); pylosat wheel (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64); LOSAT Web (both reactors)
@@ -1473,7 +1474,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-jiff-core 1.0.2
+jiff-core 1.1.1
 License: Unlicense OR MIT (used under MIT)
 Repository: https://github.com/BurntSushi/jiff
 Linked into: losat CLI (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64, WASI, WASI threads); pylosat wheel (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64); LOSAT Web (both reactors)
@@ -1503,7 +1504,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-libbz2-rs-sys 0.2.6
+libbz2-rs-sys 0.2.8
 License: bzip2-1.0.6
 Repository: https://github.com/trifectatechfoundation/libbzip2-rs
 Linked into: losat CLI (all 7 targets); pylosat wheel (all 5 targets); LOSAT Web (both reactors)
@@ -1560,7 +1561,7 @@ bzip2/libbzip2 version 1.1.0 of 6 September 2010
 --------------------------------------------------------------------------
 
 ================================================================================
-libc 0.2.191
+libc 0.2.192
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/rust-lang/libc
 Linked into: losat CLI (all 7 targets); pylosat wheel (all 5 targets); LOSAT Web (both reactors)
@@ -1627,7 +1628,7 @@ As a contributor, you agree that your code can be used under either the MIT
 license or the Apache-2.0 license:
 
 ------------------------------------------------------------------------------
-[The Apache License 2.0 text of this file is printed once, in section 6.]
+[The Apache License 2.0 text of this file is printed once, in section 7.]
 ------------------------------------------------------------------------------
 
 This Rust library contains the following copyrights:
@@ -2096,7 +2097,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-rustc-hash 2.1.4
+rustc-hash 2.1.5
 License: Apache-2.0 OR MIT (used under MIT)
 Repository: https://github.com/rust-lang/rustc-hash
 Linked into: losat CLI (all 7 targets); pylosat wheel (all 5 targets); LOSAT Web (both reactors)
@@ -3171,7 +3172,7 @@ DEALINGS IN THE SOFTWARE.
 compiler_builtins (compiler-rt routines)
 License: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)
 Linked into: every build
-Note: the standard library links the compiler_builtins crate, Rust's port of LLVM compiler-rt's builtins and of libm routines (authors: Jorge Aparicio and contributors). Its license file (library/compiler-builtins/LICENSE.txt of rust 1.92.0) is printed below, but for the text of the Apache License 2.0, which is printed once, in section 6. The LLVM exception of the Apache License 2.0 lifts sections 4(a), 4(b) and 4(d) for portions embedded in object code.
+Note: the standard library links the compiler_builtins crate, Rust's port of LLVM compiler-rt's builtins and of libm routines (authors: Jorge Aparicio and contributors). Its license file (library/compiler-builtins/LICENSE.txt of rust 1.92.0) is printed below, but for the text of the Apache License 2.0, which is printed once, in section 7. The LLVM exception of the Apache License 2.0 lifts sections 4(a), 4(b) and 4(d) for portions embedded in object code.
 
 --- LICENSE.txt ---
 
@@ -3210,7 +3211,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ------------------------------------------------------------------------------
-[The Apache License 2.0 text of this file is printed once, in section 6.]
+[The Apache License 2.0 text of this file is printed once, in section 7.]
 
 
 ---- LLVM Exceptions to the Apache 2.0 License ----
@@ -3644,10 +3645,11 @@ Linked into: losat CLI (WASI targets: WASI, WASI threads); LOSAT Web (both react
 Note: Doug Lea's dlmalloc is released to the public domain (CC0-1.0, http://creativecommons.org/publicdomain/zero/1.0/, as stated in dlmalloc/src/malloc.c); no notice is required.
 
 
-4. WHAT ZIG LINKS INTO THE LINUX WHEELS OF PYLOSAT
+4. WHAT ZIG LINKS INTO THE LINUX FILES
 
-The Linux wheels of pylosat are linked by zig 0.17.1 (`maturin build --zig`), so that they
-run on glibc 2.17 and later. zig links in LLVM's libunwind, and can link functions of its own
+The Linux wheels of pylosat (`maturin build --zig`) and, from v0.3.0 on, the Linux archives of the
+GitHub release (`cargo zigbuild`) are linked by zig 0.17.1, so that they run on glibc 2.17 and
+later. zig links in LLVM's libunwind, and can link functions of its own
 compiler_rt. It also compiles glibc's small static parts (stat64, fstat64, lstat64, atexit and
 the like, which a shared libc leaves to libc_nonshared.a); their files carry glibc's exception that
 permits linking them into any program and distributing it without restriction, so they need no
@@ -3657,8 +3659,8 @@ notice.
 LLVM libunwind (zig's lib/libunwind)
 License: Apache-2.0 WITH LLVM-exception
 Repository: https://github.com/llvm/llvm-project (libunwind/)
-Linked into: pylosat wheel (Linux x86-64, Linux aarch64)
-Note: zig links it into the Linux wheels in place of libgcc_s (Rust's panics and backtraces call it); the file also holds the legacy University of Illinois/NCSA and MIT licenses of the code contributed before 2019.
+Linked into: losat CLI (Linux x86-64, Linux aarch64); pylosat wheel (Linux x86-64, Linux aarch64)
+Note: zig links it into the Linux files in place of libgcc_s (Rust's panics and backtraces call it); the file also holds the legacy University of Illinois/NCSA and MIT licenses of the code contributed before 2019.
 
 --- lib/libunwind/LICENSE.TXT ---
 
@@ -3666,7 +3668,7 @@ Note: zig links it into the Linux wheels in place of libgcc_s (Rust's panics and
 The LLVM Project is under the Apache License v2.0 with LLVM Exceptions:
 ==============================================================================
 
-[The Apache License 2.0 text of this file is printed once, in section 6.]
+[The Apache License 2.0 text of this file is printed once, in section 7.]
 
 
 ---- LLVM Exceptions to the Apache 2.0 License ----
@@ -3778,7 +3780,7 @@ THE SOFTWARE.
 zig (compiler_rt and the other code zig links)
 License: MIT
 Repository: https://ziglang.org
-Linked into: pylosat wheel (Linux x86-64, Linux aarch64)
+Linked into: losat CLI (Linux x86-64, Linux aarch64); pylosat wheel (Linux x86-64, Linux aarch64)
 
 --- LICENSE ---
 
@@ -3805,7 +3807,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-5. NOTICE FILES OF APACHE-2.0 CRATES (Apache License 2.0, section 4(d))
+5. MICROSOFT'S C RUNTIME IN LOSAT.EXE
+
+From v0.3.0 on, losat.exe of the GitHub release holds the parts of Microsoft's C runtime that it uses,
+from the static libraries of Visual Studio (libcmt, libvcruntime) and of the Windows SDK (libucrt), so
+that it needs no Visual C++ Redistributable. They are Microsoft's, under the license terms of those two
+products, and not under LOSAT's license. The Windows wheel of pylosat does not hold them.
+
+
+6. NOTICE FILES OF APACHE-2.0 CRATES (Apache License 2.0, section 4(d))
 
 ================================================================================
 NOTICE 1: the NOTICE file of arrow-array 60.1.0, arrow-buffer 60.1.0, arrow-cmp 60.1.0, arrow-data 60.1.0, arrow-ipc 60.1.0, arrow-schema 60.1.0, arrow-select 60.1.0
@@ -3825,7 +3835,7 @@ This product includes software from the compact-thrift project (Apache 2.0)
  * https://github.com/jhorstmann/compact-thrift
 
 
-6. APACHE LICENSE, VERSION 2.0
+7. APACHE LICENSE, VERSION 2.0
 
 ================================================================================
 Apache License, Version 2.0 (the text the entries above refer to)

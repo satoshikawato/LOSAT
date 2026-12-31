@@ -373,6 +373,41 @@ def test_an_error_holds_the_bytes_that_the_command_line_writes(losat_fails):
     assert refused.value.message_bytes == str(refused.value).encode()
 
 
+def test_a_tool_that_fails_carries_what_it_wrote(losat_exit, tmp_path):
+    # NCBI's blastdbcmd writes the records of the ids of a batch that it finds, `Skipped` for one
+    # that it does not find, and ends with exit status 1 (NCBI BLAST+ 2.17.0); pylosat raises
+    # `SearchError` for the exit status, with both streams.
+    batch = tmp_path / "batch.txt"
+    batch.write_bytes(b"XP_000001.1\nnosuchid\nP99999.2\n")
+    database = engine_file("blastdbcmd/db/p5")
+    words = ("-db", database, "-entry_batch", str(batch), "-outfmt", "%a")
+    status, stdout, stderr = losat_exit("blastdbcmd", *words)
+    assert (status, stderr) == (1, b"Error: [blastdbcmd] Skipped NOSUCHID\n")
+    assert stdout.startswith(b"XP_000001.1\n")
+    with pytest.raises(pylosat.SearchError) as raised:
+        pylosat.blastdbcmd(*words)
+    error = raised.value
+    assert (error.output_bytes, error.diagnostics_bytes) == (stdout, stderr)
+    assert error.message_bytes == stderr.rstrip(b"\n")
+    assert error.reports == []
+    # The batch as standard input.
+    with pytest.raises(pylosat.SearchError) as piped:
+        pylosat.blastdbcmd(
+            "-db", database, "-entry_batch", "-", "-outfmt", "%a", input=batch.read_bytes()
+        )
+    assert (piped.value.output_bytes, piped.value.diagnostics_bytes) == (stdout, stderr)
+    # An argument that NCBI's reader refuses: the tool writes the refusal to its standard error,
+    # which is the message without its last newlines.
+    words = ("-dbtype", "neither")
+    status, stdout, stderr = losat_exit("makeblastdb", *words)
+    assert status == 1
+    with pytest.raises(pylosat.ArgumentError) as refused:
+        pylosat.makeblastdb(*words)
+    error = refused.value
+    assert (error.output_bytes, error.diagnostics_bytes, error.reports) == (stdout, stderr, [])
+    assert error.message_bytes == stderr.rstrip(b"\n")
+
+
 def test_psiblast_is_a_program():
     assert "psiblast" in pylosat.PROGRAMS
     flags = {parameter.flag for parameter in pylosat.describe("psiblast").parameters}
@@ -406,3 +441,57 @@ def test_a_phi_pattern_search_is_the_command_lines(losat):
         assert [hsp.occurrence for hsp in typed] == [hsp.occurrence for hsp in hsps]
     with pytest.raises(TypeError, match="phi_pattern"):
         pylosat.Search("psiblast", phi_pattern=pattern)
+
+
+PROFILES = ENGINE_TESTS / "fixtures/makeprofiledb"
+
+
+def database_files(folder: Path) -> dict[str, bytes]:
+    """The database's files but the index, which holds the date."""
+    return {file.name: file.read_bytes() for file in folder.iterdir() if file.suffix != ".pin"}
+
+
+def test_makeprofiledb_writes_the_database_of_the_command_line(tmp_path, losat, monkeypatch):
+    # The lists name their profiles relative to the working directory.
+    monkeypatch.chdir(PROFILES)
+    api, cli = tmp_path / "api", tmp_path / "cli"
+    api.mkdir()
+    cli.mkdir()
+    words = ("-title", "profiles", "-in", "in/l_c3.lst", "-out")
+    output = pylosat.makeprofiledb(*words, str(api / "db"))
+    stdout, stderr = losat("makeprofiledb", *words, str(cli / "db"))
+    assert database_files(api) == database_files(cli)
+    assert {file.name for file in api.iterdir()} == {file.name for file in cli.iterdir()}
+    assert "db.rps" in database_files(api)
+    assert output.diagnostics_bytes == stderr
+    assert output.bytes == stdout
+
+
+def test_blastdb_aliastool_writes_the_alias_of_the_command_line(tmp_path, losat):
+    databases = " ".join(engine_file(name) for name in ("seqdb/db/prot_v4", "db_search/paja"))
+    words = ("-dblist", databases, "-dbtype", "prot", "-title", "both", "-out")
+    output = pylosat.blastdb_aliastool(*words, str(tmp_path / "api"))
+    stdout, stderr = losat("blastdb_aliastool", *words, str(tmp_path / "cli"))
+    # The first line of an alias file holds the date.
+    api, cli = ((tmp_path / f"{name}.pal").read_bytes().splitlines()[1:] for name in ("api", "cli"))
+    assert api == cli != []
+    assert output.bytes.replace(b"/api", b"/cli") == stdout
+    assert output.diagnostics_bytes.replace(b"/api", b"/cli") == stderr
+
+
+def test_blastdbcheck_writes_the_report_of_the_command_line(
+    tmp_path, losat, losat_exit, monkeypatch
+):
+    words = ("-db", engine_file("fixtures/blastdb_aliastool/in/p5"), "-dbtype", "prot", "-full")
+    # The check looks up the sequences' taxa: a folder without taxonomy files fails it.
+    monkeypatch.setenv("BLASTDB", engine_file("fixtures/blastdbcheck/files/tax/good"))
+    output = pylosat.blastdbcheck(*words)
+    assert (output.bytes, output.diagnostics_bytes) == losat("blastdbcheck", *words)
+    assert output.bytes
+    monkeypatch.setenv("BLASTDB", str(tmp_path))
+    for failing in (words, ("-db", str(tmp_path / "none"), "-dbtype", "prot")):
+        status, stdout, stderr = losat_exit("blastdbcheck", *failing)
+        assert status != 0
+        with pytest.raises(pylosat.SearchError) as raised:
+            pylosat.blastdbcheck(*failing)
+        assert (raised.value.output_bytes, raised.value.diagnostics_bytes) == (stdout, stderr)

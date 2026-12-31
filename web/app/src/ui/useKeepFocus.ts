@@ -1,8 +1,14 @@
 // The focus on a button that leaves in its component's own update (WA2-AX-04): a Cancel that goes as its job ends, a
-// button that another comes in place of. The focus was in the component as the update started and is on the page's body
-// (or nowhere) after it: the button took it away, and the component's `lost` puts it where the page goes on (a button,
-// the parent's `focus-lost`, or `holdFocus` on what stays). A handler that changes the page itself waits for nextTick
-// instead (MakeDatabase's make, SourceCard's rewrite).
+// button that another comes in place of, a button that the update made disabled (the browser takes the focus from it to
+// the page's body a moment after the update). The focus was in the component as the update started and is on the page's
+// body (or nowhere, or on a disabled control) after it: the button took it away, and the component's `lost` puts it
+// where the page goes on (a button, the parent's `focus-lost`, or `holdFocus` on what stays; in a list whose row leaves
+// with its Remove, `inListRow`). It moves only a focus that was in its region as the update started and that the update
+// lost: a press that did not focus the button (a click in Safari, which does not focus the button it clicks) leaves
+// none to move. A handler that focuses its target itself after nextTick is kept where the target must take the focus
+// also after such a press (such as RegionPicker's swap, ParameterField's Use Counts file, InputPanel's removeSource and
+// splitAccessions, SourceCard's rewrite, MakeDatabase's make). A button that cannot be pressed for a while and comes back
+// (a search that starts) is marked aria-disabled, not disabled, and keeps the focus (styles.css).
 import { onBeforeUnmount, onBeforeUpdate, onUpdated, type Ref } from 'vue';
 
 interface KeepOptions {
@@ -12,8 +18,9 @@ interface KeepOptions {
 
 /**
  * Calls `lost` after an update of the component that dropped the focus from `within` (its element, as a template ref)
- * to the page's body. A component whose focus goes back to one of several places says, as the update starts, where the
- * focus is (`within` as a function of the focused element; undefined: not in the component), and `lost` gets that.
+ * to the page's body, or left it on a control that the update made disabled. A component whose focus goes back to one
+ * of several places says, as the update starts, where the focus is (`within` as a function of the focused element;
+ * undefined: not in the component), and `lost` gets that.
  */
 export function useKeepFocus(within: Readonly<Ref<HTMLElement | null | undefined>>, lost: () => void, options?: KeepOptions): void;
 export function useKeepFocus<Held>(within: (focus: Element) => Held | undefined, lost: (held: Held) => void, options?: KeepOptions): void;
@@ -33,15 +40,45 @@ export function useKeepFocus<Held>(
   onUpdated(() => {
     const before = was;
     was = undefined;
-    // The page's body, or no element, is in no component: the focus has left it.
+    // The page's body, or no element, is in no component: the focus has left it. A disabled control loses it to the body
+    // after the update (Chromium, Firefox and WebKit, by a timer): that focus has left too. A control made disabled and
+    // pressable again in the same update keeps it.
     const focus = document.activeElement;
-    if (before !== undefined && (focus === null || focus === document.body)) lost(before);
+    if (before !== undefined && (focus === null || focus === document.body || focus.matches(':disabled'))) lost(before);
   });
   if (unmount)
     onBeforeUnmount(() => {
       const now = held();
       if (now !== undefined) lost(now);
     });
+}
+
+/**
+ * The control that takes the place of a list row's own as the row leaves with its press (an input's or a file's
+ * Remove): `control` (a selector) of the row now at the row's index `at`, else of the last row; undefined when no row
+ * is left, and the button that opens the list's files takes it. InputPanel's removeSource and the lists' useKeepFocus
+ * (`inListRow`) go by this one rule.
+ */
+export function rowControl(list: Element | null | undefined, at: number, control: string): HTMLElement | undefined {
+  const rows = list?.isConnected === true ? list.children : undefined;
+  if (rows === undefined || rows.length === 0) return undefined;
+  return rows[Math.min(at, rows.length - 1)]?.querySelector<HTMLElement>(control) ?? undefined;
+}
+
+/**
+ * useKeepFocus's `within` for the list of `list` (a template ref) whose rows leave with their own Remove: undefined
+ * when the focus is in no row; else, as the update starts, the row's index, and after it the target: `rowControl`,
+ * else `after` (the button that opens the list's files).
+ */
+export function inListRow(
+  list: Readonly<Ref<HTMLElement | null | undefined>>,
+  control: string,
+  after: () => HTMLElement | null | undefined,
+): (focus: Element) => (() => HTMLElement | null | undefined) | undefined {
+  return (focus) => {
+    const at = Array.from(list.value?.children ?? []).findIndex((row) => row.contains(focus));
+    return at < 0 ? undefined : () => rowControl(list.value, at, control) ?? after();
+  };
 }
 
 /**

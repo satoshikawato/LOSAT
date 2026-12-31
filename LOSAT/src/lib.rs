@@ -14,6 +14,10 @@
 //! (`believed`, `shown_id`, `subject_tabular_id` and the others there); the tests use the module
 //! `wording` and the function `write_reach_report`.
 
+// The build of the fuzz targets (LOSAT/fuzz) compiles this file as the root of a program, whose
+// `main` is libFuzzer's.
+#![cfg_attr(losat_fuzz, no_main)]
+
 // The NCBI BLAST+ release that LOSAT's output follows. This is the one place in the code that
 // names the release: `-version` says "output compatible with blast 2.17.0", and `crate::wording`
 // maps NCBI's version statement (`BLASTN 2.17.0+` in the freezes) to LOSAT's (`BLASTN (LOSAT
@@ -142,6 +146,12 @@ pub use utils::xreach::write_report as write_reach_report;
 // The type of `api::FastaRecord`: private, so that rustdoc inlines its re-exports (record.rs).
 mod record;
 
+// The library tests that run their body in a child process of the test binary, with variables of
+// their own (`BATCH_SIZE`) or with no other test beside them; shared by the test modules of `src/`.
+#[cfg(test)]
+#[path = "../tests/lib_child_support/mod.rs"]
+mod lib_child_support;
+
 // The engine items that LOSAT Web's adapter (`web/adapter`) names: one hidden façade, outside the
 // public API (web_adapter.rs).
 #[doc(hidden)]
@@ -164,3 +174,13 @@ mod wasm_guard_cells {
     pub static __losat_wasm_guard_cells: WasmSharedMemoryGuardCells =
         WasmSharedMemoryGuardCells([const { AtomicU32::new(0) }; 144]);
 }
+
+// What the damaged-input tests and the fuzz targets compare of a run of a reader. No NCBI
+// counterpart: test plumbing.
+#[cfg(any(test, losat_fuzz))]
+mod read_trace_tests;
+
+// The fuzz targets (`LOSAT/fuzz`), only in their build (Cargo.toml, `[lints.rust]`). No NCBI
+// counterpart: test plumbing.
+#[cfg(losat_fuzz)]
+mod fuzz_entry;

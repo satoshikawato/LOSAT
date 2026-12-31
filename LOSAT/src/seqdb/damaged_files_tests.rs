@@ -3,49 +3,46 @@
 //! alias files (`.pal`, `.nal`) and a volume index that one of them names, and the index (`.?aa`)
 //! and little-endian data (`.?ac`) files of the mask columns. Each target file of a fixture under
 //! `LOSAT/tests/seqdb/db` is cut at many lengths, then damaged in rounds drawn from a fixed seed:
-//! bits flipped, a 4-byte word (a length, a count or an offset) rewritten, or some of its first
-//! 64 bytes written. After each damage the database is opened, and its sequences, headers,
-//! blocks and masks are read through the calls that the searches and `blastdbcmd` make
-//! (`exercise`). Any result but a panic or a hang is accepted: an error or, where the damage
-//! leaves a readable file, a value. The loops stop at `MAX_ORDINALS` sequences and `MAX_BLOCKS`
-//! ranges, so a damaged count cannot keep a case going. A panic is caught and named with its
-//! file and case, and the test fails listing them all. Each target must also have seeded rounds
-//! that opened and seeded rounds whose outcome (opened or not, the number of errors) differs from
-//! the intact copy's, so that the damage reaches the reader.
+//! bits flipped, a 4-byte word (a length, a count or an offset) rewritten, or some of its first 64
+//! bytes written. After each damage the database is opened, and its sequences, headers, blocks and
+//! masks are read through the calls that the searches and `blastdbcmd` make (`exercise`,
+//! `exercise_tests.rs`). Any result but a panic or a hang is accepted: an error or, where the
+//! damage leaves a readable file, a value. The loops stop at `MAX_ORDINALS` sequences and
+//! `MAX_BLOCKS` ranges, so a damaged count cannot keep a case going. A panic is caught and named
+//! with its file and case, and the test fails listing them all. Each target must also have seeded
+//! rounds that opened and seeded rounds whose outcome (opened or not, the number of errors)
+//! differs from the intact copy's, so that the damage reaches the reader.
 //!
 //! The LMDB files (`.pdb`, `.ndb`) are damaged by `corrupt_files_give_errors_not_panics`
 //! (`lmdb_read.rs`), and the index files on the `LOSAT_X_DBIDXREAD=0` path by
 //! `open_gives_the_errors_of_parse` (`x_dbidxread_tests.rs`). The form follows those tests and
 //! `damaged_files_never_panic` (`tax_sqlite.rs`); the generator is the xorshift of
 //! `isam_tests.rs`. The generator, the damage and the temporary directory are shared with
-//! `seqid_taxid_damaged_tests.rs`.
+//! `seqid_taxid_damaged_tests.rs`, the generator and the damage with the tests of the ASN.1 readers
+//! (`report/serial/asn_types/damaged_asn_tests.rs`).
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use super::alias::SearchPath;
-use super::volume::SequenceBlock;
+use super::exercise_tests::{exercise, Tally};
 use super::{RebuildDna, SeqDb, SeqDbError, SeqType};
 use crate::utils::test_dir::{ncbi_path, TempDir};
 
 /// Seeded rounds of damage per target file, after the cuts.
-const ROUNDS: usize = 1000;
-/// The most sequences read of a damaged database. The fixtures hold at most 30 (`alias_nested`).
-const MAX_ORDINALS: u32 = 64;
-/// The most block or header ranges read of a damaged database.
-const MAX_BLOCKS: usize = 64;
+pub(super) const ROUNDS: usize = 1000;
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db")
 }
 
 /// Marsaglia's xorshift64, as in `isam_tests.rs`.
-pub(super) struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
     /// A generator seeded from the bytes of `name`: the v4 and v5 fixtures have files of the
     /// same bytes and the same length of name, which then get different damage.
-    pub(super) fn seeded(name: &str) -> Self {
+    pub(crate) fn seeded(name: &str) -> Self {
         let seed = name.bytes().fold(0x5eed_0000_0000_0001u64, |seed, byte| {
             seed.rotate_left(7) ^ u64::from(byte)
         });
@@ -65,7 +62,7 @@ impl Rng {
 }
 
 /// Copies every file of `from` whose name starts with one of `stems` followed by a dot.
-pub(super) fn copy_fixtures(dir: &Path, from: &Path, stems: &[&str]) {
+pub(crate) fn copy_fixtures(dir: &Path, from: &Path, stems: &[&str]) {
     let mut copied = 0;
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -88,7 +85,7 @@ pub(super) fn name(dir: &Path, stem: &str) -> String {
 
 /// How a seeded round damages a file.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Damage {
+pub(crate) enum Damage {
     /// The file cut to a length drawn below its length.
     Cut,
     /// One to four bits flipped anywhere.
@@ -160,14 +157,14 @@ fn damage(orig: &[u8], rng: &mut Rng, round: usize) -> (Damage, Vec<u8>) {
 }
 
 /// A damaged copy of a target file.
-pub(super) struct Case {
+pub(crate) struct Case {
     /// `None` for a cut of the intact file, else the seeded round and its damage.
-    pub(super) round: Option<(usize, Damage)>,
-    pub(super) bytes: Vec<u8>,
+    pub(crate) round: Option<(usize, Damage)>,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl Case {
-    pub(super) fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self.round {
             None => format!("cut to {} bytes", self.bytes.len()),
             Some((round, kind)) => format!("round {round} ({kind:?})"),
@@ -178,221 +175,28 @@ impl Case {
 /// The cases of a target file: every cut length of a small file and a spread of them for a
 /// larger one, then `ROUNDS` seeded rounds of damage.
 pub(super) fn cases(orig: &[u8], rng: &mut Rng) -> Vec<Case> {
-    let step = orig.len().div_ceil(256).max(1);
-    let mut cases: Vec<Case> = (0..orig.len())
-        .step_by(step)
-        .map(|cut| Case {
-            round: None,
-            bytes: orig[..cut].to_vec(),
-        })
-        .collect();
-    for round in 0..ROUNDS {
+    cases_of(orig, rng, 256, ROUNDS).collect()
+}
+
+/// [`cases`] with at most `cuts` cut lengths and `rounds` seeded rounds, each made when it is taken.
+pub(crate) fn cases_of<'a>(
+    orig: &'a [u8],
+    rng: &'a mut Rng,
+    cuts: usize,
+    rounds: usize,
+) -> impl Iterator<Item = Case> + 'a {
+    let step = orig.len().div_ceil(cuts).max(1);
+    let cuts = (0..orig.len()).step_by(step).map(|cut| Case {
+        round: None,
+        bytes: orig[..cut].to_vec(),
+    });
+    cuts.chain((0..rounds).map(|round| {
         let (kind, bytes) = damage(orig, rng, round);
-        cases.push(Case {
+        Case {
             round: Some((round, kind)),
             bytes,
-        });
-    }
-    cases
-}
-
-/// What the cases of one target file gave.
-#[derive(Default)]
-struct Tally {
-    opened: usize,
-    errors: usize,
-    digest: u64,
-}
-
-impl Tally {
-    fn mix(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.digest = (self.digest ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
         }
-    }
-    /// The value of `result`, or `None` after counting its error. The text and NCBI's form of
-    /// the error are made for every error, damaged file or not.
-    fn check<T>(&mut self, result: Result<T, SeqDbError>) -> Option<T> {
-        match result {
-            Ok(value) => Some(value),
-            Err(error) => {
-                let _ = error.to_string();
-                let _ = error.ncbi_message();
-                let _ = error.ncbi_search_message();
-                self.errors += 1;
-                None
-            }
-        }
-    }
-}
-
-/// Opens the database `name` (in the directory `dir`) and reads it through the calls of the
-/// searches and of `blastdbcmd`.
-fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut Tally) {
-    // `blastdbcmd -info` and the metadata read the alias files again, without the volumes.
-    let path = SearchPath::new(dir, None, None);
-    tally.check(SeqDb::info_volumes(name.as_bytes(), seqtype, &path));
-    tally.check(SeqDb::volume_and_alias_paths(
-        name.as_bytes(),
-        seqtype,
-        &path,
-    ));
-    let Some(db) = tally.check(SeqDb::open(name, seqtype)) else {
-        return;
-    };
-    tally.opened += 1;
-    let _ = (db.title(), db.date(), db.total_length());
-    tally.check(db.max_length());
-    let _ = (db.min_length(), db.is_version5());
-    tally.check(db.statistics_numbers());
-    tally.check(db.has_parsed_seqids());
-    let ordinals = db.num_seqs().min(MAX_ORDINALS);
-    for ordinal in 0..ordinals {
-        if let Some(block) = tally.check(db.read_sequence(ordinal)) {
-            read_letters(&block, seqtype, tally);
-        }
-        if let Some(block) = tally.check(db.x_read_sequence_mapped(ordinal)) {
-            read_letters(&block, seqtype, tally);
-        }
-        match seqtype {
-            SeqType::Protein => {
-                tally.check(db.protein_length(ordinal));
-            }
-            SeqType::Nucleotide => {
-                if let Some(length) = tally.check(db.nucleotide_length(ordinal)) {
-                    let ranges = [
-                        (0, length.min(40)),
-                        (length / 2, length),
-                        (length, length + 1),
-                    ];
-                    for (from, to) in ranges {
-                        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
-                            tally.check(db.nucleotide_iupac_range(ordinal, from, to, rebuild));
-                        }
-                    }
-                    if let Some(ambiguity) =
-                        tally.check(db.nucleotide_ambiguity(ordinal, RebuildDna::Na8))
-                    {
-                        tally.check(db.nucleotide_iupac_range_with(ordinal, 0, length, &ambiguity));
-                    }
-                }
-            }
-        }
-        tally.check(db.deflines(ordinal));
-        tally.check(db.read_header(ordinal));
-        tally.check(db.defline_set(ordinal));
-        tally.check(db.defline_taxids(ordinal));
-    }
-    // The blocks of the sequence file, of 1 KiB each: one at a time as `next_block` gives them
-    // and as `x_next_blocks` lists them, read by each of the block readers.
-    let mut ranges = Vec::new();
-    let mut first = 0;
-    while ranges.len() < MAX_BLOCKS {
-        let Some(range) = db.next_block(first, 1024) else {
-            break;
-        };
-        ranges.push(range);
-        let next = range.first_ordinal.saturating_add(range.len().max(1));
-        if next <= first {
-            break;
-        }
-        first = next;
-    }
-    ranges.extend(db.x_next_blocks(0, 1024, MAX_BLOCKS));
-    ranges.extend(db.x_block_range(0, ordinals));
-    // A worker's buffer, read again from one block to the next.
-    let mut kept = Vec::new();
-    for range in ranges {
-        if let Some(block) = tally.check(db.read_block(range)) {
-            read_letters(&block, seqtype, tally);
-        }
-        if let Some(block) = tally.check(db.x_read_block_into(range, &mut kept)) {
-            read_letters(&block, seqtype, tally);
-            block.x_into_kept(&mut kept);
-        }
-        tally.check(db.x_read_block_into(range, &mut Vec::new()));
-        let end = range.first_ordinal.saturating_add(range.len());
-        match seqtype {
-            SeqType::Protein => {
-                tally.check(db.x_protein_lengths(range.first_ordinal, end));
-            }
-            SeqType::Nucleotide => {
-                tally.check(db.check_nucleotide_search_block(range));
-            }
-        }
-    }
-    // The header ranges that the searches visit before they report. A damaged count opens up to
-    // 2^31 - 1 sequences whose offsets lie past the mapping (NCBI's constructor reads none of
-    // them, line RG item T8k): the first `MAX_BLOCKS` ranges are taken without the list of all.
-    for max_seqs in [2, 1024] {
-        let ranges = if db.x_header_range_count(max_seqs) <= MAX_BLOCKS {
-            db.header_ranges(max_seqs)
-        } else {
-            (0..MAX_BLOCKS)
-                .map(|index| db.x_header_range(max_seqs, index))
-                .collect()
-        };
-        for range in ranges {
-            db.visit_deflines(range, |_, result| {
-                tally.check(result);
-                true
-            });
-            db.visit_defline_taxids(range, |_, result| {
-                tally.check(result);
-                true
-            });
-            db.visit_defline_set_taxids(range, |_, result| {
-                tally.check(result);
-                true
-            });
-        }
-    }
-    if masks {
-        if let Some(algorithms) = tally.check(db.mask_algorithms()) {
-            tally.check(algorithms.descriptions());
-            for id in algorithms.ids().into_iter().take(8) {
-                tally.check(algorithms.details(id));
-                for ordinal in 0..ordinals {
-                    tally.check(
-                        db.locate_oid(ordinal)
-                            .and_then(|at| db.mask_ranges_at(at, id)),
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// Decodes every sequence of a block in each form the searches take.
-fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
-    for i in 0..block.len() {
-        match seqtype {
-            SeqType::Protein => {
-                tally.mix(block.protein(i));
-                // The searches' view, whose blocks (`read_protein_search_block`) hold the byte
-                // before every protein; a block of `read_block` whose first protein starts the
-                // sequence file holds none before it (line RG item T8p).
-                let starts_the_bytes =
-                    std::ptr::eq(block.protein(0).as_ptr(), block.protein_bytes().as_ptr());
-                if i > 0 || !starts_the_bytes {
-                    let _ = block.protein_with_sentinels(i).len();
-                }
-            }
-            SeqType::Nucleotide => {
-                tally.mix(block.nucleotide_packed(i));
-                tally.mix(block.ambiguity_bytes(i));
-                tally.check(block.nucleotide_len(i));
-                if let Ok(length) = block.nucleotide_len(i) {
-                    tally.check(block.ambiguity_runs(i, RebuildDna::Na8, length));
-                    tally.check(block.ambiguity_runs(i, RebuildDna::Na4, length));
-                }
-                tally.check(block.nucleotide_blastna(i));
-                tally.check(block.x_nucleotide_blastna_mapped(i));
-                tally.check(block.nucleotide_iupac(i));
-                tally.check(block.nucleotide_stored(i));
-            }
-        }
-    }
+    }))
 }
 
 /// Damages each file of `targets` (in turn, the others intact) of the databases `stems`, and

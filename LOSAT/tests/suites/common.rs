@@ -47,12 +47,16 @@ mod cleanup_blastdb_volumes_fixtures;
 mod cli_smoke;
 #[path = "../closed_pipe.rs"]
 mod closed_pipe;
+#[path = "../compressed_clut_block.rs"]
+mod compressed_clut_block;
 #[path = "../compressed_clut_pairs.rs"]
 mod compressed_clut_pairs;
 #[path = "../database_sequence_without_letters.rs"]
 mod database_sequence_without_letters;
 #[path = "../db_empty_title.rs"]
 mod db_empty_title;
+#[path = "../db_open_file_limit.rs"]
+mod db_open_file_limit;
 #[path = "../db_seqidlist.rs"]
 mod db_seqidlist;
 #[path = "../db_statistics_first_oid.rs"]
@@ -69,6 +73,8 @@ mod db_tool_own_output_failures;
 mod db_unreadable_files;
 #[path = "../default_bundle.rs"]
 mod default_bundle;
+#[path = "../deltablast_round_failure_sections.rs"]
+mod deltablast_round_failure_sections;
 #[path = "../entry_names.rs"]
 mod entry_names;
 #[path = "../exit_reports.rs"]
@@ -95,6 +101,8 @@ mod library_examples;
 mod library_html_posts;
 #[path = "../library_out_taxdb.rs"]
 mod library_out_taxdb;
+#[path = "../library_search_read.rs"]
+mod library_search_read;
 #[path = "../library_strategy.rs"]
 mod library_strategy;
 #[path = "../llvm_profile.rs"]
@@ -197,6 +205,8 @@ mod pairwise_par;
 mod parse_deflines_subject;
 #[path = "../prefetch_stop_title_posts.rs"]
 mod prefetch_stop_title_posts;
+#[path = "../prolog_before_query_read.rs"]
+mod prolog_before_query_read;
 #[path = "../protein_db_32bit_lengths.rs"]
 mod protein_db_32bit_lengths;
 #[path = "../protein_db_hard_long.rs"]
@@ -209,10 +219,24 @@ mod redo_contain_idx;
 mod redo_sw_inc;
 #[path = "../report_counts_cli.rs"]
 mod report_counts_cli;
+#[path = "../rps_pair.rs"]
+mod rps_pair;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rps_seg_once.rs"]
+mod rps_seg_once;
+#[path = "../rpsblast_long_query.rs"]
+mod rpsblast_long_query;
 #[path = "../rpsbproc_fixtures.rs"]
 mod rpsbproc_fixtures;
+#[path = "../rpstblastn_long_query.rs"]
+mod rpstblastn_long_query;
+#[path = "../run_end_batch_refusals.rs"]
+mod run_end_batch_refusals;
+#[path = "../scan_byte_copy_hold.rs"]
+mod scan_byte_copy_hold;
+#[path = "../score0_title_posts.rs"]
+mod score0_title_posts;
 #[path = "../search_environment.rs"]
 mod search_environment;
 #[path = "../seq_id_first_line.rs"]
@@ -237,6 +261,8 @@ mod taxdb_tool_texts;
 mod taxonomy_read_order;
 #[path = "../tool_logfile_closed_pipe.rs"]
 mod tool_logfile_closed_pipe;
+#[path = "../unlisted_matrix.rs"]
+mod unlisted_matrix;
 #[path = "../web_v1_search_space.rs"]
 mod web_v1_search_space;
 #[path = "../windows_local_time.rs"]

@@ -3,7 +3,8 @@
 //   - web/deploy/cloudflare.config.ts
 //   - web/tools/check_web_dist.mjs
 //   - web/tools/check_deploy_headers.mjs
-//   - the job `deploy-tools` of .github/workflows/web.yml
+//   - the job `deploy-tools` of .github/workflows/web.yml, and what it checks in web.yml and the workflows that web.yml
+//     calls: no credentials, actions and the Playwright image pinned, its own filter
 //
 // Run with: node --test web/tools/test_web_deploy_tools.js
 
@@ -22,10 +23,12 @@ const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
-const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web.yml');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
-const BUNDLE = 'assets/index-B2QqZQDy.js';
+const BUNDLE = 'entry/index-B2QqZQDy.js';
+const STYLES = 'entry/index-D3kXw_9a.css';
+/** A script that the bundle loads later. */
+const CHUNK = 'assets/ResultsPanel-Zx81_aBc.js';
 /** The engine version that the test dist's release.json names. */
 const ENGINE_VERSION = '0.0.0';
 /** The release of the page that a host serves before it has the new one. */
@@ -83,7 +86,7 @@ function engineFixture(kind, module) {
 }
 
 /**
- * The HTML of a page of `release` that loads `script`, with the icons and the manifest that the site links. The build
+ * The HTML of a page of `release` that loads `script` and the style sheet, with the icons and the manifest that the site links. The build
  * puts the id in; a page of no release has none ('').
  */
 function indexHtml(release = '', script = BUNDLE) {
@@ -93,6 +96,7 @@ function indexHtml(release = '', script = BUNDLE) {
     '<link rel="icon" href="/favicon.svg" type="image/svg+xml" />',
     '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
     '<link rel="manifest" href="/manifest.webmanifest" />',
+    `<link rel="stylesheet" crossorigin href="/${STYLES}">`,
     `</head><body><div id="app"></div><script type="module" src="/${script}"></script></body></html>\n`,
   ].join('');
 }
@@ -106,7 +110,7 @@ function listRelease(distDir) {
 function writeBundle(distDir, serialName, threadsName, prefix = '') {
   writeFileSync(
     join(distDir, BUNDLE),
-    `${prefix}export const ENGINE_ASSETS = { serial: { url: "/engine/${serialName}" }, threads: { url: "/engine/${threadsName}" } };\n`,
+    `${prefix}export const ENGINE_ASSETS = { serial: { url: "/engine/${serialName}" }, threads: { url: "/engine/${threadsName}" } }; import("../${CHUNK}");\n`,
   );
   listRelease(distDir);
 }
@@ -130,7 +134,7 @@ function replaceEngine(distDir, kind, name, file) {
 
 function makeValidDist(baseDir, requiredFiles) {
   const distDir = join(baseDir, 'dist');
-  mkdirSync(join(distDir, 'assets'), { recursive: true });
+  for (const folder of ['assets', 'entry']) mkdirSync(join(distDir, folder), { recursive: true });
   mkdirSync(join(distDir, 'engine'), { recursive: true });
 
   const headersBytes = readFileSync(SOURCE_HEADERS);
@@ -146,6 +150,8 @@ function makeValidDist(baseDir, requiredFiles) {
     }
   }
 
+  writeFileSync(join(distDir, STYLES), 'body{margin:0}\n');
+  writeFileSync(join(distDir, CHUNK), 'import{a}from"../entry/index-B2QqZQDy.js";export{a as b};\n');
   writeFileSync(join(distDir, 'engine', SERIAL_GZ), ENGINES.serial.file);
   writeFileSync(join(distDir, 'engine', THREADS_GZ), ENGINES.threads.file);
   writeBundle(distDir, SERIAL_GZ, THREADS_GZ);
@@ -318,7 +324,7 @@ test('checkWebDist catches _headers drift and leaked build-machine paths in JS a
     });
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('dist/_headers differs')));
-    assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into assets/index-B2QqZQDy.js')));
+    assert.ok(result.errors.some((e) => e.includes('build-machine path leaked into entry/index-B2QqZQDy.js')));
     assert.ok(result.errors.includes(`build-machine path leaked into engine/${threads.name}: ${leakedPath}`));
   });
 });
@@ -329,7 +335,7 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
     const refseqSentence = 'NCBI places no restrictions on the use of RefSeq (ncbi.nlm.nih.gov/home/about/policies).';
     writeFileSync(
-      join(distDir, 'assets', 'index-B2QqZQDy.js'),
+      join(distDir, BUNDLE),
       `export const note = ${JSON.stringify(refseqSentence)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_GZ}", threads: "/engine/${THREADS_GZ}" };\n`,
     );
     listRelease(distDir);
@@ -344,13 +350,13 @@ test('checkWebDist allows RefSeq URL paths while rejecting leaked host paths', a
       'C:\\Users\\alice\\repo\\',
     ]) {
       writeFileSync(
-        join(distDir, 'assets', 'index-B2QqZQDy.js'),
+        join(distDir, BUNDLE),
         `export const leaked = ${JSON.stringify(leakedPath)}; export const ENGINE_ASSETS = { serial: "/engine/${SERIAL_GZ}", threads: "/engine/${THREADS_GZ}" };\n`,
       );
       const leaked = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
       assert.equal(leaked.ok, false, `expected leak detection for ${leakedPath}`);
       assert.ok(
-        leaked.errors.some((e) => e.includes('host path pattern leaked into assets/index-B2QqZQDy.js')),
+        leaked.errors.some((e) => e.includes('host path pattern leaked into entry/index-B2QqZQDy.js')),
         `missing leak error for ${leakedPath}: ${leaked.errors.join('\n')}`,
       );
     }
@@ -372,7 +378,7 @@ test('checkWebDist reuses app/build/headers.ts and rejects duplicate _headers pa
   });
 });
 
-test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whose name has no digest', async () => {
+test('checkWebDist wants /engine/* kept for good, /assets/* for a day to a week, and no file whose name has no digest', async () => {
   const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
   const immutable = '  Cache-Control: public, max-age=31536000, immutable';
   const source = readFileSync(SOURCE_HEADERS, 'utf8');
@@ -382,21 +388,46 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     const ok = checkWebDist(distDir, { headersPath: SOURCE_HEADERS });
     assert.equal(ok.ok, true, ok.errors.join('\n'));
 
-    // Without the /assets/* rule a return visit asks again for every bundle.
-    const withoutAssets = source.replace(/^\/assets\/\*\n {2}Cache-Control: [^\n]*\n/m, '');
-    assert.notEqual(withoutAssets, source);
-    writeFileSync(join(distDir, '_headers'), withoutAssets);
-    const missing = checkWebDist(distDir);
-    assert.equal(missing.ok, false);
-    assert.ok(missing.errors.some((e) => e.includes('immutable Cache-Control rule on /assets/*')));
+    const errorsWith = (headers) => {
+      assert.notEqual(headers, source);
+      writeFileSync(join(distDir, '_headers'), headers);
+      listRelease(distDir);
+      return checkWebDist(distDir).errors;
+    };
+    // Without the /assets/* rule, or with too short a time, a page that has lost its connection cannot start its workers
+    // again. With too long a time a browser keeps the "not found" of a file that was missing for a moment as long.
+    const assetsRule = /^(\/assets\/\*\n) {2}Cache-Control: ([^\n]*)\n/m;
+    const assetsErrors = (got) => [`dist/_headers must let browsers keep /assets/* for at least a day and at most a week, but /assets/chunk-00000000.js gets ${got}`];
+    assert.deepEqual(errorsWith(source.replace(assetsRule, '')), assetsErrors('no Cache-Control'));
+    for (const [caching, holds] of [
+      ['public, max-age=86400', true],
+      ['public, max-age=86399', false],
+      ['public, max-age=0, must-revalidate', false],
+      ['public', false],
+      ['public, max-age=604801', false],
+      ['public, max-age=31536000, immutable', false],
+      ['public, max-age=604800, immutable', false],
+    ]) {
+      assert.deepEqual(errorsWith(source.replace(assetsRule, `$1  Cache-Control: ${caching}\n`)), holds ? [] : assetsErrors(JSON.stringify(caching)), caching);
+    }
+    // Nor a file of another folder. The engine's files may be kept for good, and must be.
+    mkdirSync(join(distDir, 'other'));
+    writeFileSync(join(distDir, 'other', 'part-Ab12_x-9.js'), '1;\n');
+    assert.deepEqual(errorsWith(`${source}/other/*\n  Cache-Control: max-age=604800\n`), []);
+    // `public` alone leaves the time to the browser.
+    for (const caching of ['public, max-age=31536000, immutable', 'max-age=604801', 'public']) {
+      assert.deepEqual(errorsWith(`${source}/other/*\n  Cache-Control: ${caching}\n`), [
+        `dist/_headers lets browsers keep other/part-Ab12_x-9.js for more than a week, or without a limit (${caching}), and with it a "not found" of it: only /engine/ may be kept so`,
+      ]);
+    }
+    rmSync(join(distDir, 'other'), { recursive: true });
+    assert.deepEqual(errorsWith(source.replace(', immutable', '')), ['dist/_headers must set an immutable Cache-Control rule on /engine/*']);
 
     // A file of public/ keeps its name when it changes, and so do the release's list and the service worker:
-    // a browser that was told such a file is immutable would keep the old one.
+    // a browser that may keep such a file would show the old one.
     for (const rel of ['favicon.svg', 'release.json', 'sw.js']) {
-      writeFileSync(join(distDir, '_headers'), `${source}/${rel}\n${immutable}\n`);
-      listRelease(distDir);
-      assert.deepEqual(checkWebDist(distDir).errors, [
-        `dist/_headers marks ${rel} immutable, but its name carries no digest of its content`,
+      assert.deepEqual(errorsWith(`${source}/${rel}\n  Cache-Control: public, max-age=60\n`), [
+        `dist/_headers lets browsers keep ${rel}, but its name carries no digest of its content`,
       ]);
     }
 
@@ -405,7 +436,7 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     writeFileSync(join(distDir, 'assets', 'logo.png'), 'png');
     const unhashed = checkWebDist(distDir);
     assert.equal(unhashed.ok, false);
-    assert.ok(unhashed.errors.some((e) => e.includes('marks assets/logo.png immutable')));
+    assert.ok(unhashed.errors.some((e) => e.includes('lets browsers keep assets/logo.png, but')));
     rmSync(join(distDir, 'assets', 'logo.png'));
 
     // A digest comes before one extension (Vite's) or before `.wasm.gzip` (the engine files'): eight
@@ -413,15 +444,59 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     writeFileSync(join(distDir, 'assets', 'notes-handbook.tar.gz'), 'gz');
     const twoExtensions = checkWebDist(distDir);
     assert.equal(twoExtensions.ok, false);
-    assert.ok(twoExtensions.errors.some((e) => e.includes('marks assets/notes-handbook.tar.gz immutable')));
+    assert.ok(twoExtensions.errors.some((e) => e.includes('lets browsers keep assets/notes-handbook.tar.gz, but')));
     rmSync(join(distDir, 'assets', 'notes-handbook.tar.gz'));
 
     writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
     const everything = checkWebDist(distDir);
     assert.equal(everything.ok, false);
-    assert.ok(everything.errors.includes('dist/_headers must not mark / immutable'));
-    assert.ok(everything.errors.some((e) => e.includes('marks index.html immutable')));
-    assert.ok(!everything.errors.some((e) => e.includes('marks engine/') || e.includes('marks assets/index-')));
+    assert.ok(everything.errors.includes('dist/_headers must not let browsers keep /'));
+    assert.ok(everything.errors.some((e) => e.includes('lets browsers keep index.html, but')));
+    assert.ok(!everything.errors.some((e) => /keep (?:engine|entry)\/.* carries no digest/.test(e)));
+  });
+});
+
+test('checkWebDist wants what index.html loads to be asked for at every visit, and to need no other file', async () => {
+  const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
+  withTempDir((dir) => {
+    const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
+    const page = readFileSync(join(distDir, 'index.html'), 'utf8');
+    const bundle = readFileSync(join(distDir, BUNDLE), 'utf8');
+    const kept = (rel) =>
+      `index.html loads ${rel}, which dist/_headers lets browsers keep: a browser would keep a "not found" of it, and the page would stay empty (it belongs into /entry/)`;
+    const imports = (path) =>
+      `${BUNDLE}, a script of index.html, imports ${path} statically: without that file the page would stay empty (import it with import(), or keep it in the script)`;
+    const errorsOf = (html, script) => {
+      writeFileSync(join(distDir, 'index.html'), html);
+      writeFileSync(join(distDir, BUNDLE), script);
+      listRelease(distDir);
+      return checkWebDist(distDir, { headersPath: SOURCE_HEADERS }).errors;
+    };
+    assert.deepEqual(errorsOf(page, bundle), []);
+
+    // A rule for the folder of the two, however short its time.
+    const source = readFileSync(SOURCE_HEADERS, 'utf8');
+    writeFileSync(join(distDir, '_headers'), `${source}/entry/*\n  Cache-Control: public, max-age=60\n`);
+    listRelease(distDir);
+    assert.deepEqual(checkWebDist(distDir).errors, [kept(BUNDLE), kept(STYLES)]);
+    writeFileSync(join(distDir, '_headers'), source);
+
+    // The script, the style sheet or a preload of index.html in the folder that browsers keep.
+    const styles = 'assets/index-D3kXw_9a.css';
+    writeFileSync(join(distDir, styles), 'body{margin:0}');
+    assert.deepEqual(errorsOf(page.replace(STYLES, styles), bundle), [kept(styles)]);
+    assert.deepEqual(errorsOf(page.replace('</head>', `<link rel="modulepreload" crossorigin href="/${CHUNK}"></head>`), bundle), [
+      kept(CHUNK),
+      imports('../entry/index-B2QqZQDy.js').replace(BUNDLE, CHUNK),
+    ]);
+
+    // A static import of the script, in the forms that a bundler writes. Its import() of the same file is none.
+    const chunk = '../assets/ResultsPanel-Zx81_aBc.js';
+    for (const statement of [`import{a as b,$ as c}from"${chunk}";`, `import"${chunk}";`, `import * as a from '${chunk}';`, `export*from"${chunk}";`, `export{a as b}from"${chunk}";`]) {
+      assert.deepEqual(errorsOf(page, statement + bundle), [imports(chunk)], statement);
+      assert.deepEqual(errorsOf(page, `var x=1;${statement}${bundle}`), [imports(chunk)], statement);
+    }
+    assert.deepEqual(errorsOf(page, `const f=()=>import("${chunk}");const importer="from";export{f as "g"};${bundle}`), []);
   });
 });
 
@@ -448,12 +523,12 @@ test('checkWebDist judges a file of public/ by where it comes from, even when it
     assert.deepEqual(
       result.errors.filter((e) => e.includes('carries no digest')),
       [
-        'dist/_headers marks assets/logo-portrait.png immutable, but its name carries no digest of its content',
-        'dist/_headers marks fonts/inter/inter-variable.woff2 immutable, but its name carries no digest of its content',
+        'dist/_headers lets browsers keep assets/logo-portrait.png, but its name carries no digest of its content',
+        'dist/_headers lets browsers keep fonts/inter/inter-variable.woff2, but its name carries no digest of its content',
       ],
     );
     // What Vite wrote next to them is not public/'s, and its name carries its digest.
-    assert.ok(!result.errors.some((e) => e.includes('marks assets/index-')));
+    assert.ok(!result.errors.some((e) => e.includes('keep entry/')));
 
     // Nor may the page load such a file under its own name.
     appendFileSync(join(distDir, BUNDLE), 'new Image().src = "/assets/logo-portrait.png";\n');
@@ -544,7 +619,7 @@ test('checkWebDist wants sw.js to be one classic script', async () => {
 
 test('checkWebDist wants a digest in the name of a file that the site loads by itself', async () => {
   const { checkWebDist, REQUIRED_DIST_FILES } = await distToolPromise;
-  const css = 'assets/index-AbCdEf12.css';
+  const css = 'assets/ResultsPanel-AbCdEf12.css';
   const font = 'fonts/inter/inter-latin-400-normal.woff2';
   withTempDir((dir) => {
     const distDir = makeValidDist(dir, REQUIRED_DIST_FILES);
@@ -684,9 +759,11 @@ async function withMockSite(options, fn) {
   // file is still the older one while `/` is already the new one.
   // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
   // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
-  // `options.plainStatuses` the same for the requests without `If-None-Match`.
+  // `options.plainStatuses` the same for the requests without `If-None-Match`. `options.missingHeaders` has by path the
+  // headers of its 404 beside those of `_headers`, `options.olderMissing` those of the first such 404s, in order (a host that
+  // still answers with the version before).
   const site = { rootRequests: 0, requests: [], conditionalRequests: {}, plainRequests: {} };
-  const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
+  const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'entry/index-0ldBu1ld.js') };
 
   const server = createServer((req, res) => {
     const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -716,7 +793,8 @@ async function withMockSite(options, fn) {
     }
     if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
     if (!entry) {
-      res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
+      // As Cloudflare does: the headers of the path, and no Cache-Control of its own.
+      res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain', ...pathHeaders(reqPath, rules), ...(options.olderMissing?.[reqPath]?.shift() ?? options.missingHeaders?.[reqPath]) });
       res.end('Not found');
       return;
     }
@@ -734,7 +812,6 @@ async function withMockSite(options, fn) {
     if (options.engineType && reqPath.startsWith('/engine/')) headers['Content-Type'] = options.engineType;
     // A host that marks the file compressed for the transfer (as it would a `.wasm` that it compressed itself).
     if (options.engineContentEncoding && reqPath.startsWith('/engine/')) headers['Content-Encoding'] = options.engineContentEncoding;
-    if (options.dropAssetsImmutable && reqPath.startsWith('/assets/')) delete headers['Cache-Control'];
 
     if (headers.ETag !== undefined && req.headers['if-none-match'] === headers.ETag) {
       const h304 = { ...headers };
@@ -934,7 +1011,7 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
       const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
       assert.deepEqual(result.errors.slice(0, 2), [
         `/release.json: is of release "${release}", but / is of release ${OLDER_RELEASE}`,
-        '/assets/index-0ldBu1ld.js: expected HTTP 200, got 404',
+        '/entry/index-0ldBu1ld.js: expected HTTP 200, got 404',
       ]);
     });
 
@@ -1102,8 +1179,9 @@ test('checkDeployedSite keeps the errors found before a request that fails after
     '/: header Referrer-Policy expected "no-referrer", got "origin"',
     `GET ${enginePath}: fetch failed (read ECONNRESET)`,
   ]);
-  assert.deepEqual(result.checkedPaths, ['/', '/release.json', '/sw.js', `/${BUNDLE}`, enginePath]);
-  assert.deepEqual(requests, ['/', '/', '/release.json', '/sw.js', `/${BUNDLE}`, `/${BUNDLE}`, enginePath]);
+  const files = [STYLES, BUNDLE, CHUNK].map((rel) => `/${rel}`);
+  assert.deepEqual(result.checkedPaths, ['/', '/release.json', '/sw.js', ...files, enginePath]);
+  assert.deepEqual(requests, ['/', '/', '/release.json', '/sw.js', ...files.flatMap((path) => [path, path]), enginePath]);
 
   // The CLI prints every error, those found before and that of the request (with undici's cause), and exits 1.
   await withMockSite({ resetEngine: true, testContext: t }, async (url) => {
@@ -1127,7 +1205,7 @@ test('checkDeployedSite keeps the errors found before a request that fails after
 
 test('checkDeployedSite catches missing COEP on 304, missing noindex, missing immutable, and non-404 fallback', async () => {
   const { checkDeployedSite } = await deployToolPromise;
-  const mock = { sendNoindex: false, dropCoepOn304: true, dropEngineImmutable: true, dropAssetsImmutable: true, missingStatus: 200 };
+  const mock = { sendNoindex: false, dropCoepOn304: true, dropEngineImmutable: true, changed: { [`/${CHUNK}`]: { headers: { 'Cache-Control': undefined } } }, missingStatus: 200 };
   await withMockSite(mock, async (url) => {
     const result = await checkDeployedSite(url, {
       headersPath: SOURCE_HEADERS,
@@ -1138,11 +1216,99 @@ test('checkDeployedSite catches missing COEP on 304, missing noindex, missing im
     assert.equal(result.ok, false);
     assert.ok(result.errors.some((e) => e.includes('(304)') && e.includes('Cross-Origin-Embedder-Policy')));
     assert.ok(result.errors.some((e) => e.includes('X-Robots-Tag')));
-    for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_GZ}`, `/engine/${THREADS_GZ}`]) {
+    for (const path of [`/${CHUNK}`, `/engine/${SERIAL_GZ}`, `/engine/${THREADS_GZ}`]) {
       assert.ok(result.errors.includes(`${path}: missing header Cache-Control`), `${path}: ${result.errors.join('\n')}`);
     }
     assert.ok(result.errors.some((e) => e.includes('expected HTTP 404')));
   });
+});
+
+test('checkDeployedSite wants the files that the page names asked for again at every use, later ones kept for a day to a week, and no 404 kept longer', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
+  const forGood = 'public, max-age=31536000, immutable';
+  const week = 'public, max-age=604800';
+  for (const path of [`/${BUNDLE}`, `/${STYLES}`]) {
+    for (const caching of [forGood, 'public, max-age=60', undefined]) {
+      await withMockSite({ changed: { [path]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
+        const { errors } = await check(url);
+        assert.deepEqual(errors, [`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching ?? '')}`]);
+      });
+    }
+    await withMockSite({ changed: { [path]: { headers: { 'Cross-Origin-Resource-Policy': 'cross-origin' } } } }, async (url) => {
+      assert.ok((await check(url)).errors.includes(`${path}: header Cross-Origin-Resource-Policy expected "same-origin", got "cross-origin"`));
+    });
+    await withMockSite({ changed: { [path]: { headers: { ETag: undefined } } } }, async (url) => {
+      assert.deepEqual((await check(url)).errors, [`${path}: missing ETag header on 200 response (cannot test 304 revalidation)`]);
+    });
+  }
+  // So must it for the page itself and for a public file, whose names stay.
+  for (const path of ['/', '/favicon.svg']) {
+    for (const caching of [forGood, week]) {
+      await withMockSite({ changed: { [path]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
+        assert.deepEqual((await check(url)).errors, [`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`]);
+      });
+    }
+  }
+  for (const caching of [forGood, 'public, max-age=0, must-revalidate', 'public, max-age=86399', undefined]) {
+    await withMockSite({ changed: { [`/${CHUNK}`]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
+      assert.deepEqual((await check(url)).errors, [
+        caching === undefined ? `/${CHUNK}: missing header Cache-Control` : `/${CHUNK}: header Cache-Control expected ${JSON.stringify(week)}, got ${JSON.stringify(caching)}`,
+        `/${CHUNK}: a browser must keep it for at least a day and at most a week, but Cache-Control is ${JSON.stringify(caching ?? '')}`,
+      ]);
+    });
+  }
+  // The file of /assets/ that is checked is one that these two name: none is an error, but not when one of them did not come.
+  const noLater = '/: its scripts and style sheets name no file of /assets/';
+  const bundle = `const e = ["/engine/${SERIAL_GZ}", "/engine/${THREADS_GZ}"];`;
+  await withMockSite({ changed: { [`/${BUNDLE}`]: { body: Buffer.from(bundle) } } }, async (url) => {
+    assert.deepEqual((await check(url)).errors, [noLater]);
+  });
+  await withMockSite({ plainStatuses: { [`/${BUNDLE}`]: [404] } }, async (url) => {
+    const { errors } = await check(url);
+    assert.equal(errors[0], `/${BUNDLE}: expected HTTP 200, got 404`);
+    assert.ok(!errors.includes(noLater), errors.join('\n'));
+  });
+  // Of a 404 the host says nothing (Cloudflare, for a path without a rule), or how long it holds.
+  const entryProbe = '/entry/__losat_missing_probe__.js';
+  const assetsProbe = '/assets/__losat_missing_probe__.js';
+  for (const [probe, caching, kept] of [
+    [entryProbe, undefined, undefined],
+    [entryProbe, 'public, max-age=0, must-revalidate', undefined],
+    [entryProbe, 'no-store', undefined],
+    [entryProbe, forGood, ''],
+    [entryProbe, 'max-age=60', ''],
+    [entryProbe, 'public', ''],
+    [assetsProbe, undefined, undefined],
+    [assetsProbe, week, undefined],
+    [assetsProbe, 'max-age=604801', ' longer than a week'],
+    [assetsProbe, forGood, ' longer than a week'],
+  ]) {
+    await withMockSite({ missingHeaders: { [probe]: caching === undefined ? {} : { 'Cache-Control': caching } } }, async (url, site) => {
+      const result = await check(url);
+      assert.deepEqual(result.errors, kept === undefined ? [] : [`${probe}: a browser would keep this 404${kept}: Cache-Control is ${JSON.stringify(caching)}`]);
+      assert.ok(result.checkedPaths.includes(probe));
+      assert.equal(site.plainRequests[probe], 1);
+    });
+  }
+});
+
+test('checkDeployedSite asks again for a file that is missing while the version before may still answer', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const older = { 'Cache-Control': 'public, max-age=31536000, immutable' };
+  for (const probe of ['/assets/__losat_missing_probe__.js', '/entry/__losat_missing_probe__.js']) {
+    const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+    await withMockSite({ olderMissing: { [probe]: [older, older] } }, async (url, site) => {
+      assert.deepEqual((await check(url)).errors, []);
+      assert.equal(site.plainRequests[probe], 3);
+    });
+    await withMockSite({ missingHeaders: { [probe]: older } }, async (url, site) => {
+      const { errors } = await check(url);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], new RegExp(`^${probe}: a browser would keep this 404.* after 3 attempts over \\d+ s$`));
+      assert.equal(site.plainRequests[probe], 3);
+    });
+  }
 });
 
 test('checkDeployedSite asks again for a 304 that got 404, and only for 404', async () => {
@@ -1193,8 +1359,8 @@ test('checkDeployedSite checks the headers of a 304 that came after a 404', asyn
 test('checkDeployedSite asks again for a file of the release that got 404, and only for 404', async () => {
   const { checkDeployedSite } = await deployToolPromise;
   const check = (url, retries = 3) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries, retryDelayMs: 1 });
-  // The bundle, an engine file and a public file, each asked for without If-None-Match.
-  for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_GZ}`, '/favicon.svg']) {
+  // A file of the page, one that it loads later, an engine file and a public file, each asked for without If-None-Match.
+  for (const path of [`/${BUNDLE}`, `/${CHUNK}`, `/engine/${SERIAL_GZ}`, '/favicon.svg']) {
     // 404, then the file: passes.
     await withMockSite({ plainStatuses: { [path]: [404] } }, async (url, site) => {
       const result = await check(url);
@@ -1288,15 +1454,271 @@ test('check_deploy_headers CLI checks the site of --url and names it', async () 
   });
 });
 
-test('web.yml holds no credentials, pins its actions, and `web result` waits for the job of these tests', () => {
-  const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
-  // Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can.
-  assert.doesNotMatch(workflow, /\$\{\{[^}]*\b(?:secrets|vars)\b/);
-  const actions = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
-  assert.ok(actions.length > 0);
-  for (const action of actions) {
-    assert.match(action, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${action}`);
+// ---- .github/workflows/web.yml and the workflows that it calls
+
+/** A path from the repository's root, read as text. */
+const readRepoFile = (path) => readFileSync(join(REPO_ROOT, path), 'utf8');
+const LOCKFILE = 'web/package-lock.json';
+
+/** A workflow's text without its comment lines. */
+const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
+
+/** Where a key of a workflow can start: at a line's start (after a `- `), or after the `{`, `[` or `,` of a flow collection. */
+const KEY_START = String.raw`(?:^[ \t]*(?:-[ \t]*)?|[[{,][ \t]*)`;
+
+/**
+ * The anchors and shorthand tags before a key (`&a`, `!!str`), each followed by a space. Each stops at a flow indicator
+ * (`,`, `[`, `]`, `{`, `}`), as YAML's anchor and tag characters do: so the pattern reads a line in linear time, also a
+ * long one of flow starts (`,&,&...`). A verbatim tag (`!<tag:yaml.org,2002:str>`) can hold flow indicators: it is not
+ * read here, and `UNREAD_KEY` refuses it.
+ */
+const PROPERTIES = String.raw`(?:(?:&[^\s,[\]{}]+|![^\s,[\]{}<]*)[ \t]+)*`;
+
+/**
+ * The places where a workflow's text has the key `key`, spelled out (plain, or quoted without an escape): in a block
+ * mapping (`key: v`, `- key: v`) or in a flow one (`- { name: n, key: v }`, `[key: v]`), with or without an anchor or
+ * a shorthand tag before it (`&a key: v`, `!!str key: v`). `value` reads what follows the colon. A new pattern at each
+ * call: a `g` pattern keeps its place between calls.
+ */
+const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}${PROPERTIES}(["']?)${key}\1[ \t]*:${value}`, 'gm');
+
+/**
+ * A key that `keyAt` does not read, which could be any key: an explicit one (`? key`, its colon on the next line), an
+ * alias (`*a : v`), one with a verbatim tag (`!<tag:yaml.org,2002:str> key: v`: any verbatim tag where a key can start
+ * is refused, as its end is not read), or a double-quoted one with an escape
+ * (`"k\x65y": v`), with or without an anchor or a tag before it (`&a "k\x65y": v`). A double-quoted value with an
+ * escape (`- "a\tb"`, a `run:` line that starts with one) is no key: the closed scalar must be followed by the key's
+ * colon. Its first escape is the one the pattern requires, so a long quoted text with many escapes is read in linear
+ * time.
+ */
+const UNREAD_KEY = new RegExp(
+  String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|${PROPERTIES}(?:!<|"[^"\\\n]*\\.(?:[^"\\\n]|\\.)*"[ \t]*:))`,
+);
+
+/** The value of each `uses:` key of a workflow (`keyAt`), on its line or on the next one. */
+const usesOf = (text) => [...uncommented(text).matchAll(keyAt('uses', String.raw`\s*([^\s#,}\]]+)`))].map((match) => match[2]);
+
+/**
+ * A workflow of this repository that a job calls (`uses: ./.github/workflows/web-walk.yml`): GitHub runs it at the
+ * caller's commit, which pins it, and its text is part of the run.
+ */
+const LOCAL_WORKFLOW = /^\.\/\.github\/workflows\/[^/]+$/;
+
+/**
+ * The files of a run of web.yml, by path from the repository's root: web.yml and every workflow of this repository
+ * that it calls, and that those call.
+ */
+function workflowRun(read = readRepoFile) {
+  const files = new Map();
+  const visit = (path) => {
+    if (files.has(path)) return;
+    files.set(path, read(path));
+    for (const used of usesOf(files.get(path))) if (LOCAL_WORKFLOW.test(used)) visit(used.slice(2));
+  };
+  visit('.github/workflows/web.yml');
+  return files;
+}
+
+/** The version of @playwright/test that `npm ci` installs for web/app: the entry of the lock file that Node resolves from there. */
+function playwrightVersion(read = readRepoFile) {
+  const { packages } = JSON.parse(read(LOCKFILE));
+  const version = (packages['app/node_modules/@playwright/test'] ?? packages['node_modules/@playwright/test'])?.version;
+  assert.match(version ?? '', /^\d+\.\d+\.\d+/, `${LOCKFILE} has no @playwright/test`);
+  return version;
+}
+
+/**
+ * What is wrong in the files of a run (`workflowRun`), each line naming its file:
+ * - Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can. So no file
+ *   reads one, and no file has a `secrets:` key: no job gives secrets to a workflow that it calls (`secrets: inherit` or
+ *   a map), and no workflow that a job calls takes any (`on.workflow_call.secrets`).
+ * - Every action, and every workflow of another repository, is pinned by a full commit SHA.
+ * - Every file names Playwright's image, for its jobs to run in (web.yml's `app` has the reasons; which of its jobs do
+ *   is the file's to say: web.yml's `platforms` runs on Windows and macOS). The image's tag is the version of
+ *   @playwright/test that `npm ci` installs (the image holds the browsers of that version only, so a bump of
+ *   @playwright/test without the tag, or of the tag alone, fails here, not as a missing browser), and a sha256 digest
+ *   pins it as the actions are pinned (that the digest is the tag's is the bump's to keep).
+ * The keys are read with `keyAt`; a key that it does not read (`UNREAD_KEY`) is refused, as is the image in a form
+ * that this does not read.
+ */
+function runDefects(files, playwright) {
+  const defects = [];
+  const want = `v${playwright}-noble`;
+  for (const [path, text] of files) {
+    const body = uncommented(text);
+    const lines = body.split('\n');
+    if (/\$\{\{[^}]*\b(?:secrets|vars)\b/.test(text)) defects.push(`${path}: reads a secret or a variable`);
+    if (keyAt('secrets').test(body)) defects.push(`${path}: has a \`secrets:\` key: no workflow of the run gives secrets or takes them`);
+    for (const line of lines.filter((l) => UNREAD_KEY.test(l))) defects.push(`${path}: a key in a form that this check does not read: ${line.trim()}`);
+    for (const action of usesOf(text)) {
+      if (!LOCAL_WORKFLOW.test(action) && !/@[0-9a-f]{40}$/.test(action)) defects.push(`${path}: action must be pinned by full 40-char commit SHA: ${action}`);
+    }
+    const images = lines.filter((l) => l.includes('mcr.microsoft.com/playwright'));
+    if (images.length === 0) defects.push(`${path}: no Playwright image: run its jobs in mcr.microsoft.com/playwright:${want}@sha256:<digest>, as web.yml's \`app\` does`);
+    for (const line of images) {
+      const image = /^[ \t]+(?:image|container):[ \t]*mcr\.microsoft\.com\/playwright:(\S+)$/.exec(line)?.[1];
+      if (image === undefined) {
+        defects.push(`${path}: the Playwright image in a form that this check does not read: ${line.trim()}`);
+        continue;
+      }
+      const [tag, digest] = image.split('@');
+      if (tag !== want) defects.push(`${path}: the container image is playwright:${tag}, but @playwright/test installs ${want}: change the tag and the digest together`);
+      if (!/^sha256:[0-9a-f]{64}$/.test(digest ?? '')) defects.push(`${path}: the container image playwright:${image} has no @sha256 digest: pin it as the actions are pinned`);
+    }
   }
+  return defects;
+}
+
+test('web.yml and the workflows that it calls hold no credentials and pin their actions and their Playwright image', () => {
+  const files = workflowRun();
+  assert.ok(usesOf(files.get('.github/workflows/web.yml')).length > 0);
+  assert.deepEqual(runDefects(files, playwrightVersion()), []);
+});
+
+test('the checks of a run of web.yml read every workflow that it calls, and refuse what it must not hold', () => {
+  const sha = 'a'.repeat(40);
+  const digest = `sha256:${'0'.repeat(64)}`;
+  const fake = {
+    '.github/workflows/web.yml': [
+      'on: pull_request',
+      'jobs:',
+      '  app:',
+      '    container:',
+      `      image: mcr.microsoft.com/playwright:v1.2.3-noble@${digest}`,
+      '    steps:',
+      `      - uses: actions/checkout@${sha} # v7`,
+      '      # - uses: actions/not-a-step@v1',
+      '  walk:',
+      '    uses: ./.github/workflows/called.yml',
+      '    secrets: inherit',
+      '',
+    ].join('\n'),
+    '.github/workflows/called.yml': [
+      'on: workflow_call',
+      'jobs:',
+      '  walk:',
+      '    container:',
+      '      image: mcr.microsoft.com/playwright:v1.2.3-noble',
+      '    env:',
+      '      CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}',
+      '    steps:',
+      '      - uses: actions/checkout@v7',
+      '      - { name: cache, uses: actions/cache@v5 }',
+      '      - uses: ./.github/actions/local-thing',
+      '  nested:',
+      '    uses: ./.github/workflows/nested.yml',
+      '',
+    ].join('\n'),
+    '.github/workflows/nested.yml': [
+      'jobs:',
+      '  n:',
+      "    container: 'mcr.microsoft.com/playwright:v1.2.3-noble'",
+      '    steps:',
+      '      - uses:',
+      '          actions/setup-node@v7',
+      '      - run: echo ${{ vars.CLOUDFLARE_ACCOUNT_ID }}',
+      '  m:',
+      '    steps: [uses: actions/cache@v4]',
+      '',
+    ].join('\n'),
+  };
+  const files = workflowRun((path) => fake[path]);
+  assert.deepEqual([...files.keys()], ['.github/workflows/web.yml', '.github/workflows/called.yml', '.github/workflows/nested.yml']);
+  assert.deepEqual(runDefects(files, '1.2.3'), [
+    '.github/workflows/web.yml: has a `secrets:` key: no workflow of the run gives secrets or takes them',
+    '.github/workflows/called.yml: reads a secret or a variable',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: actions/checkout@v7',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: actions/cache@v5',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: ./.github/actions/local-thing',
+    '.github/workflows/called.yml: the container image playwright:v1.2.3-noble has no @sha256 digest: pin it as the actions are pinned',
+    '.github/workflows/nested.yml: reads a secret or a variable',
+    '.github/workflows/nested.yml: action must be pinned by full 40-char commit SHA: actions/setup-node@v7',
+    '.github/workflows/nested.yml: action must be pinned by full 40-char commit SHA: actions/cache@v4',
+    `.github/workflows/nested.yml: the Playwright image in a form that this check does not read: container: 'mcr.microsoft.com/playwright:v1.2.3-noble'`,
+  ]);
+  // A bump of @playwright/test without the image, and a workflow without the image.
+  const web = new Map([['.github/workflows/web.yml', fake['.github/workflows/web.yml'].replace(/    uses: \.\/[^]*/, '')]]);
+  assert.deepEqual(runDefects(web, '1.2.4'), [
+    '.github/workflows/web.yml: the container image is playwright:v1.2.3-noble, but @playwright/test installs v1.2.4-noble: change the tag and the digest together',
+  ]);
+  assert.deepEqual(runDefects(new Map([['.github/workflows/web.yml', 'jobs:\n  a:\n    steps:\n      - run: true\n']]), '1.2.3'), [
+    ".github/workflows/web.yml: no Playwright image: run its jobs in mcr.microsoft.com/playwright:v1.2.3-noble@sha256:<digest>, as web.yml's `app` does",
+  ]);
+});
+
+test('each workflow of a run of web.yml names Playwright\'s image, and none gives or takes secrets, whatever its layout', () => {
+  const image = `mcr.microsoft.com/playwright:v1.2.3-noble@sha256:${'0'.repeat(64)}`;
+  const walk = "  walk:\n    needs: [changes]\n    if: needs.changes.outputs.walk == 'true'\n    uses: ./.github/workflows/called.yml\n";
+  const run = {
+    '.github/workflows/web.yml': `on: pull_request\njobs:\n  app:\n    container:\n      image: ${image}\n    steps:\n      - run: npm run e2e\n${walk}`,
+    '.github/workflows/called.yml': `on: workflow_call\njobs:\n  walk:\n    container:\n      image: ${image}\n    steps:\n      - run: npx playwright test\n`,
+  };
+  const defects = (file, from, to) => {
+    const edited = { ...run };
+    assert.ok(edited[file].includes(from), from);
+    edited[file] = edited[file].replace(from, to);
+    const files = workflowRun((path) => edited[path]);
+    assert.deepEqual([...files.keys()], Object.keys(run), 'the call is followed');
+    return runDefects(files, '1.2.3');
+  };
+  assert.deepEqual(runDefects(workflowRun((path) => run[path]), '1.2.3'), []);
+  // One file's image does not cover another's.
+  const noImage = (file) => [`.github/workflows/${file}: no Playwright image: run its jobs in mcr.microsoft.com/playwright:v1.2.3-noble@sha256:<digest>, as web.yml's \`app\` does`];
+  const container = `    container:\n      image: ${image}\n`;
+  assert.deepEqual(defects('.github/workflows/called.yml', container, ''), noImage('called.yml'));
+  assert.deepEqual(defects('.github/workflows/called.yml', image, `node:24-bookworm@sha256:${'1'.repeat(64)}`), noImage('called.yml'));
+  assert.deepEqual(defects('.github/workflows/web.yml', container, ''), noImage('web.yml'));
+  // A `secrets:` key, wherever the job's layout puts it, and in a called workflow's declaration.
+  const secrets = (file) => [`.github/workflows/${file}: has a \`secrets:\` key: no workflow of the run gives secrets or takes them`];
+  for (const layout of [
+    walk.replace('  walk:', '  walk: # the full walk') + '    secrets: inherit\n',
+    `  walk: { needs: [changes], if: "needs.changes.outputs.walk == 'true'", uses: ./.github/workflows/called.yml, secrets: inherit }\n`,
+    walk.replace(/^    /gm, '      ') + '      secrets: inherit\n',
+    walk + '    "secrets": inherit\n',
+    walk + "    &s 'secrets' : inherit\n",
+    walk + '    secrets:\n      token: a-token\n',
+  ]) {
+    assert.deepEqual(defects('.github/workflows/web.yml', walk, layout), secrets('web.yml'), layout);
+  }
+  assert.deepEqual(defects('.github/workflows/called.yml', 'on: workflow_call\n', 'on:\n  workflow_call:\n    secrets:\n      token:\n        required: true\n'), secrets('called.yml'));
+  // A key that `keyAt` does not read could be `secrets`.
+  assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    ? secrets\n    : inherit\n`), [
+    '.github/workflows/web.yml: a key in a form that this check does not read: ? secrets',
+  ]);
+  assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk.replace('  walk:\n', '  walk:\n    name: &a-key secrets\n')}    *a-key : inherit\n`), [
+    '.github/workflows/web.yml: a key in a form that this check does not read: *a-key : inherit',
+  ]);
+  for (const key of ['"secr\\x65ts": inherit', '&s "secr\\x65ts": inherit', '!!str "secr\\x65ts": inherit', '"se\\"crets": inherit', '!<tag:yaml.org,2002:str> secrets: inherit', '&s !<tag:yaml.org,2002:str> secrets: inherit']) {
+    assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    ${key}\n`), [
+      `.github/workflows/web.yml: a key in a form that this check does not read: ${key}`,
+    ]);
+  }
+  assert.deepEqual(defects('.github/workflows/called.yml', '      - run: npx playwright test\n', '      - &u "us\\x65s": actions/cache@v4\n'), [
+    '.github/workflows/called.yml: a key in a form that this check does not read: - &u "us\\x65s": actions/cache@v4',
+  ]);
+  // A double-quoted value with an escape is no key.
+  for (const step of [
+    '      - shell: pwsh\n        run: |\n          "C:\\Program Files\\Git\\usr\\bin" | Out-File -FilePath $env:GITHUB_PATH -Append\n',
+    `      - run: awk -F, '{print $1, "\\t" $2}' /dev/null\n`,
+    '      - run: echo\n        env:\n          LIST: ["a\\tb"]\n',
+  ]) {
+    assert.deepEqual(defects('.github/workflows/called.yml', '      - run: npx playwright test\n', `      - run: npx playwright test\n${step}`), [], step);
+  }
+});
+
+test('`changes` runs `deploy-tools` on a change of any file that the checks of the workflows read', () => {
+  const workflow = readRepoFile('.github/workflows/web.yml');
+  const pattern = /^ +deploy_tools_inputs='([^']+)'$/m.exec(workflow)?.[1];
+  assert.ok(pattern, 'deploy_tools_inputs');
+  assert.match(workflow, /^ +if grep -Eq "\$deploy_tools_inputs" <<< "\$files"; then\n +deploy_tools=true\n/m);
+  // The filter runs grep -E on the pull request's file list: so does this test, one file at a time.
+  const read = [...workflowRun().keys(), LOCKFILE, 'web/tools/test_web_deploy_tools.js'];
+  const missed = read.filter((path) => spawnSync('grep', ['-Eq', '--', pattern], { input: `${path}\n` }).status !== 0);
+  assert.deepEqual(missed, [], `add them to deploy_tools_inputs in web.yml: ${pattern}`);
+});
+
+test('`web result` waits for the job of these tests, which runs them', () => {
+  const workflow = readRepoFile('.github/workflows/web.yml');
   const job = (name) => workflow.match(new RegExp(`^  ${name}:\\n(?:(?:    .*| *)\\n)*`, 'm'))?.[0] ?? '';
   assert.match(job('result'), /^    needs: \[[^\]]*\bdeploy-tools\b/m);
   const tools = job('deploy-tools');

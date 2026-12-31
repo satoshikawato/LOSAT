@@ -17,22 +17,26 @@ use super::{
     database, open_search_database, run_resolved_in_pool, BlastpRanges, BlastpReports,
     BlastpSubjectSource, PrelimOnly,
 };
-use crate::algorithm::blastp::args::{BlastpArgs, DeltaOptions, ResolvedBlastpArgs};
+use crate::algorithm::blastp::args::{
+    BlastpArgs, BlastpCompositionMode, DeltaOptions, ResolvedBlastpArgs,
+};
 use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::psiblast::pssm::{cdd_query_pssm, PssmQueryRecord, PssmRequest, QueryPssm};
 use crate::algorithm::pssm_search::in_pssm::{engine_score_block, query_ungapped_block};
 use crate::algorithm::rps_search::cdd_input::{self, open_error, Hit};
 use crate::api::local_blast::ReportOutputs;
-use crate::blastinput::app::engine_error;
+use crate::blastinput::app::{engine_error, ErrorAfterBatchReports};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::blastinput::seq_range;
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
+use crate::core::blast_hits::has_seqalign;
 use crate::core::psi::{create_pssm_from_cdd, validate_cd_msa};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::seqdb::rps::CdProfileFiles;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
+use crate::stats::setup::ContextEffLengths;
 
 /// deltablast's own part of a run: its options, and, once the first domain search needs them, the
 /// domain database with the files of its profiles. Shared by the rounds of every query through
@@ -57,6 +61,9 @@ pub(crate) struct DeltaRun {
     /// (`open_shown_database`: `-rpsdb` does not name `-db`), which it asks before `-db`'s
     /// (`DeltaRun::scope_domain`).
     own_loader: std::sync::atomic::AtomicBool,
+    /// Whether the run looks the names of its subjects' taxids up (`looks_tax_names_up`), which the
+    /// domain database does with `-show_domain_hits` (`open_side`).
+    looks_tax_names_up: std::sync::atomic::AtomicBool,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -67,9 +74,10 @@ pub(crate) struct DeltaRun {
 /// application's name (`ResolvedBlastpArgs::formatter_app`), `-db`'s name and report (outfmt 7's
 /// `# Database:`, outfmt 5's `<BlastOutput_db>` / `<Statistics_db-*>`, and outfmt 8/9/12's
 /// `Blast Database Title`), deltablast's `-matrix` (positives, middle line, and XML parameters),
-/// its XML search parameters (`-evalue`, gap costs, `-seg` / `-soft_masking`), and whether
-/// `-outfmt 11` skips the domain section (`-num_iterations 1`, `deltablast_app.cpp:360-362`) or
-/// formats it as pairwise (`-num_iterations` other than 1, `deltablast_app.cpp:409-418`).
+/// its XML search parameters (`-evalue`, gap costs, `-seg` / `-soft_masking`,
+/// `-comp_based_stats`), and whether `-outfmt 11` skips the domain section (`-num_iterations 1`,
+/// `deltablast_app.cpp:360-362`) or formats it as pairwise (`-num_iterations` other than 1,
+/// `deltablast_app.cpp:409-418`).
 #[derive(Debug)]
 pub(crate) struct DomainFormatter {
     /// `-db` as NCBI keeps it (`# Database:` in outfmt 7, `<BlastOutput_db>` in outfmt 5).
@@ -88,6 +96,13 @@ pub(crate) struct DomainFormatter {
     pub(crate) gap_extend: i32,
     /// deltablast's `-seg` / `-soft_masking` filter string (outfmt 5 `<Parameters_filter>`).
     pub(crate) filter: Vec<u8>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-199
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:544-545
+    /// deltablast's `-comp_based_stats` (`cbs` in outfmt 13 to 16), not the domain search's own.
+    /// 2 and 3 are 1: the search of the query's PSSM, which runs before the domain sections are
+    /// written, resets them in the options that the formatter reads
+    /// (`in_pssm::position_based_mode`).
+    pub(crate) cbs: i32,
     /// `true` when `-num_iterations 1`: NCBI writes only the archive for `-outfmt 11` and skips
     /// domain results. `false` when `-num_iterations != 1`: NCBI calls `PrintOneResultSet` on
     /// domain results even for `-outfmt 11`, falling through to pairwise format.
@@ -183,12 +198,21 @@ pub(super) struct DomainSide {
     /// (`DeltaRun::scope_domain`): the sequences shown for the Seq-align ids asked through the
     /// run, by handle (`database::LoaderAnswers`).
     answers: Mutex<database::LoaderAnswers>,
+    /// The room for the files that the domain search opens while the threads run, made once,
+    /// after LOSAT's refusal of several volumes (`DeltaRun::cdd_domains`).
+    room: std::sync::Once,
 }
 
 impl DomainSide {
     /// The domain database (`-rpsdb`).
     pub(super) fn database(&self) -> &database::BlastpDatabase {
         &self.database
+    }
+
+    /// Whether the domain database has several volumes, whose domain search LOSAT refuses
+    /// (`DeltaRun::cdd_domains`) after their first volume's set-up (`DeltaRun::batch_set_up`).
+    pub(super) fn several_volumes(&self) -> bool {
+        self.database.seqdb().volumes().len() > 1
     }
 
     /// The sequences shown for the Seq-align ids that the scope's loaders were asked for
@@ -293,12 +317,16 @@ impl DeltaRun {
             shown_database: Mutex::new(None),
             shown_scope_cerr: Arc::default(),
             own_loader: std::sync::atomic::AtomicBool::new(false),
+            looks_tax_names_up: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    /// The application's settings, given by the command line before the first domain search.
-    pub(super) fn set_settings(&self, settings: ApplicationSettings) {
+    /// The application's settings and whether the run looks the names of its subjects' taxids up
+    /// (`looks_tax_names_up`), given by the command line before the first domain search.
+    pub(super) fn set_settings(&self, settings: ApplicationSettings, looks_tax_names_up: bool) {
         *self.settings.lock().expect("deltablast's settings") = Some(settings);
+        self.looks_tax_names_up
+            .store(looks_tax_names_up, std::sync::atomic::Ordering::Relaxed);
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
@@ -464,6 +492,9 @@ impl DeltaRun {
             gap_open: args.scoring.gap_open,
             gap_extend: args.scoring.gap_extend,
             filter,
+            cbs: i32::from(
+                args.comp_based_stats.mode != BlastpCompositionMode::NoCompositionBasedStats,
+            ),
             skip_archive: one_round,
             scope_cerr: Arc::clone(&self.shown_scope_cerr),
         }));
@@ -477,20 +508,31 @@ impl DeltaRun {
         &self,
         diagnostics: &mut (dyn std::io::Write + Send),
         archive: Option<&crate::report::archive::ArchiveHandle>,
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<()> {
-        let _ = self.side(diagnostics, archive)?;
+        let _ = self.side(diagnostics, archive, main_database)?;
         Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
-    /// The set-up of the domain search of a query batch whose PSSM engine fails
-    /// (`QueryBatches::stop_set_up`; `records`: the batch's searched queries, the first of them the
-    /// run's query `start`; `scopes`: the run's, as `rps_hooks::rps_volume_error`'s): its RPS files
-    /// and score block (`rps_hooks::rps_set_up`) with the reader's messages of the run's scopes
-    /// (no batch the scopes refuse comes here: its refusal comes first). The batch's domain search
-    /// and each query's steps up to the failing one follow (`psi_round::search_delta_batch` with
-    /// its stop).
-    pub(super) fn stop_set_up(
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
+    /// The set-up of the domain search of a query batch (`records`: the batch's searched queries,
+    /// the first of them the run's query `start`; `scopes`: the run's, as
+    /// `rps_hooks::rps_volume_error`'s) where the search does not set it up: a batch whose PSSM
+    /// engine fails (`stop`, `QueryBatches::stop_set_up`; its domain search and each query's steps
+    /// up to the failing one follow, `psi_round::search_delta_batch` with its stop), and every
+    /// batch of a domain database of several volumes (`DomainSide::several_volumes`), whose search
+    /// LOSAT refuses (`cdd_domains`): its RPS files and score block (`rps_hooks::rps_set_up`, the
+    /// first volume's, as NCBI's `CLocalBlast` of `-rpsdb` sets them up before it searches) with
+    /// the reader's messages of the run's scopes (no batch the scopes refuse comes here: its
+    /// refusal comes first). NCBI's errors of those files come in every batch before LOSAT's
+    /// refusal; those of the profile files (`.wcounts`, `.obsr`), which NCBI opens after the
+    /// domain search, do not (`cdd_domains`). Another batch's set-up is its search's
+    /// (`rps_hooks::rps_search`). Out of line: it runs once per batch, and inlined into the
+    /// per-query driver (`psi_round::search_delta_batch`) it changed which of that driver's
+    /// per-query callees LLVM inlines (review of #2333's cost).
+    #[inline(never)]
+    pub(super) fn batch_set_up(
         &self,
         args: &ResolvedBlastpArgs,
         (records, scopes, start): (
@@ -498,9 +540,14 @@ impl DeltaRun {
             Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
             usize,
         ),
+        stop: bool,
         diagnostics: &mut (dyn std::io::Write + Send),
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<()> {
-        let side = self.side(&mut *diagnostics, args.archive.as_ref())?;
+        let side = self.side(&mut *diagnostics, args.archive.as_ref(), main_database)?;
+        if !stop && !side.several_volumes() {
+            return Ok(());
+        }
         super::rps_hooks::rps_set_up(&side.args, &side.database, records, scopes, start)
     }
 
@@ -511,6 +558,7 @@ impl DeltaRun {
         &self,
         diagnostics: &mut (dyn std::io::Write + Send),
         archive: Option<&crate::report::archive::ArchiveHandle>,
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<Arc<DomainSide>> {
         let mut side = self.side.lock().expect("deltablast's domain database");
         if let Some(side) = side.as_ref() {
@@ -524,7 +572,7 @@ impl DeltaRun {
             .ok_or_else(|| {
                 anyhow!("LOSAT internal error: deltablast has no application settings")
             })?;
-        let opened = Arc::new(self.open_side(&settings, diagnostics, archive)?);
+        let opened = Arc::new(self.open_side(&settings, diagnostics, archive, main_database)?);
         *side = Some(Arc::clone(&opened));
         Ok(opened)
     }
@@ -536,6 +584,7 @@ impl DeltaRun {
         settings: &ApplicationSettings,
         diagnostics: &mut (dyn std::io::Write + Send),
         archive: Option<&crate::report::archive::ArchiveHandle>,
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<DomainSide> {
         // deltablast made the domain search's arguments (`DeltaOptions::domain`). A threshold of 0
         // or less is NCBI's options error of the domain search, which comes after the domain
@@ -557,11 +606,35 @@ impl DeltaRun {
             other_outfmts: &[],
             html_posts: None,
         };
-        let database =
-            open_search_database(&args, &mut resolved, None, settings, &mut outputs, archive)?
-                .ok_or_else(|| {
-                    anyhow!("LOSAT internal error: deltablast opened no domain database")
-                })?;
+        let mut database = open_search_database(
+            &args,
+            &mut resolved,
+            None,
+            settings,
+            &mut outputs,
+            archive,
+            &mut super::HeldBlastp::default(),
+        )?
+        .ok_or_else(|| anyhow!("LOSAT internal error: deltablast opened no domain database"))?
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
+        // The run's rule in place of that of a call without formats: `-show_domain_hits`
+        // puts the domain database in the scope, whose loader then looks names up where a
+        // report, a prefetch or a PSSM of the run loads a subject; without it no loader
+        // reads the domain database.
+        .reading_tax_names(
+            self.options.show_domain_hits
+                && self
+                    .looks_tax_names_up
+                    .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
+        // NCBI's warning of a UTF8String header comes once per process, of `-db`'s reads or of
+        // the domain database's (the domain search's, a domain section's): the two databases have
+        // one state of it from here (`SeqDb::share_utf8_post_of`; WQA walk F2, BATCH_SIZE=1 with
+        // `-db`'s post in a batch before the domain search's).
+        if let Some(main) = main_database {
+            database.share_utf8_post_of(main);
+        }
         // The domain search makes no formatter and is opened after the prolog (its first round):
         // its names are opened again at its opening, without their lines
         // (`BlastpDatabase::open_names_without_formatter`), and its database's headers are read
@@ -569,6 +642,7 @@ impl DeltaRun {
         // variable came before.
         database.open_names_without_formatter(resolved.db_mask.is_some())?;
         database.read_at_formatter()?;
+        super::rps_hooks::take_scoring(&mut resolved, &database);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1518-1523
         if ethresh <= 0.0 {
             return Err(crate::algorithm::psiblast::pssm::blast_options_error(
@@ -580,6 +654,7 @@ impl DeltaRun {
             database,
             files: Mutex::new(None),
             answers: Mutex::default(),
+            room: std::sync::Once::new(),
         })
     }
 
@@ -588,7 +663,8 @@ impl DeltaRun {
     /// letters and final hit list, which its PSSM is made of (`cdd_pssm`). A query whose letters
     /// give no Karlin-Altschul parameters has no hit list (the RPS engine searches no invalid
     /// query, and the redo reads the batch's first valid query) and fails at its own place
-    /// (`cdd_pssm`).
+    /// (`cdd_pssm`). With them, the queries' moved effective lengths
+    /// (`rps_hooks::RpsSearched::moved_lengths`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cdd_domains(
@@ -599,24 +675,35 @@ impl DeltaRun {
         diagnostics: &mut (dyn std::io::Write + Send),
         archive: Option<&crate::report::archive::ArchiveHandle>,
         main_database: Option<&database::BlastpDatabase>,
-    ) -> Result<Vec<CddDomains>> {
-        let side = self.side(&mut *diagnostics, archive)?;
+    ) -> Result<(Vec<CddDomains>, Vec<(usize, ContextEffLengths)>)> {
+        let side = self.side(&mut *diagnostics, archive, main_database)?;
         // NCBI's process has one taxonomy database (`static CTaxDBFileInfo`): the domain
         // database's lookups use `-db`'s, so its texts of opening come once (review 1 of line DBID
         // item dlz, S2).
         if let Some(main) = main_database {
             side.database.share_taxdb_of(main);
         }
-        // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
+        // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches them,
         // probes `delta2`, `delta2_0` of PS13a's fix round 2a), where NCBI's domain search starts
         // reading them: after the open and the options' check (`open_side`), so NCBI's errors of
-        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up that
-        // any batch its PSSM engine stops runs first (`psi_round::search_delta_batch`,
-        // `DeltaRun::stop_set_up`): with several volumes whose first `.aux` has no matrix name,
-        // that batch writes NCBI's error, as NCBI does.
-        if side.database.seqdb().volumes().len() > 1 {
+        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up of
+        // the first volume that every such batch runs first (`DeltaRun::batch_set_up`), so NCBI's
+        // errors of its `.aux`, `.loo`, `.rps` and `.freq` come first too, in every batch. The
+        // errors of the first volume's `.wcounts` and `.obsr` stay behind the refusal: NCBI meets
+        // them at the first query's PSSM (`fill_hits_data`), after what it writes of a domain
+        // search of several volumes.
+        if side.several_volumes() {
             bail!("a domain database of several volumes is not supported by LOSAT's DELTABLAST");
         }
+        // Its preparation made no room (`SearchProfiles::DomainDatabase`), so that a database of
+        // several volumes is refused above before its room grows the table of open files while
+        // the threads run; that of one volume finds the room of `-db` (`seqdb::DOMAIN_FILES`).
+        // DELTABLAST has no database mask.
+        side.room.call_once(|| {
+            side.database
+                .seqdb()
+                .reserve_on_demand_files(None, crate::seqdb::SearchProfiles::DomainDatabase);
+        });
         let letters: Vec<Vec<u8>> = queries
             .iter()
             .map(|query| self.letters(query.record))
@@ -630,7 +717,19 @@ impl DeltaRun {
         // matrix) fails for the batch whatever its queries' validity, an `.aux` without a matrix
         // name with each query's error and reader messages (`rps_hooks::rps_search`), and the
         // RPS engine searches no invalid query.
-        let (lists, gapped_ks) = side.search(queries, range_length, pool, diagnostics)?;
+        let (lists, gapped_ks, moved_lengths) =
+            match side.search(queries, range_length, pool, diagnostics) {
+                Ok(found) => found,
+                Err(error) => {
+                    let seqdb = side.database.seqdb();
+                    return Err(domain_search_error(
+                        error,
+                        seqdb,
+                        &mut *diagnostics,
+                        archive,
+                    )?);
+                }
+            };
         let mut lists = lists.into_iter();
         let mut gapped_ks = gapped_ks.into_iter();
         let mut domains = Vec::with_capacity(queries.len());
@@ -649,7 +748,8 @@ impl DeltaRun {
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:267-275
         // `CDeltaBlast::x_FindDomainHits` builds Seq-aligns for the domain search and reads each
         // hit profile's header from `-rpsdb` before building any query's PSSM, posting NCBI's
-        // UTF8String warning once per process under `[deltablast]` (and into the archive).
+        // UTF8String warning once per process under `[deltablast]` (and into the archive): not
+        // where `-db`'s reads posted it, whose state the domain database shares (`open_side`).
         let seqdb = side.database.seqdb();
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
         // The domain search's database (`-rpsdb`, opened at the run's first domain search,
@@ -665,9 +765,7 @@ impl DeltaRun {
             crate::report::diag_log::Posts::cerr(seqdb.take_search_cerr())
                 .write(&mut *diagnostics, archive)?;
         }
-        let already_posted =
-            seqdb.utf8_posted() || main_database.is_some_and(|db| db.seqdb().utf8_posted());
-        if !already_posted {
+        if !seqdb.utf8_posted() {
             'utf8: for domain in &domains {
                 let Some(list) = domain.list.as_ref() else {
                     continue;
@@ -682,15 +780,12 @@ impl DeltaRun {
                             crate::seqid::ber::utf8_string_warning(Some("deltablast"), &path),
                         );
                         posts.write(&mut *diagnostics, archive)?;
-                        if let Some(main_db) = main_database {
-                            let _ = main_db.seqdb().take_utf8_post();
-                        }
                         break 'utf8;
                     }
                 }
             }
         }
-        Ok(domains)
+        Ok((domains, moved_lengths))
     }
 
     /// The query's letters as the domain search's set-up leaves them in the query block that the
@@ -892,6 +987,39 @@ fn bioseq_query(record: &FastaRecord, letters: &[u8]) -> FastaRecord {
     bioseq
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176 (`CATCH_ALL`)
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// The run's error of a domain search that failed (`DomainSide::search`) on the domain database
+/// `seqdb`: the error of the search's batch (`ErrorAfterBatchReports`,
+/// `rps_hooks::batch_report_error`: NCBI's own, or LOSAT's refusal of a step of it) ends the run
+/// as itself (NCBI's exception: exit status 255 and its archive, `cli::exit_on_native_error`, not
+/// a LOSAT error that names it twice), after the lines of the domain database's OID list where
+/// the failed read built it (a read of a header,
+/// `common::database::failed_search_posts`; none for a failure before that, a profile's letters;
+/// probes of line DBID dlz-alias-sl). Its batch error holds no read's posts
+/// (`ErrorAfterBatchReports::of_batch`). Any other error as it is.
+fn domain_search_error(
+    error: anyhow::Error,
+    seqdb: &crate::seqdb::SeqDb,
+    diagnostics: &mut dyn std::io::Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+) -> Result<anyhow::Error> {
+    let failure = match error.downcast::<ErrorAfterBatchReports>() {
+        Ok(failure) => failure,
+        Err(error) => return Ok(error),
+    };
+    crate::algorithm::common::database::failed_search_posts(seqdb).write(diagnostics, archive)?;
+    Ok(failure.error)
+}
+
+/// A batch's domain search (`PrelimOnly::Domain`): each query's hit list and gapped K, and the
+/// queries' moved effective lengths.
+type DomainSearched = (
+    Vec<Option<BlastpHitList>>,
+    Vec<f64>,
+    Vec<(usize, ContextEffLengths)>,
+);
+
 impl DomainSide {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
     /// The domain search of the queries `queries`, one batch (`PrelimOnly::Domain`): the final
@@ -904,7 +1032,7 @@ impl DomainSide {
         range_length: Option<usize>,
         pool: &crate::utils::threading::SearchPool<'_>,
         diagnostics: &mut (dyn std::io::Write + Send),
-    ) -> Result<(Vec<Option<BlastpHitList>>, Vec<f64>)> {
+    ) -> Result<DomainSearched> {
         let records: Vec<FastaRecord> = queries.iter().map(|query| query.record.clone()).collect();
         let inputs: Vec<FastaRecord> = queries.iter().map(|query| query.input.clone()).collect();
         let placements: Option<Vec<seq_range::RecordPlacement>> =
@@ -927,6 +1055,7 @@ impl DomainSide {
         };
         let mut lists = Vec::new();
         let mut gapped_k = Vec::new();
+        let mut moved_lengths = Vec::new();
         run_resolved_in_pool(
             self.args.clone(),
             &records,
@@ -938,6 +1067,7 @@ impl DomainSide {
             Some(PrelimOnly::Domain {
                 lists: &mut lists,
                 gapped_k: &mut gapped_k,
+                moved_lengths: &mut moved_lengths,
             }),
             &BlastpRanges {
                 input_records: &inputs,
@@ -952,17 +1082,17 @@ impl DomainSide {
             &BlastpReports::prelim_only(false),
             super::x_lookup_ahead::XAheadBlock::none(),
         )?;
-        Ok((lists, gapped_k))
+        Ok((lists, gapped_k, moved_lengths))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:151-165
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:335-376
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
-    /// The Seq-aligns of the domain search (one for each HSP, in the lists' order) as `CHit`s: the
-    /// domain's Seq-align id, the HSP's E-value as the Seq-align stores it, and its aligned runs
-    /// (the gaps of either sequence are dropped), at the record's query positions: the list's
-    /// searched positions plus `offset`, the start of a `-query_loc` range in its record (0
-    /// without one).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582 and 1630-1637
+    /// The Seq-aligns of the domain search (one for each HSP that has one, in the lists' order) as `CHit`s: the
+    /// domain's OID and Seq-align id (`domain_profile`), the HSP's E-value as the Seq-align stores
+    /// it, and its aligned runs (the gaps of either sequence are dropped), at the record's query
+    /// positions: the list's searched positions plus `offset`, the start of a `-query_loc` range in
+    /// its record (0 without one).
     fn hits(&self, list: Option<&BlastpHitList>, offset: usize) -> Result<Vec<Hit>> {
         let offset = i32::try_from(offset)
             .map_err(|_| anyhow!("LOSAT internal error: a query range past i32 positions"))?;
@@ -970,16 +1100,22 @@ impl DomainSide {
             return Ok(Vec::new());
         };
         let count = list.hsplist_count.min(list.hsplist_array.len());
-        let mut ids: BTreeMap<u32, ParsedSeqId> = BTreeMap::new();
+        let seqdb = self.database.seqdb();
+        let mut ids: BTreeMap<u32, (u32, ParsedSeqId)> = BTreeMap::new();
         let mut hits = Vec::new();
         for hsp_list in &list.hsplist_array[..count] {
-            let id = match ids.entry(hsp_list.oid) {
+            let (oid, id) = match ids.entry(hsp_list.oid) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(self.alignment_id(hsp_list.oid)?)
+                    entry.insert(domain_profile(seqdb, hsp_list.oid)?)
                 }
             };
-            for hsp in &hsp_list.hsps {
+            // One of score 0 gets no Seq-align; the id of its list is read above all the same.
+            for hsp in hsp_list
+                .hsps
+                .iter()
+                .filter(|hsp| has_seqalign(hsp.raw_score))
+            {
                 let mut aligned = Vec::new();
                 match hsp.gap_info.as_deref() {
                     None => aligned.push((
@@ -1005,36 +1141,13 @@ impl DomainSide {
                 }
                 hits.push(cdd_input::hit_of_segments(
                     id.clone(),
-                    hsp_list.oid,
+                    *oid,
                     crate::report::serial::seqalign::seqalign_evalue(hsp.e_value),
                     aligned,
                 ));
             }
         }
         Ok(hits)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
-    /// The Seq-align id of the profile `oid` (the ordinal id of a database whose profiles have no
-    /// parsed Seq-ids), which the PSSM input looks up again (`fill_oids`).
-    fn alignment_id(&self, oid: u32) -> Result<ParsedSeqId> {
-        use crate::seqdb::SequenceHeader;
-        let header = self
-            .database
-            .seqdb()
-            .read_header_of_oid(oid)
-            .map_err(|error| anyhow!("{error}"))?;
-        Ok(match header {
-            SequenceHeader::Parsed(set) => set.alignment_id().cloned().ok_or_else(|| {
-                anyhow!(
-                    "a domain whose header has no Seq-id is not supported by LOSAT's DELTABLAST"
-                )
-            })?,
-            SequenceHeader::Ordinal(_) => ParsedSeqId::General(Dbtag {
-                db: b"BL_ORD_ID".to_vec(),
-                tag: ObjectId::Id(oid as i32),
-            }),
-        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
@@ -1074,6 +1187,35 @@ impl DomainSide {
         *files = Some(Arc::clone(&opened));
         Ok(opened)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:793-813 (cited at
+// `rps_search::volumes::report_ordinal_ids`)
+/// The OID and the Seq-align id of the profile that the domain search's hit list names by the
+/// ordinal id `ordinal` (`rps_search::volumes::report_ordinal_ids` renamed the lists' OIDs so for
+/// the reports: an included profile's ordinal id, or one past the included ones for a profile that
+/// the alias files' ranges or list leave out, `SeqDb::outside_ordinal`), the one place where
+/// deltablast maps it back (`SeqDb::oid`): NCBI's Seq-aligns name every profile by the header
+/// that its OID reads, whatever the ranges include, and the PSSM's lookup (`fill_oids`) and
+/// columns (`cdd_input::build_msa`, `.wcounts` and `.obsr` by OID) read that OID's. A database
+/// whose profiles have no parsed Seq-ids names them `gnl|BL_ORD_ID|<OID>`.
+fn domain_profile(seqdb: &crate::seqdb::SeqDb, ordinal: u32) -> Result<(u32, ParsedSeqId)> {
+    use crate::seqdb::SequenceHeader;
+    let oid = seqdb.oid(ordinal).get();
+    let header = seqdb
+        .read_header_of_oid(oid)
+        .map_err(|error| anyhow!("{error}"))?;
+    let id = match header {
+        SequenceHeader::Parsed(set) => set.alignment_id().cloned().ok_or_else(|| {
+            anyhow!("a domain whose header has no Seq-id is not supported by LOSAT's DELTABLAST")
+        })?,
+        SequenceHeader::Ordinal(_) => ParsedSeqId::General(Dbtag {
+            db: b"BL_ORD_ID".to_vec(),
+            tag: ObjectId::Id(oid as i32),
+        }),
+    };
+    Ok((oid, id))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236

@@ -3,8 +3,9 @@
 //!
 //! The switch is a value switch of the strict set (`src/utils/xswitch.rs`): on unless it is `0`;
 //! its number is the smallest largest-unit query-group span, in Ki letters, of a subject whose
-//! units take the path (built-in 256; `2` takes every unit of 2 Ki letters or more). It acts on
-//! x86-64 only (on other targets `=2` compares the old path with itself).
+//! units take the path (built-in 256; `2` takes every unit of 2 Ki letters or more). It acts
+//! on targets with a prefetch instruction (x86-64 and aarch64; elsewhere `=2` compares the old path
+//! with itself).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:575-605
 //! NCBI extends at once; the path extends later, in batches, with the same cell states and the
@@ -130,12 +131,12 @@ impl Drop for Inputs {
 }
 
 /// Asserts that the batched extensions ran in the search that wrote `reach` (the switch acts on
-/// x86-64 only).
+/// x86-64 and aarch64).
 fn assert_batched(reach: &reach_support::Reach, what: &str) {
     let sides = reach.sides("LOSAT_X_TBXEXTBATCH");
     assert_eq!(
         sides.0,
-        cfg!(target_arch = "x86_64"),
+        cfg!(any(target_arch = "x86_64", target_arch = "aarch64")),
         "{what}: sides {sides:?}"
     );
 }

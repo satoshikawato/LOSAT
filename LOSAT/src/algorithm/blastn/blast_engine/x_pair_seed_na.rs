@@ -14,13 +14,13 @@
 //! The reference for these tables is `scan_na_lookup` (`na_scan.rs`), which `run.rs` calls after
 //! `if two_stage_lookup_ref.is_none()` ("Original lookup method") when this module declines the
 //! chunk: one call of `scan_subject_kmers_with_ranges` with `word_length == lut_word_length`, and
-//! per pair of a lookup hit the context of the query offset, the diagonal, the `last_hit` test,
-//! the ungapped extension on the context's own query slice, the cutoff,
+//! per pair of a lookup hit the diagonal, the `last_hit` test, the bound of the seeds and the
+//! context of the query offset, the ungapped extension on the context's own query slice, the cutoff,
 //! `x_push_ungapped` and the diagonal-hash insert. Phase 1, on any thread
 //! (`scan_strip_na`): the same scan kernel on one strip of a scan range with the `s_range` of
-//! the whole range; every lookup hit of a word in the table's order; for each pair the context
-//! of the query offset (which reads only the inputs), giving a `Seed` (no bounds test and no
-//! word extension: the reference has none for these tables). Phase 2 (`fold_na`): the seeds of
+//! the whole range; every lookup hit of a word in the table's order, each pair a `Seed` (its
+//! context not looked up; no bounds test and no word extension: the reference has none for these
+//! tables). Phase 2 (`fold_na`): the seeds of
 //! strip 0, 1, 2, ... in that order go through a statement-for-statement copy of the rest of
 //! the reference for one-hit mode with the diagonal hash, on the real `diag_hash` and
 //! `ungapped_hits` (or, with LOSAT_X_PAIRPARFOLD, a partition's seeds on that partition's
@@ -44,14 +44,18 @@
 
 use super::super::x_diag_lv;
 use super::super::{
-    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, BlastnTiming, DiagHashTable,
-    QueryContext, QueryContextIndex, UngappedHit,
+    extend_hit_ungapped_approx_ncbi, BlastnTiming, DiagHashTable, QueryContext, QueryContextIndex,
+    UngappedHit,
 };
 use super::{
     part, plan_strips, pool_threads, run_strips, scan_kernel, Cut, FoldCounts, PartScratch, Resume,
     Seed, SeedOut, StageStats, StripJob,
 };
+use crate::algorithm::blastn::extension::UngappedData;
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup};
+use crate::algorithm::blastn::x_ungap_count::{
+    extend_counted_seed, Flanks, SeedBound, SeedFate, SeedThresholds,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -100,6 +104,10 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) nucl_score_table: &'a [i32; 256],
     /// `ScanBatch::exact_ungapped` (matrix-only scoring or a word shorter than 11 letters).
     pub(in super::super) exact_ungapped: bool,
+    /// `ScanBatch::seed_bound` (LOSAT_X_BNSEEDBOUND, `x_ungap_count::SeedBound`).
+    pub(in super::super) seed_bound: Option<&'a SeedBound>,
+    /// `ScanBatch::seed_batch` (LOSAT_X_BNFLANKS, `SeedBound::batch_thresholds`).
+    pub(in super::super) seed_batch: Option<SeedThresholds>,
     pub(in super::super) diag_offset: isize,
     pub(in super::super) diag_hash_window: i32,
     pub(in super::super) use_array_indexing: bool,
@@ -124,6 +132,55 @@ impl NaInputs<'_> {
             self.na_lookup
                 .map(|na_lt| na_lt.get_hits_checked(kmer))
                 .unwrap_or(&[])
+        }
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752
+    /// `na_scan::seed_rejected` of these inputs (LOSAT_X_BNSEEDBOUND).
+    #[inline(never)]
+    fn seed_rejected(&self, q_off: usize, s_off: usize, context_idx: usize, cutoff: i32) -> bool {
+        self.seed_bound.is_some_and(|bound| {
+            bound.rejects(
+                self.encoded_query_concat_blastna,
+                self.search_seq_packed,
+                q_off,
+                s_off,
+                self.s_len,
+                self.x_dropoff_scores[context_idx],
+                cutoff,
+            )
+        })
+    }
+
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:907-921
+    /// `na_scan::extend_seed` of these inputs.
+    #[inline(never)]
+    fn extend_seed(&self, q_off: usize, s_off: usize, context_idx: usize) -> UngappedData {
+        let x_dropoff = self.x_dropoff_scores[context_idx];
+        if self.exact_ungapped {
+            extend_counted_seed(
+                self.encoded_query_concat_blastna,
+                self.search_seq_packed,
+                q_off,
+                s_off,
+                self.s_len,
+                x_dropoff,
+                self.score_matrix,
+                self.seed_bound,
+            )
+        } else {
+            extend_hit_ungapped_approx_ncbi(
+                self.encoded_query_concat_blastna,
+                self.search_seq_packed,
+                q_off,
+                s_off,
+                s_off + self.word_length,
+                self.s_len,
+                x_dropoff,
+                self.nucl_score_table,
+                self.reduced_cutoff_scores[context_idx],
+                self.score_matrix,
+            )
         }
     }
 }
@@ -156,7 +213,8 @@ fn scope(
 /// for a chunk with these inputs (the names of `NaInputs`), asked before it builds `NaInputs`:
 /// `run`'s tests (the switch, `scope` and a pool of two threads or more), so a chunk that `run`
 /// would send back at once costs neither the inputs nor the call. Such a chunk records the
-/// reference side of LOSAT_X_PAIRPARNA here (while the switch is on), as `run` recorded it.
+/// reference side of LOSAT_X_PAIRPARNA here (while the switch is on), as `run` recorded it, when
+/// the run records (`ScanBatch::x_reach_recording`: a test, no call).
 #[inline(always)]
 pub(in super::super) fn wants(
     use_array_indexing: bool,
@@ -164,6 +222,7 @@ pub(in super::super) fn wants(
     scan_range: usize,
     diagnostics: bool,
     one_subject_owner: bool,
+    x_reach_recording: bool,
 ) -> bool {
     if !on() {
         return false;
@@ -175,44 +234,37 @@ pub(in super::super) fn wants(
         diagnostics,
         one_subject_owner,
     ) && pool_threads().is_some();
-    if !wanted {
+    if !wanted && x_reach_recording {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", false);
     }
     wanted
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:193-207
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:900-903
 /// Phase 1 for one strip: the scan kernel `scan_subject_kmers_with_ranges` picks for this
 /// word length and step (masked subject or not), from `job.start` to `job.end`; every lookup hit of
 /// a word in the table's order, `q_off_1 == 0` skipped as the reference skips it; each pair
-/// becomes a `Seed` with the context of its query offset.
+/// becomes a `Seed`.
 fn scan_strip_na<O: SeedOut>(x: &NaInputs<'_>, job: &StripJob, out: &mut O) {
     scan_strip_na_from::<O, false>(x, job, Resume::at(job.start), out);
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:76-79
-/// One lookup hit of the word at subject offset `kmer_start` as a `Seed` with the context of its
-/// query offset (`q_off_1`: the table's 1-based query offset, 0 for no hit, which is skipped). A
+/// One lookup hit of the word at subject offset `kmer_start` as a `Seed` (`q_off_1`: the table's
+/// 1-based query offset, 0 for no hit, which is skipped); its `context` stays 0 and is not read:
+/// the fold looks the context up for the seeds that need it (`context_left`). A
 /// function, not a closure of `scan_strip_na_from`: called from the run loop and from the
 /// piece's cut (`Cut::run_cold`), a closure stayed a call per pair (as `seed_of_pair` in the
 /// strips kernels of `x_pair_seed.rs`; blastn-short at 16 threads, +3.2 % instructions over the
 /// strips stage, line EB s15b).
 #[inline(always)]
-fn seed_of_pair_na<O: SeedOut>(
-    x: &NaInputs<'_>,
-    q_off_1: u32,
-    kmer_start: usize,
-    s_range: usize,
-    out: &mut O,
-) {
+fn seed_of_pair_na<O: SeedOut>(q_off_1: u32, kmer_start: usize, s_range: usize, out: &mut O) {
     if q_off_1 == 0 {
         return;
     }
     let q_off0 = q_off_1 as usize - 1;
-    let context_idx = x.query_context_index.context_for_offset(q_off0);
     out.push(Seed {
-        context: context_idx as u32,
+        context: 0,
         q: q_off0 as u32,
         s: kmer_start as u32,
         s_range: s_range as u32,
@@ -238,14 +290,14 @@ fn scan_strip_na_from<O: SeedOut, const PIECE: bool>(
                 Ok(fit) => run = fit,
                 Err((skip, rest)) => {
                     cut.run_cold(kmer_start, skip, rest, out, |q_off_1, out| {
-                        seed_of_pair_na(x, q_off_1, kmer_start, s_range, out)
+                        seed_of_pair_na(q_off_1, kmer_start, s_range, out)
                     });
                     return cut.go();
                 }
             }
         }
         for &q_off_1 in run {
-            seed_of_pair_na(x, q_off_1, kmer_start, s_range, out);
+            seed_of_pair_na(q_off_1, kmer_start, s_range, out);
         }
         // (a run that fits never stops the cut; after a stop the scan has left)
         true
@@ -265,8 +317,8 @@ fn scan_strip_na_from<O: SeedOut, const PIECE: bool>(
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:656-672
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:828-839,887-895,923-933,939-941
-/// Phase 2 for the seeds of one strip, in order: the reference's statements after the context
-/// for one-hit mode with the diagonal hash (`two_hits` false, so `off_found` stays false and
+/// Phase 2 for the seeds of one strip, in order: the reference's statements for a lookup hit
+/// in one-hit mode with the diagonal hash (`two_hits` false, so `off_found` stays false and
 /// `hit_ready` true until the cutoff test), with the reference's coordinates (the extension runs
 /// from the seed's offset in the concatenated query, on the context's own query slice); the debug, trace and diagonal-array branches are outside the scope and left
 /// out.
@@ -301,6 +353,50 @@ fn fold_na<const PT: bool>(
     );
 }
 
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:164-241,752,900-903
+/// The context of a seed that is ready for its extension, or `None` for one that the bound of the
+/// seeds (LOSAT_X_BNSEEDBOUND) rejects, in the order of `na_scan::word_hits` and
+/// `na_scan::extend_hit`. With LOSAT_X_BNFLANKS (`batch`: the bound and the thresholds of all
+/// contexts) those thresholds are asked first (`batch_rejects`), and only for a seed they leave
+/// is the context looked up and asked (`context_rejects`); without it, or where no context can
+/// reject a seed, the context's alone is asked (`NaInputs::seed_rejected`). `word` keeps the
+/// flanks of the last seed's word with its offset.
+#[inline(always)]
+fn context_left(
+    x: &NaInputs<'_>,
+    batch: Option<(&SeedBound, SeedThresholds)>,
+    word: &mut (u32, Option<Flanks>),
+    seed: &Seed,
+) -> Option<usize> {
+    let (q_off, s_off) = (seed.q as usize, seed.s as usize);
+    let Some((bound, thresholds)) = batch else {
+        let context_idx = x.query_context_index.context_for_offset(q_off);
+        let cutoff = x.cutoff_scores[context_idx];
+        let rejected = x.exact_ungapped && x.seed_rejected(q_off, s_off, context_idx, cutoff);
+        return (!rejected).then_some(context_idx);
+    };
+    if word.0 != seed.s {
+        *word = (seed.s, bound.flanks(x.search_seq_packed, s_off, x.s_len));
+    }
+    let query = x.encoded_query_concat_blastna;
+    let (by_batch, reach) = bound.batch_rejects(thresholds, query, q_off, word.1);
+    if by_batch {
+        bound.note(SeedFate::Batch);
+        return None;
+    }
+    let context_idx = x.query_context_index.context_for_offset(q_off);
+    let (x_dropoff, cutoff) = (
+        x.x_dropoff_scores[context_idx],
+        x.cutoff_scores[context_idx],
+    );
+    if bound.context_rejects(reach, x_dropoff, cutoff) {
+        bound.note(SeedFate::Context);
+        return None;
+    }
+    bound.note(SeedFate::Extended);
+    Some(context_idx)
+}
+
 /// `fold_na`; EXPERIMENT (LOSAT_X_BNSEEDLISTS): without `TRACK` the inserts of a partition do
 /// not record the buckets they change (`part::insert_t`; the merge then writes back every
 /// bucket of the partition).
@@ -317,9 +413,6 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
     pos: &[u32],
 ) {
     let safe_k = x.word_length;
-    let exact_ungapped = x.exact_ungapped;
-    let s_len = x.s_len;
-    let search_seq_packed = x.search_seq_packed;
     let diag_offset = x.diag_offset;
     let diag_hash_window = x.diag_hash_window;
     let timing_enabled = timing.is_some();
@@ -327,19 +420,18 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
     // constants of these seeds (`s_end` adds `safe_k`).
     let x_lv = diag_hash.x_lv_on();
     let x_lv_seeds = x_diag_lv::LvSeeds::new(x.window_size > 0, safe_k, x.window_size);
+    // LOSAT_X_BNFLANKS: the subject's letters beside the word of the last seed that asked the bound,
+    // with its offset (none at first: no word starts at `u32::MAX`). Seeds come in scan order, so
+    // those of one word follow each other: all of them without `PT`, and a partition's share of them
+    // (the word's seeds of its buckets) with it.
+    let batch = x.seed_bound.zip(x.seed_batch);
+    let mut word = (u32::MAX, None);
     counts.seeds += seeds.len() as u64;
     for (x_k, seed) in seeds.iter().enumerate() {
         // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the seed's place in the stage.
         let x_key = if PT { out.key(pos, x_k) } else { 0 };
         let q_off0 = seed.q as usize;
         let kmer_start = seed.s as usize;
-        let context_idx = seed.context as usize;
-        let ctx = &x.query_contexts[context_idx];
-        let q_idx = context_idx as u32;
-
-        // Use pre-computed cutoff score (computed once per query-subject pair)
-        let cutoff_score = x.cutoff_scores[context_idx];
-
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:828-829
         let diag = kmer_start as isize - q_off0 as isize;
 
@@ -380,6 +472,25 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         let s_end_pos = s_end + diag_offset as usize;
         let off_found = false;
 
+        // LOSAT_X_BNSEEDBOUND, as in `scan_na_lookup`: a seed whose exact extension cannot reach its
+        // context's cutoff gets the insert of a failed extension, without the walk.
+        let Some(context_idx) = context_left(x, batch, &mut word, seed) else {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
+            part::insert_t::<PT, false, false, TRACK>(
+                diag_hash,
+                out,
+                x_key,
+                diag as i32,
+                s_end_pos as i32,
+                (s_end_pos - s_off_pos) as i32,
+                false,
+                s_off_pos as i32,
+                diag_hash_window,
+            );
+            continue;
+        };
+        let cutoff_score = x.cutoff_scores[context_idx];
+
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:898-921
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:268-269
         // NCBI's `query` is the concatenated query and `q_off` an offset in it
@@ -387,37 +498,12 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         // raw X-drop of 2^30 or more) reads the contexts before it. The word keeps the seed's
         // offsets, so `q_off` is the seed's `q_off0`.
         let q_off_concat = q_off0;
-        let x_dropoff = x.x_dropoff_scores[context_idx];
-        let reduced_cutoff = x.reduced_cutoff_scores[context_idx];
         let ungapped_start = if timing_enabled {
             Some(std::time::Instant::now())
         } else {
             None
         };
-        let ungapped = if exact_ungapped {
-            extend_hit_ungapped_exact_ncbi(
-                x.encoded_query_concat_blastna,
-                search_seq_packed,
-                q_off_concat,
-                s_off,
-                s_len,
-                x_dropoff,
-                x.score_matrix,
-            )
-        } else {
-            extend_hit_ungapped_approx_ncbi(
-                x.encoded_query_concat_blastna,
-                search_seq_packed,
-                q_off_concat,
-                s_off,
-                s_end,
-                s_len,
-                x_dropoff,
-                x.nucl_score_table,
-                reduced_cutoff,
-                x.score_matrix,
-            )
-        };
+        let ungapped = x.extend_seed(q_off_concat, s_off, context_idx);
         if let Some(ungapped_start) = ungapped_start {
             let elapsed_ns = ungapped_start.elapsed().as_nanos() as u64;
             if PT {
@@ -463,7 +549,13 @@ fn fold_na_t<const PT: bool, const TRACK: bool>(
         // that starts left of its context).
         super::super::x_push_ungapped(
             ungapped_hits,
-            UngappedHit::saved(q_idx, ctx, q_off_concat, s_off, &ungapped),
+            UngappedHit::saved(
+                context_idx as u32,
+                &x.query_contexts[context_idx],
+                q_off_concat,
+                s_off,
+                &ungapped,
+            ),
         );
         if PT {
             out.hit_keys.push(x_key);
@@ -691,6 +783,8 @@ pub(in super::super) fn run(
         }
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARNA", true);
+    // No NCBI counterpart: a subject's owner has the one-thread table (`diag_spec.rs`).
+    debug_assert!(!diag_hash.is_spec());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);

@@ -393,6 +393,11 @@ pub struct Posted {
     pub replaced: ReplacedChar,
 }
 
+/// The most bytes of one string that are posted where each post quotes the whole string: all of them;
+/// a few in the fuzz program, where the posts of a string of 60 KB would be some GB, which the callers
+/// of the targets collect.
+pub(crate) const POSTS_OF_A_STRING: usize = if cfg!(losat_fuzz) { 16 } else { usize::MAX };
+
 impl ReplacedChar {
     /// The error code of the post (`Serial_IStream`, include/serial/error_codes.hpp:47).
     pub const ERR_CODE: (u32, u32) = (803, 7);
@@ -1377,7 +1382,7 @@ impl<E: Encoder, P> Traced<E, P> {
         self.follow(Piece::Str, before, last, &posts, &mut written);
         let trace = self.stack_trace();
         let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(string);
-        for (byte, written) in replaced.into_iter().zip(written) {
+        for (byte, written) in replaced.into_iter().zip(written).take(POSTS_OF_A_STRING) {
             let position = match byte.position {
                 StreamPosition::Byte(offset) => {
                     StreamPosition::Byte(self.flushed_bytes + offset - self.base)

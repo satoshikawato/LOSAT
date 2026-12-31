@@ -6,6 +6,7 @@ import {
   customOutfmt,
   FORMAT_NAMES,
   formatFileName,
+  inputFileName,
   formatMediaType,
   formatLabel,
   formatNumber,
@@ -122,6 +123,16 @@ describe('outputFileName', () => {
     }
     // A program without tasks, and a run queued while the engine could not give its task: no task in the name.
     expect(archiveFileName({ number: 3, program: 'tblastx', queuedAt: run.queuedAt })).toBe('losat-run3-tblastx-20251104T111640Z.outfmt11.asn');
+  });
+
+  // The program and the task of a run with a search strategy file are the file's, which nothing tells when the run's inputs are named.
+  it('names every file of a run with a search strategy file after the strategy, not after the program of its command', () => {
+    const strategy = { ...run, strategy: { name: 's.asn', fileName: 'my.ss' } };
+    const start = 'losat-run3-search-strategy-20251104T111640Z';
+    expect(inputFileName(strategy, 'query')).toBe(`${start}.query.fa`);
+    expect(outputFileName({ ...strategy, argv: argv() }, 6)).toBe(`${start}.outfmt6.txt`);
+    expect(formatFileName(strategy, '5')).toBe(`${start}.outfmt5.xml`);
+    expect(archiveFileName(strategy)).toBe(`${start}.outfmt11.asn`);
   });
 
   // W11: each format's extension (NCBI's Web BLAST downloads), "-custom" where words follow the number.
@@ -355,7 +366,7 @@ describe('outfmtWords and outfmtValue', () => {
     expect(own.columns).toEqual(['qseqid', 'sseqid']);
     const edited = outfmtValue({ ...own, columns: removedColumn(own.columns, 1) });
     expect(edited).toBe('6 qseqid');
-    expect(outfmtWords(edited)).toEqual(read(6, '', ['qseqid']));
+    expect(outfmtWords(edited!)).toEqual(read(6, '', ['qseqid']));
     expect(outfmtValue({ ...own, columns: removedColumn(own.columns, 0) })).toBe('6 sseqid');
   });
 
@@ -371,6 +382,30 @@ describe('outfmtWords and outfmtValue', () => {
     expect(outfmtValue({ number: 7, delimiter: '', columns: [], tags: [] })).toBe('7');
     expect(outfmtValue({ number: 17, delimiter: '', columns: [], tags: ['SR'] })).toBe('17 SR');
   });
+
+  // The Outputs' Delimiter box showed `,` for a typed `, foo`, and the command had foo as a column: `6 delim=, foo`.
+  it.each([
+    ['holds a space', ', foo'],
+    ['names a column after a space', ', qseqid'],
+    ['is a space', ' '],
+    ['ends in a space', ', '],
+  ])('make no value with a delimiter that %s, which would end there', (_, delimiter) => {
+    for (const number of [6, 7, 10]) {
+      for (const columns of [[], ['qseqid', 'evalue']]) expect(outfmtValue({ number, delimiter, columns, tags: [] })).toBeUndefined();
+    }
+  });
+
+  it.each([',', '=', 'delim=', 'std', '<>', "it's", '\u3000', '\t', ',\t'])('make a value that holds the delimiter %j, with columns and without', (delimiter) => {
+    for (const columns of [[], ['qseqid', 'evalue']]) {
+      const read = outfmtWords(outfmtValue({ number: 10, delimiter, columns, tags: [] })!, COLUMNS)!;
+      expect(read.delimiter).toBe(delimiter);
+      expect(read.columns.filter((column) => column !== 'std')).toEqual(columns);
+    }
+  });
+
+  it("name the format's own columns after a delimiter that ends in a tab: at the value's end it would be dropped", () => {
+    expect(outfmtValue({ number: 10, delimiter: '\t', columns: [], tags: [] })).toBe('10 delim=\t std');
+  });
 });
 
 describe('movedColumn and removedColumn', () => {
@@ -379,7 +414,7 @@ describe('movedColumn and removedColumn', () => {
     const words = outfmtWords(own)!;
     const back = movedColumn(movedColumn(words.columns, 0, 1), 1, -1);
     expect(back).toEqual(words.columns);
-    expect(storedOutputOf(argv('-outfmt', own), outfmtValue({ ...words, columns: back }))).toBe(CUSTOM_OUTPUT);
+    expect(storedOutputOf(argv('-outfmt', own), outfmtValue({ ...words, columns: back })!)).toBe(CUSTOM_OUTPUT);
   });
 
   // D-41-2: an own value with a word that names no column is served again after a move and back, once the columns are read.
@@ -389,7 +424,7 @@ describe('movedColumn and removedColumn', () => {
     expect(words.columns).toEqual(['qseqid', 'sseqid']);
     const back = outfmtValue({ ...words, columns: movedColumn(movedColumn(words.columns, 0, 1), 1, -1) });
     expect(back).toBe('6 qseqid sseqid');
-    expect(storedOutputOf(argv('-outfmt', own), back, COLUMNS)).toBe(CUSTOM_OUTPUT);
+    expect(storedOutputOf(argv('-outfmt', own), back!, COLUMNS)).toBe(CUSTOM_OUTPUT);
   });
 
   it('move a column one place up or down, and leave the columns where it cannot move', () => {
@@ -418,7 +453,7 @@ describe('tickedTags', () => {
       const value = outfmtValue({ ...words, tags: tickedTags(unticked, name, true, words.tags) });
       // The run's own output, served as written (one step on the Command: line), not one made by blast_formatter.
       expect(value).toBe(own);
-      expect(storedOutputOf(argv('-outfmt', own), value)).toBe(CUSTOM_OUTPUT);
+      expect(storedOutputOf(argv('-outfmt', own), value!)).toBe(CUSTOM_OUTPUT);
     }
   });
 
@@ -428,7 +463,7 @@ describe('tickedTags', () => {
     const words = outfmtWords(own)!;
     for (const name of words.tags) {
       const value = outfmtValue({ ...words, tags: tickedTags(tickedTags(words.tags, name, false, words.tags), name, true, words.tags) });
-      expect(storedOutputOf(argv('-outfmt', own), value), `${own}: ${name}`).toBe(CUSTOM_OUTPUT);
+      expect(storedOutputOf(argv('-outfmt', own), value!), `${own}: ${name}`).toBe(CUSTOM_OUTPUT);
     }
   });
 

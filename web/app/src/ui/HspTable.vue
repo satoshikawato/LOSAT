@@ -7,6 +7,7 @@ import { computed, ref } from 'vue';
 import { sameHsp, type HspEntry, type HspId, type ResultsBrowser, type ResultsState } from '../application/results';
 import type { HspSortKey } from '../domain/result-index';
 import { formatCount, framesLabel, framesText } from './format';
+import { usePreferredPlace } from './keep-in-place';
 import SortButton from './SortButton.vue';
 import { useColumnWidths, type MeasuredColumn } from './useColumnWidths';
 import { focusPressed } from './useSideScroll';
@@ -30,6 +31,9 @@ const band = ref<HTMLElement>();
 /** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
 const samples = ref<HTMLElement>();
 const gutter = ref(0);
+// The rows keep their place while the reader is at the table, as the notice above the results changes and the subject's
+// heading comes above the table: a click chooses the row that the pointer rests on.
+usePreferredPlace({ region: () => scroller.value, anchor: () => scroller.value });
 
 function sortBy(key: HspSortKey, descending: boolean): void {
   props.results.setHspSort({ key, descending });

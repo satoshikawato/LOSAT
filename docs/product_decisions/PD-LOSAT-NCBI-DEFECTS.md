@@ -1383,7 +1383,8 @@ rule.
 2. **NCBI gives a deterministic result, even one that looks wrong:** LOSAT reproduces it
    byte for byte. This is not an exception. The maintainer may keep an explicit rejection
    instead for a setting without a practical use whose reproduction is costly (version
-   1.1: the two items so marked below).
+   1.1: the two items so marked below). (Since 2026-12-30 not where the result is a bug of
+   NCBI: `PD-LOSAT-NCBI-DEFECTS #2555`.)
 3. **NCBI fails, and no valid result can be defined or checked:** an explicit rejection
    ("... is not supported by LOSAT's BLASTN"). This is not an exception.
 4. **NCBI accepts an input deterministically that LOSAT rejected:** LOSAT ports it.
@@ -4768,9 +4769,10 @@ file would differ, and NCBI's programs still could not open the database).
   LOSAT refuses (exit 1, "... where two gapped alignments of a query start past position ... is not
   supported by LOSAT's RPSBLAST") at the insertion that would make the node, after NCBI's end-point
   checks (which may drop the HSP or the leaf it meets): `BlastIntervalTree::try_add_hsp`, the stop
-  of TBLASTN's endless split of 1.18; RPSBLAST before any report (with `-outfmt` 0 to 4 after the prolog,
-  version 1.126), RPSTBLASTN after the reports of the query batches before (NCBI writes the batches
-  before, then fails). With at most one such
+  of TBLASTN's endless split of 1.18; RPSBLAST and RPSTBLASTN after the reports of the query
+  batches before (without the epilog; for the first batch after the outfmt 0 prolog) and the batch's
+  reader messages and search strategy request, the form of 1.40 (NCBI writes the batches before,
+  then fails; row `db.dl.rps.rej.b2.l0.7` for deltablast's domain search). With at most one such
   region in each tree NCBI ends, and LOSAT gives its bytes: the truncated extensions to the right
   and the diagonal table of `Lc` (fixture rows `db.rps.rej.l0`, `db.rpstbn.rej.l0`,
   `db.rps.rej.nm300`, `db.rpstbn.rej.nm300`, and the one-volume rows that end).
@@ -4798,9 +4800,10 @@ file would differ, and NCBI's programs still could not open the database).
   file's last memory page ... is not supported by LOSAT's RPSBLAST") an extension that reads its
   bytes past the last page (rule 3) or goes on past it, where `Lc` is the rows plus 2 or more: with
   `-xdrop_ungap 100000` and a query that matches the profiles to their end NCBI crashes (SIGSEGV,
-  exit status -11; probes p9_over of line RG D1a-4 and g9#1, `NSEQ 5`); RPSBLAST before any report
-  (with `-outfmt` 0 to 4 after the prolog, version 1.126), RPSTBLASTN after the reports of the query
-  batches before. Elsewhere `Lc` above the rows is NCBI's
+  exit status -11; probes p9_over of line RG D1a-4 and g9#1, `NSEQ 5`); RPSBLAST and RPSTBLASTN
+  after the reports of the query batches before (without the epilog; for the first batch after the
+  outfmt 0 prolog) and the batch's reader messages and search strategy request, the form of 1.40
+  (row `db.rps.rej.b2.over.7`). Elsewhere `Lc` above the rows is NCBI's
   search (its diagonal table of `Lc`; fixture rows `db.rps.rej.over`, `db.rps.rej.n5.over`,
   `db.rps.1v.n4.over.6`).
 
@@ -6541,16 +6544,17 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   database found, its taxonomy names), in the organism report
   (outfmt 18) of a sequence with a taxid when a taxonomy database is found, in SAM (17) where the
   found query's length is not the sequence's or, with `SQ` without `SR`, its letters differ over
-  an HSP (rows `db.x7.bn.tail.f17*`), in psiblast's and deltablast's PSSM of the next round or of
-  `-save_pssm_after_last_round` where its letters differ over an HSP, in deltablast's
+  an HSP (rows `db.x7.bn.tail.f17*`; psiblast's and deltablast's PSSM of the next round or of
+  `-save_pssm_after_last_round` was refused where its letters differ over an HSP until pull request #2303, which
+  reads the found query's letters as NCBI's, `PD-LOSAT-DATABASE-SEARCH #2303`), in deltablast's
   `-show_domain_hits` domain sections (including `-num_iterations` other than `1` with `-outfmt 11`,
   where NCBI formats domain results as pairwise; one-round `-outfmt 11` skips them; rows
   `db.x7.dl.sh.*`) and under `-query_loc` (comparing against the whole input record held in NCBI's
-  scope, rows `db.x7.dl.ql.*`), and where the loads that stay (psiblast's and deltablast's reads for a PSSM:
-  `-num_iterations` other than `1`, `-out_pssm`, `-out_ascii_pssm`; BLASTX, TBLASTN and RPSTBLASTN) of
+  scope, rows `db.x7.dl.ql.*`), and where the loads that stay (BLASTX, TBLASTN and RPSTBLASTN) of
   a sequence with a taxid write texts of a damaged taxonomy database (NCBI loads nothing of the
-  sequence, row `db.x7.dl.tax.badmagic.pfmax.it2.f11.reject`; since version 1.146 the other programs load
-  nothing of it, as NCBI, rows `db.x7.bp.tax.badmagic.f6e`, `db.x7.dl.tax.badmagic.f6e`); as the display id in outfmt 0 to 4
+  sequence; since version 1.146 the other programs load nothing of it, as NCBI, rows
+  `db.x7.bp.tax.badmagic.f6e`, `db.x7.dl.tax.badmagic.f6e`, and since pull request #2303 psiblast's and
+  deltablast's reads for a PSSM neither, row `db.x7.dl.tax.badmagic.pfmax.it2.f11`, which was `.reject`); as the display id in outfmt 0 to 4
   (TBLASTN's
   merge then reads the protein query's letters as nucleotides, probe `tn.t3b.d.qid.f1`; BLASTX's
   and TBLASTX's merges of the query's rows with the sequence's throw, exit 255, probes
@@ -6596,7 +6600,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.x72.bp.name_only.emb.f6` and `db.x72.bp.name_only.sp.f6`); RPSBLAST, psiblast's `-in_pssm` and psiblast's
   rounds after the first by the generated id (the PSSM query's) alone, and by the generated id in a round that makes a
   PSSM (psiblast's round 1 of a multi-round or PSSM-saving FASTA run, deltablast's rounds that make a PSSM; its next
-  PSSM is checked after the round's report),
+  PSSM was checked after the round's report until pull request #2303),
   not where the PSSM's query has iupacaa letters in lower case, which NCBI's found Bioseq shows and counts as they are
   (row `db.x72.ps.inpssm_lower.f6.reject`): the query's ids, `N/A` for its title and taxonomy, its length, and the
   rows and counts of its letters (in TBLASTX their translation at the sequence's frame; SAM names it by `GetAccVer`
@@ -6612,8 +6616,8 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   the description line and the heading, its length, and the rows and counts of its letters; a description
   line whose display id NCBI's scope finds as a query writes that query's title (also with `-query_loc`),
   unless an earlier load gave the line another database sequence; psiblast's and deltablast's rounds that
-  make a PSSM (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) keep the refusal of that
-  title. RPSBLAST and deltablast's
+  make a PSSM (`-num_iterations` 2 or more, `-save_pssm_after_last_round`) kept the refusal of that
+  title until pull request #2303 (`PD-LOSAT-DATABASE-SEARCH #2303`). RPSBLAST and deltablast's
   `-show_domain_hits` domain sections write a profile found by the query's own or weak id as BLASTP writes
   such a sequence, in the pairwise report, the tables (outfmt 6, 7, 10 and 20), the organism report
   (outfmt 18), the Seq-annots (outfmt 8, 9 and 12) and the archive (outfmt 11) (rows `db.x73.*`). The query-anchored
@@ -6678,12 +6682,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   loaded sequences; it names the first query of the batch that has a holder (rows `db.x72c.dl.r38_sd.f15` and
   `db.x72c.dl.r38_sr_i0.f15`, where two queries whose Seq-ids match share one report and the refusal follows the prolog;
   review 38 A1; decision XT-X7-2c-20). With `-show_domain_hits`, NCBI's scope asks the domain
-  database's loader first, and nothing records its loads or the `-db` sequences that the domain reports load for the
-  Seq-align ids that the domain database's loader does not give: in a run of one batch, before the search, LOSAT
-  refuses a query whose id (or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ) is held by a sequence of the domain
-  database that its loader does not serve (`Unsure::DomainLoaded`; rows `db.x72c.dl.f1d_g2a.f15` and
-  `db.x72c.dl.f1d_g2b.f15`) and one held by a sequence of `-db` that `-db`'s loader does not serve
-  (`Unsure::DomainReports`; no existing row changed); a run of several batches refuses before the search in any case
+  database's loader first. In a run of one batch LOSAT records that loader's loads (the domain sections' kept sequences other than those that every reporting query's scope finds as a query, the `-db` subjects whose ids it kept, the sequences that the batch's asks loaded), but none of the `-db`
+  sequences that the domain reports load for the Seq-align ids that the domain database's loader does not give, and it refuses, at the end of the batch, a query whose id (or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ) is held by a sequence of the domain database that its loader does not serve where those loads hold a domain database sequence, other than the one that the loader gives for the id, that holds the id or one that the search takes as the same (`Unsure::DomainLoaded`; row
+  `db.x72c.dl.f1d_g2a.f15` after the prolog, row `db.x72c.dl.f1d_g2b.f15` after the first query's report, NCBI's first
+  3897 bytes; where they do not, NCBI's scope asks `-db` and LOSAT writes NCBI's output, decision PS-FQBO3-L-2 of
+  `PD-LOSAT-DATABASE-SEARCH`); and, before the reports, after the domain search, one held by a sequence of `-db` that `-db`'s loader does not serve (`Unsure::DomainReports`; no existing row changed); a run of several batches refuses before the search in any case
   (`Unsure::OtherBatch`). These are over-refusals (the whole run's loads count, not only those before the report, and
   the record also holds `-db` sequences that the domain reports show from the domain database): they are refusals, never
   silent output. The follow-up of line DBID (item dlzmid, after `Scope::loads()`) writes NCBI's answer instead.
@@ -6801,9 +6804,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   not supported by LOSAT's BLASTP for query ..., which is followed in its query batch by a query
   without a search space ...", naming both queries), whether or not the query has a match. It
   finds the batch once the queries are set up, before the redo, and the error comes after the
-  reports of the query batches before (the form of 1.40) and before any byte of the batch (a
-  search that could meet it is left to the search of all queries, which writes those reports,
-  not to the search in blocks of queries). With a `-searchsp` above 0 the next context's search space is that value
+  reports of the query batches before (the form of 1.40) and before any byte of the batch (in
+  BLASTP's blocks of query batches the batches of its block before it are searched again and
+  written first, as the search of all queries writes them, `PD-LOSAT-DATABASE-SEARCH #2201`). With a `-searchsp` above 0 the next context's search space is that value
   and LOSAT writes NCBI's bytes (rule 2 above).
 
 - `losat makembindex` with an index volume of more than 4 GiB of packed sequences (version 1.60,

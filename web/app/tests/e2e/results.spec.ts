@@ -1,7 +1,7 @@
 // The results screen (S13, W4; plan §5.7, design §11): Run -> Query -> Subject -> HSP through
 // the real application, in NCBI BLAST's order and words since W4b (docs/web/ncbi_ui_mapping.md
 // §2): the header block, "Results for", and the tabs Hits (Graphic Summary, Descriptions, Alignments),
-// Dot Plot, Run details and Outputs. The tests run with the FakeEngine build and with the engine
+// Dot Plot, Run details and Outputs. The tests can run with the FakeEngine build and with the engine
 // build (LOSAT_WEB_REACTORS); what only the engine can show (outfmt 0's frames, a run that the
 // engine refuses, the bins of real bit scores) is checked in the engine build. The lists, the Alignments, the Graphic Summary and the dot plot are compared
 // with the stored outputs as the Outputs view shows them (the outfmt 6 rows and the outfmt 0
@@ -14,7 +14,7 @@ import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
-import { tabBack, tabForward } from './support/keyboard';
+import { reachByKeys, tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
@@ -22,6 +22,8 @@ import { TMP_DIRECTORY } from '../../src/infra/data/session';
 import { WIDE_QUERY } from '../../src/infra/fake/fake-wide';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
+import { workEnded } from './support/download-line';
+import { focused, focusedOnceRendered, ringed } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { expectNoMarkWords, expectRunMarks } from './support/marks';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
@@ -30,6 +32,7 @@ import { repeats } from './support/synthetic';
 import { resultsFiles, storedZipEntries } from './support/zip';
 import { parseShellWords } from './walk/model';
 import { axeViolations } from './support/axe';
+import { fakeEngineOnly } from './support/fake-engine';
 
 type ProgramId = 'blastn' | 'blastp' | 'blastx' | 'tblastn' | 'tblastx';
 type Unit = 'nt' | 'aa';
@@ -604,8 +607,9 @@ function cutValues(page: Page, table: 'subject-table' | 'hsp-table'): Promise<st
  * a header or a cell of the rows drawn that reaches past the table's box; of these and the columns of
  * numbers, a word of a header that breaks or reaches past its header, a sort mark that is not on the
  * line of its header's last word, and a value that its column cuts. The Descriptions' key columns are
- * the first five (#, Subject ID, Max Score, E value, Per. Ident); the Subject ID column holds 12ch (the
- * caller checks it), and a longer ID ends in an ellipsis.
+ * #, Subject ID, Max Score, E value and Per. Ident, after the check box that every run's rows have; on a
+ * phone the Subject ID column holds 12ch where the mark, #, Max Score and E value leave it room and at
+ * least 8ch otherwise (the callers check it), and a longer ID ends in an ellipsis.
  */
 const keyColumnsCut = (page: Page) => columnsCut(page, 'subject-table', ['order', 'sseqid', 'maxscore', 'evalue', 'pident']);
 async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key: readonly string[]): Promise<string[]> {
@@ -629,8 +633,9 @@ async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key:
       }
       const headBox = head.getBoundingClientRect();
       if (inView && outside(headBox)) cut.push(`${col}: the header ends at ${px(headBox.right)}, the box at ${px(right)}`);
-      // The header's words, in order, each with the top of its line.
-      const lines: { word: string; top: number }[] = [];
+      // The header's words, in order, each with its place on the page. The sort mark may come from another font than the
+      // words, whose letters are higher or lower (Firefox on Windows): it is on the line of a word whose height holds its middle.
+      const lines: { word: string; top: number; bottom: number }[] = [];
       const walker = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
         for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
@@ -640,11 +645,15 @@ async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key:
           const tops = new Set(rects.map((rect) => Math.round(rect.top)));
           const end = inView ? Math.min(headBox.right, right) : headBox.right;
           if (tops.size !== 1 || rects.some((rect) => rect.left < headBox.left - 0.5 || rect.right > end + 0.5)) cut.push(`${col}: the header's "${word[0]}" is not whole`);
-          lines.push({ word: word[0], top: Math.round(rects[0]?.top ?? NaN) });
+          lines.push({ word: word[0], top: rects[0]?.top ?? NaN, bottom: rects[0]?.bottom ?? NaN });
         }
       }
       const mark = lines.findIndex(({ word }) => word === '▲' || word === '▼');
-      if (mark > 0 && lines[mark]!.top !== lines[mark - 1]!.top) cut.push(`${col}: the sort mark is not on the line of "${lines[mark - 1]!.word}"`);
+      if (mark > 0) {
+        const middle = (lines[mark]!.top + lines[mark]!.bottom) / 2;
+        const { word, top, bottom } = lines[mark - 1]!;
+        if (!(middle > top && middle < bottom)) cut.push(`${col}: the sort mark (middle ${px(middle)}) is not on the line of "${word}" (${px(top)} to ${px(bottom)})`);
+      }
       if (!inView) continue;
       for (const row of rows) {
         const cellBox = row.querySelector<HTMLElement>(`[data-field="${col}"]`)!.getBoundingClientRect();
@@ -774,9 +783,10 @@ for (const c of PROGRAM_CASES) {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('results-download-menu')).toHaveCount(0);
 
-    // The Descriptions: NCBI's heading and order of columns, the Subject ID last.
+    // The Descriptions: NCBI's heading and order of columns, the check box first and the Subject ID last.
     await expect(page.getByTestId('subject-table').locator('.tool-band h3')).toContainText('Sequences producing significant alignments');
     expect(await page.getByTestId('subject-table').locator('.table-head > *').evaluateAll((cells) => cells.map((cell) => (cell as HTMLElement).dataset['col']))).toEqual([
+      'mark',
       'order',
       'description',
       'maxscore',
@@ -1025,24 +1035,27 @@ for (const c of PROGRAM_CASES) {
     // where its room holds the note with the unit (BLASTX's short subject axis may not).
     const drawnAt = (unit: Unit, other: Unit) => (codon(unit, other) === 3 && toScale ? '(?:; drawn at 3\u00a0nt per aa)?' : '');
     // Where the room is short, the ID is cut with an ellipsis and the unit kept.
-    const subjectTitle = (await titles())[1];
-    const shown = new RegExp(`^Subject (.+) \\((${c.units.subject === 'aa' ? 'aa|kaa' : 'bp|kbp'})${drawnAt(c.units.subject, c.units.query)}\\)$`).exec(subjectTitle);
-    expect(shown, subjectTitle).not.toBeNull();
-    const shownId = shown![1]!;
-    expect(shownId === fields[1] || (shownId.endsWith('…') && fields[1]!.startsWith(shownId.slice(0, -1))), subjectTitle).toBe(true);
+    // The titles of the pair drawn before may still be there: they are read until they are this pair's.
+    await expect(async () => {
+      const subjectTitle = (await titles())[1];
+      const shown = new RegExp(`^Subject (.+) \\((${c.units.subject === 'aa' ? 'aa|kaa' : 'bp|kbp'})${drawnAt(c.units.subject, c.units.query)}\\)$`).exec(subjectTitle);
+      expect(shown, subjectTitle).not.toBeNull();
+      const shownId = shown![1]!;
+      expect(shownId === fields[1] || (shownId.endsWith('…') && fields[1]!.startsWith(shownId.slice(0, -1))), subjectTitle).toBe(true);
+    }).toPass({ timeout: 10_000 });
     if (c.id === 'tblastn') {
       // TBLASTN's pair is to scale at 1280 px, its protein axis drawn at 3 nt per aa, which its title
       // says; on a phone the 120 px minimum changes the scale, and the note says so instead (W4b
       // screen review finding 4).
       await expect(page.getByTestId('dotplot-scale-note')).toHaveCount(0);
-      expect((await titles())[0]).toBe(`Query ${fields[0]} (aa; drawn at 3\u00a0nt per aa)`);
+      await expect.poll(async () => (await titles())[0]).toBe(`Query ${fields[0]} (aa; drawn at 3\u00a0nt per aa)`);
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByTestId('dotplot-scale-note')).toBeVisible();
       await expect.poll(async () => (await titles())[0]).toBe(`Query ${fields[0]} (aa)`);
       await page.setViewportSize({ width: 1280, height: 900 });
       await expect(page.getByTestId('dotplot-scale-note')).toHaveCount(0);
     } else {
-      expect((await titles())[0]).toMatch(new RegExp(`^Query ${literal(fields[0]!)} \\((${c.units.query === 'aa' ? 'aa|kaa' : 'bp|kbp'})\\)$`));
+      await expect.poll(async () => (await titles())[0]).toMatch(new RegExp(`^Query ${literal(fields[0]!)} \\((${c.units.query === 'aa' ? 'aa|kaa' : 'bp|kbp'})\\)$`));
     }
 
     // Run details: the run's own command (default outfmt 0) matches Outputs, and nothing marks the run but a development build.
@@ -1552,10 +1565,13 @@ test('outfmt 6 and 7 that could not be written: the notice says so, not that the
 // why the subject's description and alignments, which blast_formatter would make from the run's archive
 // (line WPUB's DECISIONS 66, Owner 2026-12-22), are not shown either (parse-deflines.spec.ts showed them on a record
 // that is both a query and a subject and has masks until line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
+/** The protein of the searches of a subject titled `, ,` below (query and subject). */
+const PUNCTUATION_PROTEIN =
+  'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
+
 test("outfmt 0 that could not be written: the notice says so, and why blast_formatter writes no text of the subject either", async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
-  const protein =
-    'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
+  const protein = PUNCTUATION_PROTEIN;
   await program(page, 'blastp');
   await paste(page, 'query', `>q1 one\n${protein}\n`);
   await paste(page, 'subject', `>, ,\n${protein}\n`);
@@ -1589,6 +1605,42 @@ test("outfmt 0 that could not be written: the notice says so, and why blast_form
   expect(await text(page.getByTestId('result-output'))).toContain('q1\t,\t100.000\t300\t');
   await show(page, 'details');
   await expect(page.getByTestId('run-diagnostics')).toContainText('subject record 1 has a title of punctuation');
+});
+
+// Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): the Outputs' Download of a format made from the archive is disabled
+// as blast_formatter refuses the format that its press made (outfmt 1 and 2 of the search above). The browser took the
+// focus from it to the page's body a moment after (WA2-AX-04); it goes to the Output format select now, where another
+// format is picked, with the keyboard's ring, and the next Tab goes on from there. Download is reached by keys and
+// pressed with Enter and with Space.
+test('Download that blast_formatter refuses the format of gives its focus to the Output format select (WA2-AX-04)', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
+  await program(page, 'blastp');
+  await paste(page, 'query', `>q1 one\n${PUNCTUATION_PROTEIN}\n`);
+  await paste(page, 'subject', `>, ,\n${PUNCTUATION_PROTEIN}\n`);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-outfmt 6');
+  await run(page, 1);
+  await openRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  const download = page.getByTestId('export-output');
+  for (const [format, key] of [
+    ['1', 'Enter'],
+    ['2', 'Space'],
+  ] as const) {
+    await page.getByTestId('output-format').selectOption(format);
+    await expect(page.getByTestId('outputs-not-made'), key).toBeVisible();
+    await reachByKeys(page, download);
+    await page.keyboard.press(key);
+    // blast_formatter's refusal ends the press's work (seconds of a loaded machine's Firefox): Download is disabled.
+    await workEnded(download.and(page.locator(':disabled')));
+    await expect(page.getByTestId('outputs-problem'), key).toContainText('are not supported by LOSAT');
+    // The update that disabled Download gave the focus to the select, which has it once the page has rendered (by then
+    // the browser had taken the focus of the disabled Download to the page's body).
+    expect(await focusedOnceRendered(page), key).toBe('output-format');
+    expect(await ringed(page), `${key}: the ring on Output format`).toBe(true);
+    await tabForward(page);
+    expect(await focused(page), key).toBe('outputs-query-download');
+  }
 });
 
 test("BLASTN: an HSP of one letter has no orientation in its record; the note points to outfmt 0's Strand= line", async ({ page }) => {
@@ -1880,17 +1932,30 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   // The reads fail until the test says so, from before the subject is chosen (a section read once is kept): the second
   // Range's section fails as it is read, and so does the first Range's HSP, which the Alignments show in full.
   const { failNext } = await watchReads(page);
+  // The FakeEngine's outfmt 0 holds two of the three subjects: the third's text is made from the run's archive, and
+  // once it is made, every section that could not be read is read again (AlignmentsView's watch of the made text). It
+  // is made before the reads fail, so that its end reads nothing before Try again.
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  if (!BUILD_HAS_ENGINE) await expect(partial).toHaveAttribute('data-made', 'ready');
   await failNext(1000);
   await subjectWithTwoHsps(page);
   const second = rangeBlocks(page).nth(1);
   const section = second.getByTestId('range-section');
   await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  // The section can fail just outside the 300 px below the window in which blocks are read before they come into view
+  // (1 px below it in Chromium at the tests' 1280x720 window): the block comes back into view by the scroll and is read
+  // again (a failed block is read again on its return), and that read must fail too. So the reads fail until the
+  // browser has reported the block in view and every read asked is answered: in CI the return was reported after
+  // failNext(0), the read came through, and there was no Try again (dev run 51689655764).
+  await expect(section).toBeInViewport();
   await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
   await failNext(0);
+  await expect(section).toHaveAttribute('data-state', 'failed');
   // Reached with the keyboard: Firefox shows the keyboard's ring on the label only after the focus moved by a key.
   await section.getByTestId('range-retry').focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
+  await tabBack(page);
+  await tabForward(page);
   await expect(section.getByTestId('range-retry')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(section).toHaveAttribute('data-state', 'ready');
@@ -1899,16 +1964,298 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   const label = second.getByTestId('range-label');
   const ring = (held: HTMLElement) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`;
   expect.soft(await label.evaluate(ring), 'the ring of the label that holds the focus').toBe('auto 2px');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   // The second Range is the last: its Next Match is disabled.
   expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toBe('range-previous@2');
   await expect.soft(label, 'the label once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await label.boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + box.height / 2);
   expect.soft(await focusedInRange(page), 'the label clicked').toBe('BODY@');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   // The first Range's Next Match: its Previous and First Match are disabled.
   expect.soft(await focusedInRange(page), 'Shift+Tab after the label clicked').toBe('range-next@1');
+});
+
+/**
+ * Orders the browser's reports of one frame to AlignmentsView's two observers: the Alignments' (on their section) and
+ * that of their blocks whose section waits to be read or could not be read (their `data-lazy`). The order of two
+ * observers' callbacks in one frame is the browser's; from `hold(first)` the test takes one: the reports to the other
+ * observer are held until one to the `first` is told. A held report stays queued as the browser's does until its
+ * callback: its observer's takeRecords() hands it back, and it is then not told; the reports held for one observer are
+ * told together in one callback, in their order, as the browser tells all that it queued for an observer since its last
+ * callback. `release()` ends the hold and tells what is held; `held()` is the number of reports held; `inView()` is the
+ * browser's last report on the Alignments that they took (in view, with the 300 px below the window), `blockInView(n)`
+ * that on Range n's block.
+ */
+async function reportsInOrder(page: Page): Promise<{
+  hold: (first: 'alignments' | 'blocks') => Promise<void>;
+  release: () => Promise<void>;
+  held: () => Promise<number>;
+  inView: () => Promise<boolean | null>;
+  blockInView: (n: number) => Promise<boolean | null>;
+}> {
+  await page.evaluate(() => {
+    type Kind = 'alignments' | 'blocks';
+    type Held = { observer: IntersectionObserver; entries: IntersectionObserverEntry[]; callback: IntersectionObserverCallback };
+    type Reports = { first: Kind | null; held: Held[]; tellHeld: () => void; inView: boolean | null; blocks: Record<string, boolean> };
+    const w = window as unknown as { __reports?: Reports };
+    if (w.__reports !== undefined) return;
+    const reports: Reports = {
+      first: null,
+      held: [],
+      // One observer at a time: a report told may take another's (takeRecords).
+      tellHeld: () => {
+        for (let report = reports.held.shift(); report !== undefined; report = reports.held.shift()) tell(report);
+      },
+      inView: null,
+      blocks: {},
+    };
+    w.__reports = reports;
+    const kind = (entries: IntersectionObserverEntry[]): Kind | null =>
+      entries.some((entry) => entry.target.matches('[data-testid="alignments"]'))
+        ? 'alignments'
+        : entries.some((entry) => entry.target.hasAttribute('data-lazy'))
+          ? 'blocks'
+          : null;
+    const taken = (entries: IntersectionObserverEntry[]) => {
+      for (const entry of entries) {
+        if (entry.target.matches('[data-testid="alignments"]')) reports.inView = entry.isIntersecting;
+        const n = entry.target.hasAttribute('data-lazy') ? entry.target.closest('section.range-block')?.getAttribute('data-n') : null;
+        if (n != null) reports.blocks[n] = entry.isIntersecting;
+      }
+    };
+    function tell(report: Held): void {
+      taken(report.entries);
+      report.callback(report.entries, report.observer);
+    }
+    const Native = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Native {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super((entries, observer) => {
+          const of = kind(entries);
+          if (reports.first !== null && of !== null && of !== reports.first) {
+            const queued = reports.held.find((report) => report.observer === observer);
+            if (queued === undefined) reports.held.push({ observer, entries: [...entries], callback });
+            else queued.entries.push(...entries);
+            return;
+          }
+          tell({ observer, entries, callback });
+          if (of !== null && of === reports.first) reports.tellHeld();
+        }, options);
+      }
+      override takeRecords(): IntersectionObserverEntry[] {
+        const held = reports.held.filter((report) => report.observer === this);
+        reports.held = reports.held.filter((report) => report.observer !== this);
+        const entries = [...held.flatMap((report) => report.entries), ...super.takeRecords()];
+        taken(entries);
+        return entries;
+      }
+    };
+  });
+  return {
+    hold: (first) =>
+      page.evaluate((now) => {
+        (window as unknown as { __reports: { first: string | null } }).__reports.first = now;
+      }, first),
+    release: () =>
+      page.evaluate(() => {
+        const reports = (window as unknown as { __reports: { first: string | null; tellHeld: () => void } }).__reports;
+        reports.first = null;
+        reports.tellHeld();
+      }),
+    held: () =>
+      page.evaluate(() =>
+        (window as unknown as { __reports: { held: { entries: unknown[] }[] } }).__reports.held.reduce((n, report) => n + report.entries.length, 0),
+      ),
+    inView: () => page.evaluate(() => (window as unknown as { __reports: { inView: boolean | null } }).__reports.inView),
+    blockInView: (n) => page.evaluate((at) => (window as unknown as { __reports: { blocks: Record<string, boolean> } }).__reports.blocks[at] ?? null, n),
+  };
+}
+
+// A Range whose section could not be read is read again each time it comes back into view, also when the whole
+// Alignments leave the view with it: scrolled to the page's top, their top more than 300 px below the window, they stop
+// watching their blocks. The browser may report the Alignments' leave before the block's own in the same frame, and the
+// block's leave was then never told: it was not read on its return in some runs (review DEVRED finding 3). The test
+// holds the block's reports until the Alignments' is told, the order that lost it. While the reads fail, each return
+// reads the section once, and it fails again; the focus on its Try again stays in the Range, on its label (WA2-AX-04).
+// Once the reads succeed, the next return reads it.
+test('a Range that could not be read is read again each time it comes back into view with the Alignments', async ({ page }) => {
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  // The FakeEngine's third subject's text is made from the run's archive; once it is made, the sections that could not
+  // be read are read again (AlignmentsView's watch of the made text): it is made before the reads fail.
+  if (!BUILD_HAS_ENGINE) await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  await section.getByTestId('range-retry').focus();
+  const alignments = page.getByTestId('alignments');
+  for (const reads of ['failing', 'read'] as const) {
+    if (reads === 'read') await failNext(0);
+    await reports.hold('alignments');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    expect(await alignments.evaluate((element) => element.getBoundingClientRect().top - window.innerHeight)).toBeGreaterThan(300);
+    await expect.poll(reports.inView).toBe(false);
+    await reports.release();
+    const before = await asked();
+    await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+    await expect.poll(asked, `reads ${reads}: the section read on its return`).toBe(before + 1);
+    if (reads === 'read') await expect(section).toHaveAttribute('data-state', 'ready');
+    else await expect(section).toHaveAttribute('data-state', 'failed');
+    await settledSections(page);
+    expect(await asked(), `reads ${reads}: no other read`).toBe(before + 1);
+    expect.soft(await focusedInRange(page), `reads ${reads}: the focus`).toBe('range-label@2');
+  }
+});
+
+// A block that could not be read and left the view alone, whose section the made text's end asks again (AlignmentsView's
+// watch of the made text) while it is out of view, is read once as it comes back while the reads fail: its read on
+// its return is the one that its leave asked for. It was read twice: the leave was still told after the first read had
+// failed, and that read the section again at once.
+test('a Range that could not be read and is asked again by the made text while out of view is read once on its return', fakeEngineOnly("the engine build makes no text from this run's archive (no outfmt0-partial notice)"), async ({ page }) => {
+  // The reads of the made text (the run's third subject's) are held from the start: it is made when the test says so.
+  await page.evaluate(() => {
+    const w = window as unknown as { __madeHeld?: (() => void)[] | null };
+    w.__madeHeld = [];
+    const post = Worker.prototype.postMessage as (this: Worker, message: unknown, transfer: Transferable[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, transfer: Transferable[]) {
+      const held = w.__madeHeld;
+      if (held != null && (message as { method?: unknown } | null)?.method === 'readToolOutputRange') held.push(() => post.call(this, message, transfer));
+      else post.call(this, message, transfer);
+    } as typeof Worker.prototype.postMessage;
+  });
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  // The block leaves alone: the Alignments' top 100 px below the window (in their 300 px), the block more than 300 px below.
+  const alignments = page.getByTestId('alignments');
+  await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - window.innerHeight - 100));
+  expect(await section.evaluate((element) => element.getBoundingClientRect().top - window.innerHeight)).toBeGreaterThan(300);
+  await expect.poll(() => reports.blockInView(2)).toBe(false);
+  expect(await reports.inView()).toBe(true);
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  await page.evaluate(() => {
+    const w = window as unknown as { __madeHeld: (() => void)[] | null };
+    const held = w.__madeHeld ?? [];
+    w.__madeHeld = null;
+    for (const send of held) send();
+  });
+  await expect(partial).toHaveAttribute('data-made', 'ready');
+  await expect(section).toHaveAttribute('data-state', 'pending');
+  await settledSections(page);
+  const before = await asked();
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  expect(await asked(), 'the reads of the section on its return').toBe(before + 1);
+});
+
+// A Range that could not be read and left the view alone is read once as it comes back after one jump that takes the
+// Alignments out of the view at the top (their end 20 px above the window) and brings its block into the 300 px above
+// the window, whatever the browser's order of the two reports of that frame. With the block's report told first, the
+// block was read at once, that read failed while the Alignments were out of view, and it was read again on their
+// return: two reads in some runs, one in the others (review REREAD finding 1). The test takes each order in turn.
+test('a Range that could not be read is read once as it comes back after a jump past the Alignments, in either order of the reports', async ({
+  page,
+}) => {
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  // The FakeEngine's made text asks again the sections that could not be read: it is made before the reads fail.
+  if (!BUILD_HAS_ENGINE) await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  const alignments = page.getByTestId('alignments');
+  for (const first of ['blocks', 'alignments'] as const) {
+    await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+    await expect(section).toBeInViewport();
+    await expect(section).toHaveAttribute('data-state', 'failed');
+    await settledSections(page);
+    // The block leaves alone: the Alignments' top 100 px below the window (in their 300 px), the block more than 300 px below.
+    await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - window.innerHeight - 100));
+    await expect.poll(() => reports.blockInView(2)).toBe(false);
+    expect(await reports.inView()).toBe(true);
+    await settledSections(page);
+    const before = await asked();
+    await reports.hold(first);
+    await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom + 20));
+    expect(await second.evaluate((block) => block.getBoundingClientRect().bottom), 'the block in the 300 px above the window').toBeGreaterThan(-300);
+    // With the block's report first, the Alignments' is told only after it (or taken by the block's).
+    await expect.poll(reports.inView).toBe(false);
+    await reports.release();
+    await settledSections(page);
+    expect.soft(await asked(), `${first} first: reads while the Alignments are out of view`).toBe(before);
+    await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+    await expect.poll(asked, `${first} first: the section read on its return`).toBeGreaterThan(before);
+    await expect(section).toHaveAttribute('data-state', 'failed');
+    await settledSections(page);
+    expect(await asked(), `${first} first: the reads from the jump to the return`).toBe(before + 1);
+  }
+});
+
+// A Range that could not be read and is out of view is read once on its return, also when the Alignments came into view
+// and left it again before the page took the browser's reports: the browser then tells both reports in one callback,
+// oldest first (its callback waits while the page is busy; the test holds the reports until the browser has made both).
+// The Alignments' state is the last report. Taken as in view where any report said so, they were taken as in view while
+// out of it: the block, in the 300 px above the window, was read at once (the read failed), and not on their return.
+test('a Range that could not be read is read once on its return, also after the Alignments came into view and left it before the page took the reports', async ({
+  page,
+}) => {
+  const reports = await reportsInOrder(page);
+  await panelRun(page);
+  const { asked, failNext } = await watchReads(page);
+  // The FakeEngine's made text asks again the sections that could not be read: it is made before the reads fail.
+  if (!BUILD_HAS_ENGINE) await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toHaveAttribute('data-made', 'ready');
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  const alignments = page.getByTestId('alignments');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toBeInViewport();
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  // The block leaves alone: the Alignments' top 100 px below the window (in their 300 px), the block more than 300 px below.
+  await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().top - window.innerHeight - 100));
+  await expect.poll(() => reports.blockInView(2)).toBe(false);
+  // Past the Alignments: their end 20 px above the window, the block in the 300 px above it.
+  await alignments.evaluate((element) => window.scrollBy(0, element.getBoundingClientRect().bottom + 20));
+  expect(await second.evaluate((block) => block.getBoundingClientRect().bottom), 'the block in the 300 px above the window').toBeGreaterThan(-300);
+  await expect.poll(reports.inView).toBe(false);
+  await settledSections(page);
+  const before = await asked();
+  // Back 40 px, the Alignments' end 20 px in the window, and on again: the browser's two reports are held, then told.
+  await reports.hold('blocks');
+  await page.evaluate(() => window.scrollBy(0, -40));
+  await expect.poll(reports.held, 'the report of the Alignments in view').toBe(1);
+  await page.evaluate(() => window.scrollBy(0, 40));
+  await expect.poll(reports.held, 'the report of their leave after it').toBe(2);
+  await reports.release();
+  expect(await reports.inView()).toBe(false);
+  await settledSections(page);
+  const out = await asked();
+  expect.soft(out, 'reads while the Alignments are out of view').toBe(before);
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect.poll(asked, 'the section read on its return').toBe(out + 1);
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
+  expect(await asked(), 'the reads from the jump to the return').toBe(before + 1);
 });
 
 // "Show later matches" and "Show earlier matches" add the next 25 Ranges below or above those shown. The press that
@@ -1946,7 +2293,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(rangeBlocks(page)).toHaveCount(total);
   await expect(later).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show later pressed, the last Range brought').toBe(`range-label@${shown + 1}`);
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect.soft(await focusedInRange(page), 'Tab after Show later left').toBe(`range-next@${shown + 1}`);
 
   // The second subject, and its last Range chosen in the HSP table: the window moves to it. Show earlier, with Space, until
@@ -1971,7 +2318,7 @@ test('the Show later and Show earlier matches that bring the last or the first R
   await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', '1');
   await expect(earlier).toHaveCount(0);
   expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
 });
 
@@ -2084,10 +2431,10 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
       samePlace(await topIn(earlier), top, `Show earlier pressed ${press}: the button`);
       if (press === 1) {
         const scroll = await scrollOf(page);
-        await page.keyboard.press('Tab');
+        await tabForward(page);
         expect.soft(await focusedInRange(page), 'Tab after Show earlier pressed').toBe(`range-next@${start + 1}`);
         samePlace(await scrollOf(page), scroll, 'Tab after Show earlier pressed: the page');
-        await page.keyboard.press('Shift+Tab');
+        await tabBack(page);
         expect(await focusedInRange(page)).toBe('alignments-show-earlier@');
       }
     }
@@ -2097,7 +2444,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     const label = await topIn(rangeBlocks(page).first().getByTestId('range-label'));
     expect.soft(Math.abs(label - top), `the first Range's label (${label}) where the button was (${top})`).toBeLessThanOrEqual(tall);
     const scroll = await scrollOf(page);
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
     samePlace(await scrollOf(page), scroll, 'Tab after Show earlier left: the page');
   });
@@ -2649,6 +2996,90 @@ test('the dot plot: the section shows its plot only as it comes near the window,
   await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
 });
 
+// macOS's Chromium in CI (run 52735280205) was at the page's end, pressed "Test this browser" and had its heading in the
+// window before the frame that shows the scroll there; that frame's scroll event then brought the plot above it, about
+// 500 px taller than its place, and the heading left the window. Here one task does the three, so no frame comes between.
+// In a window of 720 px the section's heading is above the window then; in a taller one (showHeadingAtEnd) it is in the
+// window, and the focus alone tells where the reader is.
+for (const above of [true, false]) {
+  test(`the dot plot: what is read below the section stays in its place as the plot comes, the section's heading ${above ? 'above' : 'in'} the window`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    // The panel's code is loaded: the panel opens again within the task of its press.
+    await page.getByTestId('self-test').click();
+    const heading = page.getByTestId('self-test-panel').getByRole('heading');
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    await page.getByTestId('self-test-close').click();
+    await openRepeats(page);
+    const section = page.getByTestId('results-dotplot');
+    await expect(section).toBeAttached();
+    if (!above) await showHeadingAtEnd(page, section);
+    const before = await section.evaluate(async (element) => {
+      const button = document.querySelector<HTMLElement>('[data-testid="self-test"]')!;
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      button.focus({ preventScroll: true });
+      button.click();
+      const title = document.querySelector('[data-testid="self-test-panel"] h2')!;
+      for (let turn = 0; turn < 100 && document.activeElement !== title; turn++) await Promise.resolve();
+      return {
+        plot: element.querySelector('[data-testid="dotplot"]') !== null,
+        focused: document.activeElement === title,
+        above: element.querySelector('h3')!.getBoundingClientRect().bottom <= 0,
+        top: title.getBoundingClientRect().top,
+      };
+    });
+    expect(before, 'the panel is open, and the plot has yet to come').toMatchObject({ plot: false, focused: true, above });
+    await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport({ ratio: 1 });
+    expect(Math.abs((await topIn(heading)) - before.top), 'the heading moved').toBeLessThanOrEqual(1);
+  });
+}
+
+// The same scroll to the page's end with no focus below the section: the section's heading tells where the reader is.
+for (const { above, reads, stays } of [
+  { above: true, reads: 'the footer, with no focus and the section\'s heading above the window', stays: 'self-test' },
+  { above: false, reads: 'the section, with its heading in the window and the focus above it', stays: 'results-dotplot' },
+]) {
+  test(`the dot plot: as it comes, the page stays where the reader reads ${reads}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    // One HSP, so one Range, and it is read: a Range read near the window's top while the plot comes keeps its own top, and
+    // moves the section below it.
+    const record = `>r\n${dna(51, 1800)}\n`;
+    await program(page, 'blastn');
+    await paste(page, 'query', record);
+    await paste(page, 'subject', record);
+    await run(page, 1);
+    await openRun(page, 1);
+    await expect(rangeBlocks(page)).toHaveCount(1);
+    await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+    const section = page.getByTestId('results-dotplot');
+    await expect(section).toBeAttached();
+    if (!above) await showHeadingAtEnd(page, section);
+    const before = await section.evaluate(
+      (element, { above, stays, tab }) => {
+        const top = (testid: string) => document.querySelector(`[data-testid="${testid}"]`)!.getBoundingClientRect().top;
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        (document.activeElement as HTMLElement).blur();
+        if (!above) document.querySelector<HTMLElement>(`[data-testid="${tab}"]`)!.focus({ preventScroll: true });
+        return {
+          plot: element.querySelector('[data-testid="dotplot"]') !== null,
+          above: element.querySelector('h3')!.getBoundingClientRect().bottom <= 0,
+          focusAbove: document.activeElement!.getBoundingClientRect().top < 0,
+          height: element.getBoundingClientRect().height,
+          top: top(stays),
+        };
+      },
+      { above, stays, tab: TABS.hits },
+    );
+    expect(before, 'the plot has yet to come').toMatchObject({ plot: false, above, focusAbove: true });
+    await expect(section.getByTestId('dotplot-canvas')).toHaveAttribute('data-drawn', /^[1-9]/);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect((await section.boundingBox())!.height, 'the plot is taller than its place').toBeGreaterThan(before.height + 100);
+    expect(Math.abs((await topIn(page.getByTestId(stays))) - before.top), 'what is read moved').toBeLessThanOrEqual(1);
+  });
+}
+
 test('the dot plot: made again while Outputs shows, as another query is chosen there, it is drawn at its stage width on Hits', async ({ page }) => {
   // Narrower than the plot's largest side: the plot's size follows the width of its stage.
   await page.setViewportSize({ width: 900, height: 720 });
@@ -2701,15 +3132,30 @@ async function openRepeats(page: Page, subjects = 1): Promise<void> {
   await openRun(page, 1);
 }
 
+/**
+ * Makes the window so tall that the Dot Plot's section, its plot yet to come, starts 200 px below the window's top at the
+ * page's end (the panel of "Test this browser" opened there takes about 100 px of them). Measured on the page: what
+ * follows the section has another height in each browser.
+ */
+async function showHeadingAtEnd(page: Page, section: Locator): Promise<void> {
+  const toEnd = await section.evaluate(
+    (element) => document.documentElement.scrollHeight - window.scrollY - element.getBoundingClientRect().top,
+  );
+  await page.setViewportSize({ width: 1280, height: Math.ceil(toEnd) + 200 });
+}
+
 /** Where an element's top is in the window. */
 const topIn = async (locator: Locator): Promise<number> => (await locator.boundingBox())!.y;
 /**
- * Where an element's top is drawn in the window: at the px nearest its top in the layout (a device px, at the scale these
- * tests run at). A change above the plot by a fraction of a px leaves it up to a px from its place in the layout, drawn
- * where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each change's fraction was added
- * to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
+ * Where a canvas's top is drawn in the window: at the px nearest its top in the layout, in WebKit too, whose pages here have
+ * two device px to a px (a box: drawnBoxTop). A change above the plot by a fraction of a px leaves it up to a px from its
+ * place in the layout, drawn where it was (press-hold.ts's scrollToDraw); before, WebKit drew it a px lower, and each
+ * change's fraction was added to the last's: 1.25 px down in the layout (dev run 48221752632; review of #2013, 2026-12-09).
  */
 const drawnTop = async (locator: Locator): Promise<number> => Math.round(await topIn(locator));
+/** Where a box's top is drawn in the window: at the device px nearest its top in the layout. */
+const drawnBoxTop = (locator: Locator): Promise<number> =>
+  locator.evaluate((element) => Math.round(element.getBoundingClientRect().top * devicePixelRatio) / devicePixelRatio);
 /**
  * Scrolls the page so that `locator`'s top is `y` in the window, to a whole px, which every browser draws at the px nearest
  * the layout (Firefox goes to a fraction of a px too, where it drew a canvas a px off).
@@ -2765,6 +3211,61 @@ test('the dot plot stays where it is as a subject chosen in it brings its headin
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(await drawnTop(canvas)).toBe(before);
+});
+
+test("the table of the HSPs stays under the pointer as its subject's heading comes above it from the run's archive", async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, "the FakeEngine's blast_formatter writes no outfmt 0");
+  // The run of "-num_alignments 3" above: the third subject's text is blast_formatter's. Its job is held until the pointer
+  // is on the table.
+  await page.evaluate(() => {
+    const w = window as unknown as { __jobs: (() => void)[] | null };
+    w.__jobs = [];
+    const post = Worker.prototype.postMessage as (this: Worker, message: unknown, transfer: Transferable[]) => void;
+    Worker.prototype.postMessage = function (this: Worker, message: unknown, transfer: Transferable[]) {
+      const send = () => post.call(this, message, transfer);
+      if (w.__jobs !== null && (message as { method?: unknown } | null)?.method === 'openToolRun') w.__jobs.push(send);
+      else send();
+    } as typeof Worker.prototype.postMessage;
+  });
+  await program(page, 'blastn');
+  await task(page, 'blastn');
+  await openParameters(page);
+  await page.getByTestId('param-num_alignments').fill('3');
+  await openFiles(page, 'query', [{ name: 'split_q.fna', text: fasta('outfmt0/numdesc_split_q.fna') }]);
+  await openFiles(page, 'subject', [{ name: 'split_s.fna', text: fasta('outfmt0/numdesc_split_s.fna') }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await subjectRows(page).last().click();
+  await expect(page.getByTestId('alignments-making')).toBeVisible();
+  await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __jobs: unknown[] }).__jobs.length)).toBeGreaterThan(0);
+  const rows = page.getByTestId('hsp-list');
+  // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll that
+  // keeps the table leaves the rows less than a px from where they were.
+  const table = page.getByTestId('hsp-table').getByRole('grid');
+  await scrollTopTo(rows, 300);
+  const box = (await rows.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 10);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const before = await drawnBoxTop(table);
+  const rowsBefore = await topIn(rows);
+  const above = async () => (await rows.boundingBox())!.y - (await page.getByTestId('section-alignments').boundingBox())!.y;
+  const height = await above();
+  await page.evaluate(() => {
+    const w = window as unknown as { __jobs: (() => void)[] | null };
+    const jobs = w.__jobs!;
+    w.__jobs = null;
+    for (const send of jobs) send();
+  });
+  await expect(page.getByTestId('detail-heading')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect((await above()) - height, 'the heading is higher than the line in its place').toBeGreaterThan(12);
+  // Drawn where it was, or at the device px next to it: WebKit scrolls by whole px, so after a change of 43.5 px above the
+  // table no scroll draws it closer than half a px. With one device px to a px (Chromium, Firefox) that is where it was.
+  const after = await drawnBoxTop(table);
+  expect(Math.abs(after - before), `the table drawn at ${before} px, then at ${after} px`).toBeLessThanOrEqual(0.5);
+  expect(Math.abs((await topIn(rows)) - rowsBefore)).toBeLessThan(1);
 });
 
 test('the dot plot: "Show alignment" while the HSP is read keeps the Range jumped to at the top', async ({ page }) => {
@@ -3010,7 +3511,7 @@ async function expectFocusLeft(page: Page, prefix: string): Promise<void> {
   expect(id).not.toBe('BODY');
 }
 
-test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys between rows, Enter or Space selects; axe finds nothing in them', async ({
+test('the Descriptions and HSP tables are grids: one row is a Tab stop, with its check box, arrow keys between rows, Enter or Space selects; axe finds nothing in them', async ({
   page,
 }) => {
   // WA2-AX-01 (a Tab stop per row), WA2-AX-02 (rows without a table), WA2-SC-04 (the HSP count).
@@ -3022,20 +3523,36 @@ test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys b
   expect(count).toBeGreaterThanOrEqual(2);
   await expect(grid).toHaveAttribute('aria-rowcount', String(count + 1));
   const columns = await grid.getByRole('columnheader').count();
-  expect(columns).toBe(9);
+  expect(columns).toBe(10);
   for (const [i, row] of (await rows.all()).entries()) {
     await expect(row).toHaveAttribute('aria-rowindex', String(i + 2));
     await expect(row.getByRole('gridcell')).toHaveCount(columns);
   }
 
-  // One Tab stop: from the last sort button to the selected row, and on out of the table.
+  // One row takes the Tab key: from the last sort button to the selected row, its check box, and on out of the table.
   const selected = rows.and(page.locator('[aria-selected="true"]'));
   const first = await subjectIndex(selected);
+  const firstMark = page.getByTestId(`subject-mark-${first}`);
   await page.getByTestId('subject-sort-length').focus();
   await tabForward(page);
   await expect(selected).toBeFocused();
   await tabForward(page);
-  await expectFocusLeft(page, 'subject-row-');
+  await expect(firstMark).toBeFocused();
+  await tabForward(page);
+  await expectFocusLeft(page, 'subject-(row|mark)-');
+  await tabBack(page);
+  await expect(firstMark).toBeFocused();
+  // The arrow keys go from check box to check box; Space marks the row's sequence and does not select the row.
+  await page.keyboard.press('ArrowDown');
+  const secondMark = page.getByTestId(`subject-mark-${await subjectIndex(rows.nth(1))}`);
+  await expect(secondMark).toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(secondMark).toBeChecked();
+  await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press(' ');
+  await expect(secondMark).not.toBeChecked();
+  await page.keyboard.press('ArrowUp');
+  await expect(firstMark).toBeFocused();
   await tabBack(page);
   await expect(selected).toBeFocused();
   // Down moves the focus, not the selection; Enter selects; Home and Space select the first again.
@@ -3110,6 +3627,22 @@ test('the query list: one Tab stop; the keys move the focus beyond the drawn row
   expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
   await page.keyboard.press('ArrowUp');
   await expect(item(148)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(item(148)).toHaveAttribute('aria-pressed', 'true');
+  // Chosen while the list is scrolled away from it, a row comes back into view in the list, and the page stays.
+  await page.keyboard.press('ArrowUp');
+  await expect(item(147)).toBeFocused();
+  await list.evaluate((element) => (element.scrollTop -= 90));
+  await expect(item(147)).not.toBeInViewport();
+  const chosenAt = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press('Enter');
+  await expect(item(147)).toHaveAttribute('aria-pressed', 'true');
+  await expect(item(147)).toBeInViewport();
+  // The query has no hits: its page is so short that its end may be above where the page was.
+  const end = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  // To a px: Firefox ends the page at a fraction of one.
+  expect(Math.abs((await page.evaluate(() => window.scrollY)) - Math.min(chosenAt, end))).toBeLessThan(1);
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(item(148)).toHaveAttribute('aria-pressed', 'true');
   await tabForward(page);
@@ -3231,6 +3764,12 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await expect(byOrder(1100)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('grid', { name: 'Subjects' })).toHaveAttribute('aria-rowcount', '1101');
   await expect(byOrder(1100)).toHaveAttribute('aria-rowindex', '1101');
+  // The same on a phone.
+  const desktop = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(byOrder(1100).locator('[data-field="order"]')).toHaveText('1100');
+  await expect.poll(() => cutValues(page, 'subject-table')).toEqual([]);
+  await page.setViewportSize(desktop);
 
   // The list scrolled to rows 500 to 509, the Dot Plot and back, the selection unchanged: the same rows.
   await list.evaluate((element) => (element.scrollTop = 499 * 28));
@@ -3320,8 +3859,7 @@ test('over a thousand HSPs of a subject: the HSP numbers from 1000 on and every 
   }
 });
 
-test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDE_QUERY}"`);
+test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", fakeEngineOnly(`the FakeEngine writes them for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // Wide values that NCBI's outfmt 6 can write (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at
   // most "100.000"), the E value "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above
   // 99999 ("1.213e+06"), and the length, mismatches, gap opens and coordinates as integers of 10
@@ -3367,8 +3905,51 @@ test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, a
   }
 });
 
-test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's HSPs run over the first half of their subject");
+test('phones: the Descriptions show the E value without a sideways scroll, whatever the width of the letters', async ({ page }) => {
+  const c = PROGRAM_CASES.find((programCase) => programCase.id === 'blastn')!;
+  await openFiles(page, 'query', [{ name: basename(c.query), text: fasta(c.query) }]);
+  await openFiles(page, 'subject', [{ name: basename(c.subject), text: fasta(c.subject) }]);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await show(page, 'hits');
+  const scroll = tableLocator(page, 'subject-table').locator('.table-scroll');
+  // The width of "0" (1ch) is 8.0 px or 8.28 px here, by whether the browser rounds it to whole pixels.
+  for (const [width, letters] of [[390, [7, 8, 8.28, 9, 9.5]], [360, [7, 8, 8.28, 8.5]]] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const letter of letters) {
+      const one = await scroll.evaluate((element, wanted) => {
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;width:100ch';
+        // The browser may round the letter's width: the largest type size whose letter is no wider than the one wanted.
+        const ch = () => {
+          element.append(probe);
+          const one = probe.getBoundingClientRect().width / 100;
+          probe.remove();
+          return one;
+        };
+        element.style.fontSize = '20px';
+        for (let size = (20 * wanted) / ch() + 0.5; size > 8; size -= 0.05) {
+          element.style.fontSize = `${size}px`;
+          if (ch() <= wanted) break;
+        }
+        return ch();
+      }, letter);
+      // #, Max Score and E value are as wide as their values in the new type once the table has measured them again:
+      // useColumnWidths looks at its samples' new sizes in the animation callbacks of the frame after they changed, so
+      // the third frame from here has the new widths.
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+      const subject = await scroll.evaluate(
+        (element, one) => element.querySelector('.table-row [data-field="sseqid"]')!.getBoundingClientRect().width / one,
+        one,
+      );
+      const at = `${width} px, 1ch = ${letter} px`;
+      expect((await columnsInView(page, 'subject-table')).slice(0, 5), at).toEqual(['mark', 'order', 'sseqid', 'maxscore', 'evalue']);
+      expect(subject, `${at}: Subject`).toBeGreaterThan(7.95);
+    }
+  }
+});
+
+test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', fakeEngineOnly("the FakeEngine's HSPs run over the first half of their subject"), async ({ page }) => {
   // RH1 N4 (2026-12-22): the HSP table measures its columns when the subject chosen changes (on a
   // phone its columns of numbers are as wide as their values alone). The FakeEngine's HSPs of the
   // subject of 9 letters run over 1–4, those of the subject of 200,000 letters over 1–100000 and
@@ -3446,8 +4027,7 @@ const cutInBoth = async (page: Page) => [
   ...(await columnsCut(page, 'hsp-table', [])).map((what) => `hsp-table: ${what}`),
 ];
 
-test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
   // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
   // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
@@ -3458,8 +4038,7 @@ test('on a phone, type enlarged while the results are open: the columns of numbe
   expect(await errors()).toEqual([]);
 });
 
-test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
   // RH2 N1 (2026-12-23): a browser's minimum font size raised to 14 or 15 px while the results are
   // open enlarges the cells' type (13.125 px) and not the headings above the tables (15 px and
   // 15.75 px). Here the tables' type goes from 13.125 px to 15 px, the headings' stays.
@@ -3474,8 +4053,7 @@ test("on a phone, the cells' type enlarged alone while the results are open: the
   expect(await errors()).toEqual([]);
 });
 
-test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, 'the FakeEngine writes the values "0" and "FAKE", narrower than their headers');
+test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", fakeEngineOnly('the FakeEngine writes the values "0" and "FAKE", narrower than their headers'), async ({ page }) => {
   // A browser's minimum font size of 12 or 13 px set while the results are open enlarges the
   // headers' labels (0.86em of the cells' 13.125 px: 11.29 px) and neither the cells nor the
   // headings; on a phone a column as wide as a word of its header ("Mismatches" over "0") is then
@@ -3524,8 +4102,7 @@ test("on a phone, the headers' labels enlarged alone while the results are open:
 });
 
 for (const width of [390, 1280]) {
-  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, async ({ page }) => {
-    test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, fakeEngineOnly(`the FakeEngine writes wide values for its query "${WIDE_QUERY}"`), async ({ page }) => {
     // RH4 N1 (2026-12-23): the results' view is kept when another run opens (AppView), so after
     // "Run LOSAT" from Outputs the tables of the new run are hidden (v-show) when they are to be
     // measured: they have no widths of their own, or those of the run before. They are measured
@@ -3607,7 +4184,7 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
   await expectNoSideScroll(page, 'descriptions');
 
   // The key values first; the tables say that they scroll sideways.
-  expect((await columnsInView(page, 'subject-table')).slice(0, 4)).toEqual(['order', 'sseqid', 'maxscore', 'evalue']);
+  expect((await columnsInView(page, 'subject-table')).slice(0, 5)).toEqual(['mark', 'order', 'sseqid', 'maxscore', 'evalue']);
   // The Subject column is at least 12ch wide, so that IDs with a common prefix stay apart.
   const subjectWidth = await page
     .getByTestId('subject-table')
@@ -4236,8 +4813,7 @@ test("Additional options' -outfmt of another format adds its output to the Outpu
 // 2026-12-09): before it is made the Outputs say that Download makes it; Download shows its progress, which Cancel ends
 // with nothing to tell; a second Download of a made format saves it at once. SAM's tags go in the order they were ticked.
 // The made bytes are made-formats.spec.ts's (engine build); here the FakeEngine's tool run waits on the page's timers.
-test('a made format: Download shows its progress, Cancel ends it, a second Download is at once, and tags keep their order', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+test('a made format: Download shows its progress, Cancel ends it, a second Download is at once, and tags keep their order', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({ page }) => {
   await page.clock.install();
   await openSearch(page);
   // Run 1 writes -outfmt 5 as its own value (stored, served as written); run 2 is a default run, whose archive the

@@ -66,6 +66,21 @@ pub struct Hsp {
 }
 
 impl Hsp {
+    /// An HSP of the preliminary stage: no edit script, bit score or identities yet.
+    pub(super) fn preliminary(hsp: PreliminaryHsp, num: i32, evalue: f64) -> Self {
+        Self {
+            hsp,
+            num,
+            evalue,
+            bit_score: 0.0,
+            identity: 0,
+            positive: 0,
+            edit_script: Vec::new(),
+            composition_method: 0,
+            query_left_out: 0,
+        }
+    }
+
     /// The ends of the HSP's Seq-align, which every report prints: the 0-based starts plus the
     /// letters of the edit script (`Sub` and `Ins` on the query, `Sub` and `Del` on the
     /// subject), or the HSP's ends without one. They are the HSP's own ends except where NCBI's
@@ -94,6 +109,20 @@ impl Hsp {
         }
         (q, s)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1763-1777
+/// The query offset, query end and context length of an HSP (`Blast_HSPQueryCoverageTest`):
+/// the offsets are in the residues of the HSP's query frame, whose length is the context's.
+pub(super) fn query_extent(
+    hsp: &PreliminaryHsp,
+    contexts: &[super::query_setup::QueryContext],
+) -> (i64, i64, i64) {
+    (
+        i64::from(hsp.q_start),
+        i64::from(hsp.q_end),
+        contexts[hsp.context].length as i64,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1390-1435

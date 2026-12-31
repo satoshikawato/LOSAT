@@ -1,0 +1,28 @@
+
+                                          Tax BLAST report                                          
+
+Query= qp1 protein query one
+
+Length=300
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                Mus musculus (house mouse) [rodents]                                
+ NP_100001 xtitle holder with the letters of qp1                                       630   0.0     
+ NP_100001 xtitle holder with the letters of qp1                                       135   7e-44   
+
+                                          Tax BLAST report                                          
+
+Query= qp2 protein query two
+
+Length=150
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ NP_100001 vtitle 1 unversioned                                                        139   7e-48   
+
+                                Mus musculus (house mouse) [rodents]                                
+ NP_100001 xtitle holder with the letters of qp1                                       82.4  5e-24   

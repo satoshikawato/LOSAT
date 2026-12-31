@@ -2,11 +2,12 @@
 // a worker of its own, off the page's main thread, and gets the compiled module, the asset (a browser that cannot post a
 // compiled module) or the loader's error with its meaning (an UnavailableError stays one). With a fake loader worker; the
 // real one runs in the browsers (web/app/tests/e2e).
-import { describe, expect, it } from 'vitest';
-import { isUnavailable } from '../src/ports/engine.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { isUnavailable, type EngineDownloadProgress } from '../src/ports/engine.ts';
 import { loadInWorker } from '../src/infra/engine-worker/module-loader.ts';
 import type { LoaderAnswer, LoaderCommand } from '../src/infra/engine-worker/protocol.ts';
 import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
+import { DOWNLOAD_STALL_MS } from '../src/infra/reactor/download.ts';
 
 const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm.gzip', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
 const NOT_STARTED = 'LOSAT could not start the part that runs searches';
@@ -31,9 +32,9 @@ class FakeLoader {
   }
 }
 
-function start(): { loader: FakeLoader; loading: Promise<unknown> } {
+function start(onProgress?: (progress: EngineDownloadProgress) => void): { loader: FakeLoader; loading: Promise<unknown> } {
   const loader = new FakeLoader();
-  const loading = loadInWorker(ASSET, NOT_STARTED, () => loader as unknown as Worker);
+  const loading = loadInWorker(ASSET, NOT_STARTED, onProgress, () => loader as unknown as Worker);
   return { loader, loading };
 }
 
@@ -55,6 +56,18 @@ describe('the module loader', () => {
     expect(loader.onmessage).toBeNull();
   });
 
+  it('tells how much of the file came, and waits for the answer', async () => {
+    const told: EngineDownloadProgress[] = [];
+    const { loader, loading } = start((progress) => told.push(progress));
+    loader.answer({ type: 'started' });
+    loader.answer({ type: 'progress', progress: { bytes: 3, total: 8 } });
+    loader.answer({ type: 'progress', progress: { bytes: 5, total: 8 } });
+    expect(told).toEqual([{ bytes: 3, total: 8 }, { bytes: 5, total: 8 }]);
+    expect(loader.terminated).toBe(false);
+    loader.answer({ type: 'checked' });
+    await expect(loading).resolves.toEqual({ asset: ASSET });
+  });
+
   it('gives the asset when the worker checked the module but cannot post it (the Engine worker compiles it)', async () => {
     const { loader, loading } = start();
     loader.answer({ type: 'checked' });
@@ -62,9 +75,12 @@ describe('the module loader', () => {
     expect(loader.terminated).toBe(true);
   });
 
-  it('gives the asset when the page cannot read the posted module (the loader checked it; the Engine worker compiles it)', async () => {
+  it.each([
+    ['WebKit', (loader: FakeLoader) => loader.onmessageerror?.()],
+    ['Chromium', (loader: FakeLoader) => loader.answer(null as unknown as LoaderAnswer)],
+  ])('gives the asset when the page cannot read the posted module, as %s says it (the loader checked it; the Engine worker compiles it)', async (_browser, lose) => {
     const { loader, loading } = start();
-    loader.onmessageerror?.();
+    lose(loader);
     await expect(loading).resolves.toEqual({ asset: ASSET });
     expect(loader.terminated).toBe(true);
     expect(loader.onmessageerror).toBeNull();
@@ -115,7 +131,7 @@ describe('the module loader', () => {
     const third = new FakeLoader();
     const created: string[] = [];
     const next = (name: string, loader: FakeLoader) =>
-      loadInWorker(ASSET, NOT_STARTED, () => {
+      loadInWorker(ASSET, NOT_STARTED, undefined, () => {
         created.push(name);
         return loader as unknown as Worker;
       });
@@ -144,8 +160,32 @@ describe('the module loader', () => {
     await last.loading;
   });
 
+  it('ends a loader whose script does not run in time, as one that cannot be loaded, and starts the next', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const first = start();
+      const failure = first.loading.catch((error: unknown) => error);
+      const second = start();
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS - 1);
+      expect(first.loader.terminated).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first.loader.terminated).toBe(true);
+      expect(isUnavailable(await failure)).toBe(true);
+      expect(await failure).toMatchObject({ message: NOT_STARTED });
+      expect(second.loader.posted).toEqual([{ asset: ASSET }]);
+      // A loader whose script runs has no limit here: its download has one of its own.
+      second.loader.answer({ type: 'started' });
+      await vi.advanceTimersByTimeAsync(10 * DOWNLOAD_STALL_MS);
+      expect(second.loader.terminated).toBe(false);
+      second.loader.answer({ type: 'checked' });
+      await expect(second.loading).resolves.toEqual({ asset: ASSET });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('holds no loader back when the worker of the one before it cannot be created', async () => {
-    const refused = loadInWorker(ASSET, NOT_STARTED, () => {
+    const refused = loadInWorker(ASSET, NOT_STARTED, undefined, () => {
       throw new DOMException('refused', 'SecurityError');
     });
     const { loader, loading } = start();
@@ -158,7 +198,7 @@ describe('the module loader', () => {
   it('fails with the reason when its worker cannot be created', async () => {
     const refused = new DOMException('refused', 'SecurityError');
     await expect(
-      loadInWorker(ASSET, NOT_STARTED, () => {
+      loadInWorker(ASSET, NOT_STARTED, undefined, () => {
         throw refused;
       }),
     ).rejects.toBe(refused);

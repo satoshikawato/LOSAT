@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pig_fam",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pig_fam",
+  "number-of-letters": 197,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-27T09:30:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49702,
+  "bytes-to-cache": 304,
+  "files": [
+    "pig_fam.pdb",
+    "pig_fam.phr",
+    "pig_fam.pin",
+    "pig_fam.pog",
+    "pig_fam.pos",
+    "pig_fam.pot",
+    "pig_fam.psq",
+    "pig_fam.ptf",
+    "pig_fam.pto"
+  ]
+}

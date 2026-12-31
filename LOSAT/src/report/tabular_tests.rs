@@ -38,6 +38,7 @@ fn rows_read_the_subject_for_its_ids_taxonomy_titles_strand_and_letters() {
         kind: TabularKind::Tabular,
         fields: parse_fields(fields),
         delimiter: "\t".into(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     };
     let fetch = |fields: &str, no_fetch: bool| {
         spec(fields).subject_fetch(if no_fetch {
@@ -124,6 +125,7 @@ fn tables_read_the_found_sequence_for_the_bioseq_its_letters_and_slen() {
         kind: TabularKind::Tabular,
         fields: parse_fields(fields),
         delimiter: "\t".into(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     };
     let all = [
         Program::Blastp,
@@ -249,8 +251,12 @@ fn only_the_apps_that_set_the_delimiter_take_it() {
 
 #[test]
 fn coverage_merges_touching_ranges() {
-    assert_eq!(union_length(&mut [(10, 19), (0, 9), (30, 39)]), 30);
-    assert_eq!(union_length(&mut [(0, 9), (5, 14)]), 15);
+    assert_eq!(
+        subject_covered_length(&mut [(10, 19), (0, 9), (30, 39)]),
+        30
+    );
+    assert_eq!(subject_covered_length(&mut [(0, 9), (5, 14)]), 15);
+    assert_eq!(subject_covered_length(&mut [(0, 9), (9, 14), (20, 20)]), 16);
     assert_eq!(coverage_percent(0, 100), -1);
     assert_eq!(coverage_percent(50, 100), 50);
     assert_eq!(coverage_percent(995, 1000), 99);
@@ -260,45 +266,98 @@ fn coverage_merges_touching_ranges() {
 // Line DBID item S7 (NCBI BLAST+ 2.17.0's blastp with `-subject -parse_deflines`, probes
 // `blastdb-ids-20261021/R/ad63/s7wk/p1/`): the hit lists of a query whose subjects' Seq-align ids
 // match follow each other as one hit (`InsertSubjectScores`), whose first list's rows show the
-// coverage of the HSPs of all its lists; a later list's rows keep it while each subject is a copy
-// of the one before it (`x_SetQueryCovSubject` compares the FASTA ids), then show `N/A`, as does a
-// list without HSPs.
+// coverage of the HSPs of all its lists; a later list's rows keep it while each subject's Seq-align
+// id has the FASTA string of the one before it (`x_SetQueryCovSubject` compares them), then show
+// `N/A`, as does a list without HSPs. Line WPUB SORT14 (NCBI BLAST+ 2.17.0): rows
+// `db.sortjoin.<program>.so.6.qcov` (`gb|JHT00001|` after `gb|JHT00001.1|`, whose record NCBI's
+// lookup gives for both: `N/A`), and blastp `-subject -parse_deflines` of two records
+// `gb|JHT00001.1|` with other titles (the coverage kept) and of `emb||LOCUSY x`, `gb||LOCUSY y`
+// (`N/A`).
 #[test]
 fn subject_coverage_shows_a_joined_group_on_its_first_list() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    use std::sync::Arc;
     use SubjectCoverage::{Group, Kept, Unset};
-    let coverage = |lists: &[Option<usize>], families: &[&[usize]], copies: &[(usize, usize)]| {
-        let family = |subject: usize| families.iter().position(|family| family.contains(&subject));
-        subject_coverage(
-            lists,
-            |list| *list,
-            |earlier, later| family(earlier).is_some() && family(earlier) == family(later),
-            |earlier, later| copies.contains(&(earlier, later)),
-        )
+    let gb = |accession: &str, version: Option<i32>| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version,
+            ..Default::default()
+        })
     };
-    // One family of three records, a copy then another record, and a record of its own after a
-    // list without HSPs.
+    // A database sequence of one definition line.
+    let sequence = |id: ParsedSeqId, title: &[u8]| {
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(title.to_vec()),
+                ids: vec![id],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap()
+    };
+    let first = sequence(gb("JHT00001", Some(1)), b"record one");
+    // `gb|JHT00001|` as the writer reads it: the record of `first`, which NCBI's lookup of its id
+    // gives, with its own Seq-align id.
+    let held = ParsedSubject::shown_by(
+        &first,
+        0,
+        &sequence(gb("JHT00001", None), b"record one again"),
+    )
+    .unwrap();
+    let parsed: Vec<Option<Arc<ParsedSubject>>> = vec![
+        Some(Arc::new(first.clone())),
+        Some(Arc::new(held.clone())),
+        // A copy of `first` (another volume's) and one of `held`.
+        Some(Arc::new(first)),
+        Some(Arc::new(held)),
+        Some(Arc::new(sequence(gb("JHT00002", Some(1)), b"record two"))),
+        // A subject without parsed Seq-ids.
+        None,
+    ];
+    let coverage = |lists: &[Option<usize>]| subject_coverage(lists, |list| *list, &parsed);
+    // One hit (the holder's names), but another Seq-align id: `N/A`.
+    assert_eq!(coverage(&[Some(0), Some(1)]), [Group(0..2), Unset]);
+    // A copy keeps the coverage; then another Seq-align id, and the list of a copy of that one
+    // after it: `N/A` (the rows forget the coverage).
     assert_eq!(
-        coverage(
-            &[Some(0), Some(1), Some(2), None, Some(3)],
-            &[&[0, 1, 2]],
-            &[(0, 1)]
-        ),
-        [Group(0..3), Kept, Unset, Unset, Group(4..5)]
+        coverage(&[Some(0), Some(2), Some(1), Some(3)]),
+        [Group(0..4), Kept, Unset, Unset]
     );
-    // `N/A` after a list that is no copy, even for a copy of that list.
+    // A list without HSPs inside the group neither ends it nor breaks the copies; another
+    // sequence stands alone.
     assert_eq!(
-        coverage(&[Some(0), Some(1), Some(2)], &[&[0, 1, 2]], &[(1, 2)]),
-        [Group(0..3), Unset, Unset]
+        coverage(&[Some(0), None, Some(2), Some(4)]),
+        [Group(0..3), Unset, Kept, Group(3..4)]
     );
-    // A list without HSPs inside the group neither ends it nor breaks the copies.
+    // Lists of the same subject join, also without parsed Seq-ids.
     assert_eq!(
-        coverage(&[Some(0), None, Some(1)], &[&[0, 1]], &[(0, 1)]),
-        [Group(0..3), Unset, Kept]
+        coverage(&[None, Some(5), Some(5), Some(4), Some(4)]),
+        [Unset, Group(1..3), Kept, Group(3..5), Kept]
     );
-    // Lists of the same subject join without `joins`; unrelated subjects stand alone.
+    // `-subject` records: one Seq-align id with other titles keeps the coverage; two names under
+    // two types are one hit of two Seq-align ids.
+    let record = |id: ParsedSeqId, title: &[u8]| {
+        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![id],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        Some(Arc::new(ParsedSubject::of_record(&ids, title)))
+    };
+    let mut records = vec![
+        record(gb("JHT00001", Some(1)), b"record one"),
+        record(gb("JHT00001", Some(1)), b"record two"),
+    ];
+    records.extend(crate::report::db_subject::records_joined_in_hit());
     assert_eq!(
-        coverage(&[None, Some(4), Some(4), Some(5)], &[], &[]),
-        [Unset, Group(1..3), Kept, Group(3..4)]
+        subject_coverage(&[Some(0), Some(1)], |list| *list, &records),
+        [Group(0..2), Kept]
+    );
+    assert_eq!(
+        subject_coverage(&[Some(2), Some(3)], |list| *list, &records),
+        [Group(0..2), Unset]
     );
 }
 
@@ -477,19 +536,17 @@ fn taxonomy_names_get_ncbis_fillers() {
         };
         (taxid, (Some(names), Vec::new()))
     };
-    let found = TabularNames {
-        program: Some("blastp".into()),
-        open: Vec::new(),
-        opened: std::cell::Cell::new(false),
-        answers: [
+    let found = TabularNames::of_answers(
+        Some("blastp"),
+        Vec::new(),
+        [
             entry(9606, "Homo sapiens", "human", "primates", "Eukaryota"),
             entry(7777, "Quote \"x\", y; z", "", "-", "Eukaryota"),
             entry(32630, "synthetic construct", "", "unclassified", "-"),
         ]
         .into_iter()
         .collect(),
-        report: None,
-    };
+    );
     let three = TabularTaxonomy {
         taxid: 9606,
         taxids: vec![7777, 9606, 10090, 32630],
@@ -526,18 +583,16 @@ fn row_messages_follow_the_lookups() {
         },
     )
     .unwrap();
-    let names = TabularNames {
-        program: Some("blastn".into()),
-        open: vec!["open".into()],
-        opened: std::cell::Cell::new(false),
-        answers: [
+    let names = TabularNames::of_answers(
+        Some("blastn"),
+        vec!["open".into()],
+        [
             (99990, (None, vec!["offset".into()])),
             (9606, (None, Vec::new())),
         ]
         .into_iter()
         .collect(),
-        report: None,
-    };
+    );
     let none = TabularTaxonomy::default();
     assert!(names.row_messages(&spec, &none).is_empty());
     let last = TabularTaxonomy {
@@ -731,6 +786,94 @@ fn id_columns_are_the_subject_s_own() {
         String::from_utf8(out).unwrap(),
         "q1\tq1\tq1\tgb|AE000111.1|\tAE000111\tAE000111.1\t42\tfirst title\tfirst title<>N/A\n"
     );
+}
+
+// The estimates of a parallel writer's cut (`TabularWriter::query_bytes`, `subject_bytes`) are
+// the bytes that the fields of the query's ids and of the subject write in a row: a row of only
+// them is their bytes, a delimiter between two fields and the newline; neither counts the
+// other's fields.
+#[test]
+fn query_and_subject_bytes_are_their_fields_bytes_in_a_row() {
+    let taxonomy = TabularTaxonomy::default();
+    let titles: [&[u8]; 2] = [b"first title", b"second, longer title"];
+    let subject = TabularSubject {
+        id: b"gb|AE000111.1|",
+        accession: b"AE000111",
+        accession_version: b"AE000111.1",
+        gi: 42,
+        all_ids: &[],
+        length: 12345,
+        titles: Some(&titles),
+        taxonomy: &taxonomy,
+        names: None,
+        nucleotide: false,
+        qcovs: -1,
+        qcovus: -1,
+        lookup: SubjectLookup::Found,
+        index: 0,
+    };
+    let hsp = TabularHsp {
+        q_start: 1,
+        q_end: 6,
+        s_start: 1,
+        s_end: 6,
+        evalue: 1e-5,
+        bit_score: 20.0,
+        score: 10,
+        length: 6,
+        gap_opens: 0,
+        gaps: 0,
+        num_ident: 6,
+        q_frame: 1,
+        s_frame: 1,
+        rows: None,
+        ops: &[],
+        qcovhsp: 100,
+    };
+    let query = TabularQuery::local(b"query_one", 6);
+    // The row of `fields`, and the estimates of its query's and its subject's fields.
+    let row = |fields: &str| {
+        let spec = blastp_spec(
+            ReportFormat::Tabular,
+            &FormatChoice {
+                number: 6,
+                spec: fields.as_bytes().to_vec(),
+                delimiter: Vec::new(),
+            },
+        )
+        .unwrap();
+        let writer = TabularWriter::new(
+            &spec,
+            crate::blastinput::app::Program::Blastp,
+            "BLASTP 2.17.0+",
+            None,
+        );
+        let mut out = Vec::new();
+        let stop = writer.row(
+            &mut out,
+            &mut TabularRows::default(),
+            &query,
+            &subject,
+            None,
+            &hsp,
+        );
+        assert_eq!(stop, None, "{fields}");
+        let fields = spec.fields.len();
+        (
+            out.len() - fields,
+            writer.query_bytes(&query),
+            writer.subject_bytes(&subject),
+        )
+    };
+    assert_eq!(row("qseqid qacc qaccver"), (27, 27, 0));
+    let (bytes, query_bytes, subject_bytes) = row(
+        "sseqid sacc saccver sgi sallseqid sallgi sallacc slen stitle salltitles staxid staxids \
+         sscinames scomnames sblastnames sskingdoms",
+    );
+    assert_eq!((query_bytes, subject_bytes), (0, bytes));
+    // The fields of neither (the HSP's numbers) count in neither.
+    let (_, query_bytes, subject_bytes) = row("evalue bitscore length pident");
+    assert_eq!((query_bytes, subject_bytes), (0, 0));
 }
 
 /// The rows of `subjects` (failed or found, in order) of one query under `fields`, with a
@@ -1937,21 +2080,29 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         all_ids: true,
         ..LookupFailure::default()
     };
-    // Subject-block field catches the empty handle before the alignment block runs.
-    assert!(!spec("sseqid sseq").empty_handle_throws(Program::Blastp));
-    assert!(!spec("sseqid qseq").empty_handle_throws(Program::Blastn));
-    assert!(!spec("stitle pident").empty_handle_throws(Program::Blastx));
-    assert!(!spec("sseqid sframe qstart").empty_handle_throws(Program::Tblastx));
-    assert!(failed_lookup_stop_for(
-        Some(&spec("sseqid sseq")),
-        empty,
-        true,
-        Program::Blastp,
-        false
-    )
-    .is_none());
+    // `GetNoFetch`: BLASTN's report.
+    let no_fetch = |program: Program| program == Program::Blastn;
+    // A subject-block field catches the empty handle before the alignment block runs, on either
+    // strand, whatever the identities.
+    for (fields, program) in [
+        ("sseqid sseq", Program::Blastp),
+        ("sseqid qseq", Program::Blastn),
+        ("stitle pident", Program::Blastx),
+        ("sseqid sframe qstart", Program::Tblastx),
+        ("sseqid nident", Program::Tblastx),
+    ] {
+        let s = spec(fields);
+        assert_eq!(
+            s.empty_handle_stop(no_fetch(program), true, true, 10, false),
+            None,
+            "{fields} {program:?}"
+        );
+    }
+    // The lookup's own stops (`failed_lookup_stop`) are not those of the empty handle.
+    assert!(failed_lookup_stop(Some(&spec("qseqid sseq")), empty, true).is_none());
     // Without a subject-block field, sequence/scoring fields throw an alignment exception on empty
-    // handle regardless of strand.
+    // handle regardless of strand and identities, except in a row that ends at the query block's
+    // `catch` (`left`: `SetFields` returns before the counts' block).
     for fields in [
         "qseqid sseq",
         "qseqid qseq",
@@ -1959,6 +2110,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         "qseqid ppos",
         "qseqid btop",
     ] {
+        let s = spec(fields);
         for program in [
             Program::Blastp,
             Program::Blastn,
@@ -1967,72 +2119,72 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
             Program::Tblastx,
         ] {
             assert!(
-                spec(fields).empty_handle_reads_letters(program),
+                s.empty_handle_reads_letters(no_fetch(program), 0, false),
                 "{fields} {program:?}"
             );
-            assert_eq!(
-                failed_lookup_stop_for(Some(&spec(fields)), empty, false, program, false),
-                Some(RowStopKind::UnresolvedRow),
-                "{fields} {program:?}"
-            );
+            for minus in [false, true] {
+                assert_eq!(
+                    s.empty_handle_stop(no_fetch(program), true, minus, 0, false),
+                    Some(RowStopKind::UnresolvedRow),
+                    "{fields} {program:?}"
+                );
+                assert_eq!(
+                    s.empty_handle_stop(no_fetch(program), true, minus, 10, true),
+                    None,
+                    "{fields} {program:?} left"
+                );
+            }
             assert!(
-                failed_lookup_stop_for(Some(&spec(fields)), plain, false, program, false).is_none(),
+                failed_lookup_stop(Some(&s), plain, false).is_none(),
                 "{fields} {program:?}"
             );
         }
     }
-    // `pident`/`nident`/`mismatch` throw outside BLASTN, and do not throw in BLASTN alone.
+    // `pident`/`nident`/`mismatch` throw outside BLASTN, and do not throw in BLASTN alone;
+    // `nident` alone opens the counts' block only with identities (tabular.cpp:900-908).
     for fields in ["qseqid pident", "qseqid nident", "qseqid mismatch"] {
-        assert!(!spec(fields).empty_handle_reads_letters(Program::Blastn));
-        for program in [
-            Program::Blastp,
-            Program::Blastx,
-            Program::Tblastn,
-            Program::Tblastx,
-        ] {
-            assert!(
-                spec(fields).empty_handle_reads_letters(program),
-                "{fields} {program:?}"
-            );
-        }
+        let s = spec(fields);
+        assert!(!s.empty_handle_reads_letters(true, 10, false), "{fields}");
+        assert!(s.empty_handle_reads_letters(false, 10, false), "{fields}");
+        assert!(
+            !s.empty_handle_reads_letters(false, 10, true),
+            "{fields} left"
+        );
+        assert_eq!(
+            s.empty_handle_reads_letters(false, 0, false),
+            fields != "qseqid nident",
+            "{fields} without identities"
+        );
     }
     // `sframe`/`frames` with an `opens_counts` field throw a null pointer exception for
-    // translated-subject minus-strand HSPs only; plus-strand HSPs do not stop.
+    // translated (Std-seg) minus-strand rows only; plus-strand rows do not stop. The row's form
+    // decides the frame, whatever the report's program (blast_formatter's Std-seg rows of a
+    // BLASTN file, `translated_rows`).
     for fields in ["qseqid qstart sframe", "qseqid length frames"] {
         let s = spec(fields);
-        assert!(s.empty_handle_reads_minus_frame(true));
-        assert!(!s.empty_handle_reads_minus_frame(false));
-        for program in [Program::Blastp, Program::Blastn, Program::Blastx] {
-            assert!(
-                failed_lookup_stop_for(Some(&s), empty, false, program, true).is_none(),
-                "{fields} {program:?}"
-            );
-        }
-        for program in [Program::Tblastn, Program::Tblastx] {
-            assert!(
-                failed_lookup_stop_for(Some(&s), empty, true, program, false).is_none(),
-                "plus-strand row must not stop for {fields} in {program:?}"
-            );
+        assert!(s.empty_handle_reads_minus_frame(true, 0, false));
+        assert!(!s.empty_handle_reads_minus_frame(false, 0, false));
+        assert!(!s.empty_handle_reads_minus_frame(true, 0, true));
+        for no_fetch in [false, true] {
+            assert_eq!(s.empty_handle_stop(no_fetch, false, true, 10, false), None);
+            assert_eq!(s.empty_handle_stop(no_fetch, true, false, 10, false), None);
             assert_eq!(
-                failed_lookup_stop_for(Some(&s), empty, false, program, true),
+                s.empty_handle_stop(no_fetch, true, true, 10, false),
                 Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame)),
-                "{fields} {program:?}"
-            );
-            assert!(
-                s.empty_handle_stop(program, true, true)
-                    == Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
-                    && s.empty_handle_stop(program, true, false).is_none(),
-                "{fields} {program:?}"
+                "{fields} {no_fetch}"
             );
         }
-        // The row's form decides the frame, whatever the report's program (blast_formatter's
-        // Std-seg rows of a BLASTN file, `translated_rows`).
-        assert_eq!(
-            s.empty_handle_stop(Program::Blastn, true, true),
-            Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
-        );
-        assert_eq!(s.empty_handle_stop(Program::Tblastn, false, true), None);
     }
+    // `nident` with `sframe` opens the counts' block (and reads the frame) only with identities.
+    let nident_frame = spec("qseqid nident sframe");
+    assert_eq!(
+        nident_frame.empty_handle_stop(true, true, true, 0, false),
+        None
+    );
+    assert_eq!(
+        nident_frame.empty_handle_stop(true, true, true, 10, false),
+        Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+    );
     // `TabularWriter::row` writes plus-strand empty-handle rows and stops before writing any byte
     // of a minus-strand empty-handle row (with earlier rows intact).
     let frame_spec = spec("qseqid qstart sframe");
@@ -2153,9 +2305,93 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         frame_spec.subject_fetch_rows(Program::Blastn, true),
         frame_spec.subject_fetch(Program::Tblastn)
     );
+    // The writer asks the pre-pass's rule of the row (blast_formatter `PrePass::row`): TBLASTX's
+    // `nident` alone reads the letters only where the row has identities (NCBI: `q1\t0` for an
+    // HSP of the empty handle without identities), BLASTN's never.
+    hsp.s_frame = 1;
+    let nident_spec = spec("qseqid nident");
+    let tblastx = TabularWriter::new(&nident_spec, Program::Tblastx, "TBLASTX 2.17.0+", None);
+    let blastn = TabularWriter::new(&nident_spec, Program::Blastn, "BLASTN 2.17.0+", None);
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    hsp.num_ident = 0;
+    assert!(tblastx
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\n");
+    hsp.num_ident = 10;
+    let stop = tblastx
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .expect("the letters of a row with identities");
+    assert_eq!(stop.kind, RowStopKind::UnresolvedRow);
+    assert_eq!(buf, b"q1\t0\n");
+    assert!(blastn
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\nq1\t10\n");
+    // A row that ends at the query block's `catch` (`TabularQuery::caught`) writes its fields
+    // before the catch and `x_ResetFields`' empty letters (NCBI: `Query_1\t`); the same row
+    // without the catch reads the subject's letters.
+    let caught = TabularQuery {
+        id: b"Query_1",
+        accession: b"Query_1",
+        accession_version: b"Query_1",
+        gi: 0,
+        length: 0,
+        caught: true,
+    };
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    hsp.num_ident = 0;
+    for s_frame in [1, -1] {
+        hsp.s_frame = s_frame;
+        assert!(letters
+            .row(&mut buf, &mut rows, &caught, &empty_subject, None, &hsp)
+            .is_none());
+    }
+    assert_eq!(buf, b"Query_1\t\nQuery_1\t\n");
+    let uncaught = TabularQuery {
+        caught: false,
+        ..caught
+    };
+    assert_eq!(
+        letters
+            .row(&mut buf, &mut rows, &uncaught, &empty_subject, None, &hsp)
+            .map(|stop| stop.kind),
+        Some(RowStopKind::UnresolvedRow)
+    );
+    // `nident` and `sframe` of a minus-strand Std-seg row in a BLASTN report: the frame's null
+    // pointer only where the identities open the counts' block.
+    let nident_frame_rows =
+        TabularWriter::new(&nident_frame, Program::Blastn, "BLASTN 2.17.0+", None)
+            .translated_rows();
+    let mut rows = TabularRows::default();
+    let mut buf = Vec::new();
+    hsp.s_frame = -1;
+    assert!(nident_frame_rows
+        .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+        .is_none());
+    assert_eq!(buf, b"q1\t0\t0\n");
+    hsp.num_ident = 10;
+    assert_eq!(
+        nident_frame_rows
+            .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
+            .map(|stop| stop.kind),
+        Some(RowStopKind::Refused(RowRefusal::EmptyHandleFrame))
+    );
     // Standalone `sframe`/`frames` never open the alignment block.
-    assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastx));
-    assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastn));
+    for program in [Program::Tblastx, Program::Tblastn] {
+        assert_eq!(
+            spec("qseqid sframe frames").empty_handle_stop(
+                no_fetch(program),
+                true,
+                true,
+                10,
+                false
+            ),
+            None
+        );
+    }
 }
 
 // Line DBID hr-2: a table whose `slen` is its only field of the subject's Bioseq asks NCBI's scope
@@ -2205,6 +2441,7 @@ fn rows_read_the_definition_line_for_their_ids_taxonomy_and_titles() {
         kind,
         fields: parse_fields(fields),
         delimiter: "\t".into(),
+        scores: crate::report::tabular::InsertedScores::of_text(fields.as_bytes()),
     };
     for fields in [
         "std",
@@ -2396,6 +2633,128 @@ fn subject_columns_past_int4_are_their_values() {
     }
 }
 
+// PR #2079 fix round 1 stage D: `needs` reads the fields once into a set; for one field alone, a
+// few field lists and the organism report it equals the groups tested one by one (its former form).
+#[test]
+fn needs_is_the_groups_of_the_fields() {
+    fn oracle(spec: &TabularSpec) -> TabularNeeds {
+        if spec.kind == TabularKind::TaxReport {
+            return TabularNeeds {
+                taxonomy: true,
+                taxonomy_names: true,
+                ..TabularNeeds::default()
+            };
+        }
+        let names = [
+            SubjectSciName,
+            SubjectCommonName,
+            SubjectBlastName,
+            SubjectSuperKingdom,
+            SubjectSciNames,
+            SubjectCommonNames,
+            SubjectBlastNames,
+            SubjectSuperKingdoms,
+        ];
+        TabularNeeds {
+            rows: spec.has_any(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives]),
+            qcovs: spec.has(QueryCovSubject),
+            qcovus: spec.has(QueryCovUniqSubject),
+            taxonomy: spec.has_any(&names) || spec.has_any(&[SubjectTaxId, SubjectTaxIds]),
+            taxonomy_names: spec.has_any(&names),
+            all_deflines: spec.has_any(&[
+                SubjectAllSeqIds,
+                SubjectAllGis,
+                SubjectAllAccessions,
+                SubjectAllTitles,
+            ]),
+        }
+    }
+    let spec = |kind: TabularKind, fields: Vec<TabularField>| TabularSpec {
+        kind,
+        fields,
+        delimiter: "\t".into(),
+        scores: Default::default(),
+    };
+    let mut specs: Vec<TabularSpec> = FIELDS
+        .iter()
+        .map(|&(_, field, _)| spec(TabularKind::Tabular, vec![field]))
+        .collect();
+    for fields in [
+        "",
+        "std",
+        "qseqid stitle pident length mismatch gapopen qstart qend sstart send evalue bitscore qlen slen sseq",
+        "qseqid sseqid staxids ssciname sscinames sskingdoms stitle evalue",
+        "qseqid staxid qcovs qcovus sallseqid",
+        "qseqid sallgi salltitles btop",
+        "qseqid scomname sblastnames positive ppos",
+    ] {
+        specs.push(spec(TabularKind::Tabular, parse_fields(fields)));
+    }
+    specs.push(spec(
+        TabularKind::Commented,
+        parse_fields("qseqid sseqid qcovs"),
+    ));
+    specs.push(spec(TabularKind::TaxReport, parse_fields("qseqid evalue")));
+    let mut every = TabularNeeds::default();
+    for spec in &specs {
+        let needs = spec.needs();
+        assert_eq!(needs, oracle(spec), "{:?} {:?}", spec.kind, spec.fields);
+        every = TabularNeeds {
+            rows: every.rows || needs.rows,
+            qcovs: every.qcovs || needs.qcovs,
+            qcovus: every.qcovus || needs.qcovus,
+            taxonomy: every.taxonomy || needs.taxonomy,
+            taxonomy_names: every.taxonomy_names || needs.taxonomy_names,
+            all_deflines: every.all_deflines || needs.all_deflines,
+        };
+    }
+    // Premise: each group is met by some spec.
+    assert_eq!(
+        every,
+        TabularNeeds {
+            rows: true,
+            qcovs: true,
+            qcovus: true,
+            taxonomy: true,
+            taxonomy_names: true,
+            all_deflines: true,
+        }
+    );
+}
+
+// NCBI computes `qcovs` for every program and `qcovus` for BLASTN alone (blast_format.cpp:812-824):
+// the other programs' tables show `N/A` for `qcovus` and join no following subjects for it.
+#[test]
+fn qcovus_joins_following_subjects_for_blastn_alone() {
+    use crate::blastinput::app::Program;
+    let joins = |fields: &str, program| {
+        TabularSpec {
+            kind: TabularKind::Tabular,
+            fields: parse_fields(fields),
+            scores: InsertedScores::of_text(fields.as_bytes()),
+            delimiter: "\t".into(),
+        }
+        .needs()
+        .joins_subjects(program)
+    };
+    for program in [
+        Program::Blastn,
+        Program::Blastp,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+    ] {
+        assert!(joins("sseqid qcovs", program), "{program:?}");
+        assert!(joins("sseqid qcovs qcovus", program), "{program:?}");
+        assert!(!joins("sseqid qcovhsp", program), "{program:?}");
+        assert_eq!(
+            joins("sseqid qcovus", program),
+            program == Program::Blastn,
+            "{program:?}"
+        );
+    }
+}
+
 // Line PAUD SIS-2: the count of the rows without end gaps is a function of its own; it equals the
 // loop it replaced (a straight copy here), with and without a matrix, for equal and unequal letters
 // and rows of unequal length (the zip stops at the shorter).
@@ -2456,5 +2815,52 @@ fn row_counts_equal_the_loop_they_replaced() {
                 );
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:815-825
+// The scores follow the field list's text, not its fields: a token that names no field or takes
+// one away computes the score that no row shows, and such a list is not blastn's default report.
+// In the other programs no score throws, and the `std` fields stay the default report.
+#[test]
+fn the_inserted_scores_follow_the_text_of_the_field_list() {
+    use crate::report::archive::options::RequestKind;
+    let of_app = |text: &str, app: RequestKind| {
+        let choice = FormatChoice {
+            number: 6,
+            spec: text.as_bytes().to_vec(),
+            delimiter: Vec::new(),
+        };
+        TabularSpec::of_app(ReportFormat::Tabular, &choice, app)
+    };
+    let of = |text: &str| of_app(text, RequestKind::Blastn);
+    for (text, qcovs, qcovus, joins) in [
+        ("qseqid qcovs", true, false, true),
+        ("qseqid qcovus", false, true, true),
+        ("qseqid qcovus -qcovs", true, true, true),
+        ("qseqid -qcovs", true, false, false),
+        ("qseqid xqcovs", true, false, false),
+        ("std -qcovus", false, true, false),
+        ("qseqid qcovhsp", false, false, false),
+    ] {
+        let spec = of(text).expect("a spec of its own");
+        assert_eq!(spec.scores, InsertedScores { qcovs, qcovus }, "{text}");
+        assert_eq!(
+            spec.needs()
+                .joins_subjects(crate::blastinput::app::Program::Blastn),
+            joins,
+            "{text}"
+        );
+    }
+    assert_eq!(of("std"), None);
+    assert_eq!(of(""), None);
+    for app in [
+        RequestKind::Blastp,
+        RequestKind::Blastx,
+        RequestKind::Tblastn,
+        RequestKind::Tblastx,
+        RequestKind::Psiblast,
+    ] {
+        assert_eq!(of_app("std -qcovs", app), None);
     }
 }

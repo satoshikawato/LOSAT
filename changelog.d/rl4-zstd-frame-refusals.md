@@ -11,8 +11,6 @@
   file of zstd's formats from before zstd 1.0 (`a zstd frame of a format from before zstd 1.0
   (v0.7), which LOSAT does not read`) or any other file by its first 4 bytes (`the bytes 3e 72 31
   0a stand where a zstd frame begins with its magic number 28 b5 2f fd`) in place of
-  `BadMagicNumber(4247762215)`; a file that ends inside a frame's magic number, its header or its
-  blocks (`the file ends inside a frame's header`) in place of
-  `FrameDescriptorReadError(Error { kind: UnexpectedEof, ... })`; a frame that needs a dictionary
+  `BadMagicNumber(4247762215)`; a frame that needs a dictionary
   (`a zstd frame needs a dictionary (Dictionary_ID 7), and LOSAT takes no zstd dictionary`); a
   block of the reserved type, over 128 KiB or with damaged data. The exit status is unchanged.

@@ -5,18 +5,25 @@
 //! not have, Arrow and pickle, stays here and out of `LOSAT/`.
 
 mod search;
+mod session;
 mod table;
+mod table_row;
 
 use losat::api::{self, Program, ValueKind};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyBytes, PyList, PyType};
 
 pyo3::create_exception!(
     pylosat,
     LosatError,
     pyo3::exceptions::PyException,
     "A failure that LOSAT reports. The message is the command line's text for the same failure, \
-     with one U+FFFD per maximal ill-formed subpart of its bytes; `message_bytes` holds the bytes."
+     with one U+FFFD per maximal ill-formed subpart of its bytes; `message_bytes` holds the bytes. \
+     `diagnostics_bytes`, `output_bytes` and `reports` hold what the call wrote before the \
+     failure: its diagnostics, a tool's standard output, and the reports of `Search.run`. \
+     `query_messages` holds the search messages of the queries that `Search.run`, or the failing \
+     step of `Search.batches`, had given before it."
 );
 pyo3::create_exception!(
     pylosat,
@@ -37,10 +44,85 @@ pyo3::create_exception!(
     "A search that fails, with the command line's message."
 );
 
+/// What a call wrote before its error, which its exception carries: the diagnostics (what the
+/// command line writes to its standard error up to the error), a tool's standard output, and the
+/// reports of `run` with reports, one `(outfmt, bytes)` per requested format; and the search
+/// messages of the queries that `run`, or the failing step of `Batches`, had given before it. Empty
+/// where the call wrote nothing: an error before the call ran (a search's argv, an input that is
+/// not read).
+#[derive(Default)]
+pub(crate) struct Written {
+    pub(crate) diagnostics: Vec<u8>,
+    pub(crate) output: Vec<u8>,
+    pub(crate) reports: Vec<(String, Vec<u8>)>,
+    pub(crate) query_messages: Vec<api::QueryMessage>,
+}
+
+/// An API error and what its call wrote before it (`Written`, boxed: a `Result` of a call that
+/// succeeds is not larger for it).
+pub(crate) struct Failure {
+    pub(crate) error: api::Error,
+    pub(crate) written: Box<Written>,
+}
+
+impl From<api::Error> for Failure {
+    fn from(error: api::Error) -> Self {
+        Failure {
+            error,
+            written: Box::default(),
+        }
+    }
+}
+
+impl From<api::Failed> for Failure {
+    /// What the engine's writers held at the error, and the queries' messages given before it
+    /// (`api::run_collect_written`, `api::run_batches_written`).
+    fn from(failed: api::Failed) -> Self {
+        let reports = failed
+            .reports
+            .into_iter()
+            .map(|report| (report.outfmt, report.bytes))
+            .collect();
+        Failure {
+            error: failed.error,
+            written: Box::new(Written {
+                diagnostics: failed.diagnostics,
+                output: Vec::new(),
+                reports,
+                query_messages: failed.query_messages,
+            }),
+        }
+    }
+}
+
+/// `messages` as `pylosat.QueryMessage`s, for a result and for an exception alike.
+pub(crate) fn message_list<'py>(
+    py: Python<'py>,
+    messages: &[api::QueryMessage],
+) -> PyResult<Bound<'py, PyList>> {
+    static CLASS: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+    let list = PyList::empty(py);
+    for message in messages {
+        // `MessageSeverity` has these two values; it is open to more (`non_exhaustive`).
+        let severity = match message.severity {
+            api::MessageSeverity::Warning => "Warning",
+            _ => "Error",
+        };
+        let values = (message.q_idx, message.round, severity, &message.text);
+        let class = CLASS.import(py, "pylosat._api", "QueryMessage")?;
+        list.append(class.call1(values)?)?;
+    }
+    Ok(list)
+}
+
 /// The Python exception of an API error: its message is the error's text (`Display`: one U+FFFD
-/// per maximal ill-formed subpart), and its attribute `message_bytes` the error's bytes
-/// (`Error::message`, made from what the command line writes by the rules of `api::Error`).
-pub(crate) fn exception(error: api::Error) -> PyErr {
+/// per maximal ill-formed subpart), its attribute `message_bytes` the error's bytes
+/// (`Error::message`, made from what the command line writes by the rules of `api::Error`), and
+/// `diagnostics_bytes`, `output_bytes` and `reports` what the call wrote before the error
+/// (`Written`), the bytes of the engine's writers, and `query_messages` the queries' messages
+/// before it.
+pub(crate) fn exception(failure: impl Into<Failure>) -> PyErr {
+    let Failure { error, written } = failure.into();
     let text = error.to_string();
     let raised = match &error {
         api::Error::Argv(_) => ArgumentError::new_err(text),
@@ -49,8 +131,19 @@ pub(crate) fn exception(error: api::Error) -> PyErr {
         _ => LosatError::new_err(text),
     };
     Python::attach(|py| {
-        let bytes = PyBytes::new(py, error.message());
-        match raised.value(py).setattr("message_bytes", bytes) {
+        let value = raised.value(py);
+        let reports = written
+            .reports
+            .iter()
+            .map(|(outfmt, bytes)| (outfmt.as_str(), PyBytes::new(py, bytes)));
+        let set = PyList::new(py, reports).and_then(|reports| {
+            value.setattr("message_bytes", PyBytes::new(py, error.message()))?;
+            value.setattr("diagnostics_bytes", PyBytes::new(py, &written.diagnostics))?;
+            value.setattr("output_bytes", PyBytes::new(py, &written.output))?;
+            value.setattr("query_messages", message_list(py, &written.query_messages)?)?;
+            value.setattr("reports", reports)
+        });
+        match set {
             Ok(()) => raised,
             Err(failed) => failed,
         }
@@ -130,7 +223,10 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("ENGINE_VERSION", api::VERSION)?;
     module.add_class::<table::Hsp>()?;
     module.add_class::<table::HspTable>()?;
+    module.add_class::<table_row::TableRow>()?;
+    module.add_class::<table_row::TableRowText>()?;
     module.add_class::<search::Batches>()?;
+    module.add_class::<session::Session>()?;
     module.add_function(wrap_pyfunction!(describe, module)?)?;
     module.add_function(wrap_pyfunction!(validate, module)?)?;
     module.add_function(wrap_pyfunction!(dry_run, module)?)?;
@@ -143,6 +239,9 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(search::windowmasker, module)?)?;
     module.add_function(wrap_pyfunction!(search::convert2blastmask, module)?)?;
     module.add_function(wrap_pyfunction!(search::makembindex, module)?)?;
+    module.add_function(wrap_pyfunction!(search::makeprofiledb, module)?)?;
+    module.add_function(wrap_pyfunction!(search::blastdb_aliastool, module)?)?;
+    module.add_function(wrap_pyfunction!(search::blastdbcheck, module)?)?;
     module.add_function(wrap_pyfunction!(search::blast_formatter, module)?)?;
     Ok(())
 }

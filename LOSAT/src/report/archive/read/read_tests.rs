@@ -14,7 +14,7 @@ use super::{seq_align_id, seq_loc_id, Archive, ArchiveReader, Message, Search, S
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_text_reader::real_of_parts;
-use crate::report::serial::asn_types::read::{Built, NoClasses};
+use crate::report::serial::asn_types::read::{Built, NoClasses, SeqIdsRead};
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, text_stream, Encoding};
 use crate::report::serial::asn_types::table::{member, named};
@@ -151,9 +151,10 @@ const EDITED: [&str; 37] = [
 /// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
 /// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
 /// database and `-subject` archives each followed by one whose message points to
-/// `:Blast-def-line` (the prefetch and `bl2_*_bdl_def_line` rows: read before any run has built
-/// that class, the second object is refused).
-const BROKEN: [&str; 28] = [
+/// `:Blast-def-line` (the prefetch, `bl2_*_bdl_def_line`, `bl2_0d_o1*_def_line`, `d63r3_*`,
+/// `d63r5_*` and `d63mid_x1xy*` rows: read before any run has built that class, that object is
+/// refused; `pigl_dl_*` too).
+const BROKEN: [&str; 48] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -182,6 +183,26 @@ const BROKEN: [&str; 28] = [
     "blast_formatter/in/tx_self_hit_lcl_gnl_def_line.asn",
     "blast_formatter/in/bx_minus_self_hit_def_line.asn",
     "blast_formatter/in/bx_plus_self_hit_def_line.asn",
+    "blast_formatter/in/bl2_o1a_bits_def_line.asn",
+    "blast_formatter/in/bl2_o1a_noid_def_line.asn",
+    "blast_formatter/in/bl2_o1a_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1b_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1b_def_line.asn",
+    "blast_formatter/in/bl2_o1c_ok_def_line.asn",
+    "blast_formatter/in/bl2_o1c_def_line.asn",
+    "blast_formatter/in/bl2_o1c_nb_def_line.asn",
+    "blast_formatter/in/bl2_o1c_nbs_def_line.asn",
+    "blast_formatter/in/d63r3_b_oth.asn",
+    "blast_formatter/in/d63r3_c_s2.asn",
+    "blast_formatter/in/d63r3_u_tn.asn",
+    "blast_formatter/in/d63r3_q_cut.asn",
+    "blast_formatter/in/d63r3_sc_aa.asn",
+    "blast_formatter/in/d63r5_d_past.asn",
+    "blast_formatter/in/d63r5_d_pasts.asn",
+    "blast_formatter/in/d63r5_d_ins.asn",
+    "blast_formatter/in/pig_bn2_def_line.asn",
+    "blast_formatter/in/d63mid_x1xy_def_line.asn",
+    "blast_formatter/in/d63mid_x1xy_ok_def_line.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes
@@ -910,7 +931,7 @@ fn request(queries: &str, subject: &str, options: &str) -> Request {
         "Blast4-request ::= {{ ident \"x\", body queue-search {{ program \"blastn\", \
          service \"plain\", queries {queries}, subject {subject}{options} }} }}"
     );
-    Request::from_value(value(named::BLAST4_REQUEST, &text))
+    Request::from_value(value(named::BLAST4_REQUEST, &text), true)
         .expect("a search")
         .expect("not an error request")
 }
@@ -922,7 +943,8 @@ fn a_search_request_has_an_ident() {
     let text = "Blast4-request ::= { body queue-search { program \"blastn\", service \"plain\", \
                 queries seq-loc-list { whole local str \"q\" }, subject database \"db\" } }";
     assert_eq!(
-        Request::from_value(value(named::BLAST4_REQUEST, text)).map(|request| request.is_some()),
+        Request::from_value(value(named::BLAST4_REQUEST, text), true)
+            .map(|request| request.is_some()),
         Err(Stop::Unassigned {
             type_name: "Blast4-request",
             member: "ident",
@@ -930,7 +952,7 @@ fn a_search_request_has_an_ident() {
     );
     let error = "Blast4-request ::= { body get-request-info { request-id \"Error\" } }";
     assert!(matches!(
-        Request::from_value(value(named::BLAST4_REQUEST, error)),
+        Request::from_value(value(named::BLAST4_REQUEST, error), true),
         Ok(None)
     ));
 }
@@ -1057,7 +1079,7 @@ fn the_hitlist_size_is_the_last_one_stored() {
             "Blast4-request ::= {{ ident \"x\", body queue-search {{ program \"blastp\", \
              service \"{service}\", queries {locs}, subject {db}{phi} }} }}"
         );
-        Request::from_value(value(named::BLAST4_REQUEST, &text))
+        Request::from_value(value(named::BLAST4_REQUEST, &text), true)
             .expect("a search")
             .expect("not an error request")
     };
@@ -1408,6 +1430,7 @@ fn the_stored_messages_are_read_by_their_code() {
                 ),
             ),
             true,
+            SeqIdsRead::ANY,
         )
     };
     let error = "get-request-info { request-id \"Error\" }";
@@ -2234,8 +2257,8 @@ fn ber_integer(marked: &str, content: &[u8]) -> Ber {
 
 /// The INTEGERs of positions in an archive's binary: NCBI's `Int4` of a query row's Dense-seg
 /// start and `Uint4` of a query mask's and a query row's Std-seg interval read each encoding as
-/// NCBI's reader does, the value or its exception at its byte (objistrasnb.cpp:488, 493, 499 of
-/// `ReadStdSigned`, :527 and 537 of `ReadStdUnsigned`). A subject row's of the Seq-aligns of the
+/// NCBI's reader does, the value or its exception at its byte (objistrasnb.cpp:488, 493, 499 (`ReadStdSigned`),
+/// :527, 537 (`ReadStdUnsigned`)). A subject row's of the Seq-aligns of the
 /// results (a long subject's, Owner 2026-11-30 Q-LS-OUT=A) is the same type widened to eight
 /// bytes: a value past NCBI's only where the encoding is that of a larger value (five to eight
 /// content bytes, or more whose extra bytes are zero, the first of the last eight below 0x80);
@@ -2722,4 +2745,65 @@ fn an_xml_std_seg_interval_is_read_as_its_text_is() {
     }
     let (edited, _) = edit(&xml, "to", 126, P32 - 1);
     assert!(read(&edited).is_ok(), "query to 2^32 - 1");
+}
+
+/// A Bioseq's titles are its `title` descriptors, told by the variant: `title` is the first,
+/// `titles` every one in order; descriptors of other variants (a comment, a user object, `name`
+/// of the same string type) are passed over.
+#[test]
+fn the_titles_are_the_title_descriptors_in_order() {
+    use super::request::Bioseq;
+    use crate::report::serial::asn_types::M;
+    let desc = |m: M, text: &[u8]| Value::Choice(m.at, Box::new(Value::Str(text.to_vec())));
+    let bioseq = Value::Sequence(vec![(
+        member::bioseq::DESCR.at,
+        Value::List(vec![
+            desc(member::seqdesc::NAME, b"n"),
+            desc(member::seqdesc::TITLE, b"t1"),
+            desc(member::seqdesc::COMMENT, b"c"),
+            desc(member::seqdesc::TITLE, b"t2"),
+        ]),
+    )]);
+    let bioseq = Bioseq::of(V::new(named::BIOSEQ, &bioseq));
+    assert_eq!(bioseq.title(), Some(&b"t1"[..]));
+    assert_eq!(bioseq.titles().collect::<Vec<_>>(), [&b"t1"[..], b"t2"]);
+    let bare = Value::Sequence(Vec::new());
+    assert_eq!(Bioseq::of(V::new(named::BIOSEQ, &bare)).title(), None);
+}
+
+/// Line RG-KB item 12i-d2: each search keeps what the reader saw of its object's Seq-ids
+/// (`Search::seq_ids`, `ObjectStream::seq_ids_read`): a `pir` or `prf` Seq-align id is seen in
+/// the object that holds it, and not in the objects after it.
+#[test]
+fn a_search_keeps_whether_its_object_holds_a_pir_or_prf_seq_id() {
+    let pir_or_prf = |text: &[u8]| {
+        let (archives, error) = archives(text);
+        assert_eq!(error, None);
+        archives
+            .iter()
+            .map(|archive| match &archive.search {
+                Ok(Some(search)) => Some(search.seq_ids.pir_or_prf()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let batch = fixture("blastn_batch.asn");
+    let unchanged = pir_or_prf(&batch);
+    assert_eq!(unchanged.len(), 3);
+    assert!(
+        unchanged.iter().all(|&seen| seen == Some(false)),
+        "{unchanged:?}"
+    );
+    let subject =
+        "general {\n              db \"BL_ORD_ID\",\n              tag id 8\n            }";
+    let batch = String::from_utf8(batch).expect("ASCII");
+    assert_eq!(batch.matches(subject).count(), 1);
+    for kind in ["pir", "prf"] {
+        let changed = batch.replace(subject, &format!("{kind} {{ accession \"AB12\" }}"));
+        assert_eq!(
+            pir_or_prf(changed.as_bytes()),
+            [Some(true), Some(false), Some(false)],
+            "{kind}"
+        );
+    }
 }

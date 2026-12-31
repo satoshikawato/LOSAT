@@ -39,10 +39,8 @@ fn delta(length: u32, literals: &[(u32, Option<usize>)]) -> String {
     )
 }
 
-/// The reads of the row over the letters `from..=to` of the plus strand of the Bioseq whose
-/// `inst` is `inst`, on the plus strand (`plus`) or the minus strand: `ok` and the letters the
-/// map gives there (of the plus strand), or the message of NCBI's exception.
-fn row_read(inst: &str, plus: bool, from: u32, to: u32) -> (String, Vec<u8>) {
+/// `f` of the map of the Bioseq whose `inst` is `inst`.
+fn with_map<R>(inst: &str, f: impl FnOnce(&SeqMap<'_>) -> R) -> R {
     let text = format!(
         "Bioseq-set ::= {{ seq-set {{ seq {{ id {{ local str \"s\" }}, inst {{ {inst} }} }} }} }}"
     );
@@ -55,7 +53,14 @@ fn row_read(inst: &str, plus: bool, from: u32, to: u32) -> (String, Vec<u8>) {
         .item(0)
         .expect("one entry");
     let map = SeqMap::of(Bioseq::of(entry.choice().1)).unwrap_or_else(|e| panic!("{e:?}"));
-    match RowVector::new(&map, plus).read(from, to) {
+    f(&map)
+}
+
+/// The reads of the row over the letters `from..=to` of the plus strand of the Bioseq whose
+/// `inst` is `inst`, on the plus strand (`plus`) or the minus strand: `ok` and the letters the
+/// map gives there (of the plus strand), or the message of NCBI's exception.
+fn row_read(inst: &str, plus: bool, from: u32, to: u32) -> (String, Vec<u8>) {
+    with_map(inst, |map| match RowVector::new(map, plus).read(from, to) {
         Ok(()) => {
             let mut out = Vec::new();
             map.letters(from, to + 1, &mut out);
@@ -65,7 +70,7 @@ fn row_read(inst: &str, plus: bool, from: u32, to: u32) -> (String, Vec<u8>) {
             (String::from_utf8_lossy(e.get_msg()).into_owned(), vec![])
         }
         Err(other) => panic!("{other:?}"),
-    }
+    })
 }
 
 /// The message of the read of `row_read`.
@@ -205,4 +210,107 @@ fn a_length_of_k_invalid_seq_pos_throws_where_the_read_resolves_it() {
     let invalid = delta(3000, &[(1000, Some(1000)), (u32::MAX, Some(2000))]);
     assert_eq!(outcome(&invalid, true, 0, 2047), cannot_get(0, 2048));
     assert_eq!(outcome(&invalid, false, 0, 2047), "Invalid sequence length");
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+/// The protein letters of a Bioseq of the molecule `other` (psiblast's PSSM query, rows
+/// `psother_*`) are read in IUPACna, which no protein coding converts to; nucleotide letters under
+/// that molecule read.
+#[test]
+fn a_bioseq_of_the_molecule_other_is_read_as_nucleotides() {
+    for (data, coding) in [("iupacaa \"ACDE\"", 2), ("ncbistdaa '01020304'H", 10)] {
+        assert_eq!(
+            outcome(
+                &format!("repr raw, mol other, length 4, seq-data {data}"),
+                true,
+                0,
+                3
+            ),
+            format!("Incompatible sequence codings: {coding} -> 1")
+        );
+    }
+    assert_eq!(
+        outcome(
+            "repr raw, mol other, length 4, seq-data iupacna \"ACGT\"",
+            true,
+            0,
+            3
+        ),
+        "ok"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+/// Every read of a letter throws (`SeqMap::reads_no_letter`) where each segment with letters is
+/// a Seq-data that the vector does not convert to its coding: the protein letters of a Bioseq of
+/// the molecule `other` (psiblast's PSSM query, rows `psother_*`), read in IUPACna (`Incompatible
+/// sequence codings: 2 -> 1`). A segment that reads (nucleotide letters, a gap) or a protein
+/// Bioseq's letters read; a Bioseq without letters reads none to throw.
+#[test]
+fn a_bioseq_reads_no_letter_where_every_segment_has_an_incompatible_coding() {
+    let reads_no_letter = |inst: &str| with_map(inst, |map| map.reads_no_letter());
+    let other = "repr raw, mol other, length 4, seq-data iupacaa \"ACDE\"";
+    assert!(reads_no_letter(other));
+    assert_eq!(
+        outcome(other, true, 0, 3),
+        "Incompatible sequence codings: 2 -> 1"
+    );
+    assert!(reads_no_letter(
+        "repr raw, mol other, length 4, seq-data ncbistdaa '01020304'H"
+    ));
+    assert!(reads_no_letter(
+        "repr delta, mol other, length 4, ext delta { literal { length 2, seq-data iupacaa \"AC\" }, \
+         literal { length 2, seq-data ncbieaa \"DE\" } }"
+    ));
+    for reads in [
+        "repr raw, mol other, length 4, seq-data iupacna \"ACGT\"",
+        "repr raw, mol aa, length 4, seq-data iupacaa \"ACDE\"",
+        "repr delta, mol other, length 4, ext delta { literal { length 2 }, \
+         literal { length 2, seq-data iupacaa \"DE\" } }",
+        "repr raw, mol other, length 0, seq-data iupacaa \"\"",
+    ] {
+        assert!(!reads_no_letter(reads), "{reads}");
+    }
+    assert!(!reads_no_letter(&raw(8, 8)));
+}
+
+/// Every coding of a Seq-data has its `CSeq_data::E_Choice` number, the one NCBI's messages print,
+/// and only a nucleotide Bioseq's IUPACna data (in any of its segments) or a protein's letters can
+/// be the gap character.
+#[test]
+fn a_coding_is_its_e_choice_number_and_only_iupacna_or_a_protein_has_gap_letters() {
+    for (data, number) in [
+        ("iupacna \"ACGT\"", 1),
+        ("iupacaa \"ACDE\"", 2),
+        ("ncbi2na '1B'H", 3),
+        ("ncbi4na '1248'H", 4),
+        ("ncbi8na '01020408'H", 5),
+        ("ncbipna '0000000000'H", 6),
+        ("ncbi8aa '01030405'H", 7),
+        ("ncbieaa \"ACDE\"", 8),
+        ("ncbipaa '00'H", 9),
+        ("ncbistdaa '01030405'H", 10),
+    ] {
+        let raw = format!("length 4, seq-data {data}");
+        with_map(&format!("repr raw, mol na, {raw}"), |map| {
+            let Piece::Data(data, _) = map.pieces[0] else {
+                panic!("a Seq-data")
+            };
+            assert_eq!(coding(data), number, "{raw}");
+            assert_eq!(map.gap_letters(), number == 1, "{raw}");
+        });
+        with_map(&format!("repr raw, mol aa, {raw}"), |map| {
+            assert!(map.gap_letters(), "{raw}")
+        });
+    }
+    let two = |second: &str| {
+        format!(
+            "repr delta, mol na, length 8, ext delta {{ literal {{ length 4, seq-data ncbi2na '1B'H }}, \
+             literal {{ length 4{second} }} }}"
+        )
+    };
+    with_map(&two(", seq-data iupacna \"AC-T\""), |map| {
+        assert!(map.gap_letters())
+    });
+    with_map(&two(""), |map| assert!(!map.gap_letters()));
 }

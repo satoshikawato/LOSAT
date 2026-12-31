@@ -16,7 +16,7 @@ import { navigate, reload } from './support/navigate';
 import type { Problem } from './support/network-log';
 import { KEEP_MS, notice, offered, offlineReady, opened, releaseOf, update, workers } from './support/offline';
 import { downloaded, jobTitle, MARKER, nucleotides, record, test as base } from './support/privacy';
-import { openProfile } from './support/profile';
+import { openProfile, removeProfile } from './support/profile';
 import { chooseRun, described, openFiles, paste, program, showOutput, submit, waitStatus } from './support/search';
 import { buildNextRelease, releaseIn } from './support/site';
 import { standInWakeLock, withStepTime } from './support/test';
@@ -60,7 +60,7 @@ const test = base.extend<{ leaky: string }, { next: string }>({
     await net.watch(context, false);
     await use(context);
     await context.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeProfile(dir);
   },
 });
 test.use({ serviceWorkers: 'allow' });
@@ -154,6 +154,14 @@ test('without a network: LOSAT opens from what this browser keeps, searches, and
   await search(tab, 1);
   expect(net.take()).toEqual([]);
 
+  // The Download of the hit sequences, whose code loads at its first press.
+  await tab.getByTestId('subject-mark-all').check();
+  for (const item of ['complete', 'aligned', 'flanking']) {
+    await tab.getByTestId('subject-download').click();
+    expect(await downloaded(tab, tab.getByTestId(`subject-download-${item}`))).toContain(`>${MARKER.word}_s1`);
+  }
+  expect(net.take()).toEqual([]);
+
   // Each format of the Outputs, the input file that LOSAT made, and each item of "Download All".
   await showOutput(tab, 1, 6, false);
   const format = tab.getByTestId('output-format');
@@ -178,8 +186,16 @@ test('without a network: LOSAT opens from what this browser keeps, searches, and
 });
 
 interface Leak {
-  /** Runs in the page: sends `marker` to `address`, which names the leak's kind. */
-  readonly send: (to: { readonly address: string; readonly marker: string }) => void;
+  /**
+   * Runs in the page: sends `marker` to `address`, which names the leak's kind, and ends when the request has its answer or
+   * has failed, so that the events have reported it before the test goes on. Firefox's events report a request of a page
+   * that the site's service worker controls only once that worker has had it (Playwright's build of Firefox,
+   * juggler/content/NetworkObserver.js): when the worker leaves it to the browser, or when the worker's answer
+   * starts. The proxy can then have it before the events, and the report of the events of a leak that the test did
+   * not wait for would be read by the step after. In each browser the events report a request before its answer reaches the
+   * page; the reports of the policy come by themselves, and `missing` waits for them.
+   */
+  readonly send: (to: { readonly address: string; readonly marker: string }) => Promise<void>;
   /** The reports of it that must come, each `<check> <source>`. */
   readonly reports: readonly string[];
   /** What its reports have in their text, where that is not its address. */
@@ -192,18 +208,18 @@ const POLICY = ['allow-list policy', 'marker policy'];
 /** Requests of a page that the site's service worker answers, with what the user gave in them. */
 const LEAKS: Readonly<Record<string, Leak>> = {
   // Not a GET: the service worker leaves it to the browser.
-  body: { reports: PROXY, send: ({ address, marker }) => void fetch(address, { method: 'POST', body: marker }) },
+  body: { reports: PROXY, send: ({ address, marker }) => fetch(address, { method: 'POST', body: marker }).then(() => undefined, () => undefined) },
   // A GET of a file that no kept release has: the service worker asks the site for it itself.
-  path: { reports: PROXY, send: ({ address, marker }) => void fetch(`${address}${marker}`) },
-  header: { reports: PROXY, send: ({ address, marker }) => void fetch(address, { headers: { 'X-Note': marker } }) },
+  path: { reports: PROXY, send: ({ address, marker }) => fetch(`${address}${marker}`).then(() => undefined, () => undefined) },
+  header: { reports: PROXY, send: ({ address, marker }) => fetch(address, { headers: { 'X-Note': marker } }).then(() => undefined, () => undefined) },
   // Stopped by the policy of the page, which the service worker answers from the kept release when it can.
-  'stopped-fetch': { reports: POLICY, send: ({ address, marker }) => void fetch(`https://example.org${address}?${marker}`).catch(() => undefined) },
+  'stopped-fetch': { reports: POLICY, send: ({ address, marker }) => fetch(`https://example.org${address}?${marker}`).then(() => undefined, () => undefined) },
   // Each check alone. The site's list of its newest release is always asked of the site.
-  unmarked: { reports: ['allow-list proxy'], send: ({ address }) => void fetch(address, { method: 'POST' }) },
+  unmarked: { reports: ['allow-list proxy'], send: ({ address }) => fetch(address, { method: 'POST' }).then(() => undefined, () => undefined) },
   language: {
     reports: ['marker proxy'],
     names: /in the header accept-language/i,
-    send: ({ marker }) => void fetch('/release.json', { headers: { 'Accept-Language': marker } }),
+    send: ({ marker }) => fetch('/release.json', { headers: { 'Accept-Language': marker } }).then(() => undefined, () => undefined),
   },
 };
 
@@ -230,7 +246,7 @@ async function missing(net: { take(): Problem[] }, leaks: Readonly<Record<string
   return problems;
 }
 
-/** Sends each of LEAKS from `page`, each to `/leak/<prefix>-<kind>/`, and waits for their reports. */
+/** Sends each of LEAKS from `page`, each given the address `/leak/<prefix>-<kind>/` once the one before has its answer, and waits for their reports. */
 async function sendAll(page: Page, net: { take(): Problem[] }, prefix: string): Promise<void> {
   for (const [kind, { send }] of Object.entries(LEAKS)) await page.evaluate(send, { address: `/leak/${prefix}-${kind}/`, marker: MARKER.word });
   const problems = await missing(net, LEAKS, prefix);

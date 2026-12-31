@@ -9,7 +9,7 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
 
@@ -20,6 +20,7 @@ function makeData() {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `t-${++token}`,
   });
@@ -31,7 +32,7 @@ function makeRecordingEngine() {
   const engine = {
     describe: fake.describe.bind(fake),
     validate: fake.validate.bind(fake),
-    prepare: () => undefined,
+    strategyInputs: () => Promise.reject(new Error('no strategy file')), prepare: () => undefined,
     describeTool: fake.describeTool.bind(fake),
     validateTool: fake.validateTool.bind(fake),
     start: (argv: readonly string[]): Promise<StartResult> => {
@@ -52,6 +53,8 @@ describe('ArgvAnswers', () => {
       answers,
       data,
       enqueueAll: async (requests): Promise<EnqueueAllResult> => ({ ok: true, runIds: requests.map((_, i) => `s${i}`) }),
+      runInput: (revisionIds) => data.buildRunInput(revisionIds),
+      digest: sha256Hex,
       fetcher: new FakeAccessionFetcher(),
       now: () => 0,
       debounceMs: 0,

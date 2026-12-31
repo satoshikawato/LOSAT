@@ -52,8 +52,9 @@
 //!   length equals the lookup width), which sets Delta to 0 before the insert. So W + 1 >= D, every
 //!   taken-over cell is dead, NCBI's chains return d's latest insert or something dead (an older
 //!   level, or no cell), and the map (iv) returns the latest insert or something dead: the same
-//!   decisions, so the same inserts, seed after seed. (LOSAT's chains take their window once per
-//!   chunk without that step, `diag_hash_window`: 2w - wl + 1 when w < wl; see (v).)
+//!   decisions, so the same inserts, seed after seed. (The chains of the strips stage take their
+//!   window once per chunk without that step, `diag_hash_window`: 2w - wl + 1 when w < wl; the
+//!   reference fold's take NCBI's for a single word, `pair_extend.rs`; see (v).)
 //! - (iv) What `find` returns. Every entry holds the values of an insert of its diagonal. When the
 //!   latest insert of d is live, `find` returns it: `put` overwrites only the slot `find` found
 //!   for the seed's own diagonal, or a slot whose entry is dead (a free slot, (ii)) or empty; so a
@@ -66,8 +67,8 @@
 //!   every stash write raises past the last S at which the entry can be live. So when d's latest
 //!   is dead, `find` returns d's latest, an older entry of d (whose level is no higher, (iii)),
 //!   or nothing: dead, all of them.
-//! - (v) The band 2w + 2 < wl (w at most 6, 7 or 9 for templates 16, 18 or 21) is where LOSAT's
-//!   chains, with their window 2w - wl + 1 (iii), can take over a live cell, so there their
+//! - (v) The band 2w + 2 < wl (w at most 6, 7 or 9 for templates 16, 18 or 21) is where the strips
+//!   stage's chains, with their window 2w - wl + 1 (iii), can take over a live cell, so there their
 //!   decisions depend on the order of their buckets' cells and can differ from NCBI's and the
 //!   map's (a seed rejected by one and not the other). No output depends on them: with w < wl a
 //!   seed that is not rejected always takes the two-hit branch with a single word, no
@@ -82,17 +83,23 @@
 //!   where this fails: a subject of `-db` with `-db_soft_mask` keeps its stored masks' order
 //!   (`subject_split.rs`), so its ranges can step back (S goes back to a range's start after a
 //!   later range), and NCBI scans them in that order; which cells its chains still hold then
-//!   depends on the order of their take-overs, so no per-diagonal map can follow them. The stage
-//!   sends such a chunk to the chains (`x_pair_seed_disc.rs` `latest_ranges_ascend`), on every
-//!   path that folds on the maps (the owner's fold, the partitions', one thread or many), as it
-//!   does a chunk without the bounds of (ii). `put` asserts the order in debug builds.
+//!   depends on the order of their take-overs, also on the dead cells that earlier chunks left
+//!   there, so no per-diagonal map can follow them, and a chunk folded on a map would leave no
+//!   cells for a later chunk that steps back. So where any sequence the search reads has masks out
+//!   of the order of their start, the stage sends every chunk of the search to the chains, those
+//!   whose ranges ascend too (`prelim_subject.rs` `ranges_can_step_back`, decided once, before the
+//!   first subject, from the check of the masks), on every path that folds on the maps (the
+//!   owner's fold, the partitions', one thread or many), as it does a chunk without the bounds of
+//!   (ii). With masks in order every range ascends, and the maps stay. `put` asserts the order in
+//!   debug builds.
 //! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage in the subject
 //!   scratch (`x_pair_seed_part.rs` `PartScratch`, `PartState`). A stage's levels are at most its
 //!   offset plus its chunk's length, and NCBI moves the offset past that plus w after every chunk,
 //!   so at the next stage every entry lies below the bound of its first position: dead for the
 //!   whole stage, like every cell NCBI's chains carry over from earlier chunks (also those that
 //!   the reference fold inserted between the stages, which the map never sees; and the map's
-//!   inserts never reach the chains, whose cells of the chunk are dead at the next chunk too).
+//!   inserts never reach the chains, whose cells of the chunk are dead at the next chunk too, and
+//!   dead cells decide nothing in a search whose ranges ascend, (iii)).
 //!   `begin` checks this at each stage's start with `top`, an upper bound of the levels the map
 //!   holds, and empties the map where it fails. That happens only after the offset was cleared
 //!   (at a quarter of the largest Int4, where NCBI empties its table: there the old levels lie
@@ -114,7 +121,7 @@
 //! table double too, `DiagHashTable::insert_inl`), the same code for every input; it chooses no
 //! path.
 
-use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
+use crate::utils::x_hint::prefetch;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The slots of a bucket (lanes 0 to 6; lane 7 holds `stash_until` and the saved bits).
@@ -145,7 +152,7 @@ pub(super) const MISS: u32 = 7;
 pub(super) const STASHED: u32 = 8;
 
 // No NCBI counterpart: counters of LOSAT_TIMING (the stages folded on the maps, the chunks sent to
-// the chains because their scan ranges step back, the map's growths, its largest size and the
+// the chains because the search's scan ranges can step back, the map's growths, its largest size and the
 // calls of the fold in registers of LOSAT_X_DCFOLDREG).
 static STAGES: AtomicU64 = AtomicU64::new(0);
 static BACK: AtomicU64 = AtomicU64::new(0);
@@ -919,8 +926,8 @@ impl Drop for Hot<'_> {
 }
 
 /// No NCBI counterpart: counts a chunk of the strips stage that has the level bounds
-/// (`x_pair_seed_disc.rs` `latest_bound`): folded on the maps when its scan ranges `ascend`, else
-/// sent to the chains (`latest_ranges_ascend`).
+/// (`x_pair_seed_disc.rs` `latest_bound`): folded on the maps when the search's scan ranges always
+/// `ascend`, else sent to the chains (`PrelimBatch::ranges_can_step_back`).
 pub(super) fn count_stage(ascend: bool) {
     let counter = if ascend { &STAGES } else { &BACK };
     counter.fetch_add(1, Ordering::Relaxed);
@@ -934,7 +941,7 @@ pub(super) fn count_reg_call() {
 
 /// No NCBI counterpart: the fields of the `[TIMING] x_dc_latest:` line (after the stage's
 /// `x_pairpardisc_seed:` line while the switch is on): the stages folded on the maps, the chunks
-/// whose scan ranges step back (sent to the chains), the maps' growths, the most buckets a map
+/// of a search whose scan ranges can step back (sent to the chains), the maps' growths, the most buckets a map
 /// had, and the calls of the fold in registers (`LOSAT_X_DCFOLDREG`).
 pub(super) fn timing_fields() -> String {
     format!(

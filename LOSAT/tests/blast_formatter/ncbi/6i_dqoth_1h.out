@@ -1,0 +1,76 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: d
+           3 sequences; 781 total letters
+
+
+
+<b>Query=</b> AB000011.1 query record. [Homo sapiens] second part, [Mus musculus]
+end
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for AB000011.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000011.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB000011.1 </a>query record. [Homo sapiens] second part, [Mus musculu...  <a href=#AB000011.1>555</a>     2e-162
+<a title="Show report for AB000012.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB000012.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >AB000012.1 </a>minus hit                                                  <a href=#AB000012.1>278</a>     4e-79 
+
+
+
+AB000011.1  1    GTGTGAATCGCTTAAGGGTTAAGTAAGTGTGATGCATACGCCTTTACTTGCTGTGCATGC  60
+AB000011.1  1    ............................................................  60
+AB000012.1  210                                                    ..........  201
+
+AB000011.1  61   GTAACTGGGATAAATACCGTACCGAACGTAACTTCTTCAACGGTAACTGGTTCCGTTACG  120
+AB000011.1  61   ............................................................  120
+AB000012.1  200  ............................................................  141
+
+AB000011.1  121  ATGGTTACCGTTACTACATGCGTGGTCGTTGGTGCATTTTCTGCTGGGATTACATTTGGC  180
+AB000011.1  121  ............................................................  180
+AB000012.1  140  ............................................................  81
+
+AB000011.1  181  AGGATTACTACGAAAAAGATTGGAACTACCGTGTGGAAAGCTGGTTCCTGCCGTACCCGA  240
+AB000011.1  181  ............................................................  240
+AB000012.1  80   ....................                                          61
+
+AB000011.1  241  AAATTGGTCAGGGTAACTACCTGTGTCCACCCCATCGGACTGGCATTTTTATTACACTCA  300
+AB000011.1  241  ............................................................  300
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 216172
+
+
+  Database: d
+    Posted date:  Dec 26, 2026  9:14 AM
+  Number of letters in database: 781
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

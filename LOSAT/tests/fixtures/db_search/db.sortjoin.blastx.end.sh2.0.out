@@ -1,0 +1,25 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: noacc_v5 (no parsed Seq-ids); pdupe_at (two databases, parsed
+Seq-ids); psort_m2
+           8 sequences; 1,621 total letters
+
+
+
+Query= ndq query of the duplicated nucleotide record
+
+Length=660
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+EEE00006.1 Unknown                                                    466      932    100%   5e-174  100%      
+
+

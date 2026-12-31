@@ -1,0 +1,1 @@
+Bioseq-set ::= { seq-set { set { seq-set { seq { id { local str "Q2" }, descr { source { org { taxname "Homo sapiens" } } }, inst { repr raw, mol aa, length 4, seq-data ncbieaa "ACDE" } }, seq { id { local str "Q1" }, inst { repr ref, mol aa, length 4, seq-data ncbieaa "ACDE", ext ref whole local str "Q2" } } } } } }

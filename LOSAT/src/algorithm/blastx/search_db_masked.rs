@@ -10,8 +10,8 @@
 //!   subjects); the extensions read every letter.
 //! - `-db_hard_mask`: each range between the masks is searched as a sequence of its own (a hard
 //!   chunk: its scan, extensions and purge), its HSPs moved by the chunk's offset and merged by
-//!   score. The sink then computes the E-values, the links and the reap of the merged list with
-//!   the whole sequence's length (`Runtime::subject`), as NCBI does after the chunks. Every chunk
+//!   score. The E-values, the links and the reap of the merged list then read the whole sequence's
+//!   length (`search::finish_computation`), as in NCBI after the chunks. Every chunk
 //!   is walked, whatever its length (masks may overlap or nest, or be out of the order of their
 //!   start; series NP, M4b-3b): a chunk shorter than the word gives the two-hit search its one word
 //!   (`common::hard_chunk_scan::OneWord`), whose seeds go through the chunk's gapped stage or are
@@ -422,6 +422,7 @@ impl Masked<'_> {
                             chunk.length,
                             &seeds,
                             xdrop,
+                            &mut diagonals.x_gapped,
                             x_containment,
                             &mut chunk_containment,
                         )?
@@ -514,6 +515,7 @@ impl Masked<'_> {
             purged,
             containment,
             prepared_link,
+            hsps: Vec::new(),
         })
     }
 

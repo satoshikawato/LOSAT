@@ -98,6 +98,21 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
     assert_eq!(only.query_stats, vec![None; 3]);
     assert_eq!(String::from_utf8_lossy(&only.diagnostics), warning);
     assert!(batches.next().is_none());
+    // The messages of the batch's queries are those of the warnings that it wrote before the end.
+    let mut replaced = one.clone();
+    replaced[0] = record("q0", &format!("{}O", letters[0]));
+    let mut batches = run_batches(&search, Inputs::database(&replaced, &db)).unwrap();
+    let only = batches.next().unwrap().unwrap();
+    assert_eq!(only.query_stats, vec![None; 3]);
+    let diagnostics = String::from_utf8_lossy(&only.diagnostics);
+    let messages: Vec<_> = only
+        .query_messages
+        .iter()
+        .map(|message| (message.q_idx, message.text.as_str()))
+        .collect();
+    assert_eq!(diagnostics, warning);
+    assert_eq!(messages, vec![]);
+    assert!(batches.next().is_none());
     // Two batches: a first query of 10,000 letters fills the first; the second ends the run.
     let long: String = letters[0].chars().cycle().take(10_000).collect();
     let two = vec![
@@ -114,7 +129,49 @@ fn the_batch_where_the_run_ends_carries_its_diagnostics() {
     assert!(last.hsps.is_empty());
     assert_eq!(String::from_utf8_lossy(&last.diagnostics), warning);
     assert!(batches.next().is_none());
+    // The run ends in its second batch, with queries left for a third: the database closes there.
+    let mut three = two.clone();
+    three.extend([record("q3", &long), record("q4", letters[0])]);
+    let mut batches = run_batches(&search, Inputs::database(&three, &db)).unwrap();
+    batches.next().unwrap().unwrap();
+    assert!(batches.start.databases().blastp.holds_database());
+    assert_eq!(batches.next().unwrap().unwrap().query_indices, 1..4);
+    assert!(!batches.start.databases().blastp.holds_database());
+    assert!(batches.next().is_none());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The calls of a session give what the one-shot entries give where a call's run ends without a
+/// post, and after it: the warning of the UTF8String comes with every call that reads it.
+#[cfg(unix)]
+#[test]
+fn a_session_goes_on_after_a_run_that_ends_without_a_post() {
+    let dir = crate::utils::test_dir::TempDir::unique("session-end");
+    let db = utf8_then_cut_database(&dir);
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fasta = std::fs::read(path.join("tests/db_search/t5/hd_q.faa")).unwrap();
+    let queries = crate::api::read_fasta(Program::Blastp, crate::api::Role::Query, &fasta).unwrap();
+    let search = validate(Program::Blastp, &["-evalue", "1e-10"]).unwrap();
+    let mut session = crate::api::open_session(&search, &db, &mut Vec::<u8>::new()).unwrap();
+    // OID 1 (the warning), OID 2 (the end), both, then OID 1 and OID 0 again.
+    for call in [1..2, 2..3, 1..3, 1..2, 0..1] {
+        let query = &queries[call.clone()];
+        let inputs = Inputs::database(query, &db);
+        let asked = crate::api::Queries::new(query);
+        let over_session: Vec<_> = session.batches(asked).unwrap().collect();
+        let alone: Vec<_> = run_batches(&search, inputs).unwrap().collect();
+        assert_eq!(over_session, alone, "{call:?}");
+        let batch = alone[0].as_ref().unwrap();
+        assert_eq!(batch.hsps.is_empty(), call.contains(&2), "{call:?}");
+        assert_eq!(!batch.diagnostics.is_empty(), call.contains(&1), "{call:?}");
+        for outfmt in ["0", "6"] {
+            assert_eq!(
+                session.run_collect(asked, &[outfmt]),
+                run_collect(&search, inputs, &[outfmt]),
+                "{call:?}, -outfmt {outfmt}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -182,4 +239,44 @@ fn the_batches_end_with_one_error_of_the_pssm_stream_or_the_logfile() {
     assert_eq!(ended(&pssm, true), failure, "the PSSM stream and the log");
     assert_eq!(ended(&[], true), failure, "the log");
     assert!(ended(&[], false).is_empty(), "no failure");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:193-277
+/// The database of a call is held between its batches and closes with the last, while the caller
+/// still holds the iterator; the records of the batches on `-subject` are `run_collect`'s (those on
+/// a database: `the_batches_of_a_call_read_one_restricted_database`). At 1 and 2 threads, in a
+/// child process of its own (`BATCH_SIZE=1`: a batch per query).
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn the_database_of_a_call_closes_with_its_last_batch() {
+    use crate::lib_child_support;
+    let test = "the_database_of_a_call_closes_with_its_last_batch";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let query: Vec<FastaRecord> = (0..4)
+        .map(|index| FastaRecord::new(format!("Query_{}", index + 1), b"q", PROTEIN))
+        .collect();
+    let subject = vec![FastaRecord::new("Subject_1", b"s", PROTEIN)];
+    let db = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/t5/phd_utf8");
+    let db = db.to_str().unwrap();
+    for threads in ["1", "2"] {
+        let search = validate(Program::Blastp, &["-num_threads", threads]).unwrap();
+        let batches: Vec<Batch> = run_batches(&search, Inputs::new(&query, &subject))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(batches.len(), 4, "{threads} threads: a batch per query");
+        let outcome = run_collect(&search, Inputs::new(&query, &subject), &["6"]).unwrap();
+        let hsps: Vec<_> = batches.into_iter().flat_map(|batch| batch.hsps).collect();
+        assert_eq!(hsps, outcome.hsps, "{threads} threads: the records");
+        let mut batches = run_batches(&search, Inputs::database(&query[..2], db)).unwrap();
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            batches.next().unwrap().unwrap();
+            held.push(batches.start.databases().blastp.holds_database());
+        }
+        assert_eq!(held, [true, false], "{threads} threads");
+        assert!(batches.next().is_none());
+    }
 }

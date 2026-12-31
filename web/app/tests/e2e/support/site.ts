@@ -8,12 +8,12 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { basename, extname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyticsTag } from '../../../build/analytics';
 import { HEADERS_FILE, parseHeadersFile, pathHeaders } from '../../../build/headers';
 import { filesUnder, releaseErrors, writeRelease } from '../../../build/release-list';
-import { parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release } from '../../../src/domain/release';
+import { isNamedByContent, parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release } from '../../../src/domain/release';
 
 /** The site that playwright.config.ts builds before the tests. */
 export const DIST = fileURLToPath(new URL('../../../dist/', import.meta.url));
@@ -45,18 +45,15 @@ export function releaseIn(dist: string): Release {
  */
 export function buildNextRelease(from: string, to: string): Release {
   cpSync(from, to, { recursive: true });
-  const names = new Map(
-    filesUnder(join(to, 'assets'))
-      .filter((file) => file.rel.endsWith('.js'))
-      .map((file) => [file.rel, `next-${createHash('sha256').update(file.rel).digest('hex').slice(0, 8)}.js`]),
-  );
+  const scripts = filesUnder(to).filter((file) => file.rel.endsWith('.js') && isNamedByContent(`/${file.rel}`));
+  const names = new Map(scripts.map(({ rel }) => [basename(rel), `next-${createHash('sha256').update(basename(rel)).digest('hex').slice(0, 8)}.js`]));
   for (const { abs, rel } of filesUnder(to)) {
     if (!/\.(?:js|html)$/.test(rel)) continue;
     let text = readFileSync(abs, 'utf8');
     for (const [name, next] of names) text = text.replaceAll(name, next);
     writeFileSync(abs, rel.endsWith('.js') ? `${text}\n// next` : text);
   }
-  for (const [name, next] of names) renameSync(join(to, 'assets', name), join(to, 'assets', next));
+  for (const { abs } of scripts) renameSync(abs, join(dirname(abs), names.get(basename(abs))!));
   return listAgain(to);
 }
 
@@ -112,10 +109,22 @@ export class DeployedSite {
   readonly asked: string[] = [];
   /** The paths whose transfer breaks off in the middle. */
   readonly cut = new Set<string>();
-  /** The paths whose transfer stands still in the middle, until the browser ends it. */
+  /** The paths whose transfer stands still in the middle, until the browser ends it or `release`. */
   readonly stalled = new Set<string>();
+  /** The paths whose next transfer stands still in the middle, and whose later requests get no answer (`silent`). */
+  readonly stalledOnce = new Set<string>();
+  /** The paths whose requests get no answer at all, until the browser ends them or `release`. */
+  readonly silent = new Set<string>();
+  /** What ends the transfers that stand still and the requests that wait for an answer, by path. */
+  private readonly waiting = new Map<string, (() => void)[]>();
+  /** The `Range` of each request that had one, in order. */
+  readonly ranges: { readonly path: string; readonly range: string }[] = [];
+  /** Puts something before the script at a path; undefined: the script as built. */
+  before: (path: string) => string | undefined = () => undefined;
   /** What the site answers instead of a file: undefined for "not found". */
   readonly instead = new Map<string, { readonly type: string; readonly body: string } | undefined>();
+  /** Whether its pages are cross-origin isolated, as LOSAT Web's are: without it the site leaves out COOP and COEP. */
+  isolated = true;
   /** Every answer says `no-store`, so that no file can come from the browser's HTTP cache. */
   noStore = false;
   private server: Server | undefined;
@@ -132,7 +141,11 @@ export class DeployedSite {
     const server = createServer((request, response) => {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
       this.asked.push(path);
-      this.answer(path, request.headers['if-none-match'], response);
+      const { range, 'if-none-match': etagHeld } = request.headers;
+      if (range !== undefined) this.ranges.push({ path, range });
+      const answer = () => this.answer(path, etagHeld, range, response);
+      if (this.silent.has(path)) this.hold(path, response, answer);
+      else answer();
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
@@ -141,6 +154,20 @@ export class DeployedSite {
     });
     this.port = (server.address() as AddressInfo).port;
     this.server = server;
+  }
+
+  /** Lets `path` come: what was sent of it goes on, the requests that wait are answered, and so are the next ones. */
+  release(path: string): void {
+    for (const paths of [this.stalled, this.stalledOnce, this.silent]) paths.delete(path);
+    for (const goOn of this.waiting.get(path) ?? []) goOn();
+    this.waiting.delete(path);
+  }
+
+  private hold(path: string, response: ServerResponse, goOn: () => void): void {
+    const unlessEnded = () => {
+      if (!response.destroyed) goOn();
+    };
+    this.waiting.set(path, [...(this.waiting.get(path) ?? []), unlessEnded]);
   }
 
   async stop(): Promise<void> {
@@ -153,27 +180,50 @@ export class DeployedSite {
     });
   }
 
-  private answer(path: string, etagHeld: string | undefined, response: ServerResponse): void {
+  /** The server goes away, with every connection, and is back after `ms`. What stood still goes on when it is asked again; a `silent` file still waits for `release`. */
+  async goneFor(ms: number): Promise<void> {
+    for (const held of [this.stalled, this.stalledOnce, this.waiting]) held.clear();
+    await this.stop();
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await this.start();
+  }
+
+  private answer(path: string, etagHeld: string | undefined, range: string | undefined, response: ServerResponse): void {
     const rules = parseHeadersFile(readFileSync(join(this.dist, HEADERS), 'utf8'));
-    const headers: Record<string, string> = { 'Cache-Control': 'public, max-age=0, must-revalidate', ...pathHeaders(path, rules) };
+    const headers = pathHeaders(path, rules);
     if (this.noStore) headers['Cache-Control'] = 'no-store';
+    if (!this.isolated) for (const name of Object.keys(headers)) if (/^cross-origin-(opener|embedder)-policy$/i.test(name)) delete headers[name];
     const file = join(this.dist, path === '/' ? 'index.html' : decodeURIComponent(path));
     const instead = this.instead.get(path);
     if (this.instead.has(path) ? instead === undefined : !existsSync(file) || !statSync(file).isFile()) {
+      // Cloudflare gives it the headers of its path, and no Cache-Control of its own.
       response.writeHead(404, { ...headers, 'Content-Type': 'text/plain' }).end('not found');
       return;
     }
-    const body = instead === undefined ? readFileSync(file) : Buffer.from(instead.body);
+    headers['Cache-Control'] ??= 'public, max-age=0, must-revalidate';
+    const before = this.before(path);
+    let body = instead === undefined ? readFileSync(file) : Buffer.from(instead.body);
+    if (before !== undefined) body = Buffer.concat([Buffer.from(before), body]);
     headers['Content-Type'] ??= instead?.type ?? TYPES[extname(file)] ?? 'application/octet-stream';
     headers['ETag'] = `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"`;
     if (etagHeld === headers['ETag']) {
       response.writeHead(304, headers).end();
       return;
     }
+    // The rest of a file from a byte on, the only kind that LOSAT Web asks for.
+    const from = /^bytes=(\d+)-$/.exec(range ?? '')?.[1];
+    if (from !== undefined && Number(from) < body.length) {
+      headers['Content-Range'] = `bytes ${from}-${body.length - 1}/${body.length}`;
+      body = body.subarray(Number(from));
+    }
     headers['Content-Length'] = String(body.length);
-    response.writeHead(200, headers);
-    if (this.cut.has(path)) response.write(body.subarray(0, body.length / 2), () => response.destroy());
-    else if (this.stalled.has(path)) response.write(body.subarray(0, body.length / 2));
-    else response.end(body);
+    response.writeHead(headers['Content-Range'] === undefined ? 200 : 206, headers);
+    const half = Math.floor(body.length / 2);
+    if (this.cut.has(path)) response.write(body.subarray(0, half), () => response.destroy());
+    else if (this.stalled.has(path) || this.stalledOnce.has(path)) {
+      if (this.stalledOnce.delete(path)) this.silent.add(path);
+      response.write(body.subarray(0, half));
+      this.hold(path, response, () => response.end(body.subarray(half)));
+    } else response.end(body);
   }
 }

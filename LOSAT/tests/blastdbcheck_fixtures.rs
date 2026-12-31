@@ -4,12 +4,14 @@
 //! the operations of `setup.tsv`) and gives NCBI's standard output, standard error (in LOSAT's
 //! words, `losat::wording`; the run's directory replaced by `<RUN>`), exit status
 //! (`ncbi/<row>.{out,err,rc}`) and, for each file the run made or changed, its size and FNV-1a
-//! digest (`ncbi/<row>.files`), frozen from the oracle of row RG-D2b (2026-11-25; README.md of the
-//! directory). NCBI is not run here.
+//! digest (`ncbi/<row>.files`), frozen from the oracle of row RG-D2b (2026-11-25) or as README.md
+//! of the directory says. NCBI is not run here.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1-1560
 //! The rows whose output depends on the time-seeded random sample (`seed` not `-`) are skipped
 //! here; a crate-internal test covers them.
+//! Every row runs through the library API too (`losat::api::run_blastdbcheck`, by
+//! `examples/library_command_line`), but for those skipped; it refuses `-xmlhelp`.
 
 #![cfg(unix)]
 
@@ -19,6 +21,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::library_examples::example_binary;
 
 mod temp_support;
 use temp_support::empty_home;
@@ -355,8 +359,9 @@ fn command(binary: &Path, cwd: &Path, home: &Path, row: &Row) -> Command {
     command
 }
 
-/// The run of `losat blastdbcheck` for `row` in the fresh run directory `dir`.
-fn run(dir: &Path, row: &Row) -> Run {
+/// The run of `binary` (`losat`, or the library's example) with `blastdbcheck` for `row` in the
+/// fresh run directory `dir`.
+fn run(binary: &Path, dir: &Path, row: &Row) -> Run {
     let dir = fresh_run_dir(dir);
     build(&dir, row);
     let before = listing(&dir);
@@ -367,19 +372,14 @@ fn run(dir: &Path, row: &Row) -> Run {
         .collect();
     let io = dir.with_extension("io");
     fs::create_dir_all(&io).unwrap();
-    let mut child = command(
-        Path::new(env!("CARGO_BIN_EXE_losat")),
-        &cwd,
-        &dir.join("home"),
-        row,
-    )
-    .arg("blastdbcheck")
-    .args(&arguments)
-    .stdin(Stdio::null())
-    .stdout(fs::File::create(io.join("out")).unwrap())
-    .stderr(fs::File::create(io.join("err")).unwrap())
-    .spawn()
-    .unwrap();
+    let mut child = command(binary, &cwd, &dir.join("home"), row)
+        .arg("blastdbcheck")
+        .args(&arguments)
+        .stdin(Stdio::null())
+        .stdout(fs::File::create(io.join("out")).unwrap())
+        .stderr(fs::File::create(io.join("err")).unwrap())
+        .spawn()
+        .unwrap();
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -561,16 +561,24 @@ fn expected_widened(name: &str) -> Run {
     (out, Vec::new(), rc, String::new())
 }
 
-#[test]
-fn blastdbcheck_gives_ncbis_bytes() {
+/// The library API's refusal of `-xmlhelp`.
+const XMLHELP_REFUSAL: &[u8] = b"Error: the option -xmlhelp runs on the command line of LOSAT's \
+    BLASTDBCHECK only: the library API and the Web engine do not write NCBI's XML description of \
+    the arguments\n";
+
+/// The rows whose run by `binary` differs from NCBI's, but for those that the clock seeds
+/// (`seed`), which no run of a process repeats (`library`: the example, which ends every failure
+/// with exit status 1).
+fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
+    let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
     for row in rows() {
         if row.seed != "-" {
             continue;
         }
         let name = row.id.clone();
-        let dir = scratch(&name);
-        let got = run(&dir, &row);
+        let dir = scratch(&format!("{tag}-{name}"));
+        let got = run(binary, &dir, &row);
         if must_refuse(&name) {
             let refused = got.2 == 1
                 && got.1.starts_with(b"Error: ")
@@ -588,11 +596,18 @@ fn blastdbcheck_gives_ncbis_bytes() {
             }
             continue;
         }
-        let want = if APPROVED_WIDENED_OVERFLOW.contains(&name.as_str()) {
+        let mut want = if APPROVED_WIDENED_OVERFLOW.contains(&name.as_str()) {
             expected_widened(&name)
         } else {
             expected(&name)
         };
+        if library {
+            want.2 = i32::from(want.2 != 0);
+            if words(&row.args).iter().any(|word| word == "-xmlhelp") {
+                // The library API writes no XML of the arguments: it refuses the option.
+                want = (Vec::new(), XMLHELP_REFUSAL.to_vec(), 1, String::new());
+            }
+        }
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, expected {}\nLOSAT stdout: {:?}\nexpected stdout:  {:?}\n\
@@ -611,9 +626,24 @@ fn blastdbcheck_gives_ncbis_bytes() {
             let _ = fs::remove_dir_all(&dir);
         }
     }
+    differ
+}
+
+#[test]
+fn blastdbcheck_gives_ncbis_bytes() {
+    let differ = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
     assert!(
         differ.is_empty(),
         "rows that differ from expected: {differ:?}"
+    );
+}
+
+#[test]
+fn blastdbcheck_through_the_library_gives_the_command_line_s_bytes() {
+    let differ = rows_that_differ(&example_binary("library_command_line"), true);
+    assert!(
+        differ.is_empty(),
+        "rows that differ through the library: {differ:?}"
     );
 }
 
@@ -846,12 +876,13 @@ fn load_nonasc_expected(name: &str) -> (Vec<u8>, Vec<u8>, i32) {
     (out, err, rc)
 }
 
-/// Runs a `losat <subcommand>` with clean environment and `<RUN>` substitution against `root`,
-/// optionally wrapped by an executable prefix (such as `["taskset", "-c", "0"]`).
+/// Runs a `losat <subcommand>` with clean environment (plus `vars`) and `<RUN>` substitution
+/// against `root`, optionally wrapped by an executable prefix (such as `["taskset", "-c", "0"]`).
 fn run_losat_sub_prefixed(
     root: &Path,
     dir: &Path,
     prefix: &[&str],
+    vars: &[(&str, &str)],
     sub: &str,
     args: &[&str],
 ) -> (Vec<u8>, Vec<u8>, i32) {
@@ -876,7 +907,8 @@ fn run_losat_sub_prefixed(
     empty_home(&mut sub_cmd, &home);
     sub_cmd
         .env("NCBI_CONFIG_PATH", &home)
-        .env("BLAST_USAGE_REPORT", "false");
+        .env("BLAST_USAGE_REPORT", "false")
+        .envs(vars.iter().copied());
     if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
         sub_cmd.env("LOSAT_BLASTX_WORKER_LOG", log);
     }
@@ -890,7 +922,7 @@ fn run_losat_sub_prefixed(
 
 /// Runs a `losat <subcommand>` with clean environment and `<RUN>` substitution against `root`.
 fn run_losat_sub(root: &Path, dir: &Path, sub: &str, args: &[&str]) -> (Vec<u8>, Vec<u8>, i32) {
-    run_losat_sub_prefixed(root, dir, &[], sub, args)
+    run_losat_sub_prefixed(root, dir, &[], &[], sub, args)
 }
 
 /// Cross-program parity for non-ascending index offsets (`d_p4_nonasc_seq`, `d_p4_nonasc_hdr`,
@@ -1348,8 +1380,14 @@ fn nonasc_cross_program_parity() {
         ] {
             let mut args = base.to_vec();
             args.extend_from_slice(extra);
-            let got =
-                run_losat_sub_prefixed(&root, &d_seq, &["taskset", "-c", "0"], "blastp", &args);
+            let got = run_losat_sub_prefixed(
+                &root,
+                &d_seq,
+                &["taskset", "-c", "0"],
+                &[],
+                "blastp",
+                &args,
+            );
             let want = load_nonasc_expected(name);
             assert_eq!(got, want, "{name} under taskset -c 0");
         }
@@ -4151,8 +4189,35 @@ fn nonasc_alias_range_past_end_exception_parity() {
 /// `<label>.refusal`.
 #[test]
 fn descending_ambiguity_runs_parity() {
+    let (threads, ran) = pf_rows_parity("pf-descend", &[], |_| true);
+    assert_eq!(threads.len(), 313, "pf_rows.tsv rows");
+    assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
+}
+
+/// `pf_rows.tsv`'s blastn rows again with every sequence that is not damaged traced on the ranges
+/// of its kept HSPs (`LOSAT_X_BNTBRANGEMIN=0`: the fixtures are shorter than the default's 1 Mi
+/// bases): the same NCBI results and refusals. A damaged sequence (runs that descend, or ambiguity
+/// data read past) takes the per-list path there as at the default, and the ranges decode the runs
+/// already read (`XListedLetters::x_blastna_ranges`). NCBI's pad of the ranges stays (no
+/// `LOSAT_X_BNTBRANGEPAD`): the per-list path traces on NCBI's slices, which the pad would move.
+#[test]
+fn descending_ambiguity_runs_parity_on_ranges() {
+    let vars = [("LOSAT_X_BNTBRANGEMIN", "0")];
+    let (threads, ran) = pf_rows_parity("pf-descend-ranges", &vars, |program| program == "blastn");
+    assert_eq!(threads.len(), 141, "pf_rows.tsv blastn rows");
+    assert_rows_ran("descending_ambiguity_runs_parity_on_ranges", ran, &threads);
+}
+
+/// Runs the rows of `pf_rows.tsv` whose program `take` accepts, with `vars` set, in a scratch
+/// copy `scratch_name` of the fixtures, against NCBI's frozen results or the row's refusal.
+/// Returns the thread counts of the rows taken and the number that ran.
+fn pf_rows_parity(
+    scratch_name: &str,
+    vars: &[(&str, &str)],
+    take: fn(&str) -> bool,
+) -> (Vec<i64>, usize) {
     let base = fixtures().join("nonasc_xprog");
-    let root = scratch("pf-descend");
+    let root = scratch(scratch_name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
@@ -4165,6 +4230,9 @@ fn descending_ambiguity_runs_parity() {
         let [label, directory, count, program, args @ ..] = fields.as_slice() else {
             panic!("pf_rows.tsv: {line}");
         };
+        if !take(program) {
+            continue;
+        }
         let count: i64 = count.parse().unwrap();
         threads.push(count);
         // A `_refuse_` row has no NCBI results: NCBI reads past its data there (and so does
@@ -4178,7 +4246,7 @@ fn descending_ambiguity_runs_parity() {
         if !run.exists() {
             copy_tree(&base.join(directory), &run);
         }
-        let got = run_losat_sub(&root, &run, program, args);
+        let got = run_losat_sub_prefixed(&root, &run, &[], vars, program, args);
         if let Some(ncbi) = &ncbi {
             assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
         } else {
@@ -4193,7 +4261,6 @@ fn descending_ambiguity_runs_parity() {
         }
         ran += 1;
     }
-    assert_eq!(threads.len(), 313, "pf_rows.tsv rows");
-    assert_rows_ran("descending_ambiguity_runs_parity", ran, &threads);
     let _ = fs::remove_dir_all(&root);
+    (threads, ran)
 }

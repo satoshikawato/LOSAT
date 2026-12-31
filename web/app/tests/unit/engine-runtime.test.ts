@@ -6,23 +6,26 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { constants as zlib, gzipSync, zstdCompressSync } from 'node:zlib';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   instantiateSerial,
   loadReactor,
   ReactorInflater,
   ReactorInputChecker,
+  ReactorLetterReader,
   ReactorScanner,
   reopening,
   sha256Hex,
   toProgramDescription,
+  ROLE_SUBJECT,
 } from 'losat';
-import { INFLATED_TOO_LARGE, InputMismatchError } from 'losat/ports';
-import { parseToolDescription } from 'losat/domain';
+import { INFLATED_TOO_LARGE, InputMismatchError, type EngineDownloadProgress, type InputSource } from 'losat/ports';
+import { parseToolDescription, recordAt, recordId, recordKeyList, recordKeys } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import { ABI_EXPORTS, inspectReactor } from '../../../packages/losat/src/infra/reactor/artifact';
+import { EngineDownload } from '../../../packages/losat/src/infra/reactor/download';
 import { DataService } from '../../src/infra/data/data-service';
 import { inflateFile } from '../../src/infra/data/inflate';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
@@ -36,6 +39,7 @@ import {
   DEFAULT_RENEWAL,
   renewalReason,
 } from '../../../packages/losat/src/infra/engine-worker/policy';
+import { engineVersion } from '../../../packages/losat/build/build';
 import { inputPieces } from '../../../packages/losat/src/infra/engine-worker/input-pieces';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
@@ -48,6 +52,12 @@ vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (import
   return { ...actual, warmUp: vi.fn(actual.warmUp) };
 });
 import { RECORD_SCANNER_CASES } from '../contract/record-scanner.contract';
+
+/** A tool's `-xmlhelp` as FakeEngine's files hold it: 0.0.0 for the crate's version, so that a new version leaves the files as they are. */
+function withoutVersion(xml: string): string {
+  expect(xml).toContain(`<version>${engineVersion()}</version>`);
+  return xml.replaceAll(engineVersion(), '0.0.0');
+}
 
 describe('chooseThreads', () => {
   it('keeps an explicit request', () => {
@@ -223,13 +233,12 @@ describe('loadReactor', () => {
   const asset = { url: '/engine/serial.wasm.gzip', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
   const serve = (type: string, status = 200, body: Uint8Array = file, headers: Readonly<Record<string, string>> = {}) =>
     vi.stubGlobal('fetch', async () => new Response(status === 200 ? (body as BufferSource) : null, { status, headers: { 'Content-Type': type, ...headers } }));
-  /** A response whose body comes in `chunks`, or ends with a network error after them. */
-  const serveChunks = (chunks: readonly Uint8Array[], fail = false) => {
+  /** A response whose body comes in `chunks`. */
+  const serveChunks = (chunks: readonly Uint8Array[]) => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         for (const chunk of chunks) controller.enqueue(chunk.slice());
-        if (fail) controller.error(new TypeError('network error'));
-        else controller.close();
+        controller.close();
       },
     });
     vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/gzip' } }));
@@ -326,25 +335,6 @@ describe('loadReactor', () => {
     });
   });
 
-  it('reports a network error with the file, not in the words of the browser', async () => {
-    vi.stubGlobal('fetch', async () => {
-      throw new TypeError('Failed to fetch');
-    });
-    await expect(loadReactor(asset)).rejects.toMatchObject({
-      name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
-    });
-  });
-
-  // The error reaches the reader of the module through the decompression; it is still the download's.
-  it('reports a connection that ends during the body as a network error', async () => {
-    serveChunks([file.subarray(0, 8)], true);
-    await expect(loadReactor(asset)).rejects.toMatchObject({
-      name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
-    });
-  });
-
   // The module is read into a buffer of the release's module size (instance.ts, moduleBytes): a longer or shorter module
   // is refused with the SHA-256 of what came, not of the buffer.
   it.each([
@@ -358,6 +348,514 @@ describe('loadReactor', () => {
       name: 'UnavailableError',
       message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (SHA-256 ${createHash('sha256').update(came).digest('hex')})`,
     });
+  });
+});
+
+// A download that stops is asked again (download.ts). The clock is the test's own (setTimeout, clearTimeout and
+// performance.now only), so no test waits for the limit or for a pause.
+describe('loadReactor, when the download stops', () => {
+  const bytes = moduleBytes(SERIAL);
+  const file = gzipSync(bytes, { level: 9 });
+  const asset = { url: '/engine/serial.wasm.gzip', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
+  const HALF = 40;
+  const LIMIT = 30_000;
+  /** A request; `at`, the time of the test's clock. */
+  type Asked = { readonly range: string | null; readonly cache: RequestCache | undefined; readonly signal: AbortSignal; readonly at: number };
+  type Body = ReadableStreamDefaultController<Uint8Array>;
+  type Answer = (asked: Asked) => Response | Promise<Response>;
+
+  /** Serves the n-th request with the n-th answer; returns what was asked. */
+  function serveInTurn(...answers: readonly Answer[]): Asked[] {
+    const asked: Asked[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit = {}) => {
+      const request = { range: new Headers(init.headers).get('Range'), cache: init.cache, signal: init.signal!, at: performance.now() };
+      const answer = answers[asked.length];
+      asked.push(request);
+      if (answer === undefined) throw new Error('one request too many');
+      return answer(request);
+    });
+    return asked;
+  }
+  /** A body that `write` feeds; the end of its request ends it, as in a browser. */
+  const answer =
+    (write: (body: Body) => void, init: ResponseInit = {}): Answer =>
+    ({ signal }) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(body) {
+            signal.addEventListener('abort', () => body.error(signal.reason));
+            write(body);
+          },
+        }),
+        init,
+      );
+  /** `part`, and then nothing. */
+  const stops = (part: Uint8Array) => answer((body) => body.enqueue(part.slice()));
+  const whole = (part: Uint8Array, init: ResponseInit = {}) =>
+    answer((body) => {
+      // In two chunks, so that a chunk ends inside what the first request brought.
+      body.enqueue(part.slice(0, 7));
+      body.enqueue(part.slice(7));
+      body.close();
+    }, init);
+  const rest = (from: number, contentRange: string | undefined = `bytes ${from}-${file.length - 1}/${file.length}`) =>
+    whole(file.subarray(from), { status: 206, headers: contentRange === '' ? {} : { 'Content-Range': contentRange } });
+  /** A request that fails at once, in the words of the browser. */
+  const refused: Answer = () => {
+    throw new TypeError('Failed to fetch');
+  };
+  const missing: Answer = () => new Response(null, { status: 404 });
+  const never: Answer = ({ signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)));
+
+  /** Waits, without moving the clock (vi.waitUntil would), until `count` timers are set. */
+  async function timers(count: number): Promise<void> {
+    while (vi.getTimerCount() !== count) await new Promise((resolve) => setImmediate(resolve));
+  }
+  /** Moves the clock by `ms` once the download waits for something; what came before is read first. */
+  async function pass(ms: number): Promise<void> {
+    await timers(1);
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(ms);
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'], now: 0 });
+  });
+  afterEach(() => {
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // The rest is asked from the last byte that came (a range from the end of the file would be refused).
+  it.each<[string, Answer]>([
+    ['a 206 with the rest', rest(HALF - 1)],
+    ['a 206 whose Content-Range the page may not see (another origin)', rest(HALF - 1, '')],
+    ['a 200 with the whole file', whole(file)],
+  ])('gives up a body without data for 30 seconds and goes on with %s', async (_, second) => {
+    const asked = serveInTurn(stops(file.subarray(0, HALF)), second);
+    const loading = loadReactor(asset);
+    await pass(LIMIT - 1);
+    expect(asked).toHaveLength(1);
+    await pass(1);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, `bytes=${HALF - 1}-`]);
+    expect(asked[0]!.signal.aborted).toBe(true);
+  });
+
+  /** `part`, and then an error of the connection. */
+  const breaks = (part: Uint8Array) =>
+    answer((body) => {
+      body.enqueue(part.slice());
+      // After the bytes were read: an error drops what is still queued.
+      setImmediate(() => setImmediate(() => body.error(new TypeError('network error'))));
+    });
+
+  it('asks again when the connection breaks, also right after the last byte', async () => {
+    const asked = serveInTurn(breaks(file), rest(file.length - 1));
+    expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, `bytes=${file.length - 1}-`]);
+  });
+
+  // A browser may give the end of a broken connection as the end of the body.
+  describe('when the body ends before the end of the file', () => {
+    const length = { 'Content-Length': String(file.length) };
+    /** An answer as a page of another origin gets it. */
+    const foreign =
+      (made: Answer): Answer =>
+      async (request) =>
+        Object.defineProperty(await made(request), 'type', { value: 'cors' });
+
+    it('asks for the rest at once, also when that ends early', async () => {
+      const short = whole(file.subarray(HALF - 1, 60), { status: 206, headers: { 'Content-Range': `bytes ${HALF - 1}-${file.length - 1}/${file.length}` } });
+      const asked = serveInTurn(whole(file.subarray(0, HALF), { headers: length }), short, rest(59));
+      expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
+      expect(asked.map((request) => request.range)).toEqual([null, `bytes=${HALF - 1}-`, 'bytes=59-']);
+    });
+
+    it('takes the length of the file from the rest where the first answer had none', async () => {
+      const short = whole(file.subarray(HALF - 1, 60), { status: 206, headers: { 'Content-Range': `bytes ${HALF - 1}-${file.length - 1}/${file.length}` } });
+      const asked = serveInTurn(breaks(file.subarray(0, HALF)), short, rest(59));
+      expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
+      expect(asked.map((request) => request.range)).toEqual([null, `bytes=${HALF - 1}-`, 'bytes=59-']);
+    });
+
+    it('fails after three requests in a row without a new byte, as a download', async () => {
+      const short = whole(file.subarray(0, HALF), { headers: length });
+      const asked = serveInTurn(short, short, short, short);
+      const failed = expect(loadReactor(asset)).rejects.toThrow('LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)');
+      await pass(2000);
+      await pass(8000);
+      await failed;
+      expect(asked).toHaveLength(4);
+    });
+
+    // Its length may be that of a body with a Content-Encoding that the page does not see.
+    it('takes the end where a file of another origin ends each time, and checks what came', async () => {
+      const longer = { headers: { 'Content-Length': String(file.length + 23) } };
+      const last = foreign(rest(file.length - 1, ''));
+      const asked = serveInTurn(foreign(whole(file, longer)), last, last, last);
+      const loading = loadReactor(asset);
+      await pass(2000);
+      await pass(8000);
+      expect((await loading).artifact.kind).toBe('serial-reactor');
+      expect(asked).toHaveLength(4);
+
+      const half = foreign(whole(file.subarray(0, HALF), { headers: length }));
+      serveInTurn(half, half, half, half);
+      const failed = expect(loadReactor(asset)).rejects.toThrow('it does not decompress as gzip');
+      await pass(2000);
+      await pass(8000);
+      await failed;
+    });
+  });
+
+  it('asks for the whole file when no answer came', async () => {
+    const asked = serveInTurn(never, whole(file));
+    const loading = loadReactor(asset);
+    await pass(LIMIT);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, null]);
+  });
+
+  // The offset of a decompressed body is not one of the file that the server has.
+  it('asks for the whole file when the body came with a Content-Encoding', async () => {
+    const asked = serveInTurn(
+      answer((body) => body.enqueue(file.slice(0, HALF)), { headers: { 'Content-Encoding': 'gzip' } }),
+      whole(file, { headers: { 'Content-Encoding': 'gzip' } }),
+    );
+    const loading = loadReactor(asset);
+    await pass(LIMIT);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, null]);
+  });
+
+  it('fails after three requests without data, and says so', async () => {
+    const asked = serveInTurn(never, never, never);
+    const loading = loadReactor(asset);
+    const failed = expect(loading).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (no data for 30 seconds)',
+    });
+    for (let i = 0; i < 3; i++) await pass(LIMIT);
+    await failed;
+    expect(asked).toHaveLength(3);
+    expect(asked.every((request) => request.signal.aborted)).toBe(true);
+  });
+
+  // The browser's own words for it name no file (line WQA's sweep, D1, 2026-11-19).
+  it('asks again two and ten seconds after a request that fails at once, then reports a network error with the file', async () => {
+    const asked = serveInTurn(refused, refused, refused);
+    const failed = expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
+    });
+    await pass(1999);
+    expect(asked).toHaveLength(1);
+    await pass(1);
+    expect(asked).toHaveLength(2);
+    await pass(7999);
+    expect(asked).toHaveLength(2);
+    await pass(1);
+    await failed;
+    expect(asked.map((request) => request.at)).toEqual([0, 2000, 10_000]);
+  });
+
+  it('goes on after a connection that was gone for some seconds in the middle of the file', async () => {
+    const asked = serveInTurn(breaks(file.subarray(0, HALF)), refused, refused, rest(HALF - 1));
+    const loading = loadReactor(asset);
+    await pass(2000);
+    await pass(8000);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    // The first one after new bytes at once.
+    expect(asked.map((request) => request.at)).toEqual([0, 0, 2000, 10_000]);
+  });
+
+  it('counts the pause from the start of the request: one that stood still for 30 seconds is followed at once', async () => {
+    const asked = serveInTurn(never, refused, whole(file));
+    const loading = loadReactor(asset);
+    await pass(LIMIT);
+    await pass(8000);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.at)).toEqual([0, LIMIT, LIMIT + 8000]);
+  });
+
+  it('ends the pause when the download is cancelled', async () => {
+    const asked = serveInTurn(refused);
+    const { body } = new EngineDownload(asset);
+    const reader = body.getReader();
+    const read = reader.read();
+    await pass(1000);
+    await reader.cancel();
+    expect((await read).done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(LIMIT);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('asks for nothing after a cancel that comes just as the pause ends', async () => {
+    for (let after = 0; after < 12; after++) {
+      const asked = serveInTurn(refused, never);
+      const { body } = new EngineDownload(asset);
+      const reader = body.getReader();
+      const read = reader.read();
+      await timers(1);
+      vi.advanceTimersByTime(2000);
+      for (let i = 0; i < after; i++) await Promise.resolve();
+      await reader.cancel();
+      expect((await read).done).toBe(true);
+      await new Promise((resolve) => setImmediate(resolve));
+      // No request, or one that the cancel ended.
+      expect(asked.slice(1).filter(({ signal }) => !signal.aborted), `${after} microtasks after the pause`).toEqual([]);
+    }
+  });
+
+  // The bytes of the first request that a second one repeats are not new.
+  it('fails after three requests in a row without a new byte, also after one that brought some', async () => {
+    const asked = serveInTurn(stops(file.subarray(0, HALF)), never, stops(file.subarray(0, HALF)), never);
+    const failed = expect(loadReactor(asset)).rejects.toThrow('(no data for 30 seconds)');
+    for (let i = 0; i < 4; i++) await pass(LIMIT);
+    await failed;
+    expect(asked).toHaveLength(4);
+  });
+
+  it('goes on after any number of stops, each after new bytes', async () => {
+    const part = (from: number, to: number): Answer =>
+      answer((body) => body.enqueue(file.slice(from, to)), { status: 206, headers: { 'Content-Range': `bytes ${from}-${file.length - 1}/${file.length}` } });
+    const asked = serveInTurn(stops(file.subarray(0, 20)), part(19, 40), part(39, 60), part(59, 80), rest(79));
+    const loading = loadReactor(asset);
+    for (let i = 0; i < 4; i++) await pass(LIMIT);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked.map((request) => request.range)).toEqual([null, 'bytes=19-', 'bytes=39-', 'bytes=59-', 'bytes=79-']);
+  });
+
+  describe('tells how much of the file came', () => {
+    /** Reads what came, without moving the clock. */
+    const read = async () => {
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    it.each<[string, HeadersInit, number | undefined]>([
+      ['of its Content-Length', { 'Content-Length': String(file.length) }, file.length],
+      ['alone, without one', {}, undefined],
+      ['alone, when the body is encoded', { 'Content-Length': '7', 'Content-Encoding': 'br' }, undefined],
+    ])('first after a second, then every 250 ms while more comes: %s', async (_, headers, total) => {
+      let body!: Body;
+      serveInTurn(answer((opened) => (body = opened), { headers }));
+      const told: EngineDownloadProgress[] = [];
+      const loading = loadReactor(asset, { onProgress: (progress) => told.push(progress) });
+      const come = async (from: number, to: number) => {
+        body.enqueue(file.slice(from, to));
+        await read();
+      };
+      const of = (bytes: number) => (total === undefined ? { bytes } : { bytes, total });
+      await read();
+      await come(0, 10);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(told).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(told).toEqual([of(10)]);
+      await come(10, 20);
+      await come(20, 30);
+      expect(told).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(told).toEqual([of(10), of(30)]);
+      // Nothing came for a while: the next bytes are told at once.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(told).toHaveLength(2);
+      await come(30, 40);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(told).toEqual([of(10), of(30), of(40)]);
+      await come(40, file.length);
+      body.close();
+      expect((await loading).artifact.kind).toBe('serial-reactor');
+      expect(told).toHaveLength(3);
+    });
+
+    it('that nothing came, that the file was asked again, and no more that once bytes come', async () => {
+      let body!: Body;
+      const slow = (init: ResponseInit) => answer((opened) => (body = opened), init);
+      serveInTurn(
+        never,
+        never,
+        slow({ headers: { 'Content-Length': String(file.length) } }),
+        slow({ status: 206, headers: { 'Content-Range': `bytes ${HALF - 1}-${file.length - 1}/${file.length}` } }),
+      );
+      const told: EngineDownloadProgress[] = [];
+      const loading = loadReactor(asset, { onProgress: (progress) => told.push(progress) });
+      await read();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(told).toEqual([{ bytes: 0 }]);
+      await vi.advanceTimersByTimeAsync(LIMIT - 1000);
+      await vi.advanceTimersByTimeAsync(LIMIT);
+      // Told once for the two requests.
+      expect(told).toEqual([{ bytes: 0 }, { bytes: 0, askedAgain: true }]);
+      body.enqueue(file.slice(0, HALF));
+      await read();
+      await vi.advanceTimersByTimeAsync(1);
+      const half = { bytes: HALF, total: file.length };
+      expect(told.slice(2)).toEqual([half]);
+      await vi.advanceTimersByTimeAsync(LIMIT);
+      expect(told.slice(3)).toEqual([{ ...half, askedAgain: true }]);
+      body.enqueue(file.slice(HALF - 1, 60));
+      await read();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(told.slice(4)).toEqual([{ bytes: 60, total: file.length }]);
+      body.enqueue(file.slice(60));
+      body.close();
+      expect((await loading).artifact.kind).toBe('serial-reactor');
+    });
+
+    it('nothing of a file that comes within a second', async () => {
+      serveInTurn(whole(file));
+      const onProgress = vi.fn();
+      await loadReactor(asset, { onProgress });
+      expect(onProgress).not.toHaveBeenCalled();
+    });
+
+    it('without losing a byte when `onProgress` throws', async () => {
+      let body!: Body;
+      const asked = serveInTurn(answer((opened) => (body = opened)));
+      const onProgress = vi.fn(() => {
+        throw new Error('the page failed');
+      });
+      const loading = loadReactor(asset, { onProgress });
+      await read();
+      for (const [from, to] of [[0, 10], [10, 30], [30, file.length]] as const) {
+        body.enqueue(file.slice(from, to));
+        await read();
+        await expect(vi.advanceTimersByTimeAsync(1000)).rejects.toThrow('the page failed');
+      }
+      body.close();
+      expect((await loading).artifact.kind).toBe('serial-reactor');
+      expect(onProgress).toHaveBeenCalledTimes(3);
+      expect(asked).toHaveLength(1);
+    });
+
+    // Whichever step of the download the cancel meets: before the first word, and when the next one may be told at once.
+    it.each([0, 2000])('no more once it is cancelled, %i ms from its start', async (after) => {
+      for (let steps = 0; steps < 30; steps++) {
+        let body!: Body;
+        serveInTurn(answer((opened) => (body = opened)));
+        const onProgress = vi.fn();
+        const reader = new EngineDownload(asset, { onProgress }).body.getReader();
+        await read();
+        await vi.advanceTimersByTimeAsync(after);
+        const told = onProgress.mock.calls.length;
+        expect(told).toBe(after === 0 ? 0 : 1);
+        body.enqueue(file.slice(0, 10));
+        for (let step = 0; step < steps; step++) await Promise.resolve();
+        await reader.cancel();
+        await read();
+        expect(vi.getTimerCount()).toBe(0);
+        expect(onProgress).toHaveBeenCalledTimes(told);
+      }
+    });
+
+    it('no more once the download failed', async () => {
+      serveInTurn(never, missing, missing);
+      const failed = expect(loadReactor(asset, { onProgress: () => undefined })).rejects.toThrow('(HTTP 404)');
+      await read();
+      await vi.advanceTimersByTimeAsync(LIMIT);
+      await failed;
+    });
+  });
+
+  it('does not ask again while a slow body still comes', async () => {
+    let body!: Body;
+    const asked = serveInTurn(answer((opened) => (body = opened)));
+    const loading = loadReactor(asset);
+    for (let at = 0; at < file.length; at += 30) {
+      await pass(LIMIT - 1);
+      body.enqueue(file.slice(at, at + 30));
+    }
+    await pass(LIMIT - 1);
+    body.close();
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each<[string, readonly Answer[], string]>([
+    ['HTTP 404, also past the cache,', [missing, missing], 'HTTP 404'],
+    ['a part that starts elsewhere', [rest(HALF - 1, `bytes 0-${file.length - 1}/${file.length}`)], 'HTTP 206'],
+  ])('%s ends the download', async (_, next, why) => {
+    const asked = serveInTurn(stops(file.subarray(0, HALF)), ...next);
+    const failed = expect(loadReactor(asset)).rejects.toMatchObject({ message: `LOSAT could not download its engine file /engine/serial.wasm.gzip (${why})` });
+    await pass(LIMIT);
+    await failed;
+    expect(asked).toHaveLength(1 + next.length);
+  });
+
+  // losat.app gives a missing engine file with the `immutable` of the files that are there (public/_headers).
+  it('asks past the HTTP cache of the browser after a refusal, which may be a kept one', async () => {
+    const asked = serveInTurn(missing, whole(file));
+    expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
+    expect(asked.map(({ cache }) => cache)).toEqual(['default', 'reload']);
+    // The rest of a file is asked in the same way.
+    const again = serveInTurn(stops(file.subarray(0, HALF)), missing, rest(HALF - 1));
+    const loading = loadReactor(asset);
+    await pass(LIMIT);
+    expect((await loading).artifact.kind).toBe('serial-reactor');
+    expect(again.map(({ cache, range }) => [cache, range])).toEqual([
+      ['default', null],
+      ['default', `bytes=${HALF - 1}-`],
+      ['reload', `bytes=${HALF - 1}-`],
+    ]);
+  });
+
+  it('asks twice for a file that is not there, and once for another one', async () => {
+    const asked = serveInTurn(missing, missing);
+    await expect(loadReactor(asset)).rejects.toThrow('(HTTP 404)');
+    expect(asked).toHaveLength(2);
+    const other = serveInTurn(whole(file));
+    await expect(loadReactor({ ...asset, sha256: 'b'.repeat(64) })).rejects.toThrow('it is not the one of this release (SHA-256');
+    expect(other).toHaveLength(1);
+  });
+
+  // Data that does not decompress ends the download that still runs: its request and its timer.
+  it('ends the request when the file is refused before its end', async () => {
+    const asked = serveInTurn(stops(bytes));
+    await expect(loadReactor(asset)).rejects.toThrow('it does not decompress as gzip');
+    await timers(0);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.signal.aborted).toBe(true);
+  });
+});
+
+describe('reopening', () => {
+  /** An opener whose n-th call gives the n-th of `outcomes`. */
+  function opener(...outcomes: readonly (ReactorAbi | Error)[]) {
+    const open = vi.fn(async () => {
+      const outcome = outcomes[open.mock.calls.length - 1]!;
+      await settle();
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+    return open;
+  }
+  const reactor = () => ({ stoppedBy: undefined }) as { stoppedBy: string | undefined } as unknown as ReactorAbi;
+
+  it('gives the calls that wait for one opening its failure, and opens again for a later call', async () => {
+    const abi = reactor();
+    const open = opener(new Error('network error'), abi);
+    const current = reopening(open);
+    const waiting = [current(), current(), current()];
+    for (const call of waiting) await expect(call).rejects.toThrow('network error');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(await Promise.all([current(), current()])).toEqual([abi, abi]);
+    expect(await current()).toBe(abi);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens once for the calls that find it stopped, and gives them the failure of that opening', async () => {
+    const [first, second] = [reactor(), reactor()];
+    const open = opener(first, new Error('no memory'), second);
+    const current = reopening(open);
+    expect(await current()).toBe(first);
+    Object.assign(first, { stoppedBy: 'unreachable' });
+    const waiting = [current(), current()];
+    for (const call of waiting) await expect(call).rejects.toThrow('no memory');
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(await current()).toBe(second);
   });
 });
 
@@ -525,7 +1023,7 @@ describe('ReactorAbi', () => {
   });
 
   it('releases a registered handle whose response cannot be read', () => {
-    const { abi, released } = fakeReactor('{"handle": 7, "records": [', 4);
+    const { abi, released } = fakeReactor('{"handle": 7, "record_count": ', 4);
     expect(() => abi.register('blastn', 1, true, false, new Uint8Array([62, 115]))).toThrow(SyntaxError);
     expect(released).toEqual([7]);
   });
@@ -717,11 +1215,11 @@ describe.skipIf(reactors === undefined)('the built reactors', () => {
 });
 
 describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the serial reactor', () => {
-  // 25,000 records: the scan response (about 330 bytes a record) and the register response
-  // (about 50 bytes a record) are sent in several 1 MiB chunks (ABI v2 §5).
-  const fasta = new TextEncoder().encode(
-    Array.from({ length: 25_000 }, (_, i) => `>record_${i} description ${i}\nACGTACGTACGTACGTACGTACGTACGTACGT\n`).join(''),
-  );
+  // 140,000 records: every column of the scan and of register (stream 16) but the count letters (560,000 bytes) is more
+  // than 1 MiB, so the engine sends it in several frames (ABI v2 §5). Record i has 32 + i % 5 letters, so a column whose frames are joined out of place shows.
+  const COUNT = 140_000;
+  const entries = Array.from({ length: COUNT }, (_, i) => `>record_${i} description ${i}\n${'ACGT'.repeat(8)}${'A'.repeat(i % 5)}\n`);
+  const fasta = new TextEncoder().encode(entries.join(''));
 
   it('scans and registers thousands of records', async () => {
     const instance = await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource));
@@ -729,11 +1227,36 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     const scan = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, (async function* () {
       yield fasta;
     })());
-    expect(scan.records).toHaveLength(25_000);
-    expect(scan.records[24_999]).toMatchObject({ id: 'record_24999', length: 32 });
+    const { records } = scan;
+    expect(records.count).toBe(COUNT);
+    expect(recordAt(records, COUNT - 1)).toEqual({
+      index: COUNT - 1,
+      id: `record_${COUNT - 1}`,
+      header_offset: fasta.length - entries[COUNT - 1]!.length,
+      // Its 36 letters and LF follow the defline.
+      sequence_offset: fasta.length - 37,
+      end_offset: fasta.length,
+      length: 36,
+      residue_counts: { A: 12, C: 8, G: 8, T: 8 },
+    });
+    let offset = 0;
+    let wrong: number | undefined;
+    for (let i = 0; i < COUNT && wrong === undefined; i++) {
+      const length = 32 + (i % 5);
+      const ordered =
+        recordId(records, i) === `record_${i}` &&
+        records.lengths[i] === length &&
+        records.headerOffsets[i] === offset &&
+        records.endOffsets[i] === offset + entries[i]!.length &&
+        records.countEnds[i] === 4 * (i + 1) &&
+        records.countValues[4 * i] === 8 + (i % 5);
+      if (!ordered) wrong = i;
+      offset += entries[i]!.length;
+    }
+    expect(wrong).toBeUndefined();
     const registered = instance.abi.register('blastn', 1, true, false, fasta);
-    expect(registered.records).toHaveLength(25_000);
-    expect(registered.records[24_999]).toEqual({ id: 'record_24999', length: 32 });
+    expect(registered.records.count).toBe(COUNT);
+    expect(recordKeyList(registered.records).findIndex(({ id, length }, i) => id !== `record_${i}` || length !== 32 + (i % 5))).toBe(-1);
     instance.abi.release(registered.handle);
   }, 60_000);
 
@@ -750,10 +1273,10 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     const encoder = new TextEncoder();
     const queryBytes = encoder.encode('>q1\nACGTTGCAACGTACGTACGT\n>q2\nTTTTTTTTCCCCCCCCGGGG\n');
     const subjectBytes = encoder.encode('>s1\nACGTTGCAACGTACGTACGT\n');
-    const staleTable = [
+    const staleTable = recordKeys([
       { id: 'q1', length: 20 },
       { id: 'q2', length: 99 },
-    ];
+    ]);
     const runWith = async (assembled: boolean) => {
       const sink = { postMessage: () => undefined };
       return await runtime.run(
@@ -765,7 +1288,7 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
           argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'],
           threads: 1,
           query: { pieces: inputPieces(queryBytes, 7), records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
-          subject: { pieces: inputPieces(subjectBytes, 7), records: [{ id: 's1', length: 20 }], key: 's' },
+          subject: { pieces: inputPieces(subjectBytes, 7), records: recordKeys([{ id: 's1', length: 20 }]), key: 's' },
         },
         sink,
         () => undefined,
@@ -773,12 +1296,11 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
     };
     await expect(runWith(false)).rejects.toBeInstanceOf(InputMismatchError);
     const result = await runWith(true);
-    expect(result.readRecords).toEqual({
-      query: [
-        { id: 'q1', length: 20 },
-        { id: 'q2', length: 20 },
-      ],
-    });
+    expect(recordKeyList(result.readRecords!.query!)).toEqual([
+      { id: 'q1', length: 20 },
+      { id: 'q2', length: 20 },
+    ]);
+    expect(Object.keys(result.readRecords!)).toEqual(['query']);
   }, 60_000);
 });
 
@@ -805,10 +1327,8 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
     ['blastp', 'subject'],
   ] as const)("scans a small input with the reader of %s's %s", async (program, role) => {
     const scan = await scanner.scan({ program, role, dataLoaders: true, parseDeflines: false }, bytes());
-    expect(scan.records.map(({ id, length }) => ({ id, length }))).toEqual([
-      { id: 'a', length: 4 },
-      { id: 'b', length: 6 },
-    ]);
+    expect(recordKeyList(scan.records).map((r) => r.id)).toEqual(['a', 'b']);
+    expect(Array.from(scan.records.lengths)).toEqual([4, 6]);
   });
 
   it('scans opposite-molecule -parse_deflines records with NCBI lengths only when parseDeflines is on', async () => {
@@ -821,12 +1341,12 @@ describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI 
       })();
     const spOff = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(sp));
     const spOn = await scanner.scan({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(sp));
-    expect(spOff.records.map((r) => r.length)).toEqual([287]);
-    expect(spOn.records.map((r) => r.length)).toEqual([300]);
+    expect(Array.from(spOff.records.lengths)).toEqual([287]);
+    expect(Array.from(spOn.records.lengths)).toEqual([300]);
     const tiOff = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: false }, chunksOf(ti));
     const tiOn = await scanner.scan({ program: 'blastp', role: 'subject', dataLoaders: true, parseDeflines: true }, chunksOf(ti));
-    expect(tiOff.records.map((r) => r.length)).toEqual([150, 110]);
-    expect(tiOn.records.map((r) => r.length)).toEqual([107, 110]);
+    expect(Array.from(tiOff.records.lengths)).toEqual([150, 110]);
+    expect(Array.from(tiOn.records.lengths)).toEqual([107, 110]);
   });
 });
 
@@ -852,7 +1372,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/windowmasker-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/windowmasker-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of WINDOWMASKER_USAGE_ORDER) expect(flags, flag).toContain(flag);
@@ -868,7 +1388,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/blast_formatter-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/blast_formatter-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of BLAST_FORMATTER_USAGE_ORDER) expect(flags, flag).toContain(flag);
@@ -885,7 +1405,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
       });
       expect(status).toBe(0);
       const xml = Buffer.concat(chunks).toString('utf8');
-      await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot(`../../src/infra/fake/${tool}-xmlhelp.json`);
+      await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot(`../../src/infra/fake/${tool}-xmlhelp.json`);
       const flags = new Set(parseToolDescription(xml).parameters.map((param) => param.flag));
       for (const flag of MASKING_USAGE_ORDER[tool]) expect(flags, flag).toContain(flag);
     });
@@ -901,7 +1421,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(status).toBe(0);
     const xml = Buffer.concat(chunks).toString('utf8');
-    await expect(`${JSON.stringify({ xml })}\n`).toMatchFileSnapshot('../../src/infra/fake/makeblastdb-xmlhelp.json');
+    await expect(`${JSON.stringify({ xml: withoutVersion(xml) })}\n`).toMatchFileSnapshot('../../src/infra/fake/makeblastdb-xmlhelp.json');
     const parsed = parseToolDescription(xml);
     const flags = new Set(parsed.parameters.map((param) => param.flag));
     for (const flag of MAKEBLASTDB_USAGE_ORDER) expect(flags, flag).toContain(flag);
@@ -918,7 +1438,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
   });
 
   // The linear memory of an instance cannot shrink: a check on the shared one left up to 4 GiB beside the search (line WPUB, 2026-12-21).
-  it('checks each input on an instance of its own', async () => {
+  it('checks an input on the instance that it is given: a new one holds no memory of the check before', async () => {
     const grown: Array<() => number> = [];
     const checker = new ReactorInputChecker(async () => {
       const abi = await open();
@@ -933,6 +1453,46 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     expect(grown[1]!()).toBeLessThan(8_000_000);
   });
 
+  // In steps of a few pages it grew 25,000 times for 2 GB, and WebKit's check took a third longer (line WPUB-BIGFA, 2026-12-30).
+  it('has the memory for its inputs before it reads them, and grows none for a short one, also after a long one', async () => {
+    const abi = await open();
+    /** `read` with sources of these texts: the bytes of the memory before it, at each read of a source, and after it. */
+    const sizes = (texts: readonly string[], read: (sources: InputSource[]) => ReadonlyArray<{ readonly handle: number } | undefined>): readonly number[] => {
+      const at = [abi.memoryBytes()];
+      const sources = texts.map((text) => {
+        const bytes = new TextEncoder().encode(text);
+        return {
+          size: bytes.length,
+          read: (offset: number, into: Uint8Array) => {
+            into.set(bytes.subarray(offset, offset + into.length));
+            at.push(abi.memoryBytes());
+          },
+        };
+      });
+      for (const registered of read(sources)) abi.release(registered!.handle);
+      return [...at, abi.memoryBytes()];
+    };
+    const alone = (text: string) => sizes([text], ([input]) => [abi.register('blastn', ROLE_SUBJECT, true, false, input!)]);
+    const short = `>a\n${'ACGT'.repeat(250)}\n`;
+    const [opened, ...later] = alone(short);
+    expect(new Set(later)).toEqual(new Set([opened]));
+    const long = `>a\n${'ACGT'.repeat(8_000_000)}\n`;
+    const [before, first] = alone(long);
+    expect(first! - before!).toBeGreaterThan(0.9 * long.length);
+    // One that is not over it finds its memory there.
+    const [grown, ...again] = alone(long);
+    expect(new Set(again)).toEqual(new Set([grown]));
+    expect(new Set(alone(short))).toEqual(new Set([grown]));
+    // Two together: there is memory for both before the first read.
+    const [held, both] = sizes([long.repeat(2), long.replace('>a', '>b').repeat(2)], ([query, subject]) => {
+      const inputs = abi.registerInputs(['blastn', '-query', 'q.fa', '-subject', 's.fa'], query!, subject!);
+      return [inputs.query, inputs.subject];
+    });
+    const together = 0.9 * 4 * long.length;
+    expect(held!).toBeLessThan(together);
+    expect(both!).toBeGreaterThan(together);
+  });
+
   it("checks an input with the engine's register: the verdict and the message", async () => {
     const checker = new ReactorInputChecker(open);
     const reader = (program: 'blastn' | 'blastp' | 'tblastx', role: 'query' | 'subject', dataLoaders = true, parseDeflines = false) => ({
@@ -943,29 +1503,29 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACGT\n'))).toEqual({
       ok: true,
-      records: [
+      records: recordKeys([
         { id: 'a', length: 4 },
         { id: 'b', length: 4 },
-      ],
+      ]),
     });
     // The engine's register reads with NCBI's reader (abi_v2.md §4), which accepts what the
     // bio reader of ABI v1 refused: its records and lengths are the reader's (it stores
     // the four residues of ACLGT in a nucleotide query and of MK-LV in a protein subject).
     expect(await checker.check(reader('blastn', 'query'), new TextEncoder().encode('>a\nACGT\n>b\nACLGT\n'))).toEqual({
       ok: true,
-      records: [
+      records: recordKeys([
         { id: 'a', length: 4 },
         { id: 'b', length: 4 },
-      ],
+      ]),
     });
     expect(await checker.check(reader('blastp', 'subject'), new TextEncoder().encode('>p\nMK-LV\n'))).toEqual({
       ok: true,
-      records: [{ id: 'p', length: 4 }],
+      records: recordKeys([{ id: 'p', length: 4 }]),
     });
     // A gap line's letters are the record's, as the CLI reads them (line WQA's D13 (a), 2026-11-20).
     expect(await checker.check(reader('blastp', 'subject'), new TextEncoder().encode('>p\nMK\n>?10\nMK\n'))).toEqual({
       ok: true,
-      records: [{ id: 'p', length: 14 }],
+      records: recordKeys([{ id: 'p', length: 14 }]),
     });
     // A first line that NCBI may read as a Seq-id is refused in the CLI's words with the data loaders on (D13 (c)),
     // and read as data with them off (`DATA_LOADERS=none`, D16).
@@ -977,7 +1537,7 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     });
     expect(await checker.check(reader('blastp', 'query', false), new TextEncoder().encode('2HHB\nMKLV\n'))).toEqual({
       ok: true,
-      records: [{ id: '', length: 7 }],
+      records: recordKeys([{ id: '', length: 7 }]),
     });
   });
 });
@@ -1141,6 +1701,7 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
         scanner: new ReactorScanner(instantiate),
         inflater,
         checker: new ReactorInputChecker(instantiate),
+        letters: new ReactorLetterReader(instantiate),
         digest: sha256Hex,
         newToken: () => `token-${++token}`,
       });

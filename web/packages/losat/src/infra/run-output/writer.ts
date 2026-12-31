@@ -7,6 +7,7 @@ import type { OutputStream, RunOutputMessage, RunOutputSink } from '../../ports/
 export class RunOutputWriter {
   private chunks = 0;
   private bytes = 0;
+  private discards = 0;
   private ended = false;
 
   constructor(private readonly port: RunOutputSink) {}
@@ -37,6 +38,7 @@ export class RunOutputWriter {
   discard(stream: StoredOutput, error: OutputPlace): void {
     if (this.ended) throw new Error('the output of this run has already ended');
     const message: RunOutputMessage = { type: 'discard', stream, error };
+    this.discards++;
     this.port.postMessage(message, []);
   }
 
@@ -56,7 +58,7 @@ export class RunOutputWriter {
   private finish(type: 'end' | 'fail'): void {
     if (this.ended) throw new Error('the output of this run has already ended');
     this.ended = true;
-    const message: RunOutputMessage = { type, chunks: this.chunks, bytes: this.bytes };
+    const message: RunOutputMessage = { type, chunks: this.chunks, bytes: this.bytes, discards: this.discards };
     this.port.postMessage(message, []);
   }
 }

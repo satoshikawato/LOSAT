@@ -52,8 +52,12 @@ use super::id::DebugBytes;
 /// diagnostics: its [`Error::Input`] holds the import's warnings before the error. It is in the
 /// diagnostics where the call returns them: [`run`](super::run()) and
 /// [`run_to_file`](super::run_to_file) have written it to their writer;
-/// [`run_collect`](super::run_collect) and [`run_batches`](super::run_batches) do not return it
-/// with an error.
+/// [`run_collect_written`](super::run_collect_written) and
+/// [`run_batches_written`](super::run_batches_written) return it with the error
+/// ([`Failed`](super::Failed)), and a batch that fails leaves it in
+/// [`Batches::failed_diagnostics`](super::Batches::failed_diagnostics);
+/// [`run_collect`](super::run_collect) and [`run_batches`](super::run_batches) return the error
+/// alone.
 ///
 /// [`message`](Self::message) gives the bytes. As text, [`to_string_lossy`](Self::to_string_lossy)
 /// and `Display` give one U+FFFD per maximal ill-formed subpart, as `String::from_utf8_lossy` and
@@ -149,7 +153,13 @@ impl Error {
 /// would write U+FFFD.
 pub(crate) fn chain_bytes(error: &anyhow::Error) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for (at, cause) in error.chain().enumerate() {
+    // The mark of a format's own error (`local_blast::AloneExact`) is no text of the error: the
+    // format's check and the end of a run take it off, and no text is made of it where an error
+    // reaches the caller otherwise.
+    let causes = error
+        .chain()
+        .filter(|cause| !cause.is::<super::local_blast::AloneExact>());
+    for (at, cause) in causes.enumerate() {
         if at > 0 {
             bytes.extend_from_slice(b": ");
         }

@@ -3,8 +3,8 @@
 //!
 //! Without the switch, `ListedSubjects::read_titles` makes one `FastaRecord` per listed subject
 //! (every subject of the preliminary hit lists): its letters in ASCII and its stored title, empty
-//! for a subject in no final hit list. The reports then copy every title into an `Arc` twice, once
-//! for outfmt 0 (`subject_titles`) and once for the `stitle` field (`ListedTitles::stitles`). With
+//! for a subject in no final hit list. The `stitle` field then copies every title into an `Arc`
+//! (`ListedTitles::stitles`); outfmt 0 made a second copy when the numbers here were taken. With
 //! the UniRef50 database, the first query batch (91 queries) of 100 at 32 threads lists 70,701
 //! subjects of 50.8 MB of letters: the records added 41 MiB and the two title copies 10 MiB of
 //! anonymous memory on top of the listed sequences (`ListedSubjects::encoded`, which the redo read
@@ -29,7 +29,9 @@
 //!
 //! `LOSAT_X_BPLISTEDLEAN` is a switch of the strict set: on unless it is `0`.
 //! It acts for every task of BLASTP with `-db`, in the
-//! search of all queries and in the blocks of `LOSAT_X_BPQBLOCK`.
+//! search of all queries and in the blocks of `LOSAT_X_BPQBLOCK`. With `LOSAT_TIMING`,
+//! `[TIMING] x_bplistedlean: titles=lean` (`=0`: `titles=records`), one line per search, says how
+//! the search holds the titles of its listed subjects.
 
 use std::sync::{Arc, OnceLock};
 
@@ -39,6 +41,7 @@ use anyhow::Result;
 use super::ncbistdaa_to_ascii;
 use super::{
     BlastpDatabase, BlastpHitList, ListedShown, ListedSubjects, ListedTitles, ParsedSubjects,
+    TitleWalk,
 };
 
 // No NCBI counterpart: reads the LOSAT_X_BPLISTEDLEAN switch once; it does not change any value
@@ -67,21 +70,29 @@ impl ListedSubjects {
         let mut titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..]); ranks];
         let mut replaced_title_bytes = vec![false; ranks];
         let mut sources = Vec::new();
-        let mut read = vec![false; ranks];
+        let mut reads = TitleWalk::new(&database.db, batch_starts, ranks);
         let mut parsed = ParsedSubjects::default();
         let headers = self.header_reader(database, batch_starts);
-        for (query, hit_list) in hit_lists.iter().enumerate() {
+        // LOSAT's refusal of a read ends the reads, held with its batch (`ParsedSubjects::hold`).
+        'reads: for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
+            reads.query(query);
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
             for hsp_list in &hit_list.hsplist_array[..count] {
-                let rank = hsp_list.oid as usize;
-                if std::mem::replace(&mut read[rank], true) {
+                if !reads.first_read(&self.ordinals, hsp_list) {
                     continue;
                 }
-                let stored =
-                    parsed.read(database, &headers, rank, self.ordinals[rank], query, ranks)?;
+                let rank = hsp_list.oid as usize;
+                let ordinal = self.ordinals[rank];
+                let stored = match parsed.read(database, &headers, rank, ordinal, query, ranks) {
+                    Ok(stored) => stored,
+                    Err(error) => {
+                        parsed.hold(error, headers.batch_start(query))?;
+                        break 'reads;
+                    }
+                };
                 titles[rank] = Arc::from(stored.title);
                 replaced_title_bytes[rank] = stored.replaced_bytes;
                 crate::algorithm::common::database::keep_source(
@@ -99,13 +110,28 @@ impl ListedSubjects {
             replaced_title_bytes,
             sources,
             parsed: parsed.by_rank,
+            title_refusal: parsed.refused,
             program: database.program,
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,
             ordinal_taxonomy: Vec::new(),
             prefetch_warning: Default::default(),
+            seq_aligns: reads.seq_aligns(),
         })
+    }
+}
+
+impl ListedTitles<'_> {
+    // No NCBI counterpart: a line of LOSAT_TIMING; it changes no value NCBI computes.
+    /// How the titles are held, for `LOSAT_TIMING` (one line per search).
+    #[cold]
+    pub(in crate::algorithm::blastp::blast_engine) fn x_print_shown(&self) {
+        let titles = match self.shown {
+            ListedShown::Lean(_) => "lean",
+            ListedShown::Records(_) => "records",
+        };
+        crate::report::ostream::diag_line!("[TIMING] x_bplistedlean: titles={titles}");
     }
 }
 

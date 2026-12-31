@@ -130,32 +130,35 @@ fn x_unpack_ncbi2na_into(unpacked: &mut Vec<u8>, packed: &[u8], len: usize) {
     unpacked.truncate(len);
 }
 
-/// No NCBI counterpart: the one-byte copy of one chunk's bases (`XPrelimSubject::chunk`), made on
-/// the chunk's first score-only call that meets a fence and shared by every call of that chunk:
-/// the owner's loop, its look-ahead helpers and its query group tasks on the pool (each with a
-/// scratch of its own). It belongs to the chunk's gapped stage (`prelim_subject::chunk_hsp_list`)
-/// and ends with it. With a pool (LOSAT_X_BNMAPPED: `X_BYTES`; module doc) the copy's buffer is
-/// reserved from it (`XPool::reserve`: from 1 MiB on an idle buffer of the pool, or one glibc
-/// maps) and given back to it when the copy is dropped, after every call that borrowed it ended;
-/// without one it is a `Vec` of exactly its bytes, freed when dropped.
-pub(crate) struct XPrelimChunkCopy {
+/// No NCBI counterpart: one chunk's packed bases, from the chunk's first byte (the bytes its search
+/// holds, `SubjectChunk::packed_range`), and their one-byte copy (`XPrelimSubject::chunk`), made on
+/// the chunk's first score-only call that meets a fence and shared by every call of that chunk: the
+/// owner's loop, its look-ahead helpers and its query group tasks on the pool (each with a scratch
+/// of its own). It belongs to the chunk's gapped stage (`prelim_subject::chunk_hsp_list`) and ends
+/// with it. With a pool (LOSAT_X_BNMAPPED: `X_BYTES`; module doc) the copy's buffer is reserved from
+/// it (`XPool::reserve`: from 1 MiB on an idle buffer of the pool, or one glibc maps) and given back
+/// to it when the copy is dropped, after every call that borrowed it ended; without one it is a
+/// `Vec` of exactly its bytes, freed when dropped.
+pub(crate) struct XPrelimChunkCopy<'c> {
+    packed: &'c [u8],
     copy: OnceLock<Vec<u8>>,
     pool: Option<&'static XPool<u8>>,
 }
 
-impl XPrelimChunkCopy {
-    /// A chunk's copy, not made yet, whose buffer comes from `pool` and is given to it when the
-    /// copy is dropped (`None`: a `Vec` of its bytes).
-    pub(crate) fn new(pool: Option<&'static XPool<u8>>) -> Self {
+impl<'c> XPrelimChunkCopy<'c> {
+    /// The chunk whose packed bases from its first byte are `packed`; its copy, not made yet, takes
+    /// its buffer from `pool` and gives it back when it is dropped (`None`: a `Vec` of its bytes).
+    pub(crate) fn new(packed: &'c [u8], pool: Option<&'static XPool<u8>>) -> Self {
         Self {
+            packed,
             copy: OnceLock::new(),
             pool,
         }
     }
 
-    /// The copy of the first `len` bases of `packed`, made on the first call (later calls return
-    /// it as it is).
-    fn x_made(&self, packed: &[u8], len: usize) -> &[u8] {
+    /// The copy of the chunk's first `len` bases, made on the first call (later calls return it as
+    /// it is).
+    fn x_made(&self, len: usize) -> &[u8] {
         self.copy.get_or_init(|| {
             let need = len.div_ceil(COMPRESSION_RATIO) * COMPRESSION_RATIO;
             let mut unpacked = Vec::new();
@@ -163,13 +166,13 @@ impl XPrelimChunkCopy {
                 Some(pool) => pool.reserve(&mut unpacked, need),
                 None => unpacked.reserve_exact(need),
             }
-            x_unpack_ncbi2na_into(&mut unpacked, packed, len);
+            x_unpack_ncbi2na_into(&mut unpacked, self.packed, len);
             unpacked
         })
     }
 }
 
-impl Drop for XPrelimChunkCopy {
+impl Drop for XPrelimChunkCopy<'_> {
     /// Gives the copy, if one was made, to the pool (`XPool::give`): with 64-bit glibc a buffer of
     /// 1 MiB or more is kept while the bytes it touched are within the pool's idle bound
     /// (`LOSAT_X_POOLIDLE`) and freed at once otherwise (with `LOSAT_X_POOLIDLE=0`, every one); a
@@ -182,33 +185,31 @@ impl Drop for XPrelimChunkCopy {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:836-847
-/// One subject's packed sequence for the preliminary greedy calls: windows of a chunk of it
+/// One subject's preliminary greedy calls: windows of a chunk of its packed sequence
 /// (`score_only`) and the one-byte copy of a chunk (`XPrelimChunkCopy`), made on the chunk's
-/// first call that meets a fence. Off unless this is the preliminary stage of a search that uses
-/// the greedy aligner. No NCBI counterpart for the windows and the copy: NCBI reads the packed
-/// bytes.
-pub(crate) struct XPrelimSubject<'a> {
-    packed_full: &'a [u8],
+/// first call that meets a fence; the chunk's bytes are the chunk's (`XPrelimChunkCopy`). Off
+/// unless this is the preliminary stage of a search that uses the greedy aligner. No NCBI
+/// counterpart for the windows and the copy: NCBI reads the packed bytes.
+pub(crate) struct XPrelimSubject {
     enabled: bool,
     number: OnceLock<u64>,
 }
 
-impl<'a> XPrelimSubject<'a> {
+impl XPrelimSubject {
     /// `greedy_prelim`: the preliminary stage of a search that uses the greedy aligner.
-    pub(crate) fn new(greedy_prelim: bool, packed_full: &'a [u8]) -> Self {
+    pub(crate) fn new(greedy_prelim: bool) -> Self {
         Self {
-            packed_full,
             enabled: greedy_prelim,
             number: OnceLock::new(),
         }
     }
 
-    /// The copy of the chunk that starts at base `chunk_offset` (a multiple of 4) and has
-    /// `subject_len` bases, in `copy` (the chunk's): the bases of `packed_full[chunk_offset /
-    /// 4..]` up to `subject_len`, made on the first call. `None` when the copy is off.
+    /// The copy of the chunk `chunk` that starts at base `chunk_offset` (a multiple of 4) and has
+    /// `subject_len` bases: the bases of its packed bytes up to `subject_len`, made on the first
+    /// call. `None` when the copy is off.
     fn chunk<'c>(
         &self,
-        copy: &'c XPrelimChunkCopy,
+        chunk: &'c XPrelimChunkCopy<'_>,
         chunk_offset: usize,
         subject_len: usize,
     ) -> Option<&'c [u8]> {
@@ -216,29 +217,27 @@ impl<'a> XPrelimSubject<'a> {
             return None;
         }
         debug_assert_eq!(chunk_offset % COMPRESSION_RATIO, 0);
-        let unpacked = copy.x_made(
-            &self.packed_full[chunk_offset / COMPRESSION_RATIO..],
-            subject_len,
-        );
+        let unpacked = chunk.x_made(subject_len);
         debug_assert_eq!(unpacked.len(), subject_len, "one copy per chunk");
         Some(unpacked)
     }
 
-    /// Writes bases `from..to` of the chunk that starts at base `chunk_offset` (the base
-    /// `chunk_offset + from` a multiple of 4, `to <= subject_len`, the chunk's length) into
-    /// `window`, one per byte, after `FENCE_SENTRY` when `from > 0` and followed by it when
-    /// `to < subject_len`.
+    /// Writes bases `from..to` of the chunk `chunk` that starts at base `chunk_offset` (a
+    /// multiple of 4, as `from` is; `to <= subject_len`, the chunk's length) into `window`, one per
+    /// byte, after `FENCE_SENTRY` when `from > 0` and followed by it when `to < subject_len`.
     fn x_fill_window(
         &self,
         window: &mut XPrelimWindow,
+        chunk: &XPrelimChunkCopy<'_>,
         chunk_offset: usize,
         from: usize,
         to: usize,
         subject_len: usize,
     ) {
-        debug_assert_eq!((chunk_offset + from) % COMPRESSION_RATIO, 0);
+        debug_assert_eq!(chunk_offset % COMPRESSION_RATIO, 0);
+        debug_assert_eq!(from % COMPRESSION_RATIO, 0);
         let lead = usize::from(from > 0);
-        let first = (chunk_offset + from) / COMPRESSION_RATIO;
+        let first = from / COMPRESSION_RATIO;
         let bytes = (to - from).div_ceil(COMPRESSION_RATIO);
         let needed = lead + bytes * COMPRESSION_RATIO + 1;
         if window.bytes.len() < needed {
@@ -249,7 +248,7 @@ impl<'a> XPrelimSubject<'a> {
         }
         for (bases, &byte) in window.bytes[lead..lead + bytes * COMPRESSION_RATIO]
             .chunks_exact_mut(COMPRESSION_RATIO)
-            .zip(&self.packed_full[first..first + bytes])
+            .zip(&chunk.packed[first..first + bytes])
         {
             bases.copy_from_slice(&X_UNPACKED[byte as usize]);
         }
@@ -278,7 +277,7 @@ impl<'a> XPrelimSubject<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn score_only(
         &self,
-        chunk_copy: &XPrelimChunkCopy,
+        chunk_copy: &XPrelimChunkCopy<'_>,
         chunk_offset: usize,
         subject_len: usize,
         hit: (usize, usize),
@@ -296,9 +295,11 @@ impl<'a> XPrelimSubject<'a> {
             self.enabled,
             "a score-only greedy call runs only in the preliminary stage of a greedy search"
         );
-        // Not reached: NCBI's seed is the middle of its ungapped hit, inside the subject
-        // (blast_gapalign.c:4012-4017). The window below holds `s_off` only inside the chunk; a
-        // test build stops here rather than drop the hit without a word.
+        // Not reached: NCBI's seed is the middle of its ungapped hit (blast_gapalign.c:4012-4017),
+        // and every word that is scanned starts inside the chunk: a soft range ends less than a
+        // word past the last letter, or the search is refused
+        // (`blastinput::db_mask::first_past_scan`). The window below holds `s_off` only inside the
+        // chunk; a test build stops here rather than drop the hit without a word.
         debug_assert!(
             s_off < subject_len,
             "a greedy seed past the subject's end ({s_off} >= {subject_len})"
@@ -314,7 +315,7 @@ impl<'a> XPrelimSubject<'a> {
             && window.from <= from
             && to <= window.to;
         if !held {
-            self.x_fill_window(&mut window, chunk_offset, from, to, subject_len);
+            self.x_fill_window(&mut window, chunk_copy, chunk_offset, from, to, subject_len);
         }
         let max_dist = scratch.max_dist;
         let fences = x_fence::x_fence_count();

@@ -79,7 +79,7 @@
 //!   with `-db` a definition line that does not read as the reports read it, holds a byte outside
 //!   ' ' ..= '~' or gives no tabular subject id (`database::reported_subjects`), with parsed
 //!   Seq-ids a header that the reports refuse and two sequences that outfmt 0 would join
-//!   (`check_reported_parsed`, `refuse_joined_hits`), one that the batches' prefetch reads where
+//!   (`check_reported_parsed`, `check_joined_hits`), one that the batches' prefetch reads where
 //!   no report reads it (the Seq-annots with `PRE_FETCH_SEQS_LIMIT=2147483647`, a table of fields
 //!   that read nothing of the subject) and cannot read as NCBI does (`check_prefetched_parsed`),
 //!   ambiguity data that the traceback cannot decode (`traceback_listed`), a taxid or a lookup of
@@ -189,8 +189,8 @@ use crate::report::sam::SamDocument;
 use crate::utils::dust::MaskedInterval;
 
 use super::{
-    record_title, x_debug_output, BlastnArgs, BlastnOutputFormat, QueryBatching, SubjectLetters,
-    SubjectRanges, SubjectSource,
+    x_debug_output, BlastnArgs, BlastnOutputFormat, QueryBatching, SubjectLetters, SubjectRanges,
+    SubjectSource,
 };
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_RPTSTREAM is a strict-set switch since
@@ -228,11 +228,10 @@ impl Off {
 /// The report values of a subject set's subjects that every batch's reports would make again
 /// (`post_process_hits_and_write`), made once: the tabular ids of every subject (`None` where
 /// LOSAT refuses one: each batch's report then makes them and refuses the subjects it reports,
-/// as without the switch), and for outfmt 0 the titles and, with `-lcase_masking`, the lowercase
+/// as without the switch), and for outfmt 0 with `-lcase_masking` the lowercase
 /// masks. None of them depends on the hit lists.
 pub(super) struct SubjectCache {
     pub(super) ids: Option<Vec<crate::algorithm::common::tabular::SubjectId>>,
-    pub(super) titles: Option<Vec<Arc<[u8]>>>,
     pub(super) masks: Option<Vec<Vec<MaskedInterval>>>,
 }
 
@@ -554,6 +553,7 @@ impl Stream {
             &mut start,
             &mut *outputs.diagnostics,
             archive,
+            None,
         )?;
         crate::report::ostream::sync_report()?;
         Ok(())
@@ -713,7 +713,6 @@ fn subject_cache(
                 })
                 .flatten();
             let pairwise = output_formats.iter().any(|format| format.is_pairwise());
-            let titles = pairwise.then(|| prepared.records.iter().map(record_title).collect());
             // The records as read with `-subject_loc` (never packed), else the searched ones.
             let masks = (pairwise && args.lcase_masking).then(|| {
                 let subject_records = match subject_ranges.records {
@@ -724,7 +723,7 @@ fn subject_cache(
                     .map(|index| subject_records.lowercase_masks(index))
                     .collect()
             });
-            Some(SubjectCache { ids, titles, masks })
+            Some(SubjectCache { ids, masks })
         }
         SubjectSource::Database(_) => None,
     }

@@ -69,8 +69,9 @@ fn protein<'a>(id: &'a str, letters: &'a [u8]) -> BioseqInput<'a> {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q a query"),
         title: b"q a query",
-        letters,
+        letters: crate::report::archive::bioseq::BioseqLetters::Ascii(letters),
         protein: true,
+        hist: false,
     }
 }
 

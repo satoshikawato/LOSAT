@@ -5,14 +5,18 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c
 
 use anyhow::{bail, Result};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ffi::c_void;
+use std::ops::{ControlFlow, Deref};
 use std::ptr::NonNull;
+use std::sync::OnceLock;
 
 use super::x_align_index::{x_add_distinct, x_contains, x_finish, XAlignIndexes};
 use crate::common::GapEditOp;
 use crate::sequence::packed_subject::SubjectNt;
+use crate::sequence::shared_letters::SharedLetters;
 use crate::stats::karlin_calc::calc_lambda_of_score_probs;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::{aa_char_to_ncbistdaa, BLASTAA_SIZE};
@@ -114,7 +118,8 @@ pub enum BlastCompoAlignmentContext {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:49-71
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub struct BlastCompoAlignment {
     pub score: i32,
     pub matrix_adjust_rule: EMatrixAdjustRule,
@@ -126,6 +131,31 @@ pub struct BlastCompoAlignment {
     pub frame: i32,
     pub context: Option<BlastCompoAlignmentContext>,
     pub next: Option<Box<BlastCompoAlignment>>,
+}
+
+// `Drop` and `Clone` walk the list in a loop: the ones that Rust derives call themselves once per
+// alignment, and about 700 calls filled the 512 kB of stack that WebKit gives a Worker on macOS.
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:126-144
+impl Drop for BlastCompoAlignment {
+    fn drop(&mut self) {
+        let mut next = self.next.take();
+        while let Some(mut align) = next {
+            next = align.next.take();
+        }
+    }
+}
+
+impl Clone for BlastCompoAlignment {
+    fn clone(&self) -> Self {
+        let mut head = *alignment_copy(self);
+        let mut tail = &mut head.next;
+        let mut current = self.next.as_deref();
+        while let Some(align) = current {
+            tail = &mut tail.insert(alignment_copy(align)).next;
+            current = align.next.as_deref();
+        }
+        head
+    }
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:97-112
@@ -147,22 +177,33 @@ pub struct BlastCompoSequenceRange {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:131-139
+/// A subject range owns its buffer (the default); a query is a [`BlastCompoQuerySequence`], its
+/// range in the redo a [`BlastCompoQueryRange`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlastCompoSequenceData {
-    pub buffer: Vec<u8>,
+pub struct BlastCompoSequenceData<B = Vec<u8>> {
+    pub buffer: B,
     pub data_offset: usize,
     pub length: i32,
 }
 
-impl BlastCompoSequenceData {
+/// A whole query, in the block it lies in: the query's frames, contexts and redo share it.
+pub type BlastCompoQuerySequence = BlastCompoSequenceData<SharedLetters>;
+
+/// The query letters of one window of the redo (`BlastCompoQueryInfo::redo_range`).
+pub type BlastCompoQueryRange<'q> = BlastCompoSequenceData<Cow<'q, [u8]>>;
+
+impl<B: Deref<Target = [u8]>> BlastCompoSequenceData<B> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:112-127
-    pub fn from_ncbistdaa(seq: &[u8]) -> Self {
+    pub fn from_ncbistdaa(seq: &[u8]) -> Self
+    where
+        B: From<Vec<u8>>,
+    {
         let mut buffer = Vec::with_capacity(seq.len() + 2);
         buffer.push(0);
         buffer.extend_from_slice(seq);
         buffer.push(0);
         Self {
-            buffer,
+            buffer: buffer.into(),
             data_offset: 1,
             length: seq.len() as i32,
         }
@@ -178,37 +219,32 @@ impl BlastCompoSequenceData {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1686-1696
     #[cfg(test)]
-    pub fn slice_range(&self, range: &BlastCompoSequenceRange) -> Self {
+    pub fn slice_range(&self, range: &BlastCompoSequenceRange) -> BlastCompoSequenceData {
         let begin = range.begin.max(0) as usize;
         let end = range.end.max(range.begin) as usize;
-        Self::from_ncbistdaa(&self.data()[begin..end])
+        BlastCompoSequenceData::from_ncbistdaa(&self.data()[begin..end])
     }
+}
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1704
-    pub fn copy_query_range_with_selenocysteine_fix(
-        orig_query: &BlastCompoSequenceData,
-        query_range: &BlastCompoSequenceRange,
-    ) -> Self {
-        let begin = usize::try_from(query_range.begin)
-            .expect("NCBI blast_kappa.c requires non-negative query_range.begin");
-        let end = usize::try_from(query_range.end)
-            .expect("NCBI blast_kappa.c requires non-negative query_range.end");
-        let query_len = end.saturating_sub(begin);
-        let mut buffer = vec![0u8; query_len + 2];
-        for (dst, &src) in buffer[1..1 + query_len]
-            .iter_mut()
-            .zip(orig_query.data()[begin..end].iter())
-        {
-            *dst = if src == 24 { 3 } else { src };
-        }
+impl BlastCompoQuerySequence {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2326-2328
+    /// A query's letters where they already are: `block` is the query with its sentinel byte (0)
+    /// on each side, shared as NCBI's `seq.data` points into the query block.
+    pub fn in_ncbistdaa_block(block: SharedLetters) -> Self {
+        let length = block
+            .len()
+            .checked_sub(2)
+            .expect("a query block holds a sentinel byte on each side of its letters");
+        debug_assert!(block[0] == 0 && block[length + 1] == 0);
         Self {
-            buffer,
+            buffer: block,
             data_offset: 1,
-            length: i32::try_from(query_len)
-                .expect("NCBI blast_kappa.c query range length must fit in Int4"),
+            length: i32::try_from(length).expect("a query length fits in Int4"),
         }
     }
+}
 
+impl BlastCompoSequenceData {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1638-1646
     pub fn fit_protein_range_in_place(&mut self, range: &BlastCompoSequenceRange) {
         let begin = usize::try_from(range.begin)
@@ -282,14 +318,52 @@ impl<'a> BlastCompoMatchingSequence<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlastCompoQueryInfo {
     pub origin: i32,
-    pub seq: BlastCompoSequenceData,
+    pub seq: BlastCompoQuerySequence,
     pub composition: BlastAminoAcidComposition,
     pub eff_search_space: f64,
     pub words: Option<Vec<u64>>,
+    /// `seq` with C for every U where it holds one, made by the first window that reads it
+    /// (`redo_range`).
+    pub without_selenocysteine: OnceLock<Option<BlastCompoQuerySequence>>,
+}
+
+impl BlastCompoQueryInfo {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1704
+    /// The query's letters in `range`, with C for U (Selenocysteine, 24). NCBI copies them for each
+    /// window; here a window of the whole query borrows them (the redo only reads them, and TBLASTN
+    /// holds the ranges of many windows at a time), and only a part of a query is copied.
+    pub fn redo_range(&self, range: &BlastCompoSequenceRange) -> BlastCompoQueryRange<'_> {
+        let whole = self
+            .without_selenocysteine
+            .get_or_init(|| {
+                let letters = self.seq.data();
+                letters.contains(&24).then(|| {
+                    let fixed: Vec<u8> = letters
+                        .iter()
+                        .map(|&letter| if letter == 24 { 3 } else { letter })
+                        .collect();
+                    BlastCompoQuerySequence::from_ncbistdaa(&fixed)
+                })
+            })
+            .as_ref()
+            .unwrap_or(&self.seq);
+        if range.begin == 0 && range.end == whole.length {
+            return BlastCompoSequenceData {
+                buffer: Cow::Borrowed(&whole.buffer),
+                data_offset: whole.data_offset,
+                length: whole.length,
+            };
+        }
+        let begin = usize::try_from(range.begin)
+            .expect("NCBI blast_kappa.c requires non-negative query_range.begin");
+        let end = usize::try_from(range.end)
+            .expect("NCBI blast_kappa.c requires non-negative query_range.end");
+        BlastCompoSequenceData::from_ncbistdaa(&whole.data()[begin..end])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:85-98
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct WindowInfo {
     pub query_range: BlastCompoSequenceRange,
     pub subject_range: BlastCompoSequenceRange,
@@ -334,8 +408,8 @@ impl BlastRedoAlignParams {
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/redo_alignment.h:214-236
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlastRedoRangeResult {
-    pub query: BlastCompoSequenceData,
+pub struct BlastRedoRangeResult<'q> {
+    pub query: BlastCompoQueryRange<'q>,
     pub subject: BlastCompoSequenceData,
     pub subject_maybe_biased: bool,
     /// `read_aa_composition(subject.data())`, computed once
@@ -369,7 +443,7 @@ impl Eq for XSubjectComposition {}
 // it (it was read from the same bytes by the same function),
 // otherwise read here.
 pub(crate) fn x_whole_subject_composition(
-    range: &BlastRedoRangeResult,
+    range: &BlastRedoRangeResult<'_>,
 ) -> BlastAminoAcidComposition {
     if let Some(stored) = &range.x_subject_composition {
         return stored.0.clone();
@@ -382,22 +456,21 @@ pub(crate) fn x_whole_subject_composition(
 // (blastp, blastx, tblastn) never set them, so the two fields and their function types are not
 // ported (P-V3b).
 pub type BlastCalcLambdaFn = fn(&[f64], i32, i32, f64) -> Result<f64>;
-pub type BlastGetRangeFn = for<'seq> fn(
+pub type BlastGetRangeFn = for<'seq, 'q> fn(
     &BlastCompoMatchingSequence<'seq>,
     &BlastCompoSequenceRange,
-    &BlastCompoSequenceData,
+    &'q BlastCompoQueryInfo,
     &BlastCompoSequenceRange,
-    Option<&[u64]>,
     &BlastCompoAlignment,
     bool,
     bool,
     &BlastRedoAlignParams,
-) -> Result<BlastRedoRangeResult>;
+) -> Result<BlastRedoRangeResult<'q>>;
 pub type BlastRedoOneAlignmentFn = fn(
     &BlastCompoAlignment,
     EMatrixAdjustRule,
     Option<&AdjustedProteinMatrix>,
-    &BlastCompoSequenceData,
+    &BlastCompoQueryRange<'_>,
     &BlastCompoSequenceRange,
     i32,
     &BlastCompoSequenceData,
@@ -412,7 +485,8 @@ pub struct BlastRedoAlignCallbacks {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1101-1292
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct BlastRedoOneMatchResult {
     pub alignments_by_query: Vec<Option<Box<BlastCompoAlignment>>>,
     pub pvalue_for_this_pair: Option<f64>,
@@ -928,7 +1002,7 @@ pub(crate) fn windows_from_translated_query_aligns(
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:906-938
 pub(crate) fn translated_query_composition(
-    query: &BlastCompoSequenceData,
+    query: &BlastCompoQueryRange<'_>,
     range: &BlastCompoSequenceRange,
     align: &BlastCompoAlignment,
 ) -> Result<BlastAminoAcidComposition> {
@@ -1021,17 +1095,16 @@ fn mask_translated_subject_seg(translation: &mut [u8]) -> Result<bool> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1475-1552,1677-1704
-pub fn translated_subject_get_range<'seq>(
+pub fn translated_subject_get_range<'seq, 'q>(
     matching_seq: &BlastCompoMatchingSequence<'seq>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoSequenceData,
+    query_info: &'q BlastCompoQueryInfo,
     query_range: &BlastCompoSequenceRange,
-    query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
     should_test_identical: bool,
     subject_maybe_biased: bool,
     params: &BlastRedoAlignParams,
-) -> Result<BlastRedoRangeResult> {
+) -> Result<BlastRedoRangeResult<'q>> {
     if !params.subject_is_translated || params.query_is_translated {
         bail!("TBLASTN translated range requires protein query and translated subject");
     }
@@ -1039,8 +1112,7 @@ pub fn translated_subject_get_range<'seq>(
         .genetic_code_id
         .ok_or_else(|| anyhow::anyhow!("TBLASTN translated range requires subject genetic code"))?;
     let genetic_code = GeneticCode::try_from_id(code_id).map_err(anyhow::Error::msg)?;
-    let query =
-        BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(orig_query, query_range);
+    let query = query_info.redo_range(query_range);
     let translated =
         translated_subject_window_sequence(matching_seq.nucleotides, subject_range, &genetic_code)?;
     let mut subject = BlastCompoSequenceData {
@@ -1055,9 +1127,9 @@ pub fn translated_subject_get_range<'seq>(
             || !test_near_identical(
                 &subject,
                 subject_range.begin,
-                &query,
+                query.data(),
                 query_range.begin,
-                query_words,
+                query_info.words.as_deref(),
                 align,
             ))
     {
@@ -1319,6 +1391,8 @@ fn extend_left<Q: WalkLetters>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1124-1204
+// Always inlined, as `near_identical_ends`.
+#[inline(always)]
 fn find_num_identical<Q: WalkLetters, W: WalkWords>(
     query_seq: Q,
     query_hashes: W,
@@ -1363,6 +1437,7 @@ fn find_num_identical<Q: WalkLetters, W: WalkWords>(
 /// The loop of `s_FindNumIdentical`, on `query_seq` and `subject_seq` of at least the word size.
 /// `find` gets the subject position, whether the hash loop must hash the word afresh, and the query
 /// positions to test in order; it returns the first of them whose word equals the subject's.
+#[inline(always)]
 fn num_identical_by<Q: WalkLetters>(
     query_seq: Q,
     subject_seq: &[u8],
@@ -1422,6 +1497,7 @@ fn num_identical_by<Q: WalkLetters>(
 /// table slice would start at. A hash is its word's letters in 5 bits each and residues are below
 /// 32, so two hashes are equal exactly where the 8 letters are; the table's last entry is the one
 /// its loop leaves 0 (`build_query_word_hashes`), equal only to a subject word of 8 letters 0.
+#[inline(always)]
 fn x_find_num_identical_on_residues(
     query_seq: &[u8],
     word_residues: &[u8],
@@ -1461,36 +1537,31 @@ fn x_find_num_identical_on_residues(
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1312
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1339
 pub fn test_near_identical(
     seq_data: &BlastCompoSequenceData,
     seq_offset: i32,
-    query_data: &BlastCompoSequenceData,
+    query: &[u8],
     query_offset: i32,
     query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
 ) -> bool {
-    near_identical_by(
-        seq_data,
-        seq_offset,
-        query_data.data(),
-        query_offset,
-        align,
-        |query_word_start, query_seq, subject_seq| {
-            let query_words = query_words.unwrap_or(&[]);
-            let query_word_slice = if query_word_start <= query_words.len() {
-                &query_words[query_word_start..]
-            } else {
-                &[]
-            };
-            find_num_identical(
-                query_seq,
-                query_word_slice,
-                subject_seq,
-                NEAR_IDENTICAL_MAX_SHIFT,
-            )
-        },
-    )
+    let middle = match near_identical_ends(seq_data, seq_offset, query, query_offset, align) {
+        ControlFlow::Continue(middle) => middle,
+        ControlFlow::Break(answer) => return answer,
+    };
+    let query_words = query_words.unwrap_or(&[]);
+    let query_word_slice = if middle.query_word_start <= query_words.len() {
+        &query_words[middle.query_word_start..]
+    } else {
+        &[]
+    };
+    middle.near_identical(find_num_identical(
+        middle.query_seq,
+        query_word_slice,
+        middle.subject_seq,
+        NEAR_IDENTICAL_MAX_SHIFT,
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1322-1333 (see
@@ -1501,35 +1572,31 @@ pub fn test_near_identical(
 pub(crate) fn x_test_near_identical_on_residues(
     seq_data: &BlastCompoSequenceData,
     seq_offset: i32,
-    query_data: &BlastCompoSequenceData,
+    query_data: &BlastCompoQueryRange<'_>,
     query_offset: i32,
     query_context: &[u8],
     align: &BlastCompoAlignment,
 ) -> bool {
-    near_identical_by(
-        seq_data,
-        seq_offset,
-        query_data.data(),
-        query_offset,
-        align,
-        |query_word_start, query_seq, subject_seq| {
-            // The table has `length - word size + 1` entries; a start past them leaves no slice.
-            let entries = (query_context.len() + 1).saturating_sub(NEAR_IDENTICAL_WORD_SIZE);
-            let table_entries = entries.saturating_sub(query_word_start);
-            x_find_num_identical_on_residues(
-                query_seq,
-                query_context.get(query_word_start..).unwrap_or(&[]),
-                table_entries,
-                // Entry 0 is hashed even in a table of one entry.
-                entries > 1,
-                subject_seq,
-                NEAR_IDENTICAL_MAX_SHIFT,
-            )
-        },
-    )
+    let query = query_data.data();
+    let middle = match near_identical_ends(seq_data, seq_offset, query, query_offset, align) {
+        ControlFlow::Continue(middle) => middle,
+        ControlFlow::Break(answer) => return answer,
+    };
+    // The table has `length - word size + 1` entries; a start past them leaves no slice.
+    let entries = (query_context.len() + 1).saturating_sub(NEAR_IDENTICAL_WORD_SIZE);
+    let table_entries = entries.saturating_sub(middle.query_word_start);
+    middle.near_identical(x_find_num_identical_on_residues(
+        middle.query_seq,
+        query_context.get(middle.query_word_start..).unwrap_or(&[]),
+        table_entries,
+        // Entry 0 is hashed even in a table of one entry.
+        entries > 1,
+        middle.subject_seq,
+        NEAR_IDENTICAL_MAX_SHIFT,
+    ))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1312
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1339
 /// `test_near_identical` with the query's copy and words of an RPS-BLAST redo (`NearIdenticalCopy`:
 /// the profile's letters, which can be fewer than the columns of its preliminary alignments): the
 /// same walk, its reads past the copy or the words reported by `copy` instead of panicking.
@@ -1540,41 +1607,66 @@ pub(crate) fn test_near_identical_on_copy(
     query_offset: i32,
     align: &BlastCompoAlignment,
 ) -> bool {
-    near_identical_by(
-        seq_data,
-        seq_offset,
-        copy.letters(),
-        query_offset,
-        align,
-        |query_word_start, query_seq, subject_seq| {
-            find_num_identical(
-                query_seq,
-                copy.words_from(query_word_start),
-                subject_seq,
-                NEAR_IDENTICAL_MAX_SHIFT,
-            )
-        },
-    )
+    let query = copy.letters();
+    let middle = match near_identical_ends(seq_data, seq_offset, query, query_offset, align) {
+        ControlFlow::Continue(middle) => middle,
+        ControlFlow::Break(answer) => return answer,
+    };
+    middle.near_identical(find_num_identical(
+        middle.query_seq,
+        copy.words_from(middle.query_word_start),
+        middle.subject_seq,
+        NEAR_IDENTICAL_MAX_SHIFT,
+    ))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1312
-/// The statements of `s_TestNearIdentical` on the query letters `query` (NCBI's query data
-/// pointer, from its first letter); `find_identical` is its call of `s_FindNumIdentical` (the query words'
-/// start, the query's middle part, the subject's middle slice).
-fn near_identical_by<Q: WalkLetters>(
-    seq_data: &BlastCompoSequenceData,
+/// What is left of `s_TestNearIdentical` between its two extensions (`near_identical_ends`): the
+/// arguments of its call of `s_FindNumIdentical`, and the counts of its answer.
+struct NearIdenticalMiddle<'s, Q> {
+    /// The first word of the query's middle part.
+    query_word_start: usize,
+    query_seq: Q,
+    subject_seq: &'s [u8],
+    /// The identities of the two extensions.
+    num_identical: usize,
+    align_len: usize,
+}
+
+impl<Q> NearIdenticalMiddle<'_, Q> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1322-1333
+    //
+    // If the remaining middle slice is shorter than the 8-mer word size,
+    // `s_FindNumIdentical` returns 0 and NCBI still evaluates the final
+    // identity fraction. Do not convert a missing or exhausted hash slice
+    // into an immediate `false`.
+    /// The answer of `s_TestNearIdentical` with `middle_identical` from `s_FindNumIdentical`.
+    #[inline(always)]
+    fn near_identical(&self, middle_identical: usize) -> bool {
+        let num_identical = self.num_identical + middle_identical;
+        (num_identical as f64) / (self.align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1258-1320
+/// The statements of `s_TestNearIdentical` before its call of `s_FindNumIdentical`, on the query
+/// letters `query` (NCBI's query data pointer, from its first letter): its answer when it ends
+/// there, else the middle.
+// Always inlined, as are its find functions: each caller then holds the walk but its two
+// extensions. A closure for the call was inlined in some builds and not in others.
+#[inline(always)]
+fn near_identical_ends<'s, Q: WalkLetters>(
+    seq_data: &'s BlastCompoSequenceData,
     seq_offset: i32,
     query: Q,
     query_offset: i32,
     align: &BlastCompoAlignment,
-    find_identical: impl FnOnce(usize, Q, &[u8]) -> usize,
-) -> bool {
+) -> ControlFlow<bool, NearIdenticalMiddle<'s, Q>> {
     let q_start_i32 = align.query_start - query_offset;
     let q_end_i32 = align.query_end - query_offset - 1;
     let s_start_i32 = align.match_start - seq_offset;
     let s_end_i32 = align.match_end - seq_offset - 1;
     if q_start_i32 < 0 || q_end_i32 < q_start_i32 || s_start_i32 < 0 || s_end_i32 < s_start_i32 {
-        return false;
+        return ControlFlow::Break(false);
     }
 
     let q_start = q_start_i32 as usize;
@@ -1583,22 +1675,24 @@ fn near_identical_by<Q: WalkLetters>(
     let s_end = s_end_i32 as usize;
 
     if s_end >= seq_data.data().len() || q_start > q_end || s_start > s_end {
-        return false;
+        return ControlFlow::Break(false);
     }
     let Some(query_seq) = query.window(q_start, q_end) else {
-        return false;
+        return ControlFlow::Break(false);
     };
 
     let subject_seq = &seq_data.data()[s_start..=s_end];
     let align_len = query_seq.len().min(subject_seq.len());
     if align_len == 0 {
-        return false;
+        return ControlFlow::Break(false);
     }
 
     let (mut num_identical, query_right_len, subject_right_len, _) =
         extend_right(query_seq, subject_seq, NEAR_IDENTICAL_MAX_SHIFT);
     if query_right_len >= query_seq.len() || subject_right_len >= subject_seq.len() {
-        return (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL;
+        return ControlFlow::Break(
+            (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL,
+        );
     }
 
     let (left_identical, query_left_len, subject_left_len, _) = extend_left(
@@ -1610,22 +1704,18 @@ fn near_identical_by<Q: WalkLetters>(
     if query_left_len + query_right_len >= query_seq.len()
         || subject_left_len + subject_right_len >= subject_seq.len()
     {
-        return (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL;
+        return ControlFlow::Break(
+            (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL,
+        );
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1322-1333
-    //
-    // If the remaining middle slice is shorter than the 8-mer word size,
-    // `s_FindNumIdentical` returns 0 and NCBI still evaluates the final
-    // identity fraction. Do not convert a missing or exhausted hash slice
-    // into an immediate `false`.
-    num_identical += find_identical(
-        q_start + query_right_len,
-        query_seq.range(query_right_len, query_seq.len() - query_left_len),
-        &subject_seq[subject_right_len..subject_seq.len() - subject_left_len],
-    );
-
-    (num_identical as f64) / (align_len as f64) > MIN_FRACTION_NEAR_IDENTICAL
+    ControlFlow::Continue(NearIdenticalMiddle {
+        query_word_start: q_start + query_right_len,
+        query_seq: query_seq.range(query_right_len, query_seq.len() - query_left_len),
+        subject_seq: &subject_seq[subject_right_len..subject_seq.len() - subject_left_len],
+        num_identical,
+        align_len,
+    })
 }
 
 /// The query letters that the near-identical walk reads (`s_TestNearIdentical`,
@@ -1893,10 +1983,10 @@ struct XLaneRangeKey {
 
 // No NCBI counterpart: removes and returns the `get_range` result made ahead for this call, if any;
 // it does not change any value NCBI computes.
-fn x_take_lane_range(
-    ranges: &mut Vec<(XLaneRangeKey, BlastRedoRangeResult)>,
+fn x_take_lane_range<'q>(
+    ranges: &mut Vec<(XLaneRangeKey, BlastRedoRangeResult<'q>)>,
     key: XLaneRangeKey,
-) -> Option<BlastRedoRangeResult> {
+) -> Option<BlastRedoRangeResult<'q>> {
     let position = ranges.iter().position(|(stored, _)| *stored == key)?;
     Some(ranges.swap_remove(position).1)
 }
@@ -1922,15 +2012,15 @@ const X_LANES_PREFETCH_INPUTS: usize = 64;
 // computes.
 /// Returns the first window not covered.
 #[allow(clippy::too_many_arguments)]
-fn x_newton_lanes_prefetch_windows<'seq>(
+fn x_newton_lanes_prefetch_windows<'seq, 'q>(
     windows: &[WindowInfo],
     first_window: usize,
     params: &BlastRedoAlignParams,
     matching_seq: &BlastCompoMatchingSequence<'seq>,
-    query_infos: &[BlastCompoQueryInfo],
+    query_infos: &'q [BlastCompoQueryInfo],
     callbacks: &BlastRedoAlignCallbacks,
     composition_workspace: &BlastCompositionWorkspace,
-    ranges: &mut Vec<(XLaneRangeKey, BlastRedoRangeResult)>,
+    ranges: &mut Vec<(XLaneRangeKey, BlastRedoRangeResult<'q>)>,
 ) -> usize {
     let mut inputs = Vec::new();
     let mut shared_q = None;
@@ -1974,9 +2064,8 @@ fn x_newton_lanes_prefetch_windows<'seq>(
                 let Ok(next_range) = (callbacks.get_range)(
                     matching_seq,
                     &window.subject_range,
-                    &query_info.seq,
+                    query_info,
                     &window.query_range,
-                    query_info.words.as_deref(),
                     window_align_head,
                     near_identical,
                     subject_maybe_biased,
@@ -2098,7 +2187,7 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
         crate::utils::xreach::x_reach!("LOSAT_X_NEWTONLANES", x_lanes_on);
     }
     let mut x_next_prefetch = 0usize;
-    let mut x_lane_ranges: Vec<(XLaneRangeKey, BlastRedoRangeResult)> = Vec::new();
+    let mut x_lane_ranges: Vec<(XLaneRangeKey, BlastRedoRangeResult<'_>)> = Vec::new();
 
     for (window_index, window) in windows.iter().enumerate() {
         // No NCBI counterpart: Newton lanes prefetch (see above); it does not change any value NCBI
@@ -2131,7 +2220,7 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
         let Some(window_align_head) = window.align.as_deref() else {
             continue;
         };
-        let mut range_result: Option<BlastRedoRangeResult> = None;
+        let mut range_result: Option<BlastRedoRangeResult<'_>> = None;
         let mut old_near_identical = false;
         let mut subject_maybe_biased = true;
         let mut hsp_index = 0usize;
@@ -2178,9 +2267,8 @@ pub(crate) fn blast_redo_one_match_with_workspace_queries_and_matrix<'seq>(
                     (callbacks.get_range)(
                         matching_seq,
                         &window.subject_range,
-                        &query_info.seq,
+                        query_info,
                         &window.query_range,
-                        query_info.words.as_deref(),
                         window_align_head,
                         near_identical,
                         subject_maybe_biased,

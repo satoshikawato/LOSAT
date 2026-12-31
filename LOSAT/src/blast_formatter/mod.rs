@@ -7,6 +7,9 @@
 
 mod archive;
 mod archive_out;
+mod archive_places;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
 mod formatter_options;
 mod formatting;
 mod loader_bioseq;
@@ -18,6 +21,7 @@ pub(crate) mod refusals;
 mod sam_archive;
 mod search_program;
 mod structured;
+mod subject_scope;
 mod tabular;
 
 use std::ffi::{OsStr, OsString};

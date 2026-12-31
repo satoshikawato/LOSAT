@@ -9,9 +9,9 @@ command-WASI builds. This check compares, and prints as JSON:
   change embedded source paths and no code generation);
 - the version of every dependency that both Cargo.lock files contain;
 - the link arguments: the adapter has no build script of its own (no `build` key and no
-  web/adapter/build.rs, which Cargo would find by itself), so its cdylib gets the
-  reactor start-up (`crt1-reactor.o`, `--entry=_initialize`) from LOSAT/build.rs through
-  the `losat` dependency, exactly as LOSAT's own reactors do;
+  web/adapter/build.rs, which Cargo would find by itself) that could add any: its cdylib
+  gets the reactor start-up (`crt1-reactor.o`, `--entry=_initialize`) from
+  build_reactors.py, as LOSAT's own reactors do from LOSAT/tests/build_wasi_artifacts.py;
 - that no other Cargo configuration applies: no `.cargo/config[.toml]` in the parent
   directories of either crate or in CARGO_HOME, and no profile, build or rustflags
   environment variable (Cargo reads all of these in addition to the compared files).

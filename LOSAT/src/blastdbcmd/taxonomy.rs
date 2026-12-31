@@ -109,12 +109,15 @@ pub(super) fn tax_id_list(
         if let Some(taxonomy) = &taxonomy {
             let descendants = taxonomy.descendants(taxid).map_err(|error| {
                 // An error of SQLite's step (a read that fails, a damaged file): the statement's
-                // destructor posts it, then the step's exception ends the run
-                // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3; line RL4 probe
-                // idxtext_dbcmd: exit status 255).
+                // destructor posts it, then the step's exception ends the run; of the prepare (no
+                // table `TaxidInfo`): its exception alone (`tax_sqlite::QueryReadFailure`; review
+                // 1 of line WQA D18b, L3; line RL4 probes idxtext_dbcmd and tine1_idxempty: exit
+                // status 255).
                 if let Some(failure) = QueryReadFailure::of(&error) {
-                    diag.write_text(&failure.finalize_post("blastdbcmd"));
-                    return Ended(database_error(diag, SeqDbError::Ncbi(failure.step())));
+                    if let Some(post) = failure.finalize_post("blastdbcmd") {
+                        diag.write_text(&post);
+                    }
+                    return Ended(database_error(diag, SeqDbError::Ncbi(failure.exception())));
                 }
                 let reason = match error {
                     ReadError::Format(reason) => reason,

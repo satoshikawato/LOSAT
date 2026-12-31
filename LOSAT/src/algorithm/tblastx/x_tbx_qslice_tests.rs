@@ -1,14 +1,15 @@
 use super::*;
+use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
-fn frame(frame: i8, residues: &[u8]) -> QueryFrame {
+fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     let mut aa_seq = Vec::with_capacity(residues.len() + 2);
     aa_seq.push(0);
     aa_seq.extend_from_slice(residues);
     aa_seq.push(0);
-    QueryFrame {
+    Frame {
         frame,
-        aa_seq,
+        aa_seq: aa_seq.into(),
         aa_seq_nomask: None,
         aa_len: residues.len(),
         orig_len: residues.len() * 3 + 2,
@@ -234,8 +235,11 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
             .flat_map(|f| f.aa_seq[1..f.aa_len + 1].to_vec())
             .collect();
         let s_len = 300 + rng.below(600) as usize;
-        let s_frames: Vec<QueryFrame> = if case % 4 == 3 {
-            frames.clone()
+        let s_frames: Vec<OwnedFrame> = if case % 4 == 3 {
+            frames
+                .iter()
+                .map(|f| frame(f.frame, &f.aa_seq[1..=f.aa_len]))
+                .collect()
         } else {
             [1i8, 2, 3, -1, -2, -3]
                 .iter()
@@ -301,7 +305,11 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
             passed: None,
             subject_besthit: false,
         };
-        let mut scratch = XScratch::new(false);
+        // A table that units before filled, every other pair of cases near the limit of its offset;
+        // the reference scan of a unit starts on a fresh one.
+        let longest = s_frames.iter().map(|f| f.aa_len).max().unwrap_or(0);
+        let near_limit = case / 2 % 2 == 1;
+        let mut scratch = XScratch::x_used(&pp.groups, longest, window, near_limit, || rng.next());
         for (f, s_frame) in s_frames.iter().enumerate() {
             let offset = if case % 2 == 1 { s_frame.aa_len / 3 } else { 0 };
             let chunk = SubjectChunk {
@@ -317,14 +325,9 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
                 }
                 let unit = pp.x_unit(&inp, f, 0, chunk, g);
                 let mut reference: Vec<InitHSP> = Vec::new();
-                pp.scan_unit::<_, _, false>(
-                    &unit,
-                    &inp,
-                    &mut scratch,
-                    &mut reference,
-                    &mut XNoProbe,
-                );
-                let reference_diag = scratch.diag.clone();
+                let mut fresh = XScratch::new(false);
+                pp.scan_unit::<_, _, false>(&unit, &inp, &mut fresh, &mut reference, &mut XNoProbe);
+                let left = fresh.x_left(chunk.length, window);
                 reference.x_sort();
                 for sliced in [&pp.sliced.as_ref().unwrap()[g], &filtered[g]] {
                     let mut plain: Vec<Vec<InitHSP>> = Vec::new();
@@ -370,7 +373,7 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
                             );
                         }
                         assert!(
-                            scratch.diag == reference_diag,
+                            scratch.x_left(chunk.length, window) == left,
                             "case {case} frame {f} group {g} variant {variant}: table"
                         );
                         if variant < 4 {
@@ -435,4 +438,201 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
     // cases' chunks start inside the frame) never.
     assert!(0 < whole_units && whole_units < units);
     assert_eq!(sent_units, if on { whole_units } else { 0 });
+}
+
+/// The loops of the unit path that `scan_by` runs; 11: the units of a chunk on one table
+/// (`x_scan_in_order`).
+const LOOPS: usize = 12;
+
+// No NCBI counterpart: one scan of `unit` on `scratch` by each hit loop, on the masked table where
+// `pp.mask_rule` gives one (not the scan in slices, which has none).
+fn scan_by(
+    pp: &XPairPar,
+    form: usize,
+    unit: &XUnit,
+    inp: &XSubject<'_>,
+    scratch: &mut XScratch,
+) -> Vec<InitHSP> {
+    let mut got: Vec<InitHSP> = Vec::new();
+    let sliced = &pp.sliced.as_ref().expect("the slices")[unit.g];
+    let no = &mut XNoProbe;
+    match form {
+        0 => pp.scan_unit_hits::<_, XNoProbe, false, false, false, 0>(
+            unit, inp, scratch, &mut got, no,
+        ),
+        1 => pp
+            .scan_unit_hits::<_, XNoProbe, true, false, false, 0>(unit, inp, scratch, &mut got, no),
+        2 => pp
+            .scan_unit_hits::<_, XNoProbe, false, true, false, 0>(unit, inp, scratch, &mut got, no),
+        3 => {
+            pp.scan_unit_hits::<_, XNoProbe, true, true, true, 0>(unit, inp, scratch, &mut got, no)
+        }
+        4 => {
+            pp.scan_unit_batched_hits::<_, false, false, false, 0>(unit, inp, scratch, &mut got, 5);
+        }
+        5 => {
+            pp.scan_unit_batched_hits::<_, true, true, true, 0>(
+                unit, inp, scratch, &mut got, BATCH,
+            );
+        }
+        6 => scan_sliced_variant::<_, _, 0>(pp, 0, sliced, unit, inp, scratch, &mut got),
+        7 => scan_sliced_variant::<_, _, 0>(pp, 2, sliced, unit, inp, scratch, &mut got),
+        8 => scan_sliced_variant::<_, _, 0>(pp, 5, sliced, unit, inp, scratch, &mut got),
+        9 => scan_sliced_variant::<_, _, 0>(pp, 7, sliced, unit, inp, scratch, &mut got),
+        10 if pp.x_unit_sent(unit, inp) => {
+            pp.scan_unit_hits::<_, XNoProbe, true, true, true, 3>(unit, inp, scratch, &mut got, no)
+        }
+        10 => got = scan_by(pp, 3, unit, inp, scratch),
+        _ => {
+            let units: Vec<XUnit> = (0..pp.groups.len())
+                .map(|g| pp.x_unit(inp, unit.f, 0, unit.chunk, g))
+                .collect();
+            let mut lists: Vec<Vec<InitHSP>> = units.iter().map(|_| Vec::new()).collect();
+            pp.x_scan_in_order(&units, inp, scratch, &mut lists);
+            got = lists.concat();
+        }
+    }
+    got
+}
+
+// No NCBI counterpart: the claim of `XScratch::table`. One scratch kept over a run of random units
+// (frame, group, chunk start and length down to less than a word, masked and unmasked tables, every
+// hit loop) gives each unit the init HSPs, in their order, and the cells of a fresh scratch; every
+// other case starts near the limit of the offset, so that `table` clears the cells on the way.
+// Control: a kept table whose offset does not grow gives other lists, so the units do meet the
+// cells that others left.
+#[test]
+fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
+    let alphabets = [aa("ACDEKLMNPQRSTVWY"), aa("AKLE"), aa("ACW")];
+    let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
+    let serial = crate::utils::threading::SearchPool::x_serial();
+    let mut rng = Rng(0x6b65_7074_7ab1_e001);
+    let (mut saved, mut masked_units, mut control_differs) = (0usize, 0usize, 0usize);
+    let mut by_form = [0usize; LOOPS];
+    for case in 0..6 {
+        let abc = &alphabets[case % 3];
+        let frames: Vec<QueryFrame> = [1i8, 2, 3, -1, -2, -3]
+            .iter()
+            .map(|&f| {
+                let len = 20 + rng.below(140) as usize;
+                frame(f, &residues(&mut rng, len, abc, &[]))
+            })
+            .collect();
+        let source: Vec<u8> = frames
+            .iter()
+            .flat_map(|f| f.aa_seq[1..f.aa_len + 1].to_vec())
+            .collect();
+        let s_frames: Vec<OwnedFrame> = [1i8, 2, 3, -1, -2, -3]
+            .iter()
+            .map(|&f| {
+                let len = 100 + rng.below(600) as usize;
+                frame(f, &residues(&mut rng, len, abc, &source))
+            })
+            .collect();
+        let queries = [frames];
+        let (lookup, contexts) = build_ncbi_lookup(&queries, 11, &params, true);
+        let starts = group_starts(&contexts, X_MAX_GROUPS);
+        let spans = x_group_spans(&contexts, &starts);
+        let parts = x_partition(&spans, 50, 0)
+            .unwrap_or_else(|| spans.iter().map(|&(a, _)| vec![a]).collect());
+        let q = XPairLutQuery::x_prepare_for(&queries, 11, true, ScoringMatrix::Blosum62, 3)
+            .expect("direct builder");
+        let sliced = lut_direct_sliced(&q, &starts, &parts, &serial, false).expect("groups");
+        let cutoff_scores: Vec<i32> = (0..contexts.len())
+            .map(|i| 10 + (i as i32 % 4) * 3)
+            .collect();
+        let x_dropoff_per_context: Vec<i32> = (0..contexts.len())
+            .map(|i| [7, 16, 30, 200][i % 4])
+            .collect();
+        let mut pp = XPairPar {
+            groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+            stub: false,
+            sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
+            sc: Blosum62Score,
+            sliced: Some(sliced),
+            mask_rule: None,
+            extents: x_group_extents(&contexts, X_MAX_GROUPS),
+            ctx_of: x_ctx_table(&lookup, true),
+        };
+        let window = [40, 3 + BATCH as i32, 64][case / 2];
+        let inp = XSubject {
+            s_frames_preliminary: &s_frames,
+            s_frames: &s_frames,
+            contexts: &contexts,
+            cutoff_scores: &cutoff_scores,
+            x_dropoff_per_context: &x_dropoff_per_context,
+            window,
+            wordsize: 3,
+            s_idx: 0,
+            s_len: 999,
+            failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
+            passed: None,
+            subject_besthit: false,
+        };
+        let near_limit = case % 2 == 1;
+        // `x_scan_in_order`'s table covers every group: the used table is wider than any unit's.
+        let longest = 700 + source.len();
+        let mut kept = XScratch::x_used(&pp.groups, longest, window, near_limit, || rng.next());
+        let mut not_grown = XScratch::new(false);
+        let mut resets = 0usize;
+        for step in 0..120 {
+            let g = rng.below(pp.groups.len() as u64) as usize;
+            if pp.groups[g].lookup.longest_chain <= 0 {
+                continue;
+            }
+            let f = rng.below(6) as usize;
+            let whole = s_frames[f].aa_len;
+            let (offset, length) = match rng.below(4) {
+                0 => (0, whole),
+                1 => (rng.below(20) as usize, rng.below(8) as usize),
+                _ => {
+                    let offset = rng.below(whole as u64) as usize;
+                    (offset, 1 + rng.below((whole - offset) as u64) as usize)
+                }
+            };
+            let chunk = SubjectChunk {
+                offset,
+                length,
+                overlap: 0,
+                ncbi_length: length as i32,
+                overlap_past_list: false,
+            };
+            pp.mask_rule = (rng.below(2) == 0).then_some(XMaskRule {
+                max_cells: usize::MAX,
+                ratio: 1,
+                band_cells: None,
+            });
+            let unit = pp.x_unit(&inp, f, 0, chunk, g);
+            masked_units += usize::from(pp.x_unit_mask(&unit, window).is_some());
+            let form = rng.below(LOOPS as u64) as usize;
+            let mut fresh = XScratch::new(false);
+            let want = scan_by(&pp, form, &unit, &inp, &mut fresh);
+            let before = kept.next_offset;
+            let got = scan_by(&pp, form, &unit, &inp, &mut kept);
+            resets += usize::from(kept.next_offset < before);
+            assert_eq!(got, want, "case {case} step {step} form {form}: records");
+            if length >= 3 {
+                assert_eq!(
+                    kept.x_left(length, window),
+                    fresh.x_left(length, window),
+                    "case {case} step {step} form {form}: table"
+                );
+            } else {
+                assert_eq!(kept.next_offset, before, "a chunk without a word");
+            }
+            saved += want.len();
+            by_form[form] += want.len();
+            not_grown.next_offset = window;
+            let stale = scan_by(&pp, 0, &unit, &inp, &mut not_grown);
+            let plain = scan_by(&pp, 0, &unit, &inp, &mut XScratch::new(false));
+            control_differs += usize::from(stale != plain);
+        }
+        // Cleared on the way in the cases near the limit only.
+        assert_eq!(resets > 0, near_limit, "case {case}: {resets} resets");
+        assert!(resets <= 1 && kept.next_offset < i32::MAX / 8);
+    }
+    assert!(saved > 1_000, "saved {saved}");
+    assert!(by_form.iter().all(|&n| n > 0), "saved by loop {by_form:?}");
+    assert!(masked_units > 50, "masked units {masked_units}");
+    assert!(control_differs > 10, "control differs {control_differs}");
 }

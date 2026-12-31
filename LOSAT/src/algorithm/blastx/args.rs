@@ -184,10 +184,10 @@ pub struct BlastxArgs {
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     /// The settings by which a search of the library or of LOSAT Web looks up the file of an
     /// unknown matrix (`ResolvedOptions::find_matrix_file`), from its run's application start: set
-    /// for a `-subject` search whose ungapped `-matrix` NCBI's tables do not have
-    /// (`unknown_matrix_name`) by `api::start::give_subject_matrix_search` (`api::run`'s call and
-    /// LOSAT Web's run) and by `run_local_database`; `None` for the command line, which looks it up
-    /// with its own settings (`native::run`). Not a public option.
+    /// for a `-subject` search whose ungapped `-matrix` NCBI looks for as a file by
+    /// `api::start::give_subject_matrix_search` (`api::run`'s call and LOSAT Web's run) and by
+    /// `run_local_database`; `None` for the command line, which looks it up with its own settings
+    /// (`native::run`). Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     /// The position in the whole input of the first of these records, where the library searches
     /// each query batch as a call of its own (`api::run_batches`); 0 on the command line, whose
@@ -287,6 +287,17 @@ impl BlastxArgs {
 /// query batches (`native::run_query_batches`) is this search's, once per run; nothing of BLASTX's
 /// own search runs. It is a trait of BLASTX's so that BLASTX does not depend on the RPS engine.
 pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+    /// Puts the scoring of the `.aux` of `database` in place of the defaults of `options`, as
+    /// rpsblast's `rps_hooks::take_scoring`, once per run where the database opens (a run that
+    /// ends at the check of the XInclude formats opens no RPS file). Returns the search with
+    /// `matrix_search`, where NCBI looks for the file of a matrix that its tables do not have.
+    fn take_scoring(
+        &self,
+        options: &mut ResolvedOptions,
+        database: &super::database::BlastxDatabase,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
+    ) -> std::sync::Arc<dyn RpsTblastnSearch>;
     /// The run's search over `database`, once per run before the first byte of the reports
     /// (`native::run_inner`): LOSAT's refusals of the database's files and of the options come
     /// there, NCBI's own errors of the files where NCBI's search of a batch raises them.
@@ -301,15 +312,19 @@ pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
     /// `native::run_query_batches` of RPSTBLASTN: the query batches of `read`, searched against
     /// the profile volumes of `database`, each handed to `take` (the search strategy's request,
     /// before its search, and NCBI's posts of the bytes replaced in it to the diagnostics, after
-    /// the batch's reader messages) and to `render` in the reader's order. Returns the number of
-    /// queries reported.
+    /// the batch's reader messages) and to `render` in the reader's order. `diagnostics`: the
+    /// stream, and the handle of the run's BLAST archive, which saves the stream's posts and not
+    /// NCBI's standard error lines of a failed batch. Returns the number of queries reported.
     #[allow(clippy::too_many_arguments)]
     fn run_query_batches(
         &self,
         options: &ResolvedOptions,
         database: Option<&super::database::BlastxDatabase>,
         read: &mut super::native::QueryBatchReader<'_>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: (
+            &mut dyn std::io::Write,
+            Option<&crate::report::archive::ArchiveHandle>,
+        ),
         search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
         render: &mut super::native::BatchRender<'_>,
         take: &mut dyn FnMut(
@@ -496,6 +511,15 @@ impl ResolvedOptions {
         }
     }
 
+    /// The format as `common::database::TitleReads::of_outfmts` takes it.
+    pub(crate) fn title_format(&self) -> (i32, bool) {
+        let loads = crate::algorithm::common::database::rows_load_subject(
+            self.tabular,
+            crate::blastinput::app::Program::Blastx,
+        );
+        (i32::from(self.outfmt), loads)
+    }
+
     /// The format as NCBI's prefetch of each query batch asks it
     /// (`common::database::PrefetchFormat`, the one owner of whether a batch prefetches): outfmt
     /// 10, 18 and 20 as the tabular 6, which NCBI prefetches for alike (`s_IsPrefetchFormat`).
@@ -516,15 +540,9 @@ impl ResolvedOptions {
 ///
 /// NCBI reference (598d8ae6): c++/src/util/tables/raw_scoremat.c:131-166
 /// (a name that starts with IDENTITY but is not IDENTITY is IDENTITY's matrix without its
-/// statistics table: `identity_prefix`.)
+/// statistics table: `common::unknown_matrix::UngappedMatrix::IdentityNamed`.)
 pub(crate) fn blastx_matrix(name: impl AsRef<[u8]>) -> Option<crate::config::ScoringMatrix> {
     std::str::from_utf8(name.as_ref()).ok()?.parse().ok()
-}
-
-/// Whether NCBI's matrix loader reads `name` as IDENTITY (`blastx_matrix`).
-fn identity_prefix(name: &[u8]) -> bool {
-    name.get(..8)
-        .is_some_and(|start| start.eq_ignore_ascii_case(b"identity"))
 }
 
 /// The composition mode of `-comp_based_stats` as NCBI reads it for BLASTX: 0 to 3 from the first
@@ -561,17 +579,22 @@ pub struct ResolvedOptions {
     pub matrix: String,
     /// Raw bytes of the `-matrix` name for file lookup (`find_matrix_file`).
     pub matrix_bytes: Vec<u8>,
-    /// The matrix of `matrix` (BLOSUM62 for a name that NCBI's matrices do not know, which only an
-    /// ungapped search takes: `unknown_matrix`).
+    /// The matrix of `matrix`. With `unknown_matrix` nothing is scored with it (no batch is
+    /// searched) and it is BLOSUM62.
     pub scoring: crate::config::ScoringMatrix,
-    /// An ungapped search's `-matrix` that NCBI's matrix loader does not know: NCBI's set-up of the
-    /// first query batch fails with "Unknown error code -1" (`query_setup.rs`).
+    /// The matrix that outfmt 0 counts the positives and draws the middle line with: `scoring`,
+    /// or BLOSUM62 for RPSTBLASTN, whose formatter is made before the database's `.aux` gives the
+    /// search its matrix (`RpsTblastnSearch::take_scoring`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:160-190
+    pub shown_scoring: crate::config::ScoringMatrix,
+    /// An ungapped search's `-matrix` that NCBI's tables do not have: each query batch fails or is
+    /// reported without a search (`common::unknown_matrix::batch_error`, `query_setup.rs`).
     pub unknown_matrix: bool,
     /// The file that NCBI BLAST+ reads for `unknown_matrix`'s name
     /// (`ncbi_environment::ApplicationSettings::matrix_file`), found by the command line and the
     /// library API and LOSAT Web after the options are resolved (`find_matrix_file`); `None`
-    /// without such a file. The first query batch is refused then
-    /// (`query_setup::matrix_error_message`).
+    /// without such a file, and for a name read as IDENTITY.
     pub matrix_file: Option<std::path::PathBuf>,
     pub gap_open: i32,
     pub gap_extend: i32,
@@ -665,6 +688,23 @@ pub(crate) const AA_LOOKUP_TABLE: i32 = 3;
 pub(crate) const COMPRESSED_AA_LOOKUP_TABLE: i32 = 4;
 
 impl ResolvedOptions {
+    /// What the run's opened `database` gives the options: whether a list kept no sequence of it
+    /// and, for an RPSTBLASTN run that `runs` past the check of the XInclude formats, the scoring
+    /// of its `.aux` (`RpsTblastnSearch::take_scoring`): before what is decided from the matrix
+    /// (`blast_xml::xml_matrix_failure`).
+    pub(crate) fn take_database(
+        &mut self,
+        database: Option<&super::database::BlastxDatabase>,
+        runs: bool,
+        matrix_search: &crate::blastinput::ncbi_environment::MatrixSearch,
+    ) {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135
+        self.filtered_empty = database.is_some_and(|database| database.filtered_empty());
+        if let (Some(search), Some(database), true) = (self.rpstblastn.clone(), database, runs) {
+            self.rpstblastn = Some(search.take_scoring(self, database, matrix_search));
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1301-1306 (cited at
     // `ncbi_environment::ApplicationSettings::matrix_file`: `BlastFindMatrixPath`)
     /// Looks up the file that NCBI reads for `unknown_matrix`'s name with `search`
@@ -674,7 +714,8 @@ impl ResolvedOptions {
         &mut self,
         search: &crate::blastinput::ncbi_environment::MatrixSearch,
     ) -> Result<()> {
-        if self.unknown_matrix {
+        use crate::algorithm::common::unknown_matrix::{ungapped_matrix, UngappedMatrix};
+        if self.unknown_matrix && ungapped_matrix(&self.matrix_bytes) == UngappedMatrix::Unknown {
             self.matrix_file = search
                 .file(&self.matrix_bytes)
                 .map_err(anyhow::Error::msg)?;
@@ -737,17 +778,6 @@ impl BlastxArgs {
             crate::report::archive::options::RequestKind::from(self.app())
         }
     }
-    /// Whether the search is ungapped with a `-matrix` that NCBI's tables do not have: the name
-    /// that NCBI looks for as a file (`ResolvedOptions::unknown_matrix`, which the resolution
-    /// sets for such a search; a gapped one refuses the name first).
-    pub(crate) fn unknown_matrix_name(&self) -> bool {
-        self.ungapped
-            && self
-                .matrix
-                .as_deref()
-                .is_some_and(|name| blastx_matrix(os_str_bytes(name)).is_none())
-    }
-
     /// The best hit filter of `-best_hit_overhang` and `-best_hit_score_edge` (the one not given
     /// takes its default), `None` when neither is given. The BLAST archive records the options
     /// as given.
@@ -946,17 +976,9 @@ impl BlastxArgs {
             None if command_line => suggested_window_size(&matrix_bytes),
             None => 40,
         };
-        // NCBI 2.17.0 crashes on a name that its matrix loader reads as IDENTITY without IDENTITY's
-        // statistics table (`IDENTITYX`), and on IDENTITY with the compressed lookup table
-        // (`-word_size` 5 to 7, blastx-fast): LOSAT refuses both (ungapped searches only: a gapped
-        // one stops at NCBI's matrix error first).
-        if scoring.is_none() && identity_prefix(&matrix_bytes) {
-            bail!(
-                "-matrix {} is read as IDENTITY without IDENTITY's statistics table (NCBI BLAST+ 2.17.0 aborts); this is not supported by LOSAT's {}",
-                String::from_utf8_lossy(&matrix_bytes),
-                self.app().name()
-            );
-        }
+        // NCBI 2.17.0 crashes on IDENTITY with the compressed lookup table (`-word_size` 5 to 7,
+        // blastx-fast): LOSAT refuses it (ungapped searches only: a gapped one stops at NCBI's
+        // matrix error first).
         crate::blastinput::protein_options_check::check_identity_compressed_lookup(
             &matrix_bytes,
             word_size > 4,
@@ -999,6 +1021,7 @@ impl BlastxArgs {
             matrix: String::from_utf8_lossy(&matrix_bytes).into_owned(),
             matrix_bytes,
             scoring: scoring.unwrap_or(crate::config::ScoringMatrix::Blosum62),
+            shown_scoring: scoring.unwrap_or(crate::config::ScoringMatrix::Blosum62),
             unknown_matrix: scoring.is_none(),
             matrix_file: None,
             gap_open,

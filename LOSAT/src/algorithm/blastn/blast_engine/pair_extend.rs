@@ -18,8 +18,9 @@
 //! This module is a child of `run` for the items it keeps private (the types `DiagHashTable`,
 //! `OffsetPair`, `SubjectChunk` and `UngappedHit`; `x_push_ungapped`, `mask_lookup_index`,
 //! `packed_kmer_at_seed_mask` and `X_HIT_AHEAD`). Its functions are the statements of the scan's
-//! closures that were there, in their order; the strips folds of `x_pair_seed.rs` and
-//! `x_pair_seed_disc.rs` copy those statements one by one, so their order is kept here. What the
+//! closures that were there. The strips folds of `x_pair_seed.rs` and `x_pair_seed_disc.rs` copy
+//! them, so the steps that read or write the diagonal table and save a hit keep their order here;
+//! a value is read where it is used (the ungapped cutoff after the ungapped extension). What the
 //! steps read that is the same for every pair of a chunk is the batch's word finder
 //! (`prelim_subject::ScanBatch`) and `PairExtendInputs` (the chunk's own values), and what they
 //! write is `PairExtendState`, both built once per chunk; what changes from pair to pair is
@@ -35,9 +36,8 @@ use super::prelim_subject::ScanBatch;
 use super::x_bn_ext_first;
 use super::{
     blastn_trace, extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi,
-    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_dc_csr, x_push_ungapped,
-    DiagHashTable, DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit,
-    COMPRESSION_RATIO, X_HIT_AHEAD,
+    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_push_ungapped, DiagHashTable,
+    DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
 
@@ -46,11 +46,11 @@ use crate::algorithm::blastn::lookup::TwoStageLookup;
 /// to `extend_offset_pairs` as a parameter of its own: the word and lookup word lengths, the query
 /// with and without its sentinels, the context of a pair's query offset, the contexts and their
 /// cutoffs, X-dropoffs and reduced cutoffs, the scoring, the diagonal table's form, sizes and hash
-/// window, the window and the off-diagonal range, the level bound's constants, the diagnostics):
+/// window, the window and the off-diagonal range, the level bound's constants, the prefetch of the
+/// query letters of a later pair (LOSAT_X_MBHITPF), the diagnostics):
 /// the two-stage table and the chunk's own values: the small-query table's word (`small_na_word`,
 /// `None` for the other tables), whether the chunk is masked, the packed subject from the chunk's
-/// start, the prefetch of the query letters of a later pair (LOSAT_X_MBHITPF), the chunk's length
-/// and the chunk (its offset in the subject), the diagonal table's offset for this chunk, whether
+/// start, the chunk's length and the chunk (its offset in the subject), the diagonal table's offset for this chunk, whether
 /// the hash's retrieve takes the level bound of LOSAT_X_DIAGLV, and the subject's index and trace
 /// id. Built once per chunk by `two_stage_scan::scan_two_stage_lookup` before the scan, with the
 /// names there; every field is a shared reference or a `Copy` value.
@@ -64,7 +64,6 @@ pub(super) struct PairExtendInputs<'a> {
     pub(super) small_na_word: &'a Option<SmallNaWord<'a>>,
     pub(super) subject_masked: bool,
     pub(super) search_seq_packed: &'a [u8],
-    pub(super) x_hit_prefetch: bool,
     pub(super) s_len: usize,
     pub(super) chunk: &'a SubjectChunk,
     pub(super) diag_offset: isize,
@@ -168,35 +167,37 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         let form = x.small_na_word.is_none()
             && scan.word_length > scan.lut_word_length
             && !(scan.debug_enabled || scan.blastn_trace_enabled || scan.debug_window.is_some());
-        crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
+        if crate::utils::xreach::recording() {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
+        }
         form
     };
-    if ext_first {
-        extend_pairs_in::<true, N>(
-            scan,
-            x,
-            state,
-            offset_pairs,
-            offset_pairs_len,
-            scan_pause_ns,
-            track_scan_pause,
-        );
-    } else {
-        extend_pairs_in::<false, N>(
-            scan,
-            x,
-            state,
-            offset_pairs,
-            offset_pairs_len,
-            scan_pause_ns,
-            track_scan_pause,
-        );
-    }
+    // No NCBI counterpart: whether the table has the one-thread history (`diag_spec.rs`), asked once
+    // per batch: with it no hit asks.
+    let extend = match (ext_first, !state.diag_hash.is_spec()) {
+        (true, true) => extend_pairs_in::<true, true, N>,
+        (true, false) => extend_pairs_in::<true, false, N>,
+        (false, true) => extend_pairs_in::<false, true, N>,
+        (false, false) => extend_pairs_in::<false, false, N>,
+    };
+    extend(
+        scan,
+        x,
+        state,
+        offset_pairs,
+        offset_pairs_len,
+        scan_pause_ns,
+        track_scan_pause,
+    );
 }
 
 /// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
-#[inline(always)]
-fn extend_pairs_in<const EXT_FIRST: bool, N>(
+/// `#[inline(never)]`: in one function the two forms shared one register allocation, and a change
+/// of one form's loop put values of the other's on the stack (callgrind, `-task blastn`: +1.1 %
+/// of the loop from a change of the trace's block alone); the call is one per batch.
+/// `HISTORY`: the table has the one-thread history, as every table at one thread (`diag_spec.rs`).
+#[inline(never)]
+fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     state: &mut PairExtendState<'_, N>,
@@ -210,7 +211,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         small_na_word,
         subject_masked,
         search_seq_packed,
-        x_hit_prefetch,
         s_len,
         chunk,
         diag_offset,
@@ -254,6 +254,13 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         small_na_aligned_one_byte,
         ..
     } = scan;
+    // What the caller tested for `EXT_FIRST`, stated here for the compiler: that form's loop has no
+    // test of the small-query table, of the diagnostics or of the two word lengths per pair.
+    assert!(!EXT_FIRST || word_length > lut_word_length);
+    let small_na_word = if EXT_FIRST { &None } else { small_na_word };
+    let debug_enabled = !EXT_FIRST && debug_enabled;
+    let blastn_trace_enabled = !EXT_FIRST && blastn_trace_enabled;
+    let debug_window = if EXT_FIRST { None } else { debug_window };
     // What the word extension of each pair reads (`word_extend_pair`, inline: its fields stay the
     // locals above).
     let word = WordExtend {
@@ -276,11 +283,30 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
     let dbg_ungapped_ext_calls = &mut *state.dbg_ungapped_ext_calls;
     let dbg_ungapped_low = &mut *state.dbg_ungapped_low;
     let dbg_gapped_attempted = &mut *state.dbg_gapped_attempted;
-    let hitsfound = *offset_pairs_len;
-    // The batch's pairs (NCBI's `num_hits` first entries of `offset_pairs`): the loop's index and
-    // the prefetch's (below `hitsfound`) need no bound check per pair, and the buffer's length is
-    // not a value of the loop.
+    // No NCBI counterpart: the second scan of a sequence looks at the pairs of some buckets only
+    // (`diag_spec.rs`; at most one test per batch of pairs on every other table).
+    let in_question = if HISTORY {
+        None
+    } else {
+        diag_hash.pairs_in_question(&offset_pairs[..*offset_pairs_len])
+    };
+    let verify = in_question.is_some();
+    let (offset_pairs, hitsfound) = in_question
+        .as_ref()
+        .map_or((offset_pairs, *offset_pairs_len), |(pairs, n)| {
+            (pairs.as_slice(), *n)
+        });
+    // The batch's pairs (NCBI's `num_hits` first entries of `offset_pairs`), read in place, with no
+    // bound check per pair; the buffer's length is not a value of the loop.
     let offset_pairs = &offset_pairs[..hitsfound];
+    // EXPERIMENT (LOSAT_X_MBHITPF): the pairs from the one `X_HIT_AHEAD` places on, none without
+    // the prefetch: one test per pair, whether its later pair is there.
+    let later_pairs = if scan.x_hit_prefetch {
+        offset_pairs.get(X_HIT_AHEAD..).unwrap_or(&[])
+    } else {
+        &[]
+    };
+    let mut later_pairs = later_pairs.iter();
     // EXPERIMENT (LOSAT_X_BNEXTFIRST): with `EXT_FIRST` the word extension of a megablast
     // table's hit (whose lookup width is below the word size) comes first, as in NCBI's
     // `s_BlastNaExtend`, and a hit whose extension fails does nothing more: its context is looked
@@ -292,26 +318,24 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1139
     // (`s_BlastNaExtend`; the context is looked up later, in `s_BlastnDiagHashExtendInitialHit`
     // and `s_BlastnDiagTableExtendInitialHit`, :730-733, for a word that was found)
-    for idx in 0..hitsfound {
+    for pair in offset_pairs {
         // EXPERIMENT (LOSAT_X_MBHITPF): the query's letters of a hit
         // `X_HIT_AHEAD` places on.
-        if x_hit_prefetch && idx + X_HIT_AHEAD < hitsfound {
-            x_dc_csr::prefetch(
+        if let Some(later) = later_pairs.next() {
+            crate::utils::x_hint::prefetch(
                 encoded_query_concat_blastna_with_sentinels
                     .as_ptr()
-                    .wrapping_add(offset_pairs[idx + X_HIT_AHEAD].q_off),
+                    .wrapping_add(later.q_off),
             );
         }
-        let pair = offset_pairs[idx];
         let q_off0 = pair.q_off;
         let kmer_start = pair.s_off;
         let s_range = pair.s_range;
-        // EXPERIMENT (LOSAT_X_BNEXTFIRST): the word, before the context (the subject's bound of
-        // the check below first, as there).
+        // The scan stops at the range's last word, so every pair's word ends inside its range
+        // (NCBI has no test of it here either).
+        debug_assert!(kmer_start + lut_word_length <= s_range);
+        // EXPERIMENT (LOSAT_X_BNEXTFIRST): the word, before the context.
         let x_word = if EXT_FIRST {
-            if kmer_start + lut_word_length > s_len {
-                continue;
-            }
             let Some(found) = word_extend_pair(
                 &word,
                 LutHit {
@@ -338,9 +362,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         let q_context_end = q_context_start + ctx.len;
         let q_pos_usize = q_off0 - q_context_start;
 
-        // Use pre-computed cutoff score (computed once per query-subject pair)
-        let cutoff_score = cutoff_scores[context_idx];
-
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1081-1140
         // CRITICAL: In two-stage lookup, seed finding phase ONLY finds lut_word_length matches.
         // The word_length matching happens LATER in s_BlastnExtendInitialHit (extension phase).
@@ -357,18 +378,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
 
         // Skip only if sequences are too short for lut_word_length match
         // (word_length check happens in extension phase)
-        if q_off0 + lut_word_length > q_context_end || kmer_start + lut_word_length > s_len {
+        if q_off0 + lut_word_length > q_context_end {
             continue;
         }
-
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:663-664
-        // This value is used only for seed trace output before the
-        // word-length extension below adjusts q_off/s_off.
-        let lookup_diag = if use_array_indexing {
-            (kmer_start as isize + diag_array_length - q_off0 as isize) & diag_mask
-        } else {
-            kmer_start as isize - q_off0 as isize
-        };
 
         // Check if this seed is in the debug window
         let s_pos = kmer_start + chunk.offset;
@@ -399,6 +411,17 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 ctx.frame,
             )
         {
+            // The values that only this line prints are made here, not for every pair: `format!`
+            // takes them by reference, which kept them in memory.
+            let lookup_index = q_off0;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:663-664
+            // The diagonal of the lookup hit, before the word-length extension below adjusts
+            // q_off/s_off.
+            let lookup_diag = if use_array_indexing {
+                (kmer_start as isize + diag_array_length - q_off0 as isize) & diag_mask
+            } else {
+                kmer_start as isize - q_off0 as isize
+            };
             blastn_trace::log(
                 "seed",
                 format!(
@@ -409,7 +432,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     q_pos_usize,
                     kmer_start.saturating_add(chunk.offset),
                     lut_word_length,
-                    pair.q_off,
+                    lookup_index,
                     lookup_diag
                 ),
             );
@@ -470,6 +493,14 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 diag_hash.retrieve(diag as i32)
             }
             .unwrap_or((0, 0, false));
+            // No NCBI counterpart: on a table searched without the one-thread history the hit is
+            // noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
+            let level = diag_hash.decided::<HISTORY>(
+                verify,
+                diag as i32,
+                (s_ext_start + diag_offset as usize) as i32,
+                level,
+            );
             (level, hit_saved)
         } else {
             (0, false)
@@ -538,7 +569,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
         let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
-            if s_pos + lut_word_length > s_len {
+            if s_pos + lut_word_length > s_range {
                 return true;
             }
             let kmer = mask_lookup_index(
@@ -693,13 +724,20 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     hit_len_array[diag_idx] = (s_end_pos - s_off_pos) as u8;
                 }
             } else if !use_array_indexing {
-                diag_hash.insert_plain(
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:858, 939-941
+                // Only a single word without an off-diagonal hit comes here, and for a single word
+                // NCBI has raised a negative Delta (a window shorter than the word) to 0, so its
+                // insert takes over cells more than window + 1 behind. The shorter
+                // `diag_hash_window` would take over cells that still reject words after a scan
+                // range that steps back (`-db_soft_mask`). Read here, not with the batch's other
+                // values: the loop of one-hit megablast never comes here.
+                diag_hash.insert_of::<HISTORY>(
                     diag as i32,
                     s_end_pos as i32,
                     (s_end_pos - s_off_pos) as i32,
                     false,
                     s_off_pos as i32,
-                    diag_hash_window,
+                    scan.single_word_window,
                 );
             }
             continue;
@@ -752,6 +790,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 timing
                     .ungapped_calls
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                // No NCBI counterpart: a search of the chunk again takes the count back
+                // (`diag_spec.rs`).
+                diag_hash.note_extended();
             }
             if track_scan_pause {
                 *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
@@ -760,6 +801,8 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         let ss = ungapped.s_start;
         let ungapped_se = ungapped.s_start + ungapped.length;
         let ungapped_score = ungapped.score;
+        // Use pre-computed cutoff score (computed once per query-subject pair)
+        let cutoff_score = cutoff_scores[context_idx];
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:740-758
         if blastn_trace_enabled {
@@ -838,7 +881,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                     };
                 }
             } else if !use_array_indexing {
-                diag_hash.insert_plain(
+                diag_hash.insert_of::<HISTORY>(
                     diag as i32,
                     s_end_pos as i32,
                     if hit_ready {
@@ -889,7 +932,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
                 hit_len_array[diag_idx] = 0;
             }
         } else if !use_array_indexing {
-            diag_hash.insert_plain(
+            diag_hash.insert_of::<HISTORY>(
                 diag as i32,
                 ungapped_s_end_pos as i32,
                 0,
@@ -899,6 +942,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
             );
         }
         // Gapped extension deferred to batch processing phase
+    }
+    if let Some((buffer, _)) = in_question {
+        diag_hash.keep_buffer(buffer);
     }
     *offset_pairs_len = 0;
 }
@@ -923,11 +969,12 @@ pub(super) struct LutHit {
 /// dropped); otherwise the query and subject offsets of the word's start and the left and right
 /// extensions (the trace prints these two).
 ///
-/// Preconditions, which the caller (`extend_offset_pairs`) checks before the call: the hit is
-/// dropped unless `q_off0 + lut_word_length <= q_context_end` and `kmer_start + lut_word_length <=
-/// s_len`, and `s_range` is the right end of a range of the chunk, whose letters the chunk's
-/// packed slice holds (`SubjectChunk::packed` reaches its ranges' ends). The unchecked reads of
-/// the packed subject and of the sentinel query buffer below rely on them.
+/// Preconditions: `q_off0 + lut_word_length <= q_context_end` (the caller drops the hit otherwise;
+/// with `LOSAT_X_BNEXTFIRST` it tests this after the call), `kmer_start + lut_word_length <=
+/// s_range` (the scan stops at the range's last word) and `s_range` the right end of a range of the
+/// chunk, whose letters the chunk's packed slice holds (the paragraph on soft ranges of
+/// `SubjectChunk::packed_range`). The unchecked reads of the packed subject and of the sentinel
+/// query buffer below rely on them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1095,1120-1124,1138-1144
 /// (`s_BlastNaExtend`; `s_BlastSmallNaExtend` at :1504-1566 for the small-query table)

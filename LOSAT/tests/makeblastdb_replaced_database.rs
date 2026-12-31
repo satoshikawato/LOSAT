@@ -324,6 +324,111 @@ fn a_database_in_a_folder_with_a_space_or_a_double_quote_is_replaced_whole() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1573-1590
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
+/// makeblastdb over an old alias file that names another database (`nr`, or `db.2024`, which is no
+/// volume of `db`), in another folder `g` or beside the alias file, where the absolute output name
+/// has a space (`-out db` in the folder `my data`) or a double quote (`-out 'a"b'`) (makeblastdb
+/// 2.17.0, probes of 2026-12-27, line WQA-LOG, cases space, quote-mb, same-space, same-quote-mb and
+/// dated-space). NCBI's removal splits the name, finds nothing and so leaves the other database; it
+/// leaves the old alias file too and ends with exit status 2. LOSAT leaves the other database as
+/// well; it removes the old alias file, the output's own, and ends with exit status 0 and the new
+/// database (exception #2199). LOSAT removed the volume files of the other database.
+#[test]
+fn another_database_stays_where_the_output_name_has_a_space_or_a_double_quote() {
+    let layout = Layout::new("mkdb-replaced-split-other", &[('A', 3, 600), ('B', 2, 100)]);
+    for (case, folder, out, other, beside) in [
+        ("space", "my data", "db", "nr", false),
+        ("quote-mb", "w", "a\"b", "nr", false),
+        ("same-space", "my data", "db", "nr", true),
+        ("same-quote-mb", "w", "a\"b", "nr", true),
+        ("dated-space", "my data", "db", "db.2024", true),
+    ] {
+        let dir = layout.root.join(case).join(folder);
+        let g = if beside {
+            dir.clone()
+        } else {
+            layout.root.join(case).join("g")
+        };
+        let old = layout.build(&g, 'A', "prot", other, "g", &[]);
+        assert_eq!(old.status.code(), Some(0), "{case}: {old:?}");
+        std::fs::create_dir_all(&dir).unwrap();
+        let in_g = file_bytes(&g);
+        let named = if beside {
+            PathBuf::from(other)
+        } else {
+            g.join(other)
+        };
+        std::fs::write(
+            dir.join(format!("{out}.pal")),
+            format!("TITLE old\nDBLIST \"{}\"\n", named.display()),
+        )
+        .unwrap();
+
+        let output = layout.build(&dir, 'B', "prot", out, "newB", &[]);
+        assert_eq!(
+            (
+                output.status.code(),
+                masked(&String::from_utf8_lossy(&output.stdout)),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(0),
+                log_of_replacement(&dir.join(out), "newB"),
+                String::new(),
+            ),
+            "{case}"
+        );
+        let of_other = format!("{other}.");
+        let mut left = file_bytes(&g);
+        left.retain(|(name, _)| name.starts_with(&of_other));
+        assert!(left == in_g, "{case}: the other database changed");
+        let mut names: Vec<String> = file_bytes(&dir).into_iter().map(|(name, _)| name).collect();
+        names.retain(|name| !name.starts_with(&of_other));
+        assert_eq!(
+            names,
+            NEW_FILES.map(|name| name.replacen("db", out, 1)),
+            "{case}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
+/// A new database of three volumes in the folder `my data` over an old `db.pal` that names `db.00`,
+/// itself an alias file `db.00.pal` of the database `x` (makeblastdb 2.17.0, probe of 2026-12-27,
+/// line WQA-LOG, case nested-space). NCBI leaves `x` and `db.00.pal` and ends with exit status 2.
+/// LOSAT leaves `x` too; it removes `db.00.pal`, a file of the old database, which would hide the
+/// new volume `db.00`, and ends with exit status 0 and the new database (exception #2199). LOSAT
+/// removed the volume files of `x`.
+#[test]
+fn an_old_alias_file_of_a_volume_name_does_not_hide_the_new_volume() {
+    let layout = Layout::new(
+        "mkdb-replaced-split-nested",
+        &[('A', 3, 600), ('B', 2, 100)],
+    );
+    let dir = layout.root.join("my data");
+    let other = layout.build(&dir, 'B', "prot", "x", "x", &[]);
+    assert_eq!(other.status.code(), Some(0), "{other:?}");
+    let x = file_bytes(&dir);
+    for (alias, names) in [("db.00.pal", "x"), ("db.pal", "db.00")] {
+        let text = format!("TITLE old\nDBLIST \"{names}\"\n");
+        std::fs::write(dir.join(alias), text).unwrap();
+    }
+
+    // The build and the names of its files: three volumes, no `db.00.pal`.
+    old_database(&layout, &dir, 3);
+    let mut left = file_bytes(&dir);
+    left.retain(|(name, _)| !name.starts_with("db."));
+    assert!(left == x, "the other database changed");
+    let info = layout.info(&dir, "prot", "nested-space");
+    assert!(
+        info.starts_with("Database: oldA\n\t3 sequences; 1,800 total residues\n"),
+        "{info:?}"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1294-1320
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-24 09:3x JST: Q-DELDB-FRESH=A)

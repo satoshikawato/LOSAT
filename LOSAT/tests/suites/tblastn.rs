@@ -14,6 +14,8 @@ mod t_db_hard_overlap;
 mod tblastn_batch_refusal;
 #[path = "../tblastn_batch_rule.rs"]
 mod tblastn_batch_rule;
+#[path = "../tblastn_c5_pages.rs"]
+mod tblastn_c5_pages;
 #[path = "../tblastn_culling.rs"]
 mod tblastn_culling;
 #[path = "../tblastn_db_search.rs"]
@@ -30,6 +32,8 @@ mod tblastn_link_ctx;
 mod tblastn_link_window;
 #[path = "../tblastn_lut_lean.rs"]
 mod tblastn_lut_lean;
+#[path = "../tblastn_matrix.rs"]
+mod tblastn_matrix;
 #[path = "../tblastn_newton_drop.rs"]
 mod tblastn_newton_drop;
 #[path = "../tblastn_oid_chunk.rs"]

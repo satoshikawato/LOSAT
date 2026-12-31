@@ -1,6 +1,6 @@
 // The files of NCBI's application start and end that are not inputs or outputs of a search (line RG
 // item E1w-3b; docs/web/abi_v2.md §4, §5): the registry file of `-conffile`, which a host gives the
-// engine (`file_begin` kind 2), and the files that a run makes besides its outputs (stream 8: the file
+// engine (`file_begin` kind 2), the search strategy file of `-import_search_strategy` (kind 3), and the files that a run makes besides its outputs (stream 8: the file
 // of `-logfile NAME` and, line RG item F1w, the search strategy file of `-export_search_strategy NAME`),
 // which the engine sends after the run as a ZIP archive of stored entries.
 
@@ -9,6 +9,16 @@
  * *start*). A Blob crosses to a worker without a copy of its bytes; the engine reads it in chunks.
  */
 export interface RegistryFile {
+  readonly name: string;
+  readonly file: Blob;
+}
+
+/**
+ * The search strategy file of `-import_search_strategy` (`file_begin` kind 3): the file, under the name that the argv
+ * gives. The engine's import reads it in each `validate`, `register_inputs`, `strategy` and `run` of the argv, as the command
+ * line does.
+ */
+export interface StrategyFile {
   readonly name: string;
   readonly file: Blob;
 }
@@ -44,6 +54,9 @@ export interface RunFile {
 /** The options whose files a run makes besides its outputs (stream 8), without the hyphen. */
 export type RunFileOption = 'logfile' | 'export_search_strategy' | 'out_pssm' | 'out_ascii_pssm';
 const RUN_FILE_OPTIONS: readonly RunFileOption[] = Object.freeze(['logfile', 'export_search_strategy', 'out_pssm', 'out_ascii_pssm']);
+
+/** Whether `value` is an option whose file a run makes. */
+export const isRunFileOption = (value: unknown): value is RunFileOption => RUN_FILE_OPTIONS.includes(value as RunFileOption);
 
 /**
  * A file of the engine's archive of a run's files (stream 8, `readStoredZip`), with the option whose file it is
@@ -266,7 +279,7 @@ export function readStoredZip(archive: Uint8Array): StoredRunFile[] {
     }
     if (comment === '') {
       files.push({ name: entry.text, bytes: entry.bytes });
-    } else if (RUN_FILE_OPTIONS.includes(comment as RunFileOption)) {
+    } else if (isRunFileOption(comment)) {
       files.push({ name: entry.text, bytes: entry.bytes, label: comment as RunFileOption });
     } else {
       fail(`entry ${n} has the comment ${JSON.stringify(comment)}, which is no option of a run's file`);

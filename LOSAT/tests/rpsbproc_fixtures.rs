@@ -243,10 +243,24 @@ fn assert_same(dir: &Path, case: &str, out: &[u8], err: &[u8], status: i32) {
     assert_eq!(status, frozen_status(dir, case), "{case}: exit status");
 }
 
+/// The bytes of a file of `refused/`, whose `(LOSAT {version})` stands for this LOSAT's version.
+fn of_this_version(bytes: Vec<u8>) -> Vec<u8> {
+    const MARK: &[u8] = b"(LOSAT {version})";
+    match bytes.windows(MARK.len()).position(|word| word == MARK) {
+        Some(at) => [
+            &bytes[..at],
+            losat::wording::REPORT_VERSION.as_bytes(),
+            &bytes[at + MARK.len()..],
+        ]
+        .concat(),
+        None => bytes,
+    }
+}
+
 /// The stdout and stderr part of `assert_same`.
 fn assert_same_streams(dir: &Path, case: &str, out: &[u8], err: &[u8]) {
     let expected = |suffix: &str| {
-        let bytes = fs::read(dir.join(format!("{case}.{suffix}"))).unwrap();
+        let bytes = of_this_version(fs::read(dir.join(format!("{case}.{suffix}"))).unwrap());
         keep_the_sessions(
             &bytes,
             losat::wording::losat_output_bytes(&bytes).into_owned(),

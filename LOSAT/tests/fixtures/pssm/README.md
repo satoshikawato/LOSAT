@@ -14,6 +14,12 @@ psiblast -query pn1.faa -db pn1db -num_iterations 1 -out_pssm pn1.asn -save_pssm
 gzip -9 -n pn1.asn
 ```
 
+`d63pv_q_other.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -query ../../db_search/d63pv/psort_q.faa -db
+../../db_search/d63pv/pv6 -num_iterations 2 -outfmt 6` (`BLAST_USAGE_REPORT=false`) with its query's Seq-inst molecule `aa`
+changed to `other` (the one `mol aa,`; ncbistdaa letters), `gzip -9 -n`; the PSSM query of rows `db.d63pv.tblastn.oth_*` and
+`db.d63pv.psiblast.oth_pdb` (line WQA, D63-sh1 r5), whose report cannot read the query, so that NCBI writes its line in place of
+each alignment of a hit of the two pdb records of `../../db_search/d63pv/`.
+
 `ps6c_other_iupacaa.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -in_msa tests/fixtures/msa/ps6b_fa_mol_other.aln -db tests/db_search/paja` (a query whose Seq-inst molecule is `other`, `iupacaa` letters), gzipped; the PSSM query of row `db.ps.inpssm.other.0` (line PS, PS6c).
 
 `ps9_<name>.asnb` (26 files; `ps9_<name>.asnb.gz`, `gzip -9 -n`, when the BER passes 20 KB: `tk_paja tkxbz_paja tk_ratios tk_zr
@@ -120,6 +126,12 @@ tests/db_search/x76/kcp.fa with the subject record ids that collide with the que
 `Empty reference for CSearchDatabase.`, and writes the PSSM), gzipped (`gzip -9 -n`): the PSSM query `lcl|kco1` of row
 `db.x76.psiblast.inpssm.f11.reject`, whose search of tests/db_search/x76/kcp.fa finds the subject record `lcl|kco1` as
 that query (line RG-XT item X7-6c, 2026-12-15).
+
+`x7d_lo_iupacaa.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of a psiblast search of the query `q1 probe` (local id
+`Query_1`, the 120 letters of `lcl|kcz1` of `../db_search/x7d/dbf.fa`), whose query `seq-data` was then rewritten by hand
+as `iupacaa` with its first 60 letters in lower case (as `ps_lower_iupacaa.asn.gz`), gzipped (`gzip -n -9`): the PSSM
+query of row `db.x7d.ps.inpssm_lo.it2.f8.reject`, whose search of `../db_search/x7d/dbf` finds `lcl|Query_1` as that
+query (line RG-XT item X7-2d, review RV_X2D2 F6, 2026-12-24).
 
 `n3c_pdb0.asn.gz`, `n3c_x.asn.gz`, `n3c_gb1.asn.gz`, `n3c_pq1.asn.gz`, `n3c_pz.asn.gz` and `n3c_pq.asn.gz`: NCBI's PSSMs
 (`-parse_deflines -num_iterations 2 -save_pssm_after_last_round -out_pssm`, official NCBI BLAST+ 2.17.0 Linux build,

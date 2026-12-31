@@ -5,11 +5,35 @@
 //! `CFastaReader` user object (the raw defline line) and the `title` (absent when it is
 //! empty), and `inst` (`repr raw`, `mol na|aa`, the length and the data: `ncbi2na` when every
 //! nucleotide is A, C, G or T, else `ncbi4na` for the whole sequence; protein `ncbieaa`; an
-//! empty record is `repr virtual` with no data).
+//! empty record is `repr virtual` with no data). A record that `-parse_deflines` read from a first
+//! word with a range (`x:10-40`) has the generated id and the Seq-hist alignment to the defline's
+//! id (`CFastaReader::PostProcessIDs`): the reader marks it (`BioseqInput::hist`), and the
+//! alignment is read from its defline (`believed::range_hist`).
+//!
+//! NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
 
 use crate::report::seqid::SeqId;
-use crate::report::serial::bioseq::{SeqData, SeqInst, SeqRepr, Seqdesc, UserData, UserObject};
+use crate::report::serial::bioseq::{
+    SeqData, SeqHistAlignment, SeqInst, SeqRepr, Seqdesc, UserData, UserObject,
+};
 use crate::report::serial::encoder::Encoder;
+
+/// The letters of a record to write.
+#[derive(Clone, Copy, Debug)]
+pub enum BioseqLetters<'a> {
+    Ascii(&'a [u8]),
+    /// A protein subject's, as its set holds them.
+    Coded(crate::blastinput::coded_subjects::CodedLetters<'a>),
+}
+
+impl BioseqLetters<'_> {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Ascii(letters) => letters.len(),
+            Self::Coded(letters) => letters.len(),
+        }
+    }
+}
 
 /// A record to write as a Bioseq.
 #[derive(Clone, Debug)]
@@ -27,8 +51,12 @@ pub struct BioseqInput<'a> {
     pub title: &'a [u8],
     /// The letters as the reader keeps them (lower case where the lower-case mask covers
     /// them; a nucleotide `U` is already `T`).
-    pub letters: &'a [u8],
+    pub letters: BioseqLetters<'a>,
     pub protein: bool,
+    /// Whether the Bioseq holds the Seq-hist alignment of `defline`'s first word, as the reader
+    /// marked the record's Seq-ids (`fasta_reader::believed::BelievedIds::hist`): one read with the
+    /// ids from a first word with a range.
+    pub hist: bool,
 }
 
 /// The strand of a query's Seq-loc (`CBlastFastaInputSource::x_FastaToSeqLoc`).
@@ -274,10 +302,26 @@ pub fn write_seq_loc<E: Encoder>(enc: &mut E, loc: &QuerySeqLoc<'_>) {
 /// called `element()`; a Seq-entry wrapper is the caller's too): its Seq-ids, the
 /// `CFastaReader` user object and the title, and the letters (`report::serial::bioseq`).
 pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
+    use crate::blastinput::fasta_reader::believed::range_hist;
     let ids: Vec<SeqId<'_>> = match bioseq.ids {
         Some(ids) => ids.iter().map(SeqId::Db).collect(),
         None => vec![SeqId::Local(bioseq.id)],
     };
+    // The record's first id is the one the reader generated for the range (the alignment's first
+    // row, fasta.cpp:639-640).
+    let range = bioseq
+        .hist
+        .then(|| range_hist(&bioseq.defline, bioseq.protein))
+        .flatten();
+    let hist = range
+        .as_ref()
+        .zip(ids.first())
+        .map(|(range, &new_id)| SeqHistAlignment {
+            new_id,
+            old_id: SeqId::Db(&range.old_id),
+            start: range.start,
+            end: range.end,
+        });
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:601
     // The default mode `fNewLine_Quote` of `NStr::PrintableString` writes a line feed as `\n`
     // (ncbistr.hpp:2730).
@@ -293,23 +337,25 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
     }
     let upper: Vec<u8>;
     let packed: Vec<u8>;
-    let data = if bioseq.letters.is_empty() {
-        None
-    } else if bioseq.protein {
-        upper = bioseq
-            .letters
-            .iter()
-            .map(|letter| letter.to_ascii_uppercase())
-            .collect();
-        Some(SeqData::Ncbieaa(&upper))
-    } else {
-        let two_bit;
-        (two_bit, packed) = pack_nucleotides(bioseq.letters);
-        Some(if two_bit {
-            SeqData::Ncbi2na(&packed)
-        } else {
-            SeqData::Ncbi4na(&packed)
-        })
+    let data = match bioseq.letters {
+        _ if bioseq.letters.len() == 0 => None,
+        BioseqLetters::Coded(letters) => {
+            upper = letters.to_ascii();
+            Some(SeqData::Ncbieaa(&upper))
+        }
+        BioseqLetters::Ascii(letters) if bioseq.protein => {
+            upper = letters.to_ascii_uppercase();
+            Some(SeqData::Ncbieaa(&upper))
+        }
+        BioseqLetters::Ascii(letters) => {
+            let two_bit;
+            (two_bit, packed) = pack_nucleotides(letters);
+            Some(if two_bit {
+                SeqData::Ncbi2na(&packed)
+            } else {
+                SeqData::Ncbi4na(&packed)
+            })
+        }
     };
     let inst = SeqInst {
         protein: bioseq.protein,
@@ -318,6 +364,7 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
             Some(data) => SeqRepr::Raw(Some(data)),
             None => SeqRepr::Virtual,
         },
+        hist,
     };
     crate::report::serial::bioseq::write_bioseq(enc, &ids, &descr, &inst);
 }

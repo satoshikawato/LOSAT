@@ -1,0 +1,252 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastn",
+          data int 1
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "nv7",
+          data bool TRUE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 240
+        },
+        {
+          id str "blast_score",
+          value int 240
+        },
+        {
+          id str "e_value",
+          value real { 706255657587414, 10, -143 }
+        },
+        {
+          id str "bit_score",
+          value real { 444316210794807, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 240
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          pdb {
+            mol "1ABC"
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          240
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastn",
+          data int 1
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "nv7",
+          data bool TRUE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 420
+        },
+        {
+          id str "blast_score",
+          value int 420
+        },
+        {
+          id str "e_value",
+          value real { 0, 10, 0 }
+        },
+        {
+          id str "bit_score",
+          value real { 776713148215625, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 420
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_2",
+          genbank {
+            accession "AAA00002"
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          420
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastn",
+          data int 1
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "nv7",
+          data bool TRUE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 240
+        },
+        {
+          id str "blast_score",
+          value int 240
+        },
+        {
+          id str "e_value",
+          value real { 706255657587414, 10, -143 }
+        },
+        {
+          id str "bit_score",
+          value real { 444316210794807, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 240
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_3",
+          pdb {
+            mol "1ABC"
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          240
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}

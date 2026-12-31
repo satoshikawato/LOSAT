@@ -1,0 +1,1 @@
+- Release: `Publish crate` uploads to crates.io by Trusted Publishing, with no stored token.

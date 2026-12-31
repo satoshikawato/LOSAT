@@ -1,0 +1,71 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+
+
+Query= qxg1 code 2
+
+Length=267
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       21.6    0.77 
+BDT63572.1 wsv270-like protein [Pasiphaea japonica whispovirus]       20.4    1.7  
+BDT63580.1 wsv360-like protein [Pasiphaea japonica whispovirus]       20.0    3.0  
+BDT63579.1 wsv343-like protein [Pasiphaea japonica whispovirus]       19.2    5.6  
+BDT63529.1 wsv332-like protein [Pasiphaea japonica whispovirus]       18.5    8.9  
+
+
+
+For reading frame +3 of query sequence:
+
+Query_1  63   DHAAHLLFSANRWEVCSKIKQLLDDGIHVV  152
+74       82   NFGGYILLSGNSGEIISGLGEPIDDELHVL  113
+                                    \       
+                                    |       
+                                   RD
+31       291     AYMMFSRHRVQSGDCIKQFL         310
+
+For reading frame -2 of query sequence:
+
+Query_1  173   GNGRWGTNNMNTIIQQLFNF*TNFSTIS*KQQMSSMIIQFNFFSQMISLY*LSEKIP  3
+82       4773  ANGLLSTNNDNNIIKSVDEFNT                                     4794
+81       1239                                   SSEIEDANFLCALINKYGSASKIP  1262
+
+For reading frame -3 of query sequence:
+
+Query_1  145   WMPSSSSCLI  116
+18       2310  WVPSSSSCIL  2319
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 2369376
+
+
+  Database: PajaWSV proteins
+    Posted date:  Oct 13, 2026  1:44 PM
+  Number of letters in database: 66,738
+  Number of sequences in database:  86
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

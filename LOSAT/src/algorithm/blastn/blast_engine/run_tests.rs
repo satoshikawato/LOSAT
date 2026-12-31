@@ -645,6 +645,33 @@ fn a_query_split_merges_hsps_across_the_split_on_either_strand() {
     assert_eq!(combined.len(), 2);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2757-2766,2890-2910
+#[test]
+fn a_merge_that_leaves_nothing_of_the_second_list_sorts_the_first() {
+    let split = HspListSplit::Subject { offset: 5_000 };
+    let order = |hsps: &[PrelimHit]| -> Vec<(i32, usize)> {
+        hsps.iter().map(|h| (h.prelim_score, h.prelim_ss)).collect()
+    };
+    // The HSP across the split point goes to the front for the merge, before a better one.
+    let mut combined = vec![
+        prelim_hit(0, 1, 0, 900, 100, 1_000, 900),
+        prelim_hit(0, 1, 0, 200, 4_880, 5_080, 200),
+    ];
+    let incoming = vec![prelim_hit(0, 1, 120, 300, 5_000, 5_180, 180)];
+    let left = merge_prelim_hit_lists(&mut combined, incoming, split, 100, true).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(order(&combined), [(900, 100), (300, 4_880)]);
+    // The merge raises the score of the second of two HSPs in the strip above the first's.
+    let mut combined = vec![
+        prelim_hit(0, 1, 2_000, 2_250, 4_840, 5_090, 250),
+        prelim_hit(0, 1, 0, 200, 4_880, 5_080, 200),
+    ];
+    let incoming = vec![prelim_hit(0, 1, 120, 300, 5_000, 5_180, 180)];
+    let left = merge_prelim_hit_lists(&mut combined, incoming, split, 100, true).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(order(&combined), [(300, 4_880), (250, 4_840)]);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1526,2991-2995
 // PD-LOSAT-NCBI-DEFECTS 1.21 / 1.122 (rule 3): merging two HSPs whose density-scaled score leaves
 // `Int4` must return `ChunkMergeUndefined` (and a typed `ShortChunkSeedRefusal` naming the OID in
@@ -1031,7 +1058,7 @@ fn prelim_scores(hit_list: &HitList<PrelimHspList>) -> Vec<(u32, Vec<i32>)> {
         .collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:116-161
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-153
 #[test]
 fn the_collector_keeps_prelim_hitlist_size_subjects_per_query() {
     let subject_hits = vec![
@@ -1056,10 +1083,29 @@ fn the_collector_keeps_prelim_hitlist_size_subjects_per_query() {
 }
 
 // `LOSAT_X_BNHITGROUP`: the lists made from a subject's HSPs alone equal the lists made with
-// one list per query of the batch, in every hit list, with the HSPs of a list in their order
-// (each HSP has its own score). Queries in random order, in runs and all in one query.
+// one list per query of the batch, in every hit list (its fields and each list's best e-value),
+// with the HSPs of a list in their order (each HSP has its own score); the slots' counts are 0
+// and their touched list empty after each subject. Queries in random order, in runs and all in
+// one query.
 #[test]
 fn grouped_hit_lists_equal_the_lists_per_query() {
+    // A hit list's fields beside its lists, and each list's best e-value (a list's capacity is
+    // not compared: `add_per_query`'s lists grow by `push`).
+    type Fields = (usize, usize, u64, i32, bool, usize, Vec<u64>);
+    let fields = |list: &HitList<PrelimHspList>| -> Fields {
+        (
+            list.hsplist_count,
+            list.hsplist_max,
+            list.worst_evalue.to_bits(),
+            list.low_score,
+            list.heapified,
+            list.hsplist_current,
+            list.hsplist_array
+                .iter()
+                .map(|hsps| hsps.best_evalue.to_bits())
+                .collect(),
+        )
+    };
     let mut state = 0x2545_f491_4f6c_dd1du64;
     let mut next = move |below: u64| {
         state ^= state << 13;
@@ -1091,9 +1137,12 @@ fn grouped_hit_lists_equal_the_lists_per_query() {
             }
             per_query.add_per_query(oid, hits.clone());
             grouped.x_add_grouped(oid, hits);
+            assert!(grouped.x_slots.counts.iter().all(|&count| count == 0));
+            assert!(grouped.x_slots.touched.is_empty());
         }
         for (a, b) in per_query.hit_lists.iter().zip(&grouped.hit_lists) {
             assert_eq!(a.as_ref().map(prelim_scores), b.as_ref().map(prelim_scores));
+            assert_eq!(a.as_ref().map(fields), b.as_ref().map(fields));
             assert_eq!(a.is_some(), b.is_some());
         }
     }
@@ -1392,6 +1441,7 @@ fn query_lists_give_the_hit_lists_of_the_sorted_subject_list() {
         let hitlist_size = 1 + below(3) as usize;
         let mut joined: Vec<Option<BlastnHitList>> = (0..queries).map(|_| None).collect();
         let mut by_query: Vec<Option<BlastnHitList>> = (0..queries).map(|_| None).collect();
+        let mut scratch = XQuerySlots::default();
         for s_idx in 0..subjects {
             let mut lists = Vec::new();
             // one query past the batch now and then (both paths drop its HSPs)
@@ -1439,15 +1489,161 @@ fn query_lists_give_the_hit_lists_of_the_sorted_subject_list() {
                 &mut joined,
                 SubjectHits::Mixed(sorted),
                 hitlist_size,
+                &mut scratch,
             );
             update_hitlists_with_subject_hits(
                 &mut by_query,
                 SubjectHits::ByQuery(lists),
                 hitlist_size,
+                &mut scratch,
             );
         }
         assert_eq!(rows(&by_query), rows(&joined));
     }
+}
+
+// `LOSAT_X_BNHITGROUP` in the final hit lists: a subject's HSPs put in lists for its queries alone
+// (`x_update_grouped`) give the hit lists of a list per query of the batch (`update_per_query`):
+// every field of the hit lists and of their HSP lists and HSPs, the HSPs in the same order (ties
+// of score keep the order they came in, which NCBI's sort reads; `num_ident` tells the HSPs
+// apart) and reserved alike. A few queries of 10,000 in any order, one query, every query, a
+// query past the batch and no HSP; the batch's scratch is left at 0 and its slots empty after
+// each subject.
+#[test]
+fn hit_lists_of_a_subject_s_queries_equal_the_lists_per_query() {
+    let mut state = 0x6A09_E667_F3BC_C908u64;
+    let mut below = move |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n.max(1)
+    };
+    // Every field of each hit list (hsplist_count, hsplist_max, worst_evalue, low_score,
+    // heapified, hsplist_current, and the array's capacity), of each of its HSP lists (oid,
+    // query_index, best_evalue, and the HSPs' capacity) and of each HSP (`Debug` prints them all).
+    type Hsps = (u32, u32, u64, usize, Vec<String>);
+    type List = (usize, usize, u64, i32, bool, usize, usize, Vec<Hsps>);
+    let rows = |hit_lists: &[Option<BlastnHitList>]| -> Vec<Option<List>> {
+        hit_lists
+            .iter()
+            .map(|list| {
+                list.as_ref().map(|list| {
+                    let hsps: Vec<Hsps> = list
+                        .hsplist_array
+                        .iter()
+                        .map(|hsps| {
+                            (
+                                hsps.oid,
+                                hsps.query_index,
+                                hsps.best_evalue.to_bits(),
+                                hsps.hsps.capacity(),
+                                hsps.hsps.iter().map(|h| format!("{h:?}")).collect(),
+                            )
+                        })
+                        .collect();
+                    (
+                        list.hsplist_count,
+                        list.hsplist_max,
+                        list.worst_evalue.to_bits(),
+                        list.low_score,
+                        list.heapified,
+                        list.hsplist_current,
+                        list.hsplist_array.capacity(),
+                        hsps,
+                    )
+                })
+            })
+            .collect()
+    };
+    // (queries in the batch, the queries of the subjects' HSPs)
+    let cases: [(usize, Vec<u32>); 5] = [
+        (10_000, vec![9_999, 17, 4_242]),
+        (1, vec![0]),
+        (40, (0..40).collect()),
+        (10_000, vec![3, 10_000]),
+        (5, Vec::new()),
+    ];
+    for (num_queries, queries) in &cases {
+        for _ in 0..20 {
+            let hitlist_size = 1 + below(3) as usize;
+            let mut dense: Vec<Option<BlastnHitList>> = (0..*num_queries).map(|_| None).collect();
+            let mut grouped: Vec<Option<BlastnHitList>> = (0..*num_queries).map(|_| None).collect();
+            let mut scratch = XQuerySlots::default();
+            let mut tag = 0usize;
+            for s_idx in 0..6u32 {
+                // Each query once in the first subject, then any of them, shuffled.
+                let extra = below(3 * queries.len() as u64 + 1) as usize;
+                let mut picks: Vec<u32> = if s_idx == 0 {
+                    queries.clone()
+                } else {
+                    Vec::new()
+                };
+                picks.extend((0..extra).map(|_| queries[below(queries.len() as u64) as usize]));
+                for i in (1..picks.len()).rev() {
+                    picks.swap(i, below(i as u64 + 1) as usize);
+                }
+                let hits: Vec<BlastnHsp> = picks
+                    .into_iter()
+                    .map(|q_idx| {
+                        tag += 1;
+                        let s = below(2) as usize;
+                        BlastnHsp {
+                            identity: 100.0,
+                            length: 10,
+                            mismatch: 0,
+                            gapopen: 0,
+                            q_start: 1,
+                            q_end: 10,
+                            s_start: s + 1,
+                            s_end: s + 10,
+                            e_value: below(4) as f64 * 1e-3,
+                            bit_score: 20.0,
+                            num_ident: tag,
+                            query_frame: 1,
+                            query_length: 100,
+                            q_idx,
+                            s_idx,
+                            raw_score: below(3) as i32,
+                            internal_q_offset_0: 0,
+                            internal_q_end_0: 10,
+                            internal_s_offset_0: s,
+                            internal_s_end_0: s + 10,
+                            internal_query_context_offset: 0,
+                            gap_info: None,
+                            num_positives: 10,
+                        }
+                    })
+                    .collect();
+                update_per_query(&mut dense, hits.clone(), hitlist_size);
+                x_update_grouped(&mut grouped, hits, hitlist_size, &mut scratch);
+                assert!(scratch.counts.iter().all(|&count| count == 0));
+                assert!(scratch.slots.iter().all(|slot| slot.capacity() == 0));
+                assert!(scratch.touched.is_empty());
+            }
+            let (dense, grouped) = (rows(&dense), rows(&grouped));
+            assert_eq!(dense, grouped);
+            let listed: Vec<usize> = (0..*num_queries)
+                .filter(|&q_idx| dense[q_idx].is_some())
+                .collect();
+            let mut expected: Vec<usize> = queries
+                .iter()
+                .map(|&q_idx| q_idx as usize)
+                .filter(|&q_idx| q_idx < *num_queries)
+                .collect();
+            expected.sort_unstable();
+            assert_eq!(listed, expected);
+        }
+    }
+    // No HSP: no hit list.
+    let mut hit_lists: Vec<Option<BlastnHitList>> = (0..3).map(|_| None).collect();
+    let mut scratch = XQuerySlots::default();
+    update_hitlists_with_subject_hits(
+        &mut hit_lists,
+        SubjectHits::Mixed(Vec::new()),
+        1,
+        &mut scratch,
+    );
+    assert!(hit_lists.iter().all(Option::is_none));
 }
 
 /// One chunk of NCBI's `s_GetNextSubjectChunk` model: offset, length, the seq_ranges and
@@ -1731,6 +1927,70 @@ fn hard_masked_chunks_follow_ncbi_s_get_next_subject_chunk() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:279-308 (cited at
+// `SubjectSplitState::next_chunk` and `cut_soft_ranges`)
+// `PrelimBatch::ranges_can_step_back` is decided on a sequence's masks, the word finder scans the
+// ranges of its chunks: with masks in the order of their start (`masks_in_start_order`) the
+// ranges with letters of every chunk ascend from its start, also when they are cut for the chunks
+// of a sequence over MAX_DBSEQ_LEN and the masks overlap or nest. The first case is why the order
+// of the starts decides and not the ranges of the whole sequence: they ascend, and yet the last
+// chunk gets a range that starts before it.
+#[test]
+fn the_soft_ranges_of_every_chunk_ascend_with_masks_in_start_order() {
+    use crate::core::subject_split::masks_in_start_order;
+    let length = 12_000_000;
+    // Whether the ranges with letters ascend from 0: in the whole sequence, and in every chunk.
+    let ascend = |ranges: &[(i32, i32)]| {
+        let mut read = 0;
+        ranges
+            .iter()
+            .filter(|range| range.0 < range.1)
+            .all(|range| {
+                let after = range.0 >= read;
+                read = range.1;
+                after
+            })
+    };
+    let chunks_ascend = |masks: &[(i32, i32)]| {
+        losat_chunks(length, None, Some(&complement(masks, length)))
+            .iter()
+            .all(|chunk| ascend(&chunk.2))
+    };
+    let stored = |masks: &[(i32, i32)]| -> Vec<(u32, u32)> {
+        masks.iter().map(|&(s, e)| (s as u32, e as u32)).collect()
+    };
+    let masks = [
+        (590, 585_293),
+        (5_000_274, 10_221_682),
+        (10_000_067, 10_000_269),
+        (5_000_078, 9_764_910),
+        (5_000_410, 5_000_416),
+        (9_999_917, 10_000_007),
+    ];
+    assert!(ascend(&complement(&masks, length)) && !chunks_ascend(&masks));
+    assert!(!masks_in_start_order(&stored(&masks)));
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound) as i32
+    };
+    for _ in 0..3000 {
+        // Masks that crowd around the ends of the chunks (5,000,000 less the overlap apart).
+        let mut masks: Vec<(i32, i32)> = (0..1 + next(12))
+            .map(|_| {
+                let start = 4_999_900 * next(3) + next(600);
+                let longest = if next(4) == 0 { 7_000_000 } else { 300 };
+                (start, (start + next(longest)).min(length))
+            })
+            .collect();
+        masks.sort_by_key(|&(start, _)| start);
+        assert!(masks_in_start_order(&stored(&masks)));
+        assert!(chunks_ascend(&masks), "{masks:?}");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-310, 579-584 (quoted
 // at `SubjectSplitState::next_chunk`); na_ungapped.c:1647-1668, masksubj.inl:43-58,
 // blast_engine.c:493-500, 565 and blast_hits.c:2873-2911, 2956 (cited at `HardMaskShape::of_scan`)
@@ -1828,6 +2088,9 @@ fn hard_mask_refusals_are_the_merges_that_ncbi_decides_past_its_list() {
             .collect();
         let scan = HardScan::Nucleotide {
             scanned_word: word as usize,
+            lead: 0,
+            ungapped: false,
+            window: 0,
         };
         let shape = HardMaskShape::of_scan(&stored, None, &|| Some(length as usize), scan, None);
         // The same shape from the bounds of the length that the index gives (the packed bytes
@@ -2294,7 +2557,7 @@ fn gap_align_setup_error_orders_count_subject_and_greedy_checks() {
             db_len_total: 0,
             db_num_seqs: 0,
         },
-        packed: Vec::new(),
+        packed: std::sync::OnceLock::from(PackedRecords::default()),
     };
     let subjects = SubjectSource::Prepared(&prepared);
     let seq_data = |db_len_total: i64, db_num_seqs: i32| SequenceData {
@@ -2618,21 +2881,22 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
         whole.sort_by(score_compare_ungapped_hits);
 
         let mut grouped = hits.clone();
-        let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-        let (counts, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+        let (census, order, _, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
             &mut grouped,
             &contexts,
-            true,
-            true,
+            prelim_hsp_list::PerQuery::FromStart,
+            None,
             &queries,
-            &good_init_extends,
         );
-        let counts = counts.expect("grouped by query");
-        assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
+        let census = census.expect("grouped by query");
+        assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
         assert_eq!(total, n);
-        let starts = x_qgroup_par::starts(&counts);
+        // Every query has hits, so group `g` is query `g`; the slices cover the list.
+        assert_eq!(census.len(), 5);
+        assert_eq!(census.range(4).end, n);
         for query in 0..5u32 {
-            let slice = &mut grouped[starts[query as usize]..starts[query as usize + 1]];
+            assert_eq!(census.query(query), query);
+            let slice = &mut grouped[census.range(query)];
             x_sort_ungapped_hits(slice, x_bn_sort_in_place(), None);
             let expected: Vec<UngappedHit> = whole
                 .iter()
@@ -2697,17 +2961,15 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
         .map(|index| FastaRecord::new(format!("Query_{index}"), b"q", b"ACGT"))
         .collect();
     let mut grouped = hits[..999].to_vec();
-    let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-    let (counts, order, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
+    let (census, order, _, total) = prelim_hsp_list::sort_ungapped_hits_for_gapped(
         &mut grouped,
         &contexts,
-        true,
-        true,
+        prelim_hsp_list::PerQuery::FromStart,
+        None,
         &queries,
-        &good_init_extends,
     );
-    assert!(order.is_some(), "the plan runs the query tasks: {counts:?}");
-    assert_eq!(counts.expect("grouped by query").iter().sum::<u32>(), 999);
+    assert!(order.is_some(), "the plan runs the query tasks: {census:?}");
+    assert_eq!(census.expect("grouped by query").total(), 999);
     assert_eq!(total, 999);
 }
 
@@ -2907,18 +3169,13 @@ fn a_run_with_subject_finds_keeps_the_related_records_of_the_batches_taken() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-250
-// No NCBI counterpart (the cut of the subject's bytes): `SubjectChunk::packed` hands a chunk the
-// bytes from that of its first letter through that of the letter after its last, or to the
-// subject's stored end where that comes first, and further only for a range that ends past the
-// chunk: chunks at offsets 0 to 60 of every length 1 to 64 ending anywhere modulo 4, in subjects
-// stored with NCBI's last byte (`length / 4 + 1` bytes) and without it (`length.div_ceil(4)`), and
-// ranges inside the chunk, ending past it or negative.
+// No NCBI counterpart (the cut of the subject's bytes): `SubjectChunk::packed_range` hands a chunk
+// the bytes from that of its first letter through that of the letter after its last, or to the
+// subject's stored end where that comes first: chunks at offsets 0 to 60 of every length 1 to 64
+// ending anywhere modulo 4, in subjects stored with NCBI's last byte (`length / 4 + 1` bytes) and
+// without it (`length.div_ceil(4)`).
 #[test]
 fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
-    let at = |full: &[u8], cut: &[u8]| {
-        let start = cut.as_ptr() as usize - full.as_ptr() as usize;
-        (start, start + cut.len())
-    };
     let chunk = |offset: usize, length: usize| SubjectChunk {
         offset,
         length,
@@ -2939,7 +3196,7 @@ fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
                 for length in 1..=64usize.min(subject_length - offset) {
                     let end = offset + length;
                     let chunk = chunk(offset, length);
-                    let (from, to) = at(&full, chunk.packed(&full, &[]));
+                    let (from, to) = chunk.packed_range(full.len());
                     assert_eq!(
                         from,
                         offset / COMPRESSION_RATIO,
@@ -2962,25 +3219,204 @@ fn a_chunk_s_packed_letters_end_at_the_byte_after_its_last_letter() {
                     if end == subject_length && stored == subject_length / COMPRESSION_RATIO + 1 {
                         assert_eq!(to, stored);
                     }
-                    // Ranges inside the chunk (as the chunk loop gives them) cut no further; a
-                    // negative right end counts as 0.
-                    let inside = [(0, (length / 2) as i32), (length as i32 - 1, length as i32)];
-                    assert_eq!(at(&full, chunk.packed(&full, &inside)), (from, to));
-                    assert_eq!(at(&full, chunk.packed(&full, &[(-8, -4)])), (from, to));
-                    // A range that ends past the chunk (an inverted stored soft mask across its
-                    // end) reaches the byte after that end.
-                    let past = offset + length + 9;
-                    if past <= subject_length {
-                        let ranges = [(0, past as i32 - offset as i32), (2, 1)];
-                        assert_eq!(
-                            at(&full, chunk.packed(&full, &ranges)),
-                            (from, (past / COMPRESSION_RATIO + 1).min(stored))
-                        );
-                    }
                     checked += 1;
                 }
             }
         }
     }
     assert!(checked > 3_000, "{checked}");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:298-308
+// No NCBI counterpart (the bytes that a chunk's readers hold): every range that
+// `SeqRanges::cut_soft_ranges` gives a chunk ends in the letters of `SubjectChunk::packed_range`,
+// with sorted soft ranges, which it cuts as NCBI does, and with the ranges of inverted stored masks,
+// which end past a chunk.
+#[test]
+fn a_chunk_s_cut_ranges_end_in_its_packed_letters() {
+    let length = 12_000_003usize;
+    let end = length as i32;
+    let sorted: Vec<(i32, i32)> = (0..end / 1000)
+        .map(|i| (i * 1000, i * 1000 + 900))
+        .collect();
+    let mut past = 0usize;
+    for ranges in [
+        vec![(0, end)],
+        sorted,
+        vec![(0, 6_000_001), (4_900_000, end)],
+        vec![
+            (10, 20),
+            (30, 11_000_000),
+            (4_999_999, 5_000_100),
+            (5_000_050, end),
+        ],
+        // The last chunk: a range that ends at the end of the last stored byte.
+        vec![(0, end + 1), (11_900_000, end)],
+    ] {
+        let mut split = SubjectSplitState::new(length, ranges);
+        let mut chunks = 0usize;
+        loop {
+            let chunk = match split.next_chunk(true, DBSEQ_CHUNK_OVERLAP) {
+                SubjectChunkStatus::Ok(chunk) => chunk,
+                SubjectChunkStatus::NoRange => continue,
+                SubjectChunkStatus::Done => break,
+            };
+            chunks += 1;
+            let mut scratch = Vec::new();
+            let (offset, chunk_length) = (chunk.offset as i32, chunk.length as i32);
+            let cut =
+                chunk
+                    .seq_ranges
+                    .as_slice(&split.soft_ranges, &mut scratch, offset, chunk_length);
+            let held = (chunk.packed_range(usize::MAX).1 * COMPRESSION_RATIO) as i32 - offset;
+            assert!(cut.iter().all(|&(_, right)| right <= held));
+            assert!(cut.last().is_some_and(|&(_, right)| right <= chunk_length));
+            let SeqRanges::SoftRangesSlice { start_idx, count } = chunk.seq_ranges else {
+                panic!("a masked chunk of a long subject has a slice of its ranges");
+            };
+            let stored = &split.soft_ranges[start_idx..start_idx + count];
+            for (&(_, cut), &(_, right)) in cut.iter().zip(&stored[..count - 1]) {
+                assert_eq!(cut, (right - offset).min(held));
+                past += usize::from(right - offset > held);
+            }
+            if chunk.offset + chunk.length == length {
+                let inner = &stored[..count - 1];
+                assert!(inner.iter().all(|&(_, right)| right - offset <= held));
+            }
+        }
+        assert!(chunks >= 3);
+    }
+    assert!(past >= 2, "{past} ranges past their chunk's bytes");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2876-2881
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:578-580
+// The chunk model of the past-end refusal (`blastinput::db_mask::first_past_scan` reads
+// `common::translated_chunks::soft_chunk_scan_ranges` for BLASTN too) gives `SubjectSplitState`'s
+// soft chunks: the same offsets, lengths, cut ranges (but for a range before the chunk's last that
+// ends past it, which `SeqRanges::cut_soft_ranges` cuts to the chunk's bytes; no case here has one)
+// and the overlaps that a merge reads, with masks stored in order and out of order, chunks without
+// a range (NCBI's `SUBJECT_SPLIT_NO_RANGE`) and ranges whose `Int4` ends lie below 0 or past the
+// sequence; and the clamp of the soft ranges (`core::subject_split::clip_to_packed`,
+// `BlastnDatabase::seq_ranges_into`) leaves the chunks of a searched (not refused) sequence as
+// they are. The merge after the chunk at offset 0 reads no overlap (NCBI's merge into an empty
+// list keeps the chunk's list as it is), so the test compares 0 there: of a subject of one
+// chunk, whose overlap NCBI reads from past its one hard range, `SubjectSplitState` keeps the
+// chunk overlap and `TranslatedChunk::new` 0.
+#[test]
+fn soft_chunks_follow_the_past_end_model_and_the_clamp() {
+    use crate::algorithm::common::translated_chunks::soft_chunk_scan_ranges;
+    use crate::core::subject_split::{clip_to_packed, complement_masks};
+    let read = |chunks: Vec<ModelChunk>| -> Vec<ModelChunk> {
+        chunks
+            .into_iter()
+            .map(|(offset, length, ranges, overlap)| {
+                (
+                    offset,
+                    length,
+                    ranges,
+                    if offset == 0 { 0 } else { overlap },
+                )
+            })
+            .collect()
+    };
+    let model = |length: usize, ranges: &[(i32, i32)]| -> Vec<ModelChunk> {
+        soft_chunk_scan_ranges(ranges, length)
+            .unwrap()
+            .into_iter()
+            .map(|(chunk, ranges)| {
+                (
+                    chunk.offset as i32,
+                    chunk.length as i32,
+                    ranges,
+                    chunk.overlap as i32,
+                )
+            })
+            .collect()
+    };
+    let cases: [(usize, &[(u32, u32)], bool); 6] = [
+        (1200, &[(600, 700), (100, 200)], true),
+        (12_000_000, &[(100, 204), (11_000_000, 11_000_010)], true),
+        (12_000_000, &[(100, 10_500_000)], true),
+        (
+            6_000_000,
+            &[
+                (3_000_000_000, 1_000_000_000),
+                (3_000_000_000, 50),
+                (100, 200),
+            ],
+            true,
+        ),
+        (
+            12_000_000,
+            &[
+                (100, 5_200_000),
+                (4_000_000, 3_000_000_000),
+                (5_500_000, 5_600_000),
+            ],
+            true,
+        ),
+        // Refused (a scanned range reads before the sequence): the model alone.
+        (
+            6_000_000,
+            &[(4_999_950, 3_000_000_000), (5_500_000, 5_600_000)],
+            false,
+        ),
+    ];
+    for (length, masks, searched) in cases {
+        let mut ranges = Vec::new();
+        complement_masks(masks, length, &mut ranges);
+        let found = losat_chunks(length as i32, None, Some(&ranges));
+        assert_eq!(
+            read(found.clone()),
+            read(model(length, &ranges)),
+            "{length} {masks:?}"
+        );
+        if searched {
+            let clamped: Vec<_> = ranges
+                .iter()
+                .map(|&range| clip_to_packed(range, length))
+                .collect();
+            assert_eq!(
+                losat_chunks(length as i32, None, Some(&clamped)),
+                found,
+                "clamped {length} {masks:?}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1674
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1354
+// A subject shorter than a word is taken with a database mask, and its chunk scanned where a range
+// that ends past it holds a word: the scan of 27 letters with the range [0, 28) gives the word of
+// 28; the ranges inside the chunk stay out.
+#[test]
+fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
+    use super::prelim_subject::{scans_past, shortest_subject};
+    assert_eq!(shortest_subject(28, false), 28);
+    assert_eq!(shortest_subject(28, true), 1);
+    assert!(scans_past(&[(0, 28)], 27));
+    assert!(scans_past(&[(0, 4), (9, 28)], 27));
+    assert!(!scans_past(&[(0, 27)], 27));
+    assert!(!scans_past(&[(0, 4), (2000, 27)], 27));
+    let packed = [0b00_01_10_11u8; 7];
+    for (range, words) in [((0, 28), 1), ((0, 27), 0)] {
+        for lut_word_length in [11usize, 12] {
+            let mut starts = Vec::new();
+            scan_subject_kmers_with_ranges(
+                &packed,
+                27,
+                28,
+                lut_word_length,
+                28 - lut_word_length + 1,
+                &[range],
+                true,
+                select_mb_scan_kind(lut_word_length, 28 - lut_word_length + 1, true),
+                |start, end, _| starts.push((start, end)),
+            );
+            assert_eq!(starts.len(), words, "{range:?} {lut_word_length}");
+            assert!(starts.iter().all(|&(_, end)| end == 28));
+        }
+    }
 }

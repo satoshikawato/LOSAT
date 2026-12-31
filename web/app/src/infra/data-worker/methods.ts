@@ -1,23 +1,39 @@
 // The methods that the Data worker serves: the DataGateway, the saved Example sets
 // (ports/example.ts), the saved WindowMasker counts (ports/counts.ts), the inflation of a downloaded Example set (losat/ports: inflate.ts), and
-// `describe` / `start` / `validate` of the engine, which its serial reactor answers
+// `describe` / `start` / `validate` / `strategyInputs` of the engine, which its serial reactor answers
 // (web/packages/losat/src/infra/reactor/control.ts), and the name of the lock by which the page learns that it ended.
 // The compile-time checks below keep the lists complete.
 import type { EngineControl, ToolControl } from 'losat';
-import type { RunOutputMessage, WholeFileInflater } from 'losat/ports';
+import type { EngineDownloadProgress, RunOutputMessage, WholeFileInflater } from 'losat/ports';
 import type { CountsStore } from '../../ports/counts';
-import type { DataGateway } from '../../ports/data';
+import type { DataGateway, DatasetStore } from '../../ports/data';
 import type { ExampleStore } from '../../ports/example';
 
-export const DATA_GATEWAY_METHODS = [
+/**
+ * The methods of the inputs (DatasetStore). An answer of theirs that the browser has no memory to send to the page is the
+ * input's want of memory, InputMemoryError, as their port says (serve.ts).
+ */
+export const DATASET_STORE_METHODS = [
   'addSource',
   'indexSource',
   'reviseDataset',
   'buildRunInput',
   'checkInput',
+  'indexInput',
+  'openResidues',
+  'nextResidues',
+  'closeResidues',
   'previewSource',
   'previewFile',
   'dropSource',
+] as const satisfies readonly (keyof DatasetStore)[];
+
+type MissingInputMethod = Exclude<keyof DatasetStore, (typeof DATASET_STORE_METHODS)[number]>;
+const completeInputs: [MissingInputMethod] extends [never] ? true : MissingInputMethod = true;
+void completeInputs;
+
+export const DATA_GATEWAY_METHODS = [
+  ...DATASET_STORE_METHODS,
   'openRun',
   'commitRun',
   'discardRun',
@@ -31,6 +47,12 @@ export const DATA_GATEWAY_METHODS = [
   'readSubjectTable',
   'readDiagnostics',
   'deleteRun',
+  'savedStreams',
+  'readSavedStream',
+  'openSavedRuns',
+  'appendSavedRun',
+  'takeSavedRuns',
+  'discardSavedRuns',
   'storageInfo',
   'checkStoredResults',
   'openToolRun',
@@ -64,6 +86,7 @@ export const ENGINE_CONTROL_METHODS = [
   'describeTool',
   'start',
   'validate',
+  'strategyInputs',
 ] as const satisfies readonly (keyof (EngineControl & ToolControl))[];
 
 /** How the page learns that the Data worker ended (gateway.ts; line WQA's sweep, D2). */
@@ -119,6 +142,10 @@ export const DATA_WORKER_NEEDS = {
   reviseDataset: 'lock',
   buildRunInput: 'lock',
   checkInput: 'lock',
+  indexInput: 'lock',
+  openResidues: 'lock',
+  nextResidues: 'lock',
+  closeResidues: 'lock',
   previewSource: 'lock',
   previewFile: 'lock',
   dropSource: 'lock',
@@ -135,6 +162,12 @@ export const DATA_WORKER_NEEDS = {
   readSubjectTable: 'session',
   readDiagnostics: 'session',
   deleteRun: 'session',
+  savedStreams: 'session',
+  readSavedStream: 'session',
+  openSavedRuns: 'session',
+  appendSavedRun: 'session',
+  takeSavedRuns: 'session',
+  discardSavedRuns: 'session',
   storageInfo: 'session',
   checkStoredResults: 'session',
   openToolRun: 'session',
@@ -158,6 +191,7 @@ export const DATA_WORKER_NEEDS = {
   describeTool: 'lock',
   start: 'lock',
   validate: 'lock',
+  strategyInputs: 'lock',
   lifeLock: 'lock',
 } as const satisfies Record<(typeof DATA_WORKER_METHODS)[number], DataWorkerNeed>;
 
@@ -174,4 +208,17 @@ export interface RunOutputPost {
 export function isRunOutputPost(data: unknown): data is RunOutputPost {
   const post = data as Partial<RunOutputPost> | null;
   return post?.type === 'run-output' && typeof post.runId === 'string';
+}
+
+/**
+ * A message of the Data worker to the page beside its answers (gateway.ts): how much came of the engine file that it
+ * downloads for the calls that need the engine (`LoadOptions.onProgress`), and no `progress` once the load has ended.
+ */
+export interface EngineDownloadPost {
+  readonly type: 'engine-download';
+  readonly progress: EngineDownloadProgress | undefined;
+}
+
+export function isEngineDownloadPost(data: unknown): data is EngineDownloadPost {
+  return (data as Partial<EngineDownloadPost> | null)?.type === 'engine-download';
 }

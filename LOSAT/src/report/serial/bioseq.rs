@@ -7,7 +7,10 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:36-73
 //! NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:262-329
+//! NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:331-337
 //! NCBI reference (598d8ae6): c++/src/objects/seq/seq.asn:346-358
+//! NCBI reference (598d8ae6): c++/src/objects/seqalign/seqalign.asn:22-44
+//! NCBI reference (598d8ae6): c++/src/objects/seqalign/seqalign.asn:74-81
 //! NCBI reference (598d8ae6): c++/src/objects/general/general.asn:71-80
 //! NCBI reference (598d8ae6): c++/src/objects/general/general.asn:128-148
 //! NCBI reference (598d8ae6): c++/src/objects/seqfeat/seqfeat.asn:1060-1066
@@ -80,12 +83,30 @@ pub enum SeqData<'a> {
 }
 
 /// The `Seq-inst` of a Bioseq: its `repr` (with the data or the extension it holds); `mol` `aa`
-/// or `na`; the `length`.
+/// or `na`; the `length`; the `hist` where one is given.
 #[derive(Clone, Copy, Debug)]
 pub struct SeqInst<'a> {
     pub protein: bool,
     pub length: u32,
     pub repr: SeqRepr<'a>,
+    pub hist: Option<SeqHistAlignment<'a>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:521-545
+/// The `hist` that NCBI's FASTA reader gives the Bioseq of a record whose first word had a range
+/// (`CFastaReader::xCreateAlignment`): an `assembly` of one Seq-align, `type partial`, `dim 2`, a
+/// Dense-seg of one segment from the record's generated id `new_id` at 0 to the defline's id
+/// `old_id` at `start`. On the plus strand (`start` not above `end`) its length is
+/// `end + 1 - start` and it has no strands; on the minus strand `start + 1 - end`, with the strands
+/// plus and minus. The starts are NCBI's `TSignedSeqPos` (a start of 2^31 or more is written
+/// negative), the length its `TSeqPos`, both computed in 32 bits as NCBI's are.
+#[derive(Clone, Copy, Debug)]
+pub struct SeqHistAlignment<'a> {
+    pub new_id: SeqId<'a>,
+    pub old_id: SeqId<'a>,
+    /// `ParseRange`'s 0-based start and end of the range.
+    pub start: u32,
+    pub end: u32,
 }
 
 /// The `repr` of a `Seq-inst` and what it holds.
@@ -283,10 +304,7 @@ fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
     enc.end_member();
     enc.member("length", 2);
     // `TSeqPos`, an unsigned 32-bit length.
-    match i32::try_from(inst.length) {
-        Ok(length) => enc.int(length),
-        Err(_) => enc.big_int(i64::from(inst.length)),
-    }
+    write_seq_pos(enc, inst.length);
     enc.end_member();
     if let SeqRepr::Raw(Some(data)) = inst.repr {
         enc.member("seq-data", 6);
@@ -327,10 +345,7 @@ fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
             enc.begin_sequence("Seq-literal");
             enc.member("length", 0);
             // `TSeqPos`, as the instance's length.
-            match i32::try_from(length) {
-                Ok(length) => enc.int(length),
-                Err(_) => enc.big_int(i64::from(length)),
-            }
+            write_seq_pos(enc, length);
             enc.end_member();
             enc.end_sequence();
             enc.end_variant();
@@ -340,5 +355,91 @@ fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
         enc.end_variant();
         enc.end_member();
     }
+    if let Some(hist) = &inst.hist {
+        enc.member("hist", 8);
+        write_seq_hist(enc, hist);
+        enc.end_member();
+    }
+    enc.end_sequence();
+}
+
+/// A `TSeqPos` (an unsigned 32-bit position or length) as NCBI's stream writes it.
+fn write_seq_pos<E: Encoder>(enc: &mut E, value: u32) {
+    match i32::try_from(value) {
+        Ok(value) => enc.int(value),
+        Err(_) => enc.big_int(i64::from(value)),
+    }
+}
+
+/// The `Seq-hist` of `hist` (`SeqHistAlignment`): its `assembly` of one Seq-align.
+fn write_seq_hist<E: Encoder>(enc: &mut E, hist: &SeqHistAlignment<'_>) {
+    // `xCreateAlignment`: `range_start > range_end` is a range of the minus strand.
+    let minus = hist.start > hist.end;
+    let len = if minus {
+        hist.start.wrapping_add(1).wrapping_sub(hist.end)
+    } else {
+        hist.end.wrapping_add(1).wrapping_sub(hist.start)
+    };
+    enc.begin_sequence("Seq-hist");
+    enc.member("assembly", 0);
+    enc.begin_list(true);
+    enc.element();
+    enc.begin_sequence("Seq-align");
+    enc.member("type", 0);
+    enc.enumerated("partial", 3);
+    enc.end_member();
+    enc.member("dim", 1);
+    enc.int(2);
+    enc.end_member();
+    enc.member("segs", 3);
+    enc.variant("Seq-align_segs", "denseg", 1);
+    enc.begin_sequence("Dense-seg");
+    enc.member("dim", 0);
+    enc.int(2);
+    enc.end_member();
+    enc.member("numseg", 1);
+    enc.int(1);
+    enc.end_member();
+    enc.member("ids", 2);
+    enc.begin_list(false);
+    for id in [&hist.new_id, &hist.old_id] {
+        enc.element();
+        id.write(enc);
+    }
+    enc.end_list();
+    enc.end_member();
+    enc.member("starts", 3);
+    enc.begin_list(false);
+    enc.element();
+    enc.int(0);
+    enc.element();
+    // `TSignedSeqPos` of the `TSeqPos` start.
+    enc.int(hist.start as i32);
+    enc.end_list();
+    enc.end_member();
+    enc.member("lens", 4);
+    enc.begin_list(false);
+    enc.element();
+    write_seq_pos(enc, len);
+    enc.end_list();
+    enc.end_member();
+    if minus {
+        enc.member("strands", 5);
+        enc.begin_list(false);
+        for (name, value) in [("plus", 1), ("minus", 2)] {
+            enc.element();
+            enc.begin_named("Na-strand");
+            enc.enumerated(name, value);
+            enc.end_named();
+        }
+        enc.end_list();
+        enc.end_member();
+    }
+    enc.end_sequence();
+    enc.end_variant();
+    enc.end_member();
+    enc.end_sequence();
+    enc.end_list();
+    enc.end_member();
     enc.end_sequence();
 }

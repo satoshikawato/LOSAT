@@ -1,0 +1,1 @@
+- Manual: [Python (`pylosat`)](docs/manual/src/libraries/python.md#subject-coverage) adds a recipe for subject coverage from `outcome.hsps`: the share of each subject that its HSPs cover, counting a position covered by several HSPs once.

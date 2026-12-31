@@ -12,7 +12,8 @@
 //! `RowPlan::leaves`), and where a field needs the alignment block its Dense-seg (a Dense-diag
 //! Seq-align's made by `CreateDensegFromDendiag`, a Std-seg Seq-align's by
 //! `CreateDensegFromStdseg`, of two nucleotide rows then `CreateTranslatedDensegFromNADenseg`;
-//! of discontinuous segments NCBI's exception, `RowPlan::counts_stop`), reversed where it is not
+//! of discontinuous segments NCBI's exception; the exception of either, or LOSAT's refusal of
+//! its form, is raised after the subject block, `RowPlan::counts_stop`), reversed where it is not
 //! translated and its first strand is minus, as `CAlnVec` reads it
 //! (`query_anchored::aln_vec::AlnMap`: the lengths, the rows' letters translated on a row of width
 //! 3 with the formatter's genetic codes, and the coordinates and frames).
@@ -27,7 +28,7 @@ use crate::report::query_anchored::aln_vec::{
 };
 use crate::report::query_anchored::{pair_plus, Denseg, SeqKey, Sequences};
 use crate::report::serial::seqalign::{
-    translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
+    aln_vec_row_gaps_only, translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
 };
 use crate::report::serial::seqalign_read::{PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular::{SubjectFetch, TabularField, TabularHsp, TabularSpec};
@@ -152,12 +153,34 @@ const SCORE_FIELDS: [TabularField; 6] = [
 ];
 
 /// The fields of the query block (tabular.cpp:776-780).
-const QUERY_FIELDS: [TabularField; 5] = [
+pub(crate) const QUERY_FIELDS: [TabularField; 5] = [
     QuerySeqId,
     QueryGi,
     QueryAccession,
     QueryAccessionVersion,
     QueryCovHsp,
+];
+
+/// The fields of the counts' block that read `GetAlignLengths` (tabular.cpp:961-970).
+const LENGTH_FIELDS: [TabularField; 6] = [
+    AlignmentLength,
+    Gaps,
+    Mismatches,
+    PercentPositives,
+    PercentIdentical,
+    GapOpenings,
+];
+
+/// The fields of the counts' block that read the query's ends (tabular.cpp:1031-1044).
+const QUERY_END_FIELDS: [TabularField; 4] = [QueryStart, QueryEnd, QueryFrame, Frames];
+
+/// The fields of the counts' block that read the subject's ends (tabular.cpp:1045-1056).
+const SUBJECT_END_FIELDS: [TabularField; 5] = [
+    SubjectStart,
+    SubjectEnd,
+    SubjectFrame,
+    Frames,
+    SubjectStrand,
 ];
 
 /// What a row reads of its Seq-align's scores (`GetAlnScores`, `SetFields`' first block): each
@@ -169,6 +192,14 @@ pub(crate) struct RowScores {
     bit_score: f64,
     evalue: f64,
     num_ident: i64,
+}
+
+impl RowScores {
+    /// The engine's count of the row's identities as `opens_counts` reads it and the row prints
+    /// it (0 where the Seq-align has none or no field reads the scores).
+    pub(crate) fn identities(&self) -> usize {
+        usize::try_from(self.num_ident).unwrap_or(0)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:756-773
@@ -191,6 +222,27 @@ pub(crate) fn row_scores(align: &ReadAlign<'_>, spec: &TabularSpec) -> Result<Ro
     Ok(out)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:782-799
+/// Whether the query block's `catch` takes `stop`, an exception of the read of a Std-seg's or
+/// discontinuous segments' own query range (`ReadAlign::row_range`) by the block's coverage
+/// (`x_SetQueryCovSeqalign`, inside the block's `try`).
+fn coverage_caught(stop: &ReadStop) -> bool {
+    matches!(
+        stop,
+        ReadStop::Stop(
+            Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. }
+        )
+    )
+}
+
+/// Whether a row of `align` whose query the scope gives ends at the query block's `catch`
+/// (`RowPlan::leaves`), its coverage throwing ([`row_plan`]).
+pub(crate) fn query_coverage_catches(align: &ReadAlign<'_>) -> bool {
+    matches!(align.variant(), "std" | "disc")
+        && align.named_real("hsp_percent_coverage").is_none()
+        && align.row_range(0).is_err_and(|stop| coverage_caught(&stop))
+}
+
 /// What a row reads of its Seq-align after its scores and ids and before its letters
 /// (`row_plan`): the query's coverage and, where the counts' block opens, the Dense-seg.
 #[derive(Debug)]
@@ -206,9 +258,11 @@ pub(crate) struct RowPlan {
     /// `GetSeq_id`), its scores, the query's length, the subject's fields, `qcovhsp` `N/A` and
     /// `x_ResetFields`' 0 for the rest.
     pub(crate) leaves: bool,
-    /// Where the counts' block opens on discontinuous segments: `GetDenseg`'s exception
-    /// (`ReadAlign::dense_seg`), which the driver raises after the subject block and the
-    /// lengths, where NCBI meets it (tabular.cpp:932-933).
+    /// Where the counts' block opens and its Dense-seg is not made: `GetDenseg`'s exception of
+    /// discontinuous segments (`ReadAlign::dense_seg`), a Std-seg's conversion that throws or
+    /// whose form LOSAT refuses (`ReadAlign::converted_dense_seg`), which the driver raises after
+    /// the subject block and the lengths, where NCBI meets it (tabular.cpp:913-941); a row that
+    /// ends at the subject block's catch never meets it.
     pub(crate) counts_stop: Option<ReadStop>,
 }
 
@@ -216,8 +270,9 @@ pub(crate) struct RowPlan {
 /// The plan of the row of `align` whose scores are `scores`: the query block's coverage
 /// (`x_SetQueryCovSeqalign`; a Std-seg's or discontinuous segments' query range that throws ends
 /// the row there, `RowPlan::leaves`) and whether the counts' block opens (`opens_counts`), whose
-/// Dense-seg it reads (`ReadAlign::dense_seg`, whose exceptions are NCBI's, after the rows
-/// before; that of discontinuous segments is `RowPlan::counts_stop`). A BLASTN row
+/// Dense-seg it reads (`ReadAlign::dense_seg`, a Std-seg's `ReadAlign::converted_dense_seg`;
+/// that of a Std-seg or of discontinuous segments that is not made is `RowPlan::counts_stop`, a
+/// read of a row without letters `RowPlan::gaps_only_read`). A BLASTN row
 /// (`no_fetch`) that prints a count of identities that the Seq-align does not hold (`nident`,
 /// `pident`, `mismatch` from NCBI's -1) is refused: the shared writer counts identities without
 /// a sign.
@@ -227,7 +282,7 @@ pub(crate) fn row_plan(
     ctx: &RowContext<'_>,
 ) -> Result<RowPlan, ReadStop> {
     let spec = ctx.spec;
-    let counts = spec.opens_counts(&usize::try_from(scores.num_ident).unwrap_or(0));
+    let counts = spec.opens_counts(&scores.identities());
     let query_block = spec.has_any(&QUERY_FIELDS);
     let plan = |qcovhsp, ds, leaves| RowPlan {
         scores,
@@ -253,9 +308,7 @@ pub(crate) fn row_plan(
         if query_block {
             match query_coverage_per_hsp(align, None, ctx.query_length) {
                 Ok(qcovhsp) => qcovhsp,
-                Err(ReadStop::Stop(
-                    Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. },
-                )) => return Ok(plan(-1, None, true)),
+                Err(stop) if coverage_caught(&stop) => return Ok(plan(-1, None, true)),
                 Err(other) => return Err(other),
             }
         } else {
@@ -274,15 +327,23 @@ pub(crate) fn row_plan(
     if !counts {
         return Ok(plan(qcovhsp, None, false));
     }
-    if disc {
-        return Ok(RowPlan {
-            counts_stop: align.dense_seg(false).err(),
-            ..plan(qcovhsp, None, false)
-        });
-    }
-    let ds = match ds {
-        Some(ds) => ds,
-        None => align.dense_seg(ctx.nucleotide[0] && ctx.nucleotide[1])?,
+    // A Std-seg's conversion (`CreateDensegFromStdseg`) comes after the subject block, whose
+    // catch ends a row before it (`return -1`): its exception, or LOSAT's refusal of its form,
+    // is the row's `counts_stop`, as `GetDenseg`'s of discontinuous segments. A Std-seg's row
+    // without letters is read where NCBI reads it (`RowPlan::gaps_only_read`).
+    let converted = match ds {
+        Some(ds) => Ok(ds),
+        None if disc => align.dense_seg(false),
+        None => align.converted_dense_seg(ctx.nucleotide[0] && ctx.nucleotide[1]),
+    };
+    let ds = match converted {
+        Ok(ds) => ds,
+        Err(stop) => {
+            return Ok(RowPlan {
+                counts_stop: Some(stop),
+                ..plan(qcovhsp, None, false)
+            })
+        }
     };
     if scores.num_ident < 0
         && !reads_letters(spec, ctx.no_fetch)
@@ -296,7 +357,119 @@ pub(crate) fn row_plan(
     Ok(plan(qcovhsp, Some(ds), false))
 }
 
+/// Where the counts' block reads a row: before any letter (`GetAlignLengths`' range of row 0,
+/// row 0's `GetWholeAlnSeqString`), at row 1's `GetWholeAlnSeqString` (after row 0's letters and
+/// their translation), or at the rows' ends after the letters (`GetSeqStart`, `GetSeqStop`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CountsRead {
+    BeforeLetters,
+    SubjectLetters,
+    Ends,
+}
+
+/// The first read of the counts' block that meets a row without letters
+/// (`PairDenseg::rows_with_letters`): where it comes (`at`), the row, and which of `CAlnMap`'s
+/// searches throws (`x_GetSeqLeftSeg`, else `x_GetSeqRightSeg`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GapsOnlyRead {
+    pub(crate) at: CountsRead,
+    row: usize,
+    left: bool,
+}
+
+impl GapsOnlyRead {
+    /// NCBI's exception of the read (`Invalid Dense-seg: Row <row> contains gaps only.`).
+    pub(crate) fn exception(self) -> NcbiException {
+        aln_vec_row_gaps_only(self.row, self.left)
+    }
+}
+
+/// The two rows of a counts' block's Dense-seg as `CAlnMap` reads them where one has no
+/// letters: the one owner of the order in which NCBI's counts' block reads them
+/// (`GapsOnlyRows::first_read`), for blast_formatter's rows (`RowPlan::gaps_only_read`) and the
+/// searches' (`blastn::left_of_query::tabular_exception`, TBLASTN's rows of a NULLB start).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GapsOnlyRows {
+    /// Which rows have no letters (`PairDenseg::rows_with_letters`).
+    pub(crate) empty: [bool; 2],
+    /// Whether each row is on the plus strand as `CAlnVec` reads it (`pair_plus`).
+    pub(crate) plus: [bool; 2],
+    /// Whether the query's ends read `GetSeqStop` of row 0 first: a translated Seq-align whose
+    /// query strand is minus.
+    pub(crate) query_stop_first: bool,
+}
+
+impl GapsOnlyRows {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908, 961-1062
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1107
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:240-241
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-693
+    /// The first read of the counts' block of a row of `spec` that meets a row without letters,
+    /// in NCBI's order, `None` where none does (the block does not open for the Seq-align's
+    /// `num_ident`, `TabularSpec::opens_counts`, or its fields read no such row):
+    /// `GetAlignLengths` (`LENGTH_FIELDS`) reads row 0's `GetSeqAlnRange`, its stop first (the
+    /// order in which NCBI's build evaluates the range's arguments; row 1's chunks in that range
+    /// never throw); `GetWholeAlnSeqString` (`reads_letters` of `no_fetch`) of row 0, then of
+    /// row 1, each reads the row's first segment first; the query's ends (`QUERY_END_FIELDS`)
+    /// read `GetSeqStop` of row 0 first where `query_stop_first`, else `GetSeqStart`; the
+    /// subject's (`SUBJECT_END_FIELDS`) `GetSeqStart` of row 1. A row's `GetSeqStart` reads its
+    /// first segment on the plus strand, its last on the minus strand; `GetSeqStop` the other.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn first_read(
+        self,
+        spec: &TabularSpec,
+        no_fetch: bool,
+        num_ident: usize,
+    ) -> Option<GapsOnlyRead> {
+        let Self {
+            empty,
+            plus,
+            query_stop_first,
+        } = self;
+        if empty == [false, false] || !spec.opens_counts(&num_ident) {
+            return None;
+        }
+        let read = |at, row, left| Some(GapsOnlyRead { at, row, left });
+        if empty[0] && spec.has_any(&LENGTH_FIELDS) {
+            return read(CountsRead::BeforeLetters, 0, false);
+        }
+        if reads_letters(spec, no_fetch) {
+            if empty[0] {
+                return read(CountsRead::BeforeLetters, 0, true);
+            }
+            if empty[1] {
+                return read(CountsRead::SubjectLetters, 1, true);
+            }
+        }
+        if empty[0] && spec.has_any(&QUERY_END_FIELDS) {
+            return read(CountsRead::Ends, 0, plus[0] != query_stop_first);
+        }
+        if empty[1] && spec.has_any(&SUBJECT_END_FIELDS) {
+            return read(CountsRead::Ends, 1, plus[1]);
+        }
+        None
+    }
+}
+
 impl RowPlan {
+    /// The first read of the row's counts' block that meets a row without letters
+    /// (`GapsOnlyRows::first_read` of its Dense-seg's rows), `None` where none does (the block
+    /// does not open, the rows have letters, or the fields read no such row).
+    pub(crate) fn gaps_only_read(&self, ctx: &RowContext<'_>) -> Option<GapsOnlyRead> {
+        let ds = self.ds.as_ref()?;
+        let empty = ds.rows_with_letters().map(|has| !has);
+        if empty == [false, false] {
+            return None;
+        }
+        GapsOnlyRows {
+            empty,
+            plus: pair_plus(ds.strands, ds.first_minus),
+            query_stop_first: ds.translated && ds.strands[0] == Strand::Minus,
+        }
+        .first_read(ctx.spec, ctx.no_fetch, self.identities())
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:829-873
     /// Whether NCBI's formatter looks the row's subject up by its Seq-align id, `lookup` being
     /// the field list's [`TabularSpec::subject_lookup`]: a row that ends at the query block's
@@ -306,8 +479,14 @@ impl RowPlan {
         if self.leaves {
             spec.reads_subject_bioseq()
         } else {
-            lookup.reads(usize::try_from(self.scores.num_ident).unwrap_or(0))
+            lookup.reads(self.identities())
         }
+    }
+
+    /// The engine's count of the row's identities as `opens_counts` reads it (0 where no field
+    /// reads the scores).
+    pub(crate) fn identities(&self) -> usize {
+        self.scores.identities()
     }
 
     /// Whether the row's query and subject rows are on the plus strand, as `CAlnVec` reads them
@@ -350,7 +529,10 @@ impl RowPlan {
     /// table does not have (`GetTransTable`), or whose letters past its sequence's end (the
     /// query's and the subject's lengths) leave a segment without whole codons
     /// (`TranslateNAToAA`). Read before any byte (the driver's pre-pass, row 0 then row 1, each
-    /// after its Bioseq's letters), on the rows' lengths alone.
+    /// after its Bioseq's letters), on the rows' lengths alone. (Inlined: read twice per row of a
+    /// table that reads letters, most of which have no row of width 3; the translation itself is
+    /// `risky_translation_stop`'s.)
+    #[inline(always)]
     pub(crate) fn translation_stop(
         &self,
         ctx: &RowContext<'_>,
@@ -374,20 +556,46 @@ impl RowPlan {
         if !risky {
             return Ok(None);
         }
-        let denseg = pair_denseg(ds);
-        let mut buffers = MapBuffers::default();
-        let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
-        let mut codes = [None; 2];
-        codes[row] = code.flatten();
-        let counted = LengthsOnly {
-            sizes: lengths.map(|length| u64::try_from(length).unwrap_or(0)),
-            codes,
-        };
-        match aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default()) {
-            Ok(_) => Ok(None),
-            Err(error) => translation_exception(&error, row, ctx).map(Some),
-        }
+        risky_translation_stop(ds, ctx, row, code.flatten())
     }
+}
+
+/// [`RowPlan::translation_stop`] of the row `row` of `ds` of the genetic code `code` (`None`: not
+/// in NCBI's table) where its translation may throw: NCBI's exception, `None` where it does not.
+/// Out of line: no row that translates whole codons of a known code comes here.
+#[cold]
+#[inline(never)]
+fn risky_translation_stop(
+    ds: &PairDenseg,
+    ctx: &RowContext<'_>,
+    row: usize,
+    code: Option<DisplayCode>,
+) -> Result<Option<NcbiException>, ReadStop> {
+    let lengths = [ctx.query_length, ctx.subject_length];
+    let denseg = pair_denseg(ds);
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
+    let mut codes = [None; 2];
+    codes[row] = code;
+    let sizes = lengths.map(|length| u64::try_from(length).unwrap_or(0));
+    translation_error(&aln, row, sizes, codes)
+        .map(|error| translation_exception(&error, row, ctx))
+        .transpose()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+/// The error of the translation of the row `row` (of width 3) of `aln` in the genetic codes
+/// `codes`, `None` where it translates: asked on the lengths `sizes` of the rows' sequences alone,
+/// without a read of their letters (`LengthsOnly`).
+pub(crate) fn translation_error(
+    aln: &AlnMap<'_>,
+    row: usize,
+    sizes: [u64; 2],
+    codes: RowCodes,
+) -> Option<std::io::Error> {
+    let counted = LengthsOnly { sizes, codes };
+    aln.whole_aln_seq_string(row, 0, &counted, &mut WideRows::default())
+        .err()
 }
 
 /// The first and the last position (plus strand) of `row`'s letters in `ds`: from the first to
@@ -442,7 +650,7 @@ pub(crate) fn translation_failure(
 
 /// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
 /// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
-/// without its letters (`RowPlan::translation_stop`).
+/// without its letters (`translation_error`).
 struct LengthsOnly {
     sizes: [u64; 2],
     codes: RowCodes,
@@ -503,13 +711,13 @@ pub(crate) fn row_hsp<'r>(
         score,
         bit_score,
         evalue,
-        num_ident,
+        ..
     } = plan.scores;
     let mut hsp = TabularHsp {
         evalue,
         bit_score,
         score,
-        num_ident: usize::try_from(num_ident).unwrap_or(0),
+        num_ident: plan.identities(),
         qcovhsp: plan.qcovhsp,
         ..empty_hsp()
     };
@@ -520,6 +728,14 @@ pub(crate) fn row_hsp<'r>(
     let Some(ds) = &plan.ds else {
         return Ok(hsp);
     };
+    // The driver ends the report at a read of a row without letters, and writes a row that ends
+    // at the subject block's catch with `caught_hsp` (it reads nothing of the counts' block):
+    // no row that comes here reads a row without letters.
+    debug_assert_eq!(
+        plan.gaps_only_read(ctx),
+        None,
+        "a read of a row without letters"
+    );
     let RowBuffers {
         ds: denseg,
         map,
@@ -529,14 +745,7 @@ pub(crate) fn row_hsp<'r>(
     let denseg = RowBuffers::denseg(denseg);
     set_pair_denseg(denseg, ds);
     let aln = AlnMap::new_in(denseg, &mut *map).map_err(ReadStop::Unsupported)?;
-    if spec.has_any(&[
-        AlignmentLength,
-        Gaps,
-        Mismatches,
-        PercentPositives,
-        PercentIdentical,
-        GapOpenings,
-    ]) {
+    if spec.has_any(&LENGTH_FIELDS) {
         let (length, gaps, gap_opens) = aln.align_lengths();
         hsp.length = length as usize;
         hsp.gaps = gaps as usize;
@@ -793,10 +1002,8 @@ pub(crate) fn subject_scores(
             None => Ok(None),
         }
     };
-    let mut compute = [
-        spec_text.windows(5).any(|w| w == b"qcovs"),
-        spec_text.windows(6).any(|w| w == b"qcovus") && blastn,
-    ];
+    let scores = crate::report::tabular::InsertedScores::of_text(spec_text);
+    let mut compute = [scores.qcovs, scores.qcovus && blastn];
     // `InsertSubjectScores` reads both scores of the first Seq-align once it runs.
     if let (true, Some(first)) = (compute.iter().any(|&kind| kind), aligns.first()) {
         let held = [named(first, 0)?.is_some(), named(first, 1)?.is_some()];
@@ -819,14 +1026,17 @@ pub(crate) fn subject_scores(
         .filter(|&length| length > 0);
     let mut inserted: Vec<[Option<i32>; 2]> = vec![[None, None]; aligns.len()];
     if let (true, Some(query_length)) = (compute.iter().any(|&kind| kind), query_length) {
-        let mut left = 0;
-        while left < aligns.len() {
-            let id = aligns[left].seq_id(1)?;
-            let mut right = left + 1;
-            while right < aligns.len() && compare(aligns[right].seq_id(1)?, id) == Sic::Yes {
-                right += 1;
-            }
-            let group = &aligns[left..right];
+        // The groups of the XML hits (`try_hit_ranges`: each Seq-align whose subject id matches
+        // the group's first id).
+        let groups = crate::report::blast_xml::try_hit_ranges(
+            aligns,
+            |align| align.seq_id(1).map(Some),
+            |&first, &id| Ok(compare(id, first) == Sic::Yes),
+        );
+        for group in groups {
+            let group = group?;
+            let left = group.start;
+            let group = &aligns[group];
             for kind in 0..2 {
                 if !compute[kind] {
                     continue;
@@ -845,7 +1055,6 @@ pub(crate) fn subject_scores(
                     ));
                 }
             }
-            left = right;
         }
     }
     // The rows' state (`m_QueryCovSubject`, `m_QueryCovUniqSubject`): `N/A` and -1 at first.
@@ -884,16 +1093,18 @@ fn query_row_range(align: &ReadAlign<'_>) -> Result<(u32, u32), ReadStop> {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2993
-/// `GetMasterCoverage`: the length of the union of the Seq-aligns' query ranges.
+/// `GetMasterCoverage` of the Seq-aligns `group` in their order: their query ranges as the
+/// pairwise query cover reads them (`hit_sort::master_range`: a range that ends at 2^32 - 1 and the
+/// empty range are of length 0) merged as it merges them (`hit_sort::master_covered_length`).
 fn master_coverage(group: &[ReadAlign<'_>]) -> Result<u64, ReadStop> {
+    use crate::report::hit_sort::{master_covered_length, master_range};
     let mut ranges = Vec::with_capacity(group.len());
     for align in group {
         // The query's `TSeqPos` positions (`query_row_range`).
         let (from, to) = query_row_range(align)?;
-        let (from, to) = if from > to { (to, from) } else { (from, to) };
-        ranges.push((u64::from(from), u64::from(to)));
+        ranges.push(master_range((u64::from(from), u64::from(to))));
     }
-    Ok(crate::report::tabular::union_length(&mut ranges) as u64)
+    Ok(master_covered_length(&mut ranges))
 }
 
 /// The refusal of qcovus over Std-seg Seq-aligns whose subject ranges overlap in part

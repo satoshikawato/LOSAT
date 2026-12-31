@@ -1,0 +1,1 @@
+- Manual: a page on why LOSAT is one small file, with the sizes of the BLAST+ programs beside it ([Why LOSAT is one small file](docs/manual/src/why-compact.md)).

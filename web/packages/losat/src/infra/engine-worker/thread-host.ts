@@ -19,6 +19,7 @@
 // has one set of N-1 thread workers, all ready before the search starts (`prepare`).
 import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { endWaits, growToMaximum } from '../reactor/shared-memory.js';
+import { workerError } from '../worker-start.js';
 import type { InstanceUse } from './instance-use.js';
 import { EngineSignals } from './signals.js';
 import {
@@ -63,15 +64,6 @@ export interface ThreadHostOptions {
   readonly readyTimeoutMs?: number;
   /** How long a prepared thread worker may take to start a thread; 30 s by default. */
   readonly startTimeoutMs?: number;
-}
-
-/**
- * What failed in a worker, from its error event. A script that does not load fires a plain Event, without a message: a
- * thread worker's then read "a thread worker failed: undefined" (the second review of line WQA's D1 and D2, L3,
- * 2026-11-19).
- */
-function workerError(event: ErrorEvent | Event): string {
-  return ('message' in event && event.message) || 'its script did not load';
 }
 
 export class ThreadHostError extends Error {
@@ -244,9 +236,15 @@ export class ThreadHost {
       for (const slot of this.slots) {
         if (Atomics.compareExchange(slot.state, 0, SLOT_READY, SLOT_RUNNING) === SLOT_READY) return slot;
       }
-      const preparing = this.slots.find((slot) => Atomics.load(slot.state, 0) === SLOT_PREPARING);
-      if (preparing === undefined || performance.now() > deadline) return undefined;
-      Atomics.wait(preparing.state, 0, SLOT_PREPARING, 50);
+      // Also one that became ready since the look above: the wait then returns at once and the next look takes it.
+      // Past the deadline, only such a one.
+      const late = performance.now() > deadline;
+      const coming = this.slots.find((slot) => {
+        const state = Atomics.load(slot.state, 0);
+        return state === SLOT_READY || (state === SLOT_PREPARING && !late);
+      });
+      if (coming === undefined) return undefined;
+      Atomics.wait(coming.state, 0, SLOT_PREPARING, 50);
     }
   }
 

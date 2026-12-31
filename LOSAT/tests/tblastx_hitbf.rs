@@ -35,7 +35,7 @@ const HITSTEP_OFF: (&str, &str) = ("LOSAT_X_TBXHITSTEP", "0");
 const BATCHED: (&str, &str) = ("LOSAT_X_TBXEXTBATCH", "2");
 /// Today's `InitHSP` lists instead of the compact records (`run_unit`, `run_unit_batched`).
 const FULL_LISTS: (&str, &str) = ("LOSAT_X_SEEDCOMPACT", "0");
-/// The prefetch of LOSAT_X_TBXPREFETCH on every subject (`x_hits_bf` with `PF`, x86-64).
+/// The prefetch of LOSAT_X_TBXPREFETCH on every subject (`x_hits_bf` with `PF`).
 const PREFETCH: (&str, &str) = ("LOSAT_X_TBXPREFETCH", "2");
 /// The bases of each piece: frames of about 50,000 letters, so the unit path runs.
 const BASES: usize = 150_000;

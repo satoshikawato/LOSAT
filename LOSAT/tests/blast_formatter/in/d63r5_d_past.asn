@@ -1,0 +1,225 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastx",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">c00556_q"
+                  }
+                }
+              },
+              title "c00556_q"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 16,
+              seq-data ncbi2na '8757627D'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Subject_1"
+          },
+          descr {
+            user {
+              type str "ASN1_BlastDefLine",
+              data {
+                {
+                  label str "ASN1_BlastDefLine",
+                  num 1,
+                  data oss {
+                    '30803080A0801A067331206465660000A1803080A080A1801A095375626A6563745F310000000000000000A280020100000000000000'H
+                  }
+                }
+              }
+            },
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">c00556_s"
+                }
+              }
+            },
+            title "c00556_s"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 7,
+            seq-data ncbieaa "WRTIVII"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 5 }
+        },
+        {
+          name "WordSize",
+          value integer 3
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 2
+        },
+        {
+          name "WindowSize",
+          value integer 0
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 0
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 35
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          { id str "score", value int 9 },
+          { id str "blast_score", value int 9 },
+          { id str "e_value", value real { 372009404945472, 10, -14 } },
+          { id str "bit_score", value real { 423394392169587, 10, -14 } },
+          { id str "num_ident", value int 1 },
+          { id str "hsp_percent_coverage", value real { 5, 10, -1 } }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 8,
+                to 16,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 0,
+                to 2,
+                strand unknown,
+                id local str "Subject_1"
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              empty local str "Query_1",
+              int {
+                from 3,
+                to 3,
+                strand unknown,
+                id local str "Subject_1"
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 5,
+                to 7,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 4,
+                to 4,
+                strand unknown,
+                id local str "Subject_1"
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 301642313534754, 10, -15 },
+        k { 131359248873828, 10, -15 },
+        h { 307869883917147, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 35",
+      "Effective search space used: 35",
+      "Length adjustment: 0"
+    }
+  }
+}
+Blast4-archive ::= { request { body get-request-info { request-id "Error" } }, results { }, messages { :Blast-def-line { title "é" } } }

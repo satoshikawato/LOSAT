@@ -1,0 +1,7 @@
+# RPSBLAST 2.17.0+
+# Query: lcl|qt query
+# Database: tests/db_search/dlz/x13
+# Fields: query id, subject id, evalue
+# 2 hits found
+lcl|qt	one	1.12e-15
+# BLAST processed 1 queries

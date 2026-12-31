@@ -1,8 +1,8 @@
 //! BLASTN's preliminary stage on subjects cut into chunks (`MAX_DBSEQ_LEN`, 5,000,000 letters,
 //! with an overlap of 100: `s_GetNextSubjectChunk`, blast_engine.c:221-310), each chunk searched
-//! on its own packed letters and the byte after its last letter (`SubjectChunk::packed`, line
-//! ANONMEM item BNREAD step A; NCBI hands the chunk over as the subject's packed sequence from the
-//! chunk's first byte with the chunk's length, blast_engine.c:243-250).
+//! on its own packed letters and the byte after its last letter (`SubjectChunk::packed_range`,
+//! line ANONMEM item BNREAD step A; NCBI hands the chunk over as the subject's packed sequence
+//! from the chunk's first byte with the chunk's length, blast_engine.c:243-250).
 //!
 //! The subjects, generated here with a fixed PRNG (`write_inputs`): `short` (1,000 letters, one
 //! chunk whose length is a multiple of 4), `max` (5,000,000: one chunk of `MAX_DBSEQ_LEN`), `max1`
@@ -115,8 +115,9 @@ fn other(letter: u8) -> u8 {
     }
 }
 
-/// Writes `subjects.fna` and `query.fna` (`q`, and `pad` of 4,000 letters) into `dir`; returns
-/// the expected rows of `q` (`OUTFMT`), in the order of the report.
+/// Writes `subjects.fna`, `query.fna` (`q`, and `pad` of 4,000 letters), `q.fna` and `pad.fna`
+/// (each alone) into `dir`; returns the expected rows of `q` (`OUTFMT`), in the order of the
+/// report.
 fn write_inputs(dir: &Path) -> Vec<String> {
     let mut prng = Prng(20_261_225);
     let sequences: Vec<Vec<u8>> = SUBJECTS
@@ -173,11 +174,9 @@ fn write_inputs(dir: &Path) -> Vec<String> {
         text.push('\n');
     }
     std::fs::write(dir.join("query.fna"), &text).unwrap();
-    std::fs::write(
-        dir.join("q.fna"),
-        text.split(">pad").next().expect("the first query"),
-    )
-    .unwrap();
+    let (q_text, pad_text) = text.split_at(text.find(">pad").expect("the second query"));
+    std::fs::write(dir.join("q.fna"), q_text).unwrap();
+    std::fs::write(dir.join("pad.fna"), pad_text).unwrap();
 
     // The report's order: the subjects by their best (longest) copy, each subject's HSPs by
     // length.
@@ -290,4 +289,208 @@ fn chunked_subjects_give_each_copy_s_hsp_at_every_chunk_end() {
         "rows differ from the copies':\n{}",
         failed.join("\n")
     );
+}
+
+/// Runs `losat` with `args` and the variables `vars`; returns its rows and its diagnostics.
+fn run_with(args: &[&str], vars: &[(&str, &str)]) -> (String, String) {
+    let output = losat()
+        .args(args)
+        .envs(vars.iter().copied())
+        .output()
+        .expect("run losat");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{args:?} {vars:?}: {stderr}");
+    (
+        String::from_utf8(output.stdout).expect("UTF-8 rows"),
+        stderr,
+    )
+}
+
+/// The reads of long sequences' bytes that `LOSAT_X_STATS` shows (no line: none).
+fn reads_of(stats: &str) -> u64 {
+    stats
+        .lines()
+        .find_map(|line| line.strip_prefix("[X_STATS] BNREAD reads="))
+        .map_or(0, |rest| {
+            let count = rest.split(' ').next().expect("a count");
+            count.parse().expect("a number")
+        })
+}
+
+/// Line ANONMEM item BNREAD step B2: the preliminary stage reads the bytes of a long database
+/// sequence's chunks where it searches them (`three`, 10,000,000 letters, is the only sequence
+/// over 5,000,003 letters, up to which a block holds a sequence whole). The rows
+/// of each task, of the MegaBLAST index (`-use_index`) and of 1 and 16 threads equal those of
+/// the block read whole (`LOSAT_X_BNREAD=0`) and (but the index's) the copies' rows, and
+/// `LOSAT_X_STATS` shows the reads (`[X_STATS] BNREAD reads=`). `three` is not read
+/// where the index has no seed of the query in it (`IndexSeeds::has_seeds`; `pad`). The word
+/// finder of a window below 0 (an imported search strategy's `WindowSize`,
+/// `neg_window::neg_chunk_hits`) gets the same bytes: its rows are the whole read's and the copies'.
+#[test]
+fn a_long_sequences_chunks_read_their_bytes_as_the_whole_block() {
+    let dir = unique_dir("losat-blastn-bnread");
+    let expected: String = write_inputs(&dir).concat();
+    let db = dir.join("subjects").to_str().unwrap().to_string();
+    let db = db.as_str();
+    let fasta = dir.join("subjects.fna").to_str().unwrap().to_string();
+    let fasta = fasta.as_str();
+    run_with(
+        &["makeblastdb", "-in", fasta, "-dbtype", "nucl", "-out", db],
+        &[],
+    );
+    run_with(&["makembindex", "-input", db], &[]);
+    let q = dir.join("q.fna").to_str().unwrap().to_string();
+    let query = dir.join("query.fna").to_str().unwrap().to_string();
+    let mut failed = Vec::new();
+    for (task, query, index) in [
+        ("megablast", q.as_str(), false),
+        ("megablast", q.as_str(), true),
+        ("dc-megablast", q.as_str(), false),
+        ("dc-megablast", query.as_str(), false),
+        ("blastn", q.as_str(), false),
+        ("blastn-short", q.as_str(), false),
+    ] {
+        for threads in ["1", "16"] {
+            let mut args = vec!["blastn", "-query", query, "-db", db, "-task", task];
+            args.extend(["-dust", "no", "-evalue", "1e-5", "-outfmt", OUTFMT]);
+            args.extend(["-num_threads", threads]);
+            if index {
+                args.extend(["-use_index", "true"]);
+            }
+            let case = format!("{task} {query} index={index} at {threads} threads");
+            let (whole, _) = run_with(&args, &[("LOSAT_X_BNREAD", "0")]);
+            let (got, stats) = run_with(&args, &[("LOSAT_X_STATS", "1")]);
+            // The index's rows are not the copies' own (its seeds are its words); they are the whole
+            // read's.
+            if got != whole || (!index && got != expected) {
+                let rows = row_diff(if index { &whole } else { &expected }, &got);
+                failed.push(format!("{case}:\n{rows}"));
+            }
+            if reads_of(&stats) == 0 {
+                failed.push(format!("{case}: no chunk read in\n{stats}"));
+            }
+        }
+    }
+    let pad = dir.join("pad.fna").to_str().unwrap().to_string();
+    let mut args = vec!["blastn", "-query", &pad, "-db", db, "-task", "megablast"];
+    args.extend(["-dust", "no", "-use_index", "true", "-outfmt", OUTFMT]);
+    let (rows, stats) = run_with(&args, &[("LOSAT_X_STATS", "1")]);
+    if !rows.is_empty() || reads_of(&stats) != 0 {
+        failed.push(format!("a sequence without seeds:\n{rows}{stats}"));
+    }
+    // The command line takes no window below 0: the strategy is exported with 40 and edited.
+    // An imported strategy names its query by its id, `lcl|Query_1` (as the frozen rows of
+    // import_search_strategy.rs).
+    let expected: String = expected
+        .lines()
+        .map(|row| row.replacen('q', "lcl|Query_1", 1) + "\n")
+        .collect();
+    let strategy = dir.join("window.ss").to_str().unwrap().to_string();
+    for task in ["megablast", "blastn"] {
+        let mut args = vec!["blastn", "-query", &q, "-db", db, "-task", task];
+        args.extend(["-dust", "no", "-evalue", "1e-5", "-window_size", "40"]);
+        args.extend(["-export_search_strategy", &strategy, "-outfmt", OUTFMT]);
+        run_with(&args, &[]);
+        let text = std::fs::read_to_string(&strategy).unwrap();
+        let (head, tail) = text.split_at(text.find("\"WindowSize\"").expect("the window"));
+        let edited = tail.replacen("value integer 40", "value integer -40", 1);
+        assert_ne!(edited, tail, "{text}");
+        std::fs::write(&strategy, format!("{head}{edited}")).unwrap();
+        let mut args = vec!["blastn", "-import_search_strategy", &strategy, "-db", db];
+        args.extend(["-outfmt", OUTFMT]);
+        let (whole, _) = run_with(&args, &[("LOSAT_X_BNREAD", "0")]);
+        let (got, stats) = run_with(&args, &[("LOSAT_X_STATS", "1")]);
+        if got != whole || got != expected {
+            let rows = row_diff(&expected, &got);
+            let same = got == whole;
+            failed.push(format!(
+                "{task} window -40 (as the whole read: {same}):\n{rows}"
+            ));
+        }
+        if reads_of(&stats) == 0 {
+            failed.push(format!("{task} window -40: no chunk read in\n{stats}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The letters of `short_hard_chunks_share_the_reads_of_their_jobs`'s sequence, and the period of
+/// its masks.
+const GAPS_LEN: usize = 12_000_000;
+const GAPS_PERIOD: usize = 2_000;
+
+/// A long sequence with a pair of masks (47 and 50 letters, 3 letters between them) at the end of
+/// every 2,000 letters: with `-db_hard_mask` 12,000 chunks of 1,900 and of 3 letters. The bytes are read by jobs, not by chunks: a job is at most
+/// 5,000,000 letters of consecutive chunks (three jobs), whose bytes take one
+/// read, or two where the job with its masked letters is longer than one read. The rows are those
+/// of the block read whole (`LOSAT_X_BNREAD=0`), one HSP per copied region.
+#[test]
+fn short_hard_chunks_share_the_reads_of_their_jobs() {
+    let dir = unique_dir("losat-blastn-bnread-hard");
+    let mut prng = Prng(20_261_226);
+    let sequence: Vec<u8> = (0..GAPS_LEN).map(|_| prng.letter()).collect();
+    let mut fasta = String::from(">gaps hard mask test\n");
+    for line in sequence.chunks(80) {
+        fasta.push_str(std::str::from_utf8(line).unwrap());
+        fasta.push('\n');
+    }
+    std::fs::write(dir.join("gaps.fna"), fasta).unwrap();
+    let items: Vec<String> = (GAPS_PERIOD..=GAPS_LEN)
+        .step_by(GAPS_PERIOD)
+        .flat_map(|end| [(end - 100, end - 54), (end - 50, end - 1)])
+        .map(|(from, to)| format!("{{ from {from}, to {to}, id local id 1 }}"))
+        .collect();
+    std::fs::write(
+        dir.join("gaps.asnt"),
+        format!(
+            "Blast-db-mask-info ::= {{\n  algo-id 2,\n  algo-program dust,\n  algo-options \
+             \"gaps\",\n  masks {{\n    masks {{\n      packed-int {{\n{}\n      }}\n    }},\n    \
+             more FALSE\n  }}\n}}\n",
+            items.join(",\n")
+        ),
+    )
+    .unwrap();
+    // Regions between masks: in the first job, around its end, where one read ends and the next
+    // begins (near letter 10,000,000), and in the last chunk of 1,900 letters.
+    let periods = [
+        1_000, 2_499, 2_500, 2_501, 4_998, 4_999, 5_000, 5_001, 5_999,
+    ];
+    let mut query = b">q regions\n".to_vec();
+    for period in periods.iter().rev() {
+        let from = period * GAPS_PERIOD + 200;
+        query.extend_from_slice(&sequence[from..from + 1_500]);
+        query.extend_from_slice(N_RUN);
+    }
+    query.push(b'\n');
+    std::fs::write(dir.join("gaps_q.fna"), query).unwrap();
+
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let (db, fasta, masks, query) = (
+        path("gaps"),
+        path("gaps.fna"),
+        path("gaps.asnt"),
+        path("gaps_q.fna"),
+    );
+    let mut args = vec!["makeblastdb", "-in", &fasta, "-dbtype", "nucl"];
+    args.extend(["-mask_data", &masks, "-out", &db]);
+    run_with(&args, &[]);
+    let mut failed = Vec::new();
+    for task in ["megablast", "blastn"] {
+        for threads in ["1", "4"] {
+            let mut args = vec!["blastn", "-query", &query, "-db", &db, "-task", task];
+            args.extend(["-db_hard_mask", "11", "-dust", "no", "-evalue", "1e-5"]);
+            args.extend(["-outfmt", OUTFMT, "-num_threads", threads]);
+            let (whole, _) = run_with(&args, &[("LOSAT_X_BNREAD", "0")]);
+            let (got, stats) = run_with(&args, &[("LOSAT_X_STATS", "1")]);
+            if got != whole || got.lines().count() != periods.len() {
+                let rows = row_diff(&whole, &got);
+                failed.push(format!("{task} at {threads} threads:\n{rows}"));
+            }
+            let reads = reads_of(&stats);
+            if !(1..=6).contains(&reads) {
+                failed.push(format!("{task} at {threads} threads: {reads} reads"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

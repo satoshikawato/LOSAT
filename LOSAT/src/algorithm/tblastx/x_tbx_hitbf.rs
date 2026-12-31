@@ -14,20 +14,27 @@
 //! prefetch of LOSAT_X_TBXPREFETCH (`PF`) reads the entry `X_PREFETCH_AHEAD` ahead without a bound
 //! test (the offset-pair vector has that many entries more; `scan_unit_hits`).
 //!
+//! # Safety
+//!
 //! Why the result is that of the reference loop. Let L be a cell's `last_hit` (the 31-bit field,
-//! sign-extended) and s the hit's subject offset. A unit's table starts at raw 0 with
-//! `diag_offset == window` (x_pair_par.rs module doc, item 1), so in the flag-0 branch
+//! sign-extended) and s the subject offset the scan wrote: the hit's own plus the unit's `diag_offset`
+//! minus the window (`XHitCtx::bias`; 0 for a table's first unit), which the scan adds once a block
+//! (`XGroup::scan`). The unit's cells are set lower by the same number, so q - s names the hit's cell
+//! and no hit pays for the growing offset. In the flag-0 branch
 //! `diff = s - L + window`, and in exact integers
 //! - too far: `diff >= window` <=> `s - L >= 0`;
 //! - overlap: `diff < wordsize` <=> `s - L < wordsize - window`;
 //! - otherwise `0 <= diff - wordsize < window - wordsize`, the candidate.
 //!
 //! The rule `fits` (checked per unit): `1 <= wordsize < window` and chunk length + window < 2^29.
-//! Every s is below the chunk length. Every value a unit stores with flag 0 is 0 (the fresh cell)
-//! or `s + window` (too far, the flag reset, the context check, an extension without a right
-//! extension), so a flag-0 cell holds L in [0, 2^29) as its raw word (bit 31 clear), with nothing
-//! cut by the 31-bit field. The values stored with flag 1 (a right extension; LOSAT_X_TBXEXTBATCH's
-//! pending marks) are never decoded here: the sign of the raw word sends them to the per-hit body
+//! `XScratch::table` keeps `diag_offset` plus the chunk length plus the window within 2^29, or starts
+//! the unit at the window, with bias 0 (every unit, for a window above about 2^28), so
+//! every s is below 2^29. Every value a flag-0 cell holds is 0 (the fresh cell), what an earlier
+//! unit left (at most this unit's bias), or `s + window` (too far, the flag reset, the context
+//! check, an extension without a right extension), so a flag-0 cell holds L in [0, 2^29) as its
+//! raw word (bit 31 clear), with nothing cut by the 31-bit field. The values stored with flag 1 (a
+//! right extension; LOSAT_X_TBXEXTBATCH's pending marks) are never decoded here: the sign of the
+//! raw word sends them to the per-hit body
 //! first. So for a flag-0 cell `d = s - raw` (wrapping i32) is exactly s - L, |d| < 2^29, and with
 //! `k = window - wordsize` (in [1, 2^29)) `t = d + k` is exactly `diff - wordsize`, in
 //! (-2^29, 2^30):
@@ -63,16 +70,17 @@
 //! `s >= raw` (unsigned) is d >= 0, so the value is `s + window` (too far) or the word read; a
 //! candidate has d in [-k, 0), so its cell gets back the word it held before it goes to the per-hit
 //! body as above (a flag-1 cell goes there before any write). An unmasked cell's address comes
-//! from 64-bit offsets: `lo` is q_min - (s_len - 1) of the unit for its lowest query offset q_min,
-//! below 2^31 (x_pair_par.rs `XCells::lowest_diagonal`), and s_len is below 2^29 (`fits`), so as an
-//! i32 `lo` is that exact value, and q - s - lo in exact integers is the cell the 32-bit wrapping
-//! gives, in [0, width); the table's address minus `lo` cells, plus q - s, is the cell's address
-//! (`x_entry`; on wasm32 `isize` has 32 bits, q - s does not wrap and the address wraps to the same
-//! place). Each cell gets the same reads and writes, and the per-hit body the same calls in the same
-//! order, so the same states and calls as above. On the workstation's Ice Lake cores the hit loop
-//! is issue-bound: the cell's address in 32 bits (two instructions more), the candidate compare
-//! that the select could not share (LLVM repeats it in the block after the branch) and the loop's
-//! count and branch once per hit took about 4 of 20 issue slots per hit.
+//! from 64-bit offsets: `lo` is q_min - (s_len - 1) - bias of the unit for its lowest query offset
+//! q_min, below 2^31 (x_pair_par.rs `XCells::lowest_diagonal`), and s_len + bias is below 2^29
+//! (`fits`, `XScratch::table`), so as an i32 `lo` is that exact value, and q - s - lo in exact
+//! integers is the cell the 32-bit wrapping gives, in [0, width); the table's address minus `lo`
+//! cells, plus q - s, is the cell's address (`x_entry`; on wasm32 `isize` has 32 bits, q - s does
+//! not wrap and the address wraps to the same place). Each cell gets the same reads and writes, and
+//! the per-hit body the same calls in the same order, so the same states and calls as above. On the
+//! workstation's Ice Lake cores the hit loop is issue-bound: the cell's address in 32 bits (two
+//! instructions more), the candidate compare that the select could not share (LLVM repeats it in
+//! the block after the branch) and the loop's count and branch once per hit took about 4 of 20
+//! issue slots per hit.
 //!
 //! On wasm32 (LOSAT Web) the loop before LOSAT_X_TBXHITSTEP runs as `x_hits_bf_split`: a function
 //! of its own, `x_hits_bf_run`, takes the hits up to the first one for the per-hit body (flag 1 or
@@ -138,7 +146,7 @@ fn steps_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXHITSTEP"))
 }
 
-/// LOSAT_X_TBXHITSTEP: the hits of a step of `x_hits_run` (one count and one loop branch a step).
+/// LOSAT_X_TBXHITSTEP: the hits of a step of `x_hits_run` (one bound and one loop branch a step).
 const X_HIT_STEP: usize = 2;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (module doc)
@@ -148,12 +156,13 @@ const X_HIT_STEP: usize = 2;
 /// The two-hit test of the `n` hits at `pairs` on the unit table at `diag_ptr` (cell of a hit
 /// (q, s): `cells.cell(q, s)`, q - s - lo or, with LOSAT_X_TBXUNITMASK, that masked), with
 /// `rare(cell, q, s)` for a hit whose cell has flag 1 or that passes the test; `PF` prefetches the
-/// cell of the hit `X_PREFETCH_AHEAD` entries ahead (x86-64).
+/// cell of the hit `X_PREFETCH_AHEAD` entries ahead.
 ///
 /// SAFETY: `pairs` points to `n` entries, and with `PF` to `X_PREFETCH_AHEAD` initialized entries
-/// after them; every hit's cell is below `width`, the length of the table `diag_ptr` points into;
-/// `fits(chunk length, window, wordsize)` holds, every subject offset is below the chunk length and
-/// every flag-0 cell holds a value the unit stored (module doc); with `XUnmasked`, every hit's
+/// after them; every hit's cell is below `width`, at most the length of the table `diag_ptr` points into;
+/// `fits(chunk length, window, wordsize)` holds, every subject offset is below the chunk length plus
+/// the unit's bias (module doc: the pairs and `cells` both carry it) and every flag-0
+/// cell holds a value the unit stored or an earlier unit left (module doc); with `XUnmasked`, every hit's
 /// q - s - `cells.lowest_diagonal()` in exact integers is its cell (so it is for a unit's hits:
 /// module doc); `rare` writes only cells of the table, values the unit's per-hit body stores (the
 /// loop keeps no cell value across a call).
@@ -202,7 +211,7 @@ unsafe fn x_hits_before<C: XCells, const PF: bool>(
 
 // No NCBI counterpart (scheduling only): the loop of `x_hits_bf` before LOSAT_X_TBXHITSTEP
 // (`LOSAT_X_TBXHITSTEP=0`) on wasm32 (LOSAT Web): `x_hits_bf_split`.
-/// `x_hits_bf` with the loop before LOSAT_X_TBXHITSTEP (`PF` prefetches on x86-64 only).
+/// `x_hits_bf` with the loop before LOSAT_X_TBXHITSTEP.
 ///
 /// SAFETY: as `x_hits_bf`.
 #[cfg(target_arch = "wasm32")]
@@ -254,18 +263,11 @@ unsafe fn x_hits_one<C: XCells, const PF: bool>(
         // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead,
         // computed as below; past the batch the entry is a stale one and the address is only
         // prefetched (no architectural effect, `wrapping_add`).
-        #[cfg(target_arch = "x86_64")]
         if PF {
             // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the n).
             let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
             let cell = cells.cell(ahead.q_off, ahead.s_off);
-            // SAFETY: a prefetch never faults.
-            unsafe {
-                core::arch::x86_64::_mm_prefetch(
-                    diag_ptr.wrapping_add(cell) as *const i8,
-                    core::arch::x86_64::_MM_HINT_T0,
-                )
-            };
+            crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell));
         }
         // SAFETY: p < end.
         let OffsetPair {
@@ -330,10 +332,14 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
     let base = diag_ptr.wrapping_offset(cells.lowest_diagonal().wrapping_neg());
     // SAFETY: the caller's bound (n entries).
     let end = unsafe { pairs.add(n) };
+    // A whole step starts below `stop`: `p < stop` is `p + X_HIT_STEP <= end` for every p from
+    // `pairs` on (with fewer hits than a step, no p is below `pairs`).
+    // SAFETY: at most n entries on.
+    let stop = unsafe { pairs.add(n.saturating_sub(X_HIT_STEP - 1)) };
     let mut p = pairs;
     loop {
         // SAFETY: pairs <= p <= end (the bounds `x_hits_run` keeps).
-        p = unsafe { x_hits_run::<C, PF>(diag_ptr, base, p, end, cells, width, window_u, k) };
+        p = unsafe { x_hits_run::<C, PF>(diag_ptr, base, p, stop, end, cells, width, window_u, k) };
         if p == end {
             break;
         }
@@ -359,8 +365,8 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
 /// From `p` up to `end`: `x_hit_step` on each hit. Returns the first hit whose cell has flag 1 or
 /// that passes the test, its cell holding the word it held, or `end`.
 ///
-/// SAFETY: `x_hits_bf`'s conditions for the hits from `p` to `end` (`p <= end`, `base` as in
-/// `x_hits_steps`, `window_u` the window, `k` = window - wordsize).
+/// SAFETY: `x_hits_bf`'s conditions for the hits from `p` to `end` (`p <= end`, `base` and `stop` as
+/// in `x_hits_steps`, `window_u` the window, `k` = window - wordsize).
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
@@ -368,17 +374,16 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
     diag_ptr: *mut DiagStruct,
     base: *mut DiagStruct,
     mut p: *const OffsetPair,
+    stop: *const OffsetPair,
     end: *const OffsetPair,
     cells: C,
     width: usize,
     window_u: u32,
     k: u32,
 ) -> *const OffsetPair {
-    // SAFETY: p and end are in the batch (or one past it), p <= end.
-    let mut steps = unsafe { end.offset_from(p) } as usize / X_HIT_STEP;
-    while steps != 0 {
+    while p < stop {
         for j in 0..X_HIT_STEP {
-            // SAFETY: steps >= 1, so the X_HIT_STEP entries from p are below end.
+            // SAFETY: p < stop, so the X_HIT_STEP entries from p are below end.
             let at = unsafe { p.add(j) };
             // SAFETY: at < end.
             if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, at, cells, width, window_u, k) } {
@@ -387,9 +392,12 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
         }
         // SAFETY: as above, p + X_HIT_STEP <= end.
         p = unsafe { p.add(X_HIT_STEP) };
-        steps -= 1;
     }
-    while p < end {
+    // Fewer than a step's hits are left.
+    for _ in 1..X_HIT_STEP {
+        if p == end {
+            break;
+        }
         // SAFETY: p < end.
         if !unsafe { x_hit_step::<C, PF>(diag_ptr, base, p, cells, width, window_u, k) } {
             return p;
@@ -405,7 +413,7 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
 // candidate test (module doc).
 /// The hit at `p`: false for a flag-1 cell (not written) or a candidate (its cell given the word it
 /// held); else true, its cell given its next value (`s + window` too far, the word it held on an
-/// overlap). `PF` prefetches the cell of the hit `X_PREFETCH_AHEAD` entries ahead (x86-64).
+/// overlap). `PF` prefetches the cell of the hit `X_PREFETCH_AHEAD` entries ahead.
 ///
 /// SAFETY: `x_hits_bf`'s conditions for the hit at `p` (with `PF`, `X_PREFETCH_AHEAD` initialized
 /// entries after the batch), `base` as in `x_hits_steps`, `window_u` the window, `k` = window -
@@ -423,15 +431,11 @@ unsafe fn x_hit_step<C: XCells, const PF: bool>(
 ) -> bool {
     // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead, as in
     // the loop before (a stale entry past the batch is only prefetched).
-    #[cfg(target_arch = "x86_64")]
     if PF {
         // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the batch).
         let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
         let at = x_entry(diag_ptr, base, cells, ahead.q_off, ahead.s_off);
-        // SAFETY: a prefetch never faults.
-        unsafe {
-            core::arch::x86_64::_mm_prefetch(at as *const i8, core::arch::x86_64::_MM_HINT_T0)
-        };
+        crate::utils::x_hint::prefetch(at);
     }
     // SAFETY: the caller's bound.
     let OffsetPair {

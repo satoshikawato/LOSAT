@@ -108,23 +108,22 @@ pub fn parse_optional_range(
         .transpose()
 }
 
-/// The letters of the subject records `records` that the search reads, cut by the range
+/// The letters of subject records of `lengths` letters that the search reads, cut by the range
 /// `subject_loc` (`-subject_loc`) as the subjects' reader cuts them (`record_interval`): the total
 /// of the formatter's scan mode (before its `int`), which BLASTN's application's batch sizes read
 /// (`query_batch::LoopBatchSizes::of_blastn_app`).
 pub(crate) fn subject_letters(
     subject_loc: Option<&std::ffi::OsStr>,
-    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    lengths: impl Iterator<Item = usize>,
 ) -> Result<i64> {
     let subject_range = parse_optional_range(subject_loc, RangeRole::Subject)?;
-    Ok(records
-        .iter()
-        .map(|record| match subject_range.as_ref() {
-            Some(range) => match record_interval(range, record.seq().len()) {
+    Ok(lengths
+        .map(|length| match subject_range.as_ref() {
+            Some(range) => match record_interval(range, length) {
                 RecordInterval::Letters { from, to } => (to - from + 1) as i64,
                 RecordInterval::Empty | RecordInterval::PastEnd => 0,
             },
-            None => record.seq().len() as i64,
+            None => length as i64,
         })
         .sum())
 }
@@ -260,6 +259,11 @@ impl KeptSearched {
         &NO_KEPT_SEARCHED
     }
 
+    /// Whether the set has no pair.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The set of `pairs` (query index, subject index), in any order.
     pub fn of(mut pairs: Vec<(u32, u32)>) -> Self {
         pairs.sort_unstable();
@@ -312,6 +316,22 @@ pub fn cut_subjects<R: InputRecord>(
         });
     }
     Ok(Some((cut_records, Placements(placements))))
+}
+
+/// `record` cut in place to its interval of `range` as `cut_subjects` cuts it
+/// (`FastaRecord::cut_in_place`), and where the interval lies in the record: for the readers that
+/// keep a smaller form of a subject's letters as soon as the record is read.
+pub(crate) fn cut_subject_in_place(
+    record: &mut crate::blastinput::fasta_reader::FastaRecord,
+    range: &SequenceRange,
+) -> Result<RecordPlacement> {
+    let length = record.sequence.len();
+    let (from, to_exclusive) = record_cut(range, length)?;
+    record.cut_in_place(from, to_exclusive);
+    Ok(RecordPlacement {
+        offset: from,
+        length,
+    })
 }
 
 /// The letters `[from, to_exclusive)` of a record of `length` letters that `cut_subjects` keeps
@@ -369,11 +389,16 @@ pub struct QueryInput {
 impl QueryInput {
     /// Every record searched whole (no `-query_loc`).
     pub fn whole<R: InputRecord>(records: &[R]) -> Self {
+        Self::whole_of(records.iter().map(|record| record.seq().len()).collect())
+    }
+
+    /// `whole` of records with the lengths `input_lengths`, whose letters are held elsewhere.
+    pub(crate) fn whole_of(input_lengths: Vec<usize>) -> Self {
         Self {
             placements: Placements::default(),
-            ordinals: (0..records.len()).collect(),
-            input_lengths: records.iter().map(|record| record.seq().len()).collect(),
-            skipped: vec![false; records.len()],
+            ordinals: (0..input_lengths.len()).collect(),
+            skipped: vec![false; input_lengths.len()],
+            input_lengths,
             range_length: None,
         }
     }

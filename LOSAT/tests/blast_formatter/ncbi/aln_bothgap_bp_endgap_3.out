@@ -1,0 +1,96 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           4 sequences; 359 total letters
+
+
+
+Query= bq1 blastp query one
+
+Length=90
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ps1 subject one                                                       184     2e-67
+ps2 subject two                                                       121     7e-42
+ps4 subject four                                                      89.7    4e-30
+
+
+
+Query_1    1      LLWFKISRMCDGFPCIAQGFLYFTYVWCYWELFAWILIVKDIFKH-------------  45
+Subject_1  1    MK.............................................-------------  47
+Subject_2  1      .......................Y.Q.QC........GY.FLRTECCYWTIGSCFWME  58
+Subject_4  1                .P....R...WG.I..C.....V......N.W..T-------------  35
+
+Query_1    46   ------------HWETM--SNPDTECAVDDGPMVVPPVGMMRDTWPARKTFEIQVDVQC   90
+Subject_1  48   ------------.....GW........................................K  95
+Subject_2  59   AGFHGRKEWWITK...Y--..........GW.........RF......C...E....     113
+Subject_4  36   ------------D..A.--..........QC.Q......                       60
+
+Subject_1  96   R  96
+
+
+Lambda      K        H
+   0.331    0.144    0.547 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 21243
+
+
+Query= bq2 blastp query two
+
+Length=70
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ps3 subject three                                                     133     1e-47
+
+
+
+Query_2    1   TSAQECWHDGNQSFIWASMIAMKSMDILMIVVGTNKCGPSHTMHTEEFIDAVREIVVIQH  60
+Subject_3  11  ........I.................T......D..........................  70
+
+Query_2    61  WQVPVVLALG  70
+Subject_3  71  ..F.....R.  80
+
+
+Lambda      K        H
+   0.331    0.144    0.547 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 21243
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 359
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

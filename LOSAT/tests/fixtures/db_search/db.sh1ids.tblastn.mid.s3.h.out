@@ -1,0 +1,124 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: ht
+           5 sequences; 1,584 total letters
+
+
+
+<b>Query=</b> AAA00005.2 query
+
+Length=100
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+<a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AAA00005.1 </a>t1                                                         <a href=#AAA00005.1>226</a>      533    100%   3e-84  100%      
+<a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >BBB00000.1 </a>filler 0                                                   <a href=#BBB00000.1>209</a>      209    100%   1e-77  92%       
+<a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nucltop&blast_rank=3&RID=" >BBB00001.1 </a>filler 1                                                   <a href=#BBB00001.1>174</a>      174    100%   1e-63  82%       
+
+
+><a title="Show report for AAA00005.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AAA00005.1</a><a name=AAA00005.1></a> t1
+Length=360
+
+ Score = 226 bits (577),  Expect = 3e-84
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1
+
+Query  1    SPVQWLNVGSEWMNHCWCLCMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRV  60
+            SPVQWLNVGSEWMNHCWCLCMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRV
+Sbjct  1    SPVQWLNVGSEWMNHCWCLCMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRV  180
+
+Query  61   FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  100
+            FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI
+Sbjct  181  FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  300
+
+
+Sequence with id AAA00005 no longer exists in database...alignment skipped
+><a title="Show report for AAA00005.2" href="https://www.ncbi.nlm.nih.gov/nucleotide/AAA00005.2?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >AAA00005.2</a><a name=AAA00005></a> query
+Length=100
+
+ Score = 179 bits (454),  Expect = 2e-65
+ Identities = 0/81 (0%), Positives = 0/81 (0%), Gaps = 0/81 (0%)
+ Frame = +1
+
+Query  14   NHCWCLCMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRVFCTARACHFRDIR  73
+                                                                        
+Sbjct  121  ------------------------------------------------------------  300
+
+Query  74   SHMGIGLPRNSVCQQVIDRNM  94
+                                 
+Sbjct  301  ---------------------  363
+
+
+><a title="Show report for BBB00000.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00000.1?report=genbank&log$=nuclalign&blast_rank=3&RID=0" >BBB00000.1</a><a name=BBB00000.1></a> filler 0
+Length=300
+
+ Score = 209 bits (533),  Expect = 1e-77
+ Identities = 92/100 (92%), Positives = 94/100 (94%), Gaps = 0/100 (0%)
+ Frame = +1
+
+Query  1    SPVQWLNVGSEWMNHCWCLCMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRV  60
+            SPVQWLNV SEWMNHCWC CMSEKIDLESHYPNVCKLKQYS RMTLYEA+YPLVNWHYRV
+Sbjct  1    SPVQWLNVTSEWMNHCWCFCMSEKIDLESHYPNVCKLKQYSLRMTLYEASYPLVNWHYRV  180
+
+Query  61   FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  100
+            FCTARACHF DIRSHMG GLPRN VCQQVID+NMITHPYI
+Sbjct  181  FCTARACHFMDIRSHMGEGLPRNQVCQQVIDKNMITHPYI  300
+
+
+><a title="Show report for BBB00001.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/BBB00001.1?report=genbank&log$=nuclalign&blast_rank=4&RID=0" >BBB00001.1</a><a name=BBB00001.1></a> filler 1
+Length=300
+
+ Score = 174 bits (442),  Expect = 1e-63
+ Identities = 82/100 (82%), Positives = 83/100 (83%), Gaps = 0/100 (0%)
+ Frame = +1
+
+Query  1    SPVQWLNVGSEWMNHCWCLCMSEKIDLESHYPNVCKLKQYSRRMTLYEANYPLVNWHYRV  60
+            SPVQ LNVGSEWM HC CLCM E   LE HYPNVCK KQYSRRMTLY ANYP V W YR 
+Sbjct  1    SPVQPLNVGSEWMGHCACLCMDEVRKLEWHYPNVCKKKQYSRRMTLYTANYPYVFWPYRT  180
+
+Query  61   FCTARACHFRDIRSHMGIGLPRNSVCQQVIDRNMITHPYI  100
+            FCTA ACHFRDI+SHMGIGL RNSVCQQVI RNMITHPYI
+Sbjct  181  FCTASACHFRDIKSHMGIGLFRNSVCQQVIARNMITHPYI  300
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.138    0.497    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 33417
+
+
+  Database: ht
+    Posted date:  Dec 28, 2026  11:24 PM
+  Number of letters in database: 1,584
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

@@ -112,9 +112,9 @@ fn an_ordinal_id_of_zero_is_a_string_tag() {
     assert!(set.find(&[ord(1), ord(3)]));
 }
 
-// The giim tree finds the first handle whose Giimport-id is not `Equals` (seq_id_tree.cpp
-// 2926-2941): an equal giim id of a sequence gets a new handle, another one of the same
-// number the list's.
+// The giim tree finds the first handle whose Giimport-id is not `Equals`
+// (seq_id_tree.cpp:2926-2941): an equal giim id of a sequence gets a new handle, another one of the
+// same number the list's.
 #[test]
 fn a_giim_id_finds_the_handle_of_another_giimport_id() {
     let set = seq_id_list(&["gim|5", "gim|5"]);

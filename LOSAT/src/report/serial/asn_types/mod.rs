@@ -36,6 +36,10 @@ pub(crate) mod table;
 #[cfg(test)]
 mod built_sets_tests;
 #[cfg(test)]
+mod damaged_asn_tests;
+#[cfg(any(test, losat_fuzz))]
+pub(crate) mod exercise_tests;
+#[cfg(test)]
 mod read_ber_tests;
 #[cfg(test)]
 mod read_pointer_tests;
@@ -842,6 +846,23 @@ impl Value {
                 .map(|(_, value)| value),
             _ => None,
         }
+    }
+
+    /// The members at the positions `indices` of a SEQUENCE value (each as `member` reads it:
+    /// the first member at its position, when set), read in one pass over the members.
+    pub(crate) fn members<const N: usize>(&self, indices: [usize; N]) -> [Option<&Value>; N] {
+        let mut found = [None; N];
+        if let Value::Sequence(members) = self {
+            for (position, value) in members {
+                let position = usize::from(*position);
+                for (slot, &index) in found.iter_mut().zip(&indices) {
+                    if position == index && slot.is_none() {
+                        *slot = Some(value);
+                    }
+                }
+            }
+        }
+        found
     }
 
     /// `member` taken out of the SEQUENCE value.

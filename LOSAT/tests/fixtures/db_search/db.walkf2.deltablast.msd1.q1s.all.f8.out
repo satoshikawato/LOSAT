@@ -1,0 +1,186 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "deltablast",
+          data int 14
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "pdo_none; pds",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 595
+        },
+        {
+          id str "blast_score",
+          value int 595
+        },
+        {
+          id str "e_value",
+          value real { 540506222040254, 10, -100 }
+        },
+        {
+          id str "bit_score",
+          value real { 233783153558078, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 120
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 120
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          genbank {
+            accession "DUP00001",
+            version 1
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          120
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "deltablast",
+          data int 14
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "pdo_none; pds",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 1185
+        },
+        {
+          id str "blast_score",
+          value int 1185
+        },
+        {
+          id str "e_value",
+          value real { 481289316345259, 10, -181 }
+        },
+        {
+          id str "bit_score",
+          value real { 460181276575786, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 291
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 292
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 997252747252747, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_2",
+          general {
+            db "CDD",
+            tag id 29117
+          }
+        },
+        starts {
+          1,
+          1
+        },
+        lens {
+          363
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}

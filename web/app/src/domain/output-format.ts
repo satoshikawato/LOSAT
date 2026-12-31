@@ -247,10 +247,17 @@ export function tickedTags(tags: readonly string[], name: string, ticked: boolea
   return [...own.filter((tag) => next.includes(tag)), ...next.filter((tag) => !own.includes(tag))];
 }
 
-/** The -outfmt value of chosen words (`outfmtWords`): the number, then `delim=` and the columns, or SAM's tags. */
-export function outfmtValue(words: OutfmtWords): string {
+/**
+ * The -outfmt value of chosen words (`outfmtWords`): the number, then `delim=` and the columns, or SAM's tags. A delimiter
+ * that ends in white space (a tab) has the columns named after it, `std` for the format's own: at the value's end it would
+ * be dropped. Undefined where the value would not hold the delimiter, one with a space: the engine and NCBI end it there and
+ * read what follows as columns (`6 delim=, foo` is the delimiter `,` and a column foo).
+ */
+export function outfmtValue(words: OutfmtWords): string | undefined {
   const delimiter = words.delimiter === '' ? [] : [`${DELIMITER_KEY}${words.delimiter}`];
-  return [String(words.number), ...delimiter, ...words.columns, ...words.tags].join(' ');
+  const columns = words.columns.length === 0 && words.delimiter.replace(NCBI_SPACE, '') !== words.delimiter ? [STD_KEYWORD] : words.columns;
+  const value = [String(words.number), ...delimiter, ...columns, ...words.tags].join(' ');
+  return outfmtWords(value)?.delimiter === words.delimiter ? value : undefined;
 }
 
 /** The file extension and media type of each format's file; text for the rest. */
@@ -398,7 +405,7 @@ export function outputFileName(run: ExportedRun, output: RunOutput): string {
  * The file name of -outfmt `value` of a run, stored (`outputFileName`) or made from its archive (DESIGN §5.3): the run's
  * start of names, the format's number (`-custom` after it where words configure it) and its extension.
  */
-export function formatFileName(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>, value: string): string {
+export function formatFileName(run: NamedRun, value: string): string {
   const number = formatNumber(value) ?? 0;
   const format = configures(value) ? `${number}-custom` : String(number);
   const { extension } = FILE_TYPES[number] ?? TEXT_FILE;
@@ -429,6 +436,9 @@ export function storedOutputOf(argv: readonly string[], value: string, fields?: 
   return undefined;
 }
 
+/** What the start of the names of a run's files is made of (`exportPrefix`). */
+type NamedRun = Pick<ExportedRun, 'number' | 'program' | 'task' | 'strategy' | 'queuedAt'>;
+
 /**
  * What names the files of a run: its number, program, task and the time of its "Run LOSAT". A search's names are given
  * its snapshot itself (`RunSnapshot`), whose task was resolved once, when the run was queued, so that every file of the
@@ -439,6 +449,8 @@ export interface ExportedRun {
   readonly program: string;
   /** The run's task (`RunSnapshot.task`; a tool run's stage); absent for none. */
   readonly task?: string;
+  /** The search strategy file of a run that has one (`RunSnapshot.strategy`): the search's program and task are the file's. */
+  readonly strategy?: unknown;
   readonly queuedAt: number;
   readonly argv: readonly string[];
 }
@@ -450,7 +462,7 @@ export interface ExportedRun {
  * Format Archive's run directory and the session's archive list (`sessionArchiveOf`) all use it, and `outputFileName`
  * gives it for the output of a run's own -outfmt 11.
  */
-export function archiveFileName(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>): string {
+export function archiveFileName(run: NamedRun): string {
   return `${exportPrefix(run)}.outfmt${ARCHIVE_FORMAT}.${FILE_TYPES[ARCHIVE_FORMAT]!.extension}`;
 }
 
@@ -459,11 +471,16 @@ export function archiveMediaType(): string {
   return FILE_TYPES[ARCHIVE_FORMAT]!.type;
 }
 
-/** The start of the name of every file of a run that the page saves (`losat-run3-blastn-megablast-20261104T111530Z`). */
-export function exportPrefix(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>): string {
+/**
+ * The start of the name of every file of a run that the page saves (`losat-run3-blastn-megablast-20261104T111530Z`). A run
+ * with a search strategy file has the file's program and task, which nothing tells when its inputs are named: its files say
+ * `search-strategy` in their place, all of them alike.
+ */
+export function exportPrefix(run: NamedRun): string {
   const time = new Date(run.queuedAt).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
   const task = run.task === undefined ? '' : `-${run.task}`;
-  return `losat-run${run.number}-${run.program}${task}-${time}`;
+  const search = run.strategy === undefined ? `${run.program}${task}` : 'search-strategy';
+  return `losat-run${run.number}-${search}-${time}`;
 }
 
 /**
@@ -483,7 +500,7 @@ export function printedFileType(bytes: Uint8Array): { readonly extension: string
  * (`losat-run3-tblastx-20261123T101530Z.query.fa`). It is the name in the run's argv and the name the page saves the file under; it has
  * only letters, digits, `-` and `.`, which every browser keeps, and it differs from the file of any other run (number and time).
  */
-export function inputFileName(run: Pick<ExportedRun, 'number' | 'program' | 'task' | 'queuedAt'>, role: 'query' | 'subject'): string {
+export function inputFileName(run: NamedRun, role: 'query' | 'subject'): string {
   return `${exportPrefix(run)}.${role}.fa`;
 }
 

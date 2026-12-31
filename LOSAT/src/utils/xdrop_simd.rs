@@ -11,14 +11,18 @@
 //! (the gap states behind a dropped cell, saturated values, `-inf + score`)
 //! is `< thr` in both computations, so it can neither win a `max` of a
 //! surviving cell nor change which cells are dropped, and the traceback only
-//! walks surviving cells.
+//! walks surviving cells. In the scalar loop minus infinity is NCBI's `MININT`
+//! (-2^30), so `-inf + score < thr` (`thr >= -x_dropoff`) holds while
+//! `x_dropoff` plus the largest matrix score stays below 2^30; the 32-bit
+//! lanes, the only ones that take such an X-drop, decline a larger one
+//! (`xdrop_align_past16`), and the scalar port runs the call.
 //!
 //! Representation: stored value = `score - base + bias`, a non-negative
 //! 16-bit number, 0 standing for minus infinity. `bias` is chosen so that
 //! every value `>= thr` stays exact after one gap cost is subtracted and so
 //! that `0 + max_score < thr`.
 //!
-//! Per row, blocks of 8 lanes, left to right:
+//! Per row, blocks of lanes, left to right:
 //!   D  = H_prev[b-1] + score            (diagonal)
 //!   H0 = max(D, E)
 //!   F  = decayed prefix maximum of H0 - (go+ge)   (row gap)
@@ -34,12 +38,22 @@
 //! `score_only` FALSE, which calls `ALIGN_EX` (traceback). blastn uses
 //! `s_BlastAlignPackedNucl` (preliminary score on the packed subject) and `ALIGN_EX` on
 //! one byte per base (traceback). The vector kernels below run for all of these.
-//! (The scalar ports stay for the calls the kernels decline.)
+//! (The scalar ports stay for the calls the kernels decline. Where `2 * (gap_open + gap_extend) +
+//! gap_extend` is above 2^30, or an X-drop or the scores could let a sum of NCBI's loops leave
+//! `Int4` (`algorithm::blastn::alignment::gapped::dp_fits_int4` false; where only NCBI's `MININT`
+//! can pass its X-drop test, `Int4` code runs with its traceback walk checked),
+//! blastn's ports check each sum of NCBI's `Int4` values for leaving `Int4`, keep the values unless
+//! one does (or the traceback reads a byte that NCBI's loops did not write), and run the exact
+//! 64-bit loops where one does (PD-LOSAT-NCBI-DEFECTS exception #2251); NCBI's sums overflow from
+//! 2^31 on. The kernels, where they accept such gap costs, keep `MININT` plus a score below every
+//! threshold (below) and hold the exact values, NCBI's where its sums fit.)
 //!
 //! How the module relates to that code. Each row of the DP is the same recurrence as the
 //! cited loops. The diagonal term (`next_score`), the column gap (`best_gap`) and the
-//! X-drop test are evaluated lane by lane, in blocks of 8 (16-bit), 16 (8-bit) or 4 (32-bit)
-//! cells.
+//! X-drop test are evaluated lane by lane, in blocks of 8 or 16 (16-bit), 16 or 32 (8-bit) or
+//! 4 (32-bit) cells: `x_xdrop_w128.rs` (128-bit vectors), `x_xdrop_avx2.rs` and
+//! `x_xdrop_neon2.rs` (256-bit) for the 8-bit and 16-bit lanes, `mod kernel` below for the 32-bit
+//! lanes and the traceback walk of all of them.
 //! The row gap (`score_gap_row`), which the C loop carries from cell to cell, is a decayed
 //! prefix maximum over the lanes. The script bits have the values of the NCBI `SCRIPT_*`
 //! constants (or are the four-bit codes of them, `LOSAT_X_DPNIBBLE`), and the traceback walk is
@@ -114,8 +128,8 @@ const SCRIPT_OP_MASK: u8 = 0x07;
 const SCRIPT_EXTEND_GAP_A: u8 = 0x10;
 const SCRIPT_EXTEND_GAP_B: u8 = 0x40;
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_util.h:364-364
-// The same sentinel value as NCBI. The kernels stop at it as `ALIGN_EX` does (lines 571-575 of
-// `blast_gapalign.c`).
+// The same sentinel value as NCBI. The kernels stop at it as `ALIGN_EX` does
+// (blast_gapalign.c:571-575).
 const FENCE_SENTRY: u8 = 201;
 
 // No NCBI counterpart: the traceback rows at four bits per cell (`LOSAT_X_DPNIBBLE`). NCBI keeps one
@@ -582,7 +596,7 @@ impl XdropScratch {
             tab_ok: 0,
             dirty: 0,
             trace: XTrace::new(),
-            surv: vec![0; 64],
+            surv: Vec::new(),
             ops: Vec::new(),
             x_sh: 0,
             x_nib: x_dp_nibble(),
@@ -619,7 +633,6 @@ impl XdropScratch {
             self.h8b.resize(n, 0);
             self.e8.resize(n, 0);
             self.sb.resize(n, 0);
-            self.surv.resize(n / 32 + 8, 0);
         }
     }
 
@@ -682,8 +695,6 @@ impl XdropScratch {
         (self.ha, self.hb, self.e) = (Rows::new(n), Rows::new(n), Rows::new(n));
         (self.h8a, self.h8b, self.e8) = (Rows::new(n), Rows::new(n), Rows::new(n));
         self.sb = Rows::new(n);
-        // `grow` sizes `surv` to the rows it makes and may have shrunk it below `n`
-        self.surv = vec![0; n / 32 + 8];
         (self.dirty, self.dirty8, self.sb_filled) = (0, 0, 0);
         (self.fence_k, self.bad_k, self.x_sh) = (usize::MAX, usize::MAX, 0);
     }
@@ -845,7 +856,11 @@ impl XdropScratch {
     #[cold]
     #[inline(never)]
     fn grow32(&mut self, w: &mut Rows32, need: usize) {
-        let n = need.max(self.sb.len() * 2);
+        // `sb` doubles only when it is short itself, not for `w` or for the first use of `surv`
+        let n = match self.sb.len() {
+            len if len >= need => len,
+            len => need.max(len * 2),
+        };
         for r in [&mut w.ha, &mut w.hb, &mut w.e] {
             if r.len() < n {
                 r.resize(n, 0);
@@ -1547,18 +1562,6 @@ pub(crate) mod arch {
         _mm_andnot_si128(mask, v)
     }
     #[inline(always)]
-    pub unsafe fn shlq16(v: V) -> V {
-        _mm_slli_epi64(v, 16)
-    }
-    #[inline(always)]
-    pub unsafe fn shlq32(v: V) -> V {
-        _mm_slli_epi64(v, 32)
-    }
-    #[inline(always)]
-    pub unsafe fn bsl2(v: V) -> V {
-        _mm_slli_si128(v, 2)
-    }
-    #[inline(always)]
     pub unsafe fn bsl4(v: V) -> V {
         _mm_slli_si128(v, 4)
     }
@@ -1583,19 +1586,9 @@ pub(crate) mod arch {
     pub unsafe fn bcast_last16(v: V, mask: V) -> V {
         _mm_shuffle_epi8(v, mask)
     }
-    /// Lane 3 (16-bit) to lanes 4..8, zero elsewhere.
-    #[inline(always)]
-    pub unsafe fn cross16(v: V, mask: V) -> V {
-        _mm_shuffle_epi8(v, mask)
-    }
     /// Lane 15 (8-bit) to every lane.
     #[inline(always)]
     pub unsafe fn bcast_last8(v: V, mask: V) -> V {
-        _mm_shuffle_epi8(v, mask)
-    }
-    /// Lane 7 (8-bit) to lanes 8..16, zero elsewhere.
-    #[inline(always)]
-    pub unsafe fn cross8(v: V, mask: V) -> V {
         _mm_shuffle_epi8(v, mask)
     }
     #[inline(always)]
@@ -1639,24 +1632,8 @@ pub(crate) mod arch {
         _mm_cmpgt_epi8(a, b)
     }
     #[inline(always)]
-    pub unsafe fn shlq8(v: V) -> V {
-        _mm_slli_epi64(v, 8)
-    }
-    #[inline(always)]
-    pub unsafe fn bsl1(v: V) -> V {
-        _mm_slli_si128(v, 1)
-    }
-    #[inline(always)]
     pub unsafe fn lane0_u8(v: V) -> i32 {
         _mm_cvtsi128_si32(v) & 0xFF
-    }
-    #[inline(always)]
-    pub unsafe fn lane15_u8(v: V) -> i32 {
-        _mm_extract_epi8(v, 15) & 0xFF
-    }
-    #[inline(always)]
-    pub unsafe fn lane7(v: V) -> i32 {
-        _mm_extract_epi16(v, 7) as i16 as i32
     }
     // 32-bit lanes (`kernel::align_body32`). (`splat_i32` and `gt_i32`: `x_xdrop_w128.rs`, which
     // imports this layer whole, has a `splat32` and a `gt32` of its own.)
@@ -1772,8 +1749,8 @@ pub(crate) mod arch {
     pub unsafe fn zext_hi16(v: V) -> V {
         _mm_unpackhi_epi16(v, _mm_setzero_si128())
     }
-    // The wrappers below are used by tblastn's 128-bit translation (`tblastn/x_subject_translate.rs`)
-    // on x86-64 and wasm32 only; the aarch64 layer does not have them.
+    // The wrappers below are used by the 128-bit translation (`tblastx/x_packed_translate.rs`) on
+    // x86-64 and wasm32 only; the aarch64 layer does not have them.
     /// 16-bit lanes shifted left by `n` bits (`n < 16`).
     #[inline(always)]
     pub unsafe fn shl16n(v: V, n: u32) -> V {
@@ -1801,15 +1778,13 @@ pub(crate) mod arch {
     pub unsafe fn hoisted(v: V) -> V {
         v
     }
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
     /// The bytes of `b` where `mask`'s byte is all ones, those of `a` where it is zero (`mask` has
     /// no other bytes).
     #[inline(always)]
     pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
         _mm_blendv_epi8(a, b, mask)
     }
-    // The wrappers below are used by blastp's 128-bit restricted alignment
-    // (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128) on x86-64 and wasm32 only; the aarch64
-    // layer does not have them.
     /// 16-bit lanes: `a - b` with signed saturation.
     #[inline(always)]
     pub unsafe fn subs16(a: V, b: V) -> V {
@@ -1911,18 +1886,6 @@ pub(crate) mod arch {
         v128_andnot(v, mask)
     }
     #[inline(always)]
-    pub unsafe fn shlq16(v: V) -> V {
-        i64x2_shl(v, 16)
-    }
-    #[inline(always)]
-    pub unsafe fn shlq32(v: V) -> V {
-        i64x2_shl(v, 32)
-    }
-    #[inline(always)]
-    pub unsafe fn bsl2(v: V) -> V {
-        i8x16_shuffle::<16, 17, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13>(v, i16x8_splat(0))
-    }
-    #[inline(always)]
     pub unsafe fn bsl4(v: V) -> V {
         i8x16_shuffle::<16, 17, 18, 19, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11>(v, i16x8_splat(0))
     }
@@ -1947,20 +1910,10 @@ pub(crate) mod arch {
     pub unsafe fn bcast_last16(v: V, _mask: V) -> V {
         i8x16_shuffle::<14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15>(v, v)
     }
-    /// Lane 3 (16-bit) to lanes 4..8, zero elsewhere.
-    #[inline(always)]
-    pub unsafe fn cross16(v: V, _mask: V) -> V {
-        i8x16_shuffle::<16, 16, 16, 16, 16, 16, 16, 16, 6, 7, 6, 7, 6, 7, 6, 7>(v, i16x8_splat(0))
-    }
     /// Lane 15 (8-bit) to every lane.
     #[inline(always)]
     pub unsafe fn bcast_last8(v: V, _mask: V) -> V {
         i8x16_shuffle::<15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15>(v, v)
-    }
-    /// Lane 7 (8-bit) to lanes 8..16, zero elsewhere.
-    #[inline(always)]
-    pub unsafe fn cross8(v: V, _mask: V) -> V {
-        i8x16_shuffle::<16, 16, 16, 16, 16, 16, 16, 16, 7, 7, 7, 7, 7, 7, 7, 7>(v, i16x8_splat(0))
     }
     #[inline(always)]
     pub unsafe fn unpacklo8(a: V, b: V) -> V {
@@ -2003,24 +1956,8 @@ pub(crate) mod arch {
         i8x16_gt(a, b)
     }
     #[inline(always)]
-    pub unsafe fn shlq8(v: V) -> V {
-        i64x2_shl(v, 8)
-    }
-    #[inline(always)]
-    pub unsafe fn bsl1(v: V) -> V {
-        i8x16_shuffle::<16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14>(v, i16x8_splat(0))
-    }
-    #[inline(always)]
     pub unsafe fn lane0_u8(v: V) -> i32 {
         u8x16_extract_lane::<0>(v) as i32
-    }
-    #[inline(always)]
-    pub unsafe fn lane15_u8(v: V) -> i32 {
-        u8x16_extract_lane::<15>(v) as i32
-    }
-    #[inline(always)]
-    pub unsafe fn lane7(v: V) -> i32 {
-        i16x8_extract_lane::<7>(v) as i32
     }
     // 32-bit lanes (`kernel::align_body32`)
     #[inline(always)]
@@ -2135,8 +2072,8 @@ pub(crate) mod arch {
     pub unsafe fn zext_hi16(v: V) -> V {
         u32x4_extend_high_u16x8(v)
     }
-    // The wrappers below are used by tblastn's 128-bit translation (`tblastn/x_subject_translate.rs`)
-    // on x86-64 and wasm32 only; the aarch64 layer does not have them.
+    // The wrappers below are used by the 128-bit translation (`tblastx/x_packed_translate.rs`) on
+    // x86-64 and wasm32 only; the aarch64 layer does not have them.
     /// 16-bit lanes shifted left by `n` bits (`n < 16`).
     #[inline(always)]
     pub unsafe fn shl16n(v: V, n: u32) -> V {
@@ -2166,15 +2103,13 @@ pub(crate) mod arch {
     pub unsafe fn hoisted(v: V) -> V {
         core::hint::black_box(v)
     }
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
     /// The bytes of `b` where `mask`'s byte is all ones, those of `a` where it is zero (`mask` has
     /// no other bytes).
     #[inline(always)]
     pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
         v128_bitselect(b, a, mask)
     }
-    // The wrappers below are used by blastp's 128-bit restricted alignment
-    // (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128) on x86-64 and wasm32 only; the aarch64
-    // layer does not have them.
     /// 16-bit lanes: `a - b` with signed saturation.
     #[inline(always)]
     pub unsafe fn subs16(a: V, b: V) -> V {
@@ -2216,7 +2151,7 @@ pub(crate) mod arch {
 // single instruction for an x86 one, the comment gives the sequence; the result is the wasm result
 // for every input (`pick` and `lut32` included) and the x86 result where x86 and wasm agree.
 #[cfg(target_arch = "aarch64")]
-mod arch {
+pub(crate) mod arch {
     use core::arch::aarch64::*;
     pub type V = uint8x16_t;
     #[inline(always)]
@@ -2230,10 +2165,6 @@ mod arch {
     #[inline(always)]
     unsafe fn s8(v: V) -> int8x16_t {
         vreinterpretq_s8_u8(v)
-    }
-    #[inline(always)]
-    unsafe fn u64(v: V) -> uint64x2_t {
-        vreinterpretq_u64_u8(v)
     }
     #[inline(always)]
     pub unsafe fn zero() -> V {
@@ -2300,20 +2231,8 @@ mod arch {
     pub unsafe fn andnot(mask: V, v: V) -> V {
         vbicq_u8(v, mask)
     }
-    #[inline(always)]
-    pub unsafe fn shlq16(v: V) -> V {
-        vreinterpretq_u8_u64(vshlq_n_u64::<16>(u64(v)))
-    }
-    #[inline(always)]
-    pub unsafe fn shlq32(v: V) -> V {
-        vreinterpretq_u8_u64(vshlq_n_u64::<32>(u64(v)))
-    }
-    /// Bytes up by 2 / 4 / 8 lanes, zeros shifted in (x86 `pslldq`): the window of `0 ++ v` that
+    /// Bytes up by 4 / 8 lanes, zeros shifted in (x86 `pslldq`): the window of `0 ++ v` that
     /// starts 16 - n bytes in.
-    #[inline(always)]
-    pub unsafe fn bsl2(v: V) -> V {
-        vextq_u8::<14>(vdupq_n_u8(0), v)
-    }
     #[inline(always)]
     pub unsafe fn bsl4(v: V) -> V {
         vextq_u8::<12>(vdupq_n_u8(0), v)
@@ -2341,21 +2260,10 @@ mod arch {
     pub unsafe fn bcast_last16(v: V, _mask: V) -> V {
         vreinterpretq_u8_u16(vdupq_laneq_u16::<7>(u16(v)))
     }
-    /// Lane 3 (16-bit) to lanes 4..8, zero elsewhere: the x86 shuffle mask (bytes 128 or 6, 7)
-    /// through `tbl`, which gives 0 for the out-of-range bytes as `pshufb` does for 128.
-    #[inline(always)]
-    pub unsafe fn cross16(v: V, mask: V) -> V {
-        vqtbl1q_u8(v, mask)
-    }
     /// Lane 15 (8-bit) to every lane (`mask` unused).
     #[inline(always)]
     pub unsafe fn bcast_last8(v: V, _mask: V) -> V {
         vdupq_laneq_u8::<15>(v)
-    }
-    /// Lane 7 (8-bit) to lanes 8..16, zero elsewhere (the x86 mask through `tbl`, as `cross16`).
-    #[inline(always)]
-    pub unsafe fn cross8(v: V, mask: V) -> V {
-        vqtbl1q_u8(v, mask)
     }
     #[inline(always)]
     pub unsafe fn unpacklo8(a: V, b: V) -> V {
@@ -2410,24 +2318,8 @@ mod arch {
         vcgtq_s8(s8(a), s8(b))
     }
     #[inline(always)]
-    pub unsafe fn shlq8(v: V) -> V {
-        vreinterpretq_u8_u64(vshlq_n_u64::<8>(u64(v)))
-    }
-    #[inline(always)]
-    pub unsafe fn bsl1(v: V) -> V {
-        vextq_u8::<15>(vdupq_n_u8(0), v)
-    }
-    #[inline(always)]
     pub unsafe fn lane0_u8(v: V) -> i32 {
         vgetq_lane_u8::<0>(v) as i32
-    }
-    #[inline(always)]
-    pub unsafe fn lane15_u8(v: V) -> i32 {
-        vgetq_lane_u8::<15>(v) as i32
-    }
-    #[inline(always)]
-    pub unsafe fn lane7(v: V) -> i32 {
-        vgetq_lane_s16::<7>(s16(v)) as i32
     }
     // 32-bit lanes (`kernel::align_body32`)
     #[inline(always)]
@@ -2487,12 +2379,53 @@ mod arch {
     pub unsafe fn packs32(a: V, b: V) -> V {
         vreinterpretq_u8_s16(vqmovn_high_s32(vqmovn_s32(s32(a)), s32(b)))
     }
+    // blastp's 128-bit restricted alignment (`blastp/x_restricted_gap.rs`, LOSAT_X_BPGAP128)
+    /// The bytes of `b` where `mask`'s byte is all ones, those of `a` where it is zero (`mask` has
+    /// no other bytes).
+    #[inline(always)]
+    pub unsafe fn blend8(a: V, b: V, mask: V) -> V {
+        vbslq_u8(mask, b, a)
+    }
+    /// 16-bit lanes: `a - b` with signed saturation.
+    #[inline(always)]
+    pub unsafe fn subs16(a: V, b: V) -> V {
+        vreinterpretq_u8_s16(vqsubq_s16(s16(a), s16(b)))
+    }
+    /// The 16-bit lanes of `v` moved up by one lane (two, four); the lanes moved in are the last
+    /// ones of `fill`.
+    #[inline(always)]
+    pub unsafe fn up16_1(v: V, fill: V) -> V {
+        vextq_u8::<14>(fill, v)
+    }
+    #[inline(always)]
+    pub unsafe fn up16_2(v: V, fill: V) -> V {
+        vextq_u8::<12>(fill, v)
+    }
+    #[inline(always)]
+    pub unsafe fn up16_4(v: V, fill: V) -> V {
+        vextq_u8::<8>(fill, v)
+    }
+    /// `lut32` for indices below 32 (`tbl` with two table registers; `minus16` unused).
+    #[inline(always)]
+    pub unsafe fn lut32k(t0: V, t1: V, idx: V, _minus16: V) -> V {
+        lut32(t0, t1, idx)
+    }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-675
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "wasm32", target_feature = "simd128"),
+    target_arch = "aarch64"
+))]
+#[macro_use]
+#[path = "x_xdrop_rows.rs"]
+mod x_rows;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-619,631
-// The vector kernels: ALIGN_EX / Blast_SemiGappedAlign (and `s_BlastAlignPackedNucl`) as
-// described at the head of this file, with 8-bit lanes (`align_body8`) or 16-bit lanes
-// (`align_body`) and with (`TB`) or without a traceback.
+// The kernel on 32-bit lanes (`align_body32`): ALIGN_EX / Blast_SemiGappedAlign (and
+// `s_BlastAlignPackedNucl`) as described at the head of this file, with (`TB`) or without a
+// traceback; and the end of a call that the kernels of every lane width share (`finish`).
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128"),
@@ -2501,42 +2434,6 @@ mod arch {
 mod kernel {
     use super::arch::*;
     use super::*;
-
-    // No NCBI counterpart: shuffle and mask constants of the 16-bit lanes; they do not change any
-    // value NCBI computes.
-    static KCROSS: [u8; 16] = [
-        128, 128, 128, 128, 128, 128, 128, 128, 6, 7, 6, 7, 6, 7, 6, 7,
-    ];
-    static KB7: [u8; 16] = [
-        14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15, 14, 15,
-    ];
-    static LANE_MASK: [[i16; 8]; 9] = [
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [-1, 0, 0, 0, 0, 0, 0, 0],
-        [-1, -1, 0, 0, 0, 0, 0, 0],
-        [-1, -1, -1, 0, 0, 0, 0, 0],
-        [-1, -1, -1, -1, 0, 0, 0, 0],
-        [-1, -1, -1, -1, -1, 0, 0, 0],
-        [-1, -1, -1, -1, -1, -1, 0, 0],
-        [-1, -1, -1, -1, -1, -1, -1, 0],
-        [-1, -1, -1, -1, -1, -1, -1, -1],
-    ];
-
-    // No NCBI counterpart: the gap costs and constants of one call, splatted over the lanes
-    // (`gap_open_extend`, `gap_extend`, `x_dropoff`, the script bits).
-    struct Consts {
-        goe: V,
-        ge1: V,
-        ge2: V,
-        ramp8: V,
-        ramp_hi: V,
-        kcross: V,
-        kb7: V,
-        xv: V,
-        c3: V,
-        c10: V,
-        c40: V,
-    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:601,610-614
     // The running `best_score` of the row, the threshold `best_score - x_dropoff` and the cell where
@@ -2549,990 +2446,11 @@ mod kernel {
         slow: u32,
     }
 
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-619,631
-    /// One block of 8 cells of one row. `D` is `next_score` of the diagonal, `E` is `score_gap_col`
-    /// (`best_gap`), `F` is `score_gap_row`, `H` is `score`. The comparisons set the same script bits
-    /// as the `if`s of the C loop. The cells that fail the X-drop test are returned as a mask and
-    /// stored as 0 (minus infinity). The argument at the head of this file says why the kept cells
-    /// have the C values.
-    ///
-    /// One block of 8 lanes at `b`. Returns (drop mask, script).
-    #[inline(always)]
-    unsafe fn block<const TB: bool>(
-        c: &Consts,
-        rs: &mut RowState,
-        hr: *const i16,
-        hw: *mut i16,
-        e: *mut i16,
-        b: usize,
-        s: V,
-        lane_mask: Option<V>,
-    ) -> (V, V) {
-        let hp = load(hr.add(b).sub(1));
-        let ep = load(e.add(b));
-        let d = adds16(hp, s);
-        let h0 = max16(d, ep);
-        let v = subsu16(h0, c.goe);
-        // decayed prefix inside each 4-lane half
-        let i1 = max16(v, subsu16(shlq16(v), c.ge1));
-        let i2 = max16(i1, subsu16(shlq32(i1), c.ge2));
-        let fx = shlq16(i2);
-        let cross = subsu16(cross16(i2, c.kcross), c.ramp_hi);
-        let fc = subsu16(bcast_last16(rs.tprev, c.kb7), c.ramp8);
-        let f = max16(max16(fx, cross), fc);
-        let mut hh = max16(h0, f);
-        if let Some(m) = lane_mask {
-            hh = and(hh, m);
-        }
-        let hg = subsu16(hh, c.goe);
-        let fs = subsu16(f, c.ge1);
-        rs.tprev = max16(hg, fs);
-        let es = subsu16(ep, c.ge1);
-        let en = max16(hg, es);
-        let gt = gt16(hh, rs.bestv);
-        let thr;
-        if mask8(gt) != 0 {
-            // A new best inside this block: exact running best per lane.
-            let y0 = bsl2(hh);
-            let y1 = max16(y0, bsl2(y0));
-            let y2 = max16(y1, bsl4(y1));
-            let y3 = max16(y2, bsl8(y2));
-            let pfx = max16(y3, rs.bestv);
-            thr = subsu16(pfx, c.xv);
-            let rec = gt16(hh, pfx);
-            let rm = mask8(rec);
-            rs.rec_b = b + ((31 - rm.leading_zeros()) >> 1) as usize;
-            rs.bestv = bcast_last16(max16(pfx, hh), c.kb7);
-            rs.thrv = subsu16(rs.bestv, c.xv);
-            rs.slow += 1;
-        } else {
-            thr = rs.thrv;
-        }
-        let drop = gt16(thr, hh);
-        store(hw.add(b), andnot(drop, hh));
-        store(e.add(b), en);
-        let scr = if TB {
-            let me = gt16(ep, d);
-            let mf = gt16(f, h0);
-            let op = andnot(mf, add16(c.c3, and(me, c.c3)));
-            let fb = andnot(gt16(hg, es), c.c40);
-            let fa = andnot(gt16(hg, fs), c.c10);
-            or(op, or(fb, fa))
-        } else {
-            zero()
-        };
-        (drop, scr)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,641-675
-    // The whole DP on 16-bit lanes: row 0, then one row per `a_index`, with the band
-    // `first_b_index .. b_size` narrowed and widened as in the C loop. It returns None for a
-    // problem that does not fit (the caller then runs the scalar port).
-    #[inline(always)]
-    pub(super) unsafe fn align_body<const TB: bool>(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        if !TB || sc.x_nib {
-            align_body_rows::<TB, TB>(
-                q,
-                s,
-                scores,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                check_fence,
-                sc,
-            )
-        } else {
-            align_body_bytes(
-                q,
-                s,
-                scores,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                check_fence,
-                sc,
-            )
-        }
-    }
-
-    // No NCBI counterpart: the traceback of `align_body` with one byte per cell (`LOSAT_X_DPNIBBLE=0`). Off
-    // x86_64 it is a function of its own, so that the default entry keeps one traceback body.
-    #[cfg_attr(target_arch = "x86_64", inline(always))]
-    #[cfg_attr(not(target_arch = "x86_64"), inline(never))]
-    unsafe fn align_body_bytes(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        align_body_rows::<true, false>(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        )
-    }
-
-    // No NCBI counterpart: the kernel of `align_body` for one trace layout (`NIB`: four-bit codes,
-    // `LOSAT_X_DPNIBBLE`). Keep in step with `align_body32_rows`, its copy on 32-bit lanes.
-    #[inline(always)]
-    unsafe fn align_body_rows<const TB: bool, const NIB: bool>(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        sc.ops.clear();
-        if len1 == 0 || len2 == 0 {
-            return Some(XdropResult {
-                a_offset: 0,
-                b_offset: 0,
-                score: 0,
-                fence_hit: false,
-                cells: 0,
-            });
-        }
-        let goe = gap_open.checked_add(gap_extend)?;
-        let mut x = x_drop;
-        if x < goe {
-            x = goe;
-        }
-        if gap_extend < 1 || gap_open < 0 {
-            return None;
-        }
-        // Stored value = score - base + bias. Every value that can still
-        // matter (>= best - X) stays exact after subtracting a gap cost, and
-        // anything derived from -inf stays below every threshold.
-        let bias = x as i64 + goe as i64 + MAX_M as i64 + 1;
-        let limit_rebase = VMAX - bias - MAX_M as i64;
-        if limit_rebase < MAX_M as i64 || gap_extend as i64 * 8 > VMAX {
-            return None;
-        }
-        let bias = bias as i32;
-        let limit_rebase = limit_rebase as i32;
-        let num_extra = (x / gap_extend + 3) as usize;
-        sc.reset();
-
-        // Row 0 goes to buffer A.
-        sc.ensure(num_extra.min(len2 + 2) + 16);
-        let mut b_size = 1usize;
-        {
-            let h = sc.ha.as_mut_ptr().add(PAD);
-            let e = sc.e.as_mut_ptr().add(PAD);
-            *h = bias as i16;
-            *e = (bias - goe) as i16;
-            let mut score = -goe;
-            for i in 1..=len2 {
-                if score < -x {
-                    break;
-                }
-                *h.add(i) = (bias + score) as i16;
-                *e.add(i) = (bias + score - goe) as i16;
-                score -= gap_extend;
-                b_size = i + 1;
-            }
-            // In row 1 the scalar loop never forms the diagonal into column
-            // b_size (that column is only created by the row-gap extension).
-            *h.add(b_size - 1) = 0;
-        }
-        sc.dirty = b_size;
-        if TB {
-            sc.trace.x_row_zero(NIB, b_size);
-        }
-
-        let g = gap_extend as i16;
-        let ramp8: [i16; 8] = [0, g, 2 * g, 3 * g, 4 * g, 5 * g, 6 * g, 7 * g];
-        let ramp_hi: [i16; 8] = [0, 0, 0, 0, 0, g, 2 * g, 3 * g];
-        let c = Consts {
-            goe: splat16(goe as i16),
-            ge1: splat16(g),
-            ge2: splat16(2 * g),
-            ramp8: load(ramp8.as_ptr()),
-            ramp_hi: load(ramp_hi.as_ptr()),
-            kcross: load(core::hint::black_box(&KCROSS).as_ptr()),
-            kb7: load(core::hint::black_box(&KB7).as_ptr()),
-            xv: splat16(x as i16),
-            c3: splat16(const { script_codes(NIB).0 } as i16),
-            c10: splat16(const { script_codes(NIB).1 } as i16),
-            c40: splat16(const { script_codes(NIB).2 } as i16),
-        };
-        let zero_v = zero();
-        let static_tabs: Option<*const u8> = match scores {
-            Scores::Tables { t, .. } => Some(t.data.as_ptr()),
-            _ => None,
-        };
-        let ncols = scores.ncols();
-        let mut cells: u64 = 0;
-
-        let mut base: i32 = 0;
-        let mut best_rel: i32 = 0;
-        let mut a_off = 0usize;
-        let mut b_off = 0usize;
-        let mut first = 0usize;
-        let mut fence_hit = false;
-        // exclusive end of the lanes last written in each H buffer
-        let mut wend = [b_size, 0usize];
-        let mut cur = 0usize; // buffer holding the previous row
-
-        // the rows over the band (`XdropScratch::x_room`): columns below are relative to `sc.x_sh`
-        let mut len2 = len2;
-        for a in 1..=len1 {
-            if !sc.fits(b_size + num_extra + 64) {
-                let d = sc.x_room(first, b_size + num_extra + 64, true);
-                first -= d;
-                b_size -= d;
-                len2 -= d;
-                wend[0] = wend[0].saturating_sub(d);
-                wend[1] = wend[1].saturating_sub(d);
-            }
-            if sc.sb_filled < b_size {
-                let to = (b_size + 64).min(len2 + 1);
-                let sh = sc.x_sh;
-                for k in sc.sb_filled..to {
-                    let ch = s.get(k + sh);
-                    if ch as usize >= ncols {
-                        if check_fence && ch == FENCE_SENTRY {
-                            if sc.fence_k == usize::MAX {
-                                sc.fence_k = k;
-                            }
-                        } else if sc.bad_k == usize::MAX {
-                            sc.bad_k = k;
-                        }
-                    }
-                    *sc.sb.get_unchecked_mut(PAD + k + 1) = ch;
-                }
-                sc.sb_filled = to;
-            }
-            if sc.bad_k < b_size {
-                return None;
-            }
-            let mut limit = len2 + 1;
-            let mut bend = b_size;
-            let mut fence_row = false;
-            if sc.fence_k < b_size {
-                limit = sc.fence_k;
-                bend = sc.fence_k;
-                fence_row = true;
-                if bend <= first {
-                    fence_hit = true;
-                    break;
-                }
-            }
-            let qa = q.get(a)? as usize;
-            if qa >= ncols {
-                return None;
-            }
-            cells += (b_size - first) as u64;
-            let t: *const u8 = if let Some(st) = static_tabs {
-                st.add(qa * TAB)
-            } else {
-                if sc.tab_ok & (1u32 << qa) == 0 {
-                    if !build_row_table(scores, qa, &mut sc.tabs[qa * TAB..(qa + 1) * TAB]) {
-                        return None;
-                    }
-                    sc.tab_ok |= 1u32 << qa;
-                }
-                sc.tabs.as_ptr().add(qa * TAB)
-            };
-            let (hr, hw) = if cur == 0 {
-                (sc.ha.as_mut_ptr().add(PAD), sc.hb.as_mut_ptr().add(PAD))
-            } else {
-                (sc.hb.as_mut_ptr().add(PAD), sc.ha.as_mut_ptr().add(PAD))
-            };
-            let e = sc.e.as_mut_ptr().add(PAD);
-            let sb = sc.sb.as_ptr().add(PAD);
-            let t0lo = load(t);
-            let t1lo = load(t.add(16));
-            let t0hi = load(t.add(32));
-            let t1hi = load(t.add(48));
-
-            if best_rel > limit_rebase {
-                let dv = splat16(best_rel as i16);
-                let mut b = first;
-                while b < b_size {
-                    store(hr.add(b), subsu16(load(hr.add(b)), dv));
-                    store(e.add(b), subsu16(load(e.add(b)), dv));
-                    b += 8;
-                }
-                base += best_rel;
-                best_rel = 0;
-            }
-            // no diagonal into the first lane of the band
-            *hr.add(first).sub(1) = 0;
-
-            let tr = if TB {
-                // SAFETY: room for every byte of the row loop (see `XTrace::x_row`)
-                sc.trace.x_row(bend - first + num_extra + 96)
-            } else {
-                core::ptr::null_mut()
-            };
-            let survw = sc.surv.as_mut_ptr();
-
-            let bestv0 = splat16((bias + best_rel) as i16);
-            let mut rs = RowState {
-                tprev: zero_v,
-                bestv: bestv0,
-                thrv: subsu16(bestv0, c.xv),
-                rec_b: 0,
-                slow: 0,
-            };
-            let mut b0 = first;
-            let mut it = 0usize;
-            loop {
-                // scores for the 16 lanes b0..b0+16 (lane b reads column b-1)
-                let idx = load(sb.add(b0));
-                let lo = lut32(t0lo, t1lo, idx);
-                let hi = lut32(t0hi, t1hi, idx);
-                let s_lo = unpacklo8(lo, hi);
-                let s_hi = unpackhi8(lo, hi);
-                let (d0, sc0, d1, sc1);
-                if b0 + 16 <= limit {
-                    (d0, sc0) = block::<TB>(&c, &mut rs, hr, hw, e, b0, s_lo, None);
-                    (d1, sc1) = block::<TB>(&c, &mut rs, hr, hw, e, b0 + 8, s_hi, None);
-                } else {
-                    let n = limit - b0;
-                    let m0 = load(LANE_MASK[n.min(8)].as_ptr());
-                    let m1 = load(LANE_MASK[n.saturating_sub(8)].as_ptr());
-                    (d0, sc0) = block::<TB>(&c, &mut rs, hr, hw, e, b0, s_lo, Some(m0));
-                    (d1, sc1) = block::<TB>(&c, &mut rs, hr, hw, e, b0 + 8, s_hi, Some(m1));
-                }
-                if TB && NIB {
-                    store64(tr.add((b0 - first) >> 1), nibs(packus16(sc0, sc1)));
-                } else if TB {
-                    store(tr.add(b0 - first), packus16(sc0, sc1));
-                }
-                // 2 bits per lane, 32 bits per iteration
-                let dm = mask8(d0) | (mask8(d1) << 16);
-                let w = it >> 1;
-                if it & 1 == 0 {
-                    *survw.add(w) = (!dm) as u64;
-                } else {
-                    *survw.add(w) |= ((!dm) as u64) << 32;
-                }
-                it += 1;
-                b0 += 16;
-                if b0 >= bend {
-                    if b0 >= limit {
-                        break;
-                    }
-                    if lane7(rs.tprev) < lane0(rs.thrv) {
-                        break;
-                    }
-                }
-            }
-            let proc_end = b0;
-            if proc_end > sc.dirty {
-                sc.dirty = proc_end;
-            }
-            // lanes this buffer held beyond what the row wrote are stale
-            let wi = 1 - cur;
-            if wend[wi] > proc_end {
-                let mut b = proc_end;
-                while b < wend[wi] {
-                    store(hw.add(b), zero_v);
-                    b += 8;
-                }
-            }
-            wend[wi] = proc_end;
-            cur = wi;
-            let rec = if TB {
-                sc.trace.x_row_done(NIB, first + sc.x_sh, proc_end - first)
-            } else {
-                core::ptr::null()
-            };
-            if rs.slow != 0 {
-                b_off = rs.rec_b + sc.x_sh;
-                a_off = a;
-                best_rel = lane0(rs.bestv) - bias;
-                if TB {
-                    // No NCBI counterpart: the walk starts at this row's record (`XTrace::x_best`)
-                    sc.trace.x_best(rec);
-                }
-            }
-            if fence_row {
-                fence_hit = true;
-                break;
-            }
-            // survivors
-            let nwords = (it + 1) >> 1;
-            let mut wl = 0usize;
-            while wl < nwords && *survw.add(wl) == 0 {
-                wl += 1;
-            }
-            if wl == nwords {
-                break;
-            }
-            let first_new = first + wl * 32 + ((*survw.add(wl)).trailing_zeros() as usize >> 1);
-            let mut wr = nwords - 1;
-            while *survw.add(wr) == 0 {
-                wr -= 1;
-            }
-            let last = first + wr * 32 + ((63 - (*survw.add(wr)).leading_zeros() as usize) >> 1);
-            // columns right of the last survivor leave the band: E = -inf
-            store(e.add(last + 1), zero_v);
-            store(e.add(last + 9), zero_v);
-            if proc_end > last + 17 {
-                let mut b = last + 17;
-                while b < proc_end {
-                    *e.add(b) = 0;
-                    b += 1;
-                }
-            }
-            first = first_new;
-            b_size = last + 1;
-            if b_size <= len2 {
-                b_size += 1;
-            }
-        }
-
-        let best = base + best_rel;
-        finish::<TB, NIB>(sc, a_off, b_off, best, fence_hit, cells)
-    }
-
-    // No NCBI counterpart: shuffle and mask constants of the 8-bit lanes; they do not change any
-    // value NCBI computes.
-    // -----------------------------------------------------------------
-    // 8-bit lanes (16 per vector): same algorithm, used when
-    // x_dropoff + gap costs + 2 * max_score fit in 7 bits.
-    // -----------------------------------------------------------------
-
-    static KCROSS8: [u8; 16] = [
-        128, 128, 128, 128, 128, 128, 128, 128, 7, 7, 7, 7, 7, 7, 7, 7,
-    ];
-    static KB15: [u8; 16] = [15; 16];
-    /// `LANE_MASK8[16 - n ..]` has the first `n` bytes set.
-    static LANE_MASK8: [u8; 32] = [
-        255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    ];
-
-    // No NCBI counterpart: the gap costs and constants of one call on 8-bit lanes.
-    struct Consts8 {
-        goe: V,
-        ge1: V,
-        ge2: V,
-        ge4: V,
-        ramp16: V,
-        ramp_hi: V,
-        kcross: V,
-        kb15: V,
-        xv: V,
-        c3: V,
-        c10: V,
-        c40: V,
-    }
-
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-619,631
-    /// The same block as `block`, on 16 cells of 8 bits. Scores are kept relative to a base so that
-    /// every value that can still matter fits in 7 bits; `fits_8bit` checks this before the
-    /// call.
-    ///
-    /// One block of 16 lanes at `b`. Returns (drop mask, script).
-    #[inline(always)]
-    unsafe fn block8<const TB: bool>(
-        c: &Consts8,
-        rs: &mut RowState,
-        hr: *const u8,
-        hw: *mut u8,
-        e: *mut u8,
-        b: usize,
-        s: V,
-        lane_mask: Option<V>,
-    ) -> (V, V) {
-        let hp = load(hr.add(b).sub(1));
-        let ep = load(e.add(b));
-        let d = adds8(hp, s);
-        let h0 = max8(d, ep);
-        let v = subsu8(h0, c.goe);
-        // decayed prefix inside each 8-lane half
-        let i1 = max8(v, subsu8(shlq8(v), c.ge1));
-        let i2 = max8(i1, subsu8(shlq16(i1), c.ge2));
-        let i3 = max8(i2, subsu8(shlq32(i2), c.ge4));
-        let fx = shlq8(i3);
-        let cross = subsu8(cross8(i3, c.kcross), c.ramp_hi);
-        let fc = subsu8(bcast_last8(rs.tprev, c.kb15), c.ramp16);
-        let f = max8(max8(fx, cross), fc);
-        let mut hh = max8(h0, f);
-        if let Some(m) = lane_mask {
-            hh = and(hh, m);
-        }
-        let hg = subsu8(hh, c.goe);
-        let fs = subsu8(f, c.ge1);
-        rs.tprev = max8(hg, fs);
-        let es = subsu8(ep, c.ge1);
-        let en = max8(hg, es);
-        let gt = gt8(hh, rs.bestv);
-        let thr;
-        if mask8(gt) != 0 {
-            // A new best inside this block: exact running best per lane.
-            let y0 = bsl1(hh);
-            let y1 = max8(y0, bsl1(y0));
-            let y2 = max8(y1, bsl2(y1));
-            let y3 = max8(y2, bsl4(y2));
-            let y4 = max8(y3, bsl8(y3));
-            let pfx = max8(y4, rs.bestv);
-            thr = subsu8(pfx, c.xv);
-            let rec = gt8(hh, pfx);
-            let rm = mask8(rec);
-            rs.rec_b = b + (31 - rm.leading_zeros()) as usize;
-            rs.bestv = bcast_last8(max8(pfx, hh), c.kb15);
-            rs.thrv = subsu8(rs.bestv, c.xv);
-            rs.slow += 1;
-        } else {
-            thr = rs.thrv;
-        }
-        let drop = gt8(thr, hh);
-        store(hw.add(b), andnot(drop, hh));
-        store(e.add(b), en);
-        let scr = if TB {
-            let me = gt8(ep, d);
-            let mf = gt8(f, h0);
-            let op = andnot(mf, add8(c.c3, and(me, c.c3)));
-            let fb = andnot(gt8(hg, es), c.c40);
-            let fa = andnot(gt8(hg, fs), c.c10);
-            or(op, or(fb, fa))
-        } else {
-            zero()
-        };
-        (drop, scr)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,641-675
-    // The same DP as `align_body` on 8-bit lanes (16 cells per vector). It returns None for a
-    // problem that does not fit.
-    /// `max_m` is the largest score of the matrix (>= 0).
-    #[inline(always)]
-    pub(super) unsafe fn align_body8<const TB: bool>(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        max_m: i32,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        if !TB || sc.x_nib {
-            align_body8_rows::<TB, TB>(
-                q,
-                s,
-                scores,
-                max_m,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                check_fence,
-                sc,
-            )
-        } else {
-            align_body8_bytes(
-                q,
-                s,
-                scores,
-                max_m,
-                len1,
-                len2,
-                gap_open,
-                gap_extend,
-                x_drop,
-                check_fence,
-                sc,
-            )
-        }
-    }
-
-    // No NCBI counterpart: the traceback of `align_body8` with one byte per cell (`LOSAT_X_DPNIBBLE=0`). Off
-    // x86_64 it is a function of its own, so that the default entry keeps one traceback body.
-    #[cfg_attr(target_arch = "x86_64", inline(always))]
-    #[cfg_attr(not(target_arch = "x86_64"), inline(never))]
-    unsafe fn align_body8_bytes(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        max_m: i32,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        align_body8_rows::<true, false>(
-            q,
-            s,
-            scores,
-            max_m,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            check_fence,
-            sc,
-        )
-    }
-
-    // No NCBI counterpart: the kernel of `align_body8` for one trace layout (`NIB`: four-bit codes,
-    // `LOSAT_X_DPNIBBLE`).
-    #[inline(always)]
-    unsafe fn align_body8_rows<const TB: bool, const NIB: bool>(
-        q: &RowSeq<'_>,
-        s: &ColSeq<'_>,
-        scores: &Scores<'_>,
-        max_m: i32,
-        len1: usize,
-        len2: usize,
-        gap_open: i32,
-        gap_extend: i32,
-        x_drop: i32,
-        check_fence: bool,
-        sc: &mut XdropScratch,
-    ) -> Option<XdropResult> {
-        sc.ops.clear();
-        if len1 == 0 || len2 == 0 {
-            return Some(XdropResult {
-                a_offset: 0,
-                b_offset: 0,
-                score: 0,
-                fence_hit: false,
-                cells: 0,
-            });
-        }
-        let goe = gap_open.checked_add(gap_extend)?;
-        let mut x = x_drop;
-        if x < goe {
-            x = goe;
-        }
-        if gap_extend < 1 || gap_open < 0 || max_m < 0 {
-            return None;
-        }
-        let bias = x as i64 + goe as i64 + max_m as i64 + 1;
-        let limit_rebase = 127 - bias - max_m as i64;
-        if limit_rebase < 0 {
-            return None;
-        }
-        let bias = bias as i32;
-        let limit_rebase = limit_rebase as i32;
-        let num_extra = (x / gap_extend + 3) as usize;
-        let ncols = scores.ncols();
-        sc.reset();
-
-        // Row 0 goes to buffer A.
-        sc.ensure(num_extra.min(len2 + 2) + 16);
-        let mut b_size = 1usize;
-        {
-            let h = sc.h8a.as_mut_ptr().add(PAD);
-            let e = sc.e8.as_mut_ptr().add(PAD);
-            *h = bias as u8;
-            *e = (bias - goe) as u8;
-            let mut score = -goe;
-            for i in 1..=len2 {
-                if score < -x {
-                    break;
-                }
-                *h.add(i) = (bias + score) as u8;
-                *e.add(i) = (bias + score - goe) as u8;
-                score -= gap_extend;
-                b_size = i + 1;
-            }
-            *h.add(b_size - 1) = 0;
-        }
-        sc.dirty8 = b_size;
-        if TB {
-            sc.trace.x_row_zero(NIB, b_size);
-        }
-
-        let g = gap_extend;
-        let mut ramp16 = [0u8; 16];
-        let mut ramp_hi = [0u8; 16];
-        for k in 0..16 {
-            ramp16[k] = (k as i32 * g).min(255) as u8;
-            if k >= 8 {
-                ramp_hi[k] = ((k as i32 - 8) * g).min(255) as u8;
-            }
-        }
-        let sat = |v: i32| v.min(255) as u8 as i8;
-        let c = Consts8 {
-            goe: splat8(sat(goe)),
-            ge1: splat8(sat(g)),
-            ge2: splat8(sat(2 * g)),
-            ge4: splat8(sat(4 * g)),
-            ramp16: load(ramp16.as_ptr()),
-            ramp_hi: load(ramp_hi.as_ptr()),
-            kcross: load(core::hint::black_box(&KCROSS8).as_ptr()),
-            kb15: load(core::hint::black_box(&KB15).as_ptr()),
-            xv: splat8(sat(x)),
-            c3: splat8(const { script_codes(NIB).0 } as i8),
-            c10: splat8(const { script_codes(NIB).1 } as i8),
-            c40: splat8(const { script_codes(NIB).2 } as i8),
-        };
-        let zero_v = zero();
-        let static_tabs: Option<*const u8> = match scores {
-            Scores::Tables { t, .. } => Some(t.data.as_ptr()),
-            _ => None,
-        };
-        let small_alphabet = ncols <= 16;
-        let mut cells: u64 = 0;
-
-        let mut base: i32 = 0;
-        let mut best_rel: i32 = 0;
-        let mut a_off = 0usize;
-        let mut b_off = 0usize;
-        let mut first = 0usize;
-        let mut fence_hit = false;
-        let mut wend = [b_size, 0usize];
-        let mut cur = 0usize;
-
-        // the rows over the band (`XdropScratch::x_room`): columns below are relative to `sc.x_sh`
-        let mut len2 = len2;
-        for a in 1..=len1 {
-            if !sc.fits(b_size + num_extra + 64) {
-                let d = sc.x_room(first, b_size + num_extra + 64, false);
-                first -= d;
-                b_size -= d;
-                len2 -= d;
-                wend[0] = wend[0].saturating_sub(d);
-                wend[1] = wend[1].saturating_sub(d);
-            }
-            if sc.sb_filled < b_size {
-                let to = (b_size + 64).min(len2 + 1);
-                let sh = sc.x_sh;
-                for k in sc.sb_filled..to {
-                    let ch = s.get(k + sh);
-                    if ch as usize >= ncols {
-                        if check_fence && ch == FENCE_SENTRY {
-                            if sc.fence_k == usize::MAX {
-                                sc.fence_k = k;
-                            }
-                        } else if sc.bad_k == usize::MAX {
-                            sc.bad_k = k;
-                        }
-                    }
-                    *sc.sb.get_unchecked_mut(PAD + k + 1) = ch;
-                }
-                sc.sb_filled = to;
-            }
-            if sc.bad_k < b_size {
-                return None;
-            }
-            let mut limit = len2 + 1;
-            let mut bend = b_size;
-            let mut fence_row = false;
-            if sc.fence_k < b_size {
-                limit = sc.fence_k;
-                bend = sc.fence_k;
-                fence_row = true;
-                if bend <= first {
-                    fence_hit = true;
-                    break;
-                }
-            }
-            let qa = q.get(a)? as usize;
-            if qa >= ncols {
-                return None;
-            }
-            cells += (b_size - first) as u64;
-            let t: *const u8 = if let Some(st) = static_tabs {
-                st.add(qa * TAB)
-            } else {
-                if sc.tab_ok & (1u32 << qa) == 0 {
-                    if !build_row_table(scores, qa, &mut sc.tabs[qa * TAB..(qa + 1) * TAB]) {
-                        return None;
-                    }
-                    sc.tab_ok |= 1u32 << qa;
-                }
-                sc.tabs.as_ptr().add(qa * TAB)
-            };
-            let (hr, hw) = if cur == 0 {
-                (sc.h8a.as_mut_ptr().add(PAD), sc.h8b.as_mut_ptr().add(PAD))
-            } else {
-                (sc.h8b.as_mut_ptr().add(PAD), sc.h8a.as_mut_ptr().add(PAD))
-            };
-            let e = sc.e8.as_mut_ptr().add(PAD);
-            let sb = sc.sb.as_ptr().add(PAD);
-            let t0 = load(t.add(64));
-            let t1 = load(t.add(80));
-
-            if best_rel > limit_rebase {
-                let dv = splat8(best_rel as u8 as i8);
-                let mut b = first;
-                while b < b_size {
-                    store(hr.add(b), subsu8(load(hr.add(b)), dv));
-                    store(e.add(b), subsu8(load(e.add(b)), dv));
-                    b += 16;
-                }
-                base += best_rel;
-                best_rel = 0;
-            }
-            *hr.add(first).sub(1) = 0;
-
-            let tr = if TB {
-                // SAFETY: room for every byte of the row loop (see `XTrace::x_row`)
-                sc.trace.x_row(bend - first + num_extra + 96)
-            } else {
-                core::ptr::null_mut()
-            };
-            let survw = sc.surv.as_mut_ptr();
-
-            let bestv0 = splat8((bias + best_rel) as u8 as i8);
-            let mut rs = RowState {
-                tprev: zero_v,
-                bestv: bestv0,
-                thrv: subsu8(bestv0, c.xv),
-                rec_b: 0,
-                slow: 0,
-            };
-            let mut b0 = first;
-            let mut it = 0usize;
-            loop {
-                // scores for the 16 lanes b0..b0+16 (lane b reads column b-1)
-                let idx = load(sb.add(b0));
-                let sv = if small_alphabet {
-                    pick(t0, idx)
-                } else {
-                    lut32(t0, t1, idx)
-                };
-                let (d0, sc0);
-                if b0 + 16 <= limit {
-                    (d0, sc0) = block8::<TB>(&c, &mut rs, hr, hw, e, b0, sv, None);
-                } else {
-                    let n = limit - b0;
-                    let m0 = load(LANE_MASK8.as_ptr().add(16 - n));
-                    (d0, sc0) = block8::<TB>(&c, &mut rs, hr, hw, e, b0, sv, Some(m0));
-                }
-                if TB && NIB {
-                    store64(tr.add((b0 - first) >> 1), nibs(sc0));
-                } else if TB {
-                    store(tr.add(b0 - first), sc0);
-                }
-                // 1 bit per lane, 16 bits per iteration
-                let live = (!mask8(d0)) & 0xFFFF;
-                let w = it >> 2;
-                let sh = (it & 3) * 16;
-                if sh == 0 {
-                    *survw.add(w) = live as u64;
-                } else {
-                    *survw.add(w) |= (live as u64) << sh;
-                }
-                it += 1;
-                b0 += 16;
-                if b0 >= bend {
-                    if b0 >= limit {
-                        break;
-                    }
-                    if lane15_u8(rs.tprev) < lane0_u8(rs.thrv) {
-                        break;
-                    }
-                }
-            }
-            let proc_end = b0;
-            if proc_end > sc.dirty8 {
-                sc.dirty8 = proc_end;
-            }
-            let wi = 1 - cur;
-            if wend[wi] > proc_end {
-                let mut b = proc_end;
-                while b < wend[wi] {
-                    store(hw.add(b), zero_v);
-                    b += 16;
-                }
-            }
-            wend[wi] = proc_end;
-            cur = wi;
-            let rec = if TB {
-                sc.trace.x_row_done(NIB, first + sc.x_sh, proc_end - first)
-            } else {
-                core::ptr::null()
-            };
-            if rs.slow != 0 {
-                b_off = rs.rec_b + sc.x_sh;
-                a_off = a;
-                best_rel = lane0_u8(rs.bestv) - bias;
-                if TB {
-                    // No NCBI counterpart: the walk starts at this row's record (`XTrace::x_best`)
-                    sc.trace.x_best(rec);
-                }
-            }
-            if fence_row {
-                fence_hit = true;
-                break;
-            }
-            let nwords = (it + 3) >> 2;
-            let mut wl = 0usize;
-            while wl < nwords && *survw.add(wl) == 0 {
-                wl += 1;
-            }
-            if wl == nwords {
-                break;
-            }
-            let first_new = first + wl * 64 + (*survw.add(wl)).trailing_zeros() as usize;
-            let mut wr = nwords - 1;
-            while *survw.add(wr) == 0 {
-                wr -= 1;
-            }
-            let last = first + wr * 64 + (63 - (*survw.add(wr)).leading_zeros() as usize);
-            store(e.add(last + 1), zero_v);
-            if proc_end > last + 17 {
-                let mut b = last + 17;
-                while b < proc_end {
-                    *e.add(b) = 0;
-                    b += 1;
-                }
-            }
-            first = first_new;
-            b_size = last + 1;
-            if b_size <= len2 {
-                b_size += 1;
-            }
-        }
-
-        let best = base + best_rel;
-        finish::<TB, NIB>(sc, a_off, b_off, best, fence_hit, cells)
-    }
-
     // No NCBI counterpart: the lane masks of the 32-bit lanes; they do not change any value NCBI
     // computes.
     // -----------------------------------------------------------------
-    // 32-bit lanes (4 per vector): the 16-bit algorithm where its value range ends (`fits_16bit`).
+    // 32-bit lanes (4 per vector), used where the value range of the 16-bit lanes ends
+    // (`fits_16bit`).
     // -----------------------------------------------------------------
     static LANE_MASK32: [[i32; 4]; 5] = [
         [0, 0, 0, 0],
@@ -3555,10 +2473,13 @@ mod kernel {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578-601,616-619,631
-    /// The same block as `block`, on 4 cells of 32 bits: the same operations in the same order,
-    /// with `subsu32` for `subsu16`. The row gap is the decayed prefix maximum over the 4 lanes
-    /// (two steps of shifts by one and two lanes) and the carry of the block before; the running
-    /// best is the prefix maximum over the 4 lanes.
+    /// One block of 4 cells of one row. `d` is `next_score` of the diagonal, `ep` is
+    /// `score_gap_col` (`best_gap`), `f` is `score_gap_row`, `hh` is `score`. The comparisons set
+    /// the same script bits as the `if`s of the C loop. The cells that fail the X-drop test are
+    /// returned as a mask and stored as 0 (minus infinity). The argument at the head of this file
+    /// says why the kept cells have the C values. The row gap is the decayed prefix maximum over
+    /// the 4 lanes (two steps of shifts by one and two lanes) and the carry of the block before;
+    /// the running best is the prefix maximum over the 4 lanes.
     ///
     /// One block of 4 lanes at `b`. Returns (drop mask, script).
     #[inline(always)]
@@ -3630,8 +2551,9 @@ mod kernel {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:476-500,641-675
     // The whole DP on 32-bit lanes (`block32`), for the problems the 16-bit lanes do not hold
-    // (`fits_16bit`): the steps of `align_body` in the same order (row 0, then per row: column
-    // residues, fence, row table, rebase, blocks, band update) with 16 cells per step as there.
+    // (`fits_16bit`): row 0, then one row per `a_index` (column residues, fence, row table, rebase,
+    // blocks in steps of 16 cells, band update), with the band `first_b_index .. b_size` narrowed
+    // and widened as in the C loop.
     // It returns None for a problem that does not fit (the caller then runs the scalar port).
     #[inline(always)]
     pub(super) unsafe fn align_body32<const TB: bool>(
@@ -3703,6 +2625,7 @@ mod kernel {
 
     // No NCBI counterpart: the kernel of `align_body32` for one trace layout (`NIB`: four-bit
     // codes, `LOSAT_X_DPNIBBLE`).
+    // Keep in step with `xdrop_rows!` (x_xdrop_rows.rs), the row loop of the other lane widths.
     #[inline(always)]
     unsafe fn align_body32_rows<const TB: bool, const NIB: bool>(
         q: &RowSeq<'_>,
@@ -3716,21 +2639,7 @@ mod kernel {
         check_fence: bool,
         sc: &mut XdropScratch,
     ) -> Option<XdropResult> {
-        sc.ops.clear();
-        if len1 == 0 || len2 == 0 {
-            return Some(XdropResult {
-                a_offset: 0,
-                b_offset: 0,
-                score: 0,
-                fence_hit: false,
-                cells: 0,
-            });
-        }
-        let goe = gap_open.checked_add(gap_extend)?;
-        let mut x = x_drop;
-        if x < goe {
-            x = goe;
-        }
+        xdrop_costs!(sc, len1, len2, gap_open, gap_extend, x_drop => goe, x);
         if gap_extend < 1 || gap_open < 0 {
             return None;
         }
@@ -4063,7 +2972,7 @@ mod kernel {
     /// machine on `script`. Score-only calls return the offsets and the score, as
     /// `Blast_SemiGappedAlign` does.
     ///
-    /// Result assembly and traceback walk shared by both lane widths.
+    /// Result assembly and traceback walk shared by the kernels of every lane width.
     #[inline(always)]
     pub(super) unsafe fn finish<const TB: bool, const NIB: bool>(
         sc: &mut XdropScratch,
@@ -4221,75 +3130,8 @@ mod kernel {
         }
     }
 
-    // No NCBI counterpart: entry points compiled with CPU features enabled (AVX or SSE) around
-    // `align_body` and `align_body8`. The same code runs; only the instructions the compiler may use
-    // change.
-    macro_rules! x86_entry {
-        ($name:ident, $name8:ident, $feat:literal) => {
-            #[cfg(target_arch = "x86_64")]
-            #[target_feature(enable = $feat)]
-            pub(super) unsafe fn $name<const TB: bool>(
-                q: &RowSeq<'_>,
-                s: &ColSeq<'_>,
-                scores: &Scores<'_>,
-                len1: usize,
-                len2: usize,
-                gap_open: i32,
-                gap_extend: i32,
-                x_drop: i32,
-                check_fence: bool,
-                sc: &mut XdropScratch,
-            ) -> Option<XdropResult> {
-                align_body::<TB>(
-                    q,
-                    s,
-                    scores,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                )
-            }
-
-            #[cfg(target_arch = "x86_64")]
-            #[target_feature(enable = $feat)]
-            pub(super) unsafe fn $name8<const TB: bool>(
-                q: &RowSeq<'_>,
-                s: &ColSeq<'_>,
-                scores: &Scores<'_>,
-                max_m: i32,
-                len1: usize,
-                len2: usize,
-                gap_open: i32,
-                gap_extend: i32,
-                x_drop: i32,
-                check_fence: bool,
-                sc: &mut XdropScratch,
-            ) -> Option<XdropResult> {
-                align_body8::<TB>(
-                    q,
-                    s,
-                    scores,
-                    max_m,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                )
-            }
-        };
-    }
-    x86_entry!(align_avx, align8_avx, "avx,ssse3,sse4.1,bmi1,lzcnt,popcnt");
-    x86_entry!(align_sse, align8_sse, "ssse3,sse4.1");
-
     // No NCBI counterpart: the entry points of `align_body32` with CPU features enabled (AVX or
-    // SSE), as `x86_entry!` makes them for the other lanes.
+    // SSE). The same code runs; only the instructions the compiler may use change.
     macro_rules! x86_entry32 {
         ($name:ident, $feat:literal) => {
             #[cfg(target_arch = "x86_64")]
@@ -4325,10 +3167,10 @@ mod kernel {
     x86_entry32!(align32_sse, "ssse3,sse4.1");
 }
 
-/// No NCBI counterpart: whether the vector kernels of this file (`mod kernel`) are compiled for
-/// the target: x86_64, wasm32 built with simd128, and aarch64 (NEON). The call sites run the
-/// scalar port of the X-drop where it is false, because `xdrop_align` returns `None` for every
-/// call there and would only build the kernel's tables before the scalar port runs.
+/// No NCBI counterpart: whether the vector kernels are compiled for the target: x86_64, wasm32
+/// built with simd128, and aarch64 (NEON). The call sites run the scalar port of the X-drop where
+/// it is false, because `xdrop_align` returns `None` for every call there and would only build the
+/// kernel's tables before the scalar port runs.
 pub(crate) const KERNEL_COMPILED: bool = cfg!(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128"),
@@ -4383,20 +3225,32 @@ fn use_8bit() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOSAT_X_DPNO8").is_none())
 }
 
-/// No NCBI counterpart: the test of whether the problem fits 8-bit lanes; a problem that does not
-/// fit runs on 16-bit lanes or on the scalar port.
+/// No NCBI counterpart: the test of whether the problem fits 8-bit lanes, its stored values and the
+/// row gap of a block of 16 lanes; a problem that does not fit runs on 16-bit lanes (or on the
+/// scalar port, where they decline it too).
 ///
 /// Largest matrix score if the 8-bit lanes can hold this problem. Never inlined, as before
 /// `max_score` had a second caller (`x_drop_bound`): the kernels that call it keep their code.
 #[inline(never)]
-fn fits_8bit(scores: &Scores<'_>, gap_open: i32, gap_extend: i32, x_drop: i32) -> Option<i32> {
+pub(crate) fn fits_8bit(
+    scores: &Scores<'_>,
+    gap_open: i32,
+    gap_extend: i32,
+    x_drop: i32,
+) -> Option<i32> {
     if !use_8bit() {
         return None;
     }
     let goe = gap_open.checked_add(gap_extend)?;
     let x = x_drop.max(goe);
-    // cheap rejection before looking at the matrix
+    // cheap rejections before looking at the matrix
     if x as i64 + goe as i64 + 1 > 127 {
+        return None;
+    }
+    // The row gap as a prefix maximum needs v + 16 * gap_extend to fit the unsigned lane, with
+    // v <= 127 - goe (item 2 at the head of `x_xdrop_w128.rs`). The 16-bit lanes hold these gap
+    // costs: goe <= 63 here (x >= goe), so gap_extend is far below their limit.
+    if 127 - goe as i64 + 16 * gap_extend as i64 > 255 {
         return None;
     }
     let max_m = max_score(scores)?.max(0);
@@ -4409,10 +3263,10 @@ fn fits_8bit(scores: &Scores<'_>, gap_open: i32, gap_extend: i32, x_drop: i32) -
 }
 
 /// No NCBI counterpart: whether the 16-bit lanes can hold a problem with these gap costs and this
-/// X-drop: the value-range test of `kernel::align_body` (and of the 16-bit kernels of
-/// `x_xdrop_avx2.rs`, `x_xdrop_w128.rs` and `x_xdrop_neon2.rs`, which have the same test). Where
-/// it fails, `xdrop_align` runs the 32-bit lanes (`align_32bit`). Gap costs whose sum overflows
-/// count as fitting: every kernel declines them (`checked_add`).
+/// X-drop: the value-range test of `xdrop_bounds!` (`i16`, x_xdrop_rows.rs), which every 16-bit
+/// kernel runs; keep the two equal. Where it fails, `xdrop_align` runs the 32-bit lanes
+/// (`align_32bit`). Gap costs whose sum overflows count as fitting: every kernel declines them
+/// (`checked_add`).
 #[inline(always)]
 fn fits_16bit(gap_open: i32, gap_extend: i32, x_drop: i32) -> bool {
     let Some(goe) = gap_open.checked_add(gap_extend) else {
@@ -4496,8 +3350,7 @@ fn x_drop_bound(
 /// No NCBI counterpart: the dispatch of the 32-bit lanes (`kernel::align_body32`), for the calls
 /// the 16-bit lanes cannot hold (`fits_16bit`): the AVX or SSE build on x86_64 (`cpu_level`), the
 /// simd128 and NEON builds on wasm32 and aarch64. `tb` as in `xdrop_align`; `None`: the scalar
-/// port runs. Never inlined, so that `xdrop_align`, which holds the 8-bit and 16-bit kernels on
-/// wasm32 and aarch64, compiles as it did without the 32-bit bodies.
+/// port runs. Never inlined: the 32-bit bodies stay out of the code of the other lanes' calls.
 #[inline(never)]
 fn align_32bit(
     q: &RowSeq<'_>,
@@ -4628,15 +3481,14 @@ fn align_32bit(
     }
 }
 
-// EXPERIMENT: 256-bit AVX2 kernels (16 x i16, 32 x i8), x86_64 only. A child
+// 256-bit AVX2 kernels (16 x i16, 32 x i8), x86_64 only. A child
 // module, so that it uses this module's private items (lookup tables, scratch, traceback walk)
 // without changing them.
 #[cfg(target_arch = "x86_64")]
 #[path = "x_xdrop_avx2.rs"]
 mod x_avx2;
-// EXPERIMENT: the 128-bit kernels with the per-row savings of the 256-bit ones,
-// over the same `arch` layer (x86_64 SSE4.1 / AVX-128 builds, wasm32 simd128 and aarch64 NEON). A
-// child module like `x_avx2`.
+// The 128-bit kernels on 8-bit and 16-bit lanes, over the `arch` layer (x86_64 SSE4.1 / AVX-128
+// builds, wasm32 simd128 and aarch64 NEON). A child module like `x_avx2`.
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128"),
@@ -4648,21 +3500,20 @@ mod x_w128;
 // vector in two registers. A child module like `x_avx2`.
 #[cfg(target_arch = "aarch64")]
 #[path = "x_xdrop_neon2.rs"]
-mod x_neon2;
+pub(in crate::utils) mod x_neon2;
 // EXPERIMENT (LOSAT_X_DPCAPTURE, LOSAT_X_DPCAPTURE_EVERY): diagnostic capture of DP problems.
 #[path = "x_xdrop_capture.rs"]
 mod x_capture;
 
 /// No NCBI counterpart: reads the CPU tests and the LOSAT_X_DPCAPTURE switch once; it does not
-/// change any value NCBI computes. Bit 0: try the 256-bit kernels first (set only when the CPU
-/// has AVX2); bit 1: record a sample of the calls (LOSAT_X_DPCAPTURE).
-/// Bit 2 (EXPERIMENT): try the 128-bit kernels of `x_xdrop_w128.rs` after the
-/// 256-bit ones (set only when the CPU runs the 128-bit kernels; always on wasm32 simd128 and
-/// aarch64). Bit 3 (LOSAT_X_DPNEON2, on unless `=0`, aarch64 only): try the two-register NEON
-/// kernels of `x_xdrop_neon2.rs` first, where bit 0 stands on x86_64. Bit 4 (LOSAT_X_DPEMASK, with bit 0):
-/// the 8-bit 256-bit kernel's `EM` instances (no E clearing at the row end, see `x_xdrop_avx2.rs`).
-/// Bit 5 (LOSAT_X_DPEDGE, with bit 0): its `LM` instances (the lane mask of the matrix edge only
-/// on the block that crosses it).
+/// change any value NCBI computes. Bit 0: try the 256-bit kernels first (set only when the CPU has
+/// AVX2); bit 1: record a sample of the calls (LOSAT_X_DPCAPTURE). Bit 2: try the 128-bit kernels
+/// of `x_xdrop_w128.rs` after the 256-bit ones (set only when the CPU runs them; always on wasm32
+/// simd128 and aarch64). Bit 3 (LOSAT_X_DPNEON2, on unless `=0`, aarch64 only): try the
+/// two-register NEON kernels of `x_xdrop_neon2.rs` first, where bit 0 stands on x86_64. Bit 4
+/// (LOSAT_X_DPEMASK, with bit 0): the 8-bit 256-bit kernel's `EM` instances (no E clearing at the
+/// row end, see `x_xdrop_avx2.rs`). Bit 5 (LOSAT_X_DPEDGE, with bit 0): its `LM` instances (the
+/// lane mask of the matrix edge only on the block that crosses it).
 fn x_extra_switches() -> u8 {
     use std::sync::OnceLock;
     static ON: OnceLock<u8> = OnceLock::new();
@@ -4704,17 +3555,15 @@ fn x_extra_switches() -> u8 {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:736-741,766-770
-/// EXPERIMENT dispatch point of the 256-bit kernels and LOSAT_X_DPCAPTURE, ahead of the 128-bit
-/// dispatch in `xdrop_align`. On a CPU with AVX2 the 256-bit kernel (`x_xdrop_avx2.rs`) runs
-/// the same recurrence (`tb == false`: `Blast_SemiGappedAlign` score-only and
-/// `s_BlastAlignPackedNucl`; `tb == true`: `ALIGN_EX`) and returns exactly what the 128-bit
-/// kernel returns; when it returns None the 128-bit dispatch runs (and may itself leave the call
-/// to the scalar port). The argument for the equality is at the head of `x_xdrop_avx2.rs`.
-/// LOSAT_X_DPCAPTURE records every Nth call of a thread
-/// (inputs and result); the call itself runs through `xdrop_align` unchanged. The 128-bit
-/// kernels of `x_xdrop_w128.rs` are tried next (see the comment at that step).
+/// The dispatch of the 8-bit and 16-bit lanes, and LOSAT_X_DPCAPTURE. On a CPU with AVX2 the
+/// 256-bit kernels (`x_xdrop_avx2.rs`) run the recurrence (`tb == false`: `Blast_SemiGappedAlign`
+/// score-only and `s_BlastAlignPackedNucl`; `tb == true`: `ALIGN_EX`), on aarch64 those of
+/// `x_xdrop_neon2.rs`; a call they decline, and every call elsewhere, runs on the 128-bit kernels
+/// (`x_xdrop_w128.rs`). Each file's head says why its kernels return what the C functions return.
+/// LOSAT_X_DPCAPTURE records every Nth call of a thread (inputs and result); the call itself runs
+/// through `xdrop_align` unchanged.
 ///
-/// `Some(r)`: the call is answered with `r`; `None`: run the 128-bit dispatch.
+/// `None`: no kernel for the target or the CPU, or a problem they decline: the scalar port runs.
 #[inline]
 fn x_extra_dispatch(
     q: &RowSeq<'_>,
@@ -4729,7 +3578,7 @@ fn x_extra_dispatch(
     check_fence: bool,
     sc: &mut XdropScratch,
     on: u8,
-) -> Option<Option<XdropResult>> {
+) -> Option<XdropResult> {
     if on & 2 != 0 && x_capture::take_sample() {
         let r = x_capture::without_capture(|| {
             xdrop_align(
@@ -4760,7 +3609,7 @@ fn x_extra_dispatch(
             r.as_ref(),
             &sc.ops,
         );
-        return Some(r);
+        return r;
     }
     #[cfg(target_arch = "x86_64")]
     {
@@ -4784,15 +3633,13 @@ fn x_extra_dispatch(
                 )
             };
             if r.is_some() {
-                return Some(r);
+                return r;
             }
         }
     }
     // LOSAT_X_DPNEON2 (on unless `=0`): on aarch64 the two-register NEON kernels of
-    // `x_xdrop_neon2.rs` take the place of the 256-bit kernels: the same recurrence, the same lanes per block and
-    // band steps as `x_xdrop_avx2.rs`, so exactly what the 128-bit kernel returns (the argument is
-    // at the head of that file). When they return None (a row-gap precondition, or a problem the
-    // 128-bit kernel declines too) the next dispatch runs.
+    // `x_xdrop_neon2.rs` take the place of the 256-bit kernels. When they return None (a row-gap
+    // precondition, or a problem the 128-bit kernels decline too) the 128-bit kernels run.
     #[cfg(target_arch = "aarch64")]
     {
         if on & 8 != 0 {
@@ -4813,18 +3660,12 @@ fn x_extra_dispatch(
                 )
             };
             if r.is_some() {
-                return Some(r);
+                return r;
             }
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:766-770
-    // EXPERIMENT: where the 128-bit dispatch below would run (after the 256-bit
-    // kernels, which keep priority), the 128-bit kernels of `x_xdrop_w128.rs` run the same
-    // recurrence (`tb == false`: `Blast_SemiGappedAlign` score-only and `s_BlastAlignPackedNucl`;
-    // `tb == true`: `ALIGN_EX`) with the per-row savings of the 256-bit kernels and return exactly
-    // what the 128-bit kernel returns (the argument, item by item, is at the head of that file).
-    // When they return None (the row-gap precondition, or a problem the 128-bit kernel declines
-    // too) the 128-bit dispatch runs.
+    // The 128-bit kernels of `x_xdrop_w128.rs`, after the 256-bit kernels, which keep priority.
     #[cfg(any(
         target_arch = "x86_64",
         all(target_arch = "wasm32", target_feature = "simd128"),
@@ -4834,7 +3675,7 @@ fn x_extra_dispatch(
         if on & 4 != 0 {
             // SAFETY: bit 2 is set only when `x_w128::available()` held (the 128-bit kernels' CPU
             // features on x86_64; simd128 on wasm32 and NEON on aarch64 are compile-time features).
-            let r = unsafe {
+            return unsafe {
                 x_w128::align(
                     q,
                     s,
@@ -4849,9 +3690,6 @@ fn x_extra_dispatch(
                     sc,
                 )
             };
-            if r.is_some() {
-                return Some(r);
-            }
         }
     }
     None
@@ -4917,6 +3755,14 @@ fn xdrop_align_past16(
             sc,
         );
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,426-429,601
+    // No NCBI counterpart: the lanes hold NCBI's values only while NCBI's `MININT` (-2^30) plus a
+    // matrix score (at most `MAX_M`) stays below every X-drop threshold (head of this file):
+    // an X-drop, as the kernels run it (at least `gap_open + gap_extend`), of `2^30 - MAX_M` or
+    // more is declined, and the scalar port runs the call.
+    if (x_drop as i64).max(gap_open as i64 + gap_extend as i64) + MAX_M as i64 >= 1 << 30 {
+        return None;
+    }
     align_32bit(
         q,
         s,
@@ -4935,8 +3781,7 @@ fn xdrop_align_past16(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:736-741,766-770
 /// Dispatch point of the vector kernels for all callers. `tb == false` stands for
 /// `score_only` (`Blast_SemiGappedAlign`, `s_BlastAlignPackedNucl`), `tb == true` for `ALIGN_EX`.
-/// It picks the AVX or SSE build and the 8-bit or 16-bit lanes. `None` means that the caller must
-/// run the scalar port of the C function; callers do so.
+/// `None` means that the caller must run the scalar port of the C function; callers do so.
 ///
 /// Score-only (`tb == false`) or traceback X-drop alignment.
 /// `None` means "not handled here": the caller must run the scalar kernel.
@@ -4944,9 +3789,9 @@ fn xdrop_align_past16(
 /// No NCBI counterpart: with `LOSAT_X_DP32` on (`x_dp32`), a call whose X-drop the 16-bit lanes
 /// cannot hold goes to `xdrop_align_past16` (the clamp, then these lanes or the 32-bit lanes);
 /// every other call is the reference side of the switch (recorded once, `x_dp32_mark_ref`) and runs
-/// the dispatch below, unchanged.
-/// `=0`: every call runs the dispatch below, whose kernels decline such an X-drop at their first
-/// test, so the scalar port runs it, as before.
+/// the 8-bit and 16-bit dispatch (`x_extra_dispatch`).
+/// `=0`: every call runs that dispatch, whose kernels decline such an X-drop at their first test,
+/// so the scalar port runs it, as before.
 pub(crate) fn xdrop_align(
     q: &RowSeq<'_>,
     s: &ColSeq<'_>,
@@ -4979,223 +3824,20 @@ pub(crate) fn xdrop_align(
     } else if !X_DP32_REF.load(std::sync::atomic::Ordering::Relaxed) {
         x_dp32_mark_ref();
     }
-    // EXPERIMENT (256-bit and 128-bit kernels, LOSAT_X_DPCAPTURE): see `x_extra_dispatch`. This
-    // is one read of a value set once; when the dispatch returns None the code below runs.
-    let on = x_extra_switches();
-    if on != 0 {
-        if let Some(r) = x_extra_dispatch(
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            tb,
-            check_fence,
-            sc,
-            on,
-        ) {
-            return r;
-        }
-    }
-    #[cfg(target_arch = "x86_64")]
-    {
-        let level = cpu_level();
-        if level == 0 {
-            return None;
-        }
-        let m8 = fits_8bit(scores, gap_open, gap_extend, x_drop);
-        // SAFETY: the required CPU features were detected at run time.
-        unsafe {
-            match (level, tb, m8) {
-                (2, true, Some(m)) => kernel::align8_avx::<true>(
-                    q,
-                    s,
-                    scores,
-                    m,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (2, false, Some(m)) => kernel::align8_avx::<false>(
-                    q,
-                    s,
-                    scores,
-                    m,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (_, true, Some(m)) => kernel::align8_sse::<true>(
-                    q,
-                    s,
-                    scores,
-                    m,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (_, false, Some(m)) => kernel::align8_sse::<false>(
-                    q,
-                    s,
-                    scores,
-                    m,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (2, true, None) => kernel::align_avx::<true>(
-                    q,
-                    s,
-                    scores,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (2, false, None) => kernel::align_avx::<false>(
-                    q,
-                    s,
-                    scores,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (_, true, None) => kernel::align_sse::<true>(
-                    q,
-                    s,
-                    scores,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (_, false, None) => kernel::align_sse::<false>(
-                    q,
-                    s,
-                    scores,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-            }
-        }
-    }
-    #[cfg(any(
-        all(target_arch = "wasm32", target_feature = "simd128"),
-        target_arch = "aarch64"
-    ))]
-    {
-        let m8 = fits_8bit(scores, gap_open, gap_extend, x_drop);
-        // SAFETY: simd128 (wasm32) and NEON (aarch64) are compile-time features of this build.
-        unsafe {
-            match (tb, m8) {
-                (true, Some(m)) => kernel::align_body8::<true>(
-                    q,
-                    s,
-                    scores,
-                    m,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (false, Some(m)) => kernel::align_body8::<false>(
-                    q,
-                    s,
-                    scores,
-                    m,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (true, None) => kernel::align_body::<true>(
-                    q,
-                    s,
-                    scores,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-                (false, None) => kernel::align_body::<false>(
-                    q,
-                    s,
-                    scores,
-                    len1,
-                    len2,
-                    gap_open,
-                    gap_extend,
-                    x_drop,
-                    check_fence,
-                    sc,
-                ),
-            }
-        }
-    }
-    #[cfg(not(any(
-        target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128"),
-        target_arch = "aarch64"
-    )))]
-    {
-        let _ = (
-            q,
-            s,
-            scores,
-            len1,
-            len2,
-            gap_open,
-            gap_extend,
-            x_drop,
-            tb,
-            check_fence,
-            sc,
-        );
-        None
-    }
+    x_extra_dispatch(
+        q,
+        s,
+        scores,
+        len1,
+        len2,
+        gap_open,
+        gap_extend,
+        x_drop,
+        tb,
+        check_fence,
+        sc,
+        x_extra_switches(),
+    )
 }
 
 #[cfg(test)]
@@ -5204,7 +3846,8 @@ mod tests;
 
 // No NCBI counterpart: the aarch64 `arch` layer against a scalar model of each operation (the x86
 // and wasm definition of the wrapper; for `pick` and `lut32`, wasm's for every index byte), on
-// random vectors. The kernels themselves are compared with the scalar port by `tests` above.
+// random vectors; those only blastp's restricted alignment uses are in its tests
+// (`x_bpgap128_layer_operations_match_their_definitions`). The kernels themselves are compared with the scalar port by `tests` above.
 #[cfg(all(test, target_arch = "aarch64"))]
 #[path = "xdrop_simd_neon_arch_tests.rs"]
 mod neon_arch_tests;

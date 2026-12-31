@@ -132,7 +132,7 @@ fn ascending_offsets(words: &Words<'_>) -> bool {
 
 /// A table's 3-byte heads and chains (`MbLookupTable::x_narrow`).
 pub(super) struct Narrow {
-    /// The heads, one per cell (the batch loop's kept table or a fresh one; it may be longer).
+    /// The heads, one per cell (the batch loop's kept table or a fresh one).
     heads: Vec<u32>,
     /// The links, one per element of NCBI's `next_pos`.
     chain: Vec<u32>,
@@ -210,7 +210,7 @@ impl Narrow {
     }
 }
 
-/// Tests only (`x_mb_lookup_once`'s `OnceStats::first_pages`): the pages of `words` (at its address)
+/// Tests only (`x_mb_lookup_once_tests`'s `check_prefault`): the pages of `words` (at its address)
 /// of the words that hold the first or the last byte of a cell other than 0 among the first `cells`:
 /// the pages the read-once fill's marks give for the cells it wrote.
 #[cfg(test)]
@@ -277,7 +277,6 @@ pub(super) fn set_spill(words: &mut [u32], i: usize, value: u32) {
 }
 
 /// The address of element `i` of the words at `base` (for a prefetch; nothing is read).
-#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 pub(super) fn at(base: *const u32, i: usize) -> *const i8 {
     base.cast::<i8>().wrapping_add(3 * i)

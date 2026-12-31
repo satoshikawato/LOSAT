@@ -1,0 +1,45 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kbd4c_n1.fna
+           2 sequences; 360 total letters
+
+
+
+Query= P0E1A2.1 the protein query id on a nucleotide entry
+
+Length=180
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.323    0.138    0.428 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 3850
+
+
+  Database: in/kbd4c_n1.fna
+    Posted date:  Dec 7, 2026  2:14 AM
+  Number of letters in database: 360
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -23,7 +23,8 @@
 // giveThreads; line NP WW4k).
 import type { CountsFile } from '../../domain/counts.js';
 import { toError } from '../../domain/failure.js';
-import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
+import { isUnread } from '../../domain/unread.js';
+import type { DirectoryFile, RegistryFile, StrategyFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
 import {
   InputMismatchError,
@@ -34,11 +35,13 @@ import {
   type EngineGateway,
   type EngineInput,
   type EnginePhase,
+  type EngineDownloadProgress,
   type EnginePrepareHint,
   type EngineRunRequest,
   type ProgramDescription,
   type RuntimeInfo,
   type StartResult,
+  type StrategyInputsResult,
   type ToolEngine,
   type ToolInputShare,
   type ToolRunOptions,
@@ -51,6 +54,7 @@ import type { RunOutputSink } from '../../ports/run-output.js';
 import { engineBuildName, type EngineAssets } from '../reactor/assets.js';
 import type { EngineControl, ToolControl } from '../reactor/control.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
+import { limitStart } from '../worker-start.js';
 import { inputPieces } from './input-pieces.js';
 import { InstanceUse } from './instance-use.js';
 import { loadInWorker } from './module-loader.js';
@@ -83,7 +87,7 @@ export type EngineModule = 'serial' | 'threads';
 
 export interface WasmEngineOptions {
   readonly assets: EngineAssets;
-  /** describe/start/validate (and optional describeTool): the Data worker's serial reactor (`reactorControl`). `validateTool` is not here: it runs on the Engine worker. */
+  /** describe/start/validate/strategyInputs (and optional describeTool): the Data worker's serial reactor (`reactorControl`). `validateTool` is not here: it runs on the Engine worker. */
   readonly control: EngineControl & Partial<ToolControl>;
   readonly hardwareConcurrency?: number;
   readonly renewal?: Partial<RenewalLimits>;
@@ -94,7 +98,12 @@ export interface WasmEngineOptions {
    * it). Each is loaded once: the serial module for the first command, the threaded one ahead once the first worker has
    * started (loadAhead) or for the first command that needs it (modulesFor).
    */
-  readonly loadModule?: (module: EngineModule) => Promise<ModuleSource>;
+  readonly loadModule?: (module: EngineModule, onProgress: (progress: EngineDownloadProgress) => void) => Promise<ModuleSource>;
+  /**
+   * Told how much came of `module` while it downloads, whatever waits for it, and `undefined` once it is loaded or could not
+   * be; nothing of a file that the browser holds. A run is told of what it waits for itself (`onDownload` of `run`).
+   */
+  readonly onDownload?: (module: EngineModule, progress: EngineDownloadProgress | undefined) => void;
   /** Told how each runtime ended (tests record it). */
   readonly onRuntimeEnd?: (end: RuntimeEnd) => void;
   /** The Web Locks with which the Gateway learns that a worker ended (worker-life.ts); the browser's by default (tests replace them). */
@@ -144,11 +153,15 @@ interface Generation {
    * start" while the worker said so only once it held its lock (line WQA's sweep, D2; its review, M1, 2026-11-19).
    */
   started: boolean;
+  /** Ends the limit of the worker's start (limitStart): called when the worker started or the generation ends. */
+  readonly inTime: () => void;
 }
 
 interface ActiveRun {
   readonly runId: string;
   readonly onPhase: (phase: EnginePhase) => void;
+  /** Told of the download that the run waits for (`runModules`). */
+  readonly onDownload?: ((progress: EngineDownloadProgress | undefined) => void) | undefined;
   /** Takes the run's `RuntimeInfo`, or a tool run's `ToolRunResult` (`tool` is set). */
   readonly resolve: (value: RuntimeInfo | ToolRunResult) => void;
   readonly reject: (error: Error) => void;
@@ -200,6 +213,12 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   private active: ActiveRun | undefined;
   private generations = 0;
   private readonly loads = new Map<EngineModule, Promise<ModuleSource>>();
+  /** How much came of each module whose download took long enough to tell (`loaded`), also once it is loaded. */
+  private readonly downloads = new Map<EngineModule, EngineDownloadProgress>();
+  /** The modules that are being loaded. */
+  private readonly loading = new Set<EngineModule>();
+  /** Tells the active run that more of a module came, while it waits for modules (`runModules`). */
+  private tellDownload: ((module: EngineModule) => void) | undefined;
   /** Counts the preparations and searches asked for: a preparation that waited for its modules is posted only if it is still the last (prepare). */
   private asks = 0;
   /** Whether the threaded module was loaded ahead (loadAhead): once for the page; after a failure, the commands that need it load it again. */
@@ -228,11 +247,20 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     return this.options.control.start(argv);
   }
 
-  validate(argv: readonly string[], registry?: RegistryFile): Promise<ValidationResult> {
-    return this.options.control.validate(argv, registry);
+  validate(argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> {
+    return this.options.control.validate(argv, registry, strategy);
   }
 
-  run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
+  strategyInputs(argv: readonly string[], strategy: StrategyFile): Promise<StrategyInputsResult> {
+    return this.options.control.strategyInputs(argv, strategy);
+  }
+
+  run(
+    request: EngineRunRequest,
+    output: RunOutputSink,
+    onPhase: (phase: EnginePhase) => void,
+    onDownload?: (progress: EngineDownloadProgress | undefined) => void,
+  ): Promise<RuntimeInfo> {
     if (this.active !== undefined) return Promise.reject(new Error('the engine runs one search at a time'));
     // A preparation that still waits for its modules is older than this search (prepare).
     this.asks += 1;
@@ -240,6 +268,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       const active: ActiveRun = {
         runId: request.runId,
         onPhase,
+        onDownload,
         output,
         resolve: (info) => resolve(info as RuntimeInfo),
         reject,
@@ -293,6 +322,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
         onPhase: (phase) => {
           if (phase === 'running') options.onStart?.();
         },
+        onDownload: options.onDownload,
         resolve: (result) => {
           finish();
           resolve(result as ToolRunResult);
@@ -359,7 +389,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   private async launchTool(active: ActiveRun, argv: readonly string[], files: ToolRunOptions['directory'], blastdb: ToolRunOptions['blastdb']): Promise<void> {
-    const { serial } = await this.modulesFor(1);
+    const { serial } = await this.runModules(active, 1);
     if (active.settled) return;
     if (this.current?.renew !== undefined) this.retire();
     const generation = this.current ?? this.startGeneration(serial);
@@ -457,7 +487,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       (request.query?.bytes.length ?? 0) + searched,
       this.options.hardwareConcurrency ?? navigator.hardwareConcurrency,
     );
-    const modules = await this.modulesFor(threads);
+    const modules = await this.runModules(active, threads);
     if (active.settled) return;
     if (this.current?.renew !== undefined) this.retire();
     const generation = this.current ?? this.startGeneration(modules.serial);
@@ -478,6 +508,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
       ...(request.windowMasker === undefined ? {} : { windowMasker: workerCounts(request.windowMasker) }),
       ...(request.conffile === undefined ? {} : { conffile: request.conffile }),
+      ...(request.strategy === undefined ? {} : { strategy: request.strategy }),
     };
     const moved = [command.query, command.subject].flatMap((input) => (input?.pieces ?? []).map((piece) => piece.buffer as ArrayBuffer));
     generation.worker.postMessage(command, moved);
@@ -503,6 +534,36 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   /**
+   * `modulesFor` a run, which is told meanwhile how much came of the files that it needs (`ActiveRun.onDownload`): of both
+   * together for a run on more than one thread, also of a download that began before the run (loadAhead, prepare). Their
+   * total is told only once that of each file which still loads is known, so that no number goes back or away when the
+   * second file begins to come.
+   */
+  private async runModules(active: ActiveRun, threads: number): ReturnType<WasmEngine['modulesFor']> {
+    const needed: readonly EngineModule[] = threads <= 1 || !pageSharesMemory() ? ['serial'] : ['serial', 'threads'];
+    let told = false;
+    const tell = (coming: EngineModule) => {
+      if (active.settled || !needed.includes(coming)) return;
+      // A file that loads and of which nothing is told yet counts without a total; one that came at once does not count.
+      const parts = needed.flatMap((module) => this.downloads.get(module) ?? (this.loading.has(module) ? { bytes: 0 } : []));
+      told = true;
+      const total = parts.every((part) => part.total !== undefined) ? { total: parts.reduce((sum, part) => sum + part.total!, 0) } : {};
+      const askedAgain = parts.some((part) => part.askedAgain) ? ({ askedAgain: true } as const) : {};
+      active.onDownload?.({ bytes: parts.reduce((sum, part) => sum + part.bytes, 0), ...total, ...askedAgain });
+    };
+    this.tellDownload = tell;
+    try {
+      const modules = this.modulesFor(threads);
+      const coming = needed.find((module) => this.loading.has(module) && this.downloads.has(module));
+      if (coming !== undefined) tell(coming);
+      return await modules;
+    } finally {
+      if (this.tellDownload === tell) this.tellDownload = undefined;
+      if (told && !active.settled) active.onDownload?.(undefined);
+    }
+  }
+
+  /**
    * Once the first worker has started on the serial module, loads the threaded one in the background, so that a search
    * or preparation of more than one thread finds it loaded (modulesFor). Loaded only at the preparation of such a search
    * (the form asking for more than one thread), it came after the search was asked in Firefox, 0.26-0.43 s after the
@@ -523,14 +584,33 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (held !== undefined) return held;
     const loading = this.load(module);
     this.loads.set(module, loading);
-    loading.catch(() => {
-      if (this.loads.get(module) === loading) this.loads.delete(module);
-    });
+    this.loading.add(module);
+    const ended = (came: boolean) => {
+      const last = this.downloads.get(module);
+      this.loading.delete(module);
+      if (!came) {
+        this.downloads.delete(module);
+        this.loads.delete(module);
+      } else if (last !== undefined) {
+        // The last bytes came after the last call of `onProgress`.
+        this.downloads.set(module, last.total === undefined ? { bytes: last.bytes } : { bytes: last.total, total: last.total });
+      }
+      if (last !== undefined) this.options.onDownload?.(module, undefined);
+    };
+    loading.then(
+      () => ended(true),
+      () => ended(false),
+    );
     return loading;
   }
 
   private load(module: EngineModule): Promise<ModuleSource> {
-    return this.options.loadModule?.(module) ?? loadInWorker(this.options.assets[module], ENGINE_NOT_STARTED);
+    const onProgress = (progress: EngineDownloadProgress) => {
+      this.downloads.set(module, progress);
+      this.options.onDownload?.(module, progress);
+      this.tellDownload?.(module);
+    };
+    return this.options.loadModule?.(module, onProgress) ?? loadInWorker(this.options.assets[module], ENGINE_NOT_STARTED, onProgress);
   }
 
   /**
@@ -567,8 +647,11 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       life: new AbortController(),
       ended: false,
       started: false,
+      // A request for the script that gets no answer gives no error event.
+      inTime: limitStart(() => this.fail(generation, new UnavailableError(ENGINE_NOT_STARTED))),
     };
-    worker.onmessage = (event: MessageEvent<EngineEvent>) => this.receive(generation, event.data);
+    const unread = () => this.fail(generation, new Error('The browser could not pass a message from the part of LOSAT that runs searches, which can happen when memory runs out'));
+    worker.onmessage = (event: MessageEvent<EngineEvent | null>) => (isUnread(event.data) ? unread() : this.receive(generation, event.data));
     worker.onerror = (event) => {
       event.preventDefault();
       // A script that could not be loaded gives an error event without a message in Chromium, Firefox and WebKit, and the
@@ -580,7 +663,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
           : new UnavailableError(ENGINE_NOT_STARTED),
       );
     };
-    worker.onmessageerror = () => this.fail(generation, new Error('The engine worker sent a message that could not be read'));
+    worker.onmessageerror = unread;
     // A thread that stopped or did not start fails the search (signals.ts); the wait ends with the generation (end).
     void generation.signals?.nextFault().then((fault) => {
       if (fault !== undefined) this.fail(generation, new Error(fault.message));
@@ -609,6 +692,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   private receive(generation: Generation, event: EngineEvent): void {
+    if (event.type === 'unread') {
+      this.fail(generation, new Error('The browser could not pass a message to the part of LOSAT that runs searches, which can happen when memory runs out'));
+      return;
+    }
     if (!('generation' in event) || event.generation !== generation.id) return;
     if (event.type === 'life') {
       // The worker holds its lock now, and no preparation or search of it has started: the page may wait for the lock,
@@ -621,6 +708,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (generation !== this.current) return;
     if (event.type === 'started') {
       generation.started = true;
+      generation.inTime();
       this.loadAhead();
       return;
     }
@@ -692,6 +780,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(result.runFiles === undefined ? {} : { runFiles: result.runFiles }),
       ...(result.printed === undefined ? {} : { printed: result.printed }),
       ...(result.readRecords === undefined ? {} : { readRecords: result.readRecords }),
+      ...(result.databaseListApplied === undefined ? {} : { databaseListApplied: result.databaseListApplied }),
     });
   }
 
@@ -776,6 +865,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   private end(generation: Generation, how: RuntimeEnd): void {
     if (generation.ended) return;
     generation.ended = true;
+    generation.inTime();
     // The Gateway ends this worker itself: the release of its lock is no news.
     generation.life.abort();
     generation.worker.onmessage = null;
@@ -818,7 +908,8 @@ function workerCounts(counts: CountsFile): WorkerCounts {
   return { name: counts.name, blob: counts.file, key: countsKey(counts) };
 }
 
-function workerInput(program: string, input: EngineInput): WorkerInput {
+/** An input as the Engine worker takes it: its bytes in pieces, with its records and its key. */
+export function workerInput(program: string, input: EngineInput): WorkerInput {
   return {
     pieces: inputPieces(input.bytes),
     records: input.records,

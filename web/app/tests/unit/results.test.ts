@@ -2,17 +2,23 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace, type StoredOutput } from 'losat/domain';
+import { computed, nextTick, ref, shallowRef, type ShallowRef } from 'vue';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordIds, recordKeys, type MessagePlace, type StoredOutput } from 'losat/domain';
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
-import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
+import { SessionFile } from '../../src/application/session-file';
+import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
+import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { Store } from '../../src/application/store';
+import type { ExtractionRegion } from '../../src/domain/extraction';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
-import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
+import { commandWords, ncbiCommandWords, shellWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
 import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
+import { exportPrefix } from '../../src/domain/output-format';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
   buildResultIndex,
@@ -20,6 +26,7 @@ import {
   flagGiven,
   hitLimits,
   orientation,
+  querySpan,
   sortHsps,
   sortSubjects,
   windowAround,
@@ -28,16 +35,22 @@ import {
 } from '../../src/domain/result-index';
 import { subjectTable, subjectValues } from '../../src/domain/subject-values';
 import { approvedDifference, commandInputsNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
-import type { RunRecord, RunSnapshot } from '../../src/domain/run';
+import { readDifferenceText } from '../../src/domain/input-parts';
+import { runInputRecord, type DatabaseSnapshot, type RunRecord, type RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
+import { told } from '../../src/ui/announcer';
+import { FASTA_FILES, type AskedFile, type FastaFileItem, type FastaFiles } from '../../src/ui/fasta-files';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { archiveLostParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import { NO_MARKS, subjectList, subjectPlace, type SubjectMarks } from '../../src/ui/subject-marks';
+import { archiveProblemParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import AlignmentsView from '../../src/ui/AlignmentsView.vue';
+import FastaDownload from '../../src/ui/FastaDownload.vue';
 import HspTable from '../../src/ui/HspTable.vue';
 import ResultNotices from '../../src/ui/ResultNotices.vue';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
 import SubjectTable from '../../src/ui/SubjectTable.vue';
+import { runSetup } from './support/component-setup';
 import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
@@ -46,6 +59,8 @@ interface Spec {
   readonly q: number;
   readonly s: number;
   readonly round?: number;
+  /** psiblast's PHI-BLAST round: the HSP's pattern occurrence and the positions of every occurrence. */
+  readonly occurrence?: readonly [number, readonly number[]];
   readonly bits: number;
   readonly e: number;
   readonly coords: readonly [number, number, number, number];
@@ -57,6 +72,8 @@ interface Spec {
   readonly out0?: { readonly heading?: string; readonly section?: string };
   /** NCBI's table has no row for the subject (at its first HSP). */
   readonly noValues?: true;
+  /** The query has no letters (at the subject's first HSP): no Query Cover, its text `N/A` (NCBI's tabular qcovs). */
+  readonly noCover?: true;
 }
 
 const SPECS: readonly Spec[] = [
@@ -66,21 +83,31 @@ const SPECS: readonly Spec[] = [
   { q: 0, s: 2, bits: 70, e: 1e-12, coords: [7, 7, 9, 9], shown: false },
 ];
 
-/** Stream 15 of the run: one line for each query, round and subject, in the order of their first HSPs. */
+/**
+ * Stream 15 of the run: one line for each query, round and subject, and in a PHI-BLAST round for each pattern
+ * occurrence and subject, with the occurrence, in the order of their first HSPs (as the engine writes it).
+ */
 function subjectLines(specs: readonly Spec[]): Uint8Array {
   const groups = new Map<string, Spec[]>();
   for (const spec of specs) {
-    const key = `${spec.q}:${spec.round ?? 0}:${spec.s}`;
+    const key = `${spec.q}:${spec.round ?? 0}:${spec.occurrence?.[0] ?? 0}:${spec.s}`;
     groups.set(key, [...(groups.get(key) ?? []), spec]);
   }
   const lines = [...groups.values()].map((hsps) => {
-    const { q, s, round, noValues } = hsps[0]!;
+    const { q, s, round, occurrence, noValues, noCover } = hsps[0]!;
     const best = hsps.reduce((a, b) => (b.bits > a.bits ? b : a));
     const total = hsps.reduce((sum, hsp) => sum + hsp.bits, 0);
-    const numbers = { max_score: best.bits, total_score: total, query_cover: 10 * (s + 1), e_value: best.e, percent_identity: 90 + s };
-    const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: `${10 * (s + 1)}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
+    const cover = noCover ? null : 10 * (s + 1);
+    const numbers = { max_score: best.bits, total_score: total, query_cover: cover, e_value: best.e, percent_identity: 90 + s };
+    const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: cover === null ? 'N/A' : `${cover}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
     const none = { max_score: null, total_score: null, query_cover: null, e_value: null, percent_identity: null, text: null };
-    return JSON.stringify({ q_idx: q, s_idx: s, ...(round === undefined ? {} : { round }), ...(noValues ? none : { ...numbers, text }) });
+    return JSON.stringify({
+      q_idx: q,
+      s_idx: s,
+      ...(round === undefined ? {} : { round }),
+      ...(occurrence === undefined ? {} : { occurrence: occurrence[0] }),
+      ...(noValues ? none : { ...numbers, text }),
+    });
   });
   return new TextEncoder().encode(lines.map((line) => `${line}\n`).join(''));
 }
@@ -98,7 +125,8 @@ function makeRun(specs: readonly Spec[] = SPECS) {
     out6 += row;
     const shown = spec.shown ?? true;
     const round = spec.round ?? 0;
-    const key = `${spec.q}:${round}:${spec.s}`;
+    // A PHI-BLAST round's outfmt 0 has a subject's heading in each occurrence's alignments.
+    const key = `${spec.q}:${round}:${spec.occurrence?.[0] ?? 0}:${spec.s}`;
     if (shown && !headings.has(key)) {
       const heading = spec.out0?.heading ?? `> s${spec.s} subject number ${spec.s}\nLength=500\n\n`;
       headings.set(key, [out0.length, out0.length + heading.length]);
@@ -130,6 +158,7 @@ function makeRun(specs: readonly Spec[] = SPECS) {
       out0: shown ? [sectionStart, out0.length] : null,
       out0_subject: shown ? headings.get(key)! : null,
       ...(spec.round === undefined ? {} : { round: spec.round }),
+      ...(spec.occurrence === undefined ? {} : { occurrence: spec.occurrence[0], occurrences: spec.occurrence[1] }),
     });
   });
   return { records, scores: subjectLines(specs), out6: new TextEncoder().encode(out6), out0: new TextEncoder().encode(out0) };
@@ -259,6 +288,232 @@ describe('the HSP table and its index', () => {
   });
 });
 
+// psiblast's PHI-BLAST round (line WUX's WUX-WEB-PHI): the pattern has three occurrences in the query (at 20,
+// 209 and 300), the third without HSPs; subject 2 is in the first two, with other values in each. Round 2 is PSI-BLAST's.
+const PHI_AT = [20, 209, 300] as const;
+const PHI: readonly Spec[] = [
+  { q: 0, s: 1, round: 1, occurrence: [1, PHI_AT], bits: 116, e: 2e-34, coords: [1, 50, 101, 150] },
+  { q: 0, s: 2, round: 1, occurrence: [1, PHI_AT], bits: 3.6, e: 1.2, coords: [10, 40, 11, 41] },
+  { q: 0, s: 2, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [200, 230, 51, 81] },
+  { q: 0, s: 0, round: 1, occurrence: [2, PHI_AT], bits: 2.7, e: 2.1, coords: [205, 220, 5, 20] },
+  { q: 0, s: 1, round: 2, bits: 120, e: 1e-35, coords: [1, 52, 101, 152] },
+];
+const PHI_ARGV = ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern', 'p.pat', '-num_iterations', '2'];
+
+/** The stored result of a PHI-BLAST run, with its -outfmt 11 (stream 13). */
+const PHI_RESULT: RunView['result'] = { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 };
+
+const PHI_WHY =
+  "blast_formatter cannot read a PHI-BLAST search's -outfmt 11, which holds the first round as a report and not as an archive.";
+
+describe("PHI-BLAST's round: a description table per pattern occurrence", () => {
+  it('says why a subject past the stored outfmt 0 has no text and asks blast_formatter nothing; a subject shown in another occurrence keeps its description', async () => {
+    // -num_alignments cuts each occurrence: subject 2 is cut in occurrence 1 and shown in 2, subject 0 is shown in none.
+    const cut = PHI.map((spec, i) => (i === 1 || i === 3 ? { ...spec, shown: false } : spec));
+    const { results, madeAsked } = setup({ specs: cut, argv: PHI_ARGV, result: PHI_RESULT, made: 'a text of another search' });
+    await results.open('r1');
+    expect(results.state.get().made).toMatchObject({ phase: 'failed', final: true });
+    results.selectRound(1);
+    results.requestHeadings([0, 1, 2]);
+    await settle();
+    await settle();
+    const state = results.state.get();
+    const why = `The description and alignments of this subject are not shown: ${PHI_WHY}`;
+    expect(new Map(state.subjects.map((s) => [s.sIdx, [s.text, s.noHeading]]))).toEqual(
+      new Map([[1, ['stored', undefined]], [2, ['stored', undefined]], [0, ['missing', why]]]),
+    );
+    expect(state.occurrences.map((o) => o.subjects.map((s) => [s.sIdx, s.text]))).toEqual([[[1, 'stored'], [2, 'stored']], [[2, 'stored'], [0, 'missing']], []]);
+    expect([...state.headings.keys()].sort()).toEqual([1, 2]);
+    results.selectSubject(2);
+    await settle();
+    expect(results.state.get().ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
+    const alignments = plainHtml(await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() }));
+    expect(alignments.split('data-testid="range-not-shown"')).toHaveLength(2);
+    expect(alignments).toContain(`The alignment of this HSP is not shown: ${PHI_WHY}`);
+    const notice = shownText(await renderHtml(ResultNotices, { state }));
+    expect(notice).toContain("The run's outfmt 0 holds the alignments of 2 subjects of this query's 3 (-num_alignments: 250 for each pattern occurrence, or");
+    expect(notice).toContain(`The description and alignments of the other subject are not shown: ${PHI_WHY}`);
+    const hidden = state.subjects.find((s) => s.sIdx === 0)!;
+    const table = (await results.readSection({ runId: 'r1', qIdx: 0, round: 1, rank: 3 }).catch((error: Error) => error)) as Error;
+    expect([hidden.hspCount, table.message]).toEqual([1, PHI_WHY.slice(0, -1)]);
+    results.retryMade();
+    expect(madeAsked).toEqual([]);
+  });
+
+  it('takes the description of a subject from a row that has a heading where its first alignment is skipped (an empty one)', async () => {
+    const line = 'Sequence with id s2 no longer exists in database...alignment skipped\n';
+    const specs = PHI.map((spec, i) => (i === 1 || i === 3 ? { ...spec, out0: { heading: '', section: line } } : spec));
+    // Also where the skipped alignment is selected, and its own heading read, before the list asks.
+    for (const selected of [undefined, 2]) {
+      const { results } = setup({ specs, argv: PHI_ARGV, result: PHI_RESULT });
+      await results.open('r1');
+      results.selectRound(1);
+      if (selected !== undefined) results.selectSubject(selected);
+      await settle();
+      results.requestHeadings([0, 1, 2]);
+      await settle();
+      await settle();
+      const { headings } = results.state.get();
+      expect(headings.get(2)).toBe('> s2 subject number 2\nLength=500\n\n');
+      // No row of subject 0 has a heading with text.
+      expect(headings.get(0) ?? '').toBe('');
+    }
+  });
+
+  it('takes the description of a subject whose alignments are all skipped in one query from another query that shows it', async () => {
+    const line = 'Sequence with id s2 no longer exists in database...alignment skipped\n';
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 1, bits: 90, e: 1e-20, coords: [1, 50, 101, 150] },
+        { q: 0, s: 2, bits: 70, e: 1e-12, coords: [7, 17, 9, 19], out0: { heading: '', section: line } },
+        { q: 1, s: 2, bits: 60, e: 1e-10, coords: [5, 45, 1, 41] },
+      ],
+    });
+    await results.open('r1');
+    results.requestHeadings([1, 2]);
+    await settle();
+    await settle();
+    expect(results.state.get().headings.get(2)).toBe('');
+    const asked = results.state.get();
+    results.requestHeadings([1, 2]);
+    await settle();
+    // The same answer makes no new state, at whose change the lists would ask again.
+    expect(results.state.get()).toBe(asked);
+    results.selectQuery(1);
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    const { headings, detail } = results.state.get();
+    expect([headings.get(2), detail?.heading]).toEqual(Array(2).fill('> s2 subject number 2\nLength=500\n\n'));
+  });
+
+  it('keeps the description of a subject that an outfmt 0 of its own search shows in one occurrence only', async () => {
+    // -num_alignments 1 makes outfmt 0 a second search, which shows the first subject of each occurrence: subject 1 in
+    // occurrence 1, subject 2 in occurrence 2 and not in 1.
+    const specs = PHI.slice(0, 3).map((spec, i) => (i === 1 ? { ...spec, shown: false } : spec));
+    const { results, madeAsked } = setup({ specs, argv: [...PHI_ARGV, '-num_alignments', '1'], result: PHI_RESULT, made: 'a text of another search' });
+    await results.open('r1');
+    results.requestHeadings([1, 2]);
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    const state = results.state.get();
+    expect(state.occurrences.map((o) => o.subjects.map((s) => [s.sIdx, s.text]))).toEqual([[[1, 'stored'], [2, 'stored']], [[2, 'stored']], []]);
+    expect([...state.headings.keys()].sort()).toEqual([1, 2]);
+    // Both subjects are shown, so no notice says that some are not; the HSP of occurrence 1 says so at its Range.
+    expect(state.outfmt0Subjects).toBe(2);
+    expect(await renderHtml(ResultNotices, { state })).not.toContain('data-kind="outfmt0-partial"');
+    expect(state.ranges.map((range) => range.text)).toEqual(['missing', 'stored']);
+    expect(madeAsked).toEqual([]);
+  });
+
+  it('groups the HSPs of each occurrence, with every occurrence of the pattern in the query, those without HSPs too', () => {
+    const table = hspTable(makeRun(PHI).records);
+    const [first, second] = buildResultIndex(table).queries.get(0)!.rounds;
+    expect(first!.subjects.map((s) => s.sIdx)).toEqual([1, 2, 0]);
+    expect(first!.occurrences.map((o) => [o.occurrence, o.position, o.subjects.map((s) => s.sIdx), o.hspCount])).toEqual([
+      [1, 20, [1, 2], 2],
+      [2, 209, [2, 0], 2],
+      [3, 300, [], 0],
+    ]);
+    expect(second!.occurrences).toEqual([]);
+  });
+
+  it("lists each occurrence with its own rows of NCBI's table (stream 15) and order, and the round once for the other views", async () => {
+    const { results } = setup({ specs: PHI, argv: [...PHI_ARGV, '-max_target_seqs', '3'] });
+    await results.open('r1');
+    results.selectRound(1);
+    let state = results.state.get();
+    // The Graphic Summary, Alignments and Dot Plot show each subject once, with its HSPs of every occurrence.
+    expect(state.subjects.map((s) => [s.sIdx, s.first.bitscore, s.hspCount])).toEqual([
+      [1, '116', 1],
+      [2, '3.6', 2],
+      [0, '2.7', 1],
+    ]);
+    // Each occurrence's rows are the engine's for that occurrence: subject 2 has other values in each.
+    const tables = state.occurrences.map((o) => ({
+      occurrence: o.occurrence,
+      position: o.position,
+      total: o.total,
+      rows: o.subjects.map((s) => [s.order, s.sIdx, s.values?.occurrence, s.values?.text?.max_score, s.values?.text?.e_value]),
+    }));
+    expect(tables).toEqual([
+      { occurrence: 1, position: 20, total: 2, rows: [[1, 1, 1, '116 bits', '2e-34 E'], [2, 2, 1, '3.6 bits', '1.2 E']] },
+      { occurrence: 2, position: 209, total: 2, rows: [[1, 2, 2, '5.8 bits', '0.25 E'], [2, 0, 2, '2.7 bits', '2.1 E']] },
+      { occurrence: 3, position: 300, total: 0, rows: [] },
+    ]);
+    expect(state.occurrences[1]!.subjects.map((s) => s.values?.text?.total_score)).toEqual(['5.8 bits', '2.7 bits']);
+    // The hit list limit is the round's (NCBI cuts the query's one hit list, then splits it by occurrence): three subjects
+    // in the round with -max_target_seqs 3 reach it, though no occurrence has more than two.
+    expect(state.atSubjectLimit).toBe(true);
+    expect(await renderHtml(ResultNotices, { state })).toContain('data-kind="subject-limit"');
+    // The sort orders each table by its own values.
+    results.setSubjectSort({ key: 'max_score', descending: false });
+    expect(results.state.get().occurrences[0]!.subjects.map((s) => s.sIdx)).toEqual([2, 1]);
+    results.selectRound(2);
+    state = results.state.get();
+    expect(state.occurrences).toEqual([]);
+    expect(state.subjects.map((s) => s.sIdx)).toEqual([1]);
+  });
+
+  it("captions each table with its occurrence and position, and says that an occurrence's table has no hits", async () => {
+    const { results } = setup({ specs: PHI, argv: PHI_ARGV });
+    await results.open('r1');
+    results.selectRound(1);
+    const state = results.state.get();
+    const second = withoutComments(await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS, occurrence: state.occurrences[1]! }));
+    expect(second).toContain('data-occurrence="2"');
+    expect(second).toMatch(/data-testid="subject-occurrence"[^>]*>for pattern occurrence 2 at position 209</);
+    // A space between the caption and the count: Vue drops the whitespace between two elements on separate lines.
+    expect(second).toMatch(/at position 209<\/span> <span[^>]*data-testid="subject-count"[^>]*>2 shown</);
+    expect(second).not.toContain('subject-none');
+    // Every row has its values: no cell says that NCBI's table has no row for the subject.
+    expect(second).toContain('5.8 bits');
+    expect(second).not.toContain('No value');
+    // Each table's grid has a name of its own.
+    expect(second).toContain('aria-label="Subjects, pattern occurrence 2"');
+    const third = await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS, occurrence: state.occurrences[2]! });
+    expect(third).toContain('No hits found for this pattern occurrence.');
+    // Nothing to select there: pressed, the box would stay checked over no marks.
+    const markAll = (html: string) => /<input[^>]*data-testid="subject-mark-all"[^>]*>/.exec(html)![0];
+    expect([second, third].map((html) => / disabled/.test(markAll(html)))).toEqual([false, true]);
+    const round = await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS });
+    expect(round).not.toContain('subject-occurrence');
+    expect(round).toContain('aria-label="Subjects"');
+  });
+
+  it('says why outfmt 0 has no hits for a query whose first pattern occurrence found none, not a hit list limit', async () => {
+    // outfmt 0 writes "No hits found" for the query (NCBI's PrintPhiResult asks only the first occurrence): no HSP has a
+    // section in it, while outfmt 6 and 7 hold the HSPs of occurrences 2 and 3.
+    const LATER: readonly Spec[] = [
+      { q: 0, s: 1, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [200, 230, 51, 81], shown: false },
+      { q: 0, s: 1, round: 1, occurrence: [3, PHI_AT], bits: 4.1, e: 0.9, coords: [300, 320, 90, 110], shown: false },
+      { q: 0, s: 0, round: 1, occurrence: [3, PHI_AT], bits: 2.7, e: 2.1, coords: [301, 316, 5, 20], shown: false },
+    ];
+    const notices = async (argv: readonly string[]) => {
+      const { results } = setup({ specs: LATER, argv, result: PHI_RESULT });
+      await results.open('r1');
+      results.selectRound(1);
+      const state = results.state.get();
+      expect(state.outfmt0Subjects).toBe(0);
+      return plainHtml(await renderHtml(ResultNotices, { state }));
+    };
+    const html = await notices(PHI_ARGV);
+    expect(html).toContain('data-kind="outfmt0-phi-no-hits"');
+    expect(html).toContain(
+      'outfmt 0 writes "No hits found" for this query, because the first pattern occurrence (at position 20) found no hits: outfmt 0 then shows none of the later occurrences\' hits either. Their HSPs are in outfmt 6 and 7. ' +
+        `The descriptions and alignments of this query's 2 subjects are not shown: ${PHI_WHY}`,
+    );
+    expect(html).not.toContain('data-kind="outfmt0-partial"');
+    // -num_alignments of the tabular formats' size: outfmt 0 is the same search, with the same answer.
+    expect(await notices([...PHI_ARGV, '-num_alignments', '500', '-num_descriptions', '500'])).toContain('data-kind="outfmt0-phi-no-hits"');
+    // An outfmt 0 of its own search (another hit list size) may find hits in the first occurrence: the notice of that search.
+    const separate = await notices([...PHI_ARGV, '-num_alignments', '7']);
+    expect(separate).not.toContain('outfmt0-phi-no-hits');
+    expect(separate).toContain('data-kind="outfmt0-partial"');
+  });
+});
+
 describe('hitLimits', () => {
   // The hit list options have no default in NCBI's argument table (BLAST+ tells them given from not
   // given): describe's `defaults` give the values that the engine resolves, by task.
@@ -353,11 +608,13 @@ describe('approvedDifference', () => {
     expect(approvedDifference('tblastn', ['tblastn', '-db', 'nt', '-db_gencode', '4'])).toBeUndefined();
     expect(approvedDifference('tblastn', ['tblastn', '-db=nt', '-db_gencode=4'])).toBeUndefined();
     expect(approvedDifference('blastn', ['blastn', '-subject', 's.fa', '-db_gencode', '4'])).toBeUndefined();
+    // The search takes the genetic code of the search strategy file, not the option's.
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode', '4', '-import_search_strategy', 'saved.asn'])).toBeUndefined();
   });
 
   // docs/evidence/tlosan_stage_a: `tblastn -db_gencode 32` ends with an argument error in NCBI BLAST+, with -subject and with -db.
   it('says that NCBI BLAST+ refuses the genetic code 32 of TBLASTN, with a database too', () => {
-    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32']]) {
+    for (const words of [['-subject', 's.fa', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode', '32'], ['-db', 'nt', '-db_gencode= 32'], ['-subject', 's.fa', '-db_gencode', '32', '-import_search_strategy', 's.asn']]) {
       expect(refusedByNcbi('tblastn', ['tblastn', ...words])).toBe(true);
       expect(approvedDifference('tblastn', ['tblastn', ...words])).toBe(
         'Approved exception (PD-TLOSAN-LOCAL-GENCODE-32): LOSAT accepts -db_gencode 32 in TBLASTN. NCBI BLAST+ refuses this genetic code, so it has no command for this search.',
@@ -409,15 +666,15 @@ describe('commandInputsNote', () => {
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBeUndefined();
     // REV-NCBICMD3 N4: names that are one where case is ignored (Unicode's caseless match: ß is ss) are said as they are.
     expect(ncbiInputsNote(argv('X.fa', 'x.fa'), two)).toBe('The query X.fa and the subject x.fa are two files of one name where case is ignored: copy the subject x.fa to x_1.fa first.');
-    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe('The query ß.fa and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.');
+    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe("The query 'ß.fa' and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.");
     // REV-NCBICMD6 F1: names that are one because the dots and spaces at a name's end are dropped are said with that reason,
     // and with both reasons where they also differ in case; not "where case is ignored", which is false for them.
     expect(ncbiInputsNote(argv('x.fa', 'x.fa.'), two)).toBe(`The query x.fa and the subject x.fa. are two files of one name ${atEnd}: copy the subject x.fa. to x.fa_1. first.`);
-    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject x.fa  are two files of one name ${atEnd}: copy the subject x.fa  to x_1.fa  first.`);
-    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query x.fa. . and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject 'x.fa ' are two files of one name ${atEnd}: copy the subject 'x.fa ' to 'x_1.fa ' first.`);
+    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query 'x.fa. .' and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
     expect(ncbiInputsNote(argv('X.fa', 'x.fa.'), two)).toBe(`The query X.fa and the subject x.fa. are two files of one name ${inBoth}: copy the subject x.fa. to x.fa_1. first.`);
     // One name in two Unicode forms (é composed, and e with its accent) looks the same: the sentence of one name.
-    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject cafe\u0301.fa to cafe\u0301_1.fa first.');
+    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe("The query and the subject are two files of one name: copy the subject 'cafe\u0301.fa' to 'cafe\u0301_1.fa' first.");
     // Two compressed files of one name: the role says which goes to which name.
     // Two compressed files of one name: LOSAT reads them as they are and needs the copy alone.
     expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toBe(
@@ -430,9 +687,9 @@ describe('commandInputsNote', () => {
   // one character to one (`ß` is not `SS` there) and keeps Unicode's two forms of a letter apart (`é`, and `e` with its
   // accent U+0301): each pair below is two files on Windows, though the page copies them as one name.
   it.each([
-    ['ß.fa ', 'SS.fa', `The query ß.fa  and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
-    ['ß.fa', 'ss.fa.', `The query ß.fa and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
-    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query caf\u00e9.fa and the subject cafe\u0301.fa. are two files of one name ${atEnd}: copy the subject cafe\u0301.fa. to cafe\u0301.fa_1. first.`],
+    ['ß.fa ', 'SS.fa', `The query 'ß.fa ' and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
+    ['ß.fa', 'ss.fa.', `The query 'ß.fa' and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
+    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query 'caf\u00e9.fa' and the subject 'cafe\u0301.fa.' are two files of one name ${atEnd}: copy the subject 'cafe\u0301.fa.' to 'cafe\u0301.fa_1.' first.`],
   ])('does not say that Windows takes %j and %j for one name', (query, subject, said) => {
     expect(ncbiInputsNote(argv(query, subject), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } })).toBe(said);
   });
@@ -458,6 +715,22 @@ describe('commandInputsNote', () => {
     // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
     const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];
     expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes a file named results: copy the -in_pssm file results to results_1 first.');
+  });
+
+  // A name with a space, a quote or a letter that a shell needs quoted is in quotes in every sentence, as the commands write
+  // it: a space at a name's end was not seen in "copy the subject x.fa  to x_1.fa  first.".
+  it('writes each file name as the commands write it', () => {
+    const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    const spaced = argv('x.fa', 'x.fa ');
+    expect(shellWords(commandWords(spaced, 0, undefined, two))).toContain("-subject 'x_1.fa '");
+    expect(ncbiInputsNote(spaced, two)).toContain("copy the subject 'x.fa ' to 'x_1.fa ' first.");
+    expect(ncbiInputsNote(argv('my q.fa.gz', "5'.fa.zst"), { query: { plainName: 'my q.fa' }, subject: { plainName: "5'.fa" } })).toBe(
+      "NCBI BLAST+ does not read compressed files: decompress 'my q.fa.gz' to 'my q.fa' and '5'\\''.fa.zst' to '5'\\''.fa' first.",
+    );
+    expect(ncbiInputsNote(files('results ', 's.fa'), {}, CUSTOM_OUTPUT)).toBe(
+      "Both commands write a file named 'results ': copy the query file 'results ' to 'results _1' first.",
+    );
   });
 
   // REV-NCBICMD3 SF2: the steps of one line, made in one folder in their order, leave each command its own files.
@@ -504,7 +777,7 @@ function snapshot(runId: string, argv: readonly string[] = ['blastn', '-query', 
     bytes: new Uint8Array(),
     sha256: '0',
     revisionIds: [],
-    records: records.map((id) => ({ id, length: 500 })),
+    records: recordKeys(records.map((id) => ({ id, length: 500 }))),
   });
   return { runId, number: 1, program: 'blastn', argv, query: input(['q0', 'q1']), subject: input(['s0', 's1', 's2']), requestedThreads: 1, queuedAt: 0 };
 }
@@ -632,6 +905,47 @@ const subjectOf = (results: ResultsBrowser, sIdx: number) => results.state.get()
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+// The results of a run with a search strategy file are of the program that its report names (`searchedProgram`).
+describe('a run with a search strategy file', () => {
+  const strategy = { name: 's.asn', fileName: 'my.ss', size: 1, sha256: '0' };
+  const loaded = async (options: Parameters<typeof setup>[0]) => {
+    const { results } = setup(options);
+    await results.open('r1');
+    return results.state.get().loaded!;
+  };
+  it('has the kinds of the program that searched, and of the limits only those that the command puts in place of the file\'s', async () => {
+    const argv = ['blastx', '-query', 'q.fa', '-subject', 's.fa', '-max_target_seqs', '5'];
+    const plain = await loaded({ argv, snapshot: { program: 'blastx' } });
+    expect(plain.kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
+    expect(plain.limits).toEqual({ maxTargetSeqs: 5 });
+    const other = await loaded({ argv, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
+    expect(other.kinds).toEqual({ query: 'nucleotide', subject: 'nucleotide' });
+    expect(other.limits).toEqual({ maxTargetSeqs: 5 });
+    const limitsOf = async (...words: string[]) =>
+      (await loaded({ argv: [...argv.slice(0, 5), ...words], snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } })).limits;
+    expect(await limitsOf('-max_hsps', '1')).toEqual({});
+    expect(await limitsOf('-sorthits', '3')).toEqual({ sorted: true });
+    expect(await limitsOf('-num_alignments', '3')).toMatchObject({ maxTargetSeqs: 3, subjectFlag: '-num_alignments', outfmt0: { alignments: 3 } });
+    // The FASTA files and the frames of an HSP are of the program that searched too.
+    const specs = SPECS.map((spec) => ({ ...spec, frames: [1, 2] as const }));
+    const { results } = setup({ argv, specs, snapshot: { program: 'blastx', strategy }, record: { program: 'tblastx' } });
+    await results.open('r1');
+    expect(results.hitSources(results.hspIdsOfSubjects([1]))[0]!.run.program).toBe('tblastx');
+    // A TBLASTX hit has a frame on both sides; one of the command's program, BLASTX, on the query's only.
+    expect(results.state.get().hsps[0]).toMatchObject({ queryFrame: 1, subjectFrame: 2 });
+    const own = setup({ argv, specs, snapshot: { program: 'blastx' } }).results;
+    await own.open('r1');
+    expect(own.state.get().hsps[0]).toHaveProperty('queryFrame');
+    expect(own.state.get().hsps[0]).not.toHaveProperty('subjectFrame');
+    // BLASTN, the command's program here, has no frames.
+    const inBlastn = setup({ specs, snapshot: { strategy }, record: { program: 'tblastx' } }).results;
+    await inBlastn.open('r1');
+    expect(inBlastn.state.get().hsps[0]).toMatchObject({ queryFrame: 1, subjectFrame: 2 });
+    // The report named no program: the command's stands.
+    expect((await loaded({ argv, snapshot: { program: 'blastx', strategy } })).kinds).toEqual({ query: 'nucleotide', subject: 'protein' });
+  });
+});
+
 // WUX-3 design §5.3 (review r6 L-r6-1): the one rule of whether a run's archive can be read, and from which output.
 describe('archiveOf', () => {
   const own11 = ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '11'];
@@ -692,6 +1006,44 @@ describe('archiveOf', () => {
     expect(archiveOf(view({ argv: own11, archiveBytes: 1 }))).toEqual({ output: CUSTOM_OUTPUT });
   });
 
+  // blast_formatter refuses a PHI-BLAST search's -outfmt 11 (WUX-WEB-PHI), which stays an output of the run as written.
+  it("says that blast_formatter cannot read a PHI-BLAST search's archive, stored or lost; its file is served as 11", () => {
+    const unreadable = { unreadable: PHI_WHY.slice(0, -1), remedy: 'run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search)' };
+    for (const argv of [PHI_ARGV, ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern=p.pat']]) {
+      const phi = view({ argv });
+      expect(archiveOf(phi)).toEqual(unreadable);
+      expect(formatSourceOf(phi, '11')).toEqual({ output: ARCHIVE_STREAM });
+      expect(['5', '9', '6 qseqid'].map((value) => formatProblem(phi, value))).toEqual([unreadable, unreadable, unreadable]);
+      expect(['0', '6', '7', '11'].map((value) => formatProblem(phi, value))).toEqual([undefined, undefined, undefined, undefined]);
+    }
+    const lost = view({ argv: PHI_ARGV, archiveLost: { reason: 'storage-full' } });
+    // Lost too: one problem for 11 and for the others, which tells both (review 9 of #2242, L1).
+    const both = { ...unreadable, lost: { reason: 'storage-full' } };
+    expect(archiveOf(lost)).toEqual(both);
+    expect(['11', '5'].map((value) => formatProblem(lost, value))).toEqual([both, both]);
+    // A run that searched nothing (-dryrun) has none, and nothing is said of it.
+    expect(archiveOf(view({ argv: PHI_ARGV, archiveBytes: 0 }))).toBeUndefined();
+    // Any other psiblast search's is read.
+    const psi = view({ argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-num_iterations', '2'] });
+    expect(archiveOf(psi)).toEqual({ output: ARCHIVE_STREAM });
+    expect(formatProblem(psi, '5')).toBeUndefined();
+  });
+
+  // A session file only names the database of a run (domain/saved-session-runs.ts), and the archive has no letters of it.
+  it('says that a run opened from a session file is without its database; its file is served as 11', () => {
+    const searched = view();
+    const database = { name: 'mydb/nr', kind: 'protein', fileCount: 1, totalBytes: 9, files: [], taxdb: false, sqlite: false } as const;
+    const inSession: RunView = { ...searched, snapshot: { ...searched.snapshot, number: 3, database } };
+    const opened: RunView = { ...searched, snapshot: { ...searched.snapshot, number: 3, database: { ...database, notHeld: true } } };
+    expect(formatProblem(inSession, '5')).toBeUndefined();
+    expect(['0', '6', '7', '11'].map((value) => formatProblem(opened, value))).toEqual([undefined, undefined, undefined, undefined]);
+    expect(formatSourceOf(opened, '11')).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveProblemParts(formatProblem(opened, '5')!, opened).map((part) => part.text).join('')).toBe(
+      'Other formats cannot be made from this run: blast_formatter needs the files of the database, and run 3 was opened from a session file, which does not have those of mydb/nr. ' +
+        'To get another format, run the search again (Edit Search asks for the database).',
+    );
+  });
+
   it('gives none for a run that is not a completed search with a result', () => {
     // A failed run keeps the outputs written before its error, and no archive (the engine discards it).
     expect(archiveOf(view({ status: 'failed' }))).toBeUndefined();
@@ -723,14 +1075,28 @@ describe('archiveOf', () => {
   });
 
   // WUX-3 design §5.2: why the formats made from a lost archive cannot be had, with where the engine's error is.
-  it('archiveLostParts: the storage was full, or the archive was not written and where its error is', () => {
+  it('archiveProblemParts: the storage was full, the archive was not written and where its error is, or it cannot be read', () => {
     const run = view();
-    const text = (loss: ArchiveLoss) => archiveLostParts(loss, run).map((part) => part.text).join('');
+    const text = (loss: ArchiveLoss) => archiveProblemParts({ lost: loss }, run).map((part) => part.text).join('');
     expect(text({ reason: 'storage-full' })).toBe(
       'The archive of this run was not stored (storage full); run the search again to make other formats.',
     );
     expect(text({ reason: 'failed', error: 'diagnostics' })).toBe(
       'The archive of this run was not written (its error is under Warnings in Run details), so other formats cannot be made.',
+    );
+    // A PHI-BLAST search's: what the user can do, with the option names as parts of their own.
+    const unreadable = archiveProblemParts(formatProblem(view({ argv: PHI_ARGV }), '5')!, run);
+    expect(unreadable.map((part) => part.text).join('')).toBe(
+      `Other formats cannot be made from this run: ${PHI_WHY} To get another format, run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search).`,
+    );
+    expect(unreadable.filter((part) => part.option).map((part) => part.text)).toEqual(['-outfmt', '-outfmt']);
+    // Its archive lost too: why 11 cannot be had comes first, and nothing says that the same search again gives the others.
+    const lostToo = (loss: ArchiveLoss) =>
+      archiveProblemParts(formatProblem(view({ argv: PHI_ARGV, archiveLost: loss }), '11')!, run).map((part) => part.text).join('');
+    const others = unreadable.map((part) => part.text).join('');
+    expect(lostToo({ reason: 'storage-full' })).toBe(`The archive of this run was not stored (storage full). ${others}`);
+    expect(lostToo({ reason: 'failed', error: 'diagnostics' })).toBe(
+      `The archive of this run was not written (its error is under Warnings in Run details). ${others}`,
     );
   });
 });
@@ -957,7 +1323,7 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     await results.open('r1');
     await settle();
     results.requestHeadings([2]);
-    // `htmlShownText` is loaded as the range is read: its first load may take longer than a few ticks on a loaded machine.
+    // The range's read waits for the app's `import()` of `htmlShownText`.
     await expect.poll(() => results.state.get().headings.get(2), { timeout: 10_000 }).toBe('> s2 two & more\nLength=500\n\n');
   });
 
@@ -1034,9 +1400,16 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
 
 /** Text of HTML as a user reads it: tags out, entities decoded, white space as one space. */
 function shownText(html: string): string {
-  return unescapeHtml(html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ''))
-    .replace(/\s+/g, ' ')
-    .trim();
+  return htmlShownText(html).replace(/\s+/g, ' ').trim();
+}
+/** Rendered HTML without the comments that Vue writes around fragments and conditions (`<!--[-->`, `<!---->`). */
+function withoutComments(html: string): string {
+  const [first, ...rest] = html.split('<!--');
+  return first + rest.map((part) => part.slice(part.indexOf('-->') + 3)).join('');
+}
+/** Rendered HTML with its tags: Vue's comments out, white space as one space, quotes as characters. */
+function plainHtml(html: string): string {
+  return withoutComments(html).replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
 }
 function unescapeHtml(text: string): string {
   return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -1045,7 +1418,7 @@ function unescapeHtml(text: string): string {
 describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECISIONS 66, Owner 2026-12-22)", () => {
   /** The Descriptions cell of a subject: its attributes and its text. */
   async function descriptionCell(results: ResultsBrowser, sIdx: number): Promise<{ tag: string; text: string; title?: string; busy: boolean }> {
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     expect(html).not.toContain('not in outfmt 0');
     const cell = new RegExp(`data-testid="subject-row-${sIdx}"[\\s\\S]*?(<span[^>]*data-field="description"[^>]*>)([^<]*)</span>`).exec(html);
     expect(cell, `expected the description of subject ${sIdx} in ${html}`).not.toBeNull();
@@ -1252,7 +1625,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     expect(table).toContain('data-field="orientation"');
     expect(table).not.toContain('outfmt0');
     expect(table).not.toContain('not shown');
-    const html = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() });
     expect(html).not.toContain('outfmt 0 does not show');
     expect(html).not.toContain('not-in-outfmt0');
     expect(html).not.toContain('not shown');
@@ -1269,7 +1642,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     results.selectSubject(2);
     await settle();
     const making = async (waiting?: string) =>
-      shownText(/<p[^>]*data-testid="alignments-making"[^>]*>([\s\S]*?)<\/p>/.exec(await renderHtml(AlignmentsView, { results, state: results.state.get(), waiting }))?.[1] ?? '');
+      shownText(/<p[^>]*data-testid="alignments-making"[^>]*>([\s\S]*?)<\/p>/.exec(await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles(), waiting }))?.[1] ?? '');
     expect(await making()).toBe("Making the description and alignments of this subject from the run's archive (blast_formatter)…");
     expect(await making('Waiting for run 2')).toBe(
       "Waiting for run 2 before making the description and alignments of this subject from the run's archive (blast_formatter)…",
@@ -1288,7 +1661,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     results.selectSubject(2);
     await settle();
     await settle();
-    const html = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() });
     expect(html).not.toContain('data-testid="detail-heading"');
     expect(html).not.toContain('data-testid="detail-error"');
     expect(shownText(/<p[^>]*data-testid="alignments-not-shown"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '')).toBe(
@@ -1304,7 +1677,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     page.results.selectSubject(2);
     await settle();
     await settle();
-    expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get() })).toContain('data-testid="alignments-retry"');
+    expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get(), files: pageFiles() })).toContain('data-testid="alignments-retry"');
   });
 
   // Review MAIN round 2, L3: a run opened again while the job that makes its text is queued or making (ResultsPanel's
@@ -1341,7 +1714,7 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
     await settle();
     // While its job is queued or making (ResultsPanel's `cancellable`), both lines carry its Cancel.
     const noticeHtml = (cancellable: boolean) => renderHtml(ResultNotices, { state: results.state.get(), cancellable });
-    const alignmentsHtml = (cancellable: boolean) => renderHtml(AlignmentsView, { results, state: results.state.get(), cancellable });
+    const alignmentsHtml = (cancellable: boolean) => renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles(), cancellable });
     expect(await noticeHtml(true)).toMatch(/data-kind="outfmt0-partial"[^>]*>[^]*data-testid="made-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
     expect(await noticeHtml(false)).not.toContain('data-testid="made-cancel"');
     expect(await alignmentsHtml(true)).toMatch(/data-testid="alignments-making"[^>]*>[^]*data-testid="alignments-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
@@ -1383,6 +1756,60 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
   });
 });
 
+/** "Save session" and "Open session…" of the panel, which these tests do not use. */
+const noSession = () => new SessionFile(() => Promise.reject(new Error('not used')));
+
+describe('what a run read otherwise than its record tables (ResultsPanel)', () => {
+  // Review 2 of WPUB-DB-READ (2026-12-26): each draw of the panel compared all records of a role up to four times.
+  it('is told for each role from one pass over its records', async () => {
+    let reads = 0;
+    /** Records whose lengths count each time that they are asked for. */
+    const counted = (...given: Parameters<typeof recordKeys>) => {
+      const keys = recordKeys(...given);
+      return {
+        ...keys,
+        get lengths() {
+          reads++;
+          return keys.lengths;
+        },
+      };
+    };
+    const { query, subject } = snapshot('r1');
+    const readRecords = {
+      query: counted([{ id: 'q0', length: 500 }, { id: 'q1', length: 499 }]),
+      subject: counted([{ id: 's0', length: 500 }, { id: 'S1', length: 500 }, { id: 's2', length: 500 }]),
+    };
+    const said = {
+      query: readDifferenceText(query.records, readRecords.query, 1),
+      subject: readDifferenceText(subject.records, readRecords.subject, 1),
+    };
+    const onePass = reads;
+    expect(onePass).toBeGreaterThan(0);
+    const { results, runs, view } = setup({ record: { readRecords } });
+    await results.open('r1');
+    // The chosen HSP's alignment is read by now: a panel measures the page at each change of the results.
+    await settle();
+    const props = { session: noSession(), coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), marks: NO_MARKS, runs: [view] };
+    // Its setup listens to the document.
+    vi.stubGlobal('document', new EventTarget());
+    const { state, stop } = runSetup<{ readonly readDiffs: typeof said; view: string }>(ResultsPanel, () => props);
+    reads = 0;
+    // As a draw asks: up to four times for each role, and again when something else of the panel changes.
+    for (const tab of ['hits', 'details', 'outputs']) {
+      state.view = tab;
+      for (let time = 0; time < 4; time++) expect(state.readDiffs).toEqual(said);
+    }
+    expect(reads).toBe(onePass);
+    stop();
+    vi.unstubAllGlobals();
+    const html = (await renderHtml(ResultsPanel, props)).replaceAll('&quot;', '"');
+    for (const role of ['query', 'subject'] as const) {
+      expect(said[role]).toBeDefined();
+      expect(html).toContain(`data-testid="results-${role}-read-diff">${said[role]}</span>`);
+    }
+  });
+});
+
 describe("the Run select's options (ResultsPanel)", () => {
   it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
     const { results } = setup();
@@ -1394,7 +1821,7 @@ describe("the Run select's options (ResultsPanel)", () => {
     const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
     // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
     const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
-    const html = await renderHtml(ResultsPanel, { coordinator, results, runs });
+    const html = await renderHtml(ResultsPanel, { coordinator, results, files: pageFiles(), session: noSession(), runs, marks: NO_MARKS });
     expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');
@@ -1407,16 +1834,16 @@ describe('ResultsBrowser', () => {
     const { results } = setup({
       record: {
         readRecords: {
-          query: [
+          query: recordKeys([
             { id: 'q0', length: 120 },
             { id: 'q1', length: 180 },
             { id: 'q2', length: 90 },
-          ],
-          subject: [
+          ]),
+          subject: recordKeys([
             { id: 's0', length: 300 },
             { id: 's1', length: 310 },
             { id: 's2', length: 320 },
-          ],
+          ]),
         },
       },
     });
@@ -1433,6 +1860,105 @@ describe('ResultsBrowser', () => {
       ['s0', 300],
       ['s2', 320],
     ]);
+  });
+
+  // Each list of the subjects reads their IDs and lengths from the record table's columns, and those of a subject that the table
+  // does not hold (a run without its subject's records) from its HSPs: the round's list and each occurrence's.
+  it("names and measures a subject by its record, and one past the record table by its HSPs, also in an occurrence's table", async () => {
+    const { records: _, ...input } = snapshot('r1').subject;
+    void _;
+    const subject = { ...input, records: recordKeys([{ id: 'rec-0', length: 900 }, { id: 'rec-1', length: 300 }]) };
+    const { results } = setup({ specs: PHI, argv: PHI_ARGV, snapshot: { subject } });
+    await results.open('r1');
+    results.selectRound(1);
+    const listed = (subjects: ReturnType<typeof results.state.get>['subjects']) => subjects.map((s) => [s.sIdx, s.recordId, s.length]);
+    const tables = () => {
+      const { subjects, occurrences } = results.state.get();
+      return [subjects, ...occurrences.map((o) => o.subjects)].map(listed);
+    };
+    const [s0, s1, s2] = [[0, 'rec-0', 900], [1, 'rec-1', 300], [2, 's2', 500]];
+    expect(tables()).toEqual([[s1, s2, s0], [s1, s2], [s2, s0], []]);
+    results.setSubjectSort({ key: 'length', descending: true });
+    expect(tables()).toEqual([[s0, s2, s1], [s2, s1], [s0, s2], []]);
+    // The filter reads the record's own ID, which the rows of outfmt 6 (s1) do not hold, and the row's ID of one past the table.
+    results.setFilters({ subjectText: 'REC-1' });
+    expect(tables()).toEqual([[s1], [s1], [], []]);
+    results.setFilters({ subjectText: 'S2' });
+    expect(tables()).toEqual([[s2], [s2], [s2], []]);
+    results.setFilters({ subjectText: 'subject_3' });
+    expect(tables()).toEqual([[], [], [], []]);
+  });
+
+  // Seed 655789719 of the random walk, 2026-12-28: "S" kept every subject of a database search, by a name `Subject_N` that no row shows.
+  it("filters a database's subjects by the IDs that their rows show, not by a name made from their numbers", async () => {
+    const argv = ['blastn', '-query', 'q.fa', '-db', 'nt'];
+    const { results } = setup({ argv, snapshot: { subject: { ...snapshot('r1').subject, records: recordKeys([]) } } });
+    await results.open('r1');
+    const found = (subjectText: string) => {
+      results.setFilters({ subjectText });
+      return results.state.get().subjects.map((s) => s.sIdx);
+    };
+    expect(found('S')).toEqual([1, 0, 2]);
+    expect(found('s1')).toEqual([1]);
+    for (const text of ['subj', '_1', 'Subject_2']) expect(found(text)).toEqual([]);
+    expect(results.state.get().hidden).toEqual({ subjects: 3, hsps: 4 });
+  });
+
+  it('filters the records of a subject input by their IDs, and one without an ID by its name Subject_N', async () => {
+    const records = recordKeys(['s0', '', 's2'].map((id) => ({ id, length: 500 })));
+    const { results } = setup({ snapshot: { subject: { ...snapshot('r1').subject, records } } });
+    await results.open('r1');
+    const found = (subjectText: string) => {
+      results.setFilters({ subjectText });
+      return results.state.get().subjects.map((s) => s.sIdx);
+    };
+    expect(found('s0')).toEqual([0]);
+    expect(found('subject_')).toEqual([1]);
+    expect(found('Subject_2')).toEqual([1]);
+    for (const text of ['Subject_1', 'Subject_3']) expect(found(text)).toEqual([]);
+  });
+
+  it('gives no record of a run input for an index that is none of its records', () => {
+    const run = { snapshot: snapshot('r1'), record: {} };
+    // The Dot Plot and the Graphic Summary ask for -1 while no query is chosen.
+    expect([-1, 0, 1, 2, 0.5, Number.NaN].map((index) => runInputRecord(run, 'query', index)?.id)).toEqual([undefined, 'q0', 'q1', undefined, undefined, undefined]);
+    const read = { ...run, record: { readRecords: { query: recordKeys([{ id: 'only', length: 7 }]) } } };
+    expect([0, 1].map((index) => runInputRecord(read, 'query', index))).toEqual([{ id: 'only', length: 7 }, undefined]);
+  });
+
+  it('finds a query by its number where its record has no title', async () => {
+    const { records: _, ...input } = snapshot('r1').query;
+    void _;
+    const query = { ...input, records: recordKeys(['q0', '', 'Query_9'].map((id) => ({ id, length: 500 }))) };
+    const { results } = setup({ snapshot: { query } });
+    await results.open('r1');
+    const found = (queryText: string) => {
+      results.setFilters({ queryText });
+      return results.state.get().queries.map((q) => [q.qIdx, q.id]);
+    };
+    expect(found('QUERY_')).toEqual([[1, 'Query_2'], [2, 'Query_9']]);
+    expect(found('query_2')).toEqual([[1, 'Query_2']]);
+    expect(found('')).toHaveLength(3);
+  });
+
+  it('finds queries among those with hits without reading the names of the others', async () => {
+    const { results } = setup();
+    await results.open('r1');
+    await settle();
+    const found = (queryText: string, queriesWithHitsOnly: boolean) => {
+      results.setFilters({ queryText, queriesWithHitsOnly });
+      return results.state.get().queries.map((q) => q.id);
+    };
+    expect(found('Q', false)).toEqual(['q0', 'q1']);
+    const decode = vi.spyOn(TextDecoder.prototype, 'decode');
+    try {
+      expect(found('Q', true)).toEqual(['q0']);
+      expect(found('q1', true)).toEqual([]);
+      const read = decode.mock.results.map((result) => String(result.value));
+      expect(read.filter((text) => text.includes('q1'))).toEqual([]);
+    } finally {
+      decode.mockRestore();
+    }
   });
 
   it('opens a run on its first query with hits, its first subject and HSP, and reads the HSP as written', async () => {
@@ -1575,7 +2101,7 @@ describe('ResultsBrowser', () => {
   // line WQA's sweep, D7, 2026-11-19: a run of -parse_deflines names its records by the IDs that its
   // outputs show (the run record's shownIds), in the query list and in the filters.
   it('lists and filters the records of a -parse_deflines run by the IDs that the outputs show', async () => {
-    const { results } = setup({ record: { shownIds: { query: ['AB000001.1', 'AB000002.1'], subject: ['NP_1.1', 'NP_2.1', 'NP_3.1'] } } });
+    const { results } = setup({ record: { shownIds: { query: recordIds(['AB000001.1', 'AB000002.1']), subject: recordIds(['NP_1.1', 'NP_2.1', 'NP_3.1']) } } });
     await results.open('r1');
     expect(results.state.get().queries.map((q) => q.id)).toEqual(['AB000001.1', 'AB000002.1']);
     results.setFilters({ queryText: 'ab000002' });
@@ -1588,7 +2114,7 @@ describe('ResultsBrowser', () => {
   // that query in every row; the Engine worker puts the found query's ID into the run's shownIds (ABI v2 §9 *found*), and
   // the app names the subject by it, as the rows do.
   it('names a subject that the run found as a query by the found query\'s ID', async () => {
-    const shownIds = { query: ['KCW91004.1'], subject: ['kco1', 'KCW91004.1', 'kcb3'] };
+    const shownIds = { query: recordIds(['KCW91004.1']), subject: recordIds(['kco1', 'KCW91004', 'kcb3']), foundIds: { 1: 'KCW91004.1' } };
     const { results, view } = setup({ record: { shownIds } });
     await results.open('r1');
     expect(recordName('KCW91004', 'subject', 1, view.record.shownIds)).toBe('KCW91004.1');
@@ -1602,7 +2128,12 @@ describe('ResultsBrowser', () => {
   // query with the found query's letters (outfmt 6 slen, outfmt 0 Length=: 960 for the record gb|KCW91004| of 360); the
   // run's shownIds keep them (ABI v2 §9 *found*), and the app shows and sorts the subject by them, as the outputs do.
   it("shows a subject that the run found as a query with the found query's letters", async () => {
-    const shownIds = { query: ['KCW91004.1', 'q1'], subject: ['kco1', 'KCW91004.1', 'kcb3'], subjectLengths: { 1: 960 } };
+    const shownIds = {
+      query: recordIds(['KCW91004.1', 'q1']),
+      subject: recordIds(['kco1', 'KCW91004', 'kcb3']),
+      foundIds: { 1: 'KCW91004.1' },
+      subjectLengths: { 1: 960 },
+    };
     const { results, view } = setup({ record: { shownIds } });
     await results.open('r1');
     const lengths = () => new Map(results.state.get().subjects.map((s) => [s.sIdx, s.length]));
@@ -1614,7 +2145,7 @@ describe('ResultsBrowser', () => {
     // The run's header (ResultsPanel's results-subject-length) reads it with the same function.
     expect(subjectLength(500, 1, view.record.shownIds)).toBe(960);
     expect(subjectLength(500, 0, view.record.shownIds)).toBe(500);
-    expect(subjectLength(500, 1, { query: [], subject: [] })).toBe(500);
+    expect(subjectLength(500, 1, { query: recordIds([]), subject: recordIds([]) })).toBe(500);
     expect(subjectLength(500, 1, undefined)).toBe(500);
   });
 
@@ -1636,9 +2167,10 @@ describe('ResultsBrowser', () => {
   it("shows NCBI's columns with the strings of the engine, and no HSPs column", async () => {
     const { results } = setup();
     await results.open('r1');
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
+    // The mark first: the subjects of every run have NCBI's check boxes.
     expect([...html.matchAll(/data-col="(\w+)"/g)].map((m) => m[1])).toEqual([
-      'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
+      'mark', 'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
     ]);
     expect(html).not.toContain('HSPs');
   });
@@ -1651,7 +2183,7 @@ describe('ResultsBrowser', () => {
       ],
     });
     await results.open('r1');
-    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
     // The HTML of a row's cell, by its `data-field`: from its opening tag to the next cell.
     const cell = (sIdx: number, field: string) => {
       const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
@@ -1663,6 +2195,58 @@ describe('ResultsBrowser', () => {
       // Empty to the eye (the words are visually hidden), with the words as its title.
       expect(cell(1, field), field).toMatch(new RegExp(`^<span [^>]*title="${words}"[^>]*><span class="visually-hidden">${words}</span></span>`));
       expect(cell(0, field), field).not.toContain('No value');
+    }
+  });
+
+  it("shows Query Cover N/A, as NCBI's tabular qcovs, where the query has no letters", async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 0, bits: 50, e: 1e-16, coords: [5, 45, 1, 41] },
+        { q: 0, s: 1, bits: 95, e: 0, coords: [1, 9, 1, 9], noCover: true },
+      ],
+    });
+    await results.open('r1');
+    expect(results.state.get().subjects.find((s) => s.sIdx === 1)!.values?.query_cover).toBeNull();
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get(), files: pageFiles(), marks: NO_MARKS });
+    const cell = (sIdx: number, field: string) => {
+      const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
+      const at = row.indexOf(`data-field="${field}"`);
+      return row.slice(row.lastIndexOf('<span', at), row.indexOf('role="gridcell"', at));
+    };
+    // The engine's text with its title, as every other value: not the cells of a subject without a row in NCBI's table.
+    expect(cell(1, 'querycover')).toMatch(/^<span [^>]*title="N\/A"[^>]*>N\/A(?:<!---->)?<\/span>/);
+    expect(cell(1, 'maxscore')).toMatch(/^<span [^>]*title="95 bits"[^>]*>95 bits(?:<!---->)?<\/span>/);
+    expect(cell(0, 'querycover')).toMatch(/^<span [^>]*title="10%"[^>]*>10%(?:<!---->)?<\/span>/);
+    expect(html).not.toContain('No value');
+  });
+
+  it('spans the positions of the HSPs in the pictures where the query has no letters, else its length', () => {
+    const specs: readonly Spec[] = [
+      { q: 0, s: 1, round: 1, occurrence: [1, PHI_AT], bits: 116, e: 2e-34, coords: [1, 50, 101, 150] },
+      { q: 0, s: 0, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [230, 200, 51, 81] },
+      { q: 0, s: 1, round: 2, bits: 50, e: 1e-16, coords: [5, 380, 1, 41] },
+    ];
+    const index = buildResultIndex(hspTable(makeRun(specs).records));
+    // The arguments that the Graphic Summary and the Dot Plot give: the state's query and round, the last round without one.
+    expect([querySpan(index, 0, 1, 0), querySpan(index, 0, 2, 0), querySpan(index, 0, undefined, 0)]).toEqual([230, 380, 380]);
+    expect([querySpan(index, 0, 1, 398), querySpan(undefined, 0, 1, 398)]).toEqual([398, 398]);
+    // A query without HSPs, no selected query, and results that are not loaded.
+    expect([querySpan(index, 1, 1, 0), querySpan(index, undefined, 1, 0), querySpan(undefined, 0, 1, 0)]).toEqual([1, 1, 1]);
+  });
+
+  it('keeps the engine order by Query Cover in both directions where the query has no letters', async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 2, bits: 95, e: 0, coords: [1, 9, 1, 9], noCover: true },
+        { q: 0, s: 0, bits: 60, e: 1e-10, coords: [1, 50, 101, 150], noCover: true },
+        { q: 0, s: 1, bits: 50, e: 1e-16, coords: [5, 45, 1, 41], noCover: true },
+      ],
+    });
+    await results.open('r1');
+    const subjects = () => results.state.get().subjects.map((s) => s.sIdx);
+    for (const descending of [false, true]) {
+      results.setSubjectSort({ key: 'query_cover', descending });
+      expect(subjects(), `${descending}`).toEqual([2, 0, 1]);
     }
   });
 
@@ -1708,7 +2292,7 @@ describe('ResultsBrowser', () => {
     const state = results.state.get();
     expect(state.atSubjectLimit).toBe(true);
     expect(state.subjects.map((s) => s.atHspLimit)).toEqual([true, false, false]);
-    const summary = async () => (await renderHtml(AlignmentsView, { results, state: results.state.get() })).includes('data-testid="hsp-limit"');
+    const summary = async () => (await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() })).includes('data-testid="hsp-limit"');
     expect(await summary()).toBe(true);
     results.selectSubject(0);
     expect(await summary()).toBe(false);
@@ -2206,7 +2790,7 @@ describe('ResultsBrowser', () => {
     it('shows the text that the HTML displays in the detail, the lists and the Range read, and keeps the stored bytes', async () => {
       const { results } = setup({ specs, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-html'] });
       await results.open('r1');
-      // The first range read of such a run also loads the module that reads its HTML (domain/outfmt0-html.ts).
+      // The first range read of such a run also waits for the `import()` of the module that reads its HTML (domain/outfmt0-html.ts).
       await expect.poll(() => results.state.get().detail?.state, { timeout: 10_000 }).toBe('ready');
       const state = results.state.get();
       expect(state.detail).toMatchObject({ state: 'ready', heading: PLAIN_HEADING });
@@ -2310,5 +2894,289 @@ describe('ResultsBrowser', () => {
     await noDescribe.open('t1');
     await settle();
     expect(noDescribe.state.get().takesValue?.('-logfile')).toBe(true);
+  });
+});
+
+// --- NCBI's "Download" of hit sequences as FASTA (SubjectTable, AlignmentsView) ---------------
+
+/** A file of NCBI's "Download" written for one subject (ui/fasta-files.ts). */
+const SAVED: SequencesSummary = { fileName: 'run-1.sequences.fa', hsps: 2, sequences: 1, bytes: 520, notWritten: [], clipped: [] };
+const LOCAL_DATABASE: DatabaseSnapshot = { name: 'nt_small', kind: 'nucleotide', fileCount: 8, totalBytes: 4096, files: [], taxdb: false, sqlite: false };
+
+/** The FASTA files of the page as SubjectTable and AlignmentsView are given them: none written now, and `asked` the last one asked. */
+function pageFiles(asked?: AskedFile): FastaFiles {
+  return {
+    state: shallowRef<SequenceFilesState>({}),
+    asked: shallowRef(asked),
+    flanks: shallowRef({ left: '100', right: '100' }),
+    phase: computed(() => undefined),
+    extract: () => {},
+    cancel: () => {},
+    problem: () => undefined,
+  };
+}
+
+/** The band of the shown subject in the Alignments: Previous, Next, and what follows them up to the subject's heading or summary. */
+function alignmentsBand(html: string): string {
+  const start = html.indexOf('alignments-nav');
+  expect(start, 'expected the band of the shown subject').toBeGreaterThan(0);
+  return html.slice(start, html.indexOf('data-testid="alignments-summary"', start));
+}
+
+describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Alignments)", () => {
+  it('is in the band of the shown subject in the Alignments, after Previous and Next, for a search of a FASTA file', async () => {
+    const { results } = setup();
+    await results.open('r1');
+    const band = alignmentsBand(await renderHtml(AlignmentsView, { results, state: results.state.get(), files: pageFiles() }));
+    const buttons = [...band.matchAll(/<button\b[^>]*data-testid="([\w-]+)"[^>]*>\s*([^<]*?)\s*</g)].map((m) => [m[1], m[2]]);
+    expect(buttons).toEqual([
+      ['alignments-prev-subject', 'Previous'],
+      ['alignments-next-subject', 'Next'],
+      ['alignments-download', 'Download'],
+    ]);
+    // As the Descriptions' button: a closed list that it controls.
+    const tag = /<button\b[^>]*data-testid="alignments-download"[^>]*>/.exec(band)![0];
+    expect(tag).toContain('aria-expanded="false"');
+    expect(tag).toMatch(/aria-controls="[^"]+"/);
+    expect(tag).not.toContain('aria-disabled');
+  });
+
+  it('shows in the Alignments the file asked there for the shown subject, not one asked in the Descriptions or for another subject', async () => {
+    const { results } = setup();
+    await results.open('r1');
+    const state = results.state.get();
+    const shown = state.sIdx!;
+    const other = state.subjects.find((subject) => subject.sIdx !== shown)!.sIdx;
+    const band = async (place: string) =>
+      alignmentsBand(await renderHtml(AlignmentsView, { results, state, files: pageFiles({ place, result: { ok: true, summary: SAVED } }) }));
+    expect(await band(subjectPlace(state, shown))).toContain('<p data-testid="fasta-saved">Saved run-1.sequences.fa: 1\u00a0sequence, 520\u00a0bytes</p>');
+    expect(await band(subjectList(state))).not.toContain('fasta-saved');
+    expect(await band(subjectPlace(state, other))).not.toContain('fasta-saved');
+  });
+
+  it('has the controls in the Alignments and in the Descriptions for a search of a FASTA file and of a database (-db) alike', async () => {
+    const shownControls = async (snapshot: Partial<RunSnapshot>) => {
+      const { results } = setup({ snapshot });
+      await results.open('r1');
+      const state = results.state.get();
+      const html = [
+        await renderHtml(AlignmentsView, { results, state, files: pageFiles() }),
+        await renderHtml(SubjectTable, { results, state, files: pageFiles(), marks: NO_MARKS }),
+      ].join('');
+      return [...html.matchAll(/data-testid="(alignments-download|subject-download|subject-mark-all|subject-marked|subject-mark-\d+)"|data-col="(mark)"|class="(fasta-status)"/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+    };
+    const controls = [
+      'alignments-download',
+      'fasta-status',
+      'subject-mark-all',
+      'subject-marked',
+      'subject-download',
+      'fasta-status',
+      'mark',
+      'subject-mark-1',
+      'subject-mark-0',
+      'subject-mark-2',
+    ];
+    expect(await shownControls({})).toEqual(controls);
+    expect(await shownControls({ database: LOCAL_DATABASE, argv: ['blastn', '-query', 'q.fa', '-db', 'nt_small'] })).toEqual(controls);
+  });
+
+  it('asks the file of the shown subject in the Alignments and of the marked subjects in the Descriptions in one way: every HSP of each, as NCBI names its files', async () => {
+    vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {} });
+    try {
+      const { results, view } = setup();
+      await results.open('r1');
+      const state = results.state.get();
+      const asked: { readonly place: string; readonly options: ExtractOptions }[] = [];
+      const files: FastaFiles = { ...pageFiles(), extract: (place, options) => void asked.push({ place, options }) };
+      const choose = (place: string, sIdxs: readonly number[], item: FastaFileItem) => {
+        const { state: download, stop } = runSetup<{ choose(name: string, region: ExtractionRegion): void }>(FastaDownload, () => ({ results, state, files, place, sIdxs, testid: 'download' }));
+        download.choose(item.name, item.region);
+        stop();
+        return asked.at(-1);
+      };
+      const [complete, aligned] = FASTA_FILES as [FastaFileItem, FastaFileItem];
+      const prefix = exportPrefix(view.snapshot);
+      // The shown subject has two HSPs: both are in its file, as in the file of the Descriptions where it is marked.
+      expect(results.hspIdsOfSubjects([1])).toHaveLength(2);
+      expect(choose(subjectPlace(state, 1), [1], complete)).toEqual({
+        place: subjectPlace(state, 1),
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1])), region: { kind: 'whole' }, fileName: `${prefix}.sequences.fa` },
+      });
+      expect(choose(subjectPlace(state, 1), [1], aligned)).toEqual({
+        place: subjectPlace(state, 1),
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1])), region: { kind: 'hit' }, fileName: `${prefix}.aligned.fa` },
+      });
+      expect(choose(subjectList(state), [1, 0], aligned)).toEqual({
+        place: subjectList(state),
+        options: { sources: results.hitSources(results.hspIdsOfSubjects([1, 0])), region: { kind: 'hit' }, fileName: `${prefix}.aligned.fa` },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("marks and takes the subjects of each PHI-BLAST occurrence's table apart, with the occurrence's HSPs alone", async () => {
+    // The table measures its columns (useColumnWidths) once mounted: Node has no ResizeObserver, frames or fonts.
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {}, fonts: { addEventListener() {}, removeEventListener() {} } });
+    try {
+      const { results } = setup({ specs: PHI, argv: PHI_ARGV });
+      await results.open('r1');
+      results.selectRound(1);
+      const state = results.state.get();
+      // Subject 2 has an HSP in each of the first two occurrences: the round's file has both, a table's file its own.
+      // The ranks count over the round.
+      const hsps = (occurrence?: number) => results.hitSources(results.hspIdsOfSubjects([2], occurrence)).map(({ id, coordinates }) => [id.rank, coordinates.s_start]);
+      expect([hsps(), hsps(1), hsps(2), hsps(3)]).toEqual([[[1, 11], [2, 51]], [[1, 11]], [[2, 51]], []]);
+
+      const marks = shallowRef<SubjectMarks>(NO_MARKS);
+      interface Table { markedSIdxs: readonly number[]; place: string; allMarked: boolean; markAll(on: boolean): Promise<void>; mark(sIdxs: readonly number[], on: boolean): void }
+      const tables = state.occurrences.map((occurrence) =>
+        runSetup<Table>(SubjectTable, () => ({ results, state, files: pageFiles(), occurrence, marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) })),
+      );
+      const marked = () => tables.map(({ state: table }) => table.markedSIdxs);
+      await tables[0]!.state.markAll(true);
+      expect([marked(), tables.map(({ state: table }) => table.allMarked)]).toEqual([[[1, 2], [], []], [true, false, false]]);
+      tables[1]!.state.mark([2], true);
+      await nextTick();
+      expect(marked()).toEqual([[1, 2], [2], []]);
+      await tables[0]!.state.markAll(false);
+      expect(marked()).toEqual([[], [2], []]);
+      // Each table shows the file asked of it, and not another's.
+      expect(tables.map(({ state: table }) => table.place)).toEqual(['r1/0/1/occurrence 1', 'r1/0/1/occurrence 2', 'r1/0/1/occurrence 3']);
+      for (const { stop } of tables) stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('takes a subject past the stored outfmt 0 without its made text, and shows its HSP, selected from another subject, with that text', async () => {
+    const { results, madeAsked } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    expect(subjectOf(results, 2).text).toBe('making');
+    // What the file takes is the HSP table's: no text was made for it.
+    expect(results.hitSources(results.hspIdsOfSubjects([2]))).toMatchObject([{ id: S2_RANK, subject: { position: 2, id: 's2' }, coordinates: { s_start: 9, s_end: 9 } }]);
+    expect(madeAsked).toEqual([]);
+
+    results.selectSubject(1);
+    await settle();
+    expect(results.state.get()).toMatchObject({ sIdx: 1, hsp: { rank: 0 } });
+    results.selectHsp(S2_RANK);
+    await settle();
+    await settle();
+    expect(madeAsked).toEqual([['r1', 3]]);
+    expect(results.state.get()).toMatchObject({
+      sIdx: 2,
+      hsp: S2_RANK,
+      made: { phase: 'ready' },
+      detail: { state: 'ready', id: S2_RANK, heading: madeHeading('> s2 subject two, made'), section: madeSection([7, 7], [9, 9]) },
+    });
+    expect(results.state.get().ranges.map((range) => [range.id, range.text])).toEqual([[S2_RANK, 'made']]);
+  });
+
+  it('closes its list while a file is written, and when another subject is shown; without subjects it does not open', async () => {
+    vi.stubGlobal('document', { addEventListener: () => {}, removeEventListener: () => {} });
+    try {
+      const { results } = setup();
+      await results.open('r1');
+      const state = results.state.get();
+      const files = pageFiles();
+      const place = ref(subjectPlace(state, 1));
+      const sIdxs = ref<readonly number[]>([1]);
+      const { state: download, stop } = runSetup<{ open: boolean; downloadable: boolean }>(FastaDownload, () => ({
+        results,
+        state,
+        files,
+        place: place.value,
+        sIdxs: sIdxs.value,
+        testid: 'download',
+      }));
+      expect(download.downloadable).toBe(true);
+      download.open = true;
+      (files.state as ShallowRef<SequenceFilesState>).value = { busy: 'sequences' };
+      await nextTick();
+      expect([download.open, download.downloadable]).toEqual([false, false]);
+      (files.state as ShallowRef<SequenceFilesState>).value = {};
+      download.open = true;
+      place.value = subjectPlace(state, 0);
+      sIdxs.value = [0];
+      await nextTick();
+      expect([download.open, download.downloadable]).toEqual([false, true]);
+      sIdxs.value = [];
+      await nextTick();
+      expect(download.downloadable).toBe(false);
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("puts its list in the box that `listIn` gives, and after its buttons without one: none given, or the box's element gone (Vue sets a template ref to null when its element unmounts)", async () => {
+    const { results } = setup();
+    await results.open('r1');
+    const state = results.state.get();
+    const props = { results, state, files: pageFiles(), place: subjectPlace(state, 1), sIdxs: [1], testid: 'download' };
+    // The server renderer draws the list's place after the buttons when the Teleport is disabled, and in the box's
+    // buffer when it is not.
+    const after = await renderHtml(FastaDownload, props);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: undefined })).toBe(after);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: null })).toBe(after);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: {} })).not.toBe(after);
+  });
+
+  it("marks subjects in the Descriptions' order, counts those that the table lists, and selects all of them", async () => {
+    // The table measures its columns (useColumnWidths) once mounted: Node has no ResizeObserver, frames or fonts.
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {}, fonts: { addEventListener() {}, removeEventListener() {} } });
+    try {
+      const { results } = setup();
+      await results.open('r1');
+      const shown = shallowRef(results.state.get());
+      const marks = shallowRef<SubjectMarks>(NO_MARKS);
+      const { state: table, stop } = runSetup<{
+        markedSIdxs: readonly number[];
+        markedText: string;
+        allMarked: boolean;
+        mark(sIdxs: readonly number[], on: boolean): void;
+        markAll(on: boolean): Promise<void>;
+      }>(SubjectTable, () => ({ results, state: shown.value, files: pageFiles(), marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) }));
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[], '0 sequences selected', false]);
+      // One check box at a time, as a user does: the main view gives the marks back before the next.
+      table.mark([0], true);
+      await nextTick();
+      table.mark([1], true);
+      await nextTick();
+      // The table's order (subject 1 first), not the order of the marks.
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[1, 0], '2 sequences selected', false]);
+      expect(marks.value.list).toBe(subjectList(shown.value));
+      await table.markAll(true);
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[1, 0, 2], '3 sequences selected', true]);
+      expect(told.status.value.text).toBe('3 sequences selected');
+      // A filter that hides a marked subject takes it out of the count and of the file.
+      results.setFilters({ subjectText: 's0' });
+      shown.value = results.state.get();
+      await nextTick();
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[0], '1 sequence selected', true]);
+      results.setFilters({});
+      shown.value = results.state.get();
+      table.mark([2], false);
+      await nextTick();
+      expect(table.markedSIdxs).toEqual([1, 0]);
+      // The marks of another list of subjects (another query or round) are none here.
+      marks.value = { list: 'r1/1/0', sIdxs: new Map([[0, new Set([0, 1, 2])]]) };
+      await nextTick();
+      expect(table.markedSIdxs).toEqual([]);
+      await table.markAll(false);
+      expect([table.markedSIdxs, marks.value.list]).toEqual([[], subjectList(shown.value)]);
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

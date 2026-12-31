@@ -30,12 +30,15 @@ impl ChainScores {
         gap_open: i32,
     ) -> &[i32] {
         self.clear();
+        self.best
+            .extend(hsps.iter().map(|hsp| hsp.ungapped_data.score));
+        if hsps.len() < 2 {
+            return &self.best;
+        }
         self.q_start
             .extend(hsps.iter().map(|hsp| hsp.ungapped_data.q_start));
         self.s_start
             .extend(hsps.iter().map(|hsp| hsp.ungapped_data.s_start));
-        self.best
-            .extend(hsps.iter().map(|hsp| hsp.ungapped_data.score));
         #[cfg(target_arch = "x86_64")]
         if std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: the CPU has AVX2.

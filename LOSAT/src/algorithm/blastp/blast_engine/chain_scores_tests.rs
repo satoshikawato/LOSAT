@@ -67,12 +67,14 @@ fn best_scores_are_those_of_the_pair_loop() {
         let wanted = best_scores_by_pairs(&hsps, word_cutoff, gap_open);
         assert_eq!(columns.best_scores(&hsps, word_cutoff, gap_open), wanted);
 
-        columns.best.clear();
-        columns
-            .best
-            .extend(hsps.iter().map(|hsp| hsp.ungapped_data.score));
-        columns.link(&hsps, word_cutoff, gap_open);
-        assert_eq!(columns.best, wanted);
+        if hsps.len() > 1 {
+            columns.best.clear();
+            columns
+                .best
+                .extend(hsps.iter().map(|hsp| hsp.ungapped_data.score));
+            columns.link(&hsps, word_cutoff, gap_open);
+            assert_eq!(columns.best, wanted);
+        }
 
         linked += (hsps.iter().zip(&wanted))
             .filter(|(hsp, &best)| best > hsp.ungapped_data.score)

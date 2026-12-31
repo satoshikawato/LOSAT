@@ -325,6 +325,9 @@ export function checkWebDist(distDir, options = {}) {
       if (keptWith('/') !== undefined) {
         errors.push('dist/_headers must not let browsers keep /');
       }
+      if (!/\bno-transform\b/i.test(rootHeaders['Cache-Control'] ?? '')) {
+        errors.push('dist/_headers must give / a Cache-Control with no-transform: Cloudflare may otherwise put a script into the page');
+      }
       for (const file of files) {
         const caching = keptWith(`/${file.rel}`);
         if (caching === undefined) continue;

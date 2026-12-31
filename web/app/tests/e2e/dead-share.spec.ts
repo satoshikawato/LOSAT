@@ -131,7 +131,7 @@ test('"Edit Search" says that it reads the files of the form, and Cancel or taki
 const settingsText = (evalue: string, ...options: readonly string[]) =>
   JSON.stringify({ format: 'LOSAT Web search settings', schema: 1, program: 'blastn', options: ['-evalue', evalue, ...options], threads: 'auto' });
 
-test('Cancel beside "Load settings…" ends the wait for a settings file, or for a file that it names', async ({ page }) => {
+test('Cancel under "Load settings…" ends the wait for a settings file, or for a file that it names', async ({ page }) => {
   await openWithDeadFiles(page);
   await openParameters(page);
   const evalue = page.getByTestId('param-evalue');
@@ -155,9 +155,13 @@ test('Cancel beside "Load settings…" ends the wait for a settings file, or for
     await expect(page.getByTestId('settings-message')).toHaveCount(0);
     await expect(evalue).toHaveValue('3');
   };
+  const row = ['restore-defaults', 'settings-save', 'settings-load'].map((id) => page.getByTestId(id));
+  await button.scrollIntoViewIfNeeded();
+  const places = await Promise.all(row.map((each) => each.boundingBox()));
   await load('dead.json', settingsText('1'));
   await expect(page.getByTestId('announce-status')).toHaveText('Loading settings…');
-  await expect(cancel).toBeVisible();
+  await expect(page.getByTestId('settings-wait')).toHaveText(/^Loading settings…\s*Cancel$/);
+  expect(await Promise.all(row.map((each) => each.boundingBox())), 'Cancel moves no button').toEqual(places);
   await fitsBothWidths(page);
   await cancelled();
   // The file in Additional options goes with its words, and is still being read when a settings file names it again.

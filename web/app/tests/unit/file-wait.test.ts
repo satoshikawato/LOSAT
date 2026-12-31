@@ -1,9 +1,9 @@
-// The line of "Edit Search" while it reads the files of the form (ui/EditWait.vue): it comes after a moment, a screen reader is
+// The line of "Edit Search" while it reads the files of the form or "Load settings…" a settings file (ui/FileWait.vue): it comes after a moment, a screen reader is
 // told once, and it goes with the wait. tests/e2e/dead-share.spec.ts shows it on the page.
 import { nextTick, shallowReactive } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { told } from '../../src/ui/announcer';
-import EditWait from '../../src/ui/EditWait.vue';
+import FileWait from '../../src/ui/FileWait.vue';
 import { runSetup } from './support/component-setup';
 
 beforeEach(() => {
@@ -19,7 +19,7 @@ afterEach(() => {
 
 it('shows and tells nothing of a wait under 0.4 s, and a longer one once until it ends', async () => {
   const now = shallowReactive({ reading: true });
-  const { state, stop } = runSetup<{ readonly waited: boolean }>(EditWait, () => ({ reading: now.reading }));
+  const { state, stop } = runSetup<{ readonly waited: boolean }>(FileWait, () => ({ reading: now.reading, says: 'Reading the files…', testid: 'results-edit' }));
   vi.advanceTimersByTime(399);
   now.reading = false;
   await nextTick();

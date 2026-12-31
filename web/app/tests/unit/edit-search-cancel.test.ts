@@ -413,6 +413,13 @@ it('gives a run back its search strategy file beside one that the words no longe
   expect(await isDone()).toBe(true);
   expect(form.draft.state.get().strategies.blastn).toBe(copy);
   expect(settings(form).message).toBeUndefined();
+  // The form does not have the file that does not answer any more: neither a search nor the next "Edit Search" waits for it.
+  const started = hasSettled(form.draft.submit());
+  await pause();
+  expect(await started()).toBe(true);
+  const again = hasSettled(form.files.edit(run));
+  await pause();
+  expect(await again()).toBe(true);
 });
 
 it.each([true, false])('waits for a search strategy file that is chosen while it reads another file (one that the form has read: %s), and asks about it once', async (isRead) => {

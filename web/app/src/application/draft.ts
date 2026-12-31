@@ -1969,7 +1969,9 @@ export class SearchDraft {
     if (plan.asksConffile) this.setConffile(undefined);
     if (plan.asksStrategy) this.setStrategy(undefined);
     else if (strategy !== undefined) {
-      // A copy already, which does not change the Subject: that is the run's now (`showSubjectOf`).
+      // A copy already, which does not change the Subject: that is the run's now (`showSubjectOf`). A file that it takes the place
+      // of, and that is still being read, is waited for no more.
+      this.nextGeneration(strategyTask(program));
       this.setNamedFile('strategies', strategy);
     }
     const { values, files, extra, queryFile, subjectSource, database, editedStrategies } = this.state.get();

@@ -1761,6 +1761,11 @@ details > summary {
   gap: 6px 8px;
 }
 
+/* "Load settings…" while it reads (FileWait). */
+.parameters-body > .format-progress {
+  margin: 6px 0 0;
+}
+
 /* What "Load settings…" and "Edit Search" say (SettingsMessage). */
 .settings-message {
   margin: 8px 0 0;

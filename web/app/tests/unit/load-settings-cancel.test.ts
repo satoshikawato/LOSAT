@@ -1,4 +1,4 @@
-// Cancel beside "Load settings…" (SearchSettingsFiles.cancelLoad, ui/StartCancel.vue): a settings file, or a file that it names, on
+// Cancel beside "Load settings…" (SearchSettingsFiles.cancelLoad, ui/FileWait.vue): a settings file, or a file that it names, on
 // a share that does not answer keeps no button of the form off. tests/e2e/dead-share.spec.ts shows it on the page.
 import { nextTick, shallowReactive } from 'vue';
 import type { ProgramId } from 'losat/domain';
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RunSnapshot } from '../../src/domain/run';
 import { SETTINGS_FORMAT, SETTINGS_SCHEMA } from '../../src/domain/settings-file';
 import { told } from '../../src/ui/announcer';
-import StartCancel from '../../src/ui/StartCancel.vue';
+import FileWait from '../../src/ui/FileWait.vue';
 import { runSetup } from './support/component-setup';
 import { DiskFile } from './support/disk-file';
 import { fasta, folderFile, settingsForm, type SettingsForm } from './support/settings-form';
@@ -284,7 +284,7 @@ it('the Cancel of "Load settings" tells its own words, after 0.4 s', async () =>
   vi.useFakeTimers();
   vi.stubGlobal('document', { activeElement: null });
   const now = shallowReactive({ starting: true });
-  const { stop } = runSetup(StartCancel, () => ({ starting: now.starting, says: 'Loading settings…' }));
+  const { stop } = runSetup(FileWait, () => ({ reading: now.starting, says: 'Loading settings…', testid: 'settings' }));
   vi.advanceTimersByTime(400);
   await nextTick();
   await nextTick();

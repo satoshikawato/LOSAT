@@ -34,7 +34,7 @@ import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import { runProgramText } from './run-phase';
-import EditWait from './EditWait.vue';
+import FileWait from './FileWait.vue';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
 import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
@@ -487,7 +487,7 @@ function clearFilters(): void {
             >
               Download All
             </button>
-            <EditWait :reading="editReading" @cancel="emit('cancel-edit')" @focus-lost="focusEditSearch" />
+            <FileWait :reading="editReading" says="Reading the files…" testid="results-edit" @cancel="emit('cancel-edit')" @focus-lost="focusEditSearch" />
             <ul v-if="state.phase === 'ready' && loaded && downloadsOpen" :id="downloadsId" ref="downloadsList" class="download-list" data-testid="results-download-menu">
               <li v-for="item in downloads" :key="item.key">
                 <button type="button" :data-testid="item.testid" :disabled="item.disabled" @click="download(item)">{{ item.label }}</button>

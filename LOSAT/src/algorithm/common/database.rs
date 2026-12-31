@@ -7008,9 +7008,8 @@ pub(crate) struct ParsedShown {
 /// that reads the subject's Bioseq (`report::tabular::TabularSpec::light_length`: NCBI looks that
 /// length up apart, by the Seq-align id), and `search_identities`, a table that prints identities
 /// that the program counts on the search's letters (`report::tabular::prints_identities`):
-/// TBLASTN's alone, whose tables without rows and records count them as the search did, and so
-/// count them again on a holder's letters where they differ
-/// (`tblastn::database::ReportedSubjects::recounted`).
+/// TBLASTN's alone, whose tables without rows count them as the search did, and so count them
+/// again on a holder's letters where they differ (`tblastn::database::ReportedSubjects::recounted`).
 /// BLASTN's, BLASTX's and TBLASTX's tables count them on the rows of the letters that the reports
 /// read, and BLASTP recounts them on the holder's letters
 /// (`blastp::blast_engine::report_prep::HeldLetters`), as NCBI counts them on the holder's.
@@ -7598,7 +7597,7 @@ impl<'d> ShownHolders<'d> {
     }
 
     /// Whether the sequences `ordinal` and `other` have the same letters (TBLASTN's pairwise
-    /// reports and its tables that print identities count a holder's identities
+    /// reports and its tables that print identities without rows count a holder's identities
     /// again where they differ, `tblastn::database::ReportedSubjects::recounted`): the same
     /// length and the same letters as NCBI's data loader gives them. Of a nucleotide whose last
     /// slices read past ambiguity data shorter than their count, the reports read only the bases

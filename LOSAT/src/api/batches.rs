@@ -621,15 +621,21 @@ impl Batches<'_> {
     /// [`take_columns`](Self::take_columns) gives those that the batch's records do not hold
     /// ([`Column::in_record`](super::Column::in_record)). A value is the text or the number of its
     /// column in the command line's `-outfmt "6 std <columns>"`, and the batches are those of a
-    /// search without columns, with three exceptions:
+    /// search without columns, with these exceptions:
     ///
     /// - A batch fails where that report fails: `sallacc`, for example, where a definition line of
     ///   a subject has no Seq-id.
-    /// - `Batch::diagnostics` has that report's warnings: the one of a taxonomy name without a
-    ///   taxonomy database (`taxdb`).
-    /// - `qcovs` and `qcovus` can be refused for a query that finds two sequences with matching
-    ///   ids, where only a later batch shows that they are copies of one record; the command
-    ///   line, which searches all queries in one run, writes them.
+    /// - `Batch::diagnostics` has that report's messages too: the warning of a taxonomy name
+    ///   without a taxonomy database (`taxdb`), for example, or NCBI's messages about a title with
+    ///   a character that is not printable, for each row that reads the definition line.
+    /// - The command line searches all queries in one run, a batch only its own. In a batch after
+    ///   the first, a value can differ where a database sequence has the generated id of a query
+    ///   (`Query_2`) or the id of another sequence. `qcovs` and `qcovus` can be refused for a query
+    ///   that finds two sequences with matching ids, where only a later batch shows that they are
+    ///   copies of one record.
+    /// - Two inputs that only a caller can make fail a batch: a taxonomy database whose super
+    ///   kingdom holds a tab, where two columns may show it, and a query record with a tab in its id
+    ///   beside a database title with a character that is not printable, where a column shows the id.
     ///
     /// `sscinames` and `scomnames` have an entry for each taxid, `N/A` where it has no name, as
     /// the report has with `staxids` beside them. A subject that the report cannot look up has the
@@ -971,6 +977,8 @@ impl Batches<'_> {
                 Ok(values) => asked.values = Some(values),
                 Err(error) => {
                     self.failed_diagnostics = bytes;
+                    self.failed_query_messages =
+                        in_the_inputs(finished.query_messages, range.start);
                     return Err(error);
                 }
             }

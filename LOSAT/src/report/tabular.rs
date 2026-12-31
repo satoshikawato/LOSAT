@@ -361,18 +361,17 @@ pub fn reads_subject(spec: Option<&TabularSpec>, program: crate::blastinput::app
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
 /// Whether a tabular report of `spec` (`None`: the default fields) prints identities (`nident`,
-/// `pident`, `mismatch`), which NCBI counts on the letters of the subject's Bioseq and TBLASTN's
-/// tables on the search's (`common::database::HolderTables::search_identities`, which
-/// `ShownHolders::shown` reads for a holder of other letters). With the rows (`TabularNeeds::rows`)
-/// a table counts the rows' letters, but the call's records show these counts as well, the same
-/// for every field list.
+/// `pident`, `mismatch`) without its rows (none of the fields of `TabularNeeds::rows`), which
+/// NCBI counts on the letters of the subject's Bioseq and TBLASTN's tables then on the search's
+/// (`common::database::HolderTables::search_identities`, which `ShownHolders::shown` reads for a
+/// holder of other letters); with the rows they count the rows' letters.
 pub fn prints_identities(spec: Option<&TabularSpec>) -> bool {
     spec.is_none_or(|spec| {
         spec.has_any(&[
             TabularField::NumIdentical,
             TabularField::PercentIdentical,
             TabularField::Mismatches,
-        ])
+        ]) && !spec.needs().rows
     })
 }
 

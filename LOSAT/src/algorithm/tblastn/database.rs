@@ -1245,11 +1245,11 @@ pub(super) struct ReportedSubjects {
     /// Whether the search is gapped: the Seq-aligns that NCBI's prefetch counts are one for each
     /// HSP, else one for each subject (`seq_aligns_of`).
     pub(super) gapped: bool,
-    /// The ranks (ascending) of the subjects whose holders' records the pairwise reports, or the
-    /// tables that print identities (`shared::HolderTables::search_identities`),
-    /// write with other letters than the subjects' (`ShownHolders::shown`): their identities are
-    /// counted again on the holder's letters (`stage_e_report::recount_shown_counts`), and the
-    /// stores are kept for it.
+    /// The ranks (ascending) of the subjects whose holders' records the pairwise reports, the
+    /// tables that print identities without rows (`shared::HolderTables::search_identities`) or
+    /// the library's records (`ReportReading::records`) write with other letters than the
+    /// subjects' (`ShownHolders::shown`): their identities are counted again on the holder's
+    /// letters (`stage_e_report::recount_shown_counts`), and the stores are kept for it.
     pub(super) recounted: Vec<usize>,
     /// The records that the reports of some query batches only write for a subject, ascending by
     /// rank (line DBID hlb step 2e): the other batches write another record of it, as NCBI's
@@ -2257,10 +2257,12 @@ pub(super) fn reported_subjects(
                 let taxdb =
                     shown.pairwise && *taxdb_found.get_or_insert_with(|| database.db.taxdb_found());
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
-                // Outfmt 0 to 4 and the tables that print the search's identities
+                // Outfmt 0 to 4 and the tables that print the search's identities without rows
                 // (`HolderTables::search_identities`) count them again on the holder's letters
-                // (`recounted`), as NCBI counts them on the letters of the Bioseq it writes.
-                let recounts = shown.pairwise || shown.holder_tables.search_identities;
+                // (`recounted`), as NCBI counts them on the letters of the Bioseq it writes; so do
+                // the library's records, which are then the same beside every report.
+                let recounts =
+                    shown.pairwise || shown.holder_tables.search_identities || reading.records;
                 // The reports that list the subject, read only where the call's reports are of
                 // more than one scope and one holds an entry for it (`HitLoads::record_scopes`).
                 let listing = hitlists
@@ -2709,6 +2711,8 @@ pub(super) struct ReportReading<'a, 'f> {
     pub(super) gapped: bool,
     /// The queries' scopes that find a query for a subject (`scope_finds`).
     pub(super) seen: crate::report::query_bioseq::FoundFrom<'a>,
+    /// Whether the call hands over its records (`ReportOutputs::hits`), the library's.
+    pub(super) records: bool,
 }
 
 /// What the query batches `batches` of the final hit lists `hitlists` (subjects named by ordinal
@@ -2733,6 +2737,7 @@ fn report_loads(
         pairwise,
         gapped,
         seen,
+        records: _,
     } = reading;
     let format = formats.prefetch.loads;
     let titled = |ordinal: usize| match titles.get(&u32::try_from(ordinal).ok()?) {

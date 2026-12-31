@@ -53,10 +53,12 @@ impl Column {
         self.0.name()
     }
 
-    /// Whether every [`HspRecord`](super::HspRecord) holds the value, as a field or as a method
+    /// Whether an [`HspRecord`](super::HspRecord) holds the value, as a field or as a method
     /// ([`percent_identity`](super::HspRecord::percent_identity),
     /// [`percent_positives`](super::HspRecord::percent_positives)). The other columns come from
-    /// [`ColumnValues`].
+    /// [`ColumnValues`]. In two cases the report's row has other values than the record: an HSP of
+    /// the length 0 (`-ungapped`), and a subject that the report cannot look up, whose row has no
+    /// counts.
     pub fn in_record(self) -> bool {
         matches!(
             self.0,
@@ -101,15 +103,14 @@ impl Column {
     }
 
     /// The part of a search from which the text may get a tab; `None` for text without one.
+    /// The titles have none: a caller's subject record has `N/A`, and the reports refuse a
+    /// database's title with such a byte or show it with another
+    /// (`common::database::check_reported_title`).
     fn tabs_from(self) -> Option<TabSource> {
         match self.0 {
             QuerySeqId | QueryAccession | QueryAccessionVersion => Some(TabSource::QueryId),
-            SubjectSeqId
-            | SubjectAccession
-            | SubjectAccessionVersion
-            | SubjectAllSeqIds
-            | SubjectAllAccessions => Some(TabSource::SubjectId),
-            SubjectTitle | SubjectAllTitles => Some(TabSource::SubjectTitle),
+            SubjectSeqId | SubjectAccession | SubjectAccessionVersion => Some(TabSource::SubjectId),
+            SubjectAllSeqIds | SubjectAllAccessions => Some(TabSource::EveryId),
             Btop => Some(TabSource::Letters),
             SubjectSuperKingdom | SubjectSuperKingdoms => Some(TabSource::Taxonomy),
             _ => None,
@@ -126,8 +127,9 @@ enum TabSource {
     /// The subject's id, as the query's. The reports refuse a database's id with such a byte or
     /// show it with another (`common::database::check_reported_title`).
     SubjectId,
-    /// The subject's title; a database's as its id.
-    SubjectTitle,
+    /// The ids of every definition line of the subject: its own, or the query's, whose record a
+    /// row shows where the scope finds the query by its generated id (`report::shown_bioseq`).
+    EveryId,
     /// The letters, which BLASTN writes as the record holds them.
     Letters,
     /// The super kingdom, the rest of its line of the taxonomy database after three tabs
@@ -136,7 +138,7 @@ enum TabSource {
 }
 
 /// Whether a source holds a tab in a call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tabs {
     No,
     /// Not known: a taxonomy database, a file whose sequence is the query.
@@ -172,12 +174,10 @@ impl TabSource {
             TabSource::QueryId if inputs.query_file.is_some() => Tabs::Unknown,
             TabSource::QueryId => Tabs::of(inputs.query.iter().any(id)),
             TabSource::SubjectId => Tabs::of(inputs.subject.iter().any(id)),
-            TabSource::SubjectTitle => Tabs::of(
-                inputs
-                    .subject
-                    .iter()
-                    .any(|record| holds(record.title()) || holds(record.local_id.as_bytes())),
-            ),
+            TabSource::EveryId => {
+                let of = |source: TabSource| source.tabs(program, inputs);
+                of(TabSource::QueryId).max(of(TabSource::SubjectId))
+            }
             TabSource::Letters => Tabs::of(
                 program == Program::Blastn
                     && [inputs.query, inputs.subject]
@@ -282,8 +282,7 @@ impl ColumnReport {
     /// that hold no tab there, then those that may.
     ///
     /// The fields of `std` are always there. With them the search is that of the default report
-    /// that a batch without columns writes: what it refuses, whether it counts identities again
-    /// (`report::tabular::prints_identities`), how it ends at a subject whose load throws
+    /// that a batch without columns writes: what it refuses, how it ends at a subject whose load throws
     /// (`FormatThrow`). `staxids` stands with `sscinames` and `scomnames`, which then have an entry
     /// for each taxid without a name (`report::tabular`'s `RowNames::of`).
     fn of(cut: &[Column], program: Program, inputs: &Inputs) -> Self {

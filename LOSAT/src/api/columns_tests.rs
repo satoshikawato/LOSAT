@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::{run_batches, run_collect, validate, HspRecord};
+use crate::api::{read_fasta, run_batches, run_collect, validate, HspRecord, Role};
 
 const PROTEIN: &[u8] = b"MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
 
@@ -98,12 +98,15 @@ fn the_comma_report_is_there_for_tabs_of_the_callers_records() {
         assert_eq!(of(&names, Blastn, query, None), [&*one]);
     }
     // One field alone may hold the tab.
-    let one = format!("6 qaccver saccver {numbers} qcovs stitle");
-    let report = report_of(&["stitle", "qcovs"], Blastp, &plain, Some(&in_title));
+    let one = format!("{std} qcovs btop");
+    let report = report_of(&["btop", "qcovs"], Blastn, &in_letters, None);
     assert_eq!(outfmts(&report), [&*one]);
     assert!(report.one_reading);
-    let one = format!("6 saccver {numbers} stitle qaccver");
-    assert_eq!(of(&["stitle"], Blastp, &in_id, None), [&*one]);
+    let one = format!("6 saccver {numbers} sseqid qaccver");
+    assert_eq!(of(&["sseqid"], Blastp, &in_id, None), [&*one]);
+    // A title that is written has no tab.
+    let one = format!("6 {numbers} stitle qaccver saccver");
+    assert_eq!(of(&["stitle"], Blastp, &plain, Some(&in_title)), [&*one]);
     // The letters: BLASTN alone writes them as they are.
     let one = format!("{std} staxid btop");
     assert_eq!(of(&["btop", "staxid"], Blastn, &in_letters, None), [&*one]);
@@ -125,8 +128,12 @@ fn the_comma_report_is_there_for_tabs_of_the_callers_records() {
         );
     }
     let safe = format!("qaccver {numbers}");
-    let two = both(&safe, "saccver stitle");
-    assert_eq!(of(&["stitle"], Blastp, &plain, Some(&in_id)), two);
+    let two = both(&safe, "saccver sseqid");
+    assert_eq!(of(&["sseqid"], Blastp, &plain, Some(&in_id)), two);
+    // Every id of a database sequence, which can be the query's.
+    let safe = format!("saccver {numbers}");
+    let two = both(&safe, "qaccver sallseqid");
+    assert_eq!(of(&["sallseqid"], Blastp, &in_id, None), two);
 }
 
 /// The reports of one search give the same answer for a subject whose load throws
@@ -344,6 +351,34 @@ fn a_tab_in_an_id_or_a_title_moves_no_value() {
     }
 }
 
+/// A database sequence that has the generated id of the query is shown as the query: every id of
+/// it is then the first word of the query's title, which may hold a tab.
+#[test]
+fn a_tab_of_a_query_shown_as_the_subject_moves_no_value() {
+    let bytes = std::fs::read("tests/db_search/of1/qid_q1.fa").unwrap();
+    let read = read_fasta(Program::Blastp, Role::Query, &bytes).unwrap();
+    let query = [FastaRecord::new("Query_1", b"q\tr one", read[0].seq())];
+    let search = validate(Program::Blastp, &[]).unwrap();
+    let inputs = Inputs::database(&query, "tests/db_search/of1/qid");
+    let whole = run_collect(&search, inputs, &["6 sallseqid"]).unwrap();
+    assert!(whole.reports[0].bytes.starts_with(b"q\tr\n"));
+    for names in [
+        &["sallseqid"][..],
+        &["sallacc"],
+        &["sallseqid", "staxid", "qcovs"],
+        &["sallseqid", "qseqid", "sallacc"],
+    ] {
+        let mut batches = run_batches(&search, inputs)
+            .unwrap()
+            .with_columns(Columns::parse(names).unwrap());
+        assert!(!batches.next().unwrap().unwrap().hsps.is_empty());
+        let values = batches.take_columns().unwrap();
+        for name in names.iter().filter(|name| name.starts_with("sall")) {
+            assert_eq!(text(name, &values)[0], b"q\tr", "{names:?} {name}");
+        }
+    }
+}
+
 /// BLASTN writes the letters of a caller's record as they are, a tab too, in `btop`; the batch is
 /// that of a search without columns, and the columns beside `btop` keep their values.
 #[test]
@@ -384,7 +419,8 @@ fn a_tab_among_the_letters_moves_no_value() {
         for &name in names {
             let own = match name {
                 "btop" => btop,
-                "stitle" => b"s\t1 title",
+                // A `-subject` record's title is not written.
+                "stitle" => b"N/A",
                 "sacc" => b"s\t1",
                 "qacc" => b"q",
                 _ => {

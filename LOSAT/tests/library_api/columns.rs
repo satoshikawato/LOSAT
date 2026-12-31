@@ -72,10 +72,17 @@ fn check_columns(
     assert_eq!(columns.iter().count(), names.len());
     let of_all = with_columns(&search, inputs, &columns);
     let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    // The rows of the HSPs of the length 0, whose score and counts the records have otherwise.
+    let mut empty = Vec::new();
     for (batch, values) in &of_all {
         diagnostics.extend_from_slice(&batch.diagnostics);
         for (at, hsp) in batch.hsps.iter().enumerate() {
-            report.extend_from_slice(hsp.raw_score.to_string().as_bytes());
+            let own = match hsp.length {
+                0 => "-".to_string(),
+                _ => hsp.raw_score.to_string(),
+            };
+            empty.push(hsp.length == 0);
+            report.extend_from_slice(own.as_bytes());
             for name in names {
                 report.push(b'\t');
                 match values.get(Column::from_name(name).unwrap()).unwrap() {
@@ -93,13 +100,26 @@ fn check_columns(
                 Some(ColumnData::Text(frames)) if frames.get(at) == Some(b"0/0") => 0.0,
                 _ => hsp.percent_positives(),
             };
-            report.extend_from_slice(format!("\t{ppos:.2}\n").as_bytes());
+            let ppos = match hsp.length {
+                0 => "-".to_string(),
+                _ => format!("{ppos:.2}"),
+            };
+            report.extend_from_slice(format!("\t{ppos}\n").as_bytes());
         }
     }
     let whole = cli(&format!("6 std score {} ppos", names.join(" ")));
     let rows: Vec<u8> = rows(&whole.stdout)
         .into_iter()
-        .flat_map(|row| after_std(&whole.stdout[row]).to_vec())
+        .enumerate()
+        .flat_map(|(at, row)| {
+            let row = after_std(&whole.stdout[row]);
+            if !empty.get(at).is_some_and(|empty| *empty) {
+                return row.to_vec();
+            }
+            let tab = |byte: &u8| *byte == b'\t';
+            let (first, last) = (row.iter().position(tab), row.iter().rposition(tab));
+            [b"-", &row[first.unwrap()..=last.unwrap()], b"-\n"].concat()
+        })
         .collect();
     assert!(
         report == rows,
@@ -155,7 +175,7 @@ fn after_std(row: &[u8]) -> &[u8] {
 }
 
 /// Every batch of a search with `columns`, and its columns. Each batch is that of the search
-/// without columns, but for the warning of a missing taxonomy database.
+/// without columns; its diagnostics hold those, and the messages of the columns' report.
 fn with_columns(
     search: &losat::api::Search,
     inputs: Inputs,
@@ -175,6 +195,14 @@ fn with_columns(
             .next()?
             .unwrap_or_else(|error| panic!("{context}: {error}"));
         let mut without = plain.next().unwrap().unwrap();
+        let mut lines = batch.diagnostics.split(|&byte| byte == b'\n');
+        for line in without.diagnostics.split(|&byte| byte == b'\n') {
+            assert!(
+                lines.any(|own| own == line),
+                "{context}: {}",
+                String::from_utf8_lossy(line)
+            );
+        }
         without.diagnostics.clone_from(&batch.diagnostics);
         assert!(without == batch, "{context}\n{without:?}\n{batch:?}");
         let values = batches.take_columns().unwrap();
@@ -184,6 +212,33 @@ fn with_columns(
     .collect();
     assert!(plain.next().is_none(), "{context}");
     all
+}
+
+/// The identities of TBLASTN's records are the same beside every report: those on the letters of
+/// the sequence that the reports show for an id that two database sequences share.
+#[test]
+fn the_records_identities_are_those_of_every_format() {
+    let query = std::fs::read(engine_tests("db_search/kb12i/pq6_ab.faa")).unwrap();
+    let database = engine_tests("db_search/kb12i/nv6");
+    let search = validate(Program::Tblastn, &["-evalue", "1e-5"]).unwrap();
+    let (query, _) = read_inputs(&search, &query, b"").unwrap();
+    let inputs = Inputs::database(&query, &database);
+    let counts = |outfmt: &str| -> Vec<usize> {
+        let whole = run_collect(&search, inputs, &[outfmt]).unwrap();
+        whole.hsps.iter().map(|hsp| hsp.num_ident).collect()
+    };
+    let default = counts("6");
+    assert!(default.contains(&5), "{default:?}");
+    for outfmt in [
+        "6 qseqid evalue",
+        "6 qseqid btop",
+        "6 std btop",
+        "0",
+        "5",
+        "11",
+    ] {
+        assert_eq!(counts(outfmt), default, "{outfmt}");
+    }
 }
 
 /// The columns change no record of a batch, and no search is refused for them that is taken

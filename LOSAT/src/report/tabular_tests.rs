@@ -2419,9 +2419,9 @@ fn a_table_reads_the_length_apart_and_prints_identities_by_its_fields() {
     assert!(!prints_identities(Some(&spec(
         "qseqid sseqid slen positive"
     ))));
-    // With the rows too: the records of a library call hold the counts whatever else is written.
-    assert!(prints_identities(Some(&spec("qseqid pident sseq"))));
-    assert!(prints_identities(Some(&spec("qseqid nident btop"))));
+    // With the rows, the identities are the rows' (line DBID hr-2c).
+    assert!(!prints_identities(Some(&spec("qseqid pident sseq"))));
+    assert!(!prints_identities(Some(&spec("qseqid nident btop"))));
 }
 
 // RG-KB 9b-2 (probe `K/kb/i9b2/probe`, NCBI BLAST+ 2.17.0): a row reads the subject's definition

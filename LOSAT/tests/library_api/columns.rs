@@ -10,6 +10,15 @@ const REPORT_COLUMNS: &str = "qseqid qgi qacc sseqid sallseqid sgi sallgi sacc s
      staxids ssciname scomname sblastname sskingdom sscinames scomnames sblastnames sskingdoms \
      frames btop qcovs qcovhsp qcovus stitle salltitles";
 
+/// The `losat` binary with this process's variables but LOSAT's own: the library's calls read NCBI's
+/// (`BLASTDB`, `BATCH_SIZE`) here too, so that both see the same environment.
+fn command_line() -> Command {
+    let mut command = crate::support::losat();
+    let own = |name: &std::ffi::OsStr| name.to_string_lossy().starts_with("LOSAT_");
+    command.envs(std::env::vars_os().filter(|(name, _)| !own(name)));
+    command
+}
+
 /// `check_columns` of every column of `REPORT_COLUMNS`.
 fn check_report_columns(
     program: Program,
@@ -50,7 +59,7 @@ fn check_columns(
         inputs = inputs.phi_pattern(bytes);
     }
     let cli = |outfmt: &str| {
-        let mut command = command(env!("CARGO_BIN_EXE_losat"));
+        let mut command = command_line();
         command.arg(program.name()).arg("-query").arg(query);
         match subject {
             Ok(path) => command.arg("-subject").arg(path),
@@ -519,7 +528,7 @@ fn columns_of_a_subject_whose_load_throws_in_a_child() {
                 report.push(b'\n');
             }
         }
-        let output = command(env!("CARGO_BIN_EXE_losat"))
+        let output = command_line()
             .args([program.name(), "-query", &query, "-db", &db])
             .args(options)
             .args(["-outfmt", &format!("6 std {}", names.join(" "))])
@@ -575,7 +584,7 @@ fn a_definition_line_without_a_seq_id_fails_sallacc_alone() {
     assert!(plain.next().unwrap().is_ok());
     assert!(batches.take_columns().is_none());
     assert!(batches.next().is_none());
-    let output = command(env!("CARGO_BIN_EXE_losat"))
+    let output = command_line()
         .args([program.name(), "-query", &query, "-db", &db])
         .args(options)
         .args(["-outfmt", "6 std btop sallacc"])

@@ -17,14 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::support::dbcmd::run_dir;
+use crate::support::dbfiles::fnv1a64;
 use crate::support::{clean, scratch};
-
-/// The 64-bit FNV-1a hash of `bytes` (the fixture's `file_fnv1a64`).
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
 
 /// One row: blastdbcmd on `db/p4` with a prefix of `prefix` bytes, its JSON to standard output
 /// (`std`) or `-out` in `dir`, which is `/dev/full` (`limit` "full") or a file of at most `limit`

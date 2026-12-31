@@ -27,8 +27,12 @@ fn opaque_equal_endpoint_hsps() -> (BlastnHsp, BlastnHsp) {
     let s_ops = vec![GapEditOp::Sub(22)];
     let opaque_query = [1u8; 22];
     let opaque_subject = [1u8; 22];
-    let g_stats = stats_from_edit_ops(&opaque_query, &opaque_subject, 0, 0, &g_ops);
-    let s_stats = stats_from_edit_ops(&opaque_query, &opaque_subject, 0, 0, &s_ops);
+    let stats = |ops: &[GapEditOp], length: usize| {
+        let (matches, mismatches, gap_opens, gap_letters) =
+            stats_from_edit_ops(&opaque_query, &opaque_subject, 0, 0, ops);
+        (matches, mismatches, gap_opens, gap_letters, length)
+    };
+    let (g_stats, s_stats) = (stats(&g_ops, 23), stats(&s_ops, 22));
 
     let make_hsp = |gap_info: Vec<GapEditOp>,
                     (matches, mismatches, gap_opens, _gap_letters, align_length): (
@@ -64,6 +68,35 @@ fn opaque_equal_endpoint_hsps() -> (BlastnHsp, BlastnHsp) {
     };
 
     (make_hsp(g_ops, g_stats), make_hsp(s_ops, s_stats))
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-818
+/// The counts of an edit script with a mismatch, a gap in each sequence and a last run one letter
+/// longer than the sequences: that letter counts in the length only.
+#[test]
+fn the_identity_test_counts_letters_and_gaps() {
+    let (mut hsp, _) = opaque_equal_endpoint_hsps();
+    let query = [0u8, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2];
+    let subject = [0u8, 1, 1, 3, 0, 3, 1, 2, 3, 1, 2];
+    hsp.internal_q_offset_0 = 0;
+    hsp.internal_s_offset_0 = 0;
+    hsp.gap_info = Some(vec![
+        GapEditOp::Sub(5),
+        GapEditOp::Del(1),
+        GapEditOp::Sub(3),
+        GapEditOp::Ins(1),
+        GapEditOp::Sub(3),
+    ]);
+    let query = ContextQuery {
+        buf: &query,
+        start: 0,
+        len: 11,
+    };
+    assert!(!blast_hsp_test_identity_and_length(
+        &mut hsp, query, &subject, 0.0
+    ));
+    let counts = (hsp.num_ident, hsp.mismatch, hsp.gapopen, hsp.length);
+    assert_eq!(counts, (9, 1, 2, 13));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2480-2535

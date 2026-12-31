@@ -14,7 +14,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:637-669
 
-use super::super::alignment::ContextQuery;
+use super::super::alignment::{stats_from_edit_ops, ContextQuery};
 use super::super::hsp::{adjust_blastn_offsets, BlastnHsp};
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
 use super::super::tracing as blastn_trace;
@@ -784,58 +784,6 @@ fn trace_common_endpoint_purge_decision(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1060-1068 (BLASTNA_SIZE usage)
 const BLASTNA_SIZE: usize = 16;
 
-/// Compute alignment stats from a gap edit script.
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-818 (identity counting)
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1055-1074 (gap counts)
-fn stats_from_edit_ops(
-    q_seq: &[u8],
-    s_seq: &[u8],
-    q_start: usize,
-    s_start: usize,
-    edit_ops: &[GapEditOp],
-) -> (usize, usize, usize, usize, usize) {
-    let mut matches = 0usize;
-    let mut mismatches = 0usize;
-    let mut gap_opens = 0usize;
-    let mut gap_letters = 0usize;
-    let mut align_length = 0usize;
-
-    let mut qi = q_start;
-    let mut si = s_start;
-
-    for op in edit_ops {
-        let num = op.num() as usize;
-        align_length += num;
-        match *op {
-            GapEditOp::Sub(_) => {
-                for _ in 0..num {
-                    if qi < q_seq.len() && si < s_seq.len() {
-                        if q_seq[qi] == s_seq[si] {
-                            matches += 1;
-                        } else {
-                            mismatches += 1;
-                        }
-                    }
-                    qi += 1;
-                    si += 1;
-                }
-            }
-            GapEditOp::Del(_) => {
-                gap_opens += 1;
-                gap_letters += num;
-                si += num;
-            }
-            GapEditOp::Ins(_) => {
-                gap_opens += 1;
-                gap_letters += num;
-                qi += num;
-            }
-        }
-    }
-
-    (matches, mismatches, gap_opens, gap_letters, align_length)
-}
-
 /// Update identity/length stats and apply Blast_HSPTestIdentityAndLength filtering.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:656-663
@@ -856,27 +804,29 @@ pub fn blast_hsp_test_identity_and_length(
     let q_offset = query_nomask.at(hit.internal_q_offset_0);
     let s_offset = hit.internal_s_offset_0;
 
-    let (matches, mismatches, gap_opens, _gap_letters, align_length) =
-        if let Some(ref ops) = hit.gap_info {
-            stats_from_edit_ops(q_seq, s_seq, q_offset, s_offset, ops)
-        } else {
-            // Ungapped fallback (N.B. not expected for BLASTN reevaluation path).
-            let align_length = (hit.internal_q_end_0 - hit.internal_q_offset_0).max(0) as usize;
-            let mut matches = 0usize;
-            let mut mismatches = 0usize;
-            for i in 0..align_length {
-                let qi = q_offset.saturating_add(i);
-                let si = s_offset.saturating_add(i);
-                if qi < q_seq.len() && si < s_seq.len() {
-                    if q_seq[qi] == s_seq[si] {
-                        matches += 1;
-                    } else {
-                        mismatches += 1;
-                    }
+    let (matches, mismatches, gap_opens, align_length) = if let Some(ref ops) = hit.gap_info {
+        let (matches, mismatches, gap_opens, _) =
+            stats_from_edit_ops(q_seq, s_seq, q_offset, s_offset, ops);
+        let align_length = ops.iter().map(|op| op.num() as usize).sum();
+        (matches, mismatches, gap_opens, align_length)
+    } else {
+        // Ungapped fallback (N.B. not expected for BLASTN reevaluation path).
+        let align_length = (hit.internal_q_end_0 - hit.internal_q_offset_0).max(0) as usize;
+        let mut matches = 0usize;
+        let mut mismatches = 0usize;
+        for i in 0..align_length {
+            let qi = q_offset.saturating_add(i);
+            let si = s_offset.saturating_add(i);
+            if qi < q_seq.len() && si < s_seq.len() {
+                if q_seq[qi] == s_seq[si] {
+                    matches += 1;
+                } else {
+                    mismatches += 1;
                 }
             }
-            (matches, mismatches, 0usize, 0usize, align_length)
-        };
+        }
+        (matches, mismatches, 0usize, align_length)
+    };
 
     hit.length = align_length;
     hit.mismatch = mismatches;

@@ -1306,8 +1306,8 @@ pub(super) type ErrorCell = std::sync::Mutex<Option<(ErrorAt, anyhow::Error)>>;
 /// subject by ordinal id, or an earlier chunk of the same subject), so that the error reported is
 /// the first the one-thread search meets whatever order the threads take. The one-thread loop stops
 /// a subject at its first score past the limit, while the threads search a batch of its chunks
-/// before they merge them, so the out-of-memory report of a later chunk can come first; by subject alone the
-/// report of such a subject would change with the thread count. No two different errors have one
+/// before they merge them, so the out-of-memory report of a later chunk can come first; by subject
+/// alone the report of such a subject would change with the thread count. No two different errors have one
 /// `ErrorAt`: a full list's chunk is not merged (its list is empty), a failed read ends the subject
 /// before its chunks, and a subject's chunks start at increasing offsets, but for hard ranges that
 /// start in one byte of packed letters (`next_hard_chunk`), where every chunk but the last holds

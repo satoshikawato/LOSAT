@@ -196,6 +196,58 @@ test('Cancel beside "Starting…" ends the start of a search whose list lies on 
   await waitStatus(page, 1, 'completed');
 });
 
+const settingsText = (evalue: string, ...options: readonly string[]) =>
+  JSON.stringify({ format: 'LOSAT Web search settings', schema: 1, program: 'blastn', options: ['-evalue', evalue, ...options], threads: 'auto' });
+
+test('Cancel beside "Load settings…" ends the wait for a settings file, or a file that it names, on a share that does not answer', async ({ page }, info) => {
+  await openSearch(page);
+  await program(page, 'blastn');
+  await openParameters(page);
+  const evalue = page.getByTestId('param-evalue');
+  await evalue.fill('3');
+  const button = page.getByTestId('settings-load');
+  const cancel = page.getByTestId('settings-cancel');
+  const load = async (name: string, text: string) => {
+    await button.focus();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+    await chooser.setFiles(write(info, name, text, 0));
+  };
+  const cancelled = async () => {
+    await expect(cancel).toBeVisible();
+    await tabForward(page);
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(cancel).toHaveCount(0);
+    await expect(button).toBeFocused();
+    for (const id of ['settings-load', 'settings-save']) await expect(page.getByTestId(id)).not.toHaveAttribute('aria-disabled');
+    await expect(page.getByTestId('settings-message')).toHaveCount(0);
+    await expect(evalue).toHaveValue('3');
+  };
+  await holdReads(page, 'share.json');
+  await load('share.json', settingsText('1'));
+  await expect(cancel).toHaveText('Cancel');
+  await expect(page.getByTestId('announce-status')).toHaveText('Loading settings…');
+  await expect(button).toHaveAttribute('aria-disabled', 'true');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `overflow at ${width}`).toBe(false);
+    expect(await axeViolations(page, ['main']), `axe at ${width}`).toEqual([]);
+  }
+  await cancelled();
+  await answer(page);
+  // The file in Additional options goes with its words, and is still being read when a settings file names it again.
+  await holdReads(page, 's.ss');
+  await page.getByTestId('param-extra').fill('-import_search_strategy s.ss');
+  await page.getByTestId('param-strategy-file').setInputFiles(write(info, 's.ss', 'x', 0));
+  await page.getByTestId('param-extra').fill('');
+  await load('named.json', settingsText('1', '-import_search_strategy', 's.ss'));
+  await cancelled();
+  await load('local.json', settingsText('2'));
+  await expect(page.getByTestId('settings-message')).toHaveText('Loaded local.json.');
+  await expect(cancel).toHaveCount(0);
+  await expect(evalue).toHaveValue('2');
+});
+
 /** On a share that does not answer: no reading of a file whose name starts with "dead" ends, on the page or in a worker. */
 const DEAD_FILES = `(() => {
   const dead = new WeakSet();

@@ -23,9 +23,10 @@
   searched as it was when it was chosen, as the form shows it, and is read again beside the search as a FASTA file is: where it
   is another one on the disk by then, the search ends without results.
 - LOSAT Web: while "Run LOSAT" says "Starting…" for more than a moment, as with a file on a network share that does not answer,
-  a Cancel stands beside it. A search waits only for the files that it uses: not for one that was removed from the form, for a
-  database when "FASTA sequences" is chosen, or for a file whose option was taken out. Files on such a share, once removed, no
-  longer keep the next ones at "Reading the records…".
+  a Cancel stands beside it, and beside "Load settings…" until the form is filled. A settings file on such a share kept that
+  button, "Save settings" and "Edit Search" off until a reload. A search waits only for the files that it uses: not for one that
+  was removed from the form, for a database when "FASTA sequences" is chosen, or for a file whose option was taken out. Files on
+  such a share, once removed, no longer keep the next ones at "Reading the records…".
 - npm package `losat`: a run can be told what the page read of a file (`DirectoryFile.blocks`, made with `blockMark`). `run`,
   `runTool` and `validateTool` then reject with a `RunFileChangedError`, whose `cause` is the browser's error where it gave
   one, when the file has other bytes or cannot be read any more.

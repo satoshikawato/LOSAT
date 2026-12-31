@@ -56,6 +56,8 @@ export interface SearchSettingsState {
   readonly message?: SettingsMessage;
   /** A file is being read, or the form filled. */
   readonly busy: boolean;
+  /** "Load settings" reads its file, or waits for one that the file names: `cancelLoad` ends that until the form is filled. */
+  readonly reading?: true;
   /** An "Edit Search" reads what of the form it would replace, which takes a second for hundreds of MB, or waits for the answer. */
   readonly asking?: true;
   /** "Edit Search" waits for the answer (`answer`). */
@@ -92,6 +94,8 @@ export class SearchSettingsFiles {
   private answered?: (replace: boolean) => void;
   /** Ends the wait of an "Edit Search" that reads (`cancelEdit`). */
   private reading?: AbortController;
+  /** Ends a "Load settings" that has not begun to fill the form (`cancelLoad`). */
+  private loading?: AbortController;
 
   constructor(private readonly deps: SearchSettingsDeps) {
     deps.draft.state.subscribe(({ unavailable }) => {
@@ -113,17 +117,27 @@ export class SearchSettingsFiles {
     }
   }
 
-  /** "Load settings": a settings file's conditions into the form; a file that is not one changes nothing. `signal` ends its readings. */
-  async load(file: File, signal?: AbortSignal): Promise<void> {
+  /** "Load settings": a settings file's conditions into the form; a file that is not one changes nothing. */
+  async load(file: File): Promise<void> {
     let stopped: number | undefined;
     await this.work('file', `${file.name} was not loaded: `, async () => {
-      const read: SettingsRead =
-        file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await untilAborted(file.arrayBuffer(), signal)));
-      if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
-      const applied = await this.deps.draft.applySettings(read.settings, { ...this.applyOptions(), ...(signal === undefined ? {} : { signal }) });
-      stopped = applied.stopped;
-      this.loaded = { from: 'file', name: file.name, inputs: [], late: [], notApplied: applied.notApplied, stopped: stoppedText(stopped) };
-      return loadedMessage(this.loaded);
+      const { signal } = (this.loading = new AbortController());
+      this.state.set({ ...this.state.get(), reading: true });
+      try {
+        const read: SettingsRead =
+          file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await untilAborted(file.arrayBuffer(), signal)));
+        if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
+        const applied = await this.deps.draft.applySettings(read.settings, { ...this.applyOptions(), signal, filling: () => this.readingEnded() });
+        stopped = applied.stopped;
+        this.loaded = { from: 'file', name: file.name, inputs: [], late: [], notApplied: applied.notApplied, stopped: stoppedText(stopped) };
+        return loadedMessage(this.loaded);
+      } catch (error) {
+        // The user cancelled it: there is nothing to say.
+        if (signal.aborted) return undefined;
+        throw error;
+      } finally {
+        this.readingEnded();
+      }
     });
     if (stopped !== undefined) await this.savedPart(stopped);
   }
@@ -213,6 +227,18 @@ export class SearchSettingsFiles {
     if (message === undefined || message.kind === 'error' || message.saved === true) return;
     this.loaded = { ...this.loaded, stopped: `${this.loaded.stopped} What was saved stays for Continue.` };
     this.update(busy, loadedMessage(this.loaded));
+  }
+
+  /** Ends a "Load settings" that still reads: the form stays as it is, and what its disk answers later is not looked at. */
+  cancelLoad(): void {
+    this.loading?.abort();
+  }
+
+  /** "Load settings" fills the form, or has ended: there is nothing to cancel. */
+  private readingEnded(): void {
+    delete this.loading;
+    const { reading, ...rest } = this.state.get();
+    if (reading === true) this.state.set(rest);
   }
 
   /** Ends an "Edit Search" that still reads: the form stays as it is. Its question is answered with `answer`. */

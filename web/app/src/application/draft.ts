@@ -269,8 +269,10 @@ export type ApplyOptions = {
   readonly maxThreads: number;
   /** The taxonomy ID whose WindowMasker counts are being downloaded (`CountsLoader.downloading`). */
   readonly downloading: () => number | undefined;
-  /** Ends the wait for the files that the settings name, before the form is changed: the call then rejects with its reason. */
+  /** Ends the wait for the engine and for the files that the settings name, with the form as it was: the call rejects with its reason. */
   readonly signal?: AbortSignal;
+  /** Called as the form begins to change: `signal` ends nothing from here on. */
+  readonly filling?: () => void;
 } & (
   | { readonly run?: never; readonly inputs?: never }
   | { readonly run: RunSnapshot; readonly inputs: RunInputs }
@@ -1998,7 +2000,7 @@ export class SearchDraft {
   applySettings(settings: SearchSettings, options: ApplyOptions): Promise<AppliedSettings> {
     // A search that is being started takes the form as it was at the press; one started from now on waits for these settings.
     const { submission } = this;
-    const work = this.applying.then(() => submission).then(() => this.apply(settings, options));
+    const work = untilAborted(this.applying.then(() => submission), options.signal).then(() => this.apply(settings, options));
     this.applying = work.catch(() => undefined);
     return work;
   }
@@ -2007,11 +2009,11 @@ export class SearchDraft {
     const { program } = settings;
     const { run } = options;
     if (!this.described.has(program)) void this.loadDescription(program);
-    const description = this.described.get(program) ?? (await this.descriptions.get(program)!);
+    const description = this.described.get(program) ?? (await untilAborted(this.descriptions.get(program)!, options.signal));
     // The settings may name a database of the folder that is being read.
     const names = (flag: string) => settings.options.some((word) => word === flag || word.startsWith(`${flag}=`));
     await this.filesRead({ program, database: names(DB_FLAG), filteringDb: names(FILTERING_DB_FLAG), strategy: names(STRATEGY_FLAG) }, options.signal);
-    options.signal?.throwIfAborted();
+    options.filling?.();
 
     // From here to the last change of the form nothing is waited for: what can fail fails before the first one.
     const before = this.state.get();

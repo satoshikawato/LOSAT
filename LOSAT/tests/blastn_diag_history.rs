@@ -438,7 +438,7 @@ fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
         &[
             TINY.as_bytes(),
             &first,
-            dense[0][..2000].as_bytes(),
+            &dense[0].as_bytes()[..2000],
             &second,
         ],
     );

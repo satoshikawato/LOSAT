@@ -406,6 +406,8 @@ impl MappedRows<'_> {
 }
 
 impl PssmRows for MappedRows<'_> {
+    const ANY_SCORE: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         match self.rows.get(pos) {

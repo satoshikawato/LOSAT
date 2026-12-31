@@ -19,20 +19,21 @@
 //!   point from 0, the drop test after each letter, no `score <= 0` test. The first `prefix`
 //!   letters of that walk are the word's (`c`, `b`, `a`, the scores read above, at the same rows
 //!   and letters), then `min(s, q)` letters before the word; the same additions in the same order,
-//!   the same strict `>` for the best, the same stop (`ungapped::WalkScore`, which every walk
-//!   shares). The walk reads only physical rows (`PssmRows::row`), as the reference's.
+//!   the same strict `>` for the best, the same stop. The walk reads only physical rows
+//!   (`PssmRows::row`), as the reference's.
 //! * Right walk and result. `pssm_extend_right` from the turning point with the left walk's best,
 //!   only where the left walk reached the first hit (`left >= s_turn - first_end`); the score is
 //!   the right walk's best, never below the left one's from which it starts, or the left one's
 //!   where it does not walk: the larger of the two, as the reference's.
+//! * Scores of any size (`PssmRows::ANY_SCORE`). The word's sums are 64 bits; the walks' are
+//!   `Int4`, and where one of those did not hold (`ungapped::Sum::held`) the pair is extended again
+//!   by `pssm_extend_two_hit_exact`.
 
 use std::sync::OnceLock;
 
 use crate::algorithm::blastp::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
 use crate::algorithm::pssm_search::rows::PssmRows;
-use crate::algorithm::pssm_search::ungapped::{
-    fall_limit, int4_score, pssm_extend_right, WalkScore,
-};
+use crate::algorithm::pssm_search::ungapped::{pssm_extend_right, pssm_extend_two_hit_exact, Sum};
 use crate::seqdb::rps::RPS_WORDSIZE;
 
 /// LOSAT_X_RPSPAIR: a strict-set switch (`utils/xswitch.rs`), read once per process.
@@ -70,31 +71,38 @@ pub(super) fn extend_pair<R: PssmRows>(
     };
     let q_turn = q + prefix;
     let s_turn = s + prefix;
-    let limit = fall_limit(dropoff);
-    let mut score = WalkScore::from_best(0);
+    let limit = <i32 as Sum>::limit(dropoff);
+    let mut score = 0i32;
+    let mut best = 0i32;
     let mut start = s_turn;
     'left: {
         if prefix == 3 {
-            if score.add(c) {
+            score = score.plus(c);
+            if score > best {
+                best = score;
                 start = s + 2;
             }
-            if score.fall >= limit {
+            if score.below(best) >= limit {
                 break 'left;
             }
         }
         if prefix >= 2 {
-            if score.add(b) {
+            score = score.plus(b);
+            if score > best {
+                best = score;
                 start = s + 1;
             }
-            if score.fall >= limit {
+            if score.below(best) >= limit {
                 break 'left;
             }
         }
         if prefix != 0 {
-            if score.add(a) {
+            score = score.plus(a);
+            if score > best {
+                best = score;
                 start = s;
             }
-            if score.fall >= limit {
+            if score.below(best) >= limit {
                 break 'left;
             }
         }
@@ -105,48 +113,53 @@ pub(super) fn extend_pair<R: PssmRows>(
         let mut pos = q;
         let mut cursor = s;
         for &[earlier, later] in pairs.iter().rev() {
-            if score.add(rows.row(pos - 1)[usize::from(later)]) {
+            score = score.plus(rows.row(pos - 1)[usize::from(later)]);
+            if score > best {
+                best = score;
                 start = cursor - 1;
             }
-            if score.fall >= limit {
+            if score.below(best) >= limit {
                 break 'left;
             }
             pos -= 2;
             cursor -= 2;
-            if score.add(rows.row(pos)[usize::from(earlier)]) {
+            score = score.plus(rows.row(pos)[usize::from(earlier)]);
+            if score > best {
+                best = score;
                 start = cursor;
             }
-            if score.fall >= limit {
+            if score.below(best) >= limit {
                 break 'left;
             }
         }
         if let Some(&letter) = tail.first() {
-            if score.add(rows.row(pos - 1)[usize::from(letter)]) {
+            score = score.plus(rows.row(pos - 1)[usize::from(letter)]);
+            if score > best {
+                best = score;
                 start = cursor - 1;
             }
         }
     }
+    let exact = || pssm_extend_two_hit_exact(rows, subject, first_end, s_off, q_off, dropoff, 3);
+    if !<i32 as Sum>::held(best, score.below(best), limit) {
+        return exact();
+    }
     let left = (s_turn - start) as i32;
     let right_extend = left >= s_turn as i32 - first_end;
-    // (The walk to the right starts from the left one's best and never ends below it.)
     let (best, right, last) = if right_extend {
-        pssm_extend_right(
-            rows,
-            subject,
-            s_turn as i32,
-            q_turn as i32,
-            dropoff,
-            score.best,
-        )
+        match pssm_extend_right(rows, subject, s_turn as i32, q_turn as i32, dropoff, best) {
+            Some(walk) => walk,
+            None => return exact(),
+        }
     } else {
-        (score.best, 0, s_turn as i32)
+        (best, 0, s_turn as i32)
     };
     BlastpTwoHitUngappedResult {
         ungapped_data: BlastpUngappedData {
             q_start: q_turn as i32 - left,
             s_start: start as i32,
             length: left + right,
-            score: int4_score(best),
+            score: best,
         },
         right_extend,
         s_last_off: last,

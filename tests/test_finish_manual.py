@@ -74,6 +74,16 @@ class FinishManual(unittest.TestCase):
         self.describe("programs/two.md", FIRST)
         self.refused("is that of start.md too")
 
+    def test_a_link_with_a_title_is_a_page_too(self):
+        (self.src / "SUMMARY.md").write_text('[Start](start.md)\n\n- [Two](programs/two.md "tip")\n')
+        self.assertEqual(self.finish(), [])
+        self.assertIn(SECOND, self.built("programs/two.html"))
+
+    def test_a_page_that_the_list_misses_is_refused(self):
+        (self.src / "SUMMARY.md").write_text("[Start](start.md)\n\n- [Two](<programs/two.md>)\n")
+        (self.book / "404.html").write_text(EMPTY_TAG)
+        self.refused("programs/two.html: SUMMARY.md lists its page in a form")
+
     def test_a_page_that_mdbook_did_not_write_so_is_refused(self):
         (self.book / "programs/two.html").write_text("<head></head>")
         self.refused("programs/two.html: not a page as mdbook build writes it")

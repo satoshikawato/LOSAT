@@ -20,9 +20,12 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-SUMMARY_LINK = re.compile(r"\]\(([^)\s]+\.md)\)")
+# As in check_manual_links.py, a link may have a title: [Page](page.md "title").
+SUMMARY_LINK = re.compile(r"\]\(([^)\s]+\.md)(?:\s+\"[^\"]*\")?\)")
 DESCRIPTION = re.compile(r"\A<!-- description: (\S.*\S) -->\n")
 EMPTY_TAG = '<meta name="description" content="">'
+# What mdBook writes beside the pages; no search result shows these.
+NO_PAGES = ("404.html", "print.html")
 # A search result shows about 160 characters; a shorter text than 70 says too little.
 SHORTEST, LONGEST = 70, 160
 
@@ -58,6 +61,10 @@ def finish(src: Path, book: Path, site_url: str) -> list[str]:
                 problems.append(f"{file}: not a page as mdbook build writes it, with {EMPTY_TAG} once")
                 continue
             written[path] = built.replace(EMPTY_TAG, tags)
+    for path in sorted(book.rglob("*.html")):
+        name = path.relative_to(book).as_posix()
+        if path not in written and name not in NO_PAGES and not problems and EMPTY_TAG in path.read_text(encoding="utf-8"):
+            problems.append(f"{name}: SUMMARY.md lists its page in a form that this script does not read; write [Title](page.md)")
     if problems:
         return problems
     for path, text in written.items():

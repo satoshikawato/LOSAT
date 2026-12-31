@@ -5,6 +5,10 @@
   file was only moved or deleted, or, in Chromium and WebKit, saved again with the same text. Only Firefox searches a file
   again that was put back as it was. Where a file cannot be read again for another reason (a busy disk, no memory), the
   search keeps its results, and they say "The file q.fa could not be checked for changes."
+- LOSAT Web: "Edit Search" keeps a file in the form only when the file is still the one that the run searched. Where the disk
+  takes longer than 15 seconds and the time of a slow disk (50 MB/s) to tell, the form gets the text that the run searched, and
+  says so: "The file q.fa could not be read in time, so the query is now the text that Run 1 searched. To use the file, remove
+  that text and choose it again."
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it was read, also
   while its run waits or reads the file; the run is then a failed one in Results, with the same sentence. In Firefox the
   database was made without the sequences appended since, or of the edited text, without a word. Of a file over 2.1 GB, which the

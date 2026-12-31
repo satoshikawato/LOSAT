@@ -18,7 +18,7 @@ import {
 import type { Downloader } from '../ports/download';
 import type { RunView } from './coordinator';
 import type { CountsLoader } from './counts';
-import type { AppliedSettings, RunInputs, SearchDraft, UnsearchedInput } from './draft';
+import type { AppliedSettings, LateInput, RunInputs, SearchDraft, UnsearchedInput } from './draft';
 import { stillLeftOut, type LeftOut } from './settings-plan';
 import { Store } from './store';
 
@@ -108,7 +108,7 @@ export class SearchSettingsFiles {
       if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
       const applied = await this.deps.draft.applySettings(read.settings, this.applyOptions());
       stopped = applied.stopped;
-      this.loaded = { from: 'file', name: file.name, inputs: [], notApplied: applied.notApplied, stopped: stoppedText(stopped) };
+      this.loaded = { from: 'file', name: file.name, inputs: [], late: [], notApplied: applied.notApplied, stopped: stoppedText(stopped) };
       return loadedMessage(this.loaded);
     });
     if (stopped !== undefined) await this.savedPart(stopped);
@@ -150,6 +150,7 @@ export class SearchSettingsFiles {
         from: 'run',
         name: `Run ${run.number}`,
         inputs: inputsToChoose(run, applied.missing),
+        late: this.lateInputs(inputs.late),
         notApplied: applied.notApplied,
         stopped: stoppedText(stopped),
       };
@@ -160,6 +161,12 @@ export class SearchSettingsFiles {
     const loaded = await work;
     if (stopped !== undefined) await this.savedPart(stopped);
     return loaded;
+  }
+
+  /** Those of `late` that the form has the run's text for now. */
+  private lateInputs(late: readonly LateInput[]): LoadedSettings['late'] {
+    const draft = this.deps.draft.state.get();
+    return late.flatMap((input) => draft[input.role].sources.filter(({ inMemory }) => inMemory === true).map(({ key }) => ({ ...input, key })));
   }
 
   private applyOptions() {
@@ -205,7 +212,8 @@ export class SearchSettingsFiles {
 
   /**
    * The form has the inputs of these roles, and got a file or a database for these options: they are not asked for any more. Nor
-   * are the counts of a run once the form keeps them again (`stillLeftOut`).
+   * are the counts of a run once the form keeps them again (`stillLeftOut`). Text of the run that the user removed is no longer
+   * said to stand in the place of a file (`late`).
    */
   given(roles: readonly InputRole[], options: readonly string[]): void {
     const { message, busy } = this.state.get();
@@ -214,8 +222,9 @@ export class SearchSettingsFiles {
     const { counts } = draft;
     const inputs = this.loaded.inputs.filter(({ role, fasta }) => !roles.includes(role) || (fasta && draft[role].sources.length === 0));
     const notApplied = this.loaded.notApplied.filter((item) => stillLeftOut(item, options, counts));
-    if (inputs.length === this.loaded.inputs.length && notApplied.length === this.loaded.notApplied.length) return;
-    this.loaded = { ...this.loaded, inputs, notApplied };
+    const late = this.loaded.late.filter(({ role, key }) => draft[role].sources.some((source) => source.key === key));
+    if (inputs.length === this.loaded.inputs.length && notApplied.length === this.loaded.notApplied.length && late.length === this.loaded.late.length) return;
+    this.loaded = { ...this.loaded, inputs, late, notApplied };
     this.update(busy, loadedMessage(this.loaded));
   }
 
@@ -255,6 +264,8 @@ interface LoadedSettings {
   readonly name: string;
   /** The inputs of the run that the user has to choose again, as the message names them. */
   readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly fasta: boolean; readonly text: string }>;
+  /** The inputs for whose files the form has the text of the run, each with the key of that source. */
+  readonly late: ReadonlyArray<LateInput & { readonly key: string }>;
   readonly notApplied: readonly LeftOut[];
   readonly stopped: string | undefined;
 }
@@ -262,6 +273,12 @@ interface LoadedSettings {
 /** What the message says of a download that the settings stopped; that a part of it is saved is added when known (`savedPart`). */
 function stoppedText(taxid: number | undefined): string | undefined {
   return taxid === undefined ? undefined : `The download of the counts for ${taxid} was stopped.`;
+}
+
+/** Why the form has the text of the run `name` for files that were in it, and how to have them again. */
+function lateText(name: string, { role, files }: LateInput): string {
+  const [file, them] = files.length === 1 ? ['file', 'it'] : ['files', 'them'];
+  return `The ${file} ${leftOutIds(files)} could not be read in time, so the ${role} is now the text that ${name} searched. To use the ${file}, remove that text and choose ${them} again.`;
 }
 
 function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): LoadedSettings['inputs'] {
@@ -283,17 +300,18 @@ function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[
 
 /**
  * What the settings of a file or a run left to the user, and the download that they stopped; of a run nothing where the form has
- * its whole search again, as it shows, and no download was stopped.
+ * its whole search again, as it shows, the text of no file of the form came from the run, and no download was stopped.
  */
-function loadedMessage({ from, name, inputs, notApplied, stopped }: LoadedSettings): SettingsMessage | undefined {
+function loadedMessage({ from, name, inputs, late, notApplied, stopped }: LoadedSettings): SettingsMessage | undefined {
   const whole = inputs.length === 0 && notApplied.length === 0;
-  if (whole && stopped === undefined && from === 'run') return undefined;
+  if (whole && late.length === 0 && stopped === undefined && from === 'run') return undefined;
   return {
     kind: whole ? 'info' : 'partial',
     from,
     text: [
       `Loaded ${name}.`,
       ...(inputs.length === 0 ? [] : [`Choose ${inputs.map(({ text }) => text).join(' and ')} again.`]),
+      ...late.map((input) => lateText(name, input)),
       ...(stopped === undefined ? [] : [stopped]),
     ].join(' '),
     notApplied: named(notApplied.map(({ text }) => text)),

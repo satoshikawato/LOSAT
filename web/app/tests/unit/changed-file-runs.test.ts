@@ -1,12 +1,16 @@
 // Runs and "Make database" of files on a disk that does not answer, or that changed where only one reading tells it.
 import { gzipSync } from 'node:zlib';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { subjectForDatabase } from '../../src/application/draft';
 import { uncheckedFilesMessage } from '../../src/domain/chosen-file';
 import { InputMemoryError } from '../../src/ports/data';
+import type { SearchSettingsState } from '../../src/application/search-settings';
 import { DiskFile } from './support/disk-file';
 import { runEnd } from './support/run-end';
 import { settingsForm, type SettingsForm } from './support/settings-form';
+import { settle } from './support/wait';
+
+afterEach(() => vi.restoreAllMocks());
 
 const Q = '>q\nACGTACGTACGTACGTACGTACGTACGT\n';
 const S = '>s\nACGTACGTACGTACGTACGTACGTACGT\n';
@@ -16,6 +20,20 @@ const press = async (form: SettingsForm) => {
   return result.runIds!.at(-1)!;
 };
 const status = (form: SettingsForm, runId: string) => form.coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)!.status;
+
+/** The time limits that the page sets (`AbortSignal.timeout`), which pass only when the test says so. */
+function timeLimits(): Array<{ readonly ms: number; readonly pass: () => void }> {
+  const limits: Array<{ readonly ms: number; readonly pass: () => void }> = [];
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const limit = new AbortController();
+    limits.push({ ms, pass: () => limit.abort(new DOMException('The operation timed out.', 'TimeoutError')) });
+    return limit.signal;
+  });
+  return limits;
+}
+
+/** What the form says after "Edit Search". */
+const message = (form: SettingsForm): SearchSettingsState['message'] => form.files.state.get().message;
 
 it('a disk that does not answer holds no later search of the session once its run is cancelled', async () => {
   const form = settingsForm();
@@ -36,9 +54,10 @@ it('a disk that does not answer holds no later search of the session once its ru
 });
 
 it.each([
-  ['a .gz', gzipSync(S), 'share.fa.gz', []],
-  ['one of two joined files', S, 'share.fa', [new File([S.replace('>s', '>t')], 't.fa')]],
-] as const)('Edit Search gives back the text of the run when its file lies on a disk that does not answer: %s', async (_name, content, name, others) => {
+  ['a .gz', gzipSync(S), 'share.fa.gz', [], 'The file share.fa.gz could not be read in time, so the subject is now the text that Run 1 searched. To use the file, remove that text and choose it again.'],
+  ['one of two joined files', S, 'share.fa', [new File([S.replace('>s', '>t')], 't.fa')], 'The files share.fa and t.fa could not be read in time, so the subject is now the text that Run 1 searched. To use the files, remove that text and choose them again.'],
+] as const)('Edit Search gives back the text of the run, and says so, when its file lies on a disk that does not answer: %s', async (_name, content, name, others, said) => {
+  const limits = timeLimits();
   const form = settingsForm();
   form.draft.setPaste('query', Q);
   const share = new DiskFile(content, name);
@@ -48,14 +67,104 @@ it.each([
   const [run] = await form.search();
   const before = share.streams;
   share.hold = new Promise(() => undefined);
-  await form.files.edit(run!);
+  const editing = form.files.edit(run!);
+  await vi.waitFor(() => expect(share.streams).toBe(before + 1));
+  limits[0]!.pass();
+  expect(await editing).toBe(true);
   await form.draft.idle();
+  expect(limits).toHaveLength(1);
+  expect(message(form)).toEqual({ kind: 'info', from: 'run', text: `Loaded Run 1. ${said}`, notApplied: [] });
   // The reading that nobody waits for has ended: it keeps no place from the next one.
   await vi.waitFor(() => expect([share.streams, share.stopped]).toEqual([before + 1, 1]));
   expect(form.sources('subject').map(({ inMemory, status }) => [inMemory, status])).toEqual([[true, 'ready']]);
   share.hold = undefined;
   const again = await press(form);
   expect(await runEnd(form.coordinator, again)).toMatchObject({ status: 'completed', snapshot: { subject: { sha256: run!.subject.sha256 } } });
+  // The sentence goes with the text that it is about.
+  form.files.given(['subject'], []);
+  expect(message(form)).toBeDefined();
+  form.draft.removeSource('subject', form.sources('subject')[0]!.key);
+  form.files.given([], []);
+  expect(message(form)).toBeUndefined();
+});
+
+it('Edit Search keeps the file of a slow disk, with the record that is left out of it, and gives a large file more time', async () => {
+  const limits = timeLimits();
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  const file = new DiskFile(gzipSync(`${S}>t\nACGTACGTACGTACGTACGTACGTTTTT\n`), 's.fa.gz');
+  form.draft.addFiles('subject', [file]);
+  await form.draft.idle();
+  form.draft.setIncluded('subject', form.sources('subject')[0]!.key, [1], false);
+  await form.draft.idle();
+  const [run] = await form.search();
+  const before = file.streams;
+  let answer = (): void => undefined;
+  file.hold = new Promise((resolve) => (answer = resolve));
+  const editing = form.files.edit(run!);
+  await vi.waitFor(() => expect(file.streams).toBe(before + 1));
+  await settle();
+  answer();
+  expect(await editing).toBe(true);
+  expect(form.sources('subject').map((source) => [source.file, source.base?.records.count, source.excluded])).toEqual([[file, 2, [1]]]);
+  expect(message(form)).toBeUndefined();
+
+  // 5 MB, 0.1 s at 50 MB/s.
+  const large = new File([`>l\n${'ACGT'.repeat(1_250_000)}\n`], 'l.fa');
+  form.draft.removeSource('subject', form.sources('subject')[0]!.key);
+  form.draft.addFiles('subject', [large, new File([S], 's.fa')]);
+  form.draft.setMode('subject', 'combined');
+  await form.draft.idle();
+  const [second] = await form.search();
+  expect(await form.files.edit(second!)).toBe(true);
+  expect(limits.map(({ ms }) => ms)).toEqual([15_001, 15_000 + Math.ceil((large.size + S.length) / 50_000)]);
+});
+
+it('Edit Search asks before a file goes that may hold what no run searched, when its disk does not answer', async () => {
+  const limits = timeLimits();
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  form.draft.setPaste('subject', S);
+  await form.draft.idle();
+  const [first] = await form.search();
+  const text = `${S}>t\nACGTACGTAC\n`;
+  form.draft.setPaste('subject', text);
+  await form.draft.idle();
+  await form.search();
+  // The text of the second run, in a file.
+  form.draft.setPaste('subject', '');
+  const share = new DiskFile(text, 'share.fa');
+  form.draft.addFiles('subject', [share]);
+  await form.draft.idle();
+  share.hold = new Promise(() => undefined);
+  const editing = form.files.edit(first!);
+  await vi.waitFor(() => expect(share.streams).toBe(1));
+  limits[0]!.pass();
+  await vi.waitFor(() => expect(form.files.state.get().question?.text).toContain('share.fa'));
+  form.files.answer(false);
+  expect(await editing).toBe(false);
+  expect(form.sources('subject').map(({ file }) => file)).toEqual([share]);
+  // Read in time, it is known as the text of the second run.
+  share.hold = undefined;
+  expect(await form.files.edit(first!)).toBe(true);
+});
+
+it('Edit Search keeps a file that was not read in time where the run only names its input', async () => {
+  const limits = timeLimits();
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  const share = new DiskFile(gzipSync(S), 'share.fa.gz');
+  form.draft.addFiles('subject', [share]);
+  await form.draft.idle();
+  const [run] = await form.search();
+  const before = share.streams;
+  share.hold = new Promise(() => undefined);
+  const editing = form.files.edit({ ...run!, subject: { ...run!.subject, bytes: new Uint8Array(), revisionIds: [], notHeld: { size: S.length } } });
+  await vi.waitFor(() => expect(share.streams).toBe(before + 1));
+  limits[0]!.pass();
+  expect(await editing).toBe(true);
+  expect(form.sources('subject').map(({ file }) => file)).toEqual([share]);
+  expect(message(form)).toBeUndefined();
 });
 
 it('an empty file after another one that got records after it was chosen', async () => {

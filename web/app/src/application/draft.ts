@@ -222,12 +222,21 @@ export interface UnsearchedInput {
   readonly parts: readonly string[];
 }
 
+/** FASTA of the form that "Edit Search" replaces with the same text of the run, as its files were not read in time (`RunInputs.late`). */
+export interface LateInput {
+  readonly role: InputRole;
+  /** The names of the role's files. */
+  readonly files: readonly string[];
+}
+
 /** What "Edit Search" of a run does with the inputs of the form: decided once, before the form is touched (`SearchDraft.inputsFor`). */
 export interface RunInputs {
   /** The roles whose FASTA in the form is what the run read: it stays. The other roles that the run read FASTA of get the run's. */
   readonly kept: readonly InputRole[];
   /** What the form loses for good: the inputs that go and that no search of the session has read. */
   readonly unsearched: readonly UnsearchedInput[];
+  /** The inputs that go only because their files could not be read in time (`EDIT_READ_MS`): the page says so. */
+  readonly late: readonly LateInput[];
   /** The files that the form has for the run's options (its lists too) and that are the ones that the run read. */
   readonly files: ReadonlySet<File>;
   /**
@@ -488,8 +497,11 @@ export interface DraftDeps {
 }
 
 const ROLES: readonly InputRole[] = ['query', 'subject'];
-/** How long "Edit Search" waits for the files of the form to be read once more: this, and the time that a slow disk (50 MB/s) needs. */
-const EDIT_READ_MS = 1000;
+/**
+ * How long "Edit Search" waits for the files of the form to be read once more: this, for a disk that has to start or a share that
+ * has to wake up, and the time that a slow disk (50 MB/s) needs.
+ */
+const EDIT_READ_MS = 15_000;
 const SLOW_DISK_BYTES_PER_MS = 50_000;
 
 /** What to do with an input that is too large to be searched as FASTA (`DraftSource.tooLarge`), and that looks like FASTA. */
@@ -1964,7 +1976,7 @@ export class SearchDraft {
    */
   async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[], counts?: CountsUse): Promise<RunInputs> {
     // A run that printed the help or the version read no input, so the form keeps its own.
-    if (run.prints !== undefined) return { kept: ROLES, unsearched: [], ...(await this.filesOf(run, counts)), of: inputsOf(this.state.get()) };
+    if (run.prints !== undefined) return { kept: ROLES, unsearched: [], late: [], ...(await this.filesOf(run, counts)), of: inputsOf(this.state.get()) };
     await this.databasesRead();
     const searched = [run, ...runs].flatMap(({ query, subject }) => [query, subject]);
     // An input that a session file only names gives nothing back.
@@ -1979,20 +1991,25 @@ export class SearchDraft {
     const state = this.state.get();
     const kept: InputRole[] = [];
     const unsearched: UnsearchedInput[] = [];
+    const late: LateInput[] = [];
     for (const role of ROLES) {
       let parts: readonly string[];
       if (role === 'query' && run.queryFile !== undefined) parts = await this.unsearchedQueryFile(state, runs);
       else if (role === 'subject' && run.database !== undefined) parts = unsearchedDatabase(state, runs);
-      else if (await this.holdsInput(state[role], run[role], fastaParser(programById(run.program), role))) {
-        kept.push(role);
-        continue;
-      } else parts = await this.unsearchedSources(state[role], inputs);
+      else {
+        const held = await this.holdsInput(state[role], run[role], fastaParser(programById(run.program), role));
+        // A run that only names its input has no text for the place of a file that was not read in time.
+        if (held === 'held' || (held === 'late' && run[role].notHeld !== undefined)) kept.push(role);
+        else if (held === 'late') late.push({ role, files: state[role].sources.filter(({ origin, inMemory }) => origin === 'file' && inMemory !== true).map(({ file }) => file.name) });
+        // What is held was searched, by this run.
+        parts = held === undefined ? await this.unsearchedSources(state[role], inputs) : [];
+      }
       if (parts.length > 0) unsearched.push({ role, parts });
     }
     const files = await this.filesOf(run, counts);
     const of = inputsOf(state);
     // What came into the form meanwhile has not been looked at.
-    return isSame(of, inputsOf(this.state.get())) ? { kept, unsearched, ...files, of } : this.inputsFor(run, runs, counts);
+    return isSame(of, inputsOf(this.state.get())) ? { kept, unsearched, late, ...files, of } : this.inputsFor(run, runs, counts);
   }
 
   /** The files that the form has for the options of a run's program and that are the ones that the run read, and its counts. */
@@ -2054,36 +2071,42 @@ export class SearchDraft {
    * bytes. They are read from the sources and not taken from what the run keeps (`DraftDeps.runInput`): the program and the
    * options of the run can make the form read its files again, and a file that changed on the disk since cannot be read then.
    * A role that no search can start with (a file that could not be read, accessions that are not fetched) does not have it.
+   * `late`: it has these bytes, but whether its files changed could not be read in time (`unchangedSoon`).
    */
-  private async holdsInput({ paste, sources }: RoleDraft, input: InputSnapshot, parser: FastaParserKind): Promise<boolean> {
-    if (sources.length === 0 || accessionLines(paste) !== undefined) return false;
+  private async holdsInput({ paste, sources }: RoleDraft, input: InputSnapshot, parser: FastaParserKind): Promise<'held' | 'late' | undefined> {
+    if (sources.length === 0 || accessionLines(paste) !== undefined) return undefined;
     const read = sources.flatMap((source) => readBy(source, parser, sources.length === 1) ?? []);
-    if (read.length < sources.length) return false;
+    if (read.length < sources.length) return undefined;
     const searched = readSources(read);
     // Nor can one start with every record left out, though they have as many bytes as an empty file.
-    if (read.every(isLeftOut)) return false;
+    if (read.every(isLeftOut)) return undefined;
     // A file after one that the reader ends the input in is not read: the run did not have it.
-    if (searched.length < sources.length) return false;
+    if (searched.length < sources.length) return undefined;
     // Sources joined have a line end between them where one has none at its end.
     const size = searched.reduce((sum, source) => sum + sizeRead(source), 0);
-    if (inputSize(input) < size || inputSize(input) >= size + searched.length) return false;
-    const held = await ifReadable(async () => {
+    if (inputSize(input) < size || inputSize(input) >= size + searched.length) return undefined;
+    return ifReadable(async () => {
       const revisionIds = await Promise.all(searched.map((source) => this.revisionFor(source)));
       const { sha256, filesUnread } = await this.deps.data.buildRunInput(revisionIds);
-      if (sha256 !== input.sha256) return false;
-      if (filesUnread === true) await this.unchangedSoon(revisionIds, searched);
-      return true;
+      if (sha256 !== input.sha256) return undefined;
+      return filesUnread !== true || (await this.unchangedSoon(revisionIds, searched)) ? 'held' : 'late';
     });
-    return held === true;
   }
 
   /**
-   * `DataGateway.unchanged` for the revisions of `sources` while the user waits for the form: rejects as well where that takes
-   * longer than a slow disk needs, as with a share that does not answer. The run's own text then comes back in their place.
+   * `DataGateway.unchanged` for the revisions of `sources` while the user waits for the form: false where that takes longer than
+   * a slow disk needs, as with a share that does not answer.
    */
-  private async unchangedSoon(revisionIds: readonly string[], sources: readonly DraftSource[]): Promise<void> {
+  private async unchangedSoon(revisionIds: readonly string[], sources: readonly DraftSource[]): Promise<boolean> {
     const size = sources.reduce((sum, { file }) => sum + file.size, 0);
-    await this.deps.data.unchanged(revisionIds, AbortSignal.timeout(EDIT_READ_MS + Math.ceil(size / SLOW_DISK_BYTES_PER_MS)));
+    const limit = AbortSignal.timeout(EDIT_READ_MS + Math.ceil(size / SLOW_DISK_BYTES_PER_MS));
+    try {
+      await this.deps.data.unchanged(revisionIds, limit);
+      return true;
+    } catch (error) {
+      if (limit.aborted) return false;
+      throw error;
+    }
   }
 
   /** What of a role's FASTA none of `inputs`, those of the searches of the session, has, as the question names it. */
@@ -2122,8 +2145,7 @@ export class SearchDraft {
       if (alike.length === 0) continue;
       const input = await ifReadable(async () => {
         const read = await this.deps.runInput([id]);
-        await this.unchangedSoon([id], [source]);
-        return read;
+        return (await this.unchangedSoon([id], [source])) ? read : undefined;
       });
       if (input === undefined) return false;
       if (alike.some(({ bytes }) => recordsWithin(bytes, [input.bytes])[0])) return true;

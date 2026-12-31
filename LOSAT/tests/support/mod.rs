@@ -209,6 +209,48 @@ impl Run {
     }
 }
 
+/// One `-outfmt 6` search of `subject` with the counters on (`LOSAT_X_STATS=1`), which must succeed:
+/// the report and the standard error, whose lines [`counts`] reads. `options` follow `-outfmt 6`.
+#[track_caller]
+pub fn counted_search(
+    program: &str,
+    query: &Path,
+    subject: &Path,
+    options: &[&str],
+    threads: usize,
+    variables: &[(&str, &str)],
+) -> (Vec<u8>, String) {
+    let run = losat()
+        .arg(program)
+        .query(query)
+        .subject(subject)
+        .args(["-outfmt", "6"])
+        .args(options)
+        .threads(threads)
+        .env("LOSAT_X_STATS", "1")
+        .vars(variables)
+        .ok();
+    (run.stdout, run.stderr)
+}
+
+/// The numbers `name=value` of the one line of `stderr` that starts with `start`, in the order of
+/// `names`; `None` without the line. A process writes such a line once, so two of them are an error.
+#[track_caller]
+pub fn counts<const N: usize>(stderr: &str, start: &str, names: [&str; N]) -> Option<[u64; N]> {
+    let mut lines = stderr.lines().filter(|line| line.starts_with(start));
+    let line = lines.next()?;
+    assert!(
+        lines.next().is_none(),
+        "one line {start:?} per process:\n{stderr}"
+    );
+    Some(names.map(|name| {
+        line.split_whitespace()
+            .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("no number {name} in {line}"))
+    }))
+}
+
 /// `losat makeblastdb` of the FASTA file `input` as the database `out`, with `options` after
 /// `-dbtype` and `-out`; returns `out` as an argument.
 #[track_caller]
@@ -291,6 +333,26 @@ pub fn first_records(path: &Path, count: usize) -> String {
         .unwrap_or_else(|| panic!("{} has no more than {count} records", path.display()))
         .0;
     text[..end].to_owned()
+}
+
+/// Two query files of one test: the first records of a FASTA file, in a directory of their own
+/// ([`scratch`]), and the whole file.
+pub struct FirstAndAll {
+    pub files: [PathBuf; 2],
+    _dir: TempPath,
+}
+
+impl FirstAndAll {
+    /// The first `count` records of `path`, and `path`.
+    pub fn new(label: &str, path: PathBuf, count: usize) -> FirstAndAll {
+        let dir = scratch(label);
+        let first = dir.join(format!("first{count}.fa"));
+        std::fs::write(&first, first_records(&path, count)).expect("query file");
+        FirstAndAll {
+            files: [first, path],
+            _dir: dir,
+        }
+    }
 }
 
 /// Writes `records` (title, letters) with `width` letters per line and returns `path`.

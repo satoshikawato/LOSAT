@@ -1,3 +1,5 @@
+<!-- description: Run LOSAT BLAST in WebAssembly via WASI losat.wasm in Node.js or the repository-built browser package (not on npm), with cross-origin setup for threads. -->
+
 # WebAssembly and Browser
 
 LOSAT builds two WebAssembly forms from the native `losat` source:

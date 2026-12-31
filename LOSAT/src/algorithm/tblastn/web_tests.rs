@@ -3,13 +3,13 @@ use super::*;
 #[test]
 fn web_v1_run_pair_writes_the_cli_bytes_of_the_shared_vector() {
     let cases = vector::cases();
-    assert_eq!(cases.len(), 11);
+    assert_eq!(cases.len(), 10);
     for case in cases {
         let (query, subject) = (vector::read(&case.query), vector::read(&case.subject));
         let mut words: Vec<&str> = case.extra.iter().map(String::as_str).collect();
         words.extend(["-outfmt", case.outfmt.as_str()]);
         let result = parse_args(&words)
-            .and_then(|args| run_pair(args, &query, &subject, "query", &case.label))
+            .and_then(|args| run_pair(args, &query, &subject))
             .map_err(|error| format!("{error:#}").into_bytes());
         let shown = |bytes: &Vec<u8>| String::from_utf8_lossy(bytes).into_owned();
         assert!(

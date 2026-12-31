@@ -25,7 +25,9 @@ use crate::ncbi_windows_paths::{
 };
 
 mod case_table_support;
+mod short_btd_support;
 mod windows_text_mode_support;
+use short_btd_support::expected_short_btd;
 use windows_text_mode_support::{
     refused_on_this_platform, windows_text_mode_refuses, NCBI_INVALID_ARCHIVE_STATUS,
     NCBI_INVALID_ARCHIVE_STDERR,
@@ -245,9 +247,9 @@ fn command(binary: &Path, program: &str, case: &Case) -> Command {
 }
 
 /// NCBI's stdout, stderr and exit status for `case` of `program`; a row of an approved exception
-/// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `TRUE_LENGTH_ROWS`). NCBI's
-/// bytes come from Linux. Where NCBI's code does otherwise on Windows, the row expects what it does
-/// there (the rest of the text is the Linux build's, which LOSAT writes on every platform):
+/// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `COUNTED_IDENT_ROWS`,
+/// `TRUE_LENGTH_ROWS`). NCBI's bytes come from Linux. Where NCBI's code does otherwise on Windows, the
+/// row expects what it does there (the rest of the text is the Linux build's, which LOSAT writes on every platform):
 /// - a directory does not open as a file (`CArg_InputFile::x_Open`: the `ifstream::open` of
 ///   MSVC's library fails on a directory, `is_open()` is false, the exception
 ///   `CArgException::eNoFile`), so `-in` naming one is "File is not accessible" as a file that
@@ -303,6 +305,10 @@ fn expected(program: &str, case: &Case) -> Streams {
             );
         }
         return (out, err, status);
+    }
+    if let Some((_, wide)) = counted_ident_row(program, &case.name) {
+        let (out, err, status) = expected_row(program, wide);
+        return (without_last_column(&out), err, status);
     }
     if cfg!(windows) {
         if let Some(directory) = input_directory(program, case) {
@@ -518,6 +524,34 @@ fn nested_query_row(program: &str, name: &str) -> Option<&'static (&'static str,
     NESTED_QUERY_ROWS
         .iter()
         .find(|(row, _)| program == "blast_formatter" && *row == name)
+}
+
+/// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS #2632`: a table whose only field of the alignment
+/// is `nident`, of an archive with a Seq-align whose `num_ident` is 0, for which NCBI BLAST+ 2.17.0
+/// prints that 0. LOSAT shows the count of the letters, the one of the same table with `pident`,
+/// and reads the subject as that table does, messages and exit status included. Each entry: the row
+/// and the row of the same words with `pident` as the last field, whose bytes without that column
+/// LOSAT writes (`expected`; `the_counted_ident_rows_are_ncbis_zeros_and_its_counts_with_pident`).
+const COUNTED_IDENT_ROWS: [(&str, &str); 1] = [("pigl_n0ac_0_nident", "pigl_n0ac_0_nident_pident")];
+
+/// The entry of `COUNTED_IDENT_ROWS` for the row `name` of `program`.
+fn counted_ident_row(program: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
+    COUNTED_IDENT_ROWS
+        .iter()
+        .find(|(row, _)| program == "blast_formatter" && *row == name)
+}
+
+/// The lines of the table `out` without their last column (tabs between the columns).
+fn without_last_column(out: &[u8]) -> Vec<u8> {
+    let lines = String::from_utf8(out.to_vec()).unwrap();
+    lines
+        .lines()
+        .map(|line| {
+            let (kept, _) = line.rsplit_once('\t').expect("a line of two columns");
+            format!("{kept}\n")
+        })
+        .collect::<String>()
+        .into_bytes()
 }
 
 /// blast_formatter's rows of an archive of that shape with masks that name more queries than its
@@ -3727,7 +3761,8 @@ fn describe(rows: &[(String, Streams, Streams)]) -> String {
 fn rows_that_differ(program: &str) -> Vec<String> {
     let mut differ = Vec::new();
     for case in cases_here(program) {
-        let (got, want) = (run(program, &case), expected(program, &case));
+        let (got, mut want) = (run(program, &case), expected(program, &case));
+        want.1 = expected_short_btd(&want.1, &got.1);
         if got != want {
             differ.push((case.name.clone(), got, want));
         }
@@ -4059,6 +4094,40 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
         );
         // NCBI completes the flat row.
         assert_eq!(expected_row(program, flat).2, 0, "{flat}");
+    }
+}
+
+/// The rows of `COUNTED_IDENT_ROWS` (`PD-LOSAT-NCBI-DEFECTS #2632`): each has the words and variables
+/// of its row with `pident`, but for that field; NCBI's own run of it prints 0 where the Seq-align
+/// counts no identity and, on every other line, the count that it prints with `pident`, which is
+/// above 0 on every line.
+#[test]
+fn the_counted_ident_rows_are_ncbis_zeros_and_its_counts_with_pident() {
+    let program = "blast_formatter";
+    let rows = cases(program);
+    let row = |name: &str| rows.iter().find(|case| case.name == name).expect(name);
+    let lines = |out: Vec<u8>| -> Vec<String> {
+        let out = String::from_utf8(out).unwrap();
+        out.lines().map(str::to_string).collect()
+    };
+    for &(name, wide) in &COUNTED_IDENT_ROWS {
+        let (case, wide_case) = (row(name), row(wide));
+        let mut words = case.words.clone();
+        let at = words.iter().position(|word| word == "-outfmt");
+        words[at.expect("-outfmt") + 1].push_str(" pident");
+        assert_eq!(words, wide_case.words, "{name}: the words of {wide}");
+        assert_eq!(case.variables, wide_case.variables, "{name}: {wide}");
+        let (zeros, _, status) = expected_row(program, name);
+        assert_eq!(status, 0, "{name}");
+        let (out, _, status) = expected_row(program, wide);
+        assert_eq!(status, 0, "{wide}");
+        let (zeros, counts) = (lines(zeros), lines(without_last_column(&out)));
+        assert_eq!(zeros.len(), counts.len(), "{name}: the lines of {wide}");
+        assert!(zeros.iter().any(|line| line == "0"), "{name}: no 0");
+        for (zero, count) in zeros.iter().zip(&counts) {
+            assert_ne!(count, "0", "{wide}");
+            assert!(zero == "0" || zero == count, "{name}: {zero}, not {count}");
+        }
     }
 }
 
@@ -4558,10 +4627,10 @@ fn rows_that_differ_through_the_library(program: &str, refusal_name: &str) -> Ve
             }) {
                 started += 1;
             }
-            let (out, err, status) = expected(program, &case);
+            let (out, ncbi, status) = expected(program, &case);
             (
                 map_sections(&out, without_command_lines),
-                err,
+                expected_short_btd(&ncbi, &err),
                 i32::from(status != 0),
             )
         };

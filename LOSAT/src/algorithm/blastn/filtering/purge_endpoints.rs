@@ -14,7 +14,8 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:637-669
 
-use super::super::alignment::ContextQuery;
+use super::super::alignment::greedy::FENCE_SENTRY;
+use super::super::alignment::{stats_from_edit_ops, x_fence, ContextQuery};
 use super::super::hsp::{adjust_blastn_offsets, BlastnHsp};
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
 use super::super::tracing as blastn_trace;
@@ -783,66 +784,15 @@ fn trace_common_endpoint_purge_decision(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1060-1068 (BLASTNA_SIZE usage)
 const BLASTNA_SIZE: usize = 16;
 
-/// Compute alignment stats from a gap edit script.
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-818 (identity counting)
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1055-1074 (gap counts)
-fn stats_from_edit_ops(
-    q_seq: &[u8],
-    s_seq: &[u8],
-    q_start: usize,
-    s_start: usize,
-    edit_ops: &[GapEditOp],
-) -> (usize, usize, usize, usize, usize) {
-    let mut matches = 0usize;
-    let mut mismatches = 0usize;
-    let mut gap_opens = 0usize;
-    let mut gap_letters = 0usize;
-    let mut align_length = 0usize;
-
-    let mut qi = q_start;
-    let mut si = s_start;
-
-    for op in edit_ops {
-        let num = op.num() as usize;
-        align_length += num;
-        match *op {
-            GapEditOp::Sub(_) => {
-                for _ in 0..num {
-                    if qi < q_seq.len() && si < s_seq.len() {
-                        if q_seq[qi] == s_seq[si] {
-                            matches += 1;
-                        } else {
-                            mismatches += 1;
-                        }
-                    }
-                    qi += 1;
-                    si += 1;
-                }
-            }
-            GapEditOp::Del(_) => {
-                gap_opens += 1;
-                gap_letters += num;
-                si += num;
-            }
-            GapEditOp::Ins(_) => {
-                gap_opens += 1;
-                gap_letters += num;
-                qi += num;
-            }
-        }
-    }
-
-    (matches, mismatches, gap_opens, gap_letters, align_length)
-}
-
-/// Update identity/length stats and apply Blast_HSPTestIdentityAndLength filtering.
+/// Update identity/length stats and apply Blast_HSPTestIdentityAndLength filtering. The subject's
+/// letters are given with the offset of the first of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:656-663
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836,1003-1025
 pub fn blast_hsp_test_identity_and_length(
     hit: &mut BlastnHsp,
     query_nomask: ContextQuery<'_>,
-    s_seq: &[u8],
+    (s_seq, s_first): (&[u8], usize),
     percent_identity: f64,
 ) -> bool {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:758-765
@@ -853,29 +803,32 @@ pub fn blast_hsp_test_identity_and_length(
     // offset, outside the context for an HSP outside it (`ContextQuery`).
     let q_seq = query_nomask.buf;
     let q_offset = query_nomask.at(hit.internal_q_offset_0);
-    let s_offset = hit.internal_s_offset_0;
+    let s_offset = hit.internal_s_offset_0 - s_first;
 
-    let (matches, mismatches, gap_opens, _gap_letters, align_length) =
-        if let Some(ref ops) = hit.gap_info {
-            stats_from_edit_ops(q_seq, s_seq, q_offset, s_offset, ops)
-        } else {
-            // Ungapped fallback (N.B. not expected for BLASTN reevaluation path).
-            let align_length = (hit.internal_q_end_0 - hit.internal_q_offset_0).max(0) as usize;
-            let mut matches = 0usize;
-            let mut mismatches = 0usize;
-            for i in 0..align_length {
-                let qi = q_offset.saturating_add(i);
-                let si = s_offset.saturating_add(i);
-                if qi < q_seq.len() && si < s_seq.len() {
-                    if q_seq[qi] == s_seq[si] {
-                        matches += 1;
-                    } else {
-                        mismatches += 1;
-                    }
+    let (matches, mismatches, gap_opens, align_length) = if let Some(ref ops) = hit.gap_info {
+        // The HSP lies in both buffers: its alignment read slices of them.
+        let (matches, mismatches, gap_opens, _gap_letters) =
+            stats_from_edit_ops(q_seq, s_seq, q_offset, s_offset, ops);
+        let align_length = ops.iter().map(|op| op.num() as usize).sum();
+        (matches, mismatches, gap_opens, align_length)
+    } else {
+        // Ungapped fallback (N.B. not expected for BLASTN reevaluation path).
+        let align_length = (hit.internal_q_end_0 - hit.internal_q_offset_0).max(0) as usize;
+        let mut matches = 0usize;
+        let mut mismatches = 0usize;
+        for i in 0..align_length {
+            let qi = q_offset.saturating_add(i);
+            let si = s_offset.saturating_add(i);
+            if qi < q_seq.len() && si < s_seq.len() {
+                if q_seq[qi] == s_seq[si] {
+                    matches += 1;
+                } else {
+                    mismatches += 1;
                 }
             }
-            (matches, mismatches, 0usize, 0usize, align_length)
-        };
+        }
+        (matches, mismatches, 0usize, align_length)
+    };
 
     hit.length = align_length;
     hit.mismatch = mismatches;
@@ -899,11 +852,19 @@ pub fn blast_hsp_test_identity_and_length(
 /// HSP, scored again with the ambiguities (`s_UpdateReevaluatedHSP`); `true` deletes it. NCBI
 /// computes no e-value or bit score here: both come after the final purge, in
 /// `s_HSPListPostTracebackUpdate` (blast_traceback.c:199-253; LOSAT's
-/// `traceback_finish::traceback_final_list`).
+/// `traceback_finish::traceback_final_list`). The subject's letters are given with the offset of the
+/// first of them; they hold the HSP. Between the HSP and their end lies the subject's end or a fence
+/// (a letter that is no base), where the extension over identical letters stops, as it does in the
+/// whole subject's letters.
+///
+/// No NCBI counterpart: where a fence of a subject decoded in ranges stops the extension over
+/// identical letters at an end of the HSP, the fence is counted (`x_fence::x_fence_met`), also when
+/// the HSP is then deleted: the letters behind it could have extended the HSP. The HSP is NCBI's on
+/// the same letters; the caller decides whether the fence counts (`TracebackCtx::x_walk_fenced`).
 pub fn reevaluate_hsp_with_ambiguities_gapped(
     hit: &mut BlastnHsp,
     query: ContextQuery<'_>,
-    s_seq: &[u8],
+    (s_seq, s_first): (&[u8], usize),
     reward: i32,
     penalty: i32,
     gap_open: i32,
@@ -923,7 +884,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
     // offset, which lies outside the context for an HSP outside it.
     let q_seq = query.buf;
     let q_offset = query.at(hit.internal_q_offset_0);
-    let s_offset = hit.internal_s_offset_0;
+    let s_offset = hit.internal_s_offset_0 - s_first;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:508-526 (factor and gap penalties)
     let mut factor = 1;
@@ -1133,6 +1094,10 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                 sp -= 1;
                 ext += 1;
             } else {
+                // No NCBI counterpart: the fence, not the query's letter, ends the extension.
+                if s_seq[s_prev] == FENCE_SENTRY && q_seq[q_prev] < 4 {
+                    x_fence::x_fence_met();
+                }
                 break;
             }
         }
@@ -1157,6 +1122,10 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                 sp += 1;
                 ext += 1;
             } else {
+                // No NCBI counterpart: as at the start.
+                if s_seq[sp] == FENCE_SENTRY {
+                    x_fence::x_fence_met();
+                }
                 break;
             }
         }
@@ -1182,6 +1151,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
     // Back to NCBI's `Int4` offsets in the context.
     let best_q_start = (best_q_start as isize - query.start as isize) as i32;
     let best_q_end = (best_q_end as isize - query.start as isize) as i32;
+    let (best_s_start, best_s_end) = (best_s_start + s_first, best_s_end + s_first);
     hit.internal_q_offset_0 = best_q_start;
     hit.internal_q_end_0 = best_q_end;
     hit.internal_s_offset_0 = best_s_start;

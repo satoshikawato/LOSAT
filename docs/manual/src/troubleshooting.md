@@ -1,3 +1,5 @@
+<!-- description: Fix common LOSAT errors: unsupported options, missing BLAST databases, shim conflicts, compressed inputs, macOS blocks, Windows shims, and WASI host issues. -->
+
 # Troubleshooting
 
 Common issues in LOSAT v0.2.0. For unlisted problems, see [Where to report a problem](#where-to-report-a-problem).
@@ -126,7 +128,7 @@ Text `-seqidlist` or `-negative_seqidlist` files print `Warning: [blastp] To obt
 
 `-query`, `-subject` and `makeblastdb -in` files named `.gz`, `.bz2` or `.zst` inflate by suffix alone. A file with those suffixes that is not really compressed fails before searching (`-query: 'x.fa.gz' is named .gz but is not gzip data`, exit status 1); rename or decompress it. Search programs write the inflated copy next to the input; if that folder refuses it or has no room, they use `TMPDIR`, so point it to a folder with room (`makeblastdb` streams without a copy; [Environment variables](environment.md#temporary-files)); WASI has no `TMPDIR` ([below](#wasi-host-problems)).
 
-A `.bz2` or `.zst` file cut short is read without an error up to what its decoder gave out before the cut (which can end well before the cut, since bzip2 emits nothing for an incomplete block): if a database or query looks shorter than expected, test the file (`bzip2 -t`, `zstd -t`) or fetch it again. A `.gz` file cut inside a member's header, right after it or inside its compressed data fails (`is named .gz but is not gzip data (...)`), except for the short-cut and trailing-8-byte cases that `makeblastdb` accepts ([Compressed inputs](differences.md#compressed--query--subject-and--in)).
+A `.bz2` or `.zst` file cut short, by an interrupted download for example, fails (`is named .zst but ends too early: its zstd data is cut short`, exit status 1): fetch it again, or compress the original again. A `.gz` file cut inside a member's header, right after it or inside its compressed data fails (`is named .gz but is not gzip data (...)`), except for the short-cut and trailing-8-byte cases that `makeblastdb` accepts ([Compressed inputs](differences.md#compressed--query--subject-and--in)).
 
 ## macOS blocks the downloaded program
 
@@ -179,9 +181,9 @@ Both take `-db` only; `-subject` prints usage and `Unknown argument: "subject"` 
 
 On damaged or mismatched `makembindex` volumes, `losat blastn -use_index true` stops with NCBI's error—`LOSAT indexed database error: Database index: could not load index<path>: ...` (exit status 2) for a later old-style volume that cannot be opened or has a damaged or wrong-endian header, or any old-style volume of an index version other than 5 and 6, and `LOSAT engine error:` (exit status 3) for a wrong-version new-style volume, one after the first with a bad header, or a short old-style index across multiple query batches or chunks—while other damaged or mismatched volumes are refused with exit status 1 ([What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search unindexed.
 
-## `deltablast`, `rpsblast`, `rpstblastn`, or `rpsbproc` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
+## `deltablast`, `rpsblast`, or `rpstblastn` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 
-`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`); `losat::api` and `pylosat` also wrap `blastdbcmd` and `makembindex`. `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` are CLI-only.
+`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`). `losat::api`, `pylosat` and the npm package also run `blastdbcmd`. `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `rpsbproc` run in `losat::api` and `pylosat`, not in the npm package or LOSAT Web. `deltablast`, `rpsblast`, `rpstblastn` and `cleanup-blastdb-volumes.py` are CLI-only.
 
 ## Full-precision E-values on macOS vs. NCBI BLAST+ built on macOS
 

@@ -88,6 +88,20 @@ fn report_as(
     hit_lists: &[Option<BlastpHitList>],
     engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
 ) -> (String, String) {
+    let of_apps = (app, formatter_app);
+    report_occurrences(number, fields, of_apps, hit_lists, engine_counts, None)
+}
+
+/// `report_as` whose queries are the pattern occurrences of the call's query `occurrences_of`
+/// (`BlastpTabular::occurrences_of`).
+fn report_occurrences(
+    number: i32,
+    fields: &str,
+    (app, formatter_app): (BlastpApp, BlastpApp),
+    hit_lists: &[Option<BlastpHitList>],
+    engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
+    occurrences_of: Option<u32>,
+) -> (String, String) {
     let format = ReportFormat::from_number(number).unwrap();
     let spec = TabularSpec::of_app(
         format,
@@ -132,6 +146,7 @@ fn report_as(
         taxdb_found: false,
         names: None,
         engine_counts,
+        occurrences_of,
         query_other_coding: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -205,16 +220,18 @@ fn a_domain_sections_messages_name_deltablast() {
     let counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/seqdb/taxdb/offset_last_past_end");
-    let names = TabularNames::for_report(
-        crate::report::tax_report::TaxNamesDb::new(
-            Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(
-                crate::seqdb::SearchPath::new(&dir, Some(dir.as_os_str()), None),
-            )),
-            None,
-            |error: crate::seqdb::SeqDbError, _: &str| anyhow::anyhow!("{error}"),
-        ),
-        Some("deltablast"),
-    );
+    let names = || {
+        TabularNames::for_report(
+            crate::report::tax_report::TaxNamesDb::new(
+                Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(
+                    crate::seqdb::SearchPath::new(&dir, Some(dir.as_os_str()), None),
+                )),
+                None,
+                |error: crate::seqdb::SeqDbError, _: &str| anyhow::anyhow!("{error}"),
+            ),
+            Some("deltablast"),
+        )
+    };
     let spec = custom_tabular_spec("6 qseqid", BlastpApp::Rpsblast).unwrap();
     let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
         vec![Some(Arc::from(&b"BL_ORD_ID:0"[..]))];
@@ -232,6 +249,8 @@ fn a_domain_sections_messages_name_deltablast() {
     // The standard error of the organism report of the section's call (rpsblast's) that the
     // formatter of `formatter_app` writes.
     let organism_report_posts = |formatter_app: BlastpApp| {
+        // A run's own: the warning comes once a run.
+        let names = names();
         let tab = BlastpTabular {
             spec,
             app: BlastpApp::Rpsblast,
@@ -273,6 +292,7 @@ fn a_domain_sections_messages_name_deltablast() {
             taxdb_found: true,
             names: Some(&names),
             engine_counts: &counts,
+            occurrences_of: None,
             query_other_coding: None,
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -302,9 +322,7 @@ fn a_domain_sections_messages_name_deltablast() {
         let err = organism_report_posts(formatter_app);
         assert!(
             err.starts_with("Warning: q1\n")
-                && err.contains(&format!(
-                    "Error: [{name}] Error: Offset error at end of taxdb file.\n"
-                ))
+                && err.contains(&crate::seqdb::taxdb::tests::short_btd_fixture(name))
                 && !err.contains(&format!("[{other}]")),
             "{formatter_app:?}: {err}"
         );
@@ -424,12 +442,12 @@ fn a_row_prints_its_seqalign_ends_and_its_own_coverage() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-910
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:739-818
-// PHI-BLAST's Seq-aligns count no identities (`EngineCounts::of_call`), so `nident` alone, which
-// opens the alignment's rows only on a count above 0, prints 0 (NCBI 2.17.0, psiblast
-// `-phi_pattern` `-outfmt "6 qseqid sseqid nident"`, line DBID phirc probe f6n:
-// `qp1 NP_100001.1 0`, with or without a holder); another search's prints its count.
+// PHI-BLAST's Seq-aligns count no identities (`EngineCounts::of_call`), and NCBI 2.17.0 prints that
+// 0 for `nident` alone (psiblast `-phi_pattern` `-outfmt "6 qseqid sseqid nident"`, line DBID phirc
+// probe f6n: `qp1 NP_100001.1 0`). LOSAT prints the count that `pident` in the same table shows,
+// as another search's (`TabularSpec::shows_counts`).
 #[test]
-fn phi_blasts_nident_alone_is_its_seqaligns_zero() {
+fn phi_blasts_nident_alone_is_its_count() {
     let lists = [
         Some(hit_list(vec![vec![hit((1, 40), (1, 40), 0)]], 1)),
         None,
@@ -437,9 +455,69 @@ fn phi_blasts_nident_alone_is_its_seqaligns_zero() {
     let fields = "qseqid sseqid nident";
     let phi = crate::algorithm::blastp::seqalign::EngineCounts::of_call(true);
     let (out, _) = report_with(6, fields, BlastpApp::Psiblast, &lists, &phi);
-    assert_eq!(out, "q1\ts1\t0\n");
+    assert_eq!(out, "q1\ts1\t38\n");
     let (out, _) = report(6, fields, BlastpApp::Psiblast, &lists);
     assert_eq!(out, "q1\ts1\t38\n");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-910
+// `nident` alone where Seq-ids meet: the reports count another record's letters for the second
+// subject (a holder's or a found query's, `EngineCounts::note_other`), which is not the hit's
+// count. With the engine's count of 0 its row keeps that 0 and the frames 0, as NCBI 2.17.0 prints
+// them (rows `db.hr2.ps.phi.ng.6n` and `db.hr2.ps.phi.x7.6n`), and the first subject's shows its
+// count (`TabularSpec::keeps_engine_count`); with identities both show the rows' count.
+#[test]
+fn nident_alone_counts_no_other_records_letters() {
+    use crate::algorithm::blastp::seqalign::EngineCounts;
+    let lists = [
+        Some(hit_list(
+            vec![
+                vec![hit((1, 40), (1, 40), 0)],
+                vec![hit((5, 14), (5, 14), 1)],
+            ],
+            2,
+        )),
+        None,
+    ];
+    let table = |fields: &str, phi: bool| {
+        let apps = (BlastpApp::Psiblast, BlastpApp::Psiblast);
+        let mut counts = EngineCounts::of_call(phi);
+        counts.note_other(0, 1);
+        report_as(6, fields, apps, &lists, &counts).0
+    };
+    let alone = "sseqid nident frames";
+    assert_eq!(table(alone, true), "s1\t38\t1/1\ns2\t0\t0/0\n");
+    assert_eq!(table(alone, false), "s1\t38\t1/1\ns2\t8\t1/1\n");
+    // Another field of the alignment opens NCBI's block: the counts of the letters shown.
+    let opened = "sseqid nident frames length";
+    assert_eq!(table(opened, true), "s1\t38\t1/1\t40\ns2\t8\t1/1\t10\n");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-910
+// PHI-BLAST's tables number their rows by the pattern's occurrences, while the pairs whose counts
+// are another record's are the call's queries' (`EngineCounts::shows_other`): each occurrence of
+// the call's query 0 keeps the 0 of the subject that the scope finds as another record in its
+// reports, and no occurrence of its query 1 does, whose reports show the hit's own letters
+// (review 1 of #2632: occurrence 2 asked for the call's query 1).
+#[test]
+fn every_occurrence_asks_for_the_records_of_its_own_query() {
+    let list = |occurrence: u32| {
+        let mut hit = hit((1, 40), (1, 40), 0);
+        hit.q_idx = occurrence;
+        Some(hit_list(vec![vec![hit]], 1))
+    };
+    let lists = [list(0), list(1)];
+    let mut counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(true);
+    counts.note_other(0, 0);
+    let table = |occurrences_of: Option<u32>| {
+        let (apps, fields) = ((BlastpApp::Psiblast, BlastpApp::Psiblast), "sseqid nident");
+        report_occurrences(6, fields, apps, &lists, &counts, occurrences_of).0
+    };
+    assert_eq!(table(Some(0)), "s1\t0\ns1\t0\n");
+    assert_eq!(table(Some(1)), "s1\t38\ns1\t38\n");
+    // The call's own lists: each query's pair.
+    assert_eq!(table(None), "s1\t0\ns1\t38\n");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898

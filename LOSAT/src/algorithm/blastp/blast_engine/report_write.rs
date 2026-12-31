@@ -1008,6 +1008,17 @@ fn write_xml_of<const PHI: bool>(
             let mut kept = reports
                 .xml2_carries
                 .map(|carries| carries.take_kept(format_index));
+            // The report loads the database sequence that the scope gives a dropped query
+            // (`DroppedFind`): of its texts, LOSAT writes the warning of a short `taxdb.btd`.
+            if let (Some(database), Some(warnings)) = (database, warnings.as_mut()) {
+                let first = ranges.searched_base;
+                for query in first..first + xml.queries.records.len() {
+                    if let Some(find) = args.dropped_queries.find(query) {
+                        let line = database.short_btd_line(&find.taxids)?;
+                        warnings.reads_and_sink().1.write_all(line.as_bytes())?;
+                    }
+                }
+            }
             blast_xml::write_blastp_xml(
                 &xml,
                 &mut document,
@@ -2453,6 +2464,7 @@ pub(super) fn write_custom_tabular(
         },
         names: names.as_ref(),
         engine_counts,
+        occurrences_of: None,
         query_other_coding: args
             .psi_search
             .as_ref()
@@ -2604,6 +2616,7 @@ pub(super) fn write_custom_tabular(
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),
+                occurrences_of: Some(searched as u32),
                 ..tab
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2054

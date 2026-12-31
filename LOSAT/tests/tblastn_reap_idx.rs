@@ -11,34 +11,12 @@
 //! BDV02435.1, BDV02433.1, BDV02434.1 and BDV02232.1 (redo lists of 32 or more against the AP027133
 //! genome: the index) and BDV02287.1 (a short list: NCBI's loop).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod reach_support;
+use crate::support::{fasta, losat, scratch, LosatCommand, Reach};
 
 const SWITCH: &str = "LOSAT_X_TBNREAPIDX";
 const OFF: (&str, &str) = ("LOSAT_X_TBNREAPIDX", "0");
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
 
 /// The records of a FASTA fixture with the given identifiers, in that order.
 fn records(fixture: &str, ids: &[&str]) -> String {
@@ -58,57 +36,29 @@ fn records(fixture: &str, ids: &[&str]) -> String {
     out
 }
 
-/// The query file, in a directory of the test's own.
-struct Query {
-    dir: PathBuf,
-    path: PathBuf,
-}
-
-impl Query {
-    fn new(text: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("losat-tblastn-reap-idx-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("q.faa");
-        std::fs::write(&path, text).unwrap();
-        Self { dir, path }
-    }
-}
-
-impl Drop for Query {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 /// One search (`-outfmt 6`); returns the report and the sides of the switch the run took.
 fn search(query: &Path, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, (bool, bool)) {
-    let reach = reach_support::Reach::new("tblastn_reap_idx");
+    let reach = Reach::new("tblastn_reap_idx");
     let mut variables = switches.to_vec();
     variables.push(reach.var());
-    let output = losat(&variables)
+    let run = losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(fasta("AP027133.fasta"))
+        .query(query)
+        .subject(fasta("AP027133.fasta"))
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{switches:?} threads {threads}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    (output.stdout, reach.sides(SWITCH))
+        .threads(threads)
+        .vars(&variables)
+        .ok();
+    (run.stdout, reach.sides(SWITCH))
 }
 
 /// The default report equals `=0`'s at 1 and 2 threads, the default takes both the index and NCBI's
 /// loop, and `=0` records no side.
 #[test]
 fn tblastn_reap_with_the_index_gives_the_same_report() {
-    let query = Query::new(&records(
+    let dir = scratch("losat-tblastn-reap-idx");
+    let query = dir.join("q.faa");
+    let text = records(
         "AP027131.faa",
         &[
             "BDV02435.1",
@@ -117,12 +67,13 @@ fn tblastn_reap_with_the_index_gives_the_same_report() {
             "BDV02232.1",
             "BDV02287.1",
         ],
-    ));
+    );
+    std::fs::write(&query, text).unwrap();
     for threads in [1, 2] {
-        let (off, off_side) = search(&query.path, threads, &[OFF]);
+        let (off, off_side) = search(&query, threads, &[OFF]);
         assert!(!off.is_empty(), "threads {threads}: no hits");
         assert_eq!(off_side, (false, false), "threads {threads}: =0's side");
-        let (report, side) = search(&query.path, threads, &[]);
+        let (report, side) = search(&query, threads, &[]);
         assert_eq!(side, (true, true), "threads {threads}: default's side");
         assert_eq!(report, off, "threads {threads}: against =0");
     }

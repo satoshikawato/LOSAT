@@ -4248,8 +4248,8 @@ pub(super) fn searched_other_letters(args: &ResolvedBlastpArgs) -> bool {
 /// Bioseq): the rows and identities of the pairwise report, and the tabular fields, which count
 /// the identities again from the rows. The round's own unmasked copy, made of the letters that the
 /// rounds before masked (`RoundQuery`), is read only by the engine's identity count
-/// (`num_ident`), which a tabular report prints where it does not count them again
-/// (`report::tabular`: `nident` alone with an engine count of 0). Before round 2 (and in every
+/// (`num_ident`), by which NCBI reads the subject for `nident` alone
+/// (`TabularSpec::opens_counts`). Before round 2 (and in every
 /// other search) the contexts are the search's.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:985-1007
@@ -4469,9 +4469,11 @@ fn write_round_epilogs(
         .first()
         .is_some_and(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt));
     // The domain section's `Hit`s of the report come first, in the domain database's walk; one
-    // that throws fails the report there, and none of its `-db` `Hit`s loads. Their loads write
-    // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
-    // Those of a report made before (`HeldCarry::made_first`) fail none (`epilog_held_loads`).
+    // that throws fails the report there, and none of its `-db` `Hit`s loads. LOSAT writes nothing
+    // of their loads here: a domain database whose loads write texts is refused
+    // (`refuse_held_xml2_reports`), and with a short `taxdb.btd`, whose one warning is no such
+    // text, the run may lack that warning. Those of a report made before (`HeldCarry::made_first`)
+    // fail none (`epilog_held_loads`).
     let make_held = || -> Result<_> {
         let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
             Some(side) if !ends.domain_held.hits.is_empty() => {

@@ -961,8 +961,9 @@ pub(crate) fn make_index(
         }
         let sd = sd?;
         if let Some(sd) = &sd {
+            // The posts of `Diag::taxdb_post`: makembindex sets no prefix (`Tool::post_prefix`).
             for text in &sd.texts {
-                if !post(text.as_bytes()) {
+                if !post(crate::seqdb::taxdb::err_post_line(None, text).as_bytes()) {
                     return Err(Stop::ClosedPipe);
                 }
             }

@@ -95,14 +95,19 @@ search. The tests do not need the variable; without it nothing is recorded.
 
 For manual and documentation changes:
 
+Every page in `docs/manual/src/SUMMARY.md` must start on line 1 with `<!-- description: ... -->` (its text for search results: 70 to 160 characters, unique to that page). After `mdbook build docs/manual`, run `finish_manual.py` to check those descriptions and finish the built site:
+
 ```bash
-python3 -m unittest tests/test_check_manual_links.py
+python3 -m unittest tests/test_check_manual_links.py tests/test_finish_manual.py
 python3 scripts/check_manual_links.py docs/manual/src --repo-root . \
   --repo-readme README.md --repo-readme benchmarks/README.md \
   --repo-readme benchmarks/v0.2.0/README.md --repo-readme docs/release/v0.2.0.md \
   --repo-readme packaging/bioconda/README.md \
   --package-readme LOSAT/README.md --package-readme python/README.md \
-  --package-readme web/packages/losat/README.md --check-figure-sync
+  --package-readme packaging/pypi/README.md --package-readme web/packages/losat/README.md \
+  --check-figure-sync
+mdbook build docs/manual
+python3 scripts/finish_manual.py docs/manual/src docs/manual/book --site-url https://satoshikawato.github.io/LOSAT/
 ```
 
 For packaging changes:
@@ -184,7 +189,7 @@ Before opening a PR, please check:
   3. The repository owner marks it ready. `platform checks result` runs the pull-request set (every `outputs (<id>)` job, the compare job and every `cargo test (<id>)` job), and auto-merge merges the pull request when it and the other required checks pass, unless the pull request changes `.github/` or has 3,000 or more changed files, in which case a maintainer merges it or dispatches Auto-merge on `main`.
   4. The push to `main` runs the full set of platform checks (five platforms) when the engine, the Cargo files or the workflow changed, as they do in a promotion. With the weekly run (Sunday 19:23 UTC) these are the two full-set runs that the switch lifetime rule counts (`AGENTS.md`, "Lifetime").
 - Between promotions a change reaches `main` only as described in "Changes that go to `main` first" below.
-- After the promotion is merged, the same session checks which switches graduate (on `dev` for 7 days and in two passing full-set runs after reaching `main`) and opens one pull request per graduation, into `dev`.
+- Each promotion is followed by one graduation round (Owner, 2026-12-31). Once the two full-set runs have ended, the same session runs `python3 scripts/graduation_round.py`, which lists the switches that are due (`AGENTS.md`, "Lifetime"), and does the round or hands the list to the line of work that does it: small pull requests into `dev`, by program and file. The release of v0.3.0 does not wait for a round (Owner, 2026-12-31).
 - Pull requests of this repository get auto-merge (merge commit) when they are opened as ready or marked ready for review (`.github/workflows/auto-merge.yml`), except Dependabot's pull requests into `main` (its security updates), which the repository owner merges or closes (Owner, 2026-12-05), and pull requests that change `.github/` or have 3,000 or more changed files (a maintainer merges them or dispatches Auto-merge on `main`). A pull request opened or marked ready with a merge conflict starts no run of that workflow: once the conflict is resolved, turn auto-merge on with `gh pr merge --auto --merge <number>`.
 - A pull request into `dev` merges when `rust`, `fast output regressions` and `web result` pass. The pull request into `main` merges when those and `platform checks result` pass (the rulesets are set by the repository owner).
 - `rust` (`.github/workflows/ci.yml`) passes when its jobs do: `rust lint` (the Python checks, `cargo deny` with `deny.toml` for licences, sources and bans, `cargo fmt --check`, `cargo clippy`), `public api` (above), `cargo test (build lib)` and `cargo test (build rest)`, which build the test binaries in two parts on two runners (`cargo nextest archive`: the unit tests; the integration tests with `losat` and the examples) and run the doc tests, and `cargo test (lib 1/2)` to `cargo test (rest 4/4)`, which run `cargo test --all-features` from those archives in six shards on six runners (`--partition count:k/n`). On a pull request that changes `.github/` it also needs `review record` (below) and the CodeQL scan of the workflows. A run started by hand on a branch other than `dev` and `main` reports `rust (workflow_dispatch)`, which the rulesets do not take: the pull request's own run decides. CI builds the test profile as `LOSAT/Cargo.toml` has it: opt-level 1, no line tables, debug assertions and overflow checks on.

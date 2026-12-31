@@ -49,7 +49,7 @@ impl<S> WorkerState<S> {
     /// The state of one thread's iterations of the subject loop: the channel to the writer thread
     /// (`tx`, `None` when the loop keeps the collector), no hits yet, `offset_pairs_len` offset
     /// pairs, a diagonal table of `diag_cells` cells with its offset at `window`, no unit scratch
-    /// yet, and the scores of the search's matrix.
+    /// and no frames yet, and the scores of the search's matrix.
     fn new(
         tx: Option<std::sync::mpsc::Sender<(usize, Vec<TblastxHsp>)>>,
         offset_pairs_len: usize,
@@ -64,6 +64,7 @@ impl<S> WorkerState<S> {
             diag_array: vec![DiagStruct::default(); diag_cells],
             diag_offset: window,
             x_taker: XTaker::default(),
+            x_frames: Vec::new(),
             sc,
         }
     }

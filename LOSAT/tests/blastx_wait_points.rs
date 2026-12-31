@@ -32,7 +32,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod llvm_profile;
-mod temp_support;
+
+use crate::support::temp::{expected_losat_bytes, home_and_worker_log};
+use crate::support::{clean, losat, unique_dir};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 const QUERY: &str = "tests/fasta/outfmt11/arch_bx_batches.fna";
@@ -229,7 +231,7 @@ fn check_state(case: &Case, state: &str, files: &[(&str, PathBuf)], stderr: &Pat
     for (name, path) in files {
         let fixture = Path::new(FIXTURES).join(format!("{}.{state}.{name}", case.id));
         let frozen = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
-        let expected = temp_support::expected_losat_bytes(frozen);
+        let expected = expected_losat_bytes(frozen);
         let actual = std::fs::read(path)
             .unwrap_or_else(|error| panic!("{}: {state}: {name} not written: {error}", case.id));
         assert!(
@@ -250,12 +252,12 @@ fn check_state(case: &Case, state: &str, files: &[(&str, PathBuf)], stderr: &Pat
 }
 
 fn run_case(case: &Case) {
-    let dir = temp_support::unique_dir(case.id);
+    let dir = unique_dir(case.id);
     let out = dir.path().join("out");
     let ss = dir.path().join("ss");
     let so = dir.path().join("so");
     let stderr = dir.path().join("err");
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command.args(["blastx", "-query", "-", "-db", DB, "-outfmt", case.outfmt]);
     let mut files: Vec<(&str, PathBuf)> = Vec::new();
     if case.stdout {
@@ -268,7 +270,7 @@ fn run_case(case: &Case) {
         command.arg("-export_search_strategy").arg(&ss);
         files.push(("ss", ss.clone()));
     }
-    let _run_files = temp_support::home_and_worker_log(&mut command, case.id);
+    let _run_files = home_and_worker_log(&mut command, case.id);
     let mut child = command
         .env("BATCH_SIZE", "1")
         .stdin(Stdio::piped())
@@ -411,8 +413,8 @@ fn size_limit_run(
         std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"))
     };
     let (ncbi_so, ncbi_err) = (frozen("so"), frozen("err"));
-    let expected_so = temp_support::expected_losat_bytes(ncbi_so.clone());
-    let mut expected_err = temp_support::expected_losat_bytes(ncbi_err.clone());
+    let expected_so = expected_losat_bytes(ncbi_so.clone());
+    let mut expected_err = expected_losat_bytes(ncbi_err.clone());
     let expected_end = match write_failure {
         false => ncbi,
         true => {
@@ -442,15 +444,16 @@ fn size_limit_run(
             "{id}: NCBI's standard error cut at its limit is not its text for an exception \
              that nothing catches"
         );
-        expected_err = temp_support::expected_losat_bytes(TERMINATE_TEXT.to_vec());
+        expected_err = expected_losat_bytes(TERMINATE_TEXT.to_vec());
         expected_err.truncate(limit);
     }
-    let dir = temp_support::unique_dir(id);
+    let dir = unique_dir(id);
     let query_file = dir.path().join("query.fna");
     std::fs::write(&query_file, query).expect("query file");
     let so = dir.path().join("so");
     let stderr = dir.path().join("err");
     let mut command = Command::new("sh");
+    clean(&mut command);
     command
         .arg("-c")
         .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)
@@ -464,7 +467,7 @@ fn size_limit_run(
             QueryInput::Redirect | QueryInput::Pipe => "-".as_ref(),
         })
         .args(["-db", DB, "-outfmt", outfmt, "-num_threads", "1"]);
-    let _run_files = temp_support::home_and_worker_log(&mut command, id);
+    let _run_files = home_and_worker_log(&mut command, id);
     // The size limit is the process's: the worker log of a `blastx-worker-probe` build goes to
     // the null device, which the limit does not reach (it limits regular files).
     command.env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
@@ -624,9 +627,9 @@ fn blastx_failed_cin_tie_ends_as_ncbi() {
 #[test]
 fn blastx_batch_size_0_waits_before_its_first_read() {
     let id = "bx.f0.so.bs0";
-    let dir = temp_support::unique_dir(id);
+    let dir = unique_dir(id);
     let (so, stderr) = (dir.path().join("so"), dir.path().join("err"));
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command.args([
         "blastx",
         "-query",
@@ -638,7 +641,7 @@ fn blastx_batch_size_0_waits_before_its_first_read() {
         "-num_threads",
         "1",
     ]);
-    let _run_files = temp_support::home_and_worker_log(&mut command, id);
+    let _run_files = home_and_worker_log(&mut command, id);
     let mut child = command
         .env("BATCH_SIZE", "0")
         .stdin(Stdio::piped())
@@ -650,7 +653,7 @@ fn blastx_batch_size_0_waits_before_its_first_read() {
     let frozen = |name: &str| {
         let fixture = Path::new(FIXTURES).join(name);
         let bytes = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
-        temp_support::expected_losat_bytes(bytes)
+        expected_losat_bytes(bytes)
     };
     let prolog = frozen("bx.f0.so.s0.so");
     let check = |state: &str, expected_err: &[u8]| {
@@ -691,7 +694,7 @@ fn blastx_pipe_wait_points_equal_ncbi() {
 /// query file `posts.<query>.fna`.
 fn run_posts_case(program: &str, format: &str, outfmt: &str, stdout: bool, query: &str) {
     let id = format!("posts.{program}.{format}.{query}");
-    let dir = temp_support::unique_dir(&id);
+    let dir = unique_dir(&id);
     let out = dir.path().join("out");
     let ss = dir.path().join("ss");
     let so = dir.path().join("so");
@@ -701,7 +704,7 @@ fn run_posts_case(program: &str, format: &str, outfmt: &str, stdout: bool, query
         .write(true)
         .open(&fifo)
         .expect("the FIFO's writing end");
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command
         .arg(program)
         .arg("-query")
@@ -717,7 +720,7 @@ fn run_posts_case(program: &str, format: &str, outfmt: &str, stdout: bool, query
         command.arg("-out").arg(&out);
         files.push(("out", out.clone()));
     }
-    let _run_files = temp_support::home_and_worker_log(&mut command, &id);
+    let _run_files = home_and_worker_log(&mut command, &id);
     let mut child = command
         .env("BATCH_SIZE", "1")
         .stdin(Stdio::null())
@@ -729,7 +732,7 @@ fn run_posts_case(program: &str, format: &str, outfmt: &str, stdout: bool, query
     for (name, path) in &files {
         let fixture = Path::new(FIXTURES).join(format!("{id}.{name}"));
         let frozen = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
-        let expected = temp_support::expected_losat_bytes(frozen);
+        let expected = expected_losat_bytes(frozen);
         let actual =
             std::fs::read(path).unwrap_or_else(|error| panic!("{id}: {name} not written: {error}"));
         assert!(
@@ -745,7 +748,7 @@ fn run_posts_case(program: &str, format: &str, outfmt: &str, stdout: bool, query
     assert!(text.len() >= padding, "{id}: standard error lost bytes");
     let fixture = Path::new(FIXTURES).join(format!("{id}.err"));
     let frozen = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
-    let expected = temp_support::expected_losat_bytes(frozen);
+    let expected = expected_losat_bytes(frozen);
     assert!(
         text[padding..] == expected[..],
         "{id}: standard error {:?}, NCBI {:?}",
@@ -821,7 +824,7 @@ fn descriptor_of(pid: u32, path: &Path) -> Option<String> {
 /// One case of `blastn_tblastx_write_their_first_request_before_their_first_search`.
 fn run_request_case(program: &str, query: (u64, usize), subject: (u64, usize), options: &[&str]) {
     let id = format!("request1.{program}");
-    let dir = temp_support::unique_dir(&id);
+    let dir = unique_dir(&id);
     let paths = |name: &str| dir.path().join(name);
     let (query_file, subject_file) = (paths("query.fna"), paths("subject.fna"));
     std::fs::write(&query_file, random_dna(query.0, query.1, "query")).expect("query");
@@ -830,7 +833,7 @@ fn run_request_case(program: &str, query: (u64, usize), subject: (u64, usize), o
     let (mut requests, padding) = full_fifo(&fifo, &id);
     let fifo = std::fs::canonicalize(&fifo).expect("the FIFO's path");
     let (out, so, err) = (paths("out"), paths("so"), paths("err"));
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command
         .arg(program)
         .arg("-query")
@@ -843,7 +846,7 @@ fn run_request_case(program: &str, query: (u64, usize), subject: (u64, usize), o
         .arg(&out)
         .arg("-export_search_strategy")
         .arg(&fifo);
-    let _run_files = temp_support::home_and_worker_log(&mut command, &id);
+    let _run_files = home_and_worker_log(&mut command, &id);
     let mut child = command
         .stdin(Stdio::null())
         .stdout(std::fs::File::create(&so).expect("standard output"))
@@ -871,7 +874,7 @@ fn run_request_case(program: &str, query: (u64, usize), subject: (u64, usize), o
     for (name, path) in [("out", &out), ("so", &so), ("err", &err)] {
         let fixture = Path::new(FIXTURES).join(format!("{id}.{name}"));
         let frozen = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
-        let expected = temp_support::expected_losat_bytes(frozen);
+        let expected = expected_losat_bytes(frozen);
         let actual = std::fs::read(path).expect("written");
         assert!(
             actual == expected,

@@ -1,3 +1,5 @@
+<!-- description: Switch NCBI BLAST+ commands and scripts to standalone LOSAT using the losat command or program-name shims on PATH. See what stays the same and what differs. -->
+
 # Coming from NCBI BLAST+
 
 Run NCBI BLAST+ 2.17.0 commands through `losat <program> ...`, or install program-name shims so scripts calling `blastn` or `makeblastdb` on `PATH` need no changes.

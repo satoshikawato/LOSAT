@@ -34,6 +34,7 @@ import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import { runProgramText } from './run-phase';
+import FileWait from './FileWait.vue';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
 import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
@@ -66,6 +67,8 @@ const props = defineProps<{
   counts?: CountsLoader | undefined;
   /** The search form cannot take a run now (AppView). */
   editBusy: boolean;
+  /** "Edit Search" reads the files of the form (AppView). */
+  editReading: boolean;
 }>();
 /**
  * "Run a search" of the empty results page, "Edit Search" of a search run, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
@@ -74,6 +77,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   search: [];
   'edit-search': [run: RunSnapshot];
+  'cancel-edit': [];
   'use-in-blastn': [file: File];
   'use-taxid-in-blastn': [taxid: number];
   'mask-with-counts': [entry: SessionCountsEntry];
@@ -483,6 +487,7 @@ function clearFilters(): void {
             >
               Download All
             </button>
+            <FileWait :reading="editReading" says="Reading the files…" testid="results-edit" @cancel="emit('cancel-edit')" @focus-lost="focusEditSearch" />
             <ul v-if="state.phase === 'ready' && loaded && downloadsOpen" :id="downloadsId" ref="downloadsList" class="download-list" data-testid="results-download-menu">
               <li v-for="item in downloads" :key="item.key">
                 <button type="button" :data-testid="item.testid" :disabled="item.disabled" @click="download(item)">{{ item.label }}</button>
@@ -549,7 +554,7 @@ function clearFilters(): void {
                 <dt>Query file</dt>
                 <!-- Quoted as Run details and the command write it (line WQA's D33, R2 L-d). -->
                 <dd data-testid="results-query-file">
-                  {{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}
+                  <span class="as-typed">{{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}</span>
                 </dd>
               </template>
               <template v-else-if="onlyQuery !== undefined">

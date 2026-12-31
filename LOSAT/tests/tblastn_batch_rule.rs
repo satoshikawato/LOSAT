@@ -20,51 +20,30 @@
 //! reader cuts them (20,000 residues each); the subject is `tests/fasta/MelaMJNV.fasta`.
 
 use std::path::Path;
-use std::process::Command;
+
+use crate::support::{fasta, losat, scratch, LosatCommand};
 
 /// The query batches of `PemoMJNVA.faa`.
 const BATCHES: usize = 4;
 
 /// One TBLASTN run of `PemoMJNVA.faa` against `MelaMJNV.fasta` (`-outfmt 6` on standard output)
-/// with the given variables as its only `LOSAT_*` variables, except `LOSAT_BLASTX_WORKER_LOG`: a
-/// build with the worker probe (`--all-features`) writes to that file as soon as a pool starts, so
-/// the caller's value is kept, or a file of the tests is named. Returns the report and the
-/// standard error.
+/// with the given variables. Returns the report and the standard error.
 fn tblastn(threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/PemoMJNVA.faa");
-    tblastn_query(&query, threads, variables)
+    tblastn_query(&fasta("PemoMJNVA.faa"), threads, variables)
 }
 
 /// `tblastn` with another query file.
 fn tblastn_query(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
-    let fasta = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os(WORKER_LOG).is_none() {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tblastn_batch_rule");
-        std::fs::create_dir_all(&dir).expect("work directory");
-        command.env(WORKER_LOG, dir.join("worker.log"));
-    }
-    let output = command
+    let run = losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(fasta.join("MelaMJNV.fasta"))
-        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
+        .query(query)
+        .subject(fasta("MelaMJNV.fasta"))
+        .args(["-outfmt", "6"])
+        .threads(threads)
         .env("LOSAT_WASI_THREADS_DEBUG", "1")
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{variables:?}: {stderr}");
-    (output.stdout, stderr)
+        .vars(variables)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The `side_by_side` field of the one `query_batches` line, or `None` without the line (the
@@ -187,8 +166,7 @@ fn own_pools_keep_the_one_thread_report() {
 // not shared and no batch goes side by side) on pools of their own at four threads.
 #[test]
 fn own_pools_without_shared_subject_plans_keep_the_one_thread_report() {
-    let fasta = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta");
-    let text = std::fs::read_to_string(fasta.join("PemoMJNVA.faa")).expect("query");
+    let text = std::fs::read_to_string(fasta("PemoMJNVA.faa")).expect("query");
     // The records up to 25,000 residues: two batches of NCBI's reader (20,000 residues each).
     let mut kept = String::new();
     let mut residues = 0;
@@ -204,8 +182,7 @@ fn own_pools_without_shared_subject_plans_keep_the_one_thread_report() {
             break;
         }
     }
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tblastn_batch_rule");
-    std::fs::create_dir_all(&dir).expect("work directory");
+    let dir = scratch("tblastn_batch_rule");
     let query = dir.join("two_batches.faa");
     std::fs::write(&query, kept).expect("query file");
     let (expected, _) = tblastn_query(&query, 1, &[]);

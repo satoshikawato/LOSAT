@@ -20,7 +20,7 @@ use super::taxid_set::{TaxIdMapError, TaxIdSet};
 use super::time::LocalTime;
 use super::writer::{DbVersion, Indices};
 use super::WriteDbError;
-use crate::blastinput::compressed::{compression_of_name, Compression, NCBI_CHUNK};
+use crate::blastinput::compressed::{compression_of_name, Compression, CUT_SHORT, NCBI_CHUNK};
 use crate::blastinput::ncbi_environment::{ApplicationSettings, DiagTarget, PathRules, TextPlace};
 use crate::ncbi_str::string_to_uint8_data_size_bytes;
 use crate::report::ostream::{ends_like_sigpipe, StreamEnd};
@@ -682,14 +682,15 @@ impl<'a> CompressedInput<'a> {
     /// calls: 16 KiB of the file, room for 16 KiB of output, 1 byte less after the first output. A
     /// call that fails throws out of `istream::read`, whose `gcount()` is then 0 whatever the calls
     /// before it gave: not FASTA. (The zstd decoder does not make libzstd's calls: a `.zst` file is
-    /// judged by the bytes before the fault.)
+    /// judged by the bytes before the fault.) A `.bz2` or `.zst` file cut short gets no such
+    /// warning: it may well be FASTA, and the build says what is wrong with it.
     ///
     /// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441, 566-605
     /// NCBI reference (598d8ae6): c++/src/util/format_guess.cpp:650-657
     fn appears_fasta(&mut self, compression: Compression) -> bool {
-        self.room = NCBI_CHUNK as usize;
-        self.file.piece.set(NCBI_CHUNK as usize);
-        let calls = std::io::BufReader::with_capacity(NCBI_CHUNK as usize, &mut *self);
+        self.room = NCBI_CHUNK;
+        self.file.piece.set(NCBI_CHUNK);
+        let calls = std::io::BufReader::with_capacity(NCBI_CHUNK, &mut *self);
         let (fasta, mut ahead, calls) = guess_fasta(calls);
         ahead.extend_from_slice(calls.buffer());
         self.ahead = std::io::Cursor::new(ahead);
@@ -697,8 +698,10 @@ impl<'a> CompressedInput<'a> {
         self.file.piece.set(usize::MAX);
         // The build meets a fault again where its reading comes to it.
         self.file.failed.set(false);
-        let failed = self.fault.take().is_some();
-        fasta && !(failed && compression != Compression::Zstd)
+        match self.fault.take() {
+            Some(fault) if fault == CUT_SHORT => true,
+            fault => fasta && (fault.is_none() || compression == Compression::Zstd),
+        }
     }
 
     /// The fault of the compressed data that ended the reading, if the file itself read without
@@ -730,7 +733,7 @@ impl Read for CompressedInput<'_> {
         }
         let room = buf.len().min(self.room);
         let mut given = self.inflate(&mut buf[..room])?;
-        if self.room <= NCBI_CHUNK as usize && given > 0 {
+        if self.room <= NCBI_CHUNK && given > 0 {
             // At the end of the file one read of makeblastdb's stream goes on while bytes come and
             // its buffer has room: a fault after them (a `.gz` file cut short whose last member is
             // under 4 KiB) is met by the same read.
@@ -741,14 +744,14 @@ impl Read for CompressedInput<'_> {
                     _ => break,
                 }
             }
-            self.room = NCBI_CHUNK as usize - 1;
+            self.room = NCBI_CHUNK - 1;
         }
         Ok(given)
     }
 }
 
 /// The sentence of a `-in` name ending in `.gz`, `.bz2` or `.zst` whose bytes are not that
-/// format, or are cut short where makeblastdb's decompressor fails (`.gz`,
+/// format, or are cut short (`.gz`: where makeblastdb's decompressor fails,
 /// `compressed::GzipMembers`; line GZ, DECISIONS 5): exit status 1, the files of the build
 /// removed.
 fn compressed_fault_error(name: &[u8], compression: Compression, fault: &str) -> MakedbError {
@@ -1593,13 +1596,7 @@ fn open_new_database(
     // count and length are the ones its index file holds in its header
     // (`LocatedDatabase::volume_totals`); no volume is opened.
     let totals = &located.volume_totals;
-    let dbname = match output_dbname
-        .iter()
-        .rposition(|&byte| byte == std::path::MAIN_SEPARATOR as u8)
-    {
-        Some(off) => &output_dbname[off + 1..],
-        None => output_dbname,
-    };
+    let dbname = crate::seqdb::alias::base_name(output_dbname);
     let version5 = located.version5;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1730-1732
     // The date is the one the volumes' indexes hold; `CTime` throws where a date that a failed

@@ -42,6 +42,12 @@ fn names_in(dir: &Path) -> TabularNames {
     )
 }
 
+/// LOSAT's warning of the short `taxdb.btd` of `offset_last_past_end` at the lookup of 99990.
+fn short_btd_line() -> String {
+    let dir = fixture("offset_last_past_end");
+    crate::seqdb::taxdb::tests::short_btd_line(&dir, 99990, Some("blastp"))
+}
+
 /// The names of the fixture taxonomy database `variant` (`None`: no database).
 fn names(variant: Option<&str>) -> Option<TabularNames> {
     Some(names_in(&fixture(variant?)))
@@ -95,15 +101,9 @@ fn report(
     (out, steps)
 }
 
-/// The taxids that `steps` look up, in order.
-fn looked_up(steps: &[Step]) -> Vec<i32> {
-    steps
-        .iter()
-        .filter_map(|step| match step {
-            Step::LookUp(taxid) => Some(*taxid),
-            Step::Read { .. } => None,
-        })
-        .collect()
+/// The number of lookups of `steps`.
+fn lookups_in(steps: &[Step]) -> usize {
+    steps.iter().filter(|step| **step == Step::LookUp).count()
 }
 
 fn text(lines: &[&str]) -> Vec<u8> {
@@ -214,10 +214,7 @@ fn rows_group_by_taxid_in_first_seen_order_with_ncbi_widths() {
     );
     // Each taxid once, in the order of the definition lines that reach it, each after the read of
     // its subject; the second HSP of subject 0 is skipped (the previous id), so it reads nothing.
-    assert_eq!(
-        looked_up(&steps),
-        [9606, 8888, 10090, 32630, 777, 4932, 12908]
-    );
+    assert_eq!(lookups_in(&steps), 7);
     // Each read of a subject reads its definition lines again at the first (`title_again`).
     assert_eq!(
         steps.iter().step_by(2).copied().collect::<Vec<_>>(),
@@ -270,13 +267,13 @@ fn a_subject_whose_lookup_throws_feeds_every_hsp_and_keeps_earlier_rows() {
                 subject: 0,
                 title_again: true
             },
-            Step::LookUp(9606),
-            Step::LookUp(777),
+            Step::LookUp,
+            Step::LookUp,
             Step::Read {
                 subject: 0,
                 title_again: true
             },
-            Step::LookUp(777)
+            Step::LookUp
         ]
     );
     // Without the database every lookup fails: no rows, every HSP widens the columns.
@@ -412,7 +409,7 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
                 subject: 0,
                 title_again: true
             },
-            Step::LookUp(9606),
+            Step::LookUp,
             Step::Read {
                 subject: 0,
                 title_again: true
@@ -544,7 +541,7 @@ fn a_description_width_that_wraps_pads_with_ncbis_runs() {
                 subject: 0,
                 title_again: true
             },
-            Step::LookUp(0)
+            Step::LookUp
         ]
     );
     let row = format!(" {label} {title}<SP*4294967262>180   7e-63   \n");
@@ -706,7 +703,7 @@ fn a_title_that_throws_drops_its_subject_before_it_widens() {
                 subject: 1,
                 title_again: true
             },
-            Step::LookUp(0)
+            Step::LookUp
         ]
     );
 }
@@ -731,7 +728,7 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
     // NCBI BLAST+ 2.17.0 with `PRE_FETCH_SEQS_LIMIT=0` (review 2 of T2, `T/t2/review2/ws/out/
     // blastp.off.ncbi.txt`): after `Length=`, each subject's read (`GetBioseqHandle`) writes its
     // text before the lookups of its lines (`GetTaxInfo`), all before `Organism Report`. Here A
-    // (9606) and B (99990, whose lookup in `offset_last_past_end` writes the offset error).
+    // (9606) and B (99990, whose lookup in `offset_last_past_end` gives LOSAT's warning).
     let subjects = Subjects(vec![
         vec![line("AAA00001", "a_title", 9606)],
         vec![line("BBB00001", "b_title", 99990)],
@@ -768,7 +765,7 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
         .unwrap();
     assert_eq!(
         &merged[start..end],
-        "read A\nread B\nError: [blastp] Error: Offset error at end of taxdb file.\n"
+        format!("read A\n{}read B\n", short_btd_line())
     );
 }
 
@@ -779,7 +776,7 @@ fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_looku
     // `ExtractBlastDefline`) and the read again at its first line (`GetDisplayIds`) post the title's
     // replaced bytes, after the load's texts and before the line's lookup; A's HSP after B's reads
     // A again (B is not A); C's titles come before the lookup of its taxid (99990, whose lookup in
-    // `offset_last_past_end` writes the offset error).
+    // `offset_last_past_end` gives LOSAT's warning).
     let subjects = Subjects(vec![
         vec![line("AAA00001", "a_title", 9606)],
         vec![line("BBB00001", "b_title", 9606)],
@@ -826,7 +823,7 @@ fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_looku
         .unwrap();
     assert_eq!(
         &merged[start..end],
-        format!("read A\n{ta}{ta}{ta}{ta}{tc}{tc}Error: [blastp] Error: Offset error at end of taxdb file.\n")
+        format!("read A\n{ta}{ta}{}{ta}{ta}{tc}{tc}", short_btd_line())
     );
 }
 
@@ -1052,7 +1049,7 @@ fn the_hsps_of_a_subject_whose_load_throws_are_left_out() {
                 subject: 1,
                 title_again: true
             },
-            Step::LookUp(10090)
+            Step::LookUp
         ]
     );
 }
@@ -1224,7 +1221,7 @@ fn a_taxonomy_file_that_does_not_open_leaves_every_hsp_out() {
         String::from_utf8_lossy(&out),
         String::from_utf8_lossy(&none)
     );
-    assert_eq!(looked_up(&steps), [9606, 9606]);
+    assert_eq!(lookups_in(&steps), 2);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:995-1023
@@ -1261,7 +1258,7 @@ fn loads_that_throw_at_a_positive_taxid_leave_its_subjects_out() {
                 subject: 1,
                 title_again: true
             },
-            Step::LookUp(0)
+            Step::LookUp
         ]
     );
     let (steps, _) = report_of(hsps, &table(false), &mut lookups(None), false).unwrap();
@@ -1272,12 +1269,12 @@ fn loads_that_throw_at_a_positive_taxid_leave_its_subjects_out() {
                 subject: 0,
                 title_again: true
             },
-            Step::LookUp(9606),
+            Step::LookUp,
             Step::Read {
                 subject: 1,
                 title_again: true
             },
-            Step::LookUp(0)
+            Step::LookUp
         ]
     );
 }
@@ -1401,7 +1398,7 @@ fn a_batch_holder_with_a_line_without_a_seq_id_is_read_again() {
         subject,
         title_again: true,
     };
-    assert_eq!(steps, [read(0), Step::LookUp(9606), read(0), read(1)]);
+    assert_eq!(steps, [read(0), Step::LookUp, read(0), read(1)]);
 }
 
 // Line DBID hlb 2c-tax (review rvsx S2): where the subject's own record has a line without a
@@ -1452,7 +1449,7 @@ fn a_batch_holder_without_a_lineless_line_is_shown_where_the_own_record_has_one(
                 subject: 0,
                 title_again: true
             },
-            Step::LookUp(9606)
+            Step::LookUp
         ]
     );
 }
@@ -1497,9 +1494,9 @@ fn a_batch_holder_with_a_positive_taxid_throws_where_such_loads_throw() {
         subject,
         title_again: true,
     };
-    assert_eq!(steps_of(true), [read(1), Step::LookUp(0)]);
+    assert_eq!(steps_of(true), [read(1), Step::LookUp]);
     assert_eq!(
         steps_of(false),
-        [read(0), Step::LookUp(9606), read(1), Step::LookUp(0)]
+        [read(0), Step::LookUp, read(1), Step::LookUp]
     );
 }

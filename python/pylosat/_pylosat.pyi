@@ -2,7 +2,7 @@
 `TableRowText` and the exceptions show."""
 
 from collections.abc import Iterator
-from typing import overload
+from typing import Literal, overload
 
 from typing_extensions import TypeAlias
 
@@ -75,14 +75,18 @@ class LosatError(Exception):
     order, the bytes written to that report before the failure: of a format whose search ran,
     what the command line's run of that format writes to its standard output up to its end, and
     `b""` of one whose search did not start. `[]` for the other calls; the report of
-    `Search.run_to_file` is in its file."""
+    `Search.run_to_file` is in its file, that of `Search.run_into` in the caller's object."""
     query_messages: list[QueryMessage]
     """The search messages of the queries that the call's search (with reports its first search)
     had given before the failure, as `Outcome.query_messages` holds them: of `Search.run`, those of
     the query batches before the failure included; of a step of `Search.batches`, those of its own
     batch, the batches before having given theirs (`Batch.query_messages`). `[]` where the search
-    had not come to its queries' results, and for every other call: `Search.run_to_file` and the
-    tools give no messages as values."""
+    had not come to its queries' results, and for every other call: `Search.run_to_file`,
+    `Search.run_into` and the tools give no messages as values."""
+    bytes_written: int | None
+    """Of `Search.run_into`, how many bytes the caller's object took: the whole report up to the
+    failure. `None` for every other call. An exception of that object itself has the attribute
+    too, with the bytes that it had taken by then."""
 
 class ArgumentError(LosatError): ...
 class InputError(LosatError): ...
@@ -335,6 +339,9 @@ class Session:
     def run_to_file(
         self, query: _Query, outfmt: str, path: str, phi_pattern: bytes | None = None
     ) -> bytes: ...
+    def run_into(
+        self, query: _Query, outfmt: str, output: object, phi_pattern: bytes | None = None
+    ) -> bytes: ...
     def batches(
         self, query: _Query, phi_pattern: bytes | None = None, subject_rows: bool = False
     ) -> Batches: ...
@@ -363,6 +370,20 @@ def run_to_file(
     path: str,
     phi_pattern: bytes | None = None,
 ) -> bytes: ...
+def run_into(
+    program: str,
+    argv: list[str],
+    query: _Query,
+    subject: tuple[bytes | str | None, str],
+    outfmt: str,
+    output: object,
+    phi_pattern: bytes | None = None,
+) -> bytes: ...
+def resolve(
+    program: str, argv: list[str], database: str
+) -> tuple[
+    str, str, Literal["Nucleotide", "Protein"], list[str], list[str], list[str], bytes
+]: ...
 def makeblastdb(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def blastdbcmd(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def dustmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
@@ -370,4 +391,8 @@ def segmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def windowmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def convert2blastmask(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def makembindex(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def makeprofiledb(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def blastdb_aliastool(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def blastdbcheck(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def blast_formatter(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def rpsbproc(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...

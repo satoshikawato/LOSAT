@@ -4,30 +4,17 @@
 //! LOSAT_X_STATS the default prints `[X_STATS] RPSPAIR extensions=N` with N above zero (when the
 //! binary has the `xstats` feature) and `=0` prints no such line, so the new extension ran.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-mod temp_support;
+use crate::support::{crate_dir, losat as clean_losat, scratch, LosatCommand};
 
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
+fn fixtures() -> std::path::PathBuf {
+    crate_dir().join("tests")
 }
 
-/// `losat words...` in `dir`, without LOSAT or NCBI variables (as `rps_pipeline.rs`'s helper;
-/// `LOSAT_BLASTX_WORKER_LOG` stays for a binary with the `blastx-worker-probe` feature).
+/// `losat words...` in `dir`, without LOSAT or NCBI variables (as `rps_pipeline.rs`'s helper).
 fn losat(dir: &Path, switch: Option<&str>, args: &[String]) -> (Option<i32>, Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI_")
-            || matches!(text.as_ref(), "BLASTDB" | "BATCH_SIZE" | "ARCHIVE_FORMAT")
-        {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = clean_losat();
     command
         .env("NCBI_CONFIG_PATH", dir)
         .env("BLASTDB", dir)
@@ -37,12 +24,8 @@ fn losat(dir: &Path, switch: Option<&str>, args: &[String]) -> (Option<i32>, Vec
     if let Some(value) = switch {
         command.env("LOSAT_X_RPSPAIR", value);
     }
-    let output = command.output().expect("run losat");
-    (
-        output.status.code(),
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+    let run = command.run();
+    (run.code, run.stdout, run.stderr)
 }
 
 /// The `[X_STATS] RPSPAIR extensions=N` lines of `stderr` as their `N`, and `stderr` without
@@ -62,15 +45,7 @@ fn split_stats(stderr: &str) -> (Vec<u64>, String) {
 }
 
 fn check(name: &str, args: &str) {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = temp_support::TempPath::new(std::env::temp_dir().join(format!(
-        "losat_rps_pair_{name}_{}_{nanos}",
-        std::process::id()
-    )));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch(&format!("losat_rps_pair_{name}"));
     let fix = fixtures();
     let words: Vec<String> = args
         .split_whitespace()

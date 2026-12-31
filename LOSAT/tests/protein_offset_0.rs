@@ -8,47 +8,13 @@
 
 #![cfg(target_os = "linux")]
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::rps::inflate_database;
+use crate::support::{canonical, fasta, losat_in, scratch};
 
 const P0: &str = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
 const P1: &str = "MKVLAAGIVGLLLAAQPAMAWSHPQFEKGGSGGSAWSHPQFEK";
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("protein-offset-0-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-fn losat(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
-    command.env("NCBI_CONFIG_PATH", dir);
-    empty_home(&mut command, dir);
-    command
-        .env("TZ", "UTC")
-        .env("LC_ALL", "C")
-        .env("BLAST_USAGE_REPORT", "false")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
 
 fn zero_first_seq_offset(index: &Path, count: usize) {
     let mut bytes = std::fs::read(index).unwrap();
@@ -64,7 +30,7 @@ fn zero_first_seq_offset(index: &Path, count: usize) {
 fn offset_0_db(dir: &Path, version: &str) {
     let fasta = format!(">ref|NP_000001.1| a\n{P0}\n>ref|NP_000002.1| b\n{P1}\n");
     std::fs::write(dir.join("prot.fa"), fasta).unwrap();
-    let built = losat(
+    let built = losat_in(
         dir,
         &[
             "makeblastdb",
@@ -79,19 +45,19 @@ fn offset_0_db(dir: &Path, version: &str) {
             version,
         ],
     );
-    assert!(built.status.success(), "{}", text(&built.stderr));
+    assert_eq!(built.code, Some(0), "{}", built.stderr);
     zero_first_seq_offset(&dir.join("db/db.pin"), 2);
 }
 
 #[test]
 fn a_protein_at_offset_0_is_read_with_the_first_byte_as_ncbi_reads_it() {
     for version in ["4", "5"] {
-        let dir = scratch(version);
+        let dir = scratch(&format!("protein-offset-0-{version}"));
         offset_0_db(&dir, version);
         let cmd = |more: &[&str]| {
             let mut args = vec!["blastdbcmd", "-db", "db/db", "-dbtype", "prot"];
             args.extend(more);
-            losat(&dir, &args)
+            losat_in(&dir, &args)
         };
         let mut fmt = b"NP_000001.1 0 67 0X178D2935 \xff".to_vec();
         fmt.extend(P0.as_bytes());
@@ -116,41 +82,27 @@ fn a_protein_at_offset_0_is_read_with_the_first_byte_as_ncbi_reads_it() {
         ] {
             let out = cmd(&args);
             let case = format!("v{version} {args:?}");
-            assert_eq!(out.status.code(), Some(0), "{case}: {}", text(&out.stderr));
-            assert_eq!(text(&out.stdout), text(&want), "{case}");
+            assert_eq!(out.code, Some(0), "{case}: {}", out.stderr);
+            assert_eq!(out.text(), String::from_utf8_lossy(&want), "{case}");
             assert_eq!(out.stdout, want, "{case}");
-            assert!(out.stderr.is_empty(), "{case}: {}", text(&out.stderr));
+            assert!(out.stderr.is_empty(), "{case}: {}", out.stderr);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
 /// The profile database `rps_cdd` of `tests/db_search/rps/` (version 5, three profiles), inflated
 /// in `dir`, with the first entry of its sequence offsets (1 as built) set to 0.
 fn offset_0_rps_db(dir: &Path) {
-    let rps = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/rps");
-    for entry in std::fs::read_dir(&rps).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        if let Some(plain) = name
-            .strip_prefix("rps_cdd.")
-            .and_then(|rest| rest.strip_suffix(".gz"))
-        {
-            let mut bytes = Vec::new();
-            flate2::read::GzDecoder::new(std::fs::File::open(rps.join(&name)).unwrap())
-                .read_to_end(&mut bytes)
-                .unwrap();
-            std::fs::write(dir.join(format!("rps_cdd.{plain}")), bytes).unwrap();
-        }
-    }
+    inflate_database("rps_cdd", dir);
     zero_first_seq_offset(&dir.join("rps_cdd.pin"), 3);
 }
 
 #[test]
 fn rpstblastn_refuses_a_profile_at_offset_0_in_its_own_name() {
-    let dir = scratch("rps");
+    let dir = scratch("protein-offset-0-rps");
     offset_0_rps_db(&dir);
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/rps/ps15n.fna");
-    let out = losat(
+    let query = fasta("rps/ps15n.fna");
+    let out = losat_in(
         &dir,
         &[
             "rpstblastn",
@@ -168,10 +120,9 @@ fn rpstblastn_refuses_a_profile_at_offset_0_in_its_own_name() {
         "Error: {}/rps_cdd.psq: unsupported database: sequence 0: start offset 0 leaves no byte \
          before the sequence for the leading sentinel of LOSAT's search; this database is not \
          supported by LOSAT's RPSTBLASTN\n",
-        dir.display()
+        canonical(&dir).display()
     );
-    assert_eq!(text(&out.stderr), want);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
-    assert!(out.stdout.is_empty(), "{}", text(&out.stdout));
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(out.stderr, want);
+    assert_eq!(out.code, Some(1), "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.text());
 }

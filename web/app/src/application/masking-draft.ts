@@ -170,13 +170,13 @@ export class MaskingDraft extends FastaToolDraft<MaskingDraftState> {
     return this.printsKindOf(state, this.parseExtra(state)) === null ? this.fastaCheckInputs(state) : [];
   }
 
-  protected async buildRequests(state: MaskingDraftState, extra: readonly string[]): Promise<readonly ToolRequest[]> {
+  protected async buildRequests(state: MaskingDraftState, extra: readonly string[], signal: AbortSignal): Promise<readonly ToolRequest[]> {
     const prints = this.printsKindOf(state, extra);
     if (prints !== null) {
       // Help and version read no input; the files of the run are there, as in the directory where the command line runs.
       return [{ tool: state.tool, stage: STAGE, argv: this.argvOf(state, extra, undefined), directory: this.runDirectoryOf(state, []), prints }];
     }
-    const inputs = await this.runInputs(state);
+    const inputs = await this.runInputs(state, signal);
     return inputs.map(
       (input): ToolRequest => ({
         tool: state.tool,

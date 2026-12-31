@@ -151,7 +151,7 @@ When all queries are known at the start, make one call with all of them. For sho
 
 The options, the database, the configuration files, `BLASTDB`, and the working directory in which the name is looked up are fixed at the opening. Messages about configuration files come once, with the opening (`session.diagnostics`), not with the calls. If `BLASTDB` holds a relative directory, it follows the working directory, so after `os.chdir` a call may not find its files.
 
-If the database changes on disk, the next call opens it again; a call that is already running does not notice the change (in `rpsblast` and `rpstblastn`, the later batches of a running call read changed profile files). A call that fails leaves the session usable. A session runs one call at a time: a call from a second thread waits, and a call raises `RuntimeError` while a `Batches` of the session is unfinished. Take a `Batches` to its end, or delete it (`del batches`) before the next call if you left its loop early. Several sessions can search at the same time.
+If the database changes on disk, the next call opens it again; a call that is already running does not notice the change (but a running call of `rpsblast` or `rpstblastn` can read profile files that have changed). A call that fails leaves the session usable. A session runs one call at a time: a call from a second thread waits, and a call raises `RuntimeError` while a `Batches` of the session is unfinished. Take a `Batches` to its end, or delete it (`del batches`) before the next call if you left its loop early. Several sessions can search at the same time.
 
 ## Tools
 

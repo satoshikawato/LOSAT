@@ -23,6 +23,7 @@ const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
+const SOURCE_ROBOTS = join(REPO_ROOT, 'web', 'app', 'public', 'robots.txt');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const BUNDLE = 'entry/index-B2QqZQDy.js';
@@ -143,6 +144,8 @@ function makeValidDist(baseDir, requiredFiles) {
       writeFileSync(join(distDir, rel), headersBytes);
     } else if (rel === 'index.html') {
       writeFileSync(join(distDir, rel), indexHtml());
+    } else if (rel === 'robots.txt') {
+      writeFileSync(join(distDir, rel), readFileSync(SOURCE_ROBOTS));
     } else if (rel === 'sw.js') {
       writeFileSync(join(distDir, rel), '(function(){self.addEventListener("fetch",()=>{})})();\n');
     } else if (rel !== 'release.json') {
@@ -875,6 +878,22 @@ test('checkDeployedSite passes against a compliant server (including 304 and noi
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+test('checkDeployedSite wants the text of robots.txt, whatever Cloudflare puts around it, and no headers', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
+  const cloudflares = '# As a condition of accessing this website, you agree\n';
+  const headers = { 'Cache-Control': undefined };
+  await withMockSite({ changed: { '/robots.txt': { body: `${cloudflares}\n${readFileSync(SOURCE_ROBOTS, 'utf8')}`, headers } } }, async (url) => {
+    assert.deepEqual((await check(url)).errors, []);
+  });
+  await withMockSite({ changed: { '/robots.txt': { body: cloudflares, headers } } }, async (url) => {
+    assertErrors((await check(url)).errors, ['/robots.txt: does not hold the text of web/app/public/robots.txt']);
+  });
+  await withMockSite({ changed: { '/robots.txt': null } }, async (url) => {
+    assertErrors((await check(url)).errors, ['/robots.txt: expected HTTP 200, got 404']);
   });
 });
 

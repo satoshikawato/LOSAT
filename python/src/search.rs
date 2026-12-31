@@ -17,6 +17,7 @@ use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyBytes, PyList, PySlice, PyTuple};
 use self_cell::{self_cell, MutBorrow};
 
+use crate::records::{read_inputs, Records};
 use crate::session::{Refusal, Turn};
 use crate::table::{of_records, HspTable, SubjectRow};
 use crate::table_row::TableRow;
@@ -30,7 +31,7 @@ pub enum Source {
 }
 
 impl Source {
-    fn bytes(&self, role: Role) -> Result<Cow<'_, [u8]>, api::Error> {
+    pub fn bytes(&self, role: Role) -> Result<Cow<'_, [u8]>, api::Error> {
         match self {
             Source::Bytes(bytes) => Ok(Cow::Borrowed(bytes)),
             Source::Path(path) => api::read_input_file(role, path).map(Cow::Owned),
@@ -39,14 +40,15 @@ impl Source {
 }
 
 /// An input and the name that the reports show for it.
-type NamedSource = (Source, String);
+pub type NamedSource = (Source, String);
 
-/// The query of a search: a FASTA input and its name, or a PSSM file (`-in_pssm` of psiblast and
-/// tblastn, `api::Inputs::pssm`), or an alignment file (`-in_msa` of psiblast, `api::Inputs::msa`),
-/// which the search reads. `_api.py` gives an alignment as the dict `{"alignment": path}`, a PSSM
-/// as the path alone.
+/// The query of a search: a FASTA input and its name, or records that a search read, or a PSSM file
+/// (`-in_pssm` of psiblast and tblastn, `api::Inputs::pssm`), or an alignment file (`-in_msa` of
+/// psiblast, `api::Inputs::msa`), which the search reads. `_api.py` gives an alignment as the dict
+/// `{"alignment": path}`, a PSSM as the path alone.
 #[derive(FromPyObject)]
 pub enum NamedQuery {
+    Records(Records),
     Alignment {
         #[pyo3(item("alignment"))]
         path: PathBuf,
@@ -55,14 +57,13 @@ pub enum NamedQuery {
     Pssm(PathBuf),
 }
 
-/// The file that holds the query of a search, in place of query records.
-enum QueryFile {
-    Pssm(PathBuf),
-    Alignment(PathBuf),
+/// The subject of a search: a FASTA input and its name, or no input and the name of a database, or
+/// records that a search read.
+#[derive(FromPyObject)]
+pub enum NamedSubject {
+    Records(Records),
+    Named(Option<Source>, String),
 }
-
-/// The subject of a search: a FASTA input and its name, or no input and the name of a database.
-type NamedSubject = (Option<Source>, String);
 
 /// The search of `program` with `argv`, checked by the command line's parser.
 pub fn checked(program: &str, argv: &[String]) -> Result<Search, api::Error> {
@@ -70,22 +71,29 @@ pub fn checked(program: &str, argv: &[String]) -> Result<Search, api::Error> {
     api::validate(Program::parse(program)?, &words)
 }
 
+/// The query of a search whose FASTA inputs are read.
+enum Query {
+    /// The query records of a reading (`records::read_inputs`), kept whole: the query records read
+    /// before the end of the query input and how that reading ended (a search of the records
+    /// meets a reader error, or blank lines where a record should be, in the query batch that
+    /// reads it, after the batches before, as the command line does).
+    Records(Arc<InputRecords>),
+    /// A PSSM or alignment file, which the search reads, as the command line's `-in_pssm` and
+    /// `-in_msa`.
+    Pssm(PathBuf),
+    Alignment(PathBuf),
+}
+
 /// A checked search and its records.
 pub struct Loaded {
     search: Search,
-    /// The PSSM or alignment file of a query that a file holds; the query records are then none.
-    file: Option<QueryFile>,
-    /// The records of the inputs (`api::read_input_records`), kept whole: the query records read
-    /// before the end of the query input and how that reading ended (a search of the records
-    /// meets a reader error, or blank lines where a record should be, in the query batch that
-    /// reads it, after the batches before, as the command line does), the subject records, and
-    /// with `-parse_deflines` the ids of their reading, which the search keeps as the command
+    query: Query,
+    /// The reading of the subject records; without one, `subject_name` is a database. Where it is
+    /// the query's too, the search keeps the ids that it read with `-parse_deflines`, as the command
     /// line does (`InputRecords::inputs`; line RG-XT item X7-6).
-    records: InputRecords,
+    subject: Option<Arc<InputRecords>>,
     query_name: String,
     subject_name: String,
-    /// Whether `subject_name` is a database.
-    database: bool,
     /// psiblast's PHI-BLAST pattern file, its bytes (`api::Inputs::phi_pattern`).
     phi_pattern: Option<Vec<u8>>,
 }
@@ -94,58 +102,42 @@ impl Loaded {
     fn read(
         search: Search,
         query: NamedQuery,
-        (subject, subject_name): NamedSubject,
+        subject: NamedSubject,
         phi_pattern: Option<Vec<u8>>,
     ) -> Result<Self, api::Error> {
-        let database = subject.is_none();
-        let (query, query_name, file) = match query {
-            NamedQuery::Fasta((query, query_name)) => (Some(query), query_name, None),
-            NamedQuery::Pssm(path) => (None, String::new(), Some(QueryFile::Pssm(path))),
-            NamedQuery::Alignment { path } => {
-                (None, String::new(), Some(QueryFile::Alignment(path)))
+        let query_source = match &query {
+            NamedQuery::Fasta((source, _)) => Some(source),
+            _ => None,
+        };
+        let subject_source = match &subject {
+            NamedSubject::Named(source, _) => source.as_ref(),
+            NamedSubject::Records(_) => None,
+        };
+        let reading = read_inputs(&search, query_source, subject_source)?;
+        // A dry run has the empty reading for records too, as for the inputs that it does not read.
+        let given = |records: &Records| match search.dry_run() {
+            true => Arc::clone(&reading),
+            false => Arc::clone(&records.reading),
+        };
+        let (query, query_name) = match query {
+            NamedQuery::Records(records) => {
+                (Query::Records(given(&records)), records.name.to_string())
             }
+            NamedQuery::Fasta((_, name)) => (Query::Records(Arc::clone(&reading)), name),
+            NamedQuery::Pssm(path) => (Query::Pssm(path), String::new()),
+            NamedQuery::Alignment { path } => (Query::Alignment(path), String::new()),
         };
-        // A dry run reads no record, as the command line's does not (`Search::dry_run`).
-        if search.dry_run() {
-            return Ok(Self {
-                search,
-                file,
-                records: InputRecords::default(),
-                query_name,
-                subject_name,
-                database,
-                phi_pattern,
-            });
-        }
-        // The command line reads its subjects before it opens its query: a subject that does not
-        // open, or a subject record that the reader refuses, is the error where both fail. A PSSM
-        // or alignment query is read by the search, as the command line's `-in_pssm` and
-        // `-in_msa`.
-        let subject_bytes = match &subject {
-            Some(subject) => subject.bytes(Role::Subject)?,
-            None => Cow::Borrowed(&[][..]),
+        let (subject, subject_name) = match subject {
+            NamedSubject::Records(records) => (Some(given(&records)), records.name.to_string()),
+            NamedSubject::Named(Some(_), name) => (Some(reading), name),
+            NamedSubject::Named(None, database) => (None, database),
         };
-        let query_bytes = match &query {
-            Some(query) => match query.bytes(Role::Query) {
-                Ok(bytes) => bytes,
-                Err(unopened) => {
-                    api::read_input_records(&search, &[], &subject_bytes)?;
-                    return Err(unopened);
-                }
-            },
-            None => Cow::Borrowed(&[][..]),
-        };
-        // A query record that the reader refuses ends the search in its batch, not here: the
-        // command line reads its queries one batch at a time (line WQA's D10). A subject's
-        // error fails here, as the command line reads every subject before the first query.
-        let records = api::read_input_records(&search, &query_bytes, &subject_bytes)?;
         Ok(Self {
             search,
-            file,
-            records,
+            query,
+            subject,
             query_name,
             subject_name,
-            database,
             phi_pattern,
         })
     }
@@ -153,15 +145,15 @@ impl Loaded {
     /// The inputs of the search; `subject_rows`: whether its results carry the values of each
     /// subject's row in NCBI's description table (`api::Inputs::subject_rows`).
     fn inputs(&self, subject_rows: bool) -> Inputs<'_> {
-        let inputs = match (self.database, self.file.as_ref()) {
-            (true, Some(QueryFile::Pssm(pssm))) => Inputs::pssm_database(pssm, &self.subject_name),
-            (false, Some(QueryFile::Pssm(pssm))) => Inputs::pssm(pssm, &self.records.subject),
-            (true, Some(QueryFile::Alignment(msa))) => {
-                Inputs::msa_database(msa, &self.subject_name)
-            }
-            (false, Some(QueryFile::Alignment(msa))) => Inputs::msa(msa, &self.records.subject),
-            (true, None) => self.records.database(&self.subject_name),
-            (false, None) => self.records.inputs(),
+        let database = self.subject_name.as_str();
+        let inputs = match (&self.query, &self.subject) {
+            (Query::Records(query), None) => query.database(database),
+            (Query::Records(query), Some(subject)) if Arc::ptr_eq(query, subject) => query.inputs(),
+            (Query::Records(query), Some(subject)) => query.against(subject),
+            (Query::Pssm(pssm), None) => Inputs::pssm_database(pssm, database),
+            (Query::Pssm(pssm), Some(subject)) => subject.pssm(pssm),
+            (Query::Alignment(msa), None) => Inputs::msa_database(msa, database),
+            (Query::Alignment(msa), Some(subject)) => subject.msa(msa),
         };
         let inputs = inputs.named(&self.query_name, &self.subject_name);
         let inputs = match self.phi_pattern.as_deref() {
@@ -174,10 +166,10 @@ impl Loaded {
     /// The queries of a session's call, whose database the session has open; `subject_rows` as
     /// `inputs`'.
     fn queries(&self, subject_rows: bool) -> Queries<'_> {
-        let queries = match self.file.as_ref() {
-            Some(QueryFile::Pssm(pssm)) => Queries::pssm(pssm),
-            Some(QueryFile::Alignment(msa)) => Queries::msa(msa),
-            None => self.records.queries(),
+        let queries = match &self.query {
+            Query::Records(query) => query.queries(),
+            Query::Pssm(pssm) => Queries::pssm(pssm),
+            Query::Alignment(msa) => Queries::msa(msa),
         };
         let queries = queries.named(&self.query_name);
         let queries = match self.phi_pattern.as_deref() {

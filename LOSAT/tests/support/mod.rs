@@ -5,7 +5,8 @@
 //! it tests and nothing else. The temporary directories (`temp`), the reach files (`reach`) and
 //! the `run_local` harness (`run_local`) are the older shared modules under one name;
 //! `manifest` holds the rows of `tests/db_search_manifest/`, `nucl` the nucleotide inputs that
-//! several files search, `dbcmd` the runs of `blastdbcmd`, `rps` the profile databases.
+//! several files search, `dbcmd` the runs of `blastdbcmd`, `dbfiles` the tables and the files of the
+//! database tools, `unreadable` directories that a run cannot read, `rps` the profile databases.
 #![allow(
     dead_code,
     unused_imports,
@@ -15,9 +16,10 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 pub mod dbcmd;
+pub mod dbfiles;
 pub mod manifest;
 pub mod nucl;
 #[path = "../reach_support/mod.rs"]
@@ -27,6 +29,8 @@ pub mod rps;
 pub mod run_local;
 #[path = "../temp_support/mod.rs"]
 pub mod temp;
+#[cfg(unix)]
+pub mod unreadable;
 
 pub use reach::Reach;
 pub use temp::{scratch, unique_dir, TempFile, TempPath};
@@ -98,6 +102,19 @@ pub fn losat_in(dir: &Path, args: &[&str]) -> Run {
         .current_dir(dir)
         .args(args)
         .run()
+}
+
+/// `program` in `dir` in the environment of NCBI's probes (`env -i PATH HOME`), with nothing on
+/// standard input.
+pub fn bare(program: &str, dir: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    temp::empty_home(&mut command, "/nonexistent");
+    command.current_dir(dir).stdin(Stdio::null());
+    if let Some(log) = std::env::var_os(WORKER_LOG) {
+        command.env(WORKER_LOG, log);
+    }
+    command
 }
 
 /// Takes the caller's variables that LOSAT or NCBI's libraries read out of `command`'s environment.

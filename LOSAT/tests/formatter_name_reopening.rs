@@ -18,12 +18,10 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153
 
-mod temp_support;
+use std::path::Path;
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-use temp_support::{home_and_worker_log, unique_dir, Finished, TempPath};
+use crate::support::temp::empty_home;
+use crate::support::{argument, losat, test_file, unique_dir, LosatCommand, Run, TempPath};
 
 /// The source root of NCBI BLAST+ 2.17.0's release build, in the place of a throw (as in
 /// `tests/makeblastdb_ncbi_exceptions.rs`).
@@ -38,18 +36,12 @@ const LENGTH_ERROR: &str =
      line 908: Error: (CStringException::eConvert) ncbi::NStr::StringToUInt8() - Cannot convert \
      string 'l1' to Uint8 (m_Pos = 0)\n\n";
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search")
-        .join(name)
-}
-
 /// A directory with the databases `nucl_v5` and `prot_v5` of `tests/db_search/ids`, for each the
 /// alias `alx` (`NSEQ n1`) and the alias `alxl` (`LENGTH l1`), the lists `sln.txt` and `slp.txt`
 /// of the first Seq-id of each (`NM_000001.1`, `XP_000001.1`) and the empty query `empty.fa`.
 fn corpus(label: &str) -> TempPath {
     let dir = unique_dir(label);
-    for entry in std::fs::read_dir(fixture("ids")).expect("read the fixtures") {
+    for entry in std::fs::read_dir(test_file("db_search/ids")).expect("read the fixtures") {
         let path = entry.expect("fixture entry").path();
         let name = path
             .file_name()
@@ -87,14 +79,10 @@ struct Program {
     extra: Vec<String>,
 }
 
-fn path_text(path: PathBuf) -> String {
-    path.to_str().expect("fixture path is UTF-8").to_string()
-}
-
 /// The seven programs that take `-seqidlist`.
 fn programs() -> Vec<Program> {
-    let protein = path_text(fixture("ids/ids_q.faa"));
-    let nucleotide = path_text(fixture("ids/ids_q.fna"));
+    let protein = argument(&test_file("db_search/ids/ids_q.faa"));
+    let nucleotide = argument(&test_file("db_search/ids/ids_q.fna"));
     let program = |name, query: &String, nucleotide_db: bool, extra: Vec<String>| Program {
         name,
         query: query.clone(),
@@ -113,7 +101,10 @@ fn programs() -> Vec<Program> {
             "deltablast",
             &protein,
             false,
-            vec!["-rpsdb".to_string(), path_text(fixture("delta/deltatest"))],
+            vec![
+                "-rpsdb".to_string(),
+                argument(&test_file("db_search/delta/deltatest")),
+            ],
         ),
     ]
 }
@@ -148,8 +139,8 @@ impl Program {
     /// before `Query is Empty!` (the list's warning).
     fn plain_empty_run(&self, dir: &Path) -> (String, String) {
         let output = run(dir, &self.args("empty.fa", self.base, true, "6", &[]));
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-        assert_eq!(output.status.code(), Some(0), "{}: {stderr}", self.name);
+        let stderr = output.stderr;
+        assert_eq!(output.code, Some(0), "{}: {stderr}", self.name);
         assert!(output.stdout.is_empty(), "{}: standard output", self.name);
         let empty = format!("Warning: [{}] Query is Empty!\n", self.name);
         let list_warning = stderr
@@ -168,37 +159,23 @@ impl Program {
     }
 }
 
-/// LOSAT in `dir` with an empty home and a worker log, no `LOSAT_`, `NCBI`, `SEQ_ID_` or batch
-/// variable of the test's environment, `BLASTDB` unset.
-fn run(dir: &Path, args: &[String]) -> Finished<Output> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("SEQ_ID_") {
-            command.env_remove(name);
-        }
-    }
-    for name in ["BATCH_SIZE", "CHUNK_SIZE", "BLASTDB"] {
-        command.env_remove(name);
-    }
-    let files = home_and_worker_log(&mut command, "losat_formatter_reopening");
-    let output = command
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    Finished::new(output, files)
+/// LOSAT in `dir` with an empty home.
+fn run(dir: &Path, args: &[String]) -> Run {
+    let home = unique_dir("losat_formatter_reopening_home");
+    let mut command = losat();
+    empty_home(&mut command, &home);
+    command.current_dir(dir).args(args).run()
 }
 
 /// Exit status 255, nothing on standard output, and a standard error of `before`, then NCBI's
 /// exception `error` in LOSAT's words (`losat::wording::losat_text`), and nothing after it:
 /// neither `Query is Empty!` nor the XInclude error.
-fn assert_exception(output: &Finished<Output>, before: &str, error: &str, label: &str) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(255), "{label}: {stderr}");
+fn assert_exception(output: &Run, before: &str, error: &str, label: &str) {
+    let stderr = &output.stderr;
+    assert_eq!(output.code, Some(255), "{label}: {stderr}");
     assert!(output.stdout.is_empty(), "{label}: standard output");
     let error = losat::wording::losat_text(&error.replace("{ROOT}", ROOT)).into_owned();
-    assert_eq!(stderr.as_ref(), format!("{before}{error}"), "{label}");
+    assert_eq!(*stderr, format!("{before}{error}"), "{label}");
 }
 
 /// (i), (iv) An empty query with the list ends at `Query is Empty!` (exit status 0) as the same
@@ -213,10 +190,7 @@ fn an_empty_query_with_a_list_ends_before_the_reopening() {
             let output = run(&dir, &program.args("empty.fa", &db, true, "6", &[]));
             let label = format!("{} -db '{db}'", program.name);
             assert_eq!(
-                (
-                    output.status.code(),
-                    String::from_utf8_lossy(&output.stderr).as_ref()
-                ),
+                (output.code, output.stderr.as_str()),
                 (Some(0), plain.as_str()),
                 "{label}"
             );
@@ -302,10 +276,7 @@ fn the_mask_warning_comes_between_query_is_empty_and_the_reopening() {
                 &program.args("empty.fa", "alx", true, "6", &[mask, "nomask"]),
             );
             assert_eq!(
-                (
-                    output.status.code(),
-                    String::from_utf8_lossy(&output.stderr).as_ref()
-                ),
+                (output.code, output.stderr.as_str()),
                 (Some(0), plain.as_str()),
                 "{label}, empty query"
             );
@@ -335,10 +306,7 @@ fn a_mask_id_the_database_lacks_ends_at_the_open() {
                 let label = format!("{} {mask} 99, query {query}", program.name);
                 let output = run(&dir, &program.args(query, "alx", true, "6", &[mask, "99"]));
                 assert_eq!(
-                    (
-                        output.status.code(),
-                        String::from_utf8_lossy(&output.stderr).as_ref()
-                    ),
+                    (output.code, output.stderr.as_str()),
                     (Some(1), format!("{list_warning}{error}").as_str()),
                     "{label}"
                 );

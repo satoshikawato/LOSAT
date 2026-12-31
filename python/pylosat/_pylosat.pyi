@@ -1,5 +1,5 @@
-"""The native module. `pylosat` is its public face; only `Hsp`, `HspTable`, `TableRow`,
-`TableRowText` and the exceptions show."""
+"""The native module. `pylosat` is its public face; only `Hsp`, `HspTable`, `Record`, `Records`,
+`TableRow`, `TableRowText` and the exceptions show."""
 
 from collections.abc import Iterator
 from typing import Literal, overload
@@ -10,8 +10,10 @@ from ._api import QueryMessage
 
 ENGINE_VERSION: str
 
-_Query: TypeAlias = tuple[bytes | str, str] | str | dict[str, str]
-"""A FASTA input and its name, a PSSM file, or `{"alignment": path}`."""
+_Query: TypeAlias = tuple[bytes | str, str] | Records | str | dict[str, str]
+"""A FASTA input and its name, records that were read, a PSSM file, or `{"alignment": path}`."""
+_Subject: TypeAlias = tuple[bytes | str | None, str] | Records
+"""A FASTA input and its name, or `None` and a database's name, or records that were read."""
 _OutcomeRow: TypeAlias = tuple[
     list[tuple[str, bytes, list[slice | None], list[slice | None]]],
     HspTable,
@@ -300,13 +302,67 @@ class TableRowText:
         """Per. Ident as NCBI's Web table writes it: two decimals and `%` (`-outfmt 0 -sorthits`
         writes it as Max Ident, rounded to a whole number)."""
 
+class Records:
+    """The query records or the subject records of a `Search.read`, in the order of the input: a
+    sequence of `Record`, and what a search takes in place of the `Sequences`. A slice is a list.
+
+    The records of one `Search.read` stay in memory together, for as long as one of its `Records`
+    or a `Record` of them lives; the searches share them. They cannot be pickled: give another
+    process the `Sequences`.
+    """
+
+    @property
+    def role(self) -> Literal["query", "subject"]:
+        """Which input of a search they are."""
+    @property
+    def name(self) -> str:
+        """What the reports show as the file's name, as `Sequences.name`."""
+    def __len__(self) -> int: ...
+    @overload
+    def __getitem__(self, key: int) -> Record: ...
+    @overload
+    def __getitem__(self, key: slice) -> list[Record]: ...
+    def __iter__(self) -> Iterator[Record]: ...
+
+class Record:
+    """One record of `Records`. The texts have one U+FFFD per maximal ill-formed subpart of their
+    bytes, as `bytes.decode("utf-8", "replace")` gives. Two are equal if they are the same record of
+    one `Search.read`."""
+
+    @property
+    def index(self) -> int:
+        """Its number in the input from 0: `Hsp.q_idx` or `Hsp.s_idx`."""
+    @property
+    def id(self) -> str:
+        """The id that the reports of the search write for it, `qaccver` or `saccver`
+        (`Hsp.query_id`, `Hsp.subject_id`). With `parse_deflines` the reports can write another
+        for a query whose ids repeat an earlier query's (that query's id), and for a subject with
+        the id of a query and other contents (the query's id)."""
+    @property
+    def id_bytes(self) -> bytes: ...
+    @property
+    def title(self) -> str:
+        """The defline after `>`, without white space at its ends, up to the first control character
+        (a tab is one); with `parse_deflines` without the ids. Empty without a title."""
+    @property
+    def title_bytes(self) -> bytes: ...
+    @property
+    def length(self) -> int:
+        """How many letters it has."""
+    @property
+    def warnings(self) -> str:
+        """The reader's messages about it, which a search writes to its diagnostics; empty for
+        most records."""
+    @property
+    def warnings_bytes(self) -> bytes: ...
+
 class Batches:
     def __new__(
         cls,
         program: str,
         argv: list[str],
         query: _Query,
-        subject: tuple[bytes | str | None, str],
+        subject: _Subject,
         phi_pattern: bytes | None = None,
         subject_rows: bool = False,
     ) -> Batches: ...
@@ -352,11 +408,17 @@ def describe(
 ) -> tuple[list[tuple[str, str, bool, str, str | None, list[str]]], list[int], list[int]]: ...
 def validate(program: str, argv: list[str]) -> None: ...
 def dry_run(program: str, argv: list[str]) -> bool: ...
+def read(
+    program: str,
+    argv: list[str],
+    query: tuple[bytes | str, str] | None,
+    subject: tuple[bytes | str, str] | None,
+) -> tuple[Records | None, Records | None, SearchError | None, bytes]: ...
 def run(
     program: str,
     argv: list[str],
     query: _Query,
-    subject: tuple[bytes | str | None, str],
+    subject: _Subject,
     formats: list[str],
     phi_pattern: bytes | None = None,
     subject_rows: bool = False,
@@ -365,7 +427,7 @@ def run_to_file(
     program: str,
     argv: list[str],
     query: _Query,
-    subject: tuple[bytes | str | None, str],
+    subject: _Subject,
     outfmt: str,
     path: str,
     phi_pattern: bytes | None = None,
@@ -374,7 +436,7 @@ def run_into(
     program: str,
     argv: list[str],
     query: _Query,
-    subject: tuple[bytes | str | None, str],
+    subject: _Subject,
     outfmt: str,
     output: object,
     phi_pattern: bytes | None = None,

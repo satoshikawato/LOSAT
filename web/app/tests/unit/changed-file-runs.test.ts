@@ -364,6 +364,12 @@ it('Cancel of an Edit Search that reads the query begins no reading of the subje
   expect(await editing).toBe(false);
   await settle();
   expect([subject.streams, builds.mock.calls.length]).toEqual([subjects, 1]);
+  // What was read until then is no answer.
+  const stop = new AbortController();
+  const asked = form.draft.inputsFor(run!, [run!], stop.signal);
+  await vi.waitFor(() => expect(query.streams).toBe(queries + 2));
+  stop.abort(new Error('stopped'));
+  await expect(asked).rejects.toThrow('stopped');
 });
 
 /** A form that searches with the search strategy file `file`, whose words the fake engine takes. */

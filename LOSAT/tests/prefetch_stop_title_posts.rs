@@ -454,10 +454,11 @@ const MIX: &str = "mix2_u\t1043\nP69905.2\t577\nP69905.2\t576\nP69905.2\t577\nP6
 /// `multidb/na multidb/nnp` and a database whose titles hold 0xE9, with `PRE_FETCH_SEQS_LIMIT=0`,
 /// in `-outfmt "6 qseqid slen"`: NCBI BLAST+ 2.17.0 ends at the lookup of a subject of `na`, which
 /// `nnp` has no accession table for, in the report of `mix2_qt`'s second query. TBLASTN looks no id
-/// up and writes every report, whose rows and posts (the titles that the batches' Seq-aligns read)
-/// are those of NCBI's run on the same databases made as version 4, which have the table: `ma`,
-/// `am`: FAM's A (`tc_fam5`, no parsed Seq-ids) after or before the two queries, `mw`: V5's w1
-/// (`tc_v5`, parsed Seq-ids); a batch per query, or one.
+/// up and writes every report: the rows are those of NCBI's run on the same databases made as
+/// version 4, where no lookup ends it, and the posts, of the titles that the batches' Seq-aligns
+/// read, those that NCBI writes for the databases as they are where it reaches the batch (`am`, and
+/// one batch). `ma`, `am`: FAM's A (`tc_fam5`, no parsed Seq-ids) after or before the two queries,
+/// `mw`: V5's w1 (`tc_v5`, parsed Seq-ids); a batch per query, or one.
 #[test]
 fn tblastn_writes_the_reports_and_the_title_posts_after_a_lookup_that_stops_ncbi() {
     let dir = temp_dir("tblastn-no-end");

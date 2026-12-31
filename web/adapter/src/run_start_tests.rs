@@ -3150,7 +3150,12 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     // BLAST+ 2.17.0 for the same search with ids that do not match (NP_000002.1, and NP_000007.1,
     // for NP_000001.1), that id put back. For the ids as they are, its report leaves the titled
     // record out.
-    const TBLASTN_NAMES: [&str; 4] = ["@1@", "@2@", ">NP_000001.1 ", ">NP_000001 x"];
+    const TBLASTN_NAMES: [&str; 4] = [
+        "NP_000001.1                                                           57.4    5e-19",
+        "NP_000001 x                                                           57.4    5e-19",
+        ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
     const TBLASTX_NAMES: [&str; 4] = [
         "NP_000001.1                                                           68.4    4e-18  1",
         "NP_000001 x                                                           68.4    4e-18  1",

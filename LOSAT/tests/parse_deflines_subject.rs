@@ -433,7 +433,7 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
         let expected: &str = match program {
             "blastn" => "NP_000001\tNP_000001.1\t100.000\t78\t0\t0\t1\t78\t1\t78\t1.01e-40\t145\n",
             "blastp" => "NP_000001\tNP_000001.1\t100.000\t50\t0\t0\t1\t50\t1\t50\t1.86e-39\t108\n",
-            "tblastn" => "@QUNV@",
+            "tblastn" => "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t1\t25\t1\t75\t2.43e-19\t57.4\nNP_000001\tNP_000001.1\t100.000\t25\t0\t0\t26\t50\t1\t75\t2.43e-19\t57.4\n",
             "tblastx" => concat!(
                 "NP_000001\tNP_000001.1\t100.000\t26\t0\t0\t1\t78\t1\t78\t2.02e-18\t68.4\n",
                 "NP_000001\tNP_000001.1\t100.000\t25\t0\t0\t2\t76\t2\t76\t9.89e-18\t66.1\n",
@@ -566,16 +566,16 @@ fn blastx_refuses_one_record_as_a_query_and_a_subject() {
 fn tblastn_writes_a_subject_with_the_id_of_a_query_as_its_own_record() {
     let (program, query_letters, subject_letters) = PROGRAMS[3];
     for (tag, queries, subjects, expected) in [
-        ("title", &["same1 a"][..], &["same1 b"][..], "@title@"),
+        ("title", &["same1 a"][..], &["same1 b"][..], "same1\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t2.43e-19\t57.4\nsame1\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t2.43e-19\t57.4\n"),
         (
             "qeqs",
             &["q1 a", "same1 b"],
             &["s1 x", "lcl|same1 y"],
-            "@qeqs@",
+            "q1\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nq1\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nq1\ts1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nq1\ts1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nsame1\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nsame1\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nsame1\ts1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nsame1\ts1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\n",
         ),
-        ("gen", &["Subject_1 a"], &[""], "@gen@"),
-        ("qver", &["NP_000001.1 a"], &["NP_000001 x"], "@qver@"),
-        ("self", &["same1 a", "q2 b"], &["s2 x", "same1 a"], "@self@"),
+        ("gen", &["Subject_1 a"], &[""], "Subject_1\tSubject_1\t100.000\t25\t0\t0\t1\t25\t1\t75\t2.43e-19\t57.4\nSubject_1\tSubject_1\t100.000\t25\t0\t0\t26\t50\t1\t75\t2.43e-19\t57.4\n"),
+        ("qver", &["NP_000001.1 a"], &["NP_000001 x"], "NP_000001.1\tNP_000001\t100.000\t25\t0\t0\t1\t25\t1\t75\t2.43e-19\t57.4\nNP_000001.1\tNP_000001\t100.000\t25\t0\t0\t26\t50\t1\t75\t2.43e-19\t57.4\n"),
+        ("self", &["same1 a", "q2 b"], &["s2 x", "same1 a"], "same1\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nsame1\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nsame1\ts2\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nsame1\ts2\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nq2\tsame1\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nq2\tsame1\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\nq2\ts2\t100.000\t25\t0\t0\t1\t25\t1\t75\t4.86e-19\t57.4\nq2\ts2\t100.000\t25\t0\t0\t26\t50\t1\t75\t4.86e-19\t57.4\n"),
     ] {
         let (status, stdout, stderr) = run(
             tag,

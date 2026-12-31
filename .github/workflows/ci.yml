@@ -285,10 +285,10 @@ jobs:
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_wheel_smoke.py'
       - name: Public API checker tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_public_api.py'
-      - name: Release-candidate tooling tests
+      - name: Release-candidate tooling tests (v0.1.0)
         run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v010.py
-      - name: Release-candidate v0.2.0 tooling tests
-        run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate_v020.py LOSAT/tests/test_verify_release_archive_v020.py
+      - name: Release-candidate tooling tests (v0.3.0 on)
+        run: python3 -m unittest LOSAT/tests/test_prepare_release_candidate.py LOSAT/tests/test_verify_release_archive.py
       - name: Regression tooling tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_ci_fast_regressions.py'
       # No NCBI counterpart: the jobs a pull request needs (job `scope`), and its lists of paths against

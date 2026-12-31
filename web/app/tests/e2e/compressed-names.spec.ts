@@ -232,7 +232,7 @@ test('two spaces in a row in a file name are shown in the commands and in the li
   await page.getByTestId('results-view-details').click();
   const shown = (id: string): Promise<string> => page.getByTestId(id).evaluate((element) => (element as HTMLElement).innerText);
   const command = "blastn -query 'my  x.fa' -subject 'my  x_1.fa' '-outfmt=6  delim=;  std'";
-  expect(await shown('run-command-6')).toBe(`losat ${command}`);
+  expect(await shown('run-command-custom')).toBe(`losat ${command}`);
   expect(await shown('run-command-ncbi')).toBe(command);
   const copyFirst = "The query and the subject are two files of one name: copy the subject 'my  x.fa' to 'my  x_1.fa' first.";
   expect(await shown('run-command-inputs')).toBe(copyFirst);

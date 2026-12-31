@@ -296,6 +296,16 @@ input[type='radio'] {
   white-space: nowrap;
 }
 
+/* What index.html says to a visitor without JavaScript: a white group, lines of a readable length. */
+.page-part.intro {
+  max-width: 46rem;
+  margin: 16px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--group);
+}
+
 .app-header {
   display: flex;
   flex-wrap: wrap;

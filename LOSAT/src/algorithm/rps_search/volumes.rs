@@ -12,7 +12,7 @@ use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::common::database::LineCheck;
 use crate::seqdb::rps::{
     recorded_volume_path, FreqNamed, RpsAux, RpsOpenError, RpsVolumeFault, RpsVolumeFiles,
-    VolumeNamed,
+    VolumeNamed, LOWEST_SCORE,
 };
 
 /// NCBI's own errors of a volume's files, which its search of a query batch raises (`BLAST
@@ -1354,7 +1354,7 @@ impl RpsVolumeSetup {
         // The scores of an alignment of a profile add up to at most the sum of its rows' best
         // scores; above `INT4_MAX` NCBI's 32-bit scores overflow (undefined behavior). The
         // file is read through a small buffer, not the mapping.
-        let bounds = files.profile_score_bounds(volume.base()).ok_or_else(|| {
+        let (bounds, too_low) = files.profile_score_bounds(volume.base()).ok_or_else(|| {
             anyhow::anyhow!(
                 "a profile database whose .rps file cannot be read is not supported by LOSAT's {}",
                 self.program
@@ -1364,6 +1364,12 @@ impl RpsVolumeSetup {
             bail!(
                 "a profile database whose profile {profile} can score {} (above 2147483647, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {}",
                 bounds[profile],
+                self.program
+            );
+        }
+        if let Some(lowest) = too_low {
+            bail!(
+                "a profile database with a score of {lowest} (below {LOWEST_SCORE}, where NCBI BLAST+'s 32-bit scores can overflow) is not supported by LOSAT's {}",
                 self.program
             );
         }

@@ -20,7 +20,7 @@
 // removeHeld). It writes with synchronous access handles, which exist only in dedicated
 // workers: it runs in the Data worker.
 import { failureName } from 'losat/domain';
-import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, hashOfSavedPart, parseTaxid, type CountsMadeMeta } from '../../domain/counts';
+import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, hashOfSavedPart, parseTaxid, isCountsMadeMeta } from '../../domain/counts';
 import { Sha256 } from '../../domain/sha256';
 import {
   COUNTS_BUSY,
@@ -435,26 +435,6 @@ function writeMeta(handle: SyncAccessHandle, copy: CountsCopy): void {
 
 const whole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
-function isMadeMeta(value: unknown): value is CountsMadeMeta {
-  if (value === null || typeof value !== 'object') return false;
-  const made = value as Partial<CountsMadeMeta>;
-  return (
-    whole(made.run) &&
-    Array.isArray(made.argv) &&
-    made.argv.every((word) => typeof word === 'string') &&
-    Array.isArray(made.inputs) &&
-    made.inputs.every(
-      (input) =>
-        input !== null &&
-        typeof input === 'object' &&
-        typeof (input as { name?: unknown }).name === 'string' &&
-        whole((input as { size?: unknown }).size),
-    ) &&
-    typeof made.engineBuild === 'string' &&
-    whole(made.madeAt)
-  );
-}
-
 async function readCopy(directory: FileSystemDirectoryHandle, taxid: number): Promise<CountsCopy | undefined> {
   const text = await readText(directory, META_NAME);
   if (text === undefined) return undefined;
@@ -473,7 +453,7 @@ async function readCopy(directory: FileSystemDirectoryHandle, taxid: number): Pr
       return undefined;
     }
     if ('made' in copy && copy.made !== undefined) {
-      if (!isMadeMeta(copy.made) || copy.url !== '' || copy.lastModified !== '') return undefined;
+      if (!isCountsMadeMeta(copy.made) || copy.url !== '' || copy.lastModified !== '') return undefined;
     }
     // A digest that is not one is not known.
     const { sha256, hashState, ...rest } = copy;

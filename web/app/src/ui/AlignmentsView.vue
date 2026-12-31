@@ -20,7 +20,7 @@ import FastaFileStatus from './FastaFileStatus.vue';
 import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -135,7 +135,7 @@ function rangeAnchor(): Place {
   if (first !== undefined) return () => topOf(first);
   const end = root.value;
   if (end !== undefined && onScreen(end.getBoundingClientRect().bottom)) {
-    return () => (end.isConnected ? end.getBoundingClientRect().bottom : undefined);
+    return () => endOf(end);
   }
   const cut = blocks.find((block) => block.getBoundingClientRect().top < 0 && block.getBoundingClientRect().bottom > 0);
   return () => topOf(cut);

@@ -137,6 +137,10 @@ impl CdFile {
         count: usize,
         program: &str,
     ) -> Result<Vec<u32>, RpsOpenError> {
+        // Before the memory is taken: a damaged `.obsr` offset asks for up to 8 GB.
+        if count as u64 > self.values_from(data_start, from) {
+            return Err(self.shorter(program));
+        }
         let mut bytes = vec![0u8; count * 4];
         self.source
             .read_at(&mut bytes, data_start + from * 4)

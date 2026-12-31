@@ -545,7 +545,7 @@ fn x_scan_one_range_compact(
 }
 
 /// PROBE (not for merge): a compacted table scanned through a map from the word to its cell.
-pub(crate) struct XProbe { form: u8, map: Vec<u16>, cells: Vec<BackboneCell> }
+pub(crate) struct XProbe { form: u8, map: Vec<u16>, cells: Vec<BackboneCell>, overflow: Vec<i32> }
 
 impl XProbe {
     pub(crate) fn new(lookup: &BlastAaLookupTable, rank: &[u32]) -> Option<Self> {
@@ -561,8 +561,10 @@ impl XProbe {
         }
         assert_eq!(usize::from(next), lookup.backbone.len());
         let mut cells: Vec<BackboneCell> = lookup.backbone.iter().copied().collect();
-        cells.push(BackboneCell::default());
-        Some(Self { form, map, cells })
+        cells.extend([BackboneCell::default(); 2]);
+        let mut overflow: Vec<i32> = lookup.overflow.iter().copied().collect();
+        overflow.extend([0; 8]);
+        Some(Self { form, map, cells, overflow })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -571,6 +573,9 @@ impl XProbe {
             1 => self.ranges::<1>(lookup, subject, seq_ranges, out, array_size, s_range, base),
             2 => self.ranges::<2>(lookup, subject, seq_ranges, out, array_size, s_range, base),
             3 => self.ranges::<3>(lookup, subject, seq_ranges, out, array_size, s_range, base),
+            5 => self.ranges::<5>(lookup, subject, seq_ranges, out, array_size, s_range, base),
+            6 => self.ranges::<6>(lookup, subject, seq_ranges, out, array_size, s_range, base),
+            7 => self.ranges::<7>(lookup, subject, seq_ranges, out, array_size, s_range, base),
             _ => self.ranges::<4>(lookup, subject, seq_ranges, out, array_size, s_range, base),
         }
     }
@@ -591,7 +596,7 @@ impl XProbe {
     #[inline(always)]
     fn range<const F: u8>(&self, lookup: &BlastAaLookupTable, subject: &[u8], out: &mut [BlastOffsetPair], array_size: i32, s_range: &mut [i32; 3], base: u32) -> i32 {
         if s_range[1] > s_range[2] { return 0; }
-        assert!(array_size >= 0 && out.len() >= array_size as usize + 4);
+        assert!(array_size >= 0 && out.len() >= array_size as usize + 8);
         let table = XScanCells::new(lookup);
         let word_length = table.word_length();
         let charsize = table.charsize();
@@ -600,8 +605,10 @@ impl XProbe {
         let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
         let map = self.map.as_ptr();
         let cells = self.cells.as_ptr();
-        let overflow = lookup.overflow.as_ptr();
+        let overflow = self.overflow.as_ptr();
         let dest = out.as_mut_ptr();
+        let w3c5 = word_length == 3 && charsize == 5 && mask == 0x7fff;
+        let mut lists = [[MaybeUninit::<u16>::uninit(); X_BLOCK + 8]; 2];
         let mut index = 0usize;
         for &ch in &subject[s_first..s_first + word_length - 1] { index = (index << charsize) | ch as usize; }
         let mut cand = [MaybeUninit::<u64>::uninit(); X_BLOCK];
@@ -613,16 +620,23 @@ impl XProbe {
             let n = unsafe {
                 if F == 1 {
                     x_block_candidates(subject, table, (first, last), &mut index, &mut cand, base)
+                } else if F >= 6 && w3c5 {
+                    self.block6(&subject[first..last + 3], &mut lists)
+                } else if F >= 5 && w3c5 {
+                    self.block5(&subject[first..last + 3], &mut cand, first as u32 + base)
                 } else {
                     self.block(subject, (word_length, charsize, mask), (first, last), &mut index, &mut cand, base)
                 }
             };
-            for c in &cand[..n] {
+            for k in 0..n {
                 // SAFETY: as in `x_scan_one_range_compact`; the cells have one more after the last.
                 unsafe {
-                    let c = c.assume_init();
-                    let s_off = (c >> 32) as u32;
-                    let ix = (c & 0xffff_ffff) as usize;
+                    let (s_off, ix) = if F >= 6 && w3c5 {
+                        (lists[1].get_unchecked(k).assume_init() as u32 + first as u32 + base, lists[0].get_unchecked(k).assume_init() as usize)
+                    } else {
+                        let c = cand.get_unchecked(k).assume_init();
+                        ((c >> 32) as u32, (c & 0xffff_ffff) as usize)
+                    };
                     let at = if F == 1 { usize::from(*map.add(ix)) - 1 } else { ix - 1 };
                     let cell = &*cells.add(at);
                     let numhits = cell.num_used;
@@ -631,13 +645,14 @@ impl XProbe {
                         return total;
                     }
                     let d = dest.add(total as usize);
-                    if F == 4 {
+                    if F >= 4 {
                         // the first four entries from either place without a branch
                         let inline = cell.entries.as_ptr();
                         let far = overflow.wrapping_add(cell.cursor());
                         let src = core::hint::select_unpredictable(numhits as usize <= AA_HITS_PER_CELL, inline, far);
                         put4(d, src, s_off);
-                        let mut i = 4;
+                        if F == 7 { put4(d.add(4), src.add(4), s_off); }
+                        let mut i = if F == 7 { 8 } else { 4 };
                         while i < numhits as usize {
                             *d.add(i) = BlastOffsetPair { q_off: *src.add(i) as u32, s_off };
                             i += 1;
@@ -689,6 +704,113 @@ impl XProbe {
         }
         *index = ix;
         n
+    }
+}
+
+impl XProbe {
+    /// The table indexes of the words of `letters` (word size 3, 5-bit letters), then one load a word.
+    #[inline(never)]
+    unsafe fn block5(&self, letters: &[u8], cand: &mut [MaybeUninit<u64>; X_BLOCK], first: u32) -> usize {
+        let words = letters.len() - 2;
+        let mut idx = [0u16; X_BLOCK];
+        indexes(letters, &mut idx);
+        let map = self.map.as_ptr();
+        let out = cand.as_mut_ptr().cast::<u64>();
+        let mut n = 0usize;
+        let mut position = u64::from(first) << 32;
+        for &ix in &idx[..words] {
+            unsafe {
+                let cell = *map.add(usize::from(ix));
+                out.add(n).write(position | u64::from(cell));
+                n += usize::from(cell != 0);
+                position += 1 << 32;
+            }
+        }
+        n
+    }
+
+    /// As `block5`, into a list of cell numbers and one of places in the block, eight words a step.
+    #[inline(never)]
+    unsafe fn block6(&self, letters: &[u8], lists: &mut [[MaybeUninit<u16>; X_BLOCK + 8]; 2]) -> usize {
+        let words = letters.len() - 2;
+        let mut idx = [0u16; X_BLOCK];
+        indexes(letters, &mut idx);
+        let map = self.map.as_ptr();
+        let [cells, places] = lists;
+        let (cells, places) = (cells.as_mut_ptr().cast::<u16>(), places.as_mut_ptr().cast::<u16>());
+        let mut n = 0usize;
+        #[allow(unused_mut)]
+        let mut k = 0usize;
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            use core::arch::aarch64::*;
+            static ORDER: [[u8; 16]; 256] = order();
+            const BITS: [u16; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
+            const PLACES: [u16; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+            let bits = vld1q_u16(BITS.as_ptr());
+            let mut place = vld1q_u16(PLACES.as_ptr());
+            while k + 8 <= words {
+                let at = |j: usize| map.add(usize::from(*idx.get_unchecked(k + j)));
+                let mut lo = vreinterpretq_u16_u32(vdupq_n_u32(0));
+                lo = vld1q_lane_u16::<0>(at(0), lo);
+                lo = vld1q_lane_u16::<1>(at(1), lo);
+                lo = vld1q_lane_u16::<2>(at(2), lo);
+                lo = vld1q_lane_u16::<3>(at(3), lo);
+                let mut hi = vreinterpretq_u16_u32(vdupq_n_u32(0));
+                hi = vld1q_lane_u16::<0>(at(4), hi);
+                hi = vld1q_lane_u16::<1>(at(5), hi);
+                hi = vld1q_lane_u16::<2>(at(6), hi);
+                hi = vld1q_lane_u16::<3>(at(7), hi);
+                let v = vreinterpretq_u16_u64(vzip1q_u64(vreinterpretq_u64_u16(lo), vreinterpretq_u64_u16(hi)));
+                let m = vaddvq_u16(vandq_u16(vtstq_u16(v, v), bits)) as usize;
+                let order = vld1q_u8(ORDER.get_unchecked(m).as_ptr());
+                vst1q_u16(cells.add(n), vreinterpretq_u16_u8(vqtbl1q_u8(vreinterpretq_u8_u16(v), order)));
+                vst1q_u16(places.add(n), vreinterpretq_u16_u8(vqtbl1q_u8(vreinterpretq_u8_u16(place), order)));
+                n += m.count_ones() as usize;
+                place = vaddq_u16(place, vdupq_n_u16(8));
+                k += 8;
+            }
+        }
+        while k < words {
+            unsafe {
+                let cell = *map.add(usize::from(*idx.get_unchecked(k)));
+                cells.add(n).write(cell);
+                places.add(n).write(k as u16);
+                n += usize::from(cell != 0);
+            }
+            k += 1;
+        }
+        n
+    }
+}
+
+/// The byte shuffle that brings the lanes of 16 bits whose bit is set in the index to the front.
+#[cfg(target_arch = "aarch64")]
+const fn order() -> [[u8; 16]; 256] {
+    let mut t = [[0u8; 16]; 256];
+    let mut m = 0;
+    while m < 256 {
+        let (mut j, mut n) = (0, 0);
+        while j < 8 {
+            if (m >> j) & 1 != 0 {
+                t[m][2 * n] = 2 * j as u8;
+                t[m][2 * n + 1] = 2 * j as u8 + 1;
+                n += 1;
+            }
+            j += 1;
+        }
+        m += 1;
+    }
+    t
+}
+
+/// The table index of every word of `letters` (word size 3, 5-bit letters).
+#[inline(always)]
+fn indexes(letters: &[u8], idx: &mut [u16; X_BLOCK]) {
+    let words = letters.len() - 2;
+    let (a, b, c) = (&letters[..words], &letters[1..words + 1], &letters[2..words + 2]);
+    for (((out, &a), &b), &c) in idx[..words].iter_mut().zip(a).zip(b).zip(c) {
+        *out = (u16::from(a) << 10 | u16::from(b) << 5 | u16::from(c)) & 0x7fff;
     }
 }
 

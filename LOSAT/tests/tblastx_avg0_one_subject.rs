@@ -25,8 +25,7 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:1023-1076
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:868,942-943
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::support::{fixture, losat, LosatCommand};
 
 /// (expected file, query and subject of `tests/fixtures/tblastx_regression/inputs`, arguments
 /// after them)
@@ -65,14 +64,8 @@ const CASES: [(&str, &str, &str, &[&str]); 5] = [
     ),
 ];
 
-fn engine(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
-}
-
-/// `losat tblastx` of `query` against `subject` with `-outfmt 6`, with no `LOSAT_*`, `NCBI*`,
-/// `BATCH_SIZE` or `BLASTDB` variable but `LOSAT_BLASTX_WORKER_LOG` (a binary built with the
-/// `blastx-worker-probe` feature needs that file name once a search has more than one thread; it
-/// selects nothing) and, for the literal port, `LOSAT_LINKING_LEGACY`.
+/// `losat tblastx` of `query` against `subject` with `-outfmt 6`, which for the literal port
+/// gets `LOSAT_LINKING_LEGACY`.
 fn tblastx(
     query: &str,
     subject: &str,
@@ -80,42 +73,22 @@ fn tblastx(
     threads: &str,
     literal_port: bool,
 ) -> Vec<u8> {
-    let inputs = engine("tests/fixtures/tblastx_regression/inputs");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(text.as_ref(), "BATCH_SIZE" | "BLASTDB")
-        {
-            command.env_remove(name);
-        }
-    }
-    if literal_port {
-        command.env("LOSAT_LINKING_LEGACY", "1");
-    }
-    let worker_log = std::env::temp_dir().join(format!(
-        "losat-tblastx-avg0-one-subject-{}.log",
-        std::process::id()
-    ));
-    let output = command
-        .env("LOSAT_BLASTX_WORKER_LOG", &worker_log)
+    let inputs = fixture("tblastx_regression/inputs");
+    let variables: &[(&str, &str)] = if literal_port {
+        &[("LOSAT_LINKING_LEGACY", "1")]
+    } else {
+        &[]
+    };
+    losat()
+        .vars(variables)
         .arg("tblastx")
-        .arg("-query")
-        .arg(inputs.join(query))
-        .arg("-subject")
-        .arg(inputs.join(subject))
+        .query(inputs.join(query))
+        .subject(inputs.join(subject))
         .args(args)
-        .args(["-outfmt", "6", "-num_threads", threads])
-        .output()
-        .expect("run LOSAT");
-    let _ = std::fs::remove_file(&worker_log);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stderr.is_empty(),
-        "{query} {subject} {args:?} threads {threads}: {stderr}"
-    );
-    output.stdout
+        .args(["-outfmt", "6"])
+        .threads(threads)
+        .silent()
+        .stdout
 }
 
 /// The number of the first line where `actual` and `expected` differ, with both line counts.
@@ -138,9 +111,8 @@ fn first_difference(actual: &[u8], expected: &[u8]) -> String {
 #[test]
 fn a_batch_averaging_0_links_against_one_subject_as_both_kernels_do() {
     for (expected, query, subject, args) in CASES {
-        let expected_bytes =
-            std::fs::read(engine("tests/fixtures/tblastx_avg0_one_subject").join(expected))
-                .expect("expected output");
+        let expected_bytes = std::fs::read(fixture("tblastx_avg0_one_subject").join(expected))
+            .expect("expected output");
         assert!(!expected_bytes.is_empty(), "{expected}");
         for threads in ["1", "4"] {
             for literal_port in [false, true] {

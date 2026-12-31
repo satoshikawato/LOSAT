@@ -2,6 +2,7 @@
 // between them, and the reads that the page waits for. The engine's check reads the same ranges (WorkerInputChecker). Every
 // read here is that of the range's source (BlobRange.read: SourceFile.reader), which tells a file that was changed.
 import type { BlobRange, BlobRanges, BlobRead } from 'losat';
+import { untilAborted } from '../../domain/until-aborted';
 import { pageMemory } from './input-memory';
 
 const LF = 0x0a;
@@ -17,11 +18,14 @@ const CR_END: BlobRange = { blob: new Blob(['\r']), start: 0, end: 1 };
  */
 const RUN_PIECE_BYTES = 32 * 1024 * 1024;
 
-/** The bytes of `ranges` from `from` on, a window at a time, each read when it is asked for; InputMemoryError at one that the page has no memory for. */
-export async function* readPieces(ranges: BlobRanges, from = 0): AsyncGenerator<Uint8Array> {
+/**
+ * The bytes of `ranges` from `from` on, a window at a time, each read when it is asked for; InputMemoryError at one that the page has
+ * no memory for. `signal` ends the read of a window, also where the disk does not answer.
+ */
+export async function* readPieces(ranges: BlobRanges, from = 0, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
   for (let at = from; at < ranges.size; ) {
     const read = ranges.readAt(at, ranges.windowBytes);
-    const piece = await pageMemory(() => read.load());
+    const piece = await untilAborted(pageMemory(() => read.load()), signal);
     at += piece.length;
     yield piece;
   }

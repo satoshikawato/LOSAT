@@ -1,44 +1,18 @@
 //! Engine-level tests for tblastx runs.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-fn temp_path(stem: &str, extension: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before Unix epoch")
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "losat_tblastx_{stem}_{}_{}.{}",
-        std::process::id(),
-        nanos,
-        extension
-    ))
-}
-
-fn losat_binary() -> PathBuf {
-    if let Some(path) = option_env!("CARGO_BIN_EXE_losat") {
-        return PathBuf::from(path);
-    }
-
-    let mut path = std::env::current_exe().expect("current test executable");
-    path.pop();
-    if path.file_name().is_some_and(|name| name == "deps") {
-        path.pop();
-    }
-    path.push(format!("losat{}", std::env::consts::EXE_SUFFIX));
-    path
-}
+use crate::support::{fasta, losat, scratch, LosatCommand};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3265-3274
 #[test]
 fn tblastx_output_filter_debug_stderr_is_env_gated() {
-    let query = temp_path("debug_query", "fa");
-    let subject = temp_path("debug_subject", "fa");
-    let out_normal = temp_path("debug_normal", "txt");
-    let out_debug = temp_path("debug_enabled", "txt");
+    let dir = scratch("losat_tblastx_debug");
+    let query = dir.join("query.fa");
+    let subject = dir.join("subject.fa");
+    let out_normal = dir.join("normal.txt");
+    let out_debug = dir.join("enabled.txt");
 
     fs::write(&query, ">q\nATGATGATGATGATGATGATGATGATGATG\n").expect("write query FASTA");
     fs::write(&subject, ">s\nATGATGATGATGATGATGATGATGATGATG\n").expect("write subject FASTA");
@@ -57,24 +31,20 @@ fn tblastx_output_filter_debug_stderr_is_env_gated() {
         "1",
     ];
 
-    let normal = Command::new(losat_binary())
+    let normal = losat()
         .args(base_args)
         .args([
             "-out",
             out_normal.to_str().expect("normal output path UTF-8"),
         ])
-        .env_remove("LOSAT_DEBUG_OUTPUT_FILTER")
-        .env_remove("LOSAT_DEBUG_HSP_SAVING")
-        .env_remove("LOSAT_DIAGNOSTICS")
-        .env_remove("LOSAT_TIMING")
-        .output()
-        .expect("run normal tblastx");
-    assert!(
-        normal.status.success(),
+        .run();
+    assert_eq!(
+        normal.code,
+        Some(0),
         "normal tblastx run failed: {}",
-        String::from_utf8_lossy(&normal.stderr)
+        normal.stderr
     );
-    let normal_stderr = String::from_utf8_lossy(&normal.stderr);
+    let normal_stderr = &normal.stderr;
     assert!(
         !normal_stderr.contains("[DEBUG OUTPUT_FILTER]"),
         "normal run should not emit output-filter debug lines: {normal_stderr}"
@@ -86,30 +56,22 @@ fn tblastx_output_filter_debug_stderr_is_env_gated() {
         "test input should produce at least one hit"
     );
 
-    let debug = Command::new(losat_binary())
+    let debug = losat()
         .args(base_args)
         .args(["-out", out_debug.to_str().expect("debug output path UTF-8")])
         .env("LOSAT_DEBUG_OUTPUT_FILTER", "1")
-        .env_remove("LOSAT_DEBUG_HSP_SAVING")
-        .env_remove("LOSAT_DIAGNOSTICS")
-        .env_remove("LOSAT_TIMING")
-        .output()
-        .expect("run debug tblastx");
-    assert!(
-        debug.status.success(),
+        .run();
+    assert_eq!(
+        debug.code,
+        Some(0),
         "debug tblastx run failed: {}",
-        String::from_utf8_lossy(&debug.stderr)
+        debug.stderr
     );
-    let debug_stderr = String::from_utf8_lossy(&debug.stderr);
+    let debug_stderr = &debug.stderr;
     assert!(
         debug_stderr.contains("[DEBUG OUTPUT_FILTER]"),
         "LOSAT_DEBUG_OUTPUT_FILTER=1 should emit output-filter debug lines: {debug_stderr}"
     );
-
-    let _ = fs::remove_file(query);
-    let _ = fs::remove_file(subject);
-    let _ = fs::remove_file(out_normal);
-    let _ = fs::remove_file(out_debug);
 }
 
 // No NCBI counterpart: LOSAT_DIAGNOSTICS (algorithm/common/diagnostics.rs) prints LOSAT's pipeline
@@ -118,54 +80,47 @@ fn tblastx_output_filter_debug_stderr_is_env_gated() {
 // not set the variable.
 #[test]
 fn tblastx_diagnostics_summary_is_env_gated() {
-    let query = temp_path("diag_query", "fa");
-    let out_normal = temp_path("diag_normal", "txt");
-    let out_diag = temp_path("diag_enabled", "txt");
+    let dir = scratch("losat_tblastx_diag");
+    let query = dir.join("query.fa");
+    let out_normal = dir.join("normal.txt");
+    let out_diag = dir.join("enabled.txt");
 
     fs::write(&query, ">q\nATGATGATGATGATGATGATGATGATGATG\n").expect("write query FASTA");
 
     let run = |out: &Path, diagnostics: Option<&str>| {
-        let mut command = Command::new(losat_binary());
-        command
-            .args([
-                "tblastx",
-                "-query",
-                query.to_str().expect("query path UTF-8"),
-                "-subject",
-                query.to_str().expect("subject path UTF-8"),
-                "-seg",
-                "no",
-                "-outfmt",
-                "6",
-                "-num_threads",
-                "1",
-                "-out",
-                out.to_str().expect("output path UTF-8"),
-            ])
-            .env_remove("LOSAT_DEBUG_OUTPUT_FILTER")
-            .env_remove("LOSAT_DEBUG_CUTOFFS")
-            .env_remove("LOSAT_TIMING");
-        match diagnostics {
-            Some(value) => command.env("LOSAT_DIAGNOSTICS", value),
-            None => command.env_remove("LOSAT_DIAGNOSTICS"),
-        };
-        let output = command.output().expect("run tblastx");
-        assert!(
-            output.status.success(),
+        let mut command = losat();
+        command.args([
+            "tblastx",
+            "-query",
+            query.to_str().expect("query path UTF-8"),
+            "-subject",
+            query.to_str().expect("subject path UTF-8"),
+            "-seg",
+            "no",
+            "-outfmt",
+            "6",
+            "-num_threads",
+            "1",
+            "-out",
+            out.to_str().expect("output path UTF-8"),
+        ]);
+        if let Some(value) = diagnostics {
+            command.env("LOSAT_DIAGNOSTICS", value);
+        }
+        let output = command.run();
+        assert_eq!(
+            output.code,
+            Some(0),
             "tblastx run failed: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr
         );
-        String::from_utf8_lossy(&output.stderr).into_owned()
+        output.stderr
     };
 
     let normal_stderr = run(&out_normal, None);
     let diag_stderr = run(&out_diag, Some("1"));
     let same_output = fs::read_to_string(&out_normal).expect("read normal output")
         == fs::read_to_string(&out_diag).expect("read diagnostics output");
-
-    let _ = fs::remove_file(query);
-    let _ = fs::remove_file(out_normal);
-    let _ = fs::remove_file(out_diag);
 
     assert!(
         !normal_stderr.contains("=== TBLASTX Pipeline Diagnostics ==="),
@@ -188,11 +143,11 @@ fn tblastx_parallel_chunks_matches_serial_on_real_chunk_boundaries() {
         return;
     }
 
-    let query =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/truncated/AP027133_50k.fasta");
+    let query = fasta("truncated/AP027133_50k.fasta");
     let subject = query.clone();
-    let out_serial = temp_path("parallel_chunks_serial", "txt");
-    let out_parallel = temp_path("parallel_chunks_enabled", "txt");
+    let dir = scratch("losat_tblastx_parallel_chunks");
+    let out_serial = dir.join("serial.txt");
+    let out_parallel = dir.join("parallel.txt");
     let chunk_size_aa = "600";
 
     let base_args = [
@@ -207,7 +162,7 @@ fn tblastx_parallel_chunks_matches_serial_on_real_chunk_boundaries() {
         "6",
     ];
 
-    let serial = Command::new(losat_binary())
+    let serial = losat()
         .args(base_args)
         .args([
             "-num_threads",
@@ -216,18 +171,15 @@ fn tblastx_parallel_chunks_matches_serial_on_real_chunk_boundaries() {
             out_serial.to_str().expect("serial output path UTF-8"),
         ])
         .env("LOSAT_TBLASTX_TEST_CHUNK_SIZE", chunk_size_aa)
-        .env_remove("LOSAT_TBLASTX_PARALLEL_CHUNKS")
-        .env_remove("LOSAT_DIAGNOSTICS")
-        .env_remove("LOSAT_TIMING")
-        .output()
-        .expect("run serial chunked tblastx");
-    assert!(
-        serial.status.success(),
+        .run();
+    assert_eq!(
+        serial.code,
+        Some(0),
         "serial chunked tblastx failed: {}",
-        String::from_utf8_lossy(&serial.stderr)
+        serial.stderr
     );
 
-    let parallel = Command::new(losat_binary())
+    let parallel = losat()
         .args(base_args)
         .args([
             "-num_threads",
@@ -237,14 +189,12 @@ fn tblastx_parallel_chunks_matches_serial_on_real_chunk_boundaries() {
         ])
         .env("LOSAT_TBLASTX_TEST_CHUNK_SIZE", chunk_size_aa)
         .env("LOSAT_TBLASTX_PARALLEL_CHUNKS", "1")
-        .env_remove("LOSAT_DIAGNOSTICS")
-        .env_remove("LOSAT_TIMING")
-        .output()
-        .expect("run parallel chunked tblastx");
-    assert!(
-        parallel.status.success(),
+        .run();
+    assert_eq!(
+        parallel.code,
+        Some(0),
         "parallel chunked tblastx failed: {}",
-        String::from_utf8_lossy(&parallel.stderr)
+        parallel.stderr
     );
 
     let serial_output = fs::read_to_string(&out_serial).expect("read serial output");
@@ -261,9 +211,6 @@ fn tblastx_parallel_chunks_matches_serial_on_real_chunk_boundaries() {
         serial_output, parallel_output,
         "LOSAT_TBLASTX_PARALLEL_CHUNKS must preserve serial chunked output"
     );
-
-    let _ = fs::remove_file(out_serial);
-    let _ = fs::remove_file(out_parallel);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-123
@@ -275,8 +222,7 @@ fn tblastx_serial_scan_chunks_matches_normal_on_ap027133_50k() {
         return;
     }
 
-    let query =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/truncated/AP027133_50k.fasta");
+    let query = fasta("truncated/AP027133_50k.fasta");
     let subject = query.clone();
     assert_serial_scan_chunks_match_normal(
         &query,
@@ -293,8 +239,8 @@ fn tblastx_serial_scan_chunks_matches_normal_on_mjenmv() {
         return;
     }
 
-    let query = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/MjeNMV.fasta");
-    let subject = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/MelaMJNV.fasta");
+    let query = fasta("MjeNMV.fasta");
+    let subject = fasta("MelaMJNV.fasta");
     assert_serial_scan_chunks_match_normal(
         &query,
         &subject,
@@ -309,8 +255,9 @@ fn assert_serial_scan_chunks_match_normal(
     extra_args: &[&str],
     require_boundary_crossing_hsp: bool,
 ) {
-    let out_normal = temp_path("serial_scan_chunks_normal", "txt");
-    let out_scan = temp_path("serial_scan_chunks_enabled", "txt");
+    let dir = scratch("losat_tblastx_scan_chunks");
+    let out_normal = dir.join("normal.txt");
+    let out_scan = dir.join("enabled.txt");
     let chunk_size_aa = "600";
 
     let mut base_args = vec![
@@ -324,7 +271,7 @@ fn assert_serial_scan_chunks_match_normal(
     ];
     base_args.extend_from_slice(extra_args);
 
-    let normal = Command::new(losat_binary())
+    let normal = losat()
         .args(&base_args)
         .args([
             "-num_threads",
@@ -332,21 +279,15 @@ fn assert_serial_scan_chunks_match_normal(
             "-out",
             out_normal.to_str().expect("normal output path UTF-8"),
         ])
-        .env_remove("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS")
-        .env_remove("LOSAT_TBLASTX_PARALLEL_CHUNKS")
-        .env_remove("LOSAT_TBLASTX_TEST_SCAN_CHUNK_SIZE")
-        .env_remove("LOSAT_TBLASTX_TEST_CHUNK_SIZE")
-        .env_remove("LOSAT_DIAGNOSTICS")
-        .env_remove("LOSAT_TIMING")
-        .output()
-        .expect("run normal tblastx");
-    assert!(
-        normal.status.success(),
+        .run();
+    assert_eq!(
+        normal.code,
+        Some(0),
         "normal tblastx failed: {}",
-        String::from_utf8_lossy(&normal.stderr)
+        normal.stderr
     );
 
-    let scan = Command::new(losat_binary())
+    let scan = losat()
         .args(&base_args)
         .args([
             "-num_threads",
@@ -356,16 +297,12 @@ fn assert_serial_scan_chunks_match_normal(
         ])
         .env("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1")
         .env("LOSAT_TBLASTX_TEST_SCAN_CHUNK_SIZE", chunk_size_aa)
-        .env_remove("LOSAT_TBLASTX_PARALLEL_CHUNKS")
-        .env_remove("LOSAT_TBLASTX_TEST_CHUNK_SIZE")
-        .env_remove("LOSAT_DIAGNOSTICS")
-        .env_remove("LOSAT_TIMING")
-        .output()
-        .expect("run scan-chunk tblastx");
-    assert!(
-        scan.status.success(),
+        .run();
+    assert_eq!(
+        scan.code,
+        Some(0),
         "scan-chunk tblastx failed: {}",
-        String::from_utf8_lossy(&scan.stderr)
+        scan.stderr
     );
 
     let normal_output = fs::read_to_string(&out_normal).expect("read normal output");
@@ -384,9 +321,6 @@ fn assert_serial_scan_chunks_match_normal(
         normal_output, scan_output,
         "LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS must preserve normal LOSAT output"
     );
-
-    let _ = fs::remove_file(out_normal);
-    let _ = fs::remove_file(out_scan);
 }
 
 fn output_spans_forced_chunk_boundary(output: &str, chunk_size_aa: usize) -> bool {

@@ -20,101 +20,39 @@
 //! that `-db` reports equal NCBI's is the business of the database fixtures, which run on the
 //! default paths.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_link_fast")
-        .join(name)
-}
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{
+    counts, expect_counts, fasta, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand,
+    ShortHsp,
+};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_SEEDCOMPACT", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const THREADS: [u32; 4] = [1, 4, 8, 16];
 
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
-
-/// One TBLASTX search on standard output (`-outfmt 6`); returns the report and the standard
-/// error.
+/// One TBLASTX search on standard output (`-outfmt 6`) with `switches`; returns the report and
+/// the standard error.
 fn tblastx(
     query: &Path,
     subjects: &[&str],
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let output = losat(switches)
+    let run = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(subjects)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{subjects:?} {switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
-}
-
-/// The fixture pair.
-fn pair(threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let subject = fixture("short_hsp.subject.fna");
-    tblastx(
-        &fixture("short_hsp.query.fna"),
-        &["-subject", subject.to_str().unwrap()],
-        threads,
-        switches,
-    )
-}
-
-fn ncbi_report() -> Vec<u8> {
-    std::fs::read(fixture("short_hsp.ncbi_2.17.0.fmt6.out")).expect("NCBI output")
-}
-
-fn line<'a>(stderr: &'a str, prefix: &str) -> Option<&'a str> {
-    stderr.lines().find(|line| line.starts_with(prefix))
-}
-
-/// The counters `names` of the line that starts with `prefix`.
-fn fields<const N: usize>(stderr: &str, prefix: &str, names: [&str; N]) -> [u64; N] {
-    let found = line(stderr, prefix).unwrap_or_else(|| panic!("no {prefix} line:\n{stderr}"));
-    names.map(|name| {
-        let key = format!("{name}=");
-        found
-            .split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {found}"))
-            .parse()
-            .expect("counter")
-    })
+        .threads(threads)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The four counters of `[X_STATS] SEEDCOMPACT`: subjects, units, records, bytes_saved.
 fn compact(stderr: &str) -> [u64; 4] {
-    fields(
+    expect_counts(
         stderr,
         "[X_STATS] SEEDCOMPACT ",
         ["subjects", "units", "records", "bytes_saved"],
@@ -132,7 +70,7 @@ const SAVED_PER_RECORD: u64 = 44;
 /// list was one record).
 fn assert_compact_ran(stderr: &str, subjects: u64, what: &str) {
     let [compact_subjects, units, records, bytes_saved] = compact(stderr);
-    let [pairpar_subjects, pairpar_units, init_hsps] = fields(
+    let [pairpar_subjects, pairpar_units, init_hsps] = expect_counts(
         stderr,
         "[X_STATS] PAIRPAR ",
         ["subjects", "units", "init_hsps"],
@@ -153,10 +91,10 @@ fn assert_compact_ran(stderr: &str, subjects: u64, what: &str) {
 // the report is NCBI's.
 #[test]
 fn the_switch_keeps_compact_lists_and_gives_ncbis_report() {
-    let expected = ncbi_report();
+    let expected = ShortHsp::ncbi_report();
     for threads in THREADS {
         let what = format!("threads {threads}");
-        let (report, stderr) = pair(threads, &[STATS]);
+        let (report, stderr) = ShortHsp::tblastx(threads, &[STATS]);
         assert_eq!(report, expected, "{what}");
         assert_compact_ran(&stderr, 1, &what);
     }
@@ -166,13 +104,13 @@ fn the_switch_keeps_compact_lists_and_gives_ncbis_report() {
 // `LOSAT_X_SEEDCOMPACT=0` turns the switch off: no SEEDCOMPACT line, the same report.
 #[test]
 fn the_switch_follows_its_variable() {
-    let expected = ncbi_report();
+    let expected = ShortHsp::ncbi_report();
     for threads in THREADS {
         let what = format!("{SWITCH_OFF:?} threads {threads}");
-        let (report, stderr) = pair(threads, &[STATS, SWITCH_OFF]);
+        let (report, stderr) = ShortHsp::tblastx(threads, &[STATS, SWITCH_OFF]);
         assert_eq!(report, expected, "{what}");
         assert_eq!(
-            line(&stderr, "[X_STATS] SEEDCOMPACT "),
+            counts(&stderr, "[X_STATS] SEEDCOMPACT ", []),
             None,
             "{what}:\n{stderr}"
         );
@@ -186,34 +124,16 @@ fn the_switch_follows_its_variable() {
 // NCBI's.
 #[test]
 fn without_the_unit_path_no_compact_list_is_made() {
-    let expected = ncbi_report();
-    let (report, stderr) = pair(1, &[STATS, ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1")]);
+    let expected = ShortHsp::ncbi_report();
+    let (report, stderr) =
+        ShortHsp::tblastx(1, &[STATS, ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1")]);
     assert_eq!(report, expected);
     assert_eq!(compact(&stderr), [0, 0, 0, 0], "{stderr}");
     assert_eq!(
-        fields(&stderr, "[X_STATS] PAIRPAR ", ["units"]),
+        expect_counts(&stderr, "[X_STATS] PAIRPAR ", ["units"]),
         [0],
         "{stderr}"
     );
-}
-
-/// The letters of a one-record FASTA file.
-fn letters(name: &str) -> String {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect()
-}
-
-/// A FASTA record of `letters` in lines of 70.
-fn record(defline: &str, letters: &str) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.as_bytes().chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:479-491
@@ -223,46 +143,30 @@ fn record(defline: &str, letters: &str) -> String {
 // is the report of the same search with `LOSAT_X_SEEDCOMPACT=0`.
 #[test]
 fn a_database_search_gives_the_report_of_the_search_without_the_switch() {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-tblastx-seed-compact-db-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let query = dir.join("q.fna");
-    std::fs::write(
-        &query,
-        record(
+    let dir = scratch("losat-tblastx-seed-compact-db");
+    let query = write_fasta(
+        dir.join("q.fna"),
+        &[(
             "mje6k first 6 kb of MjeNMV",
-            &letters("MjeNMV.fasta")[..6000],
-        ),
-    )
-    .unwrap();
-    let set = dir.join("set.fna");
-    std::fs::write(
-        &set,
-        record("mela MelaMJNV", &letters("MelaMJNV.fasta"))
-            + &record("pemo PemoMJNVA", &letters("PemoMJNVA.fasta")),
-    )
-    .unwrap();
-    let db = dir.join("set").to_str().unwrap().to_string();
-    let made = losat(&[])
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&set)
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        made.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&made.stderr)
+            &letters(&fasta("MjeNMV.fasta"))[..6000],
+        )],
+        70,
     );
+    let set = write_fasta(
+        dir.join("set.fna"),
+        &[
+            ("mela MelaMJNV", letters(&fasta("MelaMJNV.fasta"))),
+            ("pemo PemoMJNVA", letters(&fasta("PemoMJNVA.fasta"))),
+        ],
+        70,
+    );
+    let db = makeblastdb(&set, "nucl", &dir.join("set"), &[]);
     for threads in THREADS {
         let what = format!("-db threads {threads}");
         let (expected, off_stderr) = tblastx(&query, &["-db", &db], threads, &[STATS, SWITCH_OFF]);
         assert!(!expected.is_empty(), "{what}: no hits");
         assert_eq!(
-            line(&off_stderr, "[X_STATS] SEEDCOMPACT "),
+            counts(&off_stderr, "[X_STATS] SEEDCOMPACT ", []),
             None,
             "{what}:\n{off_stderr}"
         );
@@ -270,5 +174,4 @@ fn a_database_search_gives_the_report_of_the_search_without_the_switch() {
         assert_eq!(report, expected, "{what}");
         assert_compact_ran(&stderr, 2, &what);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

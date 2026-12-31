@@ -16,14 +16,7 @@
 //! (`tests/fixtures/tblastx_link_fast/short_hsp.ncbi_2.17.0.fmt6.out`) was produced by NCBI
 //! BLAST+ 2.17.0, which runs the loop above.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_link_fast")
-        .join(name)
-}
+use crate::support::{losat, tblastx_path, LosatCommand, Run, ShortHsp};
 
 /// The variables that bring the fixture search to the scan loop with several buckets and
 /// several flushes per scan, and print the counters. The run is at one thread (the default), where
@@ -37,63 +30,21 @@ const SCAN_LOOP: [(&str, &str); 5] = [
 ];
 
 /// One TBLASTX run of the fixture pair (`-outfmt 6` on standard output) with `SCAN_LOOP` and
-/// the given variables as its only `LOSAT_*` variables. Returns the report and the standard
-/// error.
-fn tblastx(switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+/// the given variables as its only variables that choose a code path.
+fn tblastx(switches: &[(&str, &str)]) -> Run {
+    losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(fixture("short_hsp.query.fna"))
-        .arg("-subject")
-        .arg(fixture("short_hsp.subject.fna"))
+        .query(ShortHsp::query())
+        .subject(ShortHsp::subject())
         .args(["-outfmt", "6"])
-        .envs(SCAN_LOOP)
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{switches:?}: {stderr}");
-    (output.stdout, stderr)
-}
-
-fn ncbi_report() -> Vec<u8> {
-    std::fs::read(fixture("short_hsp.ncbi_2.17.0.fmt6.out")).expect("NCBI output")
-}
-
-/// The counters `units` and `fallback_gate` of the `[X_STATS] PAIRPAR` line.
-fn pair_par(stderr: &str) -> [u64; 2] {
-    let line = stderr
-        .lines()
-        .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
-        .unwrap_or_else(|| panic!("no [X_STATS] PAIRPAR line:\n{stderr}"));
-    ["units", "fallback_gate"].map(|name| {
-        let key = format!("{name}=");
-        line.split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {line}"))
-            .parse()
-            .expect("counter")
-    })
+        .vars(&SCAN_LOOP)
+        .vars(switches)
+        .ok()
 }
 
 /// One counter of the `[X_STATS] SEEDBUCKET` line.
-fn counter(stderr: &str, name: &str) -> u64 {
-    let key = format!("{name}=");
-    let line = stderr
-        .lines()
-        .find(|line| line.starts_with("[X_STATS] SEEDBUCKET "))
-        .unwrap_or_else(|| panic!("no [X_STATS] SEEDBUCKET line:\n{stderr}"));
-    line.split_whitespace()
-        .find_map(|field| field.strip_prefix(key.as_str()))
-        .unwrap_or_else(|| panic!("no {name} in {line}"))
-        .parse()
-        .expect("counter")
+fn counter(run: &Run, name: &str) -> u64 {
+    run.number("[X_STATS] SEEDBUCKET ", name)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-516
@@ -101,13 +52,18 @@ fn counter(stderr: &str, name: &str) -> u64 {
 // one flush in at least one of them, and the report is NCBI's. The scan loop ran, not the units.
 #[test]
 fn the_bucketed_order_runs_by_default_and_matches_ncbi() {
-    let (report, stderr) = tblastx(&[]);
-    assert_eq!(report, ncbi_report(), "default");
-    assert_eq!(pair_par(&stderr), [0, 1], "the scan loop:\n{stderr}");
-    let scans = counter(&stderr, "bucketed_scans");
+    let run = tblastx(&[]);
+    let stderr = &run.stderr;
+    assert_eq!(run.stdout, ShortHsp::ncbi_report(), "default");
+    assert_eq!(
+        tblastx_path(&run.stderr),
+        [0, 1],
+        "the scan loop:\n{stderr}"
+    );
+    let scans = counter(&run, "bucketed_scans");
     assert!(scans > 0, "the bucketed order did not run:\n{stderr}");
     assert!(
-        counter(&stderr, "flushes") > scans,
+        counter(&run, "flushes") > scans,
         "no scan flushed more than once:\n{stderr}"
     );
 }
@@ -118,12 +74,13 @@ fn the_bucketed_order_runs_by_default_and_matches_ncbi() {
 #[test]
 fn a_table_below_the_threshold_keeps_the_scan_order() {
     let below = ("LOSAT_X_SEEDBUCKET_MIN_CELLS", "2097152");
-    let (report, stderr) = tblastx(&[below]);
-    assert_eq!(report, ncbi_report(), "{below:?}");
-    assert_eq!(pair_par(&stderr), [0, 1], "the scan loop:\n{stderr}");
+    let run = tblastx(&[below]);
+    let stderr = &run.stderr;
+    assert_eq!(run.stdout, ShortHsp::ncbi_report(), "{below:?}");
     assert_eq!(
-        counter(&stderr, "bucketed_scans"),
-        0,
-        "{below:?}:\n{stderr}"
+        tblastx_path(&run.stderr),
+        [0, 1],
+        "the scan loop:\n{stderr}"
     );
+    assert_eq!(counter(&run, "bucketed_scans"), 0, "{below:?}:\n{stderr}");
 }

@@ -181,16 +181,11 @@ fn the_inflated_copy_goes_beside_the_input_first_and_then_under_temp_dir() {
     assert_eq!(directories(&temp.join("q.fa.gz")), vec![temp]);
 }
 
-// No NCBI counterpart (line GZ, DECISIONS 5): a compressed name whose bytes are not that format, or
-// a `.gz` file cut short where makeblastdb's decompressor fails, is refused with the file's name
-// and the format; a file that does not open keeps NCBI's error. A `.bz2` or `.zst` file whose first
-// stream or frame is cut short gives the bytes makeblastdb 2.17.0 reads from it, those its decoder
-// gave out before the cut (a later one by the same rule, `PD-LOSAT-NCBI-DEFECTS` exception 7): here
-// none of the bzip2 stream's only block, whose end is cut off, and the zstd raw block's bytes
-// before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
-// `zstd_files_cut_short_give_what_makeblastdb_reads`).
+// No NCBI counterpart (line GZ, DECISIONS 5): a compressed name whose bytes are not that format,
+// or are cut short (a `.gz` file where makeblastdb's decompressor fails), is refused with the
+// file's name and the format; a file that does not open keeps NCBI's error.
 #[test]
-fn a_name_without_that_data_is_refused_and_cut_data_reads_as_makeblastdb_does() {
+fn a_name_without_that_data_and_cut_data_are_refused() {
     for compression in Compression::ALL {
         let stem = format!("text.fa{}", compression.suffix());
         let plain = temporary(&stem, b">q1\nACGT\n");
@@ -217,22 +212,18 @@ fn a_name_without_that_data_is_refused_and_cut_data_reads_as_makeblastdb_does() 
             &format!("cut.fa{}", compression.suffix()),
             &whole[..whole.len() - 12],
         );
-        if compression == Compression::Gzip {
-            let error = open_file_input(&cut, "subject").unwrap_err().to_string();
-            assert!(error.starts_with("-subject: '"), "{error}");
-        } else {
-            let mut read = Vec::new();
-            open_file_input(&cut, "subject")
-                .unwrap()
-                .read_to_end(&mut read)
-                .unwrap();
-            let given: &[u8] = if compression == Compression::Zstd {
-                &text[..text.len() - 12]
-            } else {
-                b""
-            };
-            assert_eq!(read, given, "{compression:?}");
-        }
+        let error = open_file_input(&cut, "subject").unwrap_err().to_string();
+        assert!(error.starts_with("-subject: '"), "{error}");
+        assert_eq!(
+            error.ends_with(&format!(
+                "' is named {} but ends too early: its {} data is cut short; get the file \
+                 again, or compress it again",
+                compression.suffix(),
+                compression.format()
+            )),
+            compression != Compression::Gzip,
+            "{error}"
+        );
         std::fs::remove_file(&cut).unwrap();
     }
     let missing = crate::utils::test_dir::temp_dir().join("losat-input-files-missing.fa.gz");

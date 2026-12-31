@@ -41,6 +41,7 @@
 //      missing for a moment would stay empty at later visits. Under `/assets/` a browser keeps it for at most a week. An
 //      unknown path is asked for again, within the bound of point 3, while the answer is another: the host may still
 //      answer with the version before, whose 404 has the headers of its own `_headers`.
+//      `/robots.txt` returns 200 and holds the site's text; its headers and what stands around it may be Cloudflare's own.
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -60,6 +61,9 @@ const REVALIDATION_REQUIRED_HEADERS = [
 const PUBLIC_FILES_TO_CHECK = [
   '/manifest.webmanifest',
   '/favicon.svg',
+  '/sitemap.xml',
+  '/llms.txt',
+  '/card.png',
   '/LICENSE.txt',
   '/THIRD_PARTY_NOTICES.txt',
   '/THIRD_PARTY_LICENSES.txt',
@@ -593,6 +597,19 @@ async function checkServedBuild(context) {
     }
     assertHeadersMatch(publicPath, resp.headers, pathHeaders(publicPath, rules), errors);
     assertAsksAgain(publicPath, resp.headers, errors);
+  }
+
+  // Cloudflare may put its own text before that of robots.txt and send its own headers: what counts is that ours is there.
+  const robotsPath = '/robots.txt';
+  const robotsText = readFileSync(new URL('../app/public/robots.txt', import.meta.url), 'utf8').trim();
+  checkedPaths.push(robotsPath);
+  // The version before answers 200 too, with Cloudflare's text alone or an older one of ours.
+  const holdsOurs = ({ status, body }) => status === 200 && body.toString('utf8').includes(robotsText);
+  const robots = await getRetrying(context, robotsPath, undefined, (resp) => !holdsOurs(resp));
+  if (robots.status !== 200) {
+    errors.push(`${robotsPath}: expected HTTP 200, got ${robots.status}${afterAttempts(robots)}`);
+  } else if (!holdsOurs(robots)) {
+    errors.push(`${robotsPath}: does not hold the text of web/app/public/robots.txt`);
   }
 
   // 5. Unknown paths return 404 (confirms `notFoundHandling: "none"`), and no browser may keep the one of a page's file, nor

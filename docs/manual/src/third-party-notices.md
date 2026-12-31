@@ -1,3 +1,5 @@
+<!-- description: Read third-party licenses and notices for the mdBook theme, scripts, styles, and icons used in the LOSAT user manual site, plus LOSAT license links. -->
+
 # Third-party notices
 
 This page is about the website of this manual. The website is built with mdBook, and the pages it serves contain mdBook's theme and a few scripts, styles and icons that come from other projects. Their notices are below.

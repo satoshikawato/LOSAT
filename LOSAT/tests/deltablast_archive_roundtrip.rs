@@ -4,22 +4,13 @@
 //! BLAST+ 2.17.0's exact `psiblast` (`10`) / `# Iteration: 0` promotion on `7`, `8`, `12` and
 //! archive re-formatting (`11`).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use crate::support::{crate_dir, losat, scratch, LosatCommand};
 
 fn run_deltablast_query(query: &str, extra: &[&str]) -> Vec<u8> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(root)
-        .env_remove("BLASTDB")
+    losat()
+        .current_dir(crate_dir())
         .args([
             "deltablast",
             "-query",
@@ -30,15 +21,8 @@ fn run_deltablast_query(query: &str, extra: &[&str]) -> Vec<u8> {
             "tests/db_search/delta/deltatest",
         ])
         .args(extra)
-        .output()
-        .expect("runs losat deltablast");
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "deltablast {query} {extra:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
+        .ok()
+        .stdout
 }
 
 fn run_deltablast(extra: &[&str]) -> Vec<u8> {
@@ -46,10 +30,8 @@ fn run_deltablast(extra: &[&str]) -> Vec<u8> {
 }
 
 fn run_blast_formatter(arch_path: &Path, fmt: &str) -> Vec<u8> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(root)
-        .env_remove("BLASTDB")
+    let stdout = losat()
+        .current_dir(crate_dir())
         .args([
             "blast_formatter",
             "-archive",
@@ -57,28 +39,16 @@ fn run_blast_formatter(arch_path: &Path, fmt: &str) -> Vec<u8> {
             "-outfmt",
             fmt,
         ])
-        .output()
-        .expect("runs losat blast_formatter");
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "blast_formatter -outfmt {fmt}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        !output.stdout.is_empty(),
-        "blast_formatter -outfmt {fmt} empty"
-    );
-    output.stdout
+        .ok()
+        .stdout;
+    assert!(!stdout.is_empty(), "blast_formatter -outfmt {fmt} empty");
+    stdout
 }
 
 #[test]
 fn deltablast_archive_round_trips_byte_identical_through_blast_formatter() {
-    let temp = TempDir(
-        std::env::temp_dir().join(format!("losat-deltablast-arch-rt-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&temp.0).unwrap();
-    let arch_path = temp.0.join("delta.asn");
+    let temp = scratch("losat-deltablast-arch-rt");
+    let arch_path = temp.join("delta.asn");
     let _ = run_deltablast(&["-outfmt", "11", "-out", arch_path.to_str().unwrap()]);
 
     for fmt in ["6", "10", "20"] {
@@ -120,7 +90,7 @@ fn deltablast_archive_round_trips_byte_identical_through_blast_formatter() {
     assert_eq!(fmt12, expected12, "blast_formatter -outfmt 12 mismatch");
 
     // Re-emitting outfmt 11 from the archive preserves all hits when formatted again to outfmt 6.
-    let arch2_path = temp.0.join("delta2.asn");
+    let arch2_path = temp.join("delta2.asn");
     std::fs::write(&arch2_path, run_blast_formatter(&arch_path, "11")).unwrap();
     assert_eq!(
         run_blast_formatter(&arch2_path, "6"),
@@ -206,17 +176,13 @@ fn check_round_trip(
 
 #[test]
 fn show_domain_hits_and_query_loc_archives_round_trip_through_blast_formatter() {
-    let temp = TempDir(std::env::temp_dir().join(format!(
-        "losat-deltablast-arch-rt-r2-{}",
-        std::process::id()
-    )));
-    std::fs::create_dir_all(&temp.0).unwrap();
+    let temp = scratch("losat-deltablast-arch-rt-r2");
 
     // 1-round `-show_domain_hits` archive omits domain hits (matches NCBI 2.17.0).
-    check_round_trip(&temp.0, "sh", "q_serpin.faa", &["-show_domain_hits"], &[]);
+    check_round_trip(&temp, "sh", "q_serpin.faa", &["-show_domain_hits"], &[]);
     // `-query_loc` start 1 (NCBI completes).
     check_round_trip(
-        &temp.0,
+        &temp,
         "ql1",
         "q_serpin.faa",
         &["-query_loc", "1-200"],
@@ -224,7 +190,7 @@ fn show_domain_hits_and_query_loc_archives_round_trip_through_blast_formatter() 
     );
     // `-query_loc` in-row (NCBI completes).
     check_round_trip(
-        &temp.0,
+        &temp,
         "qlt5",
         "q_tail.faa",
         &["-query_loc", "5-1094"],
@@ -232,7 +198,7 @@ fn show_domain_hits_and_query_loc_archives_round_trip_through_blast_formatter() 
     );
     // `-query_loc` spill (NCBI completes).
     check_round_trip(
-        &temp.0,
+        &temp,
         "qld2",
         "q_dd.faa",
         &["-query_loc", "2-1294"],
@@ -240,7 +206,7 @@ fn show_domain_hits_and_query_loc_archives_round_trip_through_blast_formatter() 
     );
     // `-query_loc` exception 37 range (NCBI crashes; LOSAT completes and round-trips).
     check_round_trip(
-        &temp.0,
+        &temp,
         "qle300",
         "q_dd.faa",
         &["-query_loc", "300-1294"],

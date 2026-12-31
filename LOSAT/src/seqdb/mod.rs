@@ -109,8 +109,8 @@ pub(crate) use volume::{
     ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
 };
 pub use volume::{
-    AmbiguityReach, AmbiguityRun, CheckedBlock, NucleotideAmbiguity, RebuildDna, SequenceBlock,
-    Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
+    AmbiguityReach, AmbiguityRun, BasePieces, CheckedBlock, NucleotideAmbiguity, RebuildDna,
+    SequenceBlock, Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};

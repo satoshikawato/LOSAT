@@ -524,13 +524,15 @@ the CPU count at once; pass `-- --test-threads N` on a busy machine.
 What the tests share is in `tests/support/`: the binary in a cleaned environment (`losat()`), the ends
 of a run (`.run()`, `.ok()`, `.silent()`), `makeblastdb`, the paths of the test files, FASTA text and
 scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`) and
-its files write `use crate::support::{losat, LosatCommand};`. The `blastx` suite declares it; for the
-others a file that takes it adds the declaration to its suite root first. The files that still start
-`losat` themselves or declare the older helper directories (`temp_support/`, `reach_support/`,
-`run_local_support/`) are the ones that did so before; `check_support_module.py` (a row of
-`run_checks.py`, compared with the base commit) fails for any other, a new file or one that goes back.
-An older module is compiled once per file that declares it, so a `static` in it is per copy, and a
-name it makes needs `module_path!()`.
+its files write `use crate::support::{losat, LosatCommand};`. The `blastx` and `tblastn` suites use it; the
+others follow suite by suite. Until then their files declare the older helper directories (`temp_support/`,
+`reach_support/`, `run_local_support/`) themselves: such a module is compiled once per file that
+declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.
+
+The files that still start `losat` themselves or declare an older helper directory are the ones that did
+so before `check_support_module.py` (a row of `run_checks.py`, compared with the base commit): it fails
+for any other, a new file or one that goes back. A new file in a suite whose root has no
+`#[path = "../support/mod.rs"] mod support;` yet adds that line there first.
 
 The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`
 (dustmasker, segmasker, windowmasker, convert2blastmask and blast_formatter) are one per program:

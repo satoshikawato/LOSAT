@@ -11,10 +11,17 @@ const INDEX = 'index.html';
 const LIST = RELEASE_LIST_PATH.slice(1);
 const HEADERS = '_headers';
 /**
- * The files of a built site that a release does not list: the host's own configuration, which it does not serve and whose
- * rules the release has by themselves, the service worker, which serves every release, and the list itself.
+ * What search engines, AI assistants and link previews read (web/app/public). No page loads these files, and a browser that
+ * keeps a release must not need them: Cloudflare can add its own text to /robots.txt, whose bytes would then not have the
+ * listed SHA-256, and the release would never be complete.
  */
-export const OUTSIDE_THE_LIST: readonly string[] = [HEADERS, SERVICE_WORKER_PATH.slice(1), LIST];
+const FOR_CRAWLERS: readonly string[] = ['robots.txt', 'sitemap.xml', 'llms.txt', 'card.png'];
+/**
+ * The files of a built site that a release does not list: the host's own configuration, which it does not serve and whose
+ * rules the release has by themselves, the service worker, which serves every release, the list itself, and the files for
+ * crawlers.
+ */
+export const OUTSIDE_THE_LIST: readonly string[] = [HEADERS, SERVICE_WORKER_PATH.slice(1), LIST, ...FOR_CRAWLERS];
 
 export interface SiteFile {
   readonly abs: string;

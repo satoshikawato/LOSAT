@@ -584,7 +584,7 @@ impl<M: TbxScore> XPairPar<M> {
             scratch,
             &mut records,
         );
-        let exact = x_unit_copy(&records, mapped);
+        let exact = x_unit_copy(&records, mapped, std::mem::take(&mut scratch.list));
         scratch.records = records;
         exact
     }

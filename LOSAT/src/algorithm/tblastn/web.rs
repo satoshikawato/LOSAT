@@ -1,4 +1,4 @@
-//! Web ABI v1's TBLASTN (`web_api::run_pair`, `run_pair_handles`), added on the Owner's request
+//! Web ABI v1's TBLASTN (`web_api::run_pair`), added on the Owner's request
 //! of 2026-11-04 (gbdraw's serial module searches a protein query against its records); the
 //! programs ABI v1 had before stay frozen (plan TD-1). The CLI's parser reads the words, and
 //! the CLI's run (`TblastnArgs::run_in_memory`) reads the call's bytes as the files with the
@@ -48,7 +48,7 @@ pub(crate) fn parse_args(extra: &[&str]) -> Result<TblastnArgs> {
     argv.extend_from_slice(extra);
     // v1's reader and its messages (`web_v1_argv`), frozen.
     let argv = argv.into_iter().map(Into::into).collect();
-    match crate::web_v1_argv::parse(crate::web_v1_argv::command("tblastn"), argv) {
+    match crate::web_v1_argv::parse(crate::web_v1_argv::command(), argv) {
         Ok(crate::cli::Commands::Tblastn(args)) => Ok(args),
         Ok(_) => unreachable!("fixed TBLASTN subcommand"),
         Err(message) => Err(anyhow::Error::msg(message)),
@@ -57,19 +57,11 @@ pub(crate) fn parse_args(extra: &[&str]) -> Result<TblastnArgs> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:213-219
 /// One search of `query` (protein FASTA) against `subject` (nucleotide FASTA) with `args`
-/// (`parse_args`), as `losat tblastn` searches the files `query_label` and `subject_label` with
-/// the same bytes, without NCBI's registry (`.ncbirc`, `tblastn.ini`, `NCBI_CONFIG__*`); the other
-/// variables the CLI reads are read alike. The labels are only the names of the inputs (outfmt 0
-/// and 7 show `Input: <subject_label>`; no TBLASTN report shows the query's).
-pub(crate) fn run_pair(
-    mut args: TblastnArgs,
-    query: &[u8],
-    subject: &[u8],
-    query_label: &str,
-    subject_label: &str,
-) -> Result<Vec<u8>> {
-    args.query = query_label.into();
-    args.subject = Some(subject_label.into());
+/// (`parse_args`), as `losat tblastn` searches the files `query` and `subject` with the same bytes,
+/// without NCBI's registry (`.ncbirc`, `tblastn.ini`, `NCBI_CONFIG__*`); the other
+/// variables the CLI reads are read alike. The names are the reports' (outfmt 0 and 7 show
+/// `Input: subject`; no TBLASTN report shows the query's).
+pub(crate) fn run_pair(mut args: TblastnArgs, query: &[u8], subject: &[u8]) -> Result<Vec<u8>> {
     // The report is returned, never written to a file (`parse_args` refuses `-out`).
     args.out = None;
     args.run_in_memory(Default::default(), query, subject)
@@ -78,7 +70,7 @@ pub(crate) fn run_pair(
 /// The shared vector of ABI v1's TBLASTN (`tests/fixtures/web_v1_tblastn/cases.tsv`): the bytes
 /// `losat tblastn` writes for each case (`tests/web_v1_tblastn.rs` checks them against the CLI;
 /// the files hold NCBI's bytes, which `cases` gives in LOSAT's words),
-/// which `run_pair` (the tests below) and the ABI's exports (`web_api.rs`) must return.
+/// which `run_pair` (the tests below) and the ABI's export (`web_api.rs`) must return.
 #[cfg(test)]
 #[path = "web_vector_tests.rs"]
 pub(crate) mod vector;

@@ -195,16 +195,19 @@ impl TblastxDatabase {
         app: crate::blastinput::app::Program,
         opened: Option<shared::OpenedDatabase>,
     ) -> Result<Self> {
-        let mut db = shared::open_database_or(opened, name, Self::SEQTYPE, settings, app.name())?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            crate::seqdb::SearchProfiles::None,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles: crate::seqdb::SearchProfiles::None,
+                program: app.name(),
+                app: app.ncbi_name(),
+            },
+            opened,
             diagnostics,
-            app.name(),
-            app.ncbi_name(),
         )?;
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
@@ -485,6 +488,7 @@ impl TblastxDatabase {
         mask: Option<&crate::blastinput::db_mask::ResolvedMask>,
     ) -> Result<XDbStream<'_>> {
         Ok(XDbStream::new(&self.db, threads, self.program)?
+            .x_mapped_reads()
             .with_mask(crate::algorithm::common::db_mask_search::SearchMask::of(
                 mask,
             ))

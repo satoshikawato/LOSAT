@@ -1,3 +1,5 @@
+<!-- description: Run your first LOSAT blastn, blastp, and makeblastdb commands with tabular -outfmt 6 or 7 custom columns, stdin, compressed FASTA, and -num_threads. -->
+
 # Quick start
 
 Requires `losat` on `PATH` ([Installation](installation.md)). Syntax: `losat <program> [options]` (`losat <program> -help` lists options). Examples use nucleotide (`query.fna`, `subject.fna`) and protein (`query.faa`, `subject.faa`) FASTA files.

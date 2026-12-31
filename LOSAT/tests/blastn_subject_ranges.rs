@@ -6,6 +6,8 @@
 //! alignment meets the end of a range; a `-subject` record it has whole. LOSAT decodes both in
 //! ranges, which must change no report: each search is compared with `LOSAT_X_BNTBRANGE=0` (the
 //! whole record), and the `[X_BNTBRANGE]` line (`LOSAT_X_BNTBRANGELOG=1`) tells which path ran.
+//! `tests/blastn_db_search.rs` has the searches whose HSPs the re-evaluation carries over the end
+//! of a range, with `-db` and `-subject`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -53,7 +55,7 @@ fn queries(genome: &[u8], tag: &str, count: usize, step: usize, length: usize) -
 }
 
 /// The report of a search, and how often it decoded the record in ranges (once in each query batch
-/// with hits) and how many of these it traced again whole.
+/// with hits) and how many of these it traced again after a fence.
 fn search(
     query: &Path,
     subject: &str,
@@ -93,7 +95,7 @@ fn search(
 
 /// Every task, the ungapped search and a record cut by `-subject_loc` (which keeps its letters), at
 /// one and four threads: in ranges, and with ranges so close to the HSPs that alignments meet their
-/// ends and the record is traced again whole, the report is that of the whole record.
+/// ends and the record is traced again, the report is that of the whole record.
 #[test]
 fn a_record_in_ranges_gives_the_report_of_the_whole_record() {
     let genome = letters("AvCLPV.fasta");

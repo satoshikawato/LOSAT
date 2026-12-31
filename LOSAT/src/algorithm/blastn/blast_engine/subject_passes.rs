@@ -354,8 +354,13 @@ impl SubjectPasses<'_> {
                 );
                 subject_hits
             };
-            let pool = trace_batch.parallel_pool;
-            let subject_hits = traceback_subject::trace_record(subject, kept, pool, trace);
+            let subject_hits = traceback_subject::trace_record(
+                subject,
+                kept,
+                trace_batch.query_contexts,
+                trace_batch.parallel_pool,
+                trace,
+            );
             (subject_hits, Vec::new())
         } else {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1469-1470
@@ -1151,6 +1156,10 @@ impl SubjectPasses<'_> {
                         kept.iter()
                             .map(|hit| (hit.prelim_ss, hit.prelim_se))
                             .collect()
+                    },
+                    &|kept: &Vec<PrelimHit>, length: usize| {
+                        let contexts = self.trace_batch.query_contexts;
+                        traceback_subject::x_read_spans(kept, contexts, length)
                     },
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
                     // NCBI's batch of a sequence: one list per query, traced from the last

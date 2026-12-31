@@ -8,6 +8,7 @@ import { losatNotices } from './build/notices.ts';
 import { losatRelease } from './build/release.ts';
 import { losatAnalytics } from './build/analytics.ts';
 import { engineVersion } from '../packages/losat/build/build.ts';
+import { ENTRY_FOLDER } from './src/domain/release.ts';
 
 const headers = siteHeaders();
 const rules = parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'));
@@ -20,6 +21,9 @@ const notices = losatNotices();
 const withoutCsp = (values: Record<string, string>) =>
   Object.fromEntries(Object.entries(values).filter(([name]) => name !== 'Content-Security-Policy'));
 const devHeaders = withoutCsp(headers);
+
+/** Where the build puts the script and the style sheet that index.html names; all else that Vite writes goes to assets/. */
+const entry = ENTRY_FOLDER.slice(1);
 
 /**
  * The headers on every response of a server, 304 Not Modified included, with the rules of
@@ -72,7 +76,17 @@ export default defineConfig({
   // them: the polyfill would only fetch them earlier there. Its code (adapted from es-module-shims)
   // has no notice in the site (build/notices.ts stops the build if it comes back). The preload helper
   // is in the main chunk with the notices of Vite and Rolldown (build/notices.ts, VIRTUAL_OWNERS).
-  build: { target: 'es2022', modulePreload: { polyfill: false } },
+  build: {
+    target: 'es2022',
+    modulePreload: { polyfill: false },
+    rolldownOptions: {
+      output: {
+        entryFileNames: `${entry}[name]-[hash].js`,
+        // Vite names index.html as the source of its script's style sheet. web/tools/check_web_dist.mjs checks the built page.
+        assetFileNames: ({ originalFileNames }) => `${originalFileNames.includes('index.html') ? entry : 'assets/'}[name]-[hash][extname]`,
+      },
+    },
+  },
   test: {
     include: ['tests/unit/**/*.test.ts'],
     setupFiles: ['tests/unit/support/setup.ts'],

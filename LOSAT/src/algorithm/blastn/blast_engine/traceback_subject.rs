@@ -17,6 +17,7 @@
 //! `traceback_subject` builds.
 
 use super::traceback_finish::TracebackCtx;
+use super::traceback_hsp::x_trace_read_span;
 use super::{
     adjust_blastn_offsets, calculate_blastn_context_statistics, database, encode_iupac_to_blastna,
     traceback_list, ungapped, x_blastna_into_pool, x_bn_tb_range, x_tb_range_min, BlastnHsp,
@@ -168,8 +169,11 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         s_len_full,
     } = subject_ctx;
     let timing_enabled = timing_ref.is_some();
-    // EXPERIMENT (LOSAT_X_BNTBRANGE): set when a traceback alignment met a fence.
+    // EXPERIMENT (LOSAT_X_BNTBRANGE): set when a traceback alignment, or the re-evaluation's
+    // extension where that counts, met a fence.
     let x_fenced = subject.x_fenced;
+    let x_walk_fenced = subject.x_walk_fenced;
+    let x_walk_ends = subject.x_walk_ends;
     // A subject that the preliminary stage did not search kept nothing; returning here keeps its
     // debug line off, as before.
     if s_len_full < shortest_subject {
@@ -214,6 +218,8 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
         s_id,
         s_seq_blastna,
         x_fenced,
+        x_walk_fenced,
+        x_walk_ends,
         encoded_queries_blastna,
         encoded_queries_nomask,
         encoded_query_concat_blastna,
@@ -394,35 +400,64 @@ pub(super) fn traceback_subject_blastna<'v>(
 /// caller).
 ///
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): a record of a subject set of at least `x_tb_range_min` bases is
-/// traced on its letters in the ranges of its kept HSPs only (`x_record_ranges`), as a
-/// database's sequence is (`database::traceback_listed`, which also says why the alignments that
-/// meet no fence are those of the whole subject). When an alignment meets a fence, what it gave is
-/// dropped and the record is traced again from `kept` on its whole letters.
+/// traced on its letters in the ranges of its kept HSPs only (`x_record_ranges`), after a fence once
+/// more on the ranges of what their alignments can read (`x_read_spans`), and after a fence there on
+/// its whole letters, each time from `kept`: as a database's sequence is where NCBI fetches it whole
+/// (`database::traceback_listed` without `partial`, which also says why a trace that meets no fence
+/// gives what the whole subject gives). So a fence that stops the re-evaluation's extension counts
+/// on both ranges.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688 (the same for a
 /// database's sequence; NCBI has a `-subject` record whole)
 pub(super) fn trace_record<R>(
     subject: BlastnSubjectRef<'_>,
     kept: &[PrelimHit],
+    query_contexts: &[QueryContext],
     pool: &SearchPool<'_>,
     mut trace: impl FnMut(BlastnSubjectRef<'_>) -> R,
 ) -> R {
-    if let Some(ranges) = x_record_ranges(&subject, kept) {
-        let (store, letters) = (subject.store, subject.letters);
-        let ranged = XRangeLetters::new(store, letters, subject.length, &ranges, pool);
+    let Some(ranges) = x_record_ranges(&subject, kept) else {
+        return trace(subject);
+    };
+    let (store, letters, length) = (subject.store, subject.letters, subject.length);
+    let mut in_ranges = |ranges: &[(usize, usize)]| {
+        let ranged = XRangeLetters::new(store, letters, length, ranges, pool);
         let fenced = std::sync::atomic::AtomicBool::new(false);
         let traced = trace(BlastnSubjectRef {
             x_ranges: Some(&ranged),
             x_fenced: Some(&fenced),
+            x_walk_fenced: Some(&fenced),
             ..subject
         });
-        let fenced = fenced.into_inner();
-        database::x_tb_range_note(subject.length, &ranges, fenced);
-        if !fenced {
-            return traced;
-        }
+        (!fenced.into_inner()).then_some(traced)
+    };
+    let mut traced = in_ranges(&ranges);
+    let again = traced
+        .is_none()
+        .then(|| x_partial_ranges(x_read_spans(kept, query_contexts, length), length));
+    if let Some(again) = &again {
+        traced = in_ranges(again);
     }
-    trace(subject)
+    if database::x_tb_range_log() {
+        database::x_tb_range_count(length, &ranges, again.as_deref(), traced.is_none());
+    }
+    traced.unwrap_or_else(|| trace(subject))
+}
+
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): what the alignment of each of the HSPs `kept` can read of a
+/// subject of `length` bases (`traceback_hsp::x_trace_read_span`), for the second trace of a subject
+/// whose first one met a fence.
+pub(super) fn x_read_spans(
+    kept: &[PrelimHit],
+    query_contexts: &[QueryContext],
+    length: usize,
+) -> Vec<(usize, usize)> {
+    kept.iter()
+        .map(|hit| {
+            let query_len = query_contexts[hit.context_idx as usize].len as i32;
+            x_trace_read_span(hit, query_len, length)
+        })
+        .collect()
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): the ranges of the HSPs `hits` on the record `subject` of a

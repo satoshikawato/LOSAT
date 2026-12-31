@@ -17,7 +17,7 @@ name: CodeQL
 #   and fails (job `open alerts`) when an analysis is missing or an alert is open on that ref; a
 #   false positive is dismissed on GitHub with its reason (dismissals carry over by category):
 #   nightly.yml scans dev every night, ci.yml the workflows of a pull request that changes
-#   .github/ (languages: ["actions"]), release-readiness-v020.yml the release candidate.
+#   .github/ (languages: ["actions"]), release-candidate.yml the release candidate.
 #
 # The categories are /language:<language>, the ones default setup used, so the alerts that exist
 # and their dismissals carry over to this workflow's results. Code scanning rejects an upload from

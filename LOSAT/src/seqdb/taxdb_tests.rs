@@ -5,6 +5,7 @@
 
 use super::super::file::MAP_PAGE;
 use super::*;
+use crate::ncbi_exception::Severity;
 use crate::utils::test_dir::TempDir;
 use std::path::Path;
 
@@ -71,6 +72,46 @@ fn open_built(index: &[u8], data: &[u8]) -> (TempDir, TaxDb) {
     (dir, db)
 }
 
+/// NCBI's text (seqdbtax.cpp:`GetTaxNames`) in whose place [`short_btd_warning`] stands.
+const NCBI_OFFSET_ERROR: &str = "Error: Offset error at end of taxdb file.";
+
+/// LOSAT's warning at a lookup of `taxid`, the last entry of `db`, whose record begins past the
+/// end of `taxdb.btd`.
+fn short_btd_warning(db: &TaxDb, taxid: i32) -> String {
+    let files = db.files.as_ref().unwrap();
+    format!(
+        "The taxonomy database is damaged or its two files are of different releases: the last \
+         entry of {} begins past the end of {}, so taxid {taxid} gets no names. Download \
+         taxdb.tar.gz again and put both files in place together.",
+        files.index.path().display(),
+        files.data.path().display(),
+    )
+}
+
+/// The line of standard error with [`short_btd_warning`] of the taxonomy database in `dir`, posted
+/// by the application `prefix` (`None`: blast_formatter).
+pub(crate) fn short_btd_line(dir: &Path, taxid: i32, prefix: Option<&str>) -> String {
+    format!(
+        "{}\n",
+        err_post_line(prefix, &short_btd_message(dir, taxid))
+    )
+}
+
+/// [`short_btd_line`] of the fixture `offset_last_past_end`, whose last entry is taxid 99990.
+pub(crate) fn short_btd_fixture(prefix: &str) -> String {
+    short_btd_line(
+        &fixture_dir().join("offset_last_past_end"),
+        99990,
+        Some(prefix),
+    )
+}
+
+/// The text of [`short_btd_warning`] of the taxonomy database in `dir`, as a lookup of `taxid`
+/// gives it.
+pub(crate) fn short_btd_message(dir: &Path, taxid: i32) -> String {
+    short_btd_warning(&TaxDb::open(&path_of(dir)).unwrap(), taxid)
+}
+
 fn names_of(db: &TaxDb, taxid: i32) -> (Option<TaxNames>, Vec<String>) {
     let mut messages = Vec::new();
     let names = db.names(taxid, &mut messages).unwrap();
@@ -94,16 +135,17 @@ fn a_lookup_tells_a_taxid_not_found_from_one_found_without_names() {
     for taxid in [150, 0, 77777, 100000] {
         assert_eq!(lookup("good", taxid), (TaxLookup::NotInIndex, Vec::new()));
     }
-    // A record without three tabs, an empty record of the last entry, the offset error.
+    // A record without three tabs, an empty record of the last entry, one that begins past the end.
     assert_eq!(lookup("tabs0", 9606), (TaxLookup::Unnamed, Vec::new()));
     assert_eq!(lookup("tabs1", 9606), (TaxLookup::Unnamed, Vec::new()));
     assert_eq!(
         lookup("offset_last_at_end", 99990),
         (TaxLookup::Unnamed, Vec::new())
     );
+    let short = short_btd_warning(&open_fixture("offset_last_past_end").unwrap(), 99990);
     assert_eq!(
         lookup("offset_last_past_end", 99990),
-        (TaxLookup::Unnamed, vec![MSG_OFFSET_ERROR.to_string()])
+        (TaxLookup::Unnamed, vec![short])
     );
     // A database NCBI treats as missing finds no taxid.
     assert_eq!(
@@ -273,13 +315,11 @@ fn empty_data_file_is_refused_only_where_a_record_is_read() {
         db.names(9606, &mut messages),
         Err(SeqDbError::TaxdbNullMap { .. })
     ));
-    // NCBI: not found; and the offset error of the last entry.
+    // NCBI: not found; and the last entry begins past the end.
     assert_eq!(names_of(&db, 777), (None, vec![]));
     assert_eq!(names_of(&db, 100000), (None, vec![]));
-    assert_eq!(
-        names_of(&db, 99990),
-        (None, vec![MSG_OFFSET_ERROR.to_string()])
-    );
+    let short = short_btd_warning(&db, 99990);
+    assert_eq!(names_of(&db, 99990), (None, vec![short]));
 }
 
 /// `std::env::join_paths`, which WASI lacks (it returns an error there): the directories join
@@ -377,16 +417,16 @@ fn last_entry_record_shapes() {
 }
 
 #[test]
-fn last_offset_past_the_end_is_an_error_message_and_not_found() {
+fn last_offset_past_the_end_is_a_warning_and_not_found() {
     let (mut index, data) = build(&[(1, b"a\tb\tc\td"), (2, b"e\tf\tg\th")]);
     let at = 24 + 8 + 4; // offset of the second entry
     index[at..at + 4].copy_from_slice(&be(data.len() as u32 + 10));
     let (_dir, db) = open_built(&index, &data);
     let (names, messages) = names_of(&db, 2);
     assert_eq!(names, None);
-    assert_eq!(messages, [MSG_OFFSET_ERROR]);
-    // The message comes at every lookup.
-    assert_eq!(names_of(&db, 2).1, [MSG_OFFSET_ERROR]);
+    assert_eq!(messages, [short_btd_warning(&db, 2)]);
+    // At every lookup of the files; a run gives it once (`LazyTaxDb`).
+    assert_eq!(names_of(&db, 2).1, messages);
     // An offset equal to the size is an empty record: not found, no message.
     index[at..at + 4].copy_from_slice(&be(data.len() as u32));
     let (_dir, db) = open_built(&index, &data);
@@ -394,7 +434,7 @@ fn last_offset_past_the_end_is_an_error_message_and_not_found() {
 }
 
 #[test]
-fn the_taxid_of_the_offset_error_is_the_last_entry_s_where_its_lookup_writes_it() {
+fn the_taxid_of_a_short_btd_is_the_last_entry_s_where_its_lookup_warns() {
     // Every variant: the taxid for which `blastdbcmd -tax_info` of NCBI BLAST+ 2.17.0 wrote
     // the message (`expected.tsv`), none where it wrote it for no taxid.
     let text = std::fs::read_to_string(fixture_dir().join("expected.tsv")).unwrap();
@@ -415,13 +455,13 @@ fn the_taxid_of_the_offset_error_is_the_last_entry_s_where_its_lookup_writes_it(
             .map(|line| line.splitn(4, '\t').collect::<Vec<&str>>())
             .filter(|cols| {
                 cols[0] == variant.as_str()
-                    && cols.get(3).is_some_and(|m| m.contains(MSG_OFFSET_ERROR))
+                    && cols.get(3).is_some_and(|m| m.contains(NCBI_OFFSET_ERROR))
             })
             .map(|cols| cols[1].parse().unwrap())
             .collect();
         assert!(ncbi.len() <= 1, "{variant}");
         assert_eq!(
-            db.offset_error_taxid().unwrap(),
+            db.short_btd_taxid().unwrap(),
             ncbi.first().copied(),
             "{variant}"
         );
@@ -430,7 +470,7 @@ fn the_taxid_of_the_offset_error_is_the_last_entry_s_where_its_lookup_writes_it(
     // offset_last_past_end, btd_truncated and btd_empty.
     assert_eq!(with_message, 3);
     // The last entry (50) begins past the end, but the search for 50 ends on entry 2 (90 >
-    // 50, then 20 < 50): no lookup writes the message.
+    // 50, then 20 < 50): no lookup warns.
     let rows: [(i32, &[u8]); 5] = [
         (10, b"a\tb\tc\td"),
         (20, b"a\tb\tc\td"),
@@ -443,14 +483,14 @@ fn the_taxid_of_the_offset_error_is_the_last_entry_s_where_its_lookup_writes_it(
     index[at..at + 4].copy_from_slice(&be(data.len() as u32 + 10));
     let (_dir, db) = open_built(&index, &data);
     assert_eq!(names_of(&db, 50), (None, vec![]));
-    assert_eq!(db.offset_error_taxid().unwrap(), None);
-    // Sorted, the same entry writes it.
+    assert_eq!(db.short_btd_taxid().unwrap(), None);
+    // Sorted, the lookup of the same entry warns.
     let rows: [(i32, &[u8]); 3] = [(10, b"a\tb\tc\td"), (20, b"a\tb\tc\td"), (50, b"x")];
     let (mut index, data) = build(&rows);
     let at = 24 + 8 * 2 + 4;
     index[at..at + 4].copy_from_slice(&be(data.len() as u32 + 1));
     let (_dir, db) = open_built(&index, &data);
-    assert_eq!(db.offset_error_taxid().unwrap(), Some(50));
+    assert_eq!(db.short_btd_taxid().unwrap(), Some(50));
 }
 
 #[test]
@@ -489,8 +529,9 @@ fn record_reaching_past_the_end_reads_page_padding_and_then_memory_past_the_mapp
     kingdom.extend(*b"i\tj\tk\tl");
     kingdom.extend([0u8; 10]);
     assert_eq!(names.super_kingdom, Ok(kingdom));
-    // Entry 3 (the last) begins after the end: NCBI's message.
-    assert_eq!(names_of(&db, 3), (None, vec![MSG_OFFSET_ERROR.to_string()]));
+    // Entry 3 (the last) begins after the end.
+    let short = short_btd_warning(&db, 3);
+    assert_eq!(names_of(&db, 3), (None, vec![short]));
     // Past the page: the three names before the third tab inside the mapping, a kingdom
     // NCBI reads past it. Entry 1 is fine.
     index[off3..off3 + 4].copy_from_slice(&be(MAP_PAGE as u32 + 1));
@@ -619,7 +660,7 @@ fn lazy_handle_opens_once_and_hands_over_the_open_messages_once() {
 fn a_handle_tells_whether_its_open_messages_were_taken() {
     let searching = path_of(&fixture_dir().join("bad_magic"));
     let lazy = LazyTaxDb::new(searching.search.clone());
-    lazy.restart();
+    lazy.restart(false, false);
     assert!(!lazy.is_open() && !lazy.handed());
     lazy.database().unwrap();
     assert!(lazy.is_open() && !lazy.handed(), "still to give");
@@ -627,9 +668,12 @@ fn a_handle_tells_whether_its_open_messages_were_taken() {
         assert_eq!(lazy.open().unwrap(), [MSG_WRONG_MAGIC]);
         assert!(lazy.handed());
         assert!(lazy.open().unwrap().is_empty(), "given once");
-        lazy.restart();
+        lazy.restart(false, false);
         assert!(lazy.is_open() && !lazy.handed());
     }
+    // A later batch's run started again: the batches before it have given them.
+    lazy.restart(true, false);
+    assert!(lazy.handed() && lazy.open().unwrap().is_empty());
 }
 
 // The readers of a search's database read its taxonomy files (`SeqDb::taxdb`, `TaxDbFiles`)
@@ -663,7 +707,7 @@ fn a_read_that_is_no_lookup_leaves_the_open_messages_for_each_runs_first_lookup(
     assert_eq!(names_of_lazy(&first, 9606), (None, vec![]));
     // After a restart the next lookup takes them again, and a read before it leaves them; the
     // other run's handle is as it was.
-    first.restart();
+    first.restart(false, false);
     first.database().unwrap();
     files.database().unwrap();
     assert_eq!(
@@ -682,9 +726,75 @@ fn err_post_line_is_what_blast_prints() {
     );
     // blast_formatter sets no diagnostic prefix (NCBI BLAST+ 2.17.0, review R-5B-1 H-1).
     assert_eq!(
-        err_post_line(None, MSG_OFFSET_ERROR),
-        "Error: Error: Offset error at end of taxdb file."
+        err_post_line(None, MSG_WRONG_MAGIC),
+        "Error: Error: Tax database file has wrong magic number."
     );
+}
+
+/// LOSAT's warning of a short `taxdb.btd` is posted as a warning, with the application's prefix
+/// where it sets one, and [`is_short_btd_line`] knows that post, with its line end or without it,
+/// from every other.
+#[test]
+fn the_post_of_a_short_btd_is_a_warning_and_is_known_again() {
+    let db = open_fixture("offset_last_past_end").unwrap();
+    let text = &names_of(&db, 99990).1[0];
+    assert!(matches!(post_severity(text), Severity::Warning));
+    assert!(matches!(post_severity(MSG_WRONG_MAGIC), Severity::Error));
+    for (prefix, start) in [
+        (None, "Warning: "),
+        (Some("psiblast"), "Warning: [psiblast] "),
+    ] {
+        let post = err_post_line(prefix, text);
+        assert_eq!(post, format!("{start}{text}"));
+        assert!(is_short_btd_line(post.as_bytes()));
+        assert!(is_short_btd_line(format!("{post}\n").as_bytes()));
+        for other in [
+            err_post_line(prefix, MSG_WRONG_MAGIC),
+            err_post_line(prefix, NCBI_OFFSET_ERROR),
+            format!("Error: {text}"),
+            format!("{start}lcl|q: {text}"),
+            text.clone(),
+            String::new(),
+        ] {
+            assert!(!is_short_btd_line(other.as_bytes()), "{other}");
+        }
+    }
+}
+
+/// The run's handle gives the warning of a short `taxdb.btd` once, at the first lookup of the last
+/// entry's taxid by whichever way, and the lookups find the same with it and without it; a handle
+/// started again has it to give unless the batches before gave it, and each run's handle its own.
+#[test]
+fn the_warning_of_a_short_btd_comes_once_a_run() {
+    let searching = path_of(&fixture_dir().join("offset_last_past_end"));
+    let files = std::sync::Arc::new(TaxDbFiles::new(searching.search.clone()));
+    let short = [short_btd_warning(files.database().unwrap(), 99990)];
+    type Ask = fn(&LazyTaxDb, &mut Vec<String>);
+    let ways: [Ask; 3] = [
+        |lazy, to| assert_eq!(lazy.names(99990, to).unwrap(), None),
+        |lazy, to| assert_eq!(lazy.names_of_opened(99990, to).unwrap(), None),
+        |lazy, to| assert_eq!(lazy.lookup(99990, to).unwrap(), TaxLookup::Unnamed),
+    ];
+    for first in ways {
+        let lazy = LazyTaxDb::over(std::sync::Arc::clone(&files));
+        let mut messages = Vec::new();
+        assert!(lazy.names(9606, &mut messages).unwrap().is_some());
+        assert!(messages.is_empty() && !lazy.warned(), "another taxid");
+        first(&lazy, &mut messages);
+        assert_eq!(messages, short);
+        assert!(lazy.warned());
+        for again in ways {
+            again(&lazy, &mut messages);
+        }
+        assert_eq!(messages, short, "once");
+        lazy.restart(false, true);
+        first(&lazy, &mut messages);
+        assert_eq!(messages, short, "given by the batches before");
+        lazy.restart(false, false);
+        messages.clear();
+        first(&lazy, &mut messages);
+        assert_eq!(messages, short, "started again");
+    }
 }
 
 /// `make_expected.py`'s escaping: bytes outside 0x20..0x7e and the backslash as `\xNN`.
@@ -712,9 +822,16 @@ fn matches_blastdbcmd_tax_info_on_every_variant() {
     for line in text.lines().filter(|l| !l.is_empty()) {
         let cols: Vec<&str> = line.splitn(4, '\t').collect();
         let (variant, taxid, expect) = (cols[0], cols[1].parse::<i32>().unwrap(), cols[2]);
-        let ncbi_messages: Vec<&str> = cols[3].split('\u{1f}').filter(|m| !m.is_empty()).collect();
         let what = format!("{variant} taxid {taxid}");
         let opened = open_fixture(variant);
+        // LOSAT warns in its own words where NCBI posts its offset error.
+        let expected_messages: Vec<String> = (cols[3].split('\u{1f}'))
+            .filter(|m| !m.is_empty())
+            .map(|m| match &opened {
+                Ok(db) if m == NCBI_OFFSET_ERROR => short_btd_warning(db, taxid),
+                _ => m.to_owned(),
+            })
+            .collect();
         let mut messages: Vec<String> = Vec::new();
         let result = match &opened {
             Ok(db) => {
@@ -738,7 +855,7 @@ fn matches_blastdbcmd_tax_info_on_every_variant() {
             }
             (expect, other) => panic!("{what}: NCBI {expect:?}, got {other:?}"),
         }
-        assert_eq!(messages, ncbi_messages, "{what}: messages");
+        assert_eq!(messages, expected_messages, "{what}: messages");
         checked += 1;
     }
     assert!(checked > 300, "{checked}");
@@ -881,7 +998,7 @@ fn cached(
 #[test]
 fn the_cache_keeps_answers_without_texts_in_a_slot_per_taxid() {
     // 257 shares the slot of 1; 300 is in no entry (found nothing); 600 is the last entry,
-    // whose offset is past the end (the offset error at each lookup).
+    // whose offset is past the end (a warning at each lookup).
     let (mut index, data) = build(&[
         (1, b"Bacillus\tb\tc\td"),
         (257, b"\tb\tc\td"),
@@ -915,11 +1032,12 @@ fn the_cache_keeps_answers_without_texts_in_a_slot_per_taxid() {
     assert!(none.unwrap().names().is_none());
     assert_eq!(asked, 1);
     assert_eq!(cached(&cache, &db, 300).2, 0);
-    // The offset error comes at each lookup: never kept.
+    // An answer with a text is never kept.
+    let short = [short_btd_warning(&db, 600)];
     for _ in 0..2 {
         let (names, messages, asked) = cached(&cache, &db, 600);
         assert!(names.unwrap().names().is_none());
-        assert_eq!((messages, asked), (vec![MSG_OFFSET_ERROR.to_string()], 1));
+        assert_eq!((&messages[..], asked), (&short[..], 1));
     }
     // A refused lookup (a record that lies past NCBI's mapping of taxdb.btd, whose names are
     // not defined) is asked again.

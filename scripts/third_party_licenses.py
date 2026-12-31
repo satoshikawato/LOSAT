@@ -22,8 +22,8 @@ source; this script writes the other half, `THIRD_PARTY_LICENSES`, from `Cargo.l
   share/doc/rust/COPYRIGHT-library.html (the rustc component), which omits the registry crates that the
   standard library's `backtrace` feature adds; the bundle pins the texts with a sha256, so that the
   output does not depend on the toolchain installed where CI runs.
-- what zig links into the Linux wheels of pylosat (zig-<version>.txt: LLVM's libunwind and zig's
-  own license, from the ziglang wheel that python-wheels.yml pins).
+- what zig links into the Linux archives of the release and the Linux wheels of pylosat
+  (zig-<version>.txt: LLVM's libunwind and zig's own license, from the pinned ziglang wheel).
 
 A license text that the script cannot find or classify fails the run: nothing falls through.
 Trailing whitespace of every line is stripped and line ends are `\\n` in the output, so the bytes do
@@ -86,8 +86,9 @@ NATIVE = (
     ("macOS x86-64", "x86_64-apple-darwin"),
 )
 # Where each row comes from (checked against the workflows 2026-11-20):
-# - losat CLI, native: .github/workflows/release-readiness-v020.yml, job native-artifacts (matrix
-#   target_triple; `cd LOSAT && cargo build --release --bin losat --locked`, default features).
+# - losat CLI, native: .github/workflows/release-candidate.yml, job native-artifacts (matrix
+#   target_triple; `cargo build --release --bin losat --locked` in LOSAT/, on Linux `cargo zigbuild`
+#   with the same options; default features).
 # - losat CLI, WASI: the same workflow, serial-wasm-artifact (`--target wasm32-wasip1
 #   --no-default-features --features no-web-abi-v1`) and threaded-wasm-artifact (`--target
 #   wasm32-wasip1-threads --features wasm-threads,no-web-abi-v1`, default features on). The feature
@@ -136,7 +137,7 @@ INPUT_SHA256 = {
     APACHE_FILE: "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
     "rust-1.92.0-library.txt": "bf05decc03b10368e2ddbad0dfd47de1b1bd77fb909633dc113ab16c1e93faef",
     "wasi-libc-3f7eb4c7.txt": "d2e4a63c223afff5387e10e067c5eb6d592c05f422d968d1473c0450afe9d419",
-    "zig-0.17.1.txt": "156e39e3ff406b5ed3654c2da5c9a3c70d150542324e5b2c07120d0000e659f0",
+    "zig-0.17.1.txt": "f052f5027ca52ba4e624721f4e536c0f195e56d9558b81327358f0e816aeb06e",
 }
 RUST_VERSION = "1.92.0"
 RUST_BUNDLE = f"rust-{RUST_VERSION}-library.txt"
@@ -150,8 +151,9 @@ COMPILER_BUILTINS_LICENSE = "library/compiler-builtins/LICENSE.txt"  # the stand
 WASI_LIBC_COMMIT = "3f7eb4c7d6ede4dde3c4bffa6ed14e8d656fe93f"
 WASI_LIBC_BUNDLE = f"wasi-libc-{WASI_LIBC_COMMIT[:8]}.txt"
 WASI_LIBC_RAW = f"https://raw.githubusercontent.com/WebAssembly/wasi-libc/{WASI_LIBC_COMMIT}"
-# python-wheels.yml links the Linux wheels with zig (`maturin build --zig`, the pip package
-# ziglang==ZIG_VERSION; tests/test_third_party_licenses.py ties the two). zig links in LLVM's
+# python-wheels.yml links the Linux wheels with zig (`maturin build --zig`) and release-candidate.yml
+# the Linux archives (`cargo zigbuild`), both with the pip package ziglang==ZIG_VERSION
+# (tests/test_third_party_licenses.py ties them). zig links in LLVM's
 # libunwind (its lib/libunwind) in place of libgcc_s, and may link functions of its own
 # compiler_rt; the glibc files it compiles (the libc_nonshared parts, such as stat64) carry glibc's
 # exception for linking and need no notice.
@@ -161,7 +163,7 @@ ZIG_FILES = (
     # (path in the wheel, title, license, repository, notes)
     ("ziglang/lib/libunwind/LICENSE.TXT", "LLVM libunwind (zig's lib/libunwind)", "Apache-2.0 WITH LLVM-exception",
      "https://github.com/llvm/llvm-project (libunwind/)",
-     ["zig links it into the Linux wheels in place of libgcc_s (Rust's panics and backtraces call it); "
+     ["zig links it into the Linux files in place of libgcc_s (Rust's panics and backtraces call it); "
       "the file also holds the legacy University of Illinois/NCSA and MIT licenses of the code "
       "contributed before 2019."]),
     ("ziglang/LICENSE", "zig (compiler_rt and the other code zig links)", "MIT", "https://ziglang.org", []),
@@ -237,8 +239,8 @@ NOTES = {
     "self_cell": "Used under Apache-2.0; the GPL-2.0-only alternative is not taken.",
 }
 # The numbers of the generated file's sections that other text refers to.
-NOTICE_SECTION = 5
-APACHE_SECTION = 6
+NOTICE_SECTION = 6
+APACHE_SECTION = 7
 # Crates whose license file holds a second license after the chosen one: print up to the marker.
 CUT_BEFORE = {
     "chrono": "[2]: <http://www.apache.org/licenses/LICENSE-2.0>",  # MIT block, then the Apache text
@@ -694,7 +696,8 @@ def head(builds_text: list[str]) -> list[str]:
         "  1. Crates (Cargo dependencies)",
         "  2. The Rust standard library, linked into every build",
         "  3. wasi-libc, linked into the WASI builds and LOSAT Web",
-        "  4. What zig links into the Linux wheels of pylosat",
+        "  4. What zig links into the Linux files",
+        "  5. Microsoft's C runtime in losat.exe",
         f"  {NOTICE_SECTION}. NOTICE files of Apache-2.0 crates",
         f"  {APACHE_SECTION}. Apache License, Version 2.0",
         "",
@@ -743,8 +746,10 @@ def render(linked: dict[tuple[str, str], set[Build]], metadata: dict[tuple[str, 
     out += render_rust(rust_blocks)
     out += ["", "3. WASI-LIBC", ""]
     out += render_wasi(wasi_blocks)
-    out += ["", "4. WHAT ZIG LINKS INTO THE LINUX WHEELS OF PYLOSAT", ""]
+    out += ["", "4. WHAT ZIG LINKS INTO THE LINUX FILES", ""]
     out += render_zig(zig_blocks)
+    out += ["", "5. MICROSOFT'S C RUNTIME IN LOSAT.EXE", ""]
+    out += MICROSOFT_C_RUNTIME
 
     out += ["", f"{NOTICE_SECTION}. NOTICE FILES OF APACHE-2.0 CRATES (Apache License 2.0, section 4(d))", ""]
     for flat, number in sorted(notice_numbers.items(), key=lambda item: item[1]):
@@ -842,18 +847,29 @@ def render_wasi(blocks: list[tuple[dict, str]]) -> list[str]:
     return lines
 
 
+# LOSAT/.cargo/config.toml builds losat.exe with `+crt-static`; python/ (the wheel) does not.
+MICROSOFT_C_RUNTIME = [
+    "From v0.3.0 on, losat.exe of the GitHub release holds the parts of Microsoft's C runtime that it uses,",
+    "from the static libraries of Visual Studio (libcmt, libvcruntime) and of the Windows SDK (libucrt), so",
+    "that it needs no Visual C++ Redistributable. They are Microsoft's, under the license terms of those two",
+    "products, and not under LOSAT's license. The Windows wheel of pylosat does not hold them.",
+    "",
+]
+
+
 def render_zig(blocks: list[tuple[dict, str]]) -> list[str]:
     meta = next(h for h, _ in blocks if h["kind"] == "meta")
     lines = [
-        f"The Linux wheels of pylosat are linked by zig {meta['version']} (`maturin build --zig`), so that they",
-        "run on glibc 2.17 and later. zig links in LLVM's libunwind, and can link functions of its own",
+        f"The Linux wheels of pylosat (`maturin build --zig`) and, from v0.3.0 on, the Linux archives of the",
+        f"GitHub release (`cargo zigbuild`) are linked by zig {meta['version']}, so that they run on glibc 2.17 and",
+        "later. zig links in LLVM's libunwind, and can link functions of its own",
         "compiler_rt. It also compiles glibc's small static parts (stat64, fstat64, lstat64, atexit and",
         "the like, which a shared libc leaves to libc_nonshared.a); their files carry glibc's exception that",
         "permits linking them into any program and distributing it without restriction, so they need no",
         "notice.",
         "",
     ]
-    linked = linked_into([b for b in BUILDS if b.group == WHEEL and "linux" in b.triple])
+    linked = linked_into([b for b in BUILDS if b.group in (CLI, WHEEL) and "linux" in b.triple])
     for header, text in blocks:
         if header["kind"] == "text":
             lines += entry(header["title"], header["license"], repository=header["repository"],

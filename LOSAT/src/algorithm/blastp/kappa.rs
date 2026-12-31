@@ -25,8 +25,9 @@ use crate::core::composition_adjustment::redo_alignment::{
     build_query_word_hashes, preliminary_test_near_identical, redo_calc_lambda,
     test_near_identical, windows_from_protein_aligns, x_whole_subject_composition,
     BlastCompoAlignment, BlastCompoAlignmentContext, BlastCompoMatchingSequence,
-    BlastCompoQueryInfo, BlastCompoQuerySequence, BlastCompoSequenceData, BlastCompoSequenceRange,
-    BlastRedoAlignCallbacks, BlastRedoRangeResult, EMatrixAdjustRule, XSubjectComposition,
+    BlastCompoQueryInfo, BlastCompoQueryRange, BlastCompoQuerySequence, BlastCompoSequenceData,
+    BlastCompoSequenceRange, BlastRedoAlignCallbacks, BlastRedoRangeResult, EMatrixAdjustRule,
+    XSubjectComposition,
 };
 use crate::sequence::shared_letters::SharedLetters;
 use crate::stats::karlin::evalue_from_raw_score_with_log_k;
@@ -49,10 +50,9 @@ pub(crate) mod smith_waterman;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1614-1646
 //
-// LOSAT diagnostics count the corresponding query/subject range copies and
+// LOSAT diagnostics count the corresponding subject range copies and
 // SEG range scans without changing the redo-alignment control flow.
 static BLASTP_KAPPA_RANGE_COUNTERS_ENABLED: AtomicBool = AtomicBool::new(false);
-static BLASTP_KAPPA_QUERY_RANGE_BYTES_COPIED: AtomicU64 = AtomicU64::new(0);
 static BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED: AtomicU64 = AtomicU64::new(0);
 static BLASTP_KAPPA_SUBJECT_SEG_RANGE_BYTES: AtomicU64 = AtomicU64::new(0);
 static BLASTP_KAPPA_SUBJECT_SEG_CALLS: AtomicU64 = AtomicU64::new(0);
@@ -158,7 +158,6 @@ pub(crate) fn blastp_kappa_range_counters_env_enabled() -> bool {
 }
 
 pub(crate) fn reset_blastp_kappa_range_counters(enabled: bool) {
-    BLASTP_KAPPA_QUERY_RANGE_BYTES_COPIED.store(0, AtomicOrdering::Relaxed);
     BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED.store(0, AtomicOrdering::Relaxed);
     BLASTP_KAPPA_SUBJECT_SEG_RANGE_BYTES.store(0, AtomicOrdering::Relaxed);
     BLASTP_KAPPA_SUBJECT_SEG_CALLS.store(0, AtomicOrdering::Relaxed);
@@ -183,10 +182,6 @@ fn record_blastp_kappa_range_event(counter: &AtomicU64) {
 }
 
 pub(crate) fn print_blastp_kappa_range_counters() {
-    crate::report::ostream::diag_line!(
-        "[TIMING] blastp_kappa_query_range_bytes_copied: {}",
-        BLASTP_KAPPA_QUERY_RANGE_BYTES_COPIED.load(AtomicOrdering::Relaxed)
-    );
     crate::report::ostream::diag_line!(
         "[TIMING] blastp_kappa_subject_range_bytes_copied: {}",
         BLASTP_KAPPA_SUBJECT_RANGE_BYTES_COPIED.load(AtomicOrdering::Relaxed)
@@ -587,7 +582,7 @@ struct RedoneBlastpTraceback {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1902-1945
 fn redo_preliminary_blastp_hit(
     preliminary_hsp: &BlastpPreliminaryHsp,
-    query_data: &BlastCompoSequenceData,
+    query_data: &BlastCompoQueryRange<'_>,
     query_range: &BlastCompoSequenceRange,
     subject_data: &BlastCompoSequenceData,
     subject_range: &BlastCompoSequenceRange,
@@ -672,17 +667,16 @@ fn blastp_redo_alignment_context<'a>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2389-2394
-fn blastp_get_range_callback<'seq>(
+fn blastp_get_range_callback<'seq, 'q>(
     matching_seq: &BlastCompoMatchingSequence<'seq>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoQuerySequence,
+    query_info: &'q BlastCompoQueryInfo,
     query_range: &BlastCompoSequenceRange,
-    query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
     should_test_identical: bool,
     subject_maybe_biased: bool,
     params: &BlastRedoAlignParams,
-) -> Result<BlastRedoRangeResult> {
+) -> Result<BlastRedoRangeResult<'q>> {
     let redo_context = blastp_redo_alignment_context(params);
     // Safety: `postprocess_preliminary_hits` stores a pointer to its
     // thread-local subject range cache for the synchronous duration of
@@ -694,9 +688,8 @@ fn blastp_get_range_callback<'seq>(
     Ok(build_subject_range_data(
         matching_seq,
         subject_range,
-        orig_query,
+        query_info,
         query_range,
-        query_words,
         align,
         should_test_identical,
         subject_maybe_biased,
@@ -710,7 +703,7 @@ fn blastp_redo_one_alignment_callback(
     incoming_align: &BlastCompoAlignment,
     matrix_adjust_rule: EMatrixAdjustRule,
     adjusted_matrix: Option<&AdjustedProteinMatrix>,
-    query_data: &BlastCompoSequenceData,
+    query_data: &BlastCompoQueryRange<'_>,
     query_range: &BlastCompoSequenceRange,
     _ccat_query_length: i32,
     subject_data: &BlastCompoSequenceData,
@@ -867,20 +860,6 @@ fn hsplist_from_distinct_alignments(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1510-1647
 //
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1682-1704
-fn build_query_range_data(
-    orig_query: &BlastCompoQuerySequence,
-    query_range: &BlastCompoSequenceRange,
-) -> BlastCompoSequenceData {
-    let query =
-        BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(orig_query, query_range);
-    record_blastp_kappa_range_counter(
-        &BLASTP_KAPPA_QUERY_RANGE_BYTES_COPIED,
-        query.length.max(0) as usize,
-    );
-    query
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1614-1646
 fn build_subject_range_data_direct(
     matching_seq: &BlastCompoMatchingSequence<'_>,
@@ -919,20 +898,19 @@ fn x_mask_range(subject: &mut BlastCompoSequenceData, start: usize, end: usize) 
     subject.buffer[offset + start..offset + end].fill(ncbistdaa::X);
 }
 
-fn build_subject_range_data(
+fn build_subject_range_data<'q>(
     matching_seq: &BlastCompoMatchingSequence<'_>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoQuerySequence,
+    query_info: &'q BlastCompoQueryInfo,
     query_range: &BlastCompoSequenceRange,
-    query_words: Option<&[u64]>,
     align: &BlastCompoAlignment,
     should_test_identical: bool,
     subject_maybe_biased_in: bool,
     params: &BlastRedoAlignParams,
     mut subject_range_cache: Option<&mut BlastpKappaSubjectRangeCache>,
-) -> BlastRedoRangeResult {
+) -> BlastRedoRangeResult<'q> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1709
-    let query = build_query_range_data(orig_query, query_range);
+    let query = query_info.redo_range(query_range);
     let mut subject_for_near_identical: Option<BlastCompoSequenceData> = None;
     let mut subject_maybe_biased = subject_maybe_biased_in;
 
@@ -951,9 +929,9 @@ fn build_subject_range_data(
                 // origin.
                 subject,
                 subject_range.begin,
-                &query,
+                query.data(),
                 query_range.begin,
-                query_words,
+                query_info.words.as_deref(),
                 align,
             )
         });
@@ -1141,6 +1119,7 @@ pub(crate) fn build_query_workspace(
         eff_search_space: effective_space,
         words: Some(build_query_word_hashes(query)),
         seq,
+        without_selenocysteine: OnceLock::new(),
     };
     BlastpKappaQueryWorkspace {
         redo_query_info,
@@ -1914,9 +1893,8 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
         let range = build_subject_range_data(
             &matching_seq,
             &window.subject_range,
-            &query_info.seq,
+            query_info,
             &window.query_range,
-            query_info.words.as_deref(),
             head,
             near_identical,
             true,

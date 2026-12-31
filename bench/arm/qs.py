@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""qs.py W OUT CASE ART: tblastx of a genome query at four threads, LOSAT_X_TBXQSLICE on aarch64 (ARM-10); ART holds bin-*/losat-*."""
+import hashlib, json, shutil, statistics, subprocess, sys, time
+from pathlib import Path
+import bench
+K = "LOSAT_X_TBXQSLICE"
+ARMS = {"dev": ("dev", {}), "null": ("nul", {}), "head": ("head", {}), "off": ("head", {K: "0"}), "n64k": ("head", {K: "65536"}), "n256k": ("head", {K: "262144"})}
+CASES = {"sk1m": ("sakai.fna", "e1m.fna", 6), "sk300k": ("sakai.fna", "e300k.fna", 9), "edsk": ("e4m.fna", "s500k.fna", 9)}
+def run(cmd, env, w, t):
+    out, stat, mem = t/"run.out", t/"run.stat", t/"run.rss"
+    full = ["taskset", "-c", "0-3", "perf", "stat", "-x,", "-e", "cycles:u,instructions:u", "-o", str(stat), "/usr/bin/time", "-q", "-f", "%M", "-o", str(mem), *cmd, "-num_threads", "4", "-out", str(out)]
+    a = time.monotonic(); p = subprocess.run(full, cwd=w, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE); wall = time.monotonic()-a
+    if p.returncode: raise SystemExit(f"rc {p.returncode}: {full}\n{p.stderr.decode()[-2000:]}")
+    c = {f[2].split(":")[0]: int(f[0]) for f in (l.split(",") for l in stat.read_text().splitlines()) if len(f) > 2 and f[0].isdigit()}
+    b = out.read_bytes()
+    return dict(wall=wall, rss=int(mem.read_text()), cyc=c["cycles"], ins=c["instructions"], sha=hashlib.sha256(b).hexdigest(), lines=b.count(b"\n")), p.stderr.decode(errors="replace")
+def main(w, out, case, art):
+    q, s, rounds = CASES[case]; t = bench.tmp(w); g = next(bench.fasta(Path("LOSAT/tests/fasta/Sakai.fna")))[1]; e = next(bench.fasta(Path("LOSAT/tests/fasta/EDL933.fna")))[1]
+    for n, x in (("sakai", g), ("e1m", e[1000000:2000000]), ("e300k", e[1000000:1300000]), ("e4m", e[500000:5300000]), ("s500k", g[2000000:2500000])):
+        p = t/n; bench.write(p, [(n, x)]); p.replace(w/f"{n}.fna")
+    for a in ("dev", "nul", "head"): shutil.copy(art/("bin-dev" if a == "nul" else f"bin-{a}")/("losat-dev" if a == "nul" else f"losat-{a}"), t/f"losat-{a}")
+    cmd = f"tblastx -query {q} -subject {s} -outfmt 6".split(); names = list(ARMS)
+    def one(a, more=()): return run([str(t/f"losat-{ARMS[a][0]}"), *cmd], {**bench.base_env(), **ARMS[a][1], **dict(more)}, w, t)
+    for a in ("dev", "head", "off"):   # which path ran; warms the page cache
+        r = t/"reach"; shutil.rmtree(r, ignore_errors=True); r.mkdir(); one(a, {"LOSAT_X_REACH": str(r)})
+        print("PATH", case, a, sorted({l for f in r.iterdir() for l in f.read_text().splitlines() if any(k in l for k in ("QSLICE", "TBXPREFETCH", "EXTBATCH", "PAIRPAR"))}), flush=True)
+    got = {a: [] for a in names}
+    for r in range(rounds):
+        k = r % len(names); order = names[k:]+names[:k]
+        if r % 2: order.reverse()
+        for a in order: got[a].append(one(a)[0])
+    same = len({m["sha"] for ms in got.values() for m in ms}) == 1
+    for a in names[1:]:
+        line = dict(case=case, arm=a, same_output=same, lines=got[a][0]["lines"], dev_wall=round(statistics.median(m["wall"] for m in got["dev"]), 3))
+        for key in ("wall", "cyc", "ins", "rss"):
+            rat = [m[key]/b[key] for m, b in zip(got[a], got["dev"])]
+            line[key+"_x"] = round(statistics.median(rat), 4); line[key+"_range"] = [round(min(rat), 4), round(max(rat), 4)]
+        print("SUM", json.dumps(line), flush=True)
+    (out/f"qs-{case}.json").write_text(json.dumps(got))
+a = sys.argv[1:]; Path(a[1]).mkdir(exist_ok=True)
+main(Path(a[0]).resolve(), Path(a[1]).resolve(), a[2], Path(a[3]).resolve())

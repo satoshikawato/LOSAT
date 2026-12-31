@@ -1,5 +1,11 @@
 use super::{OutBuffer, Piece, Stream};
 
+/// An OCTET STRING of one part.
+const OCTETS: Piece = Piece::Octets {
+    first: true,
+    last: true,
+};
+
 /// What NCBI had written at each post of `bytes` (one `piece`) after `before` bytes of the
 /// same kind of call.
 fn written_at(
@@ -29,7 +35,7 @@ fn a_full_buffer_keeps_its_back_limit() {
     );
     for (stream, written) in [(Stream::Xml, 4095), (Stream::AsnBinary, 4096)] {
         let mut buffer = OutBuffer::new(stream);
-        buffer.put(Piece::Octets, &chars[..4097], None, &[], &mut Vec::new());
+        buffer.put(OCTETS, &chars[..4097], None, &[], &mut Vec::new());
         assert_eq!(buffer.written(), written);
     }
     // The next flush comes when the buffer is full again.
@@ -120,7 +126,7 @@ fn asn_text_octets_wrap_with_one_byte_calls() {
     octets.push(b'\n');
     octets.extend(b"CD".repeat(10));
     octets.extend(b"'H");
-    let buffer = after(Stream::AsnText, 4000, Piece::Octets, &octets);
+    let buffer = after(Stream::AsnText, 4000, OCTETS, &octets);
     assert_eq!((buffer.written(), buffer.used), (4016, 80 + 4 + 2));
 }
 
@@ -222,8 +228,8 @@ fn sample_calls(stream: Stream) -> Vec<(Piece, Vec<u8>)> {
             (Piece::Real, b"{ 0, 10, 0 }".to_vec()),
             (Piece::Str, b"\"a \"\"b\"\" c\"".to_vec()),
             (Piece::Str, [&b"\""[..], &long, b"\""].concat()),
-            (Piece::Octets, b"'0A1B2C3D'H".to_vec()),
-            (Piece::Octets, b"'0A'H".to_vec()),
+            (OCTETS, b"'0A1B2C3D'H".to_vec()),
+            (OCTETS, b"'0A'H".to_vec()),
             (Piece::Raw, b"{\n  id local str \"q\"\n}".to_vec()),
             (Piece::Raw, long.clone()),
         ],
@@ -236,7 +242,7 @@ fn sample_calls(stream: Stream) -> Vec<(Piece, Vec<u8>)> {
             (Piece::Real, vec![0x09, 0x04, 0x00, b'1', b'2', b'3']),
             (Piece::Str, vec![0x1a, 0x03, b'a', b'b', b'c']),
             (Piece::Str, [&[0x1a, 0x82, 0x05, 0xdc][..], &long].concat()),
-            (Piece::Octets, [&[0x04, 0x81, 0x80][..], &[7; 128]].concat()),
+            (OCTETS, [&[0x04, 0x81, 0x80][..], &[7; 128]].concat()),
             (Piece::Raw, long.clone()),
         ],
         Stream::Xml => vec![
@@ -251,7 +257,7 @@ fn sample_calls(stream: Stream) -> Vec<(Piece, Vec<u8>)> {
             (Piece::Real, b"\n<T_r>1.5e-3".to_vec()),
             (Piece::Str, b"\n<T_s>a&amp;b&#x1;c&lt;".to_vec()),
             (Piece::Str, [&b"<T_s>"[..], &long].concat()),
-            (Piece::Octets, b"\n<T_o>0A1B".to_vec()),
+            (OCTETS, b"\n<T_o>0A1B".to_vec()),
         ],
         Stream::Json => vec![
             (Piece::Header, b"{\n".to_vec()),
@@ -692,4 +698,52 @@ fn a_handed_indentation_other_than_the_spaces_fails_the_guard() {
         &[],
         &mut Vec::new(),
     );
+}
+
+/// The parts of an OCTET STRING (`Encoder::octets_part`) make the writes of the string put whole,
+/// with the same writes inside its byte block, at every fill of the buffer: ASN.1 text (`'`, the
+/// digits, `'H`), binary (the tag, the length, the bytes) and XML (the open tag, the digits).
+#[test]
+fn the_parts_of_an_octet_string_make_the_writes_of_the_string() {
+    const DIGITS: usize = 9000;
+    let string = |head: &[u8], tail: &[u8]| [head, &[b'7'; DIGITS], tail].concat();
+    for (stream, bytes) in [
+        (Stream::AsnText, string(b"'", b"'H")),
+        (
+            Stream::AsnBinary,
+            string(&[0x04, 0x82, (DIGITS >> 8) as u8, DIGITS as u8], b""),
+        ),
+        (Stream::Xml, string(b"\n    <NCBI2na>", b"")),
+    ] {
+        for cuts in [&[4100][..], &[1100, 1101, 5197, 8900]] {
+            for fill in 0..=4096 {
+                let whole = after(stream, fill, OCTETS, &bytes);
+                let mut in_block = whole.byte_block_from()..whole.pieces().len();
+                if in_block.is_empty() {
+                    in_block = 0..0;
+                }
+                let mut parts = OutBuffer::new(stream);
+                parts.put(Piece::Number, &vec![b'1'; fill], None, &[], &mut Vec::new());
+                let mut parts_in_block = Vec::new();
+                let mut from = 0;
+                for &to in cuts.iter().chain([&bytes.len()]) {
+                    let piece = Piece::Octets {
+                        first: from == 0,
+                        last: to == bytes.len(),
+                    };
+                    parts.put(piece, &bytes[from..to], None, &[], &mut Vec::new());
+                    parts_in_block.extend(parts.byte_block_from()..parts.pieces().len());
+                    from = to;
+                }
+                let case = format!("{stream:?} fill {fill} cuts {cuts:?}");
+                assert_eq!(parts.pieces(), whole.pieces(), "{case}");
+                assert_eq!(parts_in_block, in_block.collect::<Vec<_>>(), "{case}");
+                assert_eq!(
+                    (parts.used, parts.capacity, parts.written, parts.first_write),
+                    (whole.used, whole.capacity, whole.written, whole.first_write),
+                    "{case}"
+                );
+            }
+        }
+    }
 }

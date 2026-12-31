@@ -24,7 +24,7 @@
 
 use super::{resolved, type_info, Encoding, Kind, Member, Storage, StringKind, TextRun, Value};
 use crate::report::serial::asn_text::AsnTextEncoder;
-use crate::report::serial::encoder::{Encoder, Traced};
+use crate::report::serial::encoder::{write_octets, Encoder, Traced};
 
 /// What is left to write: a value of a type, or one call of the encoder.
 enum Step<'a> {
@@ -240,7 +240,7 @@ fn write_until_with<'a, E: Encoder, F: FnMut(&mut E) -> bool>(
                 continue;
             }
         };
-        open(enc, ty, value, todo);
+        open(enc, ty, value, before, todo);
     }
     true
 }
@@ -420,8 +420,14 @@ pub(crate) fn failed_stream_text(ty: u16, value: &Value) -> Vec<u8> {
 }
 
 /// Writes what `value` starts with and leaves the rest to `todo` (in the reverse order of the
-/// calls).
-fn open<'a, E: Encoder>(enc: &mut E, ty: u16, value: &'a Value, todo: &mut Vec<Step<'a>>) {
+/// calls). An OCTET STRING is written whole, `before(enc)` between its parts (`write_leaf`).
+fn open<'a, E: Encoder, F: FnMut(&mut E) -> bool>(
+    enc: &mut E,
+    ty: u16,
+    value: &'a Value,
+    before: &mut F,
+    todo: &mut Vec<Step<'a>>,
+) {
     let info = type_info(ty);
     // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:716-733 (cited at
     // `AsnTextEncoder::delayed`): the delay buffer is written in place of the member's value,
@@ -475,7 +481,7 @@ fn open<'a, E: Encoder>(enc: &mut E, ty: u16, value: &'a Value, todo: &mut Vec<S
                 push_elements(*element, *refs, value, todo);
                 return;
             }
-            write_leaf(enc, kind, value);
+            write_leaf(enc, kind, value, before);
             if named {
                 enc.end_named();
             }
@@ -650,8 +656,15 @@ fn write_int<E: Encoder>(enc: &mut E, storage: Storage, number: i64) {
     }
 }
 
-/// A value of a type that holds no other values.
-fn write_leaf<E: Encoder>(enc: &mut E, kind: &Kind, value: &Value) {
+/// A value of a type that holds no other values. `before(enc)` is called between the parts of an
+/// OCTET STRING (`encoder::write_octets`), where it hands the encoder's final bytes on; a stop that
+/// it asks for there comes at the next step, whose `before` asks for it again.
+fn write_leaf<E: Encoder, F: FnMut(&mut E) -> bool>(
+    enc: &mut E,
+    kind: &Kind,
+    value: &Value,
+    before: &mut F,
+) {
     match (kind, value) {
         (Kind::Integer(storage), Value::Int(number)) => write_int(enc, *storage, *number),
         // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:113-131
@@ -680,7 +693,9 @@ fn write_leaf<E: Encoder>(enc: &mut E, kind: &Kind, value: &Value) {
         (Kind::String(StringKind::Visible), Value::Str(text)) => enc.visible_str(text),
         (Kind::String(StringKind::Store), Value::Str(text)) => enc.string_store(text),
         (Kind::String(StringKind::Utf8), Value::Str(text)) => enc.utf8_str(text),
-        (Kind::Octets, Value::Octets(bytes)) => enc.octets(bytes),
+        (Kind::Octets, Value::Octets(bytes)) => write_octets(enc, bytes, &mut |enc| {
+            before(enc);
+        }),
         _ => unreachable!("a value of the shape of its type"),
     }
 }

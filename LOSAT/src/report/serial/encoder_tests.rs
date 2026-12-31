@@ -1,4 +1,6 @@
-use super::{Encoder, NullElement, Stream, StreamPosition, Traced};
+use super::{
+    write_octets, Encoder, NullElement, Piece, Stream, StreamPosition, Traced, OCTETS_PART,
+};
 use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::xml::XmlEncoder;
 
@@ -853,4 +855,166 @@ fn byte_block_pieces_carry_the_ends_of_line_that_the_line_count_leaves_out() {
         }
         assert!(other.iter().all(|piece| piece.raw_eols == 0), "k {k}");
     }
+}
+
+/// A long OCTET STRING written in parts (`write_octets`) through `Traced` gives the writes of
+/// NCBI's buffer (`pieces`, with the traces and the ends of line of its byte block) and the bytes
+/// of one call that writes the string whole; with its bytes handed on between its parts, the sink
+/// gets the same insertions with the same posts between them, all of them or those before one that
+/// it refuses, and the encoder holds little.
+#[test]
+fn an_octet_string_in_parts_is_the_string_in_one_call() {
+    use crate::report::serial::asn_ber::AsnBinaryEncoder;
+    use std::cell::RefCell;
+    use std::io::{Error, ErrorKind, Result, Write};
+
+    /// The bytes held from which the document's bytes are handed on.
+    const HOLD: usize = 32 << 10;
+
+    /// Takes each insertion until one goes past `room` bytes, which it refuses.
+    struct Sink<'l> {
+        log: &'l RefCell<Vec<String>>,
+        bytes: Vec<u8>,
+        room: usize,
+    }
+    impl Write for Sink<'_> {
+        fn write(&mut self, buf: &[u8]) -> Result<usize> {
+            if self.bytes.len() + buf.len() > self.room {
+                return Err(Error::from(ErrorKind::BrokenPipe));
+            }
+            self.log.borrow_mut().push(format!("{} bytes", buf.len()));
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn document<E: Encoder>(enc: &mut E, fill: usize, octets: impl FnOnce(&mut E)) {
+        enc.begin_document("Doc");
+        enc.begin_sequence("Doc");
+        enc.member("fill", 0);
+        enc.visible_str(&vec![b'x'; fill]);
+        enc.end_member();
+        enc.member("note", 1);
+        enc.utf8_str(b"one\ntwo");
+        enc.end_member();
+        enc.member("posted", 2);
+        enc.visible_str(b"a\x01b");
+        enc.end_member();
+        enc.member("data", 3);
+        enc.begin_named("NCBI4na");
+        octets(enc);
+        enc.end_named();
+        enc.end_member();
+        enc.end_sequence();
+        enc.end_document();
+    }
+
+    /// The string `data`, in one call (`whole`) or in parts with `hand_on` between them.
+    fn octets<E: Encoder, P: FnMut(&super::ReplacedChar) -> Result<()>>(
+        enc: &mut Traced<E, P>,
+        data: &[u8],
+        whole: bool,
+        hand_on: &mut dyn FnMut(&mut Traced<E, P>),
+    ) {
+        if whole {
+            let piece = Piece::Octets {
+                first: true,
+                last: true,
+            };
+            enc.call(piece, |inner| inner.octets(data));
+        } else {
+            write_octets(enc, data, hand_on);
+        }
+    }
+
+    /// The document's bytes handed on as the archive's writer does: what a sink of `room` bytes
+    /// takes, with the posts, its bytes, and the most bytes that the encoder held.
+    fn handed<E: Encoder>(
+        enc: Traced<E>,
+        fill: usize,
+        data: &[u8],
+        whole: bool,
+        room: usize,
+    ) -> (Vec<String>, Vec<u8>, usize) {
+        let log = RefCell::new(Vec::new());
+        let mut enc = enc.posting(|replaced| {
+            log.borrow_mut().push(format!("{replaced:?}"));
+            Ok(())
+        });
+        let mut sink = Sink {
+            log: &log,
+            bytes: Vec::new(),
+            room,
+        };
+        let (mut failed, mut most) = (false, 0);
+        document(&mut enc, fill, |enc| {
+            let mut hand_on = |enc: &mut Traced<E, _>| {
+                most = most.max(enc.buffered());
+                if enc.buffered() >= HOLD {
+                    if failed {
+                        enc.drop_final();
+                    } else {
+                        failed = enc.flush_to(&mut sink, false).is_err();
+                    }
+                }
+            };
+            octets(enc, data, whole, &mut hand_on);
+            hand_on(enc);
+        });
+        if !failed {
+            failed = enc.flush_to(&mut sink, true).is_err();
+        }
+        assert_eq!(failed, room < usize::MAX);
+        let bytes = sink.bytes;
+        drop(enc);
+        (log.into_inner(), bytes, most)
+    }
+
+    let data: Vec<u8> = (0..4 * OCTETS_PART + 77)
+        .map(|i| (i * 37 + 11) as u8)
+        .collect();
+    macro_rules! check {
+        ($name:literal, $make:expr) => {
+            for fill in (0..=4096).step_by(409) {
+                for length in [0, 1, OCTETS_PART, OCTETS_PART + 1, data.len()] {
+                    let data = &data[..length];
+                    let case = format!("{}: fill {fill}, length {length}", $name);
+                    let [whole, parts] = [true, false].map(|whole| {
+                        let mut buf = Vec::new();
+                        let mut enc = $make(&mut buf);
+                        document(&mut enc, fill, |enc| {
+                            octets(enc, data, whole, &mut |_| {});
+                        });
+                        let pieces = enc.pieces().to_vec();
+                        drop(enc);
+                        (pieces, buf)
+                    });
+                    assert_eq!(parts.0, whole.0, "{case}");
+                    assert!(parts.1 == whole.1, "{case}: the bytes differ");
+                    let bytes = whole.1;
+                    if length <= OCTETS_PART {
+                        continue;
+                    }
+                    for room in [usize::MAX, bytes.len() - 60, bytes.len() / 2, fill + 5000] {
+                        let [whole, parts] = [true, false]
+                            .map(|whole| handed($make(&mut Vec::new()), fill, data, whole, room));
+                        assert_eq!(parts.0, whole.0, "{case}, room {room}");
+                        assert!(parts.1 == whole.1, "{case}, room {room}: the bytes differ");
+                        assert!(bytes.starts_with(&parts.1), "{case}, room {room}");
+                        let bound = HOLD + 3 * OCTETS_PART;
+                        assert!(parts.2 <= bound, "{case}, room {room}: held {}", parts.2);
+                    }
+                }
+            }
+        };
+    }
+    check!("ASN.1 text", |buf| Traced::new(AsnTextEncoder::new(buf), 0));
+    check!("ASN.1 binary", |buf| Traced::new(
+        AsnBinaryEncoder::new(buf),
+        0
+    ));
+    check!("XML", |buf| Traced::xml(XmlEncoder::archive(buf), 0));
 }

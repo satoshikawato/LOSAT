@@ -14,7 +14,8 @@
 //! byte that the wrap looks at.
 
 use super::encoder::{
-    drop_front, Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition,
+    drop_front, octets_part_end, Encoder, Replaced, ReplacedChar, SerialError, Stream,
+    StreamPosition,
 };
 use super::real::write_asn_text_double;
 use crate::utils::byte_search::{count_byte, find_last_byte};
@@ -25,7 +26,7 @@ const STRING_WRAP: usize = 78;
 /// The line length from which an OCTET STRING starts a new line (`WrapAt` at 78 with `false`).
 const OCTET_WRAP: usize = 78;
 
-/// The two hexadecimal digits of each byte value (`octets`).
+/// The two hexadecimal digits of each byte value (`octets_part`).
 const HEX_PAIRS: [[u8; 2]; 256] = {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut pairs = [[0; 2]; 256];
@@ -403,10 +404,14 @@ impl Encoder for AsnTextEncoder<'_> {
     /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
     /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
     /// are written at once: 8 bytes as one copy of their 16 digits (a copy of a length known at
-    /// compile time is a few stores), the bytes after the last 8 one by one.
-    fn octets(&mut self, value: &[u8]) {
-        self.put(b"'");
-        let mut rest = value;
+    /// compile time is a few stores), the bytes after the last 8 one by one. A part's first test
+    /// reads the column where the part before it ended (`line_length`).
+    fn octets_part(&mut self, value: &[u8], at: usize) -> usize {
+        if at == 0 {
+            self.put(b"'");
+        }
+        let end = octets_part_end(value.len(), at);
+        let mut rest = &value[at..end];
         while !rest.is_empty() {
             self.wrap_at_line_length(OCTET_WRAP);
             let count = rest.len().min((OCTET_WRAP - self.line_length).div_ceil(2));
@@ -425,8 +430,11 @@ impl Encoder for AsnTextEncoder<'_> {
             self.line_length += 2 * count;
             rest = tail;
         }
-        self.wrap_at_line_length(OCTET_WRAP);
-        self.put(b"'H");
+        if end == value.len() {
+            self.wrap_at_line_length(OCTET_WRAP);
+            self.put(b"'H");
+        }
+        end
     }
 
     /// `WriteStringStore` writes the bytes as `WriteString` does.

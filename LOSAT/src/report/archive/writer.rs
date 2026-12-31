@@ -579,7 +579,7 @@ impl RequestSource for BatchRequest<'_> {
         match self.batch.queries {
             RequestQueries::Bioseqs(queries) => match (list, &queries[index].seq_loc) {
                 (QueryList::SeqLocs(_), Some(loc)) => write_seq_loc(enc, loc),
-                _ => write_bioseq(enc, &queries[index]),
+                _ => write_bioseq(enc, &queries[index], hand_on),
             },
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:555-560
             // The object that the application read (`x_Process_Pssm` takes the application's
@@ -622,12 +622,12 @@ impl RequestSource for BatchRequest<'_> {
             at(index).or_else(|| at(listed))
         };
         match (query, &self.request.subjects) {
-            (Some(at), _) => write_bioseq(enc, &found[at].1),
+            (Some(at), _) => write_bioseq(enc, &found[at].1, hand_on),
             (None, Some(bioseqs)) => {
                 debug_assert_eq!(bioseqs.len(), self.batch.subjects.len());
                 write_read(enc, V::new(named::BIOSEQ, &bioseqs[listed]), hand_on);
             }
-            (None, None) => write_bioseq(enc, &self.batch.subjects[listed]),
+            (None, None) => write_bioseq(enc, &self.batch.subjects[listed], hand_on),
         }
     }
 

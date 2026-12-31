@@ -142,7 +142,7 @@ impl RequestSource for RequestOut<'_> {
             EmitQueries::Pssm(pssm) => write_read(enc, *pssm, hand_on),
             EmitQueries::Bioseqs(bioseqs) => match &bioseqs[index] {
                 EmitBioseq::Read(bioseq) => write_read(enc, bioseq.value(), hand_on),
-                EmitBioseq::Loaded(bioseq) => bioseq.write(enc),
+                EmitBioseq::Loaded(bioseq) => bioseq.write(enc, hand_on),
             },
             EmitQueries::SeqLocs(ids) => {
                 enc.variant("Seq-loc", "whole", 2);

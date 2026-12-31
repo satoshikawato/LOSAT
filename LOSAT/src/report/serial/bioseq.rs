@@ -17,7 +17,7 @@
 //! NCBI reference (598d8ae6): c++/src/objects/seqfeat/seqfeat.asn:1174-1214
 
 use crate::report::seqid::SeqId;
-use crate::report::serial::encoder::Encoder;
+use crate::report::serial::encoder::{write_octets, Encoder};
 
 /// A `Seqdesc` of the Bioseq's `descr`.
 #[derive(Clone, Copy, Debug)]
@@ -154,11 +154,14 @@ pub fn database_descr<'a>(
 /// Writes the Bioseq of the ids `ids`, the descriptors `descr` (in their order; no `descr` member
 /// when there is none) and the instance `inst`: as the element it is in a `SEQUENCE OF` / `SET OF`
 /// (the caller has called `element()`), the value of a member, or a document the caller began.
+/// `hand_on` is called inside a long `Seq-data` (`encoder::write_octets`), where the encoder's
+/// final bytes may be handed on.
 pub fn write_bioseq<E: Encoder>(
     enc: &mut E,
     ids: &[SeqId<'_>],
     descr: &[Seqdesc<'_>],
     inst: &SeqInst<'_>,
+    hand_on: &mut dyn FnMut(&mut E),
 ) {
     enc.begin_sequence("Bioseq");
     enc.member("id", 0);
@@ -184,7 +187,7 @@ pub fn write_bioseq<E: Encoder>(
     }
 
     enc.member("inst", 2);
-    write_seq_inst(enc, inst);
+    write_seq_inst(enc, inst, hand_on);
     enc.end_member();
     enc.end_sequence();
 }
@@ -286,7 +289,7 @@ fn write_org_ref<E: Encoder>(enc: &mut E, source: &OrgSource<'_>) {
     enc.end_sequence();
 }
 
-fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
+fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>, hand_on: &mut dyn FnMut(&mut E)) {
     enc.begin_sequence("Seq-inst");
     enc.member("repr", 0);
     match inst.repr {
@@ -312,12 +315,12 @@ fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
             SeqData::Ncbi2na(bytes) => {
                 enc.variant("Seq-data", "ncbi2na", 2);
                 enc.begin_named("NCBI2na");
-                enc.octets(bytes);
+                write_octets(enc, bytes, hand_on);
             }
             SeqData::Ncbi4na(bytes) => {
                 enc.variant("Seq-data", "ncbi4na", 3);
                 enc.begin_named("NCBI4na");
-                enc.octets(bytes);
+                write_octets(enc, bytes, hand_on);
             }
             SeqData::Ncbieaa(letters) => {
                 enc.variant("Seq-data", "ncbieaa", 7);
@@ -327,7 +330,7 @@ fn write_seq_inst<E: Encoder>(enc: &mut E, inst: &SeqInst<'_>) {
             SeqData::Ncbistdaa(bytes) => {
                 enc.variant("Seq-data", "ncbistdaa", 9);
                 enc.begin_named("NCBIstdaa");
-                enc.octets(bytes);
+                write_octets(enc, bytes, hand_on);
             }
         }
         enc.end_named();

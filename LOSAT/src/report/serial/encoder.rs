@@ -583,8 +583,16 @@ pub trait Encoder {
     /// `'` then two upper-case hex digits per byte, an end of line without indentation before
     /// a digit pair whenever the line holds 78 bytes or more, then `'H`; in ASN.1 binary the
     /// tag 0x04, the length and the bytes; in the XML object stream of the archive two upper-case
-    /// hex digits per byte, unwrapped.
-    fn octets(&mut self, value: &[u8]);
+    /// hex digits per byte, unwrapped. The parts of `octets_part`, one after another.
+    fn octets(&mut self, value: &[u8]) {
+        write_octets(self, value, &mut |_| {});
+    }
+    /// The next part of the OCTET STRING `value`, whose bytes before `at` the calls before wrote:
+    /// at most `OCTETS_PART` of its bytes, with what opens the string at `at` 0 and what closes it
+    /// after its last byte (an empty string is one part). Returns the offset reached: `value`'s
+    /// length after the last part, and in an encoder that does not write the string. The calls of
+    /// one string follow each other with nothing but hand-ons (`flush_to`) between them.
+    fn octets_part(&mut self, value: &[u8], at: usize) -> usize;
     /// `WriteStringStore` of a StringStore (`Seq-data` `ncbieaa`): a VisibleString in ASN.1
     /// text; the application tag 0x41, the length and the bytes in ASN.1 binary.
     fn string_store(&mut self, value: &[u8]) {
@@ -764,6 +772,31 @@ pub trait Encoder {
     /// returns `ReplacedChar`s from its `take_replaced_chars`.
     fn take_replaced(&mut self) -> Vec<Replaced> {
         Vec::new()
+    }
+}
+
+/// The most bytes of an OCTET STRING that one call of `Encoder::octets_part` writes.
+pub(super) const OCTETS_PART: usize = 16 << 10;
+
+/// Where the part of an OCTET STRING of `length` bytes that starts at `at` ends.
+pub(super) fn octets_part_end(length: usize, at: usize) -> usize {
+    length - (length - at).saturating_sub(OCTETS_PART)
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:871-947
+/// Writes the OCTET STRING `value` in parts (`Encoder::octets_part`), `hand_on` between two of
+/// them (where the encoder's final bytes may be handed on), so that a string of any length (the
+/// `Seq-data` of a chromosome) is written with little memory, as NCBI's object stream writes it
+/// through its buffer.
+pub(crate) fn write_octets<E: Encoder + ?Sized>(
+    enc: &mut E,
+    value: &[u8],
+    hand_on: &mut dyn FnMut(&mut E),
+) {
+    let mut at = enc.octets_part(value, 0);
+    while at < value.len() {
+        hand_on(enc);
+        at = enc.octets_part(value, at);
     }
 }
 
@@ -1643,8 +1676,25 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> Encoder for Tra
     fn real(&mut self, value: f64) {
         self.call(Piece::Real, |inner| inner.real(value));
     }
-    fn octets(&mut self, value: &[u8]) {
-        self.call(Piece::Octets, |inner| inner.octets(value));
+    /// `call` of a part, whose piece is known after `inner` wrote it.
+    fn octets_part(&mut self, value: &[u8], at: usize) -> usize {
+        if self.thrown.is_some() {
+            return value.len();
+        }
+        let first = at == 0;
+        let (before, last_byte) = (
+            self.inner.held_count(),
+            Self::byte_before(&self.inner, Piece::Octets { first, last: false }),
+        );
+        let end = self.inner.octets_part(value, at);
+        let piece = Piece::Octets {
+            first,
+            last: end == value.len(),
+        };
+        if !self.follow_in_room(piece, before, last_byte) {
+            self.follow(piece, before, last_byte, &[], &mut Vec::new());
+        }
+        end
     }
     fn string_store(&mut self, value: &[u8]) {
         self.string(value, |inner| inner.string_store_replacing(value));

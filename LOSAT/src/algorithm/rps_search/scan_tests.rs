@@ -433,8 +433,8 @@ fn groups_of_buckets_read_the_hits_in_ncbis_order() {
     );
 }
 
-// PS12m: cells whose hits are not in groups of buckets in order are regrouped when the volume
-// is opened (`seqdb::rps`); read from the regrouped cells, every group gives the hits that
+// PS12m: cells whose hits are not in groups of buckets in order are regrouped where a search
+// uses one (`cell_check`); read from the regrouped cells, every group gives the hits that
 // NCBI's scan of the cells as they are gives (the model is built from the original, shuffled
 // lists). The regrouping is by the group size read (production: `RPS_GROUP_BUCKETS`).
 #[test]

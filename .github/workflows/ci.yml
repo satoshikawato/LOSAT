@@ -130,9 +130,9 @@ jobs:
       # them side by side and prints every failure at the end. A new check is a row of its table, a new
       # test file needs no row; neither needs an edit of this file. `--ci` makes a tool that is missing
       # an error. BASE_SHA is empty outside a pull request into dev (then the checks that compare with
-      # the base run without that comparison, and the function-size margin is left out, as it was).
-      # A check that needs `cargo-files` (the function-size margin) is left out for a pull request whose
-      # files cargo does not read (`scope`); four rows need the toolchain (pure-Rust boundary, third-party licenses, function size, and the tests of prepare_release_candidate.py).
+      # the base run without that comparison, and those that are nothing else, such as the
+      # function-size margin, print `n/a`). A check that needs `cargo-files` is left out for a pull
+      # request whose files cargo does not read (`scope`). Some rows need the toolchain (`--list`).
       - name: Checks (LOSAT/tests/run_checks.py)
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}

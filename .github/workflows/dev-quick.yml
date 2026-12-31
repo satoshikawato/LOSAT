@@ -50,8 +50,9 @@ jobs:
           "$RUNNER_TEMP/github-yaml/bin/python" -m pip install --disable-pip-version-check --require-hashes \
             --only-binary=:all: -r LOSAT/tests/requirements-github-yaml.txt
       # The checks of ci.yml's job rust-lint: the same script and the same table (LOSAT/tests/run_checks.py),
-      # so that the two cannot differ. Run on dev's head, so no base commit: the function-size margin, which
-      # compares a pull request with its base, is left out here (the function-size limit below is the test).
+      # so that the two cannot differ. Run on dev's head, so no base commit: the checks that only compare a
+      # pull request with its base, such as the function-size margin, print `n/a` here (the function-size
+      # limit below is the test).
       - name: Checks (LOSAT/tests/run_checks.py)
         run: python3 LOSAT/tests/run_checks.py --ci --yaml-python "$RUNNER_TEMP/github-yaml/bin/python"
       # The same command as ci.yml's job rust-lint; it needs no build, so it runs first.

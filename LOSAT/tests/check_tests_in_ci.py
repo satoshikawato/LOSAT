@@ -63,8 +63,9 @@ AUTOMATIC_EVENTS = frozenset({"push", "pull_request", "pull_request_target", "me
 ON_RE = re.compile(r"""^(?:on|"on"|'on'|true):\s*(.*)$""")
 RUN_RE = re.compile(r"^(\s*(?:-\s+)?)run:\s*(.*)$")
 CALL_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*\./\.github/workflows/([^\s@]+)\s*$")
-# Directories whose test files a workflow runs as a whole: directory -> (workflow file, command).
-DIRECTORY_SUITES = {"python/tests": ("python.yml", re.compile(r"\bpytest tests(?:\s|$)"))}
+# Directories whose test files a workflow runs as a whole: directory -> the command. The workflow is
+# that of the directory's row in run_checks.TESTS_ELSEWHERE.
+DIRECTORY_SUITES = {"python/tests/": re.compile(r"\bpytest tests(?:\s|$)")}
 
 
 def indent(line: str) -> int:
@@ -143,8 +144,8 @@ def is_run(path: str, workflows: dict[str, str]) -> bool:
     """Whether a running workflow runs the file by `run_checks.py --tests`, names it, or runs the directory suite that holds it."""
     if run_checks.run_by_pattern(path) and any(RUN_CHECKS_TESTS_RE.search(text) for text in workflows.values()):
         return True
-    for directory, (workflow, command) in DIRECTORY_SUITES.items():
-        if path.startswith(directory + "/") and command.search(workflows.get(workflow, "")):
+    for directory, command in DIRECTORY_SUITES.items():
+        if path.startswith(directory) and command.search(workflows.get(run_checks.TESTS_ELSEWHERE[directory][1], "")):
             return True
     name = path.rsplit("/", 1)[-1]
     token = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w.])")

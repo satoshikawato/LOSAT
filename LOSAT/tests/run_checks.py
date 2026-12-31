@@ -453,7 +453,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--tests", action="store_true", help="run the tests of the tools, one process per test file")
     parser.add_argument("--list", action="store_true", help="print what would run (and what is left out, and why), run nothing")
     parser.add_argument("--only", nargs="+", metavar="NAME", help="only these rows")
-    parser.add_argument("--base", metavar="SHA", help="the commit that a pull request into dev is compared with")
+    parser.add_argument("--base", metavar="SHA", help="the commit that a pull request into dev is compared with; locally `$(git merge-base HEAD origin/dev)`")
     parser.add_argument("--pr", metavar="N", help="the pull request's number")
     parser.add_argument("--cargo-files", choices=("true", "false"), default="true",
                         help="false: no file that cargo reads changed (ci.yml's job `scope`); default true")

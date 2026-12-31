@@ -15,15 +15,12 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1381-1385
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::support::{fasta, losat, makeblastdb, record_texts, scratch, LosatCommand, Run};
-
-/// A protein database of the fixture's subject proteome (`MejoMJNV.faa`, 124 sequences), made with
-/// `LOSAT makeblastdb` in `dir`; returns the database name.
-fn subject_database(dir: &Path) -> String {
-    makeblastdb(&fasta("MejoMJNV.faa"), "prot", &dir.join("MejoMJNV"), &[])
-}
+use crate::support::{
+    fasta, losat, makeblastdb, mejo_database, record_texts, scratch, LosatCommand, Run,
+};
 
 /// `count` records of the fixture's query proteome (`MeenMJNV.faa`) from BDT62584.1 on (more
 /// subjects of the database than any other: 12 in its preliminary list), written to `dir`. One is a
@@ -43,7 +40,13 @@ fn queries(dir: &Path, count: usize) -> PathBuf {
 /// One blastp run of `query` against the database `db`, with `vars` as its only `LOSAT_*` variables
 /// that choose a code path, at most 5 subjects per query (so that subjects of the preliminary lists
 /// leave the final ones) and `-outfmt outfmt`; it must exit with 0.
-fn blastp(query: &Path, db: &str, threads: u32, vars: &[(&str, &str)], outfmt: &str) -> Run {
+fn blastp(
+    query: &Path,
+    db: impl AsRef<OsStr>,
+    threads: u32,
+    vars: &[(&str, &str)],
+    outfmt: &str,
+) -> Run {
     losat()
         .arg("blastp")
         .query(query)
@@ -63,8 +66,7 @@ fn blastp(query: &Path, db: &str, threads: u32, vars: &[(&str, &str)], outfmt: &
 
 #[test]
 fn reports_with_reads_per_match_are_the_one_thread_reports() {
-    let dir = scratch("losat-bpredodbsubj-reports");
-    let db = subject_database(&dir);
+    let (dir, db) = mejo_database("losat-bpredodbsubj-reports", &[]);
     let one = queries(&dir, 1);
     let two = queries(&dir, 2);
     // Each redo path and each set of residues that the reports keep once. With

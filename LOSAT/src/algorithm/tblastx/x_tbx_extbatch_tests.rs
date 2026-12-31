@@ -98,7 +98,7 @@ fn batched_extensions_equal_scan_unit() {
             .map(|i| [7, 16, 30, 200][i % 4])
             .collect();
         let pp = XPairPar {
-            groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+            groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
             stub: false,
             sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
             sc: Blosum62Score,

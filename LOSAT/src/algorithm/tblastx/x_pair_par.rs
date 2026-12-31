@@ -333,74 +333,88 @@ fn few_groups() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXFEWGROUPS"))
 }
 
-/// No NCBI counterpart: LOSAT_X_TBXFEWGROUPS asks for this many units per thread of the pool, and
-/// for no more groups than that and the batch's letters (`x_groups_for`) need: each group scans
-/// every subject frame and has its tables.
+/// No NCBI counterpart: LOSAT_X_TBXFEWGROUPS asks for this many units per thread of the pool: each
+/// group scans every subject frame and has its tables, so a batch takes no more groups than its
+/// threads and its letters need (`XGroupNumbers`).
 const X_UNITS_PER_THREAD: usize = 2;
 
 /// No NCBI counterpart: the frames of a subject (`XUnit::f`), which are the units of one group.
 const X_SUBJECT_FRAMES: usize = 6;
 
-/// No NCBI counterpart: the groups a batch needs for `threads`: enough for `X_UNITS_PER_THREAD`
-/// units per thread on the longest subject's share of the bases (its frames are all the units a
-/// chromosome among plasmids can split into), so one group at one thread or with subjects enough.
+/// No NCBI counterpart: the numbers of context groups that a search's threads and subjects ask for,
+/// by the letters of a batch (`x_groups_for`; scheduling only).
+#[derive(Clone, Copy)]
+struct XGroupNumbers {
+    /// Up to `X_POOL_GROUPS_LETTERS`.
+    pool: usize,
+    /// From there up to `X_MIDDLE_GROUPS_LETTERS`.
+    middle: usize,
+}
+
+/// No NCBI counterpart: six groups whatever the batch (`LOSAT_X_TBXFEWGROUPS=0`, and unit tests of
+/// the units).
+const X_ALL_GROUPS: XGroupNumbers = XGroupNumbers {
+    pool: X_MAX_GROUPS,
+    middle: X_MAX_GROUPS,
+};
+
+/// No NCBI counterpart: the numbers of groups for `threads`. The pool's number is enough for
+/// `X_UNITS_PER_THREAD` units per thread on the longest subject's share of the bases (its frames
+/// are all the units a chromosome among plasmids can split into), so one group at one thread or
+/// with subjects enough. A longer batch takes twice as many, and at least three at one thread and
+/// four at more: with three, the threads waited for the last units of four bacterial genomes
+/// (MG1655 97 kb at eight threads: x1.04 of the wall time in no more cycles).
 fn x_groups_wanted(
     threads: usize,
     subjects: crate::algorithm::tblastx::subjects::Subjects<'_>,
-) -> usize {
+) -> XGroupNumbers {
     if !few_groups() {
-        return X_MAX_GROUPS;
+        return X_ALL_GROUPS;
     }
     let (longest, total) = subjects.longest_and_total();
     let (longest, total) = (longest as u128, u128::from(total));
     let shares = usize::try_from(total / longest.max(1))
         .unwrap_or(usize::MAX)
         .max(1);
-    (threads * X_UNITS_PER_THREAD)
+    let pool = (threads * X_UNITS_PER_THREAD)
         .div_ceil(shares.saturating_mul(X_SUBJECT_FRAMES))
-        .clamp(1, X_MAX_GROUPS)
+        .clamp(1, X_MAX_GROUPS);
+    let least = if threads > 1 { 4 } else { 3 };
+    XGroupNumbers {
+        pool,
+        middle: (2 * pool).clamp(least, X_MAX_GROUPS),
+    }
 }
 
-/// No NCBI counterpart: the letters of a batch up to which the pool's number of groups is enough,
-/// and the letters after them that each further step is for (`x_groups_for`). A group more costs
-/// one scan of every subject frame, the same for every query; it saves cache misses, because a
-/// group's diagonal table is as wide as the group, and that saving grows with the query. Chosen on
-/// curves with the number of groups forced (workstation, 2026-12-30 and -31; the tables are in
-/// docs/agents/diagnostics.md, LOSAT_X_TBXFEWGROUPS) as constants without a loss against the rule
-/// before (the pool's groups up to 2^17 letters, six above). They are not the fastest number of
-/// every row, which differs by genome pair; a first step at 75,000 letters lost 2 % on AP027131
-/// 40 kb x AP027133.
-const X_ONE_GROUP_LETTERS: usize = 114_900;
-const X_NEXT_GROUP_LETTERS: usize = 16_000;
+/// No NCBI counterpart: the letters of a batch (a nucleotide query of about 65 kb) up to which it
+/// takes the pool's number of groups. A group more costs one scan of every subject frame; it saves
+/// cache misses, because a group's diagonal table is as wide as the group. How much it saves
+/// depends on how many hits the sequences have, which is not known here: below this line a second
+/// group gained up to 4 % on related genomes and lost as much on unrelated ones (AP027078 x
+/// MG1655), and above it six groups took x1.0-1.5 of the cycles of three at one thread. The tables
+/// are in docs/agents/diagnostics.md, LOSAT_X_TBXFEWGROUPS.
+const X_POOL_GROUPS_LETTERS: usize = 1 << 17;
 
-// No NCBI counterpart: the limit on the two constants. From `X_UNITMASK_MANY_THREADS` threads a
-// unit takes a masked table for its size only up to `X_UNITMASK_KIB`; a wider group scans on an
-// unmasked one (one group of 66,668 letters among five, MG1655 100 kb at eight threads: x1.034 of
-// the cycles, x1.095 of the instructions). For each number of groups from two to five: the widest
-// group of one query's six contexts in the longest batch that takes the number; 64 letters cover
-// the window (40) and the sentinels.
-const _: () = {
-    let mut groups = 2;
-    while groups < X_MAX_GROUPS {
-        let longest = X_ONE_GROUP_LETTERS + (groups - 1) * X_NEXT_GROUP_LETTERS;
-        assert!(
-            longest * 6usize.div_ceil(groups) / 6 + 64
-                <= X_UNITMASK_KIB * 1024 / std::mem::size_of::<DiagStruct>()
-        );
-        groups += 1;
+/// No NCBI counterpart: the letters of a batch (a nucleotide query of about 98 kb) up to which it
+/// takes the middle number of groups; a longer one takes `X_MAX_GROUPS`.
+const X_MIDDLE_GROUPS_LETTERS: usize =
+    3 * (X_UNITMASK_KIB * 1024 / std::mem::size_of::<DiagStruct>() - 64);
+
+/// No NCBI counterpart: the groups of a batch of `letters` (scheduling only).
+///
+/// `X_MIDDLE_GROUPS_LETTERS` is where the widest of three to five groups of one query's six
+/// contexts (two contexts) stops fitting the masked table that a unit takes for its size from
+/// `X_UNITMASK_MANY_THREADS` threads (`X_UNITMASK_KIB`; 64 letters cover the window, 40, and the
+/// sentinels): a wider group scans on an unmasked one (one group of 66,668 letters among five,
+/// MG1655 100 kb at eight threads: x1.034 of the cycles, x1.095 of the instructions).
+fn x_groups_for(letters: usize, wanted: XGroupNumbers) -> usize {
+    if letters <= X_POOL_GROUPS_LETTERS {
+        wanted.pool
+    } else if letters <= X_MIDDLE_GROUPS_LETTERS {
+        wanted.middle
+    } else {
+        X_MAX_GROUPS
     }
-};
-
-/// No NCBI counterpart: the groups of a batch of `letters` for which the pool wants `wanted`
-/// (`x_groups_wanted`; scheduling only). Each step of letters begun asks for one group more, which
-/// keeps the diagonal tables small, and for `wanted` groups more from the second step on: a number
-/// that does not grow with the pool leaves its threads waiting for the last units (MG1655 70 kb x
-/// EDL933 at eight threads, three groups in place of six: x1.05 of the wall time).
-fn x_groups_for(letters: usize, wanted: usize) -> usize {
-    let steps = letters
-        .saturating_sub(X_ONE_GROUP_LETTERS)
-        .div_ceil(X_NEXT_GROUP_LETTERS);
-    (1 + steps).max(wanted * steps.max(1)).min(X_MAX_GROUPS)
 }
 
 // No NCBI counterpart: a LOSAT variable that chooses, per batch, between two LOSAT paths with the
@@ -584,7 +598,7 @@ fn x_unit_mask_for(
 // No NCBI counterpart: the groups' query offsets as LOSAT_X_TBXQSLICE reads them (from the first
 // context of a group to the first of the next, the last one to the end of its last context).
 /// The number of query offsets each group of `contexts` extends over (`group_starts`).
-fn x_group_extents(contexts: &[QueryContext], wanted: usize) -> Vec<usize> {
+fn x_group_extents(contexts: &[QueryContext], wanted: XGroupNumbers) -> Vec<usize> {
     x_tbx_qslice::x_group_spans(contexts, &group_starts(contexts, wanted))
         .into_iter()
         .map(|(a, b)| (b - a) as usize)
@@ -1196,7 +1210,7 @@ fn lut_direct<M: TbxScore>(e: &XLutEarly<'_, M>) -> Option<XLutBatch> {
 /// when a lookup location does not lie inside one group.
 fn lut_direct_groups(
     q: &XPairLutQuery,
-    wanted: usize,
+    wanted: XGroupNumbers,
     pool: &crate::utils::threading::SearchPool<'_>,
     on_pool: bool,
 ) -> Option<Vec<XGroup>> {
@@ -3916,10 +3930,10 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
 }
 
 // No NCBI counterpart: how the contexts are grouped into units (scheduling only; module doc).
-/// The first context of each group: the groups that the batch's letters and the `wanted` of the pool
-/// (`x_groups_wanted`) ask for (`x_groups_for`), contiguous and balanced by length; one group per
+/// The first context of each group: the number of groups that `wanted` (`x_groups_wanted`) gives for
+/// the batch's letters (`x_groups_for`), contiguous and balanced by length; one group per
 /// context where there are no more contexts than groups.
-fn group_starts(contexts: &[QueryContext], wanted: usize) -> Vec<usize> {
+fn group_starts(contexts: &[QueryContext], wanted: XGroupNumbers) -> Vec<usize> {
     let n = contexts.len();
     let letters = match contexts {
         [] => 0,
@@ -3952,7 +3966,7 @@ fn group_starts(contexts: &[QueryContext], wanted: usize) -> Vec<usize> {
 fn build_groups(
     lookup: &BlastAaLookupTable,
     contexts: &[QueryContext],
-    wanted: usize,
+    wanted: XGroupNumbers,
 ) -> Vec<XGroup> {
     let starts = group_starts(contexts, wanted);
     let bounds: Vec<i32> = starts.iter().map(|&c| lookup.frame_bases[c]).collect();

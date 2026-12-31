@@ -381,7 +381,7 @@ fn check_case(case: &Case, start: DiagStruct, start_offset: i32, stale: bool) ->
     let cutoff_scores = vec![12; contexts.len()];
     let x_dropoff_per_context = vec![16; contexts.len()];
     let pp = XPairPar {
-        groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+        groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
         stub: false,
         sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
         sc: Blosum62Score,
@@ -502,7 +502,7 @@ fn a_walk_past_a_nullb_into_another_group_is_seen_by_its_units() {
             groups: if sliced {
                 Vec::new()
             } else {
-                build_groups(&lookup, &contexts, X_MAX_GROUPS)
+                build_groups(&lookup, &contexts, X_ALL_GROUPS)
             },
             stub: false,
             sent: false,
@@ -514,7 +514,7 @@ fn a_walk_past_a_nullb_into_another_group_is_seen_by_its_units() {
                 band_cells: None,
             }),
             extents: if masked {
-                x_group_extents(&contexts, X_MAX_GROUPS)
+                x_group_extents(&contexts, X_ALL_GROUPS)
             } else {
                 Vec::new()
             },
@@ -613,7 +613,7 @@ fn sub_lookup_chains_remerge_to_the_full_chain() {
         .map(|&f| frame(f, &random_residues(&mut rng, 300, &alphabet)))
         .collect();
     let (lookup, contexts) = lookup_for(&frames);
-    let groups = build_groups(&lookup, &contexts, X_MAX_GROUPS);
+    let groups = build_groups(&lookup, &contexts, X_ALL_GROUPS);
     assert_eq!(groups.len(), 6);
     // The tables of 300-letter contexts are sparse: with LOSAT_X_TBXSCANBF they keep only
     // their cells with entries (`XGroup::new`), read here through `XGroup::hits`.
@@ -900,7 +900,7 @@ fn units_equal_the_masked_reference_where_the_first_guard_fails() {
             subject_besthit: false,
         };
         let pp = XPairPar {
-            groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+            groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
             stub: false,
             sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
             sc: Blosum62Score,
@@ -1039,7 +1039,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
             subject_besthit: false,
         };
         let plain = XPairPar {
-            groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+            groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
             stub: false,
             sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
             sc: Blosum62Score,
@@ -1050,7 +1050,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
         };
         // Ratio 1: every unit whose unmasked table is at least the masked one's size.
         let pp = XPairPar {
-            groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+            groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
             stub: false,
             sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
             sc: Blosum62Score,
@@ -1060,14 +1060,14 @@ fn masked_unit_tables_give_the_unmasked_units() {
                 ratio: 1,
                 band_cells: None,
             }),
-            extents: x_group_extents(&contexts, X_MAX_GROUPS),
+            extents: x_group_extents(&contexts, X_ALL_GROUPS),
             ctx_of: x_ctx_table(&lookup, true),
         };
         assert_eq!(pp.extents.len(), pp.groups.len());
         // Negative control: tables of half the masked size (below extent + window, against
         // the module doc's condition), where the units may differ.
         let control = XPairPar {
-            groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+            groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
             stub: false,
             sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
             sc: Blosum62Score,
@@ -1103,7 +1103,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
             assert!(mask as usize + 1 >= pp.extents[g] + window as usize);
             exact_fits += usize::from(mask as usize + 1 == pp.extents[g] + window as usize);
             wide_groups +=
-                usize::from(group_starts(&contexts, X_MAX_GROUPS).len() < contexts.len());
+                usize::from(group_starts(&contexts, X_ALL_GROUPS).len() < contexts.len());
             let mut want: Vec<InitHSP> = Vec::new();
             plain.scan_unit_hits::<_, XNoProbe, false, false, false, 0>(
                 &unit,
@@ -1330,7 +1330,7 @@ fn masked_table_sizes_and_rule() {
         .map(|(&len, f)| frame(f, &vec![aa("A")[0]; len]))
         .collect();
     let (_, contexts) = lookup_for(&frames);
-    let extents = x_group_extents(&contexts, X_MAX_GROUPS);
+    let extents = x_group_extents(&contexts, X_ALL_GROUPS);
     assert_eq!(extents.len(), 3);
     assert_eq!(
         extents[0],
@@ -1442,16 +1442,16 @@ fn lut_check_for(
         word_length,
     );
     assert_eq!(full.word_length, word_length as i32);
-    let reference = build_groups(&full, &contexts, X_MAX_GROUPS);
+    let reference = build_groups(&full, &contexts, X_ALL_GROUPS);
     let q = XPairLutQuery::x_prepare_for(queries, threshold, true, matrix, word_length)
         .expect("direct builder applies");
     assert_eq!(q.word_length(), word_length);
     // On the pool when the caller has one, else in order on this thread; words of 4 letters by
     // the joint builder (`lut_wide_groups`), as `lut_direct` dispatches them.
     let direct = if crate::algorithm::tblastx::lookup::x_pair_lut::x_direct_covers(word_length) {
-        lut_direct_groups(&q, X_MAX_GROUPS, pool, true)
+        lut_direct_groups(&q, X_ALL_GROUPS, pool, true)
     } else {
-        lut_wide_groups(&q, &group_starts(q.contexts(), X_MAX_GROUPS), pool)
+        lut_wide_groups(&q, &group_starts(q.contexts(), X_ALL_GROUPS), pool)
     }
     .expect("every location inside one group");
     let stub = q.x_into_stub(direct.iter().map(|g| &g.lookup));
@@ -1596,7 +1596,7 @@ fn direct_groups_of_contexts_without_words_are_empty() {
     }
     let q = XPairLutQuery::x_prepare(std::slice::from_ref(&frames), 13, true)
         .expect("direct builder applies");
-    let groups = lut_direct_groups(&q, X_MAX_GROUPS, &serial, false)
+    let groups = lut_direct_groups(&q, X_ALL_GROUPS, &serial, false)
         .expect("every location inside one group");
     for g in [1usize, 2, 3] {
         assert_eq!(groups[g].lookup.longest_chain, 0);
@@ -1776,7 +1776,7 @@ fn decide_checks_the_gates_and_the_guard() {
 }
 
 // No NCBI counterpart: LOSAT_X_TBXFEWGROUPS's groups: two units per thread on the longest
-// subject's share of the bases, more where the batch's letters ask for them, at most six groups.
+// subject's share of the bases, more for a longer batch, at most six groups.
 #[test]
 fn a_batch_takes_the_groups_the_pool_needs() {
     let subjects = |lengths: &[usize]| -> Vec<FastaRecord> {
@@ -1786,71 +1786,68 @@ fn a_batch_takes_the_groups_the_pool_needs() {
             .collect()
     };
     let wanted = |threads: usize, records: &[FastaRecord]| {
-        x_groups_wanted(
+        let numbers = x_groups_wanted(
             threads,
             crate::algorithm::tblastx::subjects::Subjects::Fasta(records),
-        )
+        );
+        (numbers.pool, numbers.middle)
     };
     let one = subjects(&[900]);
-    assert_eq!(wanted(1, &one), 1);
-    assert_eq!(wanted(2, &one), 1);
-    assert_eq!(wanted(3, &one), 1);
-    assert_eq!(wanted(4, &one), 2);
-    assert_eq!(wanted(8, &one), 3);
-    assert_eq!(wanted(16, &one), 6);
-    assert_eq!(wanted(48, &one), 6);
+    assert_eq!(wanted(1, &one), (1, 3));
+    assert_eq!(wanted(2, &one), (1, 4));
+    assert_eq!(wanted(3, &one), (1, 4));
+    assert_eq!(wanted(4, &one), (2, 4));
+    assert_eq!(wanted(8, &one), (3, 6));
+    assert_eq!(wanted(16, &one), (6, 6));
+    assert_eq!(wanted(48, &one), (6, 6));
     let equal = subjects(&[900; 40]);
-    assert_eq!(wanted(8, &equal), 1);
-    assert_eq!(wanted(48, &equal), 1);
+    assert_eq!(wanted(1, &equal), (1, 3));
+    assert_eq!(wanted(8, &equal), (1, 4));
+    assert_eq!(wanted(48, &equal), (1, 4));
     // A chromosome among plasmids needs the units of a subject alone.
     let chromosome = subjects(&[50_000, 500, 500, 500, 500, 500]);
-    assert_eq!(wanted(16, &chromosome), 6);
-    assert_eq!(wanted(8, &chromosome), 3);
+    assert_eq!(wanted(16, &chromosome), (6, 6));
+    assert_eq!(wanted(8, &chromosome), (3, 6));
     let mut rng = Rng(5);
     let alphabet = aa("ACDEKW");
     let frames: Vec<QueryFrame> = (0..6)
         .map(|k| frame(1 + k, &random_residues(&mut rng, 30, &alphabet)))
         .collect();
     let (_, contexts) = lookup_for(&frames);
-    assert_eq!(group_starts(&contexts, 1), vec![0]);
-    assert_eq!(group_starts(&contexts, 3), vec![0, 2, 4]);
+    let numbers = |pool, middle| XGroupNumbers { pool, middle };
+    assert_eq!(group_starts(&contexts, numbers(1, 3)), vec![0]);
+    assert_eq!(group_starts(&contexts, numbers(3, 6)), vec![0, 2, 4]);
     assert_eq!(
-        group_starts(&contexts, X_MAX_GROUPS),
+        group_starts(&contexts, X_ALL_GROUPS),
         vec![0, 1, 2, 3, 4, 5]
     );
-    // At one group for the pool: one up to the first line, then one more for each step begun.
-    let line = X_ONE_GROUP_LETTERS;
-    let step = X_NEXT_GROUP_LETTERS;
+    // The pool's number up to a query of 65,536 bases, the middle one up to 98,208, then six.
+    assert_eq!(X_MIDDLE_GROUPS_LETTERS, 2 * 98_208);
     for (letters, groups) in [
         (0, 1),
-        (line, 1),
-        (line + 1, 2),
-        (line + step, 2),
-        (line + step + 1, 3),
-        (line + 4 * step, 5),
-        (line + 4 * step + 1, 6),
-        (line + 40 * step, 6),
+        (X_POOL_GROUPS_LETTERS, 1),
+        (X_POOL_GROUPS_LETTERS + 1, 3),
+        (X_MIDDLE_GROUPS_LETTERS, 3),
+        (X_MIDDLE_GROUPS_LETTERS + 1, 6),
+        (10 * X_MIDDLE_GROUPS_LETTERS, 6),
     ] {
-        assert_eq!(x_groups_for(letters, 1), groups, "{letters} letters");
+        assert_eq!(
+            x_groups_for(letters, numbers(1, 3)),
+            groups,
+            "{letters} letters"
+        );
     }
-    // A pool that wants more keeps its number for the first step and takes it once more for each
-    // further one.
-    for (wanted, groups) in [(2, [2, 2, 4, 6]), (3, [3, 3, 6, 6]), (5, [5, 5, 6, 6])] {
-        for (steps, groups) in groups.into_iter().enumerate() {
-            assert_eq!(
-                x_groups_for(line + steps * step, wanted),
-                groups,
-                "{steps} steps, the pool wants {wanted}"
-            );
-        }
-    }
-    // Six contexts of a batch a little over the line: two groups, or the pool's where it wants more.
+    // Six contexts of a batch a little over the first line. Three to five groups of them have a
+    // widest one of two contexts, which the second line keeps inside the masked table.
     let frames: Vec<QueryFrame> = (0..6)
-        .map(|k| frame(1 + k, &random_residues(&mut rng, line / 6 + 10, &alphabet)))
+        .map(|k| {
+            let letters = X_POOL_GROUPS_LETTERS / 6 + 10;
+            frame(1 + k, &random_residues(&mut rng, letters, &alphabet))
+        })
         .collect();
     let (_, contexts) = lookup_for(&frames);
-    assert_eq!(group_starts(&contexts, 1), vec![0, 3]);
-    assert_eq!(group_starts(&contexts, 3), vec![0, 2, 4]);
+    assert_eq!(group_starts(&contexts, numbers(1, 3)), vec![0, 2, 4]);
+    assert_eq!(group_starts(&contexts, numbers(1, 4)), vec![0, 2, 3, 5]);
 }
 
 // No NCBI counterpart: the order in which the board hands out a subject's units (scheduling only).
@@ -1887,7 +1884,7 @@ fn the_stub_is_taken_once() {
     ]];
     let batch = || {
         let q = XPairLutQuery::x_prepare(&queries, 11, true).expect("direct builder applies");
-        let groups = lut_direct_groups(&q, X_MAX_GROUPS, &serial, false)
+        let groups = lut_direct_groups(&q, X_ALL_GROUPS, &serial, false)
             .expect("every location inside one group");
         let stub = q.x_into_stub(groups.iter().map(|g| &g.lookup));
         XLutBatch {
@@ -1919,7 +1916,7 @@ fn many_contexts_make_six_contiguous_groups() {
         .collect();
     let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
     let (_lookup, contexts) = build_ncbi_lookup(&queries, 11, &params, true);
-    let starts = group_starts(&contexts, X_MAX_GROUPS);
+    let starts = group_starts(&contexts, X_ALL_GROUPS);
     assert_eq!(starts.len(), X_MAX_GROUPS);
     assert_eq!(starts[0], 0);
     assert!(starts.windows(2).all(|w| w[0] < w[1]));
@@ -1970,7 +1967,7 @@ impl CompactCase {
         }
         Self {
             pp: XPairPar {
-                groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+                groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
                 stub: false,
                 sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
                 sc: Blosum62Score,
@@ -2627,7 +2624,7 @@ fn unmap_case(q_fill: usize, s_len: usize) -> CompactCase {
     let shifted: String = block.chars().cycle().skip(200).take(s_len).collect();
     CompactCase {
         pp: XPairPar {
-            groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+            groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
             stub: false,
             sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
             sc: Blosum62Score,
@@ -3066,7 +3063,7 @@ fn units_equal_the_masked_reference(
             let q = XPairLutQuery::x_prepare_for(&queries, threshold, true, sc.matrix(), word)
                 .expect("the joint builder covers the word length");
             let locations = q
-                .x_group_locations(&group_starts(&contexts, X_MAX_GROUPS))
+                .x_group_locations(&group_starts(&contexts, X_ALL_GROUPS))
                 .expect("every location inside one group");
             let build = |pool: &crate::utils::threading::SearchPool<'_>| {
                 q.x_build_tables_wide(&locations, pool, &XRegions::new())
@@ -3084,7 +3081,7 @@ fn units_equal_the_masked_reference(
                 }
             }
         } else {
-            build_groups(&lookup, &contexts, X_MAX_GROUPS)
+            build_groups(&lookup, &contexts, X_ALL_GROUPS)
         };
         let pp = XPairPar {
             groups,
@@ -3101,7 +3098,7 @@ fn units_equal_the_masked_reference(
                 band_cells: None,
             }),
             extents: if masked {
-                x_group_extents(&contexts, X_MAX_GROUPS)
+                x_group_extents(&contexts, X_ALL_GROUPS)
             } else {
                 Vec::new()
             },

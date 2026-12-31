@@ -251,7 +251,7 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
         let (lookup, contexts) = crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile(
             &queries, threshold, &params, true, matrix, word,
         );
-        let starts = group_starts(&contexts, X_MAX_GROUPS);
+        let starts = group_starts(&contexts, X_ALL_GROUPS);
         // Every fourth case cuts no group (one slice each, as a group of a cut batch that is
         // not cut).
         let spans = x_group_spans(&contexts, &starts);
@@ -264,7 +264,7 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
         let direct = lut_direct_sliced(&q, &starts, &parts, &serial, false).expect("groups");
         lut_shadow_compare(Some(&direct), Some(&filtered));
         cut_groups += direct.iter().filter(|g| g.slices.len() > 1).count();
-        let groups = build_groups(&lookup, &contexts, X_MAX_GROUPS);
+        let groups = build_groups(&lookup, &contexts, X_ALL_GROUPS);
         // The stub's longest_chain over the slices is the full table's.
         let (stub, _) = q.x_into_stub(tables(&direct));
         assert_eq!(stub.longest_chain, lookup.longest_chain);
@@ -535,7 +535,7 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             .collect();
         let queries = [frames];
         let (lookup, contexts) = build_ncbi_lookup(&queries, 11, &params, true);
-        let starts = group_starts(&contexts, X_MAX_GROUPS);
+        let starts = group_starts(&contexts, X_ALL_GROUPS);
         let spans = x_group_spans(&contexts, &starts);
         let parts = x_partition(&spans, 50, 0)
             .unwrap_or_else(|| spans.iter().map(|&(a, _)| vec![a]).collect());
@@ -549,13 +549,13 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             .map(|i| [7, 16, 30, 200][i % 4])
             .collect();
         let mut pp = XPairPar {
-            groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
+            groups: build_groups(&lookup, &contexts, X_ALL_GROUPS),
             stub: false,
             sent: x_tbx_sent_contexts(contexts.iter().map(|c| c.aa_seq.as_slice())),
             sc: Blosum62Score,
             sliced: Some(sliced),
             mask_rule: None,
-            extents: x_group_extents(&contexts, X_MAX_GROUPS),
+            extents: x_group_extents(&contexts, X_ALL_GROUPS),
             ctx_of: x_ctx_table(&lookup, true),
         };
         let window = [40, 3 + BATCH as i32, 64][case / 2];

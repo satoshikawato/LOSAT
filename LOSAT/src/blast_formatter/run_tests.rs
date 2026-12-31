@@ -201,6 +201,35 @@ fn an_archive_that_opens_is_formatted() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:739-818
+// A PHI-BLAST archive's Seq-aligns hold a `num_ident` of 0, which NCBI 2.17.0 prints for `nident`
+// alone; LOSAT prints the count that `pident` in the same table shows (the values: `pident` times
+// `length` of the frozen of6_phi, `TabularSpec::shows_counts`).
+#[test]
+fn nident_alone_of_a_phi_archive_is_its_count() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let archive = std::fs::read_to_string(format!("{root}/tests/blast_formatter/in/phi.asn"))
+        .expect("the fixture")
+        .replace(
+            "../db_search/paja",
+            &format!("{}/tests/db_search/paja", root.replace('\\', "/")),
+        );
+    let table = |fields: &str| {
+        let line = ["-archive", "-", "-outfmt", fields];
+        let (status, out, err) = run_words(&line, archive.as_bytes());
+        assert_eq!((status, err.as_str()), (0, ""));
+        out
+    };
+    let alone = table("6 nident frames");
+    assert_eq!(alone, "9\t1/1\n10\t1/1\n8\t1/1\n6\t1/1\n9\t1/1\n5\t1/1\n");
+    let with_length: Vec<String> = table("6 nident frames length")
+        .lines()
+        .map(|row| row.rsplit_once('\t').unwrap().0.to_string() + "\n")
+        .collect();
+    assert_eq!(alone, with_length.concat());
+}
+
 /// An archive with a query position that NCBI's storage does not hold (a Dense-seg's query start
 /// of 2^31, past `Int4`) ends the run in NCBI's overflow exception before anything is written, as
 /// NCBI's reader throws it there.

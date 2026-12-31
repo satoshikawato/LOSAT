@@ -66,9 +66,9 @@ impl EngineCounts {
     /// score and the ends only), so `num_ident` stays the 0 of `Blast_HSPNew`'s `calloc`; the
     /// Seq-align writes it as it is (the program is `eBlastTypePhiBlastp`, also for psiblast
     /// `-phi_pattern`, so the psiblast `0` to `-1` does not apply). The reports read 0
-    /// (`6 qseqid sseqid nident` prints 0, and the tables open no alignment for it, so a query
-    /// found by a subject's id is not read; the sorts by identity read none, `hit_sort`), and
-    /// count the shown letters where they open the rows.
+    /// where NCBI does (a table of `nident` alone opens no alignment for it, so a query found by a
+    /// subject's id is not read; the sorts by identity read none, `hit_sort`), but no table prints
+    /// it: the rows show the count of the letters (`TabularSpec::shows_counts`).
     pub(crate) fn of_call(phi: bool) -> Self {
         Self {
             saved: Vec::new(),

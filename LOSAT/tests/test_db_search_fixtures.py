@@ -455,6 +455,45 @@ class ShortBtdTest(unittest.TestCase):
             self.assertEqual(rule(ncbi, losat), (ncbi, losat))
 
 
+class CountedRowTests(unittest.TestCase):
+    """The judge of the `ncbi-pident` rows (`counted_row`): NCBI's run with `pident` stands for its 0 of `nident` alone."""
+
+    def problems(self, outfmt: str, own: bytes, wide: bytes | None) -> tuple[list[str], bytes | None]:
+        row = {"row_id": "r", "outfmt": outfmt, "covers": "x | ncbi-pident"}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(db_search_fixtures, "FROZEN", Path(folder)):
+            (Path(folder) / "r.out").write_bytes(own)
+            if wide is not None:
+                (Path(folder) / "r.pident.out").write_bytes(wide)
+            return (db_search_fixtures.counted_problems(row),
+                    db_search_fixtures.counted_stdout(row) if wide is not None else None)
+
+    def test_the_marker_is_a_part_of_covers(self):
+        for covers, counted in [("x | ncbi-pident", True), ("x | ncbi-pident | y", True), ("ncbi-pident", False),
+                                ("x ncbi-pident", False)]:
+            self.assertEqual(db_search_fixtures.counted_row({"covers": covers}), counted)
+
+    def test_the_run_with_pident_replaces_the_zeros(self):
+        for outfmt, own, wide, shown in [
+                ("6 qseqid nident evalue", b"q\t0\t1.0\nq\t7\t2.0\n", b"q\t3\t1.0\t9.5\nq\t7\t2.0\t50.0\n",
+                 b"q\t3\t1.0\nq\t7\t2.0\n"),
+                ("10 nident frames", b"0,0/0\n", b"3,1/1,9.5\n", b"3,1/1\n"),
+                ("7 qseqid nident", b"# Fields: query id, identical\n# 1 hits found\nq\t0\n",
+                 b"# Fields: query id, identical, % identity\n# 1 hits found\nq\t3\t9.5\n",
+                 b"# Fields: query id, identical\n# 1 hits found\nq\t3\n")]:
+            self.assertEqual(self.problems(outfmt, own, wide), ([], shown))
+
+    def test_other_differences_and_other_tables_are_problems(self):
+        for outfmt, own, wide in [
+                ("6 qseqid nident", b"q\t0\n", None),  # no run with pident
+                ("6 qseqid nident", b"q\t3\n", b"q\t3\t9.5\n"),  # nothing differs
+                ("6 qseqid nident", b"q\t2\n", b"q\t3\t9.5\n"),  # NCBI's count is not 0
+                ("6 qseqid nident", b"q\t0\n", b"p\t3\t9.5\n"),  # another field differs
+                ("6 qseqid nident", b"q\t0\n", b"q\t3\t9.5\nq\t3\t9.5\n"),  # another number of rows
+                ("6 qseqid nident pident", b"q\t0\t0\n", b"q\t3\t9.5\t9.5\n"), ("6 qseqid", b"q\n", b"q\t9.5\n"),
+                ("5 nident", b"0\n", b"3\t9.5\n")]:
+            self.assertEqual(len(self.problems(outfmt, own, wide)[0]), 1, (outfmt, own, wide))
+
+
 class OwnIdTests(unittest.TestCase):
     """The judge of the `ncbi-own` rows (ncbi_own.py); `own-proof` runs it against NCBI's frozen bytes."""
 

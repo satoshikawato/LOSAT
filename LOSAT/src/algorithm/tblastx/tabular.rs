@@ -57,8 +57,8 @@ const ROW_FIELDS: [TabularField; 8] = [
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,970-986
 /// Whether the custom tabular report of `fields` reads the alignment's two rows
 /// (`GetWholeAlnSeqString`): a field of `ROW_FIELDS`. Each of them but `nident` opens the block
-/// that reads them; `nident` alone opens it where the Seq-align's identities are above 0
-/// (`write_tblastx_tabular`), which this predicate counts as read: the rows of a found query's
+/// that reads them; `nident` alone opens it in NCBI where the Seq-align's identities are above 0,
+/// and LOSAT reads the rows for it always (`TabularSpec::shows_counts`): the rows of a found query's
 /// Bioseq can throw (`report::query_bioseq::tblastx_rows_throw`).
 pub(crate) fn reads_rows(fields: &[TabularField]) -> bool {
     fields.iter().any(|field| ROW_FIELDS.contains(field))

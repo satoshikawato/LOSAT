@@ -125,7 +125,8 @@ pub(super) fn write_epilog_warning(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
 /// The fields that make `SetFields` read the alignment (`SetCounts`) whatever the engine's count
-/// of identities; `nident` does only when that count is above 0.
+/// of identities; `nident` does in NCBI only when that count is above 0, in LOSAT always
+/// (`TabularSpec::shows_counts`).
 const COUNTS_FIELDS: [TabularField; 16] = [
     TabularField::QueryStart,
     TabularField::QueryEnd,

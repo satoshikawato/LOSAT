@@ -636,8 +636,8 @@ pub(super) fn write_tblastn_tabular(
                         }
                     }
                 }
-                // Rows that NCBI cannot make (above): `nident` alone on an engine's count of 0
-                // comes here with them, and stays that 0.
+                // An alignment whose rows NCBI cannot make ends the run above where NCBI reads them;
+                // for `nident` alone with an engine's count of 0 it does not, and the row keeps the 0.
                 let no_rows = payload.nullb.is_some_and(|n| {
                     n.subject_row_empty || n.std_seg_lengths_inaccurate || n.translate_na_failure
                 });

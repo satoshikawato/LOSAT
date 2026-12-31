@@ -8681,10 +8681,10 @@ Scheduling (each value computed by one thread with the original function; order 
   other (2.0 -> 2.26 GB), equal with `MALLOC_ARENA_MAX=1` (1956 vs 1948 MB): glibc's per-thread arenas
   keep what the units free, and the peak lies in the stage after the scan.
   On Linux arm64 runners (2026-12-31, wall against dev 658aeb42f8, one and four threads, every report identical): Sakai
-  x 300 kb of EDL933 x0.80-0.86 and x0.73-0.81 on Neoverse N2, x0.78 and x0.80 on V3; its first 2.1 Mb x0.87-0.91 on N2
+  x 300 kb of EDL933 x0.80-0.86 and x0.73-0.81 on Neoverse N2, x0.78 and x0.80 on V3; 2.1 Mb of it x0.87-0.91 on N2
   and x0.92-0.94 on V3; max RSS +4-5 %. Below the bound the slices are not worth it: 0.9 Mb x0.92-0.99 on N2 but
   x1.02-1.04 on V3. Slices of 64 Ki letters are faster on N2 (Sakai x0.67-0.79), but on V3 they lose 3-12 % at 0.7 and
-  0.9 Mb, with max RSS +7-13 %; slices of 32 Ki are slower on V3 throughout.
+  0.9 Mb, with max RSS +7-13 %; slices of 32 Ki are slower on V3 than those of 128 Ki throughout.
 - PAIRLUT (graduated 2026-10-22; no variable, no `LOSAT_X_PAIRLUTSHADOW`; class conditional, the name
   stays in `GRADUATED` for the reach table; it was in the strict set) TBLASTX: the lookup tables of
   the unit path, one per context group, built directly from the query instead of being filtered out

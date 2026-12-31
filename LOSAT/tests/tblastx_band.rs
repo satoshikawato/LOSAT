@@ -18,6 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod reach_support;
 mod temp_support;
 use temp_support::TempFile;
 
@@ -167,6 +168,8 @@ const MASK_OFF: (&str, &str) = ("LOSAT_X_TBXUNITMASK", "0");
 /// The size rule's tables of at most 2 KiB (512 cells): below this query's group tables (1,024
 /// cells or more), so only the band batch's rule masks them.
 const MASK_BAND_ONLY: (&str, &str) = ("LOSAT_X_TBXUNITMASK", "2");
+/// Slices of at most 100 letters: this query's groups are longer.
+const SLICES: (&str, &str) = ("LOSAT_X_TBXQSLICE", "100");
 
 // A subject longer than the reference table's cells (the PemoMJNVA genome): without
 // `LOSAT_X_TBXUNITMASK` the memory rule keeps the guard (the reference loop);
@@ -230,5 +233,32 @@ fn a_subject_longer_than_the_table_takes_masked_units() {
             [2, units],
             "threads {threads}"
         );
+        // `LOSAT_X_TBXQSLICE` does not cut the groups of such a batch: the slices cannot use the
+        // masked tables, and the batch does not go to the reference loop either.
+        let (report, sliced) = tblastx(&q, &genome, threads, &[STATS, SLICES]);
+        assert!(
+            report == reference,
+            "threads {threads}: the report differs with the slices asked for"
+        );
+        let [units, guard, _] = counters(&sliced, PAIRPAR_LINE, PAIRPAR_FIELDS);
+        assert!(units > 0 && guard == 0, "threads {threads}:\n{sliced}");
+        assert_eq!(
+            counters(&sliced, "[X_STATS] TBXUNITMASK ", ["units_masked"]),
+            [units],
+            "threads {threads}: every unit masked with the slices asked for"
+        );
+        // Without the counters, which stop the slicing by themselves.
+        let reach = reach_support::Reach::new("band-slices");
+        let (report, _) = tblastx(&q, &genome, threads, &[SLICES, reach.var()]);
+        assert!(
+            report == reference,
+            "threads {threads}: the report differs with the slices asked for, no counters"
+        );
+        let (cut, masked) = (
+            reach.sides("LOSAT_X_TBXQSLICE"),
+            reach.sides("LOSAT_X_TBXUNITMASK"),
+        );
+        assert!(!cut.0, "threads {threads}: a group was cut");
+        assert!(masked.0, "threads {threads}: no masked table");
     }
 }

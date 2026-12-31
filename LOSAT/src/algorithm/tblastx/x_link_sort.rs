@@ -152,12 +152,12 @@
 //! With `LOSAT_X_STATS`, `main` prints
 //! `[X_STATS] LINKSORT sorts= indices= parallel_sorts= parallel_indices= composite_sorts=`.
 
-use crate::utils::x_mapped::{x_pool_idle_bytes, x_sort_by_mapped, XPool};
+use crate::utils::x_mapped::{x_link_idle_bytes, x_sort_by_mapped, XPool};
 
 // No NCBI counterpart: chooses only where the index arrays lie.
 /// The mapped index arrays of a linking call that are done (`x_hsp_inplace.rs`, and the scratch of
 /// the sorts here), for its next one; `link_in_place` frees them.
-pub(super) static X_INDICES: XPool<usize> = XPool::new(x_pool_idle_bytes);
+pub(super) static X_INDICES: XPool<usize> = XPool::new(x_link_idle_bytes);
 
 use super::{fwd_compare_hsps_transl, rev_compare_hsps_transl, UngappedHit};
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1297

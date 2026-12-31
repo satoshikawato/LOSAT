@@ -326,6 +326,21 @@ pub(crate) fn x_pool_idle_bytes() -> usize {
     *IDLE.get_or_init(|| x_idle_bytes("LOSAT_X_POOLIDLE", X_POOL_IDLE_MIB))
 }
 
+/// No NCBI counterpart: the built-in bound of `x_link_idle_bytes`, in MiB. TBLASTX's lists of final
+/// HSPs stay idle while the next batch searches, so what they hold adds to that batch's peak
+/// (`-subject`, one thread, max RSS of two queries' batches with a list of 47 MiB: 163 MiB with 0,
+/// 16 or 32, 210 with 64; two files of 1.9 Mb of bacterial genomes, minor faults: 559,000 with 0,
+/// 506,000 with 16, 404,000 with 32, 408,000 with 64).
+const X_LINK_IDLE_MIB: usize = 32;
+
+/// No NCBI counterpart: the bound of each pool of TBLASTX's linking and its lists of final HSPs
+/// (`x_block.rs`; `X_INDICES`, `X_HIT_LISTS`), as `x_pool_idle_bytes` is that of `X_BYTES`; the same
+/// tuning variable.
+pub(crate) fn x_link_idle_bytes() -> usize {
+    static IDLE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *IDLE.get_or_init(|| x_idle_bytes("LOSAT_X_POOLIDLE", X_LINK_IDLE_MIB))
+}
+
 /// No NCBI counterpart: the idle bound of a pool in bytes from the tuning variable `var`, in MiB
 /// (0 to 65,536; unset or any other value gives `builtin_mib`).
 pub(crate) fn x_idle_bytes(var: &str, builtin_mib: usize) -> usize {

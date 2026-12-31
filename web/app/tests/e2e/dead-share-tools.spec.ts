@@ -4,8 +4,8 @@ import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { tabForward } from './support/keyboard';
-import { checked, described, openSearch, openToolFasta, openToolTab, paste, submit, waitStatus, type ToolTabName } from './support/search';
-import { test } from './support/test';
+import { checked, described, ENGINE_CHECK_TIMEOUT, openSearch, openToolFasta, openToolTab, paste, submit, waitStatus, type ToolTabName } from './support/search';
+import { test, withStepTime } from './support/test';
 
 test.setTimeout(120_000);
 
@@ -22,14 +22,27 @@ const PAGE = `(() => { ${isShare}
   addEventListener('share-stops', () => { answered = new Promise((resolve) => addEventListener('share-answers', resolve, { once: true })); });
   Blob.prototype.arrayBuffer = async function () { if (isShare(this)) await answered; return arrayBuffer.call(this); };
 })();`;
-/** The Engine worker's readings of such a file never end: they hold its thread, as those of a share do. */
+/** The Engine worker's readings of such a file never end: they hold its thread, as those of a share do. The page counts them. */
 const ENGINE = `(() => { ${isShare}
+  const begun = new BroadcastChannel('share');
   const { readAsArrayBuffer } = FileReaderSync.prototype;
   FileReaderSync.prototype.readAsArrayBuffer = function (blob) {
-    if (isShare(blob)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    if (isShare(blob)) {
+      begun.postMessage('read');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+    }
     return readAsArrayBuffer.call(this, blob);
   };
 })();`;
+const COUNT = `(() => {
+  let reads = 0;
+  new BroadcastChannel('share').onmessage = () => (document.documentElement.dataset.shareReads = String(++reads));
+})();`;
+/** Waits until the engine's checks have begun `count` readings of a file of the share, which do not end. */
+const engineReads = (page: Page, count: number) =>
+  withStepTime(ENGINE_CHECK_TIMEOUT, () =>
+    expect(page.locator('html')).toHaveAttribute('data-share-reads', String(count), { timeout: ENGINE_CHECK_TIMEOUT }),
+  );
 const share = (page: Page, does: 'stops' | 'answers') => page.evaluate((name) => dispatchEvent(new Event(name)), `share-${does}`);
 
 type Prefix = 'wm' | 'ms' | 'mk' | 'bf';
@@ -93,13 +106,18 @@ for (const [tab, prefix] of [['windowmasker', 'wm'], ['masking', 'ms']] as const
   });
 }
 
-/** Puts a file of the share where the check of each form's options reads it. */
+/** Puts a file of the share where the check of each form's options reads it: of WindowMasker's that of Mask, as Make counts reads its input in the run only. */
 const CHECKED: ReadonlyArray<{ readonly tab: ToolTabName; readonly prefix: Prefix; readonly fill: (page: Page) => Promise<void>; readonly remove: string }> = [
-  { tab: 'windowmasker', prefix: 'wm', fill: (page) => page.getByTestId('wm-fasta-files').setInputFiles(file('share.fa')), remove: 'wm-fasta-remove-0' },
+  { tab: 'windowmasker', prefix: 'wm', fill: mask, remove: 'wm-fasta-remove-0' },
   { tab: 'masking', prefix: 'ms', fill: (page) => page.getByTestId('ms-fasta-files').setInputFiles(file('share.fa')), remove: 'ms-fasta-remove-0' },
   { tab: 'makeblastdb', prefix: 'mk', fill: (page) => conffile(page, 'mk'), remove: 'mk-run-file-remove-0' },
   { tab: 'blast-formatter', prefix: 'bf', fill: (page) => conffile(page, 'bf'), remove: 'bf-run-file-remove-0' },
 ];
+async function mask(page: Page): Promise<void> {
+  await page.getByTestId('wm-stage-mask').check();
+  await page.getByTestId('wm-ustat-file').setInputFiles(file('c.counts', 'counts'));
+  await page.getByTestId('wm-fasta-files').setInputFiles(file('share.fa'));
+}
 async function conffile(page: Page, prefix: 'mk' | 'bf'): Promise<void> {
   if (prefix === 'mk') {
     await page.getByTestId('mk-fasta-input').fill(FASTA);
@@ -121,11 +139,13 @@ for (const { tab, prefix, fill, remove } of CHECKED) {
       const response = await route.fetch();
       await route.fulfill({ response, body: `${ENGINE}\n${await response.text()}` });
     });
+    await page.addInitScript(COUNT);
     await openSearch(page);
     await paste(page, 'query', FASTA);
     await paste(page, 'subject', FASTA);
     await openTool(page, tab, prefix);
     await fill(page);
+    await engineReads(page, 1);
     const run = page.getByTestId(`${prefix}-run-losat`);
     await run.click();
     await page.getByTestId('start-cancel').click();
@@ -139,7 +159,7 @@ for (const { tab, prefix, fill, remove } of CHECKED) {
     if ((await page.getByTestId(`${prefix}-options-toggle`).getAttribute('aria-expanded')) !== 'true') await page.getByTestId(`${prefix}-options-toggle`).click();
     const extra = page.getByTestId(`${prefix}-param-extra`);
     await extra.fill(`${await extra.inputValue()} `);
-    await checked(page, `${prefix}-panel`, 'checking');
+    await engineReads(page, 2);
     await page.getByTestId(remove).click();
     await checked(page, `${prefix}-panel`, 'answered');
     await page.getByTestId('tab-search').click();

@@ -270,7 +270,56 @@ describe('each wait of a press', () => {
     expect(coordinator.state.get().runs).toEqual([]);
     const next = await draft.submit();
     expect(next.ok).toBe(true);
+    expect(draft.state.get().validation, 'the press asked the check that the Cancel ended').toEqual({ state: 'ok' });
     expect((await runEnd(coordinator, next.runIds![0]!)).status).toBe('completed');
+  });
+
+  it.each([1, 2])('ends with Cancel where the queue checks the run, %i times in a row, and no run comes when the file answers', async (times) => {
+    const { makeblastdb: draft, checks, coordinator } = page();
+    const disk = new DiskFile(FASTA, 'share');
+    draft.setField('-dbtype', 'nucl');
+    draft.setField('-out', 'db');
+    draft.setFastaPaste(FASTA);
+    conffile(disk, draft);
+    await until(() => draft.state.get().validation.state === 'ok');
+    disk.dead = true;
+    for (let time = 0; time < times; time++) {
+      const asked = checks.length;
+      const press = draft.submit();
+      await until(() => checks.length > asked);
+      await settle();
+      draft.cancelSubmit();
+      expect(checks.at(-1)!.signal!.aborted, 'the engine is free again').toBe(true);
+      expect(await press).toEqual(CANCELLED);
+      expect(draft.state.get().validation, 'the form was checked').toEqual({ state: 'ok' });
+    }
+    disk.answer();
+    await settle();
+    expect(coordinator.state.get().runs).toEqual([]);
+    expect((await draft.submit()).ok).toBe(true);
+  });
+
+  it('ends with Cancel where the engine file of the words does not come, and a late one neither says anything nor holds a file', async () => {
+    const { windowmasker: draft, engine, dropped, coordinator } = page();
+    vi.spyOn(coordinator, 'isBusy').mockReturnValue(true);
+    await open(draft, new File([gzipSync(FASTA)], 'z.fa.gz'));
+    let come!: () => void;
+    const { start } = engine;
+    vi.spyOn(engine, 'start').mockImplementation(async (argv) => {
+      await new Promise<void>((resolve) => (come = resolve));
+      return start.call(engine, argv);
+    });
+    draft.setExtra('-dust T');
+    draft.addFastaFiles([new DiskFile(FASTA, 'later')]);
+    const press = draft.submit();
+    await settle();
+    draft.cancelSubmit();
+    expect(await press).toEqual(CANCELLED);
+    come();
+    await settle();
+    expect(draft.state.get().message).toBeUndefined();
+    removeFasta(draft, 'z.fa');
+    expect(dropped).toHaveLength(1);
   });
 });
 
@@ -297,6 +346,23 @@ it('Cancel lets the session files of the press go, once, and a late answer holds
   await settle();
   expect(dropped).toEqual([sessionToken]);
   expect(later, 'a cancelled press reads no further file').not.toHaveBeenCalled();
+});
+
+it('Cancel lets the session files go also when the file that answers late was the last to be read', async () => {
+  const { windowmasker, dropped } = page();
+  const disk = new DiskFile(FASTA, 'share');
+  await open(windowmasker, disk, new File([gzipSync(FASTA)], 'z.fa.gz'));
+  await until(() => windowmasker.state.get().validation.state === 'ok');
+  disk.dead = true;
+  const { reads } = disk;
+  const press = windowmasker.submit();
+  await until(() => disk.reads > reads);
+  windowmasker.cancelSubmit();
+  await press;
+  disk.answer();
+  await settle();
+  removeFasta(windowmasker, 'z.fa');
+  expect(dropped).toHaveLength(1);
 });
 
 describe('the check of the form', () => {
@@ -326,6 +392,38 @@ describe('the check of the form', () => {
     expect(signal.aborted).toBe(true);
     await until(() => draft.state.get().validation.state === 'ok');
     expect(checks.length).toBeGreaterThan(asked);
+  });
+
+  it.each(CASES.filter((each) => each.check === true))('ends when the file is removed, with no press, and says nothing of it ($wait)', async (each) => {
+    const all = page();
+    const draft = each.draft(all);
+    const disk = new DiskFile(FASTA, 'share');
+    await each.fill(all, disk);
+    await until(() => draft.state.get().validation.state === 'ok');
+    disk.dead = true;
+    const { reads } = disk;
+    draft.setExtra(' ');
+    await until(() => disk.reads > reads);
+    const { signal } = all.checks.at(-1)!;
+    const states: string[] = [];
+    draft.state.subscribe(() => states.push(draft.state.get().validation.state));
+    await each.letGo(all);
+    expect(signal!.aborted).toBe(true);
+    await until(() => draft.state.get().validation.state === 'ok');
+    expect(states).not.toContain('invalid');
+  });
+
+  it('that waits for another one does not follow a Cancel: nobody asks the engine to read the file again', async () => {
+    const { draft, checks } = await checking();
+    draft.setOutName('b');
+    await settle();
+    const press = draft.submit();
+    await settle();
+    const asked = checks.length;
+    draft.cancelSubmit();
+    await press;
+    await settle();
+    expect(checks).toHaveLength(asked);
   });
 
   it('ends when the form no longer reads the FASTA input', async () => {

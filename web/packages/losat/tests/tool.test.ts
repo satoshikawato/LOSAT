@@ -1240,6 +1240,10 @@ describe('WasmEngine.runTool', () => {
       worker.send({ type: 'tool-validated', generation, id, verdict: { ok: true } });
       expect(await answered).toEqual({ ok: true });
       late.abort();
+      const again = new AbortController();
+      const unposted = engine.validateTool(['windowmasker', '-a'], { signal: again.signal });
+      again.abort();
+      await expect(unposted).rejects.toBe(again.signal.reason);
       expect(worker.terminated).toBe(false);
     });
 

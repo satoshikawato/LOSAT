@@ -651,10 +651,7 @@ export class Coordinator {
     signal?: AbortSignal,
   ): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to run.' };
-    const turn = this.enqueueTurn.then(() => {
-      signal?.throwIfAborted();
-      return untilAborted(this.enqueueToolInTurn(requests, onQueued, signal), signal);
-    });
+    const turn = this.enqueueTurn.then(() => untilAborted(this.enqueueToolInTurn(requests, onQueued, signal), signal));
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
@@ -755,7 +752,6 @@ export class Coordinator {
         } catch (error) {
           return uncheckedOptions(error);
         }
-        signal?.throwIfAborted();
         if (!verdict.ok) return { ok: false, reason: 'argv', message: verdict.message };
       }
       directories.push(directory);

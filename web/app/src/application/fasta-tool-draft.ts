@@ -340,7 +340,7 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     return state.fastaFiles.flatMap((entry) => (entry.sessionToken === undefined ? [] : [entry.sessionToken]));
   }
 
-  /** The check opens the FASTA input and reads its start (`fastaCheckInputs`). */
+  /** The check opens the FASTA input and reads its start (`fastaCheckInputs`), but that of WindowMasker's Make counts, which reads none. */
   protected override checkedInputs(state: S): readonly string[] {
     return this.readsList(state) ? state.fastaFiles.map((entry) => entry.key) : [];
   }
@@ -473,8 +473,8 @@ async function combineFastaFiles(parts: readonly ToolDirectoryFile[], signal: Ab
     const part = parts[i]!;
     blobs.push(part.file);
     if (i + 1 < parts.length && part.file.size > 0) {
-      const tail = new Uint8Array(await part.file.slice(part.file.size - 1, part.file.size).arrayBuffer());
       signal.throwIfAborted();
+      const tail = new Uint8Array(await part.file.slice(part.file.size - 1, part.file.size).arrayBuffer());
       if (tail[0] !== LF) blobs.push('\n');
     }
   }

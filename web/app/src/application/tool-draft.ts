@@ -356,7 +356,6 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
 
     const ustatFile =
       stage === 'mask' ? await this.resolveCountsChoice(state.ustatSource, 'Choose a counts file for -ustat.') : undefined;
-    signal.throwIfAborted();
     const inputs = await this.runInputs(state, signal);
     return inputs.map((input): ToolRequest => {
       const directory = this.runDirectoryOf(state, [

@@ -427,18 +427,16 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     this.patch({ validation: { state: 'idle' } });
   }
 
-  /** The press of `submit`: after each wait it looks at `signal`, so that a cancelled one changes nothing when an answer comes late. */
+  /** The press of `submit`. It looks at `signal` before it takes, says or queues anything: a cancelled one changes nothing when an answer comes late. */
   private async prepareAndEnqueue(holder: string, signal: AbortSignal): Promise<SubmitResult> {
     const busy = this.core.isBusy?.() === true;
     // What a part of LOSAT that could not be loaded left unanswered is asked again first, as Search does: it may load now.
     // All at once with what the words print, so that one press waits for one download that fails, and then says so.
     const prints = this.askPrints(this.state.get());
     await Promise.allSettled([prints, ...this.askUnavailable(!busy)]);
-    signal.throwIfAborted();
     await prints;
     if (!busy) {
       await this.settleValidation(signal);
-      signal.throwIfAborted();
       const { validation } = this.state.get();
       if (validation.state === 'unavailable') throw new UnavailableError(validation.message);
     }
@@ -447,9 +445,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     let state = this.state.get();
     while (!this.printsAnswered(state)) {
       await this.askPrints(state);
-      signal.throwIfAborted();
       state = this.state.get();
     }
+    signal.throwIfAborted();
     // Hold every inflated session file before any await of buildRequests, so that Remove during the
     // submit cannot drop an OPFS session file out from under it.
     const stateTokens = this.heldTokens?.(state) ?? [];
@@ -469,7 +467,6 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     if (requestTokens.length > 0) this.core.sessionFiles?.set(holder, new Set([...stateTokens, ...requestTokens]));
     const result = await this.core.enqueueToolAll(requests, signal);
     if (result.ok) return result;
-    signal.throwIfAborted();
     // Neither is a verdict on the options: kept as the check's refusal, it refused every later press unasked.
     if (result.reason === 'unavailable') throw new UnavailableError(result.problem);
     if (result.reason === 'counts') return this.refusePress(result.message);
@@ -678,17 +675,19 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
 
   /** Waits until no check is scheduled or running (a check scheduled meanwhile, or ended by a Cancel, runs now), or `signal` is given. */
   private async settleValidation(signal: AbortSignal): Promise<void> {
+    let settled: Promise<unknown> | undefined;
     for (;;) {
       signal.throwIfAborted();
       if (this.validationTimer !== undefined || this.checkEnded) {
         clearTimeout(this.validationTimer);
         this.validationTimer = undefined;
         await this.runValidationNow();
-        continue;
+      } else if (this.validationTurn === settled) {
+        return;
+      } else {
+        settled = this.validationTurn;
+        await settled;
       }
-      const turn = this.validationTurn;
-      await turn;
-      if (this.validationTimer === undefined && this.validationTurn === turn) return;
     }
   }
 

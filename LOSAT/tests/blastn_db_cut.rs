@@ -14,48 +14,9 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413,1553-1554
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-mod reach_support;
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The letters of the one record of the FASTA fixture `name`.
-fn genome(name: &str) -> Vec<u8> {
-    let text = std::fs::read(fixture(name)).unwrap();
-    text.split(|&byte| byte == b'\n')
-        .skip(1)
-        .flat_map(|line| {
-            line.iter()
-                .copied()
-                .filter(|byte| !byte.is_ascii_whitespace())
-        })
-        .collect()
-}
-
-/// What one run printed: the report and standard error.
-struct Run {
-    /// The run\'s worker log, when the test made one: kept until the caller drops the run.
-    _log: Option<TempFile>,
-    code: Option<i32>,
-    stdout: Vec<u8>,
-    stderr: String,
-}
-
-/// A directory of the test (`label`, which no other test uses), empty.
-fn temp_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("losat-bndbcut-{label}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use crate::support::nucl::genome;
+use crate::support::{losat, makeblastdb, scratch, LosatCommand, Reach, Run, TempPath};
 
 /// Pieces of MG1655 of 1,000 bases every 5,000 bases (928 sequences, about 233 KB of sequence
 /// file: one block of 1 MiB, 9 blocks of the cut at 2 threads, 17 at 4), `count` of them from
@@ -87,29 +48,16 @@ fn pieces(first: usize, count: usize) -> Vec<u8> {
     fasta
 }
 
-/// A nucleotide database of `pieces(first, count)` made with `losat makeblastdb` in the directory
-/// `label`, with `extra` arguments (`-max_file_sz` for volumes); returns the database name.
-fn database(label: &str, first: usize, count: usize, extra: &[&str]) -> PathBuf {
-    let dir = temp_dir(label);
+/// A nucleotide database of `pieces(first, count)` made with `losat makeblastdb` in a directory
+/// of the test (`label`), with `extra` arguments (`-max_file_sz` for volumes); returns the
+/// directory, which the caller keeps, and the database name.
+fn database(label: &str, first: usize, count: usize, extra: &[&str]) -> (TempPath, PathBuf) {
+    let dir = scratch(&format!("losat-bndbcut-{label}"));
     let input = dir.join("pieces.fna");
     std::fs::write(&input, pieces(first, count)).unwrap();
     let name = dir.join("pieces");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&input)
-        .args(["-dbtype", "nucl"])
-        .arg("-out")
-        .arg(&name)
-        .args(extra)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    name
+    makeblastdb(&input, "nucl", &name, extra);
+    (dir, name)
 }
 
 /// The queries: MG1655 223,001-226,000 (rrnH: hits in the pieces of the other rRNA operons),
@@ -134,11 +82,8 @@ fn queries(db: &Path) -> PathBuf {
     path
 }
 
-/// One blastn run of `queries(db)` with `-task task` against the database `db`, with `vars` as
-/// its only `LOSAT_*` variables, and `-outfmt outfmt`. `LOSAT_BLASTX_WORKER_LOG` stays: a binary
-/// built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that
-/// file name as soon as a search has more than one thread, and it selects nothing; without the
-/// caller's value a file of the tests is named. The run is returned whatever its exit code.
+/// One blastn run of `queries(db)` with `-task task` against the database `db`, with the
+/// variables `vars` and `-outfmt outfmt`. The run is returned whatever its exit code.
 fn blastn_any_exit(
     task: &str,
     db: &Path,
@@ -146,48 +91,31 @@ fn blastn_any_exit(
     vars: &[(&str, &str)],
     outfmt: &str,
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastn_db_cut_worker");
-    let output = command
-        .arg("blastn")
-        .args(["-task", task])
-        .arg("-query")
-        .arg(queries(db))
-        .arg("-db")
-        .arg(db)
-        .args(["-evalue", "1e-5", "-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    Run {
-        _log: log,
-        code: output.status.code(),
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
+    blastn_command(task, db, threads, vars, outfmt).run()
 }
 
 /// `blastn_any_exit`, which must exit with 0.
 fn blastn(task: &str, db: &Path, threads: u32, vars: &[(&str, &str)], outfmt: &str) -> Run {
-    let run = blastn_any_exit(task, db, threads, vars, outfmt);
-    assert!(
-        run.code == Some(0),
-        "{task} {vars:?} threads {threads}: {:?} {}",
-        run.code,
-        run.stderr
-    );
-    run
+    blastn_command(task, db, threads, vars, outfmt).ok()
+}
+
+fn blastn_command(
+    task: &str,
+    db: &Path,
+    threads: u32,
+    vars: &[(&str, &str)],
+    outfmt: &str,
+) -> std::process::Command {
+    let mut command = losat();
+    command
+        .arg("blastn")
+        .args(["-task", task])
+        .query(queries(db))
+        .db(db)
+        .args(["-evalue", "1e-5", "-outfmt", outfmt])
+        .threads(threads)
+        .vars(vars);
+    command
 }
 
 const OFF: (&str, &str) = ("LOSAT_X_BNDBCUT", "0");
@@ -212,7 +140,7 @@ fn same_reports(
         off.stdout == one_thread.stdout,
         "{what}: the report differs from one thread's without the switch"
     );
-    let reach = reach_support::Reach::new("bndbcut");
+    let reach = Reach::new("bndbcut");
     let on = blastn(task, db, threads, &[reach.var()], outfmt);
     assert!(
         on.stdout == one_thread.stdout,
@@ -238,7 +166,7 @@ const SMALL_NSQ_BYTES: u64 = 3_013;
 // megablast, blastn and dc-megablast at 2 and 4 threads, tabular; megablast pairwise at 4.
 #[test]
 fn reports_with_the_cut_are_the_reports_without_it() {
-    let db = database("tasks", 0, 10_000, &[]);
+    let (_dir, db) = database("tasks", 0, 10_000, &[]);
     assert_eq!(
         sequence_file_bytes(&db),
         LARGE_NSQ_BYTES,
@@ -254,15 +182,14 @@ fn reports_with_the_cut_are_the_reports_without_it() {
     let one_thread = blastn("megablast", &db, 1, &[], "0");
     let sides = same_reports("megablast", &db, 4, "0", &one_thread);
     assert!(sides.0, "pairwise report: sides {sides:?}");
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }
 
 // At one thread the blocks keep 1 MiB, and a database below 4 KiB x 4 x threads of sequence bytes
 // is one block of the cut too.
 #[test]
 fn the_cut_does_not_act_at_one_thread_or_on_a_database_of_one_block() {
-    let db = database("one", 0, 10_000, &[]);
-    let reach = reach_support::Reach::new("bndbcut-one");
+    let (dir, db) = database("one", 0, 10_000, &[]);
+    let reach = Reach::new("bndbcut-one");
     let run = blastn("megablast", &db, 1, &[reach.var()], "6");
     let sides = reach.sides("LOSAT_X_BNDBCUT");
     assert_eq!(sides, (false, true), "one thread: the blocks keep 1 MiB");
@@ -270,11 +197,11 @@ fn the_cut_does_not_act_at_one_thread_or_on_a_database_of_one_block() {
         run.stdout == blastn("megablast", &db, 1, &[OFF], "6").stdout,
         "the report differs"
     );
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
+    drop(dir);
 
     // Pieces 196-207 (about 3 KB of sequence file, with the hits of MG1655 1,000,001-1,010,000 in
     // pieces 200 and 201) are below the 4 KiB floor: one block at every thread count.
-    let small = database("small", 196, 12, &[]);
+    let (_small_dir, small) = database("small", 196, 12, &[]);
     assert_eq!(
         sequence_file_bytes(&small),
         SMALL_NSQ_BYTES,
@@ -283,7 +210,6 @@ fn the_cut_does_not_act_at_one_thread_or_on_a_database_of_one_block() {
     let one_thread = blastn("megablast", &small, 1, &[], "6");
     let sides = same_reports("megablast", &small, 4, "6", &one_thread);
     assert!(sides.0, "one block of the 4 KiB floor: sides {sides:?}");
-    let _ = std::fs::remove_dir_all(small.parent().unwrap());
 }
 
 // A damaged database (its `.nsq` cut short by 5000 bytes, past the last 4 KiB page) through the
@@ -291,7 +217,7 @@ fn the_cut_does_not_act_at_one_thread_or_on_a_database_of_one_block() {
 // exit code are the same at one thread and, with the switch off and on, at 4 threads.
 #[test]
 fn a_damaged_database_fails_with_the_same_error_with_the_cut() {
-    let db = database("damaged", 0, 10_000, &[]);
+    let (_dir, db) = database("damaged", 0, 10_000, &[]);
     let nsq = db.with_extension("nsq");
     let bytes = std::fs::read(&nsq).unwrap();
     std::fs::write(&nsq, &bytes[..bytes.len() - 5000]).unwrap();
@@ -312,14 +238,13 @@ fn a_damaged_database_fails_with_the_same_error_with_the_cut() {
         );
         assert!(run.stdout == one_thread.stdout, "{what}: report differs");
     }
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }
 
 // A database of several volumes (`-max_file_sz 60000`): the cut ends blocks at volume ends, and 4
 // threads with the switch on give one thread's report.
 #[test]
 fn a_database_of_volumes_reports_with_the_cut_are_the_reports_without_it() {
-    let db = database("volumes", 0, 10_000, &["-max_file_sz", "60000"]);
+    let (_dir, db) = database("volumes", 0, 10_000, &["-max_file_sz", "60000"]);
     let volumes = (0..100)
         .take_while(|volume| {
             db.with_file_name(format!("pieces.{volume:02}.nsq"))
@@ -329,7 +254,7 @@ fn a_database_of_volumes_reports_with_the_cut_are_the_reports_without_it() {
     assert!(volumes >= 3, "{volumes} volumes");
     let one_thread = blastn("megablast", &db, 1, &[], "6");
     assert!(!one_thread.stdout.is_empty());
-    let reach = reach_support::Reach::new("bndbcut-volumes");
+    let reach = Reach::new("bndbcut-volumes");
     let on = blastn("megablast", &db, 4, &[reach.var()], "6");
     assert!(
         on.stdout == one_thread.stdout,
@@ -337,5 +262,4 @@ fn a_database_of_volumes_reports_with_the_cut_are_the_reports_without_it() {
     );
     let sides = reach.sides("LOSAT_X_BNDBCUT");
     assert!(sides.0, "volumes: sides {sides:?}");
-    let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }

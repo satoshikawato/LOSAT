@@ -741,7 +741,8 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
     let mut rng = Rng(0xA076_1D64_78BD_642F);
     let (mut after_a_run, mut only_a_run, mut resets_in_a_run) = (0, 0, 0);
     let (mut later, mut hits_in_a_run, mut again, mut repaired) = (0, 0, 0, 0);
-    for _pass in 0..20 {
+    // (Few sequences here have other decisions than one thread's: the chains are long after some.)
+    for _pass in 0..200 {
         let handed_over = Arc::new(HandedOver::new(0));
         let mut workers = [DiagHashTable::new(0), DiagHashTable::new(0)];
         workers

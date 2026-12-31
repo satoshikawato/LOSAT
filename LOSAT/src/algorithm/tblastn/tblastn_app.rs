@@ -3320,7 +3320,7 @@ fn search(
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
             // The posts of the titles that the batches' Seq-aligns read, which come before their
             // prefetches' (a stable sort by the batch's first query) and are the archive's too.
-            reads.take_title_posts(|first| ended.is_none_or(|ended| first < ended))?,
+            reads.take_title_posts(|first| ended.is_none_or(|ended| first <= ended))?,
             prefetch_posts,
             archive_prefetches,
             |query| batches.warnings[query].len(),

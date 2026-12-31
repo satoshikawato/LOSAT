@@ -77,6 +77,23 @@ const conffile = (disk: DiskFile) => ({
   },
   letGo: ({ draft }: SettingsForm) => draft.setExtra(''),
 });
+const list = (disk: DiskFile) => ({
+  choose: ({ draft }: SettingsForm) => {
+    void draft.setSubjectDatabaseFiles(['pin', 'phr', 'psq'].map((each) => folderFile(`db/nr.${each}`)));
+    draft.setDatabaseFilterFile('-seqidlist', disk);
+  },
+  letGo: ({ draft }: SettingsForm) => {
+    draft.setDatabaseFilterFile('-seqidlist', undefined);
+    draft.setSubjectSource('fasta');
+  },
+});
+const strategyOfVersion = (disk: DiskFile) => ({
+  ...strategy(disk),
+  choose: ({ draft }: SettingsForm) => {
+    draft.setExtra('-version -import_search_strategy s.ss');
+    draft.setStrategy(disk);
+  },
+});
 const conffileOfVersion = (disk: DiskFile) => ({
   ...conffile(disk),
   choose: ({ draft }: SettingsForm) => {
@@ -89,7 +106,9 @@ it.each([
   ['a FASTA file, dead at its first search', subject, false],
   ['a FASTA file, dead when it is chosen', subject, true],
   ['a PSSM, dead at the search', pssm, false],
+  ['a list, dead at the search', list, false],
   ['a search strategy file, dead when it is chosen', strategy, true],
+  ['a search strategy file beside the word -version, dead when it is chosen', strategyOfVersion, true],
   ['a -conffile file, dead at the search', conffile, false],
   ['a -conffile file, dead when it is chosen', conffile, true],
   ['a -conffile file beside the word -version, dead at the press', conffileOfVersion, false],
@@ -459,6 +478,11 @@ it('a -conffile file is read once for changes of other options while its disk do
   await settle();
   expect(draft.state.get().validation).toEqual({ state: 'checking' });
   expect(reads).toHaveBeenCalledTimes(1);
+  for (const name of ['l', 'lo', 'loc.ini']) {
+    draft.setExtra(`-conffile ${name}`);
+    await settle();
+  }
+  expect(reads, 'while its name is typed').toHaveBeenCalledTimes(1);
   draft.setConffile(new DiskFile('[BLAST]\n', 'local.ini'));
   await draft.idle();
   expect(draft.state.get().validation).toEqual({ state: 'ok' });

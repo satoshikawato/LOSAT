@@ -65,13 +65,15 @@ test('Cancel beside "Starting…" ends the start of a search whose file lies on 
   await expect(page.getByTestId('search-message')).toHaveCount(0);
   await expect(card).toHaveAttribute('data-status', 'indexing');
   // Cancel is where the start is shown: beside the button above once the options with the one below are closed.
-  await openParameters(page);
+  // (`openParameters` waits for the files to be read, and this one is not.)
+  const toggle = page.getByTestId('algorithm-parameters-toggle');
+  await toggle.click();
   const bottom = page.getByTestId('run-losat-bottom');
   await bottom.click();
   await expect(cancel).toHaveCount(1);
   await expect(page.getByTestId('announce-status')).toContainText('Starting…');
-  expect((await cancel.boundingBox())!.y).toBeGreaterThan((await page.getByTestId('algorithm-parameters-toggle').boundingBox())!.y);
-  await page.getByTestId('algorithm-parameters-toggle').click();
+  expect((await cancel.boundingBox())!.y).toBeGreaterThan((await toggle.boundingBox())!.y);
+  await toggle.click();
   await expect(bottom).toHaveCount(0);
   await expect(run).toHaveText('Starting…');
   await cancel.click();

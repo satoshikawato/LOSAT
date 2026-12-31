@@ -592,8 +592,8 @@ export class SearchDraft {
   private validationTurn: Promise<UnavailableError | undefined> = Promise.resolve(undefined);
   /** The validations that run or wait for their turn. */
   private validationsOpen = 0;
-  /** What the last validation could read the -conffile file for (`conffileNow`). */
-  private conffileRead: readonly unknown[] = [];
+  /** The files that the last validation could read (`namedFilesNow`). */
+  private namedFilesRead: readonly unknown[] = [];
   private nextKey = 1;
   /**
    * The copies of search strategy files that searches of this form were started with, which "Edit Search" puts back (`filesOf`):
@@ -3352,16 +3352,16 @@ export class SearchDraft {
     this.askStart();
     // A validation of an older argv that is still running is not shown.
     this.nextGeneration('validate');
-    if (!isSame(this.conffileRead, this.conffileNow())) this.nextGeneration('conffile');
+    if (!isSame(this.namedFilesRead, this.namedFilesNow())) this.nextGeneration('named-files');
     this.debounce('validate', () => this.track(this.validateInTurn()));
   }
 
   /**
    * One validation at a time, the latest winning: one that comes while another runs waits for it, and
-   * then validates only if no newer change came meanwhile. So a validation with the file of -conffile,
-   * which the Data worker reads on an instance of its own, never runs beside another one that reads the
-   * file again, and none starts for an argv that is already out of date. Once the form lets that file go,
-   * its reading is waited for no more (`scheduleValidation`): a disk that does not answer never ends it.
+   * then validates only if no newer change came meanwhile. So a validation with the file of -conffile
+   * or of -import_search_strategy, which the Data worker reads on an instance of its own, never runs beside
+   * another one that reads the file again, and none starts for an argv that is already out of date. Once the
+   * form lets that file go, its reading is waited for no more (`scheduleValidation`): a disk that does not answer never ends it.
    */
   /** Settles once no validation waits or runs; one that waits runs now, as idle runs it (askAgain). */
   private async validationSettled(): Promise<void> {
@@ -3658,8 +3658,8 @@ export class SearchDraft {
         start = started.start;
         registry = this.registryFile(program, start);
         const asked = this.deps.engine.validate(argv, registry, strategy);
-        this.conffileRead = this.conffileNow();
-        const result = await (registry === undefined ? asked : this.untilNext('conffile', asked));
+        this.namedFilesRead = this.namedFilesNow();
+        const result = await (registry === undefined && strategy === undefined ? asked : this.untilNext('named-files', asked));
         // The form has let the file go, and its next validation waits for this one.
         if (result === undefined) return undefined;
         validation = result.ok ? { state: 'ok' } : { state: 'invalid', message: result.message };
@@ -3672,7 +3672,7 @@ export class SearchDraft {
       }
     } catch (error) {
       // The chosen file changed or went after it was chosen: the browser no longer reads it. Of two, the one that it refuses is named.
-      const message = isFileReadError(error) ? await this.untilNext('conffile', this.unreadable(registry, strategy, error)) : failureText(error).message;
+      const message = isFileReadError(error) ? await this.untilNext('named-files', this.unreadable(registry, strategy, error)) : failureText(error).message;
       if (message === undefined) return undefined;
       // A part of LOSAT that could not be loaded is not a refusal of the options (line WQA's sweep, D1).
       if (isUnavailable(error)) unavailable = error;
@@ -3687,10 +3687,11 @@ export class SearchDraft {
     return unavailable;
   }
 
-  /** What the reading of a -conffile file is for: the name that the words give the file, and the file. */
-  private conffileNow(): readonly unknown[] {
-    const { program, conffiles, extra } = this.state.get();
-    return [conffileNameOf(extra[program]), conffiles[program]];
+  /** The chosen files of -conffile and -import_search_strategy, and whether the words name one: while a name is typed, the file stays the same. */
+  private namedFilesNow(): readonly unknown[] {
+    const { program, conffiles, strategies, extra } = this.state.get();
+    const words = extra[program];
+    return [conffileNameOf(words) !== undefined, conffiles[program], strategyNameOf(words) !== undefined, strategies[program]];
   }
 
   /** The registry file of the argv's `-conffile`: the chosen file under the argv's name (`registryName`); undefined without either. */

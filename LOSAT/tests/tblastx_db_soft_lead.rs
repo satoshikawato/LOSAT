@@ -25,7 +25,9 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
+
+use crate::support::{fixture, scratch, write_fasta, LosatCommand, Run};
 
 /// The long sequences' length: frame +1 of 5,100,000 residues, in two chunks.
 const LENGTH: usize = 15_300_000;
@@ -78,18 +80,6 @@ fn sequence(pieces: &[(usize, &str)]) -> Vec<u8> {
     letters
 }
 
-fn fasta(records: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut text = Vec::with_capacity(2 * LENGTH);
-    for (name, letters) in records {
-        text.extend_from_slice(format!(">{name}\n").as_bytes());
-        for line in letters.chunks(80) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    text
-}
-
 /// The ASN.1 text of the masks of the sequences of local ids `by_id`.
 fn masks(by_id: &[(u32, &[(usize, usize)])]) -> String {
     let blocks: Vec<String> = by_id
@@ -121,11 +111,11 @@ fn write_inputs(dir: &Path) {
     let lead_piece = format!("GCTGAT{}", &QX[15..165]);
     let lead = sequence(&[(4_999_898, lead_piece.as_str())]);
     let last = sequence(&[(5_029_900, QX)]);
-    std::fs::write(
+    write_fasta(
         dir.join("lead.fna"),
-        fasta(&[("lead1", lead.as_slice()), ("lead2", last.as_slice())]),
-    )
-    .unwrap();
+        &[("lead1", lead.as_slice()), ("lead2", last.as_slice())],
+        80,
+    );
     std::fs::write(
         dir.join("lead_masks.asnt"),
         masks(&[(1, &MASKS[..]), (2, &LAST_MASKS[..])]),
@@ -133,51 +123,22 @@ fn write_inputs(dir: &Path) {
     .unwrap();
     let before = sequence(&[(4_999_805, QX), (4_999_875, QX)]);
     let decoy = vec![b'A'; 300];
-    std::fs::write(
+    write_fasta(
         dir.join("before.fna"),
-        fasta(&[("decoy", decoy.as_slice()), ("before1", before.as_slice())]),
-    )
-    .unwrap();
+        &[("decoy", decoy.as_slice()), ("before1", before.as_slice())],
+        80,
+    );
     std::fs::write(dir.join("before_masks.asnt"), masks(&[(2, &MASKS[..])])).unwrap();
 }
 
-/// `losat` with no `LOSAT_*` variable but `LOSAT_BLASTX_WORKER_LOG` (a binary built with the
-/// `blastx-worker-probe` feature needs that file name once a search has more than one thread; it
-/// selects nothing; the log is in `dir`), and none of the other variables that change a search
-/// (the list of `tests/tblastx_chunk_merge.rs`).
+/// `losat` run in `dir`.
 fn losat(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "RAYON_NUM_THREADS"
-                    | "BLASTDB"
-                    | "ARCHIVE_FORMAT"
-                    | "WINDOW_MASKER_PATH"
-                    | "BLAST_USAGE_REPORT"
-                    | "BL2SEQ_LEGACY"
-                    | "CTOOLKIT_COMPATIBLE"
-                    | "OLD_FSC"
-                    | "ADAPTIVE_CBS"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .current_dir(dir)
-        .env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
+    let mut command = crate::support::losat();
+    command.current_dir(dir);
     command
 }
 
-fn search(dir: &Path, program: &str, db: &str, args: &[&str], threads: u32) -> Output {
+fn search(dir: &Path, program: &str, db: &str, args: &[&str], threads: u32) -> Run {
     let query = if program == "tblastn" {
         "q.faa"
     } else {
@@ -196,31 +157,30 @@ fn search(dir: &Path, program: &str, db: &str, args: &[&str], threads: u32) -> O
             "no",
         ])
         .args(args)
-        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT")
+        .args(["-outfmt", "6"])
+        .threads(threads)
+        .run()
 }
 
 fn expected(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_db_soft_lead")
-        .join(format!("{name}.6.out"));
+    let path = fixture("tblastx_db_soft_lead").join(format!("{name}.6.out"));
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 #[test]
 fn chunks_whose_ranges_start_before_them_search_as_ncbi() {
     let kept = std::env::var_os("TBLASTX_DB_SOFT_LEAD_DIR");
-    let dir = match &kept {
-        Some(dir) => PathBuf::from(dir),
+    let (dir, _temporary) = match kept {
+        Some(dir) => (PathBuf::from(dir), None),
         None => {
-            std::env::temp_dir().join(format!("losat-tblastx-db-soft-lead-{}", std::process::id()))
+            let temporary = scratch("losat-tblastx-db-soft-lead");
+            (temporary.to_path_buf(), Some(temporary))
         }
     };
     std::fs::create_dir_all(&dir).unwrap();
     write_inputs(&dir);
     for db in ["lead", "before"] {
-        let output = losat(&dir)
+        losat(&dir)
             .args([
                 "makeblastdb",
                 "-in",
@@ -229,24 +189,17 @@ fn chunks_whose_ranges_start_before_them_search_as_ncbi() {
                 "nucl",
             ])
             .args(["-out", db, "-mask_data", &format!("{db}_masks.asnt")])
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            output.status.success(),
-            "makeblastdb {db}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .ok();
     }
     let mut failed = Vec::new();
     for (name, program, db, args) in SEARCHES {
         let expected = expected(name);
         for threads in [1, 4] {
             let output = search(&dir, program, db, args, threads);
-            if !output.status.success() || !output.stderr.is_empty() || output.stdout != expected {
+            if output.code != Some(0) || !output.stderr.is_empty() || output.stdout != expected {
                 failed.push(format!(
-                    "{name} at {threads} threads: {} {}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr)
+                    "{name} at {threads} threads: {:?} {}",
+                    output.code, output.stderr
                 ));
             }
         }
@@ -256,19 +209,16 @@ fn chunks_whose_ranges_start_before_them_search_as_ncbi() {
     // gapped start reads the subject about 4 GiB past the frame.
     for threads in [1, 4] {
         let output = search(&dir, "tblastn", "before", &["-window_size", "0"], threads);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if output.status.code() != Some(1)
+        let stderr = &output.stderr;
+        if output.code != Some(1)
             || !output.stdout.is_empty()
             || !stderr.contains("TBLASTN: database sequence 1, frame 1: an initial alignment of the chunk from residue 4999901 starts before the chunk")
         {
             failed.push(format!(
-                "the refusal of before.tblastn_w0 at {threads} threads: {} {stderr}",
-                output.status
+                "the refusal of before.tblastn_w0 at {threads} threads: {:?} {stderr}",
+                output.code
             ));
         }
-    }
-    if kept.is_none() {
-        std::fs::remove_dir_all(&dir).unwrap();
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }

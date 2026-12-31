@@ -2671,6 +2671,13 @@ fn test_call_table_words_leave_out_split_batches() {
     );
     // A split batch alone: the call's table holds no word.
     assert_eq!(words(&gapped, &split[2..3], false), Some(vec![]));
+    let empty = |batches: &[seq_range::RangedBatch], query_chunk: bool| {
+        CallTableWords::of(&gapped, batches, &lengths, query_chunk)
+            .unwrap()
+            .is_empty()
+    };
+    assert!(empty(&split[2..3], false));
+    assert!(!empty(&split[2..3], true) && !empty(&split, false) && !empty(&unsplit, false));
     // The batches whose words the table holds.
     let split_words = CallTableWords::of(&gapped, &split, &lengths, false).unwrap();
     let held: Vec<bool> = split

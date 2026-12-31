@@ -209,6 +209,90 @@ impl Run {
     }
 }
 
+/// One `-outfmt 6` search of `query` against `subject`, which must succeed: the report and the
+/// standard error. `options` follow `-outfmt 6`.
+#[track_caller]
+pub fn tabular_search(
+    program: &str,
+    query: &Path,
+    subject: &Path,
+    options: &[&str],
+    threads: impl ToString,
+    variables: &[(&str, &str)],
+) -> (Vec<u8>, String) {
+    let run = losat()
+        .arg(program)
+        .query(query)
+        .subject(subject)
+        .args(["-outfmt", "6"])
+        .args(options)
+        .threads(threads)
+        .vars(variables)
+        .ok();
+    (run.stdout, run.stderr)
+}
+
+/// [`tabular_search`] with the counters on (`LOSAT_X_STATS=1`), whose lines on the standard error
+/// [`counts`] reads.
+#[track_caller]
+pub fn counted_search(
+    program: &str,
+    query: &Path,
+    subject: &Path,
+    options: &[&str],
+    threads: impl ToString,
+    variables: &[(&str, &str)],
+) -> (Vec<u8>, String) {
+    let variables = [&[("LOSAT_X_STATS", "1")][..], variables].concat();
+    tabular_search(program, query, subject, options, threads, &variables)
+}
+
+/// The numbers `name=value` of the one line of `stderr` that starts with `start`, in the order of
+/// `names`; `None` without the line. A process writes such a line once, so two of them are an error.
+#[track_caller]
+pub fn counts<const N: usize>(stderr: &str, start: &str, names: [&str; N]) -> Option<[u64; N]> {
+    let mut lines = stderr.lines().filter(|line| line.starts_with(start));
+    let line = lines.next()?;
+    assert!(
+        lines.next().is_none(),
+        "one line {start:?} per process:\n{stderr}"
+    );
+    Some(names.map(|name| {
+        line.split_whitespace()
+            .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("no number {name} in {line}"))
+    }))
+}
+
+/// [`counts`] of a line that must be there.
+#[track_caller]
+pub fn expect_counts<const N: usize>(stderr: &str, start: &str, names: [&str; N]) -> [u64; N] {
+    counts(stderr, start, names).unwrap_or_else(|| panic!("no line {start:?}:\n{stderr}"))
+}
+
+/// The value of `name=<integer>` in the parenthesis that ends a `[TIMING]` line.
+#[track_caller]
+pub fn count_in_parenthesis(line: &str, name: &str) -> u64 {
+    let key = format!("{name}=");
+    let tail = line
+        .split_once('(')
+        .and_then(|(_, tail)| tail.split_once(key.as_str()))
+        .unwrap_or_else(|| panic!("no {name}= in {line}"))
+        .1;
+    tail.split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|digits| digits.parse().ok())
+        .unwrap_or_else(|| panic!("no number after {name}= in {line}"))
+}
+
+/// Which path TBLASTX took, from the line `[X_STATS] PAIRPAR`: the units searched by the unit path,
+/// and the batches that a gate sent to the reference frame loop (`units`, `fallback_gate`).
+#[track_caller]
+pub fn tblastx_path(stderr: &str) -> [u64; 2] {
+    expect_counts(stderr, "[X_STATS] PAIRPAR ", ["units", "fallback_gate"])
+}
+
 /// `losat makeblastdb` of the FASTA file `input` as the database `out`, with `options` after
 /// `-dbtype` and `-out`; returns `out` as an argument.
 #[track_caller]
@@ -293,6 +377,26 @@ pub fn first_records(path: &Path, count: usize) -> String {
     text[..end].to_owned()
 }
 
+/// Two query files of one test: the first records of a FASTA file, in a directory of their own
+/// ([`scratch`]), and the whole file.
+pub struct FirstAndAll {
+    pub files: [PathBuf; 2],
+    _dir: TempPath,
+}
+
+impl FirstAndAll {
+    /// The first `count` records of `path`, and `path`.
+    pub fn new(label: &str, path: PathBuf, count: usize) -> FirstAndAll {
+        let dir = scratch(label);
+        let first = dir.join(format!("first{count}.fa"));
+        std::fs::write(&first, first_records(&path, count)).expect("query file");
+        FirstAndAll {
+            files: [first, path],
+            _dir: dir,
+        }
+    }
+}
+
 /// Writes `records` (title, letters) with `width` letters per line and returns `path`.
 pub fn write_fasta<T: AsRef<str>, L: AsRef<[u8]>>(
     path: PathBuf,
@@ -345,5 +449,83 @@ impl Inputs {
             ("-subject", &self.subject)
         };
         [option, path.to_str().expect("a UTF-8 path")]
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inputs that several files search
+// ---------------------------------------------------------------------------------------------
+
+/// The pair `tests/fixtures/tblastx_link_fast/short_hsp.*` for TBLASTX: a short HSP whose search in
+/// the tree finds a long HSP that follows it in list order. NCBI does not link the two
+/// (`make_short_hsp.py` beside the files).
+pub struct ShortHsp;
+
+impl ShortHsp {
+    pub fn query() -> PathBuf {
+        fixture("tblastx_link_fast/short_hsp.query.fna")
+    }
+
+    pub fn subject() -> PathBuf {
+        fixture("tblastx_link_fast/short_hsp.subject.fna")
+    }
+
+    /// The report of NCBI's `tblastx` 2.17.0 (`-outfmt 6`).
+    pub fn ncbi_report() -> Vec<u8> {
+        std::fs::read(fixture("tblastx_link_fast/short_hsp.ncbi_2.17.0.fmt6.out"))
+            .expect("NCBI output")
+    }
+
+    /// [`tabular_search`] of the pair with TBLASTX.
+    #[track_caller]
+    pub fn tblastx(threads: impl ToString, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
+        let (query, subject) = (Self::query(), Self::subject());
+        tabular_search("tblastx", &query, &subject, &[], threads, variables)
+    }
+}
+
+/// The first bases of the genomes MelaMJNV (the query) and PemoMJNVA (the subject), in a directory
+/// of their own ([`scratch`]).
+pub struct GenomePieces {
+    pub query: PathBuf,
+    pub subject: PathBuf,
+    _dir: TempPath,
+}
+
+impl GenomePieces {
+    pub fn new(label: &str, query_bases: usize, subject_bases: usize) -> GenomePieces {
+        let dir = scratch(label);
+        let piece = |file: &str, title: &str, genome: &str, bases: usize| {
+            let letters = letters(&fasta(genome));
+            write_fasta(dir.join(file), &[(title, &letters[..bases])], 70)
+        };
+        GenomePieces {
+            query: piece(
+                "q.fna",
+                "mela MelaMJNV piece",
+                "MelaMJNV.fasta",
+                query_bases,
+            ),
+            subject: piece(
+                "s.fna",
+                "pemo PemoMJNVA piece",
+                "PemoMJNVA.fasta",
+                subject_bases,
+            ),
+            _dir: dir,
+        }
+    }
+
+    /// [`tabular_search`] of the two pieces with TBLASTX.
+    #[track_caller]
+    pub fn tblastx(&self, threads: impl ToString, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
+        tabular_search(
+            "tblastx",
+            &self.query,
+            &self.subject,
+            &[],
+            threads,
+            variables,
+        )
     }
 }

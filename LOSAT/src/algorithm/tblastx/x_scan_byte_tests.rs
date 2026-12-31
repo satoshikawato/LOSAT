@@ -443,6 +443,24 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
     }
 }
 
+// No NCBI counterpart: which form of LOSAT's scan runs.
+/// The build for WebAssembly takes the vector forms for every table: the other tests run them only
+/// where they are detected, and with the plain loops no report would differ.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[test]
+fn wasm_scans_with_the_vector_forms() {
+    assert!(vector_detected());
+    for name in [
+        "LOSAT_X_TBNSCANBYTE",
+        "LOSAT_X_BXSCANBYTE",
+        "LOSAT_X_TBXSCANBYTE",
+    ] {
+        assert_eq!(x_mode(name), XScanByte::On { vector: true }, "{name}");
+    }
+    let tblastx = crate::algorithm::tblastx::x_scan_bf::x_tbx_scan_byte();
+    assert_eq!(tblastx, XScanByte::On { vector: true });
+}
+
 /// `candidates_vector` (listing by masks when `step`) when `vector` (the caller asked
 /// `vector_detected`), else `candidates`, with the list entry `T` of the block that starts
 /// at `block_first`, after checking that every presence byte is 0 or 1 (the list forms'
@@ -462,7 +480,8 @@ fn run_candidates<T: XCand>(
     );
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector {
         assert!(vector_detected(), "vector forms on a CPU without them");
@@ -591,7 +610,8 @@ fn list_forms_equal_the_presence_bytes_at_every_density() {
 // its set bits in ascending order (a walk over the bits), then zeros.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[test]
 fn mask_positions_are_the_set_bits_of_every_mask() {

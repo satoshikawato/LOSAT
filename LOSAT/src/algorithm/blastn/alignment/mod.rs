@@ -3,12 +3,10 @@
 //! This module contains:
 //! - Greedy alignment algorithms for high-identity sequences
 //! - Gapped extension algorithms with affine gap penalties
-//! - Alignment statistics calculation
 //! - Utility functions (GCD, coordinate conversion, etc.)
 
 pub mod gapped;
 pub mod greedy;
-pub mod statistics;
 pub mod utilities;
 // No NCBI counterpart: the fences that a thread's alignments met (LOSAT_X_BNTBRANGE traceback,
 // preliminary greedy windows).

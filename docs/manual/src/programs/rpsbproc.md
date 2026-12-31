@@ -18,14 +18,14 @@ With the NCBI names installed ([Coming from NCBI BLAST+](../from-ncbi-blast.md))
 losat rpsblast -query proteins.faa -db Cdd -evalue 0.01 -outfmt 11 | losat rpsbproc -d cdd_data -t doms -m rep -f
 ```
 
-2. **CDD data files.** Six files from `ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/` matching the searched CDD release: `cddid.tbl`, `cdtrack.txt`, `family_superfamily_links`, `cddannot.dat`, `cddannot_generic.dat`, `bitscore_specific.txt`. Pass their folder (or a parent holding `data/`) to `-d`; otherwise checks `./data`, `.`, and the executable's folder.
+2. **CDD data files.** Six files from `ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/` matching the searched CDD release: `cddid.tbl`, `cdtrack.txt`, `family_superfamily_links`, `cddannot.dat`, `cddannot_generic.dat`, `bitscore_specific.txt`. Pass their folder, or the folder that holds them in `data`, to `-d DIR` (`DIR/data` is used first if it holds `cddid.tbl`); without `-d`, `./data`, `.`, and `data` beside the executable are checked.
 
 ## Common options
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `-i FILE`, `-o FILE` | stdin, stdout | Input `-outfmt 11` archive (or `-outfmt 5` XML) and output file |
-| `-d DIR` | `./data`, `.`, exe dir | Folder with the six CDD data files |
+| `-d DIR` | `./data`, `.`, `data` beside the executable | Folder with the six CDD data files |
 | `-t doms\|feats\|both` | `both` | Print `DOMAINS`, `SITES` + `MOTIFS`, or all three |
 | `-m rep\|std\|full` | `rep` | Concise (`rep`), standard (`std`), or all (`full`) hits; specific and non-specific hits classified as in NCBI |
 | `-f` | off | Add `SUPERFAMILIES` |

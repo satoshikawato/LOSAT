@@ -7,8 +7,9 @@
 //! `scomnames`, `sblastnames`, `sskingdoms` (and their singular forms) and the
 //! organism report (`-outfmt 18`). The lookups also write NCBI's messages on
 //! standard error when a query batch of outfmt 0, 5, 6, 7 or 17 prefetches the
-//! subjects it reports (`CSeqDBVol::x_GetTaxonomy`; the texts of opening and
-//! [`MSG_OFFSET_ERROR`], `algorithm::common::database::prefetch_messages`).
+//! subjects it reports (`CSeqDBVol::x_GetTaxonomy`; the texts of opening,
+//! `algorithm::common::database::prefetch_messages`), and LOSAT's one warning of a `taxdb.btd`
+//! shorter than `taxdb.bti` says ([`SHORT_BTD`]).
 //! This module is the reader only; the report code decides when a name is
 //! looked up and what it writes when the lookup finds nothing.
 //!
@@ -50,7 +51,8 @@
 //! ([`TaxLookup::PastMapping`]). The callers refuse only what they write of it
 //! (PD-LOSAT-NCBI-DEFECTS, rule 3 and approved exception 14). Lookups
 //! that read no record (a taxid outside the index, a record that ends before it
-//! begins, the offset error of the last entry) give NCBI's result.
+//! begins) give NCBI's result; the last taxid of a `taxdb.btd` shorter than
+//! `taxdb.bti` says gets no name and LOSAT's one warning a run ([`SHORT_BTD`]).
 //!
 //! The reader opens nothing until a name is asked for ([`LazyTaxDb`]); it
 //! reads the index by position (about 22 reads of 8 bytes per lookup), so it
@@ -156,21 +158,24 @@ pub(crate) fn lookup_files(
 
 /// `ERR_POST` text (seqdbtax.cpp:`CTaxDBFileInfo::CTaxDBFileInfo`): the magic number is wrong.
 pub const MSG_WRONG_MAGIC: &str = "Error: Tax database file has wrong magic number.";
-/// `ERR_POST` text (seqdbtax.cpp:`GetTaxNames`): the last entry begins after the end of `taxdb.btd`.
-pub const MSG_OFFSET_ERROR: &str = "Error: Offset error at end of taxdb file.";
+
+/// The start of LOSAT's warning of a `taxdb.btd` that is shorter than `taxdb.bti` says
+/// ([`TaxDb::lookup`], [`post_severity`], [`is_short_btd_line`]).
+const SHORT_BTD: &str =
+    "The taxonomy database is damaged or its two files are of different releases";
 
 /// The line a BLAST+ program writes to standard error for an `ERR_POST` of
 /// `text` (observed with BLAST+ 2.17.0: `Error: [blastp] Error: Tax database
 /// file has wrong magic number.`). `prefix` is the application's diagnostic
 /// prefix (`SetDiagPostPrefix`): the name of the program, as it appears after
 /// `-version`, in lower case; `None` for blast_formatter, which sets none
-/// (`Error: Error: Offset error at end of taxdb file.`,
+/// (`Error: Error: Tax database file has wrong magic number.`,
 /// `algorithm::common::database::TaxdbRun::unprefixed`).
 /// A post of NCBI's main thread: its header alone after the stream failed
 /// (`ncbi_exception::post_line`).
 pub fn err_post_line(prefix: Option<&str>, text: &str) -> String {
     let mut line = String::from_utf8(crate::ncbi_exception::post_line(
-        crate::ncbi_exception::Severity::Error,
+        post_severity(text),
         None,
         prefix,
         text.as_bytes(),
@@ -178,6 +183,28 @@ pub fn err_post_line(prefix: Option<&str>, text: &str) -> String {
     .expect("UTF-8 parts");
     line.pop();
     line
+}
+
+/// The severity of the post of `text`, a text of opening or of a lookup: NCBI's `ERR_POST` is an
+/// `Error`, LOSAT's own of a short `taxdb.btd` ([`SHORT_BTD`]) a `Warning`.
+pub(crate) fn post_severity(text: &str) -> crate::ncbi_exception::Severity {
+    if text.starts_with(SHORT_BTD) {
+        crate::ncbi_exception::Severity::Warning
+    } else {
+        crate::ncbi_exception::Severity::Error
+    }
+}
+
+/// Whether `line` is the post ([`err_post_line`]) of LOSAT's warning of a short `taxdb.btd`.
+pub(crate) fn is_short_btd_line(line: &[u8]) -> bool {
+    line.strip_prefix(b"Warning: ").is_some_and(|post| {
+        // After the application's prefix (`[psiblast] `), where it sets one.
+        let text = match post.iter().position(|&byte| byte == b']') {
+            Some(end) if post.starts_with(b"[") => post[end + 1..].trim_ascii_start(),
+            _ => post,
+        };
+        text.starts_with(SHORT_BTD.as_bytes())
+    })
 }
 
 /// The names of one taxid: `SSeqDBTaxInfo` (seqdb.hpp). The names are bytes as
@@ -206,7 +233,7 @@ pub enum TaxLookup {
     /// index or not in it): the caller's `info.taxid` is not set.
     NotInIndex,
     /// False after the search found it (`info.taxid` is set to `tax_id`; seqdbtax.cpp:258-259): the
-    /// offset error of the last entry, a record of no positive size or not of four fields.
+    /// last entry of a `taxdb.btd` that is too short, a record of no positive size or not of four fields.
     Unnamed,
     /// True: the names.
     Named(TaxNames),
@@ -400,9 +427,8 @@ impl TaxDb {
     /// returns true, `Ok(None)` when it returns false (the taxid is not in the
     /// database, the record is not of four fields, the database is missing).
     ///
-    /// The `ERR_POST` texts NCBI writes during this lookup are appended to
-    /// `messages` (only [`MSG_OFFSET_ERROR`]; those of opening are in
-    /// [`Self::open_messages`]). A record that ends after the file is padded with
+    /// The text of this lookup is appended to `messages` (only LOSAT's warning
+    /// [`SHORT_BTD`]; those of opening are in [`Self::open_messages`]). A record that ends after the file is padded with
     /// zero bytes up to the end of a 4096-byte page, as NCBI's mapping is. Err: a
     /// record of an empty `taxdb.btd` (NCBI faults), and a record past the
     /// mapping before its third tab ([`TaxLookup::into_names`]).
@@ -461,7 +487,15 @@ impl TaxDb {
             // Last index is special...
             let end = files.data.len() as u32;
             if end < begin_data {
-                messages.push(MSG_OFFSET_ERROR.to_string());
+                // NCBI's `ERR_POST` "Offset error at end of taxdb file.", once a run and in LOSAT's
+                // words (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`, `LazyTaxDb::warn_once`).
+                messages.push(format!(
+                    "{SHORT_BTD}: the last entry of {} begins past the end of {}, so taxid {tax_id} \
+                     gets no names. Download taxdb.tar.gz again and put both files in place \
+                     together.",
+                    files.index.path().display(),
+                    files.data.path().display(),
+                ));
                 return Ok(TaxLookup::Unnamed);
             }
             end
@@ -521,13 +555,13 @@ impl TaxDb {
         self.files.as_ref().map_or(0, |files| files.count as u64)
     }
 
-    /// The taxid whose lookup writes [`MSG_OFFSET_ERROR`] ([`Self::names`]): the last entry's,
-    /// when its offset is past the end of `taxdb.btd` and the search for its taxid ends on it (in
-    /// an index that is not sorted the search may end elsewhere). `None` when no lookup writes the
-    /// message, and for a database NCBI treats as missing. No other lookup writes a text (those of
-    /// opening are [`Self::open_messages`]), and this one writes it at every lookup of the taxid.
+    /// The taxid whose lookup gives the warning of a `taxdb.btd` shorter than `taxdb.bti` says
+    /// ([`Self::lookup`]): the last entry's, when its offset is past the end of `taxdb.btd` and the
+    /// search for its taxid ends on it (in an index that is not sorted the search may end
+    /// elsewhere). `None` when no lookup gives it, and for a database NCBI treats as missing. No
+    /// other lookup writes a text (those of opening are [`Self::open_messages`]).
     /// Err: a read error, or the lookup of that taxid faults (an empty `taxdb.btd`).
-    pub fn offset_error_taxid(&self) -> Result<Option<i32>, SeqDbError> {
+    pub fn short_btd_taxid(&self) -> Result<Option<i32>, SeqDbError> {
         let Some(files) = &self.files else {
             return Ok(None);
         };
@@ -538,10 +572,7 @@ impl TaxDb {
         }
         let mut messages = Vec::new();
         self.lookup(taxid, &mut messages)?;
-        Ok(messages
-            .iter()
-            .any(|message| message == MSG_OFFSET_ERROR)
-            .then_some(taxid))
+        Ok((!messages.is_empty()).then_some(taxid))
     }
 
     // No NCBI counterpart: LOSAT's check, from the index alone, of whether `lookup` (the port of
@@ -593,8 +624,8 @@ impl TaxDb {
 
     /// Whether NCBI maps `taxdb.btd` as a null pointer (an empty file): a lookup that reads a
     /// record faults ([`Self::lookup`]). Only then can a lookup whose names reach no output (the
-    /// texts of a `GetBioseq`) fail; otherwise it writes at most the offset error of
-    /// [`Self::offset_error_taxid`].
+    /// texts of a `GetBioseq`) fail; otherwise it gives at most the warning of
+    /// [`Self::short_btd_taxid`].
     pub fn maps_null(&self) -> bool {
         self.files
             .as_ref()
@@ -791,6 +822,9 @@ pub struct LazyTaxDb {
     /// ([`LazyTaxDb::database`], and every read of the shared files, [`TaxDbFiles::database`]) open
     /// the database without taking them, so they stay for the first lookup.
     handed: std::sync::atomic::AtomicBool,
+    /// Whether a lookup of the run has given the warning of a short `taxdb.btd`
+    /// ([`LazyTaxDb::warn_once`]).
+    warned: std::sync::atomic::AtomicBool,
 }
 
 impl LazyTaxDb {
@@ -806,24 +840,35 @@ impl LazyTaxDb {
         Self {
             files,
             handed: std::sync::atomic::AtomicBool::new(false),
+            warned: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    /// Back to a handle that has handed over nothing: the next lookup takes the texts of opening,
-    /// as a new handle's first would (a run that searches the batches before a failed one again,
-    /// `algorithm::common::database::TaxdbRun::restart`). The database read is kept: a new handle
+    /// Back to a handle of which a lookup has taken the texts of opening where `handed`, and given
+    /// the warning of a short `taxdb.btd` where `warned`; else the next lookup does, as a new
+    /// handle's would (a run that searches the batches before a failed one again,
+    /// `algorithm::common::database::TaxdbRun::restart` and, from a query block's start, its
+    /// `restore`). The database read is kept: a new handle
     /// opens the same files to the same answers.
-    pub fn restart(&self) {
-        self.handed
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Back to a handle whose lookups have taken the texts of opening where `handed` (the mark of
-    /// [`LazyTaxDb::handed`] at a query block's start, `algorithm::common::database::
-    /// TaxdbRun::mark`), else to one that owes them, as [`LazyTaxDb::restart`].
-    pub fn restore_handed(&self, handed: bool) {
+    pub fn restart(&self, handed: bool, warned: bool) {
         self.handed
             .store(handed, std::sync::atomic::Ordering::Relaxed);
+        self.warned
+            .store(warned, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a lookup of the run has given the warning of a short `taxdb.btd`: once a run, at the
+    /// first lookup of the taxid whose record begins past the end of the file.
+    pub fn warned(&self) -> bool {
+        self.warned.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Drops the texts of a lookup (`messages` from `before` on: only the warning of a short
+    /// `taxdb.btd`, [`TaxDb::lookup`]) where an earlier lookup of the run gave the warning.
+    fn warn_once(&self, messages: &mut Vec<String>, before: usize) {
+        if messages.len() > before && self.warned.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            messages.truncate(before);
+        }
     }
 
     /// Whether a lookup has taken the texts of opening, so that no later one does until
@@ -839,6 +884,12 @@ impl LazyTaxDb {
     pub fn swap_handed(&self, handed: bool) -> bool {
         self.handed
             .swap(handed, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [`LazyTaxDb::warned`], swapped as [`LazyTaxDb::swap_handed`] swaps the texts of opening.
+    pub fn swap_warned(&self, warned: bool) -> bool {
+        self.warned
+            .swap(warned, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Opens the database if no reader of its files has (`CTaxDBFileInfo`, at the first
@@ -874,15 +925,34 @@ impl LazyTaxDb {
         tax_id: i32,
         messages: &mut Vec<String>,
     ) -> Result<Option<TaxNames>, SeqDbError> {
-        self.open_into(Some(&mut *messages))?
-            .names(tax_id, messages)
+        let db = self.open_into(Some(&mut *messages))?;
+        let before = messages.len();
+        let names = db.names(tax_id, messages);
+        self.warn_once(messages, before);
+        names
+    }
+
+    /// [`LazyTaxDb::names`] without the texts of opening, which stay for the run's first lookup
+    /// ([`LazyTaxDb::database`]): `messages` takes the run's warning of a short `taxdb.btd` only.
+    pub fn names_of_opened(
+        &self,
+        tax_id: i32,
+        messages: &mut Vec<String>,
+    ) -> Result<Option<TaxNames>, SeqDbError> {
+        let before = messages.len();
+        let names = self.database()?.names(tax_id, messages);
+        self.warn_once(messages, before);
+        names
     }
 
     /// [`TaxDb::lookup`] through the lazily opened database, the texts as [`LazyTaxDb::names`]
     /// appends them.
     pub fn lookup(&self, tax_id: i32, messages: &mut Vec<String>) -> Result<TaxLookup, SeqDbError> {
-        self.open_into(Some(&mut *messages))?
-            .lookup(tax_id, messages)
+        let db = self.open_into(Some(&mut *messages))?;
+        let before = messages.len();
+        let lookup = db.lookup(tax_id, messages);
+        self.warn_once(messages, before);
+        lookup
     }
 
     /// The lazily opened database, for a read that is no lookup of NCBI's (a reader's own lookups,
@@ -941,9 +1011,7 @@ const TAX_CACHE_SLOTS: usize = 256;
 // NCBI's cache keeps the source of every lookup on the main thread, found or not (a
 // `CSeqDBException` of `GetTaxNames` counts as not found), so a volume asks the taxonomy database
 // again only where the slot of the taxid holds another one; on other threads it asks at every
-// load. The texts that a lookup writes come from `GetTaxNames` and so only where it is asked:
-// `algorithm::common::database::TaxdbRun` keeps that per volume for the texts of the loads (the
-// search's and the readers'). A lookup that faults (a record of an empty `taxdb.btd`, which NCBI
+// load. A lookup that faults (a record of an empty `taxdb.btd`, which NCBI
 // maps as a null pointer) or whose names NCBI reads past its mapping of the file (no defined
 // result) is refused at the first by the reader that writes them: there is nothing to keep.
 /// The sources' names that a reader of a database's Bioseqs looked up, by taxid: NCBI's taxonomy
@@ -955,8 +1023,7 @@ const TAX_CACHE_SLOTS: usize = 256;
 /// It keeps only a lookup that found its answer without writing a text and without an error,
 /// which every later lookup of that taxid gives again (`TaxDb::names` reads nothing else). A
 /// lookup that writes a text (those of opening the database, which come with the first lookup;
-/// the offset error of the last entry) or fails is asked again each time, as NCBI writes the
-/// offset error at each lookup where it asks: the texts are those of the loads, which
+/// LOSAT's warning of a short `taxdb.btd`) or fails is asked again each time: the texts are those of the loads, which
 /// `algorithm::common::database::TaxdbRun` writes for the search and the readers alike, and the
 /// readers' lookups of names leave them out. So its answers do not depend on what it holds, and
 /// it holds at most 256 of them (nothing until the first lookup).
@@ -996,4 +1063,4 @@ impl TaxCache {
 
 #[cfg(test)]
 #[path = "taxdb_tests.rs"]
-mod tests;
+pub(crate) mod tests;

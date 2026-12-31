@@ -4469,9 +4469,11 @@ fn write_round_epilogs(
         .first()
         .is_some_and(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt));
     // The domain section's `Hit`s of the report come first, in the domain database's walk; one
-    // that throws fails the report there, and none of its `-db` `Hit`s loads. Their loads write
-    // no text (`refuse_held_xml2_reports`: a domain database whose loads write texts is refused).
-    // Those of a report made before (`HeldCarry::made_first`) fail none (`epilog_held_loads`).
+    // that throws fails the report there, and none of its `-db` `Hit`s loads. LOSAT writes nothing
+    // of their loads here: a domain database whose loads write texts is refused
+    // (`refuse_held_xml2_reports`), and with a short `taxdb.btd`, whose one warning is no such
+    // text, the run may lack that warning. Those of a report made before (`HeldCarry::made_first`)
+    // fail none (`epilog_held_loads`).
     let make_held = || -> Result<_> {
         let domain_failure = match args.delta.as_deref().and_then(super::DeltaRun::opened_side) {
             Some(side) if !ends.domain_held.hits.is_empty() => {

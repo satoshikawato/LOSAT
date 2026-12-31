@@ -23,57 +23,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::format_bodies::archive::{
+    back_translate, base_subject, file, random_proteins, PROGRAMS,
+};
 use crate::library_examples::example_binary;
-
-/// Without the caller's experiment switches (`LOSAT_X_*`) and NCBI's variables that change a
-/// search (`tests/search_environment.rs`); `LOSAT_BLASTX_WORKER_LOG` stays, which a build with
-/// every feature needs once it starts a pool.
-fn clear_environment(command: &mut Command) {
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT"
-                    | "BATCH_SIZE"
-                    | "BL2SEQ_LEGACY"
-                    | "BLASTDB"
-                    | "CHUNK_SIZE"
-                    | "OLD_FSC"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-}
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/fasta_input")
-        .join(name)
-}
-
-/// The five programs: the kind of their queries and of their subjects.
-const PROGRAMS: [(&str, &str, &str); 5] = [
-    ("blastn", "nuc", "nuc"),
-    ("blastp", "prot", "prot"),
-    ("blastx", "nuc", "prot"),
-    ("tblastn", "prot", "nuc"),
-    ("tblastx", "nuc", "nuc"),
-];
-
-fn extension(kind: &str) -> &'static str {
-    if kind == "prot" {
-        "faa"
-    } else {
-        "fa"
-    }
-}
-
-fn file(name: &str, kind: &str) -> PathBuf {
-    fixture(&format!("{name}.{kind}.{}", extension(kind)))
-}
+use crate::support::{clean, losat, scratch, LosatCommand};
 
 /// The batch size of one record a batch.
 fn each(kind: &str) -> &'static str {
@@ -81,27 +35,6 @@ fn each(kind: &str) -> &'static str {
         "50"
     } else {
         "100"
-    }
-}
-
-/// A temporary directory of this test, removed at its end.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-outfmt13-16-titles-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create the temporary directory");
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -170,18 +103,15 @@ fn search(
     env: &[(&str, &str)],
     threads: &str,
 ) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    clear_environment(&mut command);
+    let mut command = losat();
     command
         .arg(program)
         .arg("-query")
         .arg(query)
         .arg("-subject")
         .arg(subject)
-        .args(["-num_threads", threads]);
-    for (name, value) in env {
-        command.env(name, value);
-    }
+        .args(["-num_threads", threads])
+        .vars(env);
     command
 }
 
@@ -287,31 +217,28 @@ const READER_ERROR: &str = "LOSAT query error: CFastaReader: Near line";
 
 #[test]
 fn the_title_of_the_report_that_ncbi_holds_back_and_never_writes_is_not_refused() {
-    let dir = TempDir::new("held");
+    let dir = scratch("outfmt13_16_titles_held");
     for (program, query_kind, subject_kind) in PROGRAMS {
         let each = each(query_kind);
-        let subject = fixture(&format!(
-            "base.s.{subject_kind}.{}",
-            extension(subject_kind)
-        ));
+        let subject = base_subject(subject_kind);
         let late = file("batch_title_late", query_kind);
         // Record 1's title cannot be made: its report is written when record 2's results arrive.
         let first = with_title(
-            &dir.0,
+            &dir,
             &format!("{program}.first"),
             &file("batch_title_first", query_kind),
             0,
         );
         // Record 2's title (the second subject of `batch_title.s` as a query), a later record.
         let later = with_title(
-            &dir.0,
+            &dir,
             &format!("{program}.later"),
             &file("batch_title.s", query_kind),
             1,
         );
         let queries = Records::of(query_kind);
         let last = write(
-            &dir.0,
+            &dir,
             &format!("{program}.last"),
             &format!(">qa plain\n{}\n>{PUNCTUATION}\n{}\n", queries.a, queries.b),
         );
@@ -323,14 +250,14 @@ fn the_title_of_the_report_that_ncbi_holds_back_and_never_writes_is_not_refused(
                 let result = run(
                     search(program, &late, &subject, &[("BATCH_SIZE", each)], threads),
                     outfmt,
-                    &dir.0,
+                    &dir,
                 );
                 not_refused(&what("late each"), &result, outfmt, 1, READER_ERROR, 4);
                 // Record 1's report is written when record 2's results arrive.
                 let result = run(
                     search(program, &first, &subject, &[("BATCH_SIZE", each)], threads),
                     outfmt,
-                    &dir.0,
+                    &dir,
                 );
                 refused_where_made(program, &what("first each"), &result, outfmt, 0);
                 // Without an error: record 2's report (`batch_title.s` read as the query) is
@@ -338,7 +265,7 @@ fn the_title_of_the_report_that_ncbi_holds_back_and_never_writes_is_not_refused(
                 let result = run(
                     search(program, &later, &subject, &[("BATCH_SIZE", each)], threads),
                     outfmt,
-                    &dir.0,
+                    &dir,
                 );
                 refused_where_made(
                     program,
@@ -350,7 +277,7 @@ fn the_title_of_the_report_that_ncbi_holds_back_and_never_writes_is_not_refused(
                 let result = run(
                     search(program, &last, &subject, &[("BATCH_SIZE", each)], threads),
                     outfmt,
-                    &dir.0,
+                    &dir,
                 );
                 refused_where_made(
                     program,
@@ -364,55 +291,6 @@ fn the_title_of_the_report_that_ncbi_holds_back_and_never_writes_is_not_refused(
     }
 }
 
-/// `count` proteins of `length` residues (without X or a stop) from a fixed linear congruential
-/// generator, so that each hits only itself.
-fn random_proteins(count: usize, length: usize) -> Vec<String> {
-    const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-    let mut state: u64 = 20_261_111;
-    (0..count)
-        .map(|_| {
-            (0..length)
-                .map(|_| {
-                    state = state
-                        .wrapping_mul(6_364_136_223_846_793_005)
-                        .wrapping_add(1_442_695_040_888_963_407);
-                    RESIDUES[(state >> 33) as usize % RESIDUES.len()] as char
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// One codon of each residue of `protein`.
-fn back_translate(protein: &str) -> String {
-    protein
-        .chars()
-        .map(|residue| match residue {
-            'A' => "GCT",
-            'C' => "TGT",
-            'D' => "GAT",
-            'E' => "GAA",
-            'F' => "TTT",
-            'G' => "GGT",
-            'H' => "CAT",
-            'I' => "ATT",
-            'K' => "AAA",
-            'L' => "CTG",
-            'M' => "ATG",
-            'N' => "AAT",
-            'P' => "CCG",
-            'Q' => "CAG",
-            'R' => "CGT",
-            'S' => "TCT",
-            'T' => "ACC",
-            'V' => "GTT",
-            'W' => "TGG",
-            'Y' => "TAT",
-            _ => unreachable!("a residue of `random_proteins`"),
-        })
-        .collect()
-}
-
 /// The records of the tests below, as `kind` (`prot` or `nuc`) writes them: `a` and `b` (120
 /// residues each, or their 360 nucleotides) hit only themselves; `$` is a data line that NCBI's
 /// reader refuses (`READER_ERROR`).
@@ -423,7 +301,7 @@ struct Records {
 
 impl Records {
     fn of(kind: &str) -> Self {
-        let proteins = random_proteins(2, 120);
+        let proteins = random_proteins(20_261_111, 2, 120);
         let letters = |protein: &str| {
             if kind == "prot" {
                 protein.to_string()
@@ -476,19 +354,19 @@ fn with_title(dir: &Path, name: &str, fixture: &Path, record: usize) -> PathBuf 
 
 #[test]
 fn a_subject_title_that_only_the_held_report_shows_is_not_refused() {
-    let dir = TempDir::new("subject");
+    let dir = scratch("outfmt13_16_titles_subject");
     for (program, query_kind, subject_kind) in PROGRAMS {
         let each = each(query_kind);
         let (queries, subjects) = (Records::of(query_kind), Records::of(subject_kind));
         // Subject s2's title cannot be written; only query b hits s2.
         let subject = write(
-            &dir.0,
+            &dir,
             &format!("{program}.s"),
             &format!(">s1 plain\n{}\n>s2 caf\u{e9}\n{}\n", subjects.a, subjects.b),
         );
         // The same subjects with a title that NCBI cannot make, for the report that is written.
         let punctuation_subject = write(
-            &dir.0,
+            &dir,
             &format!("{program}.sp"),
             &format!(
                 ">s1 plain\n{}\n>{PUNCTUATION}\n{}\n",
@@ -496,12 +374,12 @@ fn a_subject_title_that_only_the_held_report_shows_is_not_refused() {
             ),
         );
         let held = write(
-            &dir.0,
+            &dir,
             &format!("{program}.held"),
             &format!(">qa plain\n{}\n>qb plain\n{}\n{STOP}", queries.a, queries.b),
         );
         let written = write(
-            &dir.0,
+            &dir,
             &format!("{program}.written"),
             &format!(">qb plain\n{}\n>qa plain\n{}\n{STOP}", queries.b, queries.a),
         );
@@ -513,7 +391,7 @@ fn a_subject_title_that_only_the_held_report_shows_is_not_refused() {
                 let mut command =
                     search(program, &held, &subject, &[("BATCH_SIZE", each)], threads);
                 command.args(["-evalue", "1e-10"]);
-                let result = run(command, outfmt, &dir.0);
+                let result = run(command, outfmt, &dir);
                 not_refused(&what("held"), &result, outfmt, 1, READER_ERROR, 1);
                 // Query b's report is written when query a's results arrive.
                 let mut command = search(
@@ -524,7 +402,7 @@ fn a_subject_title_that_only_the_held_report_shows_is_not_refused() {
                     threads,
                 );
                 command.args(["-evalue", "1e-10"]);
-                let result = run(command, outfmt, &dir.0);
+                let result = run(command, outfmt, &dir);
                 refused_where_made(program, &what("written"), &result, outfmt, 0);
             }
         }
@@ -535,18 +413,15 @@ const NO_DATA: &str = "LOSAT engine error: Warning: Sequence contains no data";
 
 #[test]
 fn the_title_before_a_last_batch_without_letters_is_not_refused() {
-    let dir = TempDir::new("lastempty");
+    let dir = scratch("outfmt13_16_titles_lastempty");
     for (program, query_kind, subject_kind) in PROGRAMS {
         let each = each(query_kind);
-        let subject = fixture(&format!(
-            "base.s.{subject_kind}.{}",
-            extension(subject_kind)
-        ));
+        let subject = base_subject(subject_kind);
         let queries = Records::of(query_kind);
         // The last batch has no letters: NCBI fails it, and the report of qb before it is held
         // back and never written.
         let query = write(
-            &dir.0,
+            &dir,
             &format!("{program}.q"),
             &format!(
                 ">qa plain\n{}\n>qb caf\u{e9}\n{}\n>qc no letters\n",
@@ -559,7 +434,7 @@ fn the_title_before_a_last_batch_without_letters_is_not_refused() {
                 let result = run(
                     search(program, &query, &subject, &[("BATCH_SIZE", each)], threads),
                     outfmt,
-                    &dir.0,
+                    &dir,
                 );
                 not_refused(&what, &result, outfmt, 3, NO_DATA, 1);
             }
@@ -577,7 +452,7 @@ fn the_title_before_a_last_batch_without_letters_is_not_refused() {
                     "1",
                 ),
                 outfmt,
-                &dir.0,
+                &dir,
             );
             let what = format!("{program} title in the failing batch, outfmt {outfmt}");
             let written = if outfmt == "5" { 4 } else { 3 };
@@ -595,16 +470,13 @@ fn the_title_before_a_last_batch_without_letters_is_not_refused() {
 #[test]
 fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_byte() {
     let example = example_binary("library_command_line");
-    let dir = TempDir::new("library");
+    let dir = scratch("outfmt13_16_titles_library");
     for (program, query_kind, subject_kind) in PROGRAMS {
         let each = each(query_kind);
-        let base = fixture(&format!(
-            "base.s.{subject_kind}.{}",
-            extension(subject_kind)
-        ));
+        let base = base_subject(subject_kind);
         let (queries, subjects) = (Records::of(query_kind), Records::of(subject_kind));
         let lastempty = write(
-            &dir.0,
+            &dir,
             &format!("{program}.lastempty"),
             &format!(
                 ">qa plain\n{}\n>qb caf\u{e9}\n{}\n>qc no letters\n",
@@ -612,7 +484,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
             ),
         );
         let bad_subject = write(
-            &dir.0,
+            &dir,
             &format!("{program}.s"),
             &format!(
                 ">s1 plain\n{}\n>{PUNCTUATION}\n{}\n",
@@ -620,13 +492,13 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
             ),
         );
         let clean = write(
-            &dir.0,
+            &dir,
             &format!("{program}.clean"),
             &format!(">qa plain\n{}\n>qb plain\n{}\n", queries.a, queries.b),
         );
         let library = |query: &Path, subject: &Path, outfmt: &str| {
             let mut command = Command::new(&example);
-            clear_environment(&mut command);
+            clean(&mut command);
             command
                 .arg(program)
                 .arg("-query")
@@ -635,7 +507,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
                 .arg(subject)
                 .args(["-num_threads", "1"])
                 .env("BATCH_SIZE", each);
-            run(command, outfmt, &dir.0)
+            run(command, outfmt, &dir)
         };
         for outfmt in ["15", "16"] {
             let what = |case: &str| format!("library {program} {case} outfmt {outfmt}");
@@ -649,7 +521,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
             );
             // The second batch's title, written in the epilog.
             let later = with_title(
-                &dir.0,
+                &dir,
                 &format!("{program}.later"),
                 &file("batch_title.s", query_kind),
                 1,
@@ -685,7 +557,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
 #[test]
 fn a_library_call_with_outfmt_5_fails_as_its_first_format_alone_at_the_held_title() {
     use losat::api::{read_inputs, run, validate, Inputs, Program};
-    let proteins = random_proteins(3, 10_000);
+    let proteins = random_proteins(20_261_111, 3, 10_000);
     let query = format!(
         ">qa plain\n{}\n>{PUNCTUATION}\n{}\n>qc no letters\n",
         proteins[0], proteins[1]

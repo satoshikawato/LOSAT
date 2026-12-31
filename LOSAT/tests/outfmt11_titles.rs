@@ -33,58 +33,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub use crate::format_bodies::archive::{assert_missing_database, assert_replaced};
+use crate::format_bodies::archive::{
+    back_translate, base_subject, file, random_proteins, PROGRAMS,
+};
 use crate::library_examples::example_binary;
-
-/// Without the caller's experiment switches (`LOSAT_X_*`) and NCBI's variables that change a
-/// search (`tests/search_environment.rs`); `LOSAT_BLASTX_WORKER_LOG` stays, which a build with
-/// every feature needs once it starts a pool.
-fn clear_environment(command: &mut Command) {
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT"
-                    | "BATCH_SIZE"
-                    | "BL2SEQ_LEGACY"
-                    | "BLASTDB"
-                    | "CHUNK_SIZE"
-                    | "OLD_FSC"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-}
-
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    clear_environment(&mut command);
-    command
-}
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/fasta_input")
-        .join(name)
-}
-
-/// The five programs: the kind of their queries and of their subjects.
-const PROGRAMS: [(&str, &str, &str); 5] = [
-    ("blastn", "nuc", "nuc"),
-    ("blastp", "prot", "prot"),
-    ("blastx", "nuc", "prot"),
-    ("tblastn", "prot", "nuc"),
-    ("tblastx", "nuc", "nuc"),
-];
-
-fn file(name: &str, kind: &str) -> PathBuf {
-    fixture(&format!(
-        "{name}.{kind}.{}",
-        if kind == "prot" { "faa" } else { "fa" }
-    ))
-}
+use crate::support::{clean, losat, merged_in_file, scratch, write_fasta};
+use crate::support::{LosatCommand, Run};
 
 /// The batch sizes of one record a batch and of two (`each`, `two`).
 fn sizes(kind: &str) -> (&'static str, &'static str) {
@@ -95,88 +50,21 @@ fn sizes(kind: &str) -> (&'static str, &'static str) {
     }
 }
 
-struct Run {
-    status: Option<i32>,
-    stdout: Vec<u8>,
-    stderr: String,
-}
-
 fn run(program: &str, query: &Path, subject: &Path, env: &[(&str, &str)], threads: &str) -> Run {
-    let mut command = losat();
-    command
+    losat()
         .arg(program)
-        .args(["-query"])
+        .arg("-query")
         .arg(query)
         .arg("-subject")
-        .arg(subject);
-    command.args(["-outfmt", "11", "-num_threads", threads]);
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    let output = command.output().expect("losat runs");
-    Run {
-        status: output.status.code(),
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
-}
-
-/// A title with `café` (`utf8`: the bytes 0xC3 0xA9) or with DEL (`del`: 0x7F) in a text archive
-/// is written as NCBI writes it (line RG item K4b; the other outfmt 11 tests call this): the
-/// archive holds `#` for each byte and standard error one `Error: (803.7)` / `Bad char` report
-/// for each byte, with the string. NCBI's bytes are frozen in `tests/archive_replaced/`.
-pub fn assert_replaced(kind: &str, output: &std::process::Output, label: &str) {
-    let (written, bytes): (&str, &[&str]) = if kind == "utf8" {
-        ("caf##", &["0xC3", "0xA9"])
-    } else {
-        ("ti#tle", &["0x7F"])
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stdout.contains(written),
-        "{label}: no `{written}` in the archive"
-    );
-    assert_eq!(
-        stderr.matches("Bad char [").count(),
-        bytes.len(),
-        "{label}: reports: {stderr}"
-    );
-    for byte in bytes {
-        assert!(
-            stderr.contains(&format!("Bad char [{byte}] in string at line ")),
-            "{label}: {stderr}"
-        );
-    }
-    assert!(
-        stderr.contains("Error: (803.7) ["),
-        "{label}: no report: {stderr}"
-    );
-    assert!(
-        !stderr.contains("cannot write as NCBI does") && !stderr.contains("visible ASCII"),
-        "{label}: refused: {stderr}"
-    );
-}
-
-/// A `-db` name with a byte that the stream replaces names a database that does not exist: the
-/// error archive and the error line of any missing database (status 2), not a refusal of the name.
-pub fn assert_missing_database(output: &std::process::Output, label: &str) {
-    assert_eq!(output.status.code(), Some(2), "{label}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.starts_with("LOSAT database error: No alias or index file found for"),
-        "{label}: {stderr}"
-    );
-    assert!(
-        output.stdout.starts_with(b"Blast4-archive ::= {"),
-        "{label}: standard output"
-    );
-    assert!(!stderr.contains("-db name"), "{label}: {stderr}");
+        .arg(subject)
+        .args(["-outfmt", "11", "-num_threads", threads])
+        .vars(env)
+        .run()
 }
 
 /// The standard output, standard error and exit status of two runs are the same.
 fn same(what: &str, left: &Run, right: &Run) {
-    assert_eq!(left.status, right.status, "{what}: status");
+    assert_eq!(left.code, right.code, "{what}: status");
     assert!(
         left.stdout == right.stdout,
         "{what}: standard output ({} and {} bytes)",
@@ -297,13 +185,6 @@ fn cases<'a>(
     ]
 }
 
-fn base_subject(subject_kind: &str) -> PathBuf {
-    fixture(&format!(
-        "base.s.{subject_kind}.{}",
-        if subject_kind == "prot" { "faa" } else { "fa" }
-    ))
-}
-
 #[test]
 fn blastx_subject_writes_the_titles_of_the_batches_that_ncbi_completes() {
     let (_, query_kind, subject_kind) = PROGRAMS[2];
@@ -317,7 +198,7 @@ fn blastx_subject_writes_the_titles_of_the_batches_that_ncbi_completes() {
         assert_eq!(*name, expected);
         let what = |threads: &str| format!("blastx {name} threads {threads}");
         let one = run("blastx", query, subject, env, "1");
-        assert_eq!(one.status, Some(status), "{}: {}", what("1"), one.stderr);
+        assert_eq!(one.code, Some(status), "{}: {}", what("1"), one.stderr);
         assert_eq!(titles(&one), (written, 2 * written), "{}", what("1"));
         assert!(
             !one.stderr.contains("cannot write as NCBI does"),
@@ -380,7 +261,7 @@ fn the_library_writes_the_command_lines_bytes() {
     let example = example_binary("library_command_line");
     let library = |program: &str, query: &Path, subject: &Path, env: &[(&str, &str)]| -> Run {
         let mut command = Command::new(&example);
-        clear_environment(&mut command);
+        clean(&mut command);
         command
             .arg(program)
             .arg("-query")
@@ -388,15 +269,7 @@ fn the_library_writes_the_command_lines_bytes() {
             .arg("-subject")
             .arg(subject);
         command.args(["-outfmt", "11", "-num_threads", "1"]);
-        for (name, value) in env {
-            command.env(name, value);
-        }
-        let output = command.output().expect("the example runs");
-        Run {
-            status: output.status.code(),
-            stdout: output.stdout,
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        }
+        command.vars(env).run()
     };
     // The cases whose command line meets no reader error.
     const NO_READER_ERROR: [&str; 5] = [
@@ -425,10 +298,10 @@ fn the_library_writes_the_command_lines_bytes() {
             let line = run(program, &query, &subject, &env, "1");
             let api = library(program, &query, &subject, &env);
             assert_eq!(
-                api.status,
-                Some(if line.status == Some(0) { 0 } else { 1 }),
+                api.code,
+                Some(if line.code == Some(0) { 0 } else { 1 }),
                 "{what}: status ({:?} on the command line), stderr {}",
-                line.status,
+                line.code,
                 api.stderr
             );
             assert!(
@@ -442,110 +315,25 @@ fn the_library_writes_the_command_lines_bytes() {
     }
 }
 
-/// A temporary directory of this test, removed at its end.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-outfmt11-titles-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create the temporary directory");
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// `count` proteins of `length` residues (without X or a stop) from a fixed linear congruential
-/// generator, so that each hits only itself.
-fn random_proteins(count: usize, length: usize) -> Vec<String> {
-    const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-    let mut state: u64 = 20_261_108;
-    (0..count)
-        .map(|_| {
-            (0..length)
-                .map(|_| {
-                    state = state
-                        .wrapping_mul(6_364_136_223_846_793_005)
-                        .wrapping_add(1_442_695_040_888_963_407);
-                    RESIDUES[(state >> 33) as usize % RESIDUES.len()] as char
-                })
-                .collect()
-        })
-        .collect()
-}
-
-/// One codon of each residue of `protein`.
-fn back_translate(protein: &str) -> String {
-    protein
-        .chars()
-        .map(|residue| match residue {
-            'A' => "GCT",
-            'C' => "TGT",
-            'D' => "GAT",
-            'E' => "GAA",
-            'F' => "TTT",
-            'G' => "GGT",
-            'H' => "CAT",
-            'I' => "ATT",
-            'K' => "AAA",
-            'L' => "CTG",
-            'M' => "ATG",
-            'N' => "AAT",
-            'P' => "CCG",
-            'Q' => "CAG",
-            'R' => "CGT",
-            'S' => "TCT",
-            'T' => "ACC",
-            'V' => "GTT",
-            'W' => "TGG",
-            'Y' => "TAT",
-            _ => unreachable!("a residue of `random_proteins`"),
-        })
-        .collect()
-}
-
-/// Writes the FASTA file `path` of the records `(id, title, sequence)`.
-fn write_fasta(path: &Path, records: &[(&str, String, String)]) {
-    let text: String = records
-        .iter()
-        .map(|(id, title, sequence)| format!(">{id} {title}\n{sequence}\n"))
-        .collect();
-    std::fs::write(path, text).expect("write a FASTA file");
-}
-
 /// The version 4 database `name` of the sequences `sequences` (`s0`, `s1`, ...) made by
 /// `LOSAT makeblastdb` in `dir`, without its header file (`.phr` or `.nhr`).
 fn database_without_headers(dir: &Path, name: &str, dbtype: &str, sequences: &[String]) -> PathBuf {
     let fasta = dir.join(format!("{name}.fa"));
     let ids = ["s0", "s1", "s2"];
-    let records: Vec<(&str, String, String)> = sequences
+    let records: Vec<(String, &String)> = sequences
         .iter()
         .enumerate()
-        .map(|(index, sequence)| (ids[index], format!("subject {index}"), sequence.clone()))
+        .map(|(index, sequence)| (format!("{} subject {index}", ids[index]), sequence))
         .collect();
-    write_fasta(&fasta, &records);
+    write_fasta(fasta.clone(), &records, usize::MAX);
     let db = dir.join(name);
-    let output = losat()
+    losat()
         .arg("makeblastdb")
         .arg("-in")
         .arg(&fasta)
         .args(["-dbtype", dbtype, "-blastdb_version", "4", "-out"])
         .arg(&db)
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .ok();
     let headers = dir.join(format!("{name}.{}hr", &dbtype[..1]));
     std::fs::remove_file(&headers).expect("remove the header file");
     db
@@ -567,14 +355,14 @@ fn database_without_headers(dir: &Path, name: &str, dbtype: &str, sequences: &[S
 /// caller).
 #[test]
 fn a_title_in_the_batch_that_a_missing_header_file_fails_is_not_written() {
-    let dir = TempDir::new("nohdr");
-    let proteins = random_proteins(2, 150);
+    let dir = scratch("outfmt11_titles_nohdr");
+    let proteins = random_proteins(20_261_108, 2, 150);
     let nucleotides: Vec<String> = proteins
         .iter()
         .map(|protein| back_translate(protein))
         .collect();
-    let protein_db = database_without_headers(&dir.0, "sp", "prot", &proteins);
-    let nucleotide_db = database_without_headers(&dir.0, "sn", "nucl", &nucleotides);
+    let protein_db = database_without_headers(&dir, "sp", "prot", &proteins);
+    let nucleotide_db = database_without_headers(&dir, "sn", "nucl", &nucleotides);
     // The query files of each kind: `café` on no record, on u1 (the first batch) or on q3 (the
     // batch that fails).
     let query = |kind: &str, bad: &str| -> PathBuf {
@@ -594,17 +382,16 @@ fn a_title_in_the_batch_that_a_missing_header_file_fails_is_not_written() {
         // A hyphen in the middle of q3: the reader warns and ignores it.
         let (head, tail) = hits[0].split_at(hits[0].len() / 2);
         let hyphened = format!("{head}-{tail}");
-        let path = dir.0.join(format!("q.{kind}.{bad}.fa"));
         write_fasta(
-            &path,
+            dir.join(format!("q.{kind}.{bad}.fa")),
             &[
-                ("u1", title("u1"), unsearched.clone()),
-                ("u2", title("u2"), unsearched),
-                ("q3", title("q3"), hyphened),
-                ("q4", title("q4"), hits[1].clone()),
+                (format!("u1 {}", title("u1")), unsearched.clone()),
+                (format!("u2 {}", title("u2")), unsearched),
+                (format!("q3 {}", title("q3")), hyphened),
+                (format!("q4 {}", title("q4")), hits[1].clone()),
             ],
-        );
-        path
+            usize::MAX,
+        )
     };
     let example = example_binary("library_command_line");
     for (program, query_kind, subject_kind) in PROGRAMS {
@@ -619,7 +406,7 @@ fn a_title_in_the_batch_that_a_missing_header_file_fails_is_not_written() {
             let command = |bad: &str| -> Command {
                 let mut command = if arm == "library" {
                     let mut command = Command::new(&example);
-                    clear_environment(&mut command);
+                    clean(&mut command);
                     command
                 } else {
                     losat()
@@ -635,34 +422,22 @@ fn a_title_in_the_batch_that_a_missing_header_file_fails_is_not_written() {
                     .env("BATCH_SIZE", batch_size);
                 command
             };
-            let search = |bad: &str| -> Run {
-                let output = command(bad).output().expect("losat runs");
-                Run {
-                    status: output.status.code(),
-                    stdout: output.stdout,
-                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-                }
-            };
+            let search = |bad: &str| -> Run { command(bad).run() };
             // Standard output and standard error into one file, as `2>&1` writes them.
             let merged = |bad: &str| -> Vec<u8> {
-                let path = dir.0.join(format!("merged.{program}.{arm}.{bad}"));
-                let file = std::fs::File::create(&path).expect("create the merged output");
-                let status = command(bad)
-                    .stdout(file.try_clone().expect("clone the merged output"))
-                    .stderr(file)
-                    .status()
-                    .expect("losat runs");
+                let path = dir.join(format!("merged.{program}.{arm}.{bad}"));
+                let (code, bytes) = merged_in_file(&mut command(bad), &path);
                 assert!(
-                    !status.success(),
+                    code != Some(0),
                     "{program} {bad} ({arm}): the run succeeded"
                 );
-                std::fs::read(&path).expect("read the merged output")
+                bytes
             };
             let clean = search("none");
             // The library API ends a failure with status 1.
             let status = if arm == "library" { 1 } else { 2 };
             assert_eq!(
-                clean.status,
+                clean.code,
                 Some(status),
                 "{}: {}",
                 what("no title"),
@@ -693,8 +468,8 @@ fn a_title_in_the_batch_that_a_missing_header_file_fails_is_not_written() {
             for bad in ["q3", "q4"] {
                 let failed = search(bad);
                 assert_eq!(
-                    (failed.status, &failed.stdout, &failed.stderr),
-                    (clean.status, &clean.stdout, &clean.stderr),
+                    (failed.code, &failed.stdout, &failed.stderr),
+                    (clean.code, &clean.stdout, &clean.stderr),
                     "{}: a title in the batch that fails, or after it, changed the run",
                     what(bad)
                 );
@@ -707,7 +482,7 @@ fn a_title_in_the_batch_that_a_missing_header_file_fails_is_not_written() {
                 }
             }
             let first = search("u1");
-            assert_eq!(first.status, clean.status, "{}: status", what("u1"));
+            assert_eq!(first.code, clean.code, "{}: status", what("u1"));
             assert_eq!(titles(&first), (1, 2), "{}: {}", what("u1"), first.stderr);
         }
     }

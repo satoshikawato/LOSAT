@@ -7,72 +7,27 @@
 //! in that directory with the environment of the case; `S/scripts/probe_of6.sh PART=F`).
 //!
 //! The one difference from NCBI's bytes is the CL tag of the `@PG` line (LOSAT writes its own command
-//! line, DECISIONS 7): both sides are compared without it.
+//! line, DECISIONS 7): both sides are compared without it (`without_sam_cl`; the rule of
+//! `db_search_fixtures.py strip_sam_cl`).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:186-327 (the formatter is a local of
 //! the `try` block that holds the batch loop), c++/src/objtools/format/sam_formatter.cpp:313-316
 //! (`~CSAM_Formatter` flushes the document).
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
 
-mod temp_support;
-use temp_support::{expected_losat_bytes, home_and_worker_log, unique_dir, Finished, RunFiles};
+use crate::support::formats::{frozen_or_empty, run_in, THREADS};
+use crate::support::reports::{in_losat_words, without_sam_cl};
+use crate::support::{fixture, unique_dir};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt17")
+    fixture("outfmt17")
 }
 
-/// LOSAT with no `LOSAT_*`, `NCBI*` or `BLAST*` variable of the caller, an empty home, and `env`;
-/// with the home and the worker log, which are removed when the returned files are dropped (the
-/// log is kept when the test panics).
-fn command(env: &[(&str, &str)]) -> (Command, RunFiles) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") {
-            command.env_remove(name);
-        }
-    }
-    for name in ["BATCH_SIZE", "CHUNK_SIZE", "BLASTDB"] {
-        command.env_remove(name);
-    }
-    let files = home_and_worker_log(&mut command, "losat_outfmt17");
-    command.envs(env.iter().copied());
-    (command, files)
-}
-
-/// A run of LOSAT: its `Output`, which stays with the run's files until the caller drops it.
-fn run_in(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Finished<Output> {
-    let (mut command, files) = command(env);
-    let output = command
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    Finished::new(output, files)
-}
-
-/// The SAM document without the CL tag of its @PG line: the bytes from the `\tCL:` that follows
-/// `\n@PG\tID:0\tVN:2.17.0+` up to, not including, the first following `\tPN:blastn\n` (the rule
-/// of `db_search_fixtures.py strip_sam_cl`).
-fn without_cl(document: &[u8]) -> Vec<u8> {
-    let find = |needle: &[u8], from: usize| {
-        document[from..]
-            .windows(needle.len())
-            .position(|window| window == needle)
-            .map(|at| at + from)
-    };
-    let head: &[u8] = concat!("\n@PG\tID:0\tVN:LOSAT ", env!("CARGO_PKG_VERSION")).as_bytes();
-    let Some(at) = find(&[head, b"\tCL:"].concat(), 0) else {
-        return document.to_vec();
-    };
-    let start = at + head.len();
-    let Some(end) = find(b"\tPN:blastn\n", start + 4) else {
-        return document.to_vec();
-    };
-    [&document[..start], &document[end..]].concat()
+/// The frozen file `<name>.<extension>` of NCBI's run.
+fn frozen(name: &str, extension: &str) -> PathBuf {
+    fixtures().join(format!("{name}.{extension}"))
 }
 
 const SUBJECT: &str = "snucl.fna";
@@ -113,16 +68,15 @@ fn equals_frozen_in(
     for (format, tag) in [("17", "17"), ("17 SQ SR", "17SQSR")] {
         for &mode in modes {
             let name = format!("{stem}_{mode}_{tag}");
-            let expected =
-                frozen(&name, "out").unwrap_or_else(|| panic!("{name}: no frozen bytes"));
-            let expected_err = frozen(&name, "err").unwrap_or_default();
+            let expected = in_losat_words(&frozen(&name, "out"));
+            let expected_err = frozen_or_empty(&frozen(&name, "err"));
             assert_eq!(
-                String::from_utf8_lossy(&frozen(&name, "rc").unwrap()).trim(),
+                String::from_utf8_lossy(&in_losat_words(&frozen(&name, "rc"))).trim(),
                 rc.to_string(),
                 "{name}: the frozen status"
             );
             let [flag, value] = mode_args(mode, db);
-            for threads in ["1", "4", "8", "16"] {
+            for threads in THREADS {
                 for switch in [None, Some(("LOSAT_X_RPTSTREAM", "0"))] {
                     let mut vars = env.to_vec();
                     vars.extend(switch);
@@ -134,10 +88,10 @@ fn equals_frozen_in(
                     assert_eq!(output.status.code(), Some(rc), "{what}");
                     // The bytes, not a lossy text: a title's raw byte in a post must match.
                     assert!(
-                        without_cl(&output.stdout) == without_cl(&expected),
+                        without_sam_cl(&output.stdout) == without_sam_cl(&expected),
                         "{what}: stdout\n{}\nexpected\n{}",
-                        String::from_utf8_lossy(&without_cl(&output.stdout)),
-                        String::from_utf8_lossy(&without_cl(&expected))
+                        String::from_utf8_lossy(&without_sam_cl(&output.stdout)),
+                        String::from_utf8_lossy(&without_sam_cl(&expected))
                     );
                     assert!(
                         output.stderr == expected_err,
@@ -290,15 +244,15 @@ fn a_header_file_that_cannot_be_read_writes_nothing() {
     let dir = fixtures();
     for (format, tag) in [("17", "17"), ("17 SQ SR", "17SQSR")] {
         let name = format!("nophr_db_{tag}");
-        let expected = frozen(&name, "out").unwrap();
-        let expected_err = String::from_utf8(frozen(&name, "err").unwrap())
+        let expected = in_losat_words(&frozen(&name, "out"));
+        let expected_err = String::from_utf8(in_losat_words(&frozen(&name, "err")))
             .unwrap()
             .replace("@DIR@", dir.to_str().unwrap());
-        let rc: i32 = String::from_utf8_lossy(&frozen(&name, "rc").unwrap())
+        let rc: i32 = String::from_utf8_lossy(&in_losat_words(&frozen(&name, "rc")))
             .trim()
             .parse()
             .unwrap();
-        for threads in ["1", "4", "8", "16"] {
+        for threads in THREADS {
             let output = run_in(
                 &dir,
                 &[
@@ -316,8 +270,8 @@ fn a_header_file_that_cannot_be_read_writes_nothing() {
             );
             assert_eq!(output.status.code(), Some(rc), "{name} {threads}");
             assert_eq!(
-                without_cl(&output.stdout),
-                without_cl(&expected),
+                without_sam_cl(&output.stdout),
+                without_sam_cl(&expected),
                 "{name} {threads}"
             );
             // Windows writes the path with backslashes, where the frozen bytes (and the fixture
@@ -373,14 +327,14 @@ fn an_empty_query_file_writes_nothing() {
                 "emptyfile_sub_{}",
                 if format == "17" { "17" } else { "17SQSR" }
             );
-            let code: i32 = String::from_utf8_lossy(&frozen(&name, "rc").unwrap())
+            let code: i32 = String::from_utf8_lossy(&in_losat_words(&frozen(&name, "rc")))
                 .trim()
                 .parse()
                 .unwrap();
             assert_eq!(output.status.code(), Some(code), "{format} {mode}");
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
-                String::from_utf8_lossy(&frozen(&name, "err").unwrap_or_default()),
+                String::from_utf8_lossy(&frozen_or_empty(&frozen(&name, "err"))),
                 "{format} {mode}"
             );
         }
@@ -411,8 +365,8 @@ fn a_file_sink_holds_the_document_of_standard_output() {
                 assert_eq!(to_file.status.code(), Some(rc), "{query} {format} {mode}");
                 assert!(to_file.stdout.is_empty(), "{query} {format} {mode}");
                 assert_eq!(
-                    without_cl(&fs::read(&file).unwrap()),
-                    without_cl(&stdout.stdout),
+                    without_sam_cl(&fs::read(&file).unwrap()),
+                    without_sam_cl(&stdout.stdout),
                     "{query} {format} {mode}"
                 );
                 assert_eq!(to_file.stderr, stdout.stderr, "{query} {format} {mode}");

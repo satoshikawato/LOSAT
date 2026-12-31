@@ -275,11 +275,12 @@ pub enum Commands {
 }
 
 /// Reads `argv` (`losat <program> <words>`) into the program's arguments for a caller that runs no
-/// NCBI application start (the engine's own argv: BLASTN's repeat search; the tests): NCBI's
-/// reader of the program, LOSAT's refusals, the program's options (`reader::read_argv`). The
-/// toolkit's words that the start reads (`-logfile`, `-conffile`, `-dryrun`) are refused
-/// (`toolkit_file_word_refusal`; makeblastdb keeps its own `-logfile` argument), and so are the
-/// versions (`version_word_refusal`) and `-xmlhelp` (`xml_help_refusal`).
+/// NCBI application start (the engine's own argv: BLASTN's repeat search, a program's defaults,
+/// `import::defaults_of`; the tests): NCBI's reader of the program, LOSAT's refusals, the program's
+/// options (`reader::read_argv`). The toolkit's words that the start reads (`-logfile`,
+/// `-conffile`, `-dryrun`) are refused (`toolkit_file_word_refusal`; makeblastdb keeps its own
+/// `-logfile` argument), and so are the versions (`version_word_refusal`) and `-xmlhelp`
+/// (`xml_help_refusal`).
 pub fn try_parse_from<I, S>(argv: I) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,

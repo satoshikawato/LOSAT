@@ -409,12 +409,12 @@ impl<'a> TracedLetters<'a> {
         held
     }
 
-    /// As `piece_with`, for a range that `piece` most likely holds (it meets one that `piece` holds): no
-    /// search then.
+    /// As `piece_with`, for a range that `piece` most likely holds (it meets one that `piece`
+    /// holds): no search then.
     #[inline]
     pub(super) fn piece_with_from(&self, piece: usize, from: usize, to: usize) -> Option<usize> {
         match self.pieces {
-            Some(pieces) if !pieces.holds(piece, from, to) => self.piece_with(from, to),
+            Some(pieces) if !pieces.covers(piece, from, to) => self.piece_with(from, to),
             _ => Some(piece),
         }
     }

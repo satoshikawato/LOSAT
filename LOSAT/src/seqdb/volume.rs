@@ -3347,7 +3347,7 @@ impl BasePieces {
 
     /// Whether the piece `piece` holds the bases `[from, to)`.
     #[inline]
-    pub fn holds(&self, piece: usize, from: usize, to: usize) -> bool {
+    pub fn covers(&self, piece: usize, from: usize, to: usize) -> bool {
         let (first, end, _) = self.pieces[piece];
         first <= from && to <= end
     }

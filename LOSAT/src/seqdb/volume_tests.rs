@@ -2388,7 +2388,7 @@ fn pieces_hold_the_bases_of_their_parts() {
         // The empty range at the sequence's end.
         let around = |from: usize, to: usize| {
             let piece = pieces.piece_with(from, to)?;
-            assert!(pieces.holds(piece, from, to), "case {case}: {from}..{to}");
+            assert!(pieces.covers(piece, from, to), "case {case}: {from}..{to}");
             Some(pieces.letters(&buffer, piece))
         };
         let last = around(length, length);

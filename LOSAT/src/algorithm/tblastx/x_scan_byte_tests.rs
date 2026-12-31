@@ -457,6 +457,8 @@ fn wasm_scans_with_the_vector_forms() {
     ] {
         assert_eq!(x_mode(name), XScanByte::On { vector: true }, "{name}");
     }
+    let tblastx = crate::algorithm::tblastx::x_scan_bf::x_tbx_scan_byte();
+    assert_eq!(tblastx, XScanByte::On { vector: true });
 }
 
 /// `candidates_vector` (listing by masks when `step`) when `vector` (the caller asked

@@ -9736,8 +9736,9 @@ Scheduling (each value computed by one thread with the original function; order 
   table, `=3` for sparse tables, on any CPU. Elsewhere the scans
   before run (the branch-free scan of BXSCANBF, always on). The fused loop of `LOSAT_X_BXDIAG` keeps its candidate
   loop, so on x86-64 with AVX2 the switch acts on batches with few hits per used cell (`LOSAT_X_BXDIAGMIN`: short
-  queries, one to a few; with `LOSAT_X_BXCROSS=0` on every batch); without AVX2 the direct loop scans every batch,
-  and the switch acts on all its tables with the vector forms (aarch64, wasm32), on its sparse ones without them.
+  queries, one to a few; with `LOSAT_X_BXCROSS=0` on every batch), and so on wasm32 and on x86-64 without AVX2 but with
+  SSSE3, SSE4.1 and POPCNT (`LOSAT_X_BXCROSS128`); elsewhere the direct loop scans every batch. The switch acts on all
+  tables of the direct loop with the vector forms, on its sparse ones without them.
   `LOSAT_X_REACH` records per subject of the direct loop whether the scan on presence bytes ran (`tests/blastx_scan_byte.rs`: reports
   equal `=0`'s for a 300-nt query (sparse table) and six pieces of 1.5-3.9 kb (not sparse), `-subject` and `-db`, 1
   and 3 threads). Timed on the workstation (node 1, one booked core with its HT sibling idle (8 for 8 threads),

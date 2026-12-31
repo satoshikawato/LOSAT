@@ -56,7 +56,7 @@ fn equal(one: Bioseq<'_>, other: Bioseq<'_>) -> bool {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqvec.cpp:61-77
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1579-1586, 1770-1773
 /// Whether a search names the sequence of `record` by `id`: by its best id
-/// (`FindBestChoice(CSeq_id::BestRank)`), which the locations of the queries and of the `-subject`
+/// (`FindBestChoice` by `BestRank`), which the locations of the queries and of the `-subject`
 /// sequences have, and so the Seq-aligns. Where the record has `id` as another of its ids, the
 /// sequence searched was another one.
 fn names(record: Bioseq<'_>, id: &ParsedSeqId) -> bool {
@@ -634,7 +634,7 @@ fn other_end<'r>(loc: &V<'r>, request: &Request, length: i64) -> Option<&'r Pars
     let required = (request.params().iter())
         .filter(|param| param.name == b"RequiredEnd")
         .find_map(|param| match param.value().choice() {
-            ("integer", end) => Some(i64::from(end.int() as u32)),
+            ("integer", end) => Some(end.int() & 0xFFFF_FFFF),
             _ => None,
         });
     let ends = required.map_or(length - 1, |end| end.min(length - 1))..length;

@@ -48,7 +48,7 @@
 //! the arena of the thread that made it: `XPool::give` keeps it while the bytes it touched are
 //! within the pool's idle bound (`LOSAT_X_POOLIDLE`; older idle buffers past the bound are freed)
 //! and frees it at once otherwise (with `LOSAT_X_POOLIDLE=0`, every one). Its bytes are written
-//! whole before they are read (`x_unpack_ncbi2na_into`, no zero pass), so what a pooled buffer
+//! whole before they are read (`x_unpack_ncbi2na`, no zero pass), so what a pooled buffer
 //! held before is never read.
 //! With `=0`, below 1 MiB and with other allocators it is a `Vec` of its bytes, freed when dropped.
 
@@ -100,19 +100,25 @@ const X_UNPACKED: [[u8; COMPRESSION_RATIO]; 256] = {
 
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_util.h:52-55
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:365-368
-/// Makes `unpacked` hold the first `len` bases of `packed` (what it held is dropped): byte `i` is
-/// the base that `NCBI2NA_UNPACK_BASE` takes from the packed byte at index `i` divided by 4
-/// (rounded down), at position 3 minus the remainder of `i` divided by 4 (the remainder count in
-/// the last packed byte is not a base and is not copied). The four bases of each packed byte are
-/// written into the buffer's room for `4 * ceil(len / 4)` bytes (the caller's reserve; with less
-/// room it panics), which is not zeroed first, then the buffer is cut to `len`.
-fn x_unpack_ncbi2na_into(unpacked: &mut Vec<u8>, packed: &[u8], len: usize) {
+/// The first `len` bases of `packed`, one per byte: byte `i` is the base that `NCBI2NA_UNPACK_BASE`
+/// takes from the packed byte at index `i` divided by 4 (rounded down), at position 3 minus the
+/// remainder of `i` divided by 4 (of the last packed byte only the positions below `len`: its
+/// remainder count is read only where a hard range runs on into it). The buffer, of
+/// `4 * ceil(len / 4)` bytes, is reserved from `pool` (`XPool::reserve`), or is a `Vec` of exactly
+/// those bytes without one; the four bases of each packed byte are written into its room, which is
+/// not zeroed first, then it is cut to `len`.
+fn x_unpack_ncbi2na(packed: &[u8], len: usize, pool: Option<&XPool<u8>>) -> Vec<u8> {
     let bytes = len.div_ceil(COMPRESSION_RATIO);
     let need = bytes * COMPRESSION_RATIO;
     assert!(
         packed.len() >= bytes,
         "packed subject shorter than its length"
     );
+    let mut unpacked = Vec::new();
+    match pool {
+        Some(pool) => pool.reserve(&mut unpacked, need),
+        None => unpacked.reserve_exact(need),
+    }
     unpacked.clear();
     for (bases, &byte) in unpacked.spare_capacity_mut()[..need]
         .chunks_exact_mut(COMPRESSION_RATIO)
@@ -128,6 +134,7 @@ fn x_unpack_ncbi2na_into(unpacked: &mut Vec<u8>, packed: &[u8], len: usize) {
     // bytes (`packed[..bytes]`, checked above) and written whole from its 4-base row.
     unsafe { unpacked.set_len(need) };
     unpacked.truncate(len);
+    unpacked
 }
 
 /// No NCBI counterpart: one chunk's packed bases, from the chunk's first byte (the bytes its search
@@ -159,16 +166,8 @@ impl<'c> XPrelimChunkCopy<'c> {
     /// The copy of the chunk's first `len` bases, made on the first call (later calls return it as
     /// it is).
     fn x_made(&self, len: usize) -> &[u8] {
-        self.copy.get_or_init(|| {
-            let need = len.div_ceil(COMPRESSION_RATIO) * COMPRESSION_RATIO;
-            let mut unpacked = Vec::new();
-            match self.pool {
-                Some(pool) => pool.reserve(&mut unpacked, need),
-                None => unpacked.reserve_exact(need),
-            }
-            x_unpack_ncbi2na_into(&mut unpacked, self.packed, len);
-            unpacked
-        })
+        self.copy
+            .get_or_init(|| x_unpack_ncbi2na(self.packed, len, self.pool))
     }
 }
 

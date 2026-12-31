@@ -4,15 +4,6 @@ use crate::core::blast_encoding::{
 };
 use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES, X_MAPPED_FROM};
 
-/// `x_unpack_ncbi2na_into` into a new buffer.
-fn x_unpack_ncbi2na(packed: &[u8], len: usize) -> Vec<u8> {
-    // The room `x_unpack_ncbi2na_into` expects of its caller: whole bytes of four bases.
-    let room = len.div_ceil(COMPRESSION_RATIO) * COMPRESSION_RATIO;
-    let mut unpacked = Vec::with_capacity(room);
-    x_unpack_ncbi2na_into(&mut unpacked, packed, len);
-    unpacked
-}
-
 /// A subject of `len` random bases: its packed ncbi2na bytes and its bases (0..3), one per byte.
 fn x_random_subject(len: usize, mut state: u64) -> (Vec<u8>, Vec<u8>) {
     let codes: Vec<u8> = (0..len)
@@ -55,7 +46,7 @@ fn x_unpack_ncbi2na_gives_the_resolved_bases() {
                 .map(|&letter| iupacna_to_ncbi4na(letter).unwrap_or(15))
                 .collect::<Vec<u8>>(),
         );
-        assert_eq!(x_unpack_ncbi2na(&packed, len), codes, "length {len}");
+        assert_eq!(x_unpack_ncbi2na(&packed, len, None), codes, "length {len}");
         let subject = XPrelimSubject::new(true);
         for pool in [None, Some(&POOL)] {
             if len >= 4 {
@@ -265,7 +256,7 @@ fn score_only_on_windows_gives_the_whole_copy_result() {
         let span = indel_at.min(len);
         seeds.extend((0..12).map(|k| (q_start + k * span / 12, start + k * span / 12)));
     }
-    let whole = x_unpack_ncbi2na(&packed, SUBJECT_LEN);
+    let whole = x_unpack_ncbi2na(&packed, SUBJECT_LEN, None);
     let (mut calls, mut fenced) = (0usize, 0usize);
     for (chunk_offset, subject_len) in [
         (0usize, SUBJECT_LEN),
@@ -472,7 +463,7 @@ fn score_only_of_a_hard_chunk_reads_the_letters_past_the_subject() {
         })
         .collect();
     let packed = encode_subject_ncbi2na_packed(&text);
-    let codes = x_unpack_ncbi2na(&packed, 2504);
+    let codes = x_unpack_ncbi2na(&packed, 2504, None);
     // A deletion past the middle keeps the greedy band wide enough to read on to the end.
     let mut query = codes.clone();
     query.remove(1250);

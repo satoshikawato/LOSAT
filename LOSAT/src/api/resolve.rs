@@ -18,20 +18,11 @@ use crate::algorithm::blastn::blast_engine::HeldBlastn;
 use crate::algorithm::blastp::args::BlastpArgs;
 use crate::algorithm::blastp::blast_engine::HeldBlastp;
 use crate::algorithm::blastx::database::HeldBlastx;
-use crate::algorithm::common::database::{
-    open_names_at_formatter, open_restricted, open_search_database_naming, FormatterReads,
-    SearchOpening,
-};
+use crate::algorithm::common::database_names::{DatabaseNames, DatabaseOptions};
 use crate::algorithm::tblastn::HeldTblastn;
 use crate::algorithm::tblastx::blast_engine::HeldTblastx;
-use crate::blastinput::db_filter::DbFilterArgs;
-use crate::blastinput::db_mask::DbMaskOption;
-use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::Commands;
-use crate::report::archive::RunDiagnostics;
-use crate::seqdb::{SearchProfiles, SeqDb, SeqType, VolumePaths};
 use crate::utils::os_bytes::{os_string_from_bytes, path_from_bytes};
-use crate::writedb::metadata::db_files_metadata;
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdb.hpp:172-177
 /// What the sequences of a database are ([`ResolvedDatabase::molecule`]).
@@ -105,7 +96,8 @@ pub struct ResolvedDatabase {
 ///   (`-use_index`), a window masker file or the taxonomy name files.
 /// - A file that a search opens first when it reads a sequence, a header or an id (`.nsq`, `.nhr`,
 ///   `.nog` and their protein forms) is not checked. A search of a database without it fails there;
-///   [`ResolvedDatabase::files`] does not have its name.
+///   [`ResolvedDatabase::files`] does not have its name. The ids of the hits, which a search
+///   looks up in its database, are not looked up here.
 /// - Errors and warnings of the other options (`-matrix`, `-word_size`, `-outfmt`), which `run`
 ///   may report before those of the database, the warnings of a search strategy's import, and
 ///   LOSAT's refusals that depend on a report's format or on the word size are the search's alone.
@@ -129,162 +121,104 @@ pub fn resolve_database(
     // The call's own diagnostic stream, which `run_end` reads.
     let _run = start.enter();
     let mut log = start.take_log();
-    let mut resolved = None;
-    let result = DatabaseOptions::of(search.program(), start.command_ref()).and_then(|options| {
+    let mut names = None;
+    let result = options_of(search.program(), start.command_ref()).and_then(|options| {
         let mut sink = log.sink(diagnostics, true);
-        options.resolve(&start.settings(), &mut resolved, &mut sink)
+        options.open(&start.settings(), &mut names, &mut sink)
     });
     run_end(result).map_err(|error| log.failed(&error))?;
     log.end()?;
     // An end without an error, NCBI's silent one too (`RunEnd::WithoutPost`: a header record's
-    // `CEofException`), comes after `resolved` is set: no step before reads a header
+    // `CEofException`), comes after `names` is set: no step before reads a header
     // (`restrict_database`), and the check of the first headers passes over the exception
     // (`SeqDb::has_parsed_seqids`).
-    Ok(resolved.expect("the opening of the database gave its names or an error"))
+    let names = names.expect("the opening of the database gave its names or an error");
+    Ok(ResolvedDatabase::of(names))
 }
 
-/// The options of a search that its opening of `-db` reads, as its program's search takes them.
-struct DatabaseOptions {
-    /// The `-db` value as NCBI keeps it.
-    name: Option<Vec<u8>>,
-    seqtype: SeqType,
-    filter: DbFilterArgs,
-    mask: Option<DbMaskOption>,
-    /// The program that LOSAT's refusals name.
-    program: &'static str,
-    /// The running application, the prefix of the warnings.
-    app: &'static str,
-}
-
-impl DatabaseOptions {
-    /// The options of `command`, the call's parsed argv of a search with `program`.
-    fn of(program: Program, command: &Commands) -> anyhow::Result<Self> {
-        Ok(match command {
-            Commands::Blastn(args) => Self {
-                name: args.database_name(),
-                seqtype: HeldBlastn::SEQTYPE,
-                filter: args.db_filter.clone(),
-                mask: args.db_mask.option(),
-                program: args.app().name(),
-                app: args.app().ncbi_name(),
-            },
-            Commands::Blastp(args) => Self::blastp(args),
-            // Its search is blastp's engine's, of these arguments (`run::psiblast_args`).
-            Commands::Psiblast(args) => Self::blastp(&args.clone().into_blastp_args()?),
-            Commands::Blastx(args) => Self {
-                name: args.database_name(),
-                seqtype: HeldBlastx::SEQTYPE,
-                filter: args.db_filter.clone(),
-                mask: args.db_mask.option(),
-                program: args.program().refusal,
-                app: args.program().app,
-            },
-            Commands::Tblastn(args) => Self {
-                name: args.database_name(),
-                seqtype: HeldTblastn::SEQTYPE,
-                filter: args.db_filter.clone(),
-                mask: args.db_mask.option(),
-                program: "TBLASTN",
-                app: "tblastn",
-            },
-            Commands::Tblastx(args) => Self {
-                name: args.database_name(),
-                seqtype: HeldTblastx::SEQTYPE,
-                filter: args.db_filter.clone(),
-                mask: args.db_mask.option(),
-                program: args.app().name(),
-                app: args.app().ncbi_name(),
-            },
-            Commands::Rpsblast(_)
-            | Commands::Deltablast(_)
-            | Commands::Rpstblastn(_)
-            | Commands::Makedb(_)
-            | Commands::Rpsbproc(_) => match program {
-                // A program added to the library does not build here until its search has an arm
-                // above.
-                Program::Blastn
-                | Program::Blastp
-                | Program::Blastx
-                | Program::Tblastn
-                | Program::Tblastx
-                | Program::Psiblast => {
-                    unreachable!("Program::parse admits the search programs only")
-                }
-            },
-        })
-    }
-
-    /// The options of blastp's engine.
-    fn blastp(args: &BlastpArgs) -> Self {
-        Self {
+/// The options of `command` that its opening of `-db` reads, as its program's search takes them:
+/// the call's parsed argv of a search with `program`.
+fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOptions> {
+    Ok(match command {
+        Commands::Blastn(args) => DatabaseOptions {
             name: args.database_name(),
-            seqtype: HeldBlastp::SEQTYPE,
+            seqtype: HeldBlastn::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
-            program: args.app.name(),
-            app: args.app.ncbi_name(),
-        }
-    }
+            program: args.app().name(),
+            app: args.app().ncbi_name(),
+        },
+        Commands::Blastp(args) => blastp_options(args),
+        // Its search is blastp's engine's, of these arguments (`run::psiblast_args`).
+        Commands::Psiblast(args) => blastp_options(&args.clone().into_blastp_args()?),
+        Commands::Blastx(args) => DatabaseOptions {
+            name: args.database_name(),
+            seqtype: HeldBlastx::SEQTYPE,
+            filter: args.db_filter.clone(),
+            mask: args.db_mask.option(),
+            program: args.program().refusal,
+            app: args.program().app,
+        },
+        Commands::Tblastn(args) => DatabaseOptions {
+            name: args.database_name(),
+            seqtype: HeldTblastn::SEQTYPE,
+            filter: args.db_filter.clone(),
+            mask: args.db_mask.option(),
+            program: "TBLASTN",
+            app: "tblastn",
+        },
+        Commands::Tblastx(args) => DatabaseOptions {
+            name: args.database_name(),
+            seqtype: HeldTblastx::SEQTYPE,
+            filter: args.db_filter.clone(),
+            mask: args.db_mask.option(),
+            program: args.app().name(),
+            app: args.app().ncbi_name(),
+        },
+        Commands::Rpsblast(_)
+        | Commands::Deltablast(_)
+        | Commands::Rpstblastn(_)
+        | Commands::Makedb(_)
+        | Commands::Rpsbproc(_) => match program {
+            // A program added to the library does not build here until its search has an arm
+            // above.
+            Program::Blastn
+            | Program::Blastp
+            | Program::Blastx
+            | Program::Tblastn
+            | Program::Tblastx
+            | Program::Psiblast => {
+                unreachable!("Program::parse admits the search programs only")
+            }
+        },
+    })
+}
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153
-    /// Opens the database by the search's own functions, in the search's order: the list, the
-    /// opening with its list and mask, then what NCBI's formatter opens and reads of it. Its names
-    /// go to `resolved` before the formatter's reads.
-    fn resolve(
-        &self,
-        settings: &ApplicationSettings,
-        resolved: &mut Option<ResolvedDatabase>,
-        diagnostics: &mut dyn Write,
-    ) -> anyhow::Result<()> {
-        let name = self
-            .name
-            .as_deref()
-            .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-        let (program, app, mask) = (self.program, self.app, self.mask.as_ref());
-        let mut posts = RunDiagnostics::new(&mut *diagnostics, None);
-        let list = self.filter.resolve(settings, app, &mut posts)?;
-        let mut paths = VolumePaths::default();
-        let opened = open_search_database_naming(name, self.seqtype, settings, Some(&mut paths));
-        let opening = SearchOpening {
-            name,
-            seqtype: self.seqtype,
-            settings,
-            list: list.as_ref(),
-            mask,
-            // The RPS searches', which the library does not run.
-            profiles: SearchProfiles::None,
-            program,
-            app,
-        };
-        let db = open_restricted(&opening, Some(opened), &mut posts)?;
-        *resolved = Some(ResolvedDatabase::of(&db, name, paths));
-        open_names_at_formatter(&db, name, mask, program, app, None, None, diagnostics)?;
-        FormatterReads::of(settings).read(&db, program)
+/// The options of blastp's engine.
+fn blastp_options(args: &BlastpArgs) -> DatabaseOptions {
+    DatabaseOptions {
+        name: args.database_name(),
+        seqtype: HeldBlastp::SEQTYPE,
+        filter: args.db_filter.clone(),
+        mask: args.db_mask.option(),
+        program: args.app.name(),
+        app: args.app.ncbi_name(),
     }
 }
 
 impl ResolvedDatabase {
-    /// The values of the database `db`, opened as `name`, whose opening found `paths`.
-    fn of(db: &SeqDb, name: &[u8], paths: VolumePaths) -> Self {
-        let protein = db.seqtype() == SeqType::Protein;
-        let lmdbs = db.lmdb_file_names();
-        let (_, _, files) =
-            db_files_metadata(&paths.volumes, &paths.alias_files, &lmdbs, protein, b"");
+    fn of(names: DatabaseNames) -> Self {
+        let paths = |paths: Vec<Vec<u8>>| paths.into_iter().map(path_from_bytes).collect();
         Self {
-            search_path: os_string_from_bytes(
-                db.search_path()
-                    .map(|path| path.as_bytes().to_vec())
-                    .unwrap_or_default(),
-            ),
-            name: os_string_from_bytes(name.to_vec()),
-            molecule: match db.seqtype() {
-                SeqType::Protein => Molecule::Protein,
-                SeqType::Nucleotide => Molecule::Nucleotide,
+            search_path: os_string_from_bytes(names.search_path),
+            name: os_string_from_bytes(names.name),
+            molecule: match names.protein {
+                true => Molecule::Protein,
+                false => Molecule::Nucleotide,
             },
-            volumes: paths.volumes.into_iter().map(path_from_bytes).collect(),
-            alias_files: paths.alias_files.into_iter().map(path_from_bytes).collect(),
-            files: files.into_iter().map(os_string_from_bytes).collect(),
+            volumes: paths(names.volumes),
+            alias_files: paths(names.alias_files),
+            files: names.files.into_iter().map(os_string_from_bytes).collect(),
         }
     }
 }

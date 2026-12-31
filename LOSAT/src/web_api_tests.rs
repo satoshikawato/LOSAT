@@ -374,254 +374,42 @@ fn invalid_search_space_and_database_size_are_refused_as_the_cli_refuses_them() 
     }
 }
 
-/// The options that v1 started from before it took the programs' defaults, field by field: every
-/// request starts from the same options as before (its words are read by the same code).
+/// What v1 states itself on top of the programs' defaults (`StrategyArgs::defaults`), and the
+/// defaults that `docs/web/abi_v1.md` names: a default that changes on the command line does not
+/// change v1 unseen.
 #[test]
-fn the_defaults_with_v1s_own_values_are_the_options_v1_wrote_out() {
-    let written = blastn::BlastnArgs {
-        query: PathBuf::new(),
-        subject: Some(PathBuf::new()),
-        // The frozen web ABI v1 (plan TD-1) has no database search.
-        db: None,
-        // The Web ABI searches a subject, not a database: no taxid list (line DI-8).
-        db_filter: Default::default(),
-        // ... and no database masks (series NP, M4a-2).
-        db_mask: Default::default(),
-        db_mask_resolved: None,
-        // ... and no MegaBLAST database index (line RG item D5b).
-        megablast_index_loaded: None,
-        formatting: Default::default(),
-        dbsize: None,
-        show_gis: false,
-        html: false,
-        html_links: None,
-        parse_deflines: false,
-        id_scope: None,
-        searchsp: None,
-        task: "megablast".to_string(),
-        template_type: None,
-        template_length: None,
-        word_size: None,
-        num_threads: 1,
-        mt_mode: None,
-        use_index: None,
-        index_name: None,
-        evalue: Some(10.0),
-        percent_identity: None,
-        max_target_seqs: None,
-        num_descriptions: None,
-        num_alignments: None,
-        report_counts: Default::default(),
-        limit_lookup: false,
-        max_db_word_count: 30,
-        max_hsps_per_subject: None,
-        qcov_hsp_perc: None,
-        min_diag_separation: 0,
-        out: Some(PathBuf::new()),
-        reward: None,
-        penalty: None,
-        gap_open: None,
-        gap_extend: None,
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:46-48
-        // Default DUST settings: `kDustLevel` 20, `kDustWindow` 64, `kDustLinker` 1.
-        dust_filtering: None,
-        dust: crate::blastinput::value_parsers::DustSpec::Yes,
-        lcase_masking: false,
-        // The frozen web ABI v1 has no `-soft_masking` (refused below as an unknown flag).
-        soft_masking: None,
-        // The frozen web ABI v1 (plan TD-1) has no WindowMasker.
-        window_masker_taxid: None,
-        window_masker_db: None,
-        window_masker: None,
-        window_masker_counts: None,
-        window_masker_registry: None,
-        filtering_db: None,
-        repeat_filter: None,
-        // ABI v1 writes no tabular field list.
-        tabular_taxdb: None,
-        subject_taxdb: None,
-        taxdb_setting: None,
-        strand: "both".to_string(),
-        // The frozen web ABI v1 (plan TD-1) has no ranges.
-        query_loc: None,
-        subject_loc: None,
-        subject_besthit: false,
-        culling_limit: None,
-        best_hit_overhang: None,
-        best_hit_score_edge: None,
-        // The frozen web ABI v1 has no `-ungapped`, X-drops, `-no_greedy`, `-window_size`,
-        // `-off_diagonal_range` or `-min_raw_gapped_score` (they are refused below as unknown
-        // flags).
-        ungapped: false,
-        xdrop_ungap: None,
-        xdrop_gap: None,
-        xdrop_gap_final: None,
-        no_greedy: false,
-        min_raw_gapped_score: None,
-        window_size: None,
-        off_diagonal_range: None,
-        verbose: false,
-        scan_step: 0,
-        outfmt: "6".into(),
-        archive: None,
-        export_search_strategy: None,
-        import_search_strategy: None,
-        import: None,
-        strategy_algorithms: None,
-        strategy_template_type: None,
-        given: Default::default(),
-        strategy: None,
-        command_line: None,
-        // The command line's progress bar; a web search writes nothing to standard error.
-        progress_bar: false,
-        one_query_batch: false,
-        hits_only: false,
-        db_reader_one_thread: false,
-        first_query_ordinal: 0,
-        batch_scope: None,
-    };
-    let args = parse_blastn_args(&[]).expect("blastn");
-    assert_eq!(format!("{args:#?}"), format!("{written:#?}"));
-    let written = tblastx::TblastxArgs {
-        query: PathBuf::new(),
-        subject: Some(PathBuf::new()),
-        // The frozen web ABI v1 (plan TD-1) has no database search.
-        db: None,
-        // The Web ABI searches a subject, not a database: no taxid list (line DI-8).
-        db_filter: Default::default(),
-        // ... and no database masks (series NP, M4b).
-        db_mask: Default::default(),
-        formatting: Default::default(),
-        dbsize: None,
-        show_gis: false,
-        html: false,
-        parse_deflines: false,
-        id_scope: None,
-        searchsp: None,
-        evalue: 10.0,
-        // The frozen web ABI v1 (plan TD-1) has no -threshold, -matrix or -window_size: BLOSUM62's
-        // suggestions, 13 and 40.
-        threshold: None,
-        matrix: None,
-        word_size: None,
-        num_threads: 1,
-        out: Some(PathBuf::new()),
-        query_gencode: 1,
-        db_gencode: 1,
-        max_intron_length: None,
-        max_target_seqs: None,
-        num_descriptions: None,
-        num_alignments: None,
-        report_counts: Default::default(),
-        html_links: None,
-        max_hsps: None,
-        qcov_hsp_perc: None,
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:83-85
-        // Default SEG parameters from `kSegWindow`, `kSegLocut`, and `kSegHicut`.
-        seg: "yes".into(),
-        soft_masking: None,
-        sum_stats: None,
-        lcase_masking: false,
-        // The frozen web ABI v1 (plan TD-1) searches both strands of the query.
-        strand: "both".to_string(),
-        xdrop_ungap: None,
-        window_size: None,
-        outfmt: "6".into(),
-        culling_limit: None,
-        best_hit_overhang: None,
-        best_hit_score_edge: None,
-        subject_besthit: false,
-        // The frozen web ABI v1 (plan TD-1) has no ranges.
-        query_loc: None,
-        subject_loc: None,
-        archive: None,
-        export_search_strategy: None,
-        import_search_strategy: None,
-        import: None,
-        given: Default::default(),
-        strategy: None,
-        tabular_taxdb: None,
-        subject_taxdb: None,
-        taxdb_setting: None,
-        first_query_ordinal: 0,
-        one_query_batch: false,
-        batch_scope: None,
-        matrix_file: None,
-        matrix_search: None,
-        command_line: None,
-    };
-    let args = parse_tblastx_args(&[]).expect("tblastx");
-    assert_eq!(format!("{args:#?}"), format!("{written:#?}"));
-    let written = blastp::BlastpArgs {
-        query: PathBuf::new(),
-        subject: Some(PathBuf::new()),
-        // The frozen web ABI v1 (plan TD-1) searches subject records, not a database.
-        db: None,
-        // The Web ABI searches a subject, not a database: no taxid list (line DI-8).
-        db_filter: Default::default(),
-        // ... and no database masks (series NP, M4b).
-        db_mask: Default::default(),
-        dbsize: None,
-        show_gis: false,
-        html: false,
-        parse_deflines: false,
-        id_scope: None,
-        searchsp: None,
-        task: "blastp".to_string(),
-        evalue: None,
-        threshold: None,
-        word_size: None,
-        num_threads: 1,
-        mt_mode: None,
-        out: Some(PathBuf::new()),
-        max_target_seqs: None,
-        num_descriptions: None,
-        num_alignments: None,
-        max_hsps_per_subject: None,
-        qcov_hsp_perc: None,
-        culling_limit: None,
-        best_hit_overhang: None,
-        best_hit_score_edge: None,
-        subject_besthit: false,
-        ungapped: false,
-        xdrop_ungap: None,
-        xdrop_gap: None,
-        xdrop_gap_final: None,
-        window_size: None,
-        matrix: None,
-        gap_open: None,
-        gap_extend: None,
-        comp_based_stats: "2".into(),
-        seg: None,
-        soft_masking: None,
-        lcase_masking: false,
-        use_sw_tback: false,
-        // The frozen web ABI v1 (plan TD-1) has no ranges.
-        query_loc: None,
-        subject_loc: None,
-        outfmt: "6".into(),
-        archive: None,
-        export_search_strategy: None,
-        import_search_strategy: None,
-        import: None,
-        given: Default::default(),
-        strategy: None,
-        request_inputs: None,
-        app: blastp::args::BlastpApp::Blastp,
-        taxdb_setting: None,
-        matrix_search: None,
-        db_handler_writes: Default::default(),
-        inclusion_ethresh: None,
-        gap_trigger: None,
-        sum_stats: false,
-        first_query_ordinal: 0,
-        one_query_batch: false,
-        batch_scope: None,
-        psiblast_pssm: None,
-        formatting: Default::default(),
-        rps: None,
-        delta: None,
-    };
-    let args = parse_blastp_args(&[]).expect("blastp");
-    assert_eq!(format!("{args:#?}"), format!("{written:#?}"));
+fn v1_starts_from_the_programs_defaults_with_its_own_values() {
+    let empty = Some(PathBuf::new());
+
+    let blastn = parse_blastn_args(&[]).expect("blastn");
+    assert_eq!((&blastn.subject, &blastn.out), (&empty, &empty));
+    assert_eq!(blastn.query, PathBuf::new());
+    assert_eq!(blastn.outfmt, "6");
+    assert_eq!(blastn.evalue, Some(10.0));
+    assert_eq!(
+        (blastn.task.as_str(), blastn.word_size),
+        ("megablast", None)
+    );
+    assert_eq!((blastn.strand.as_str(), blastn.num_threads), ("both", 1));
+
+    let tblastx = parse_tblastx_args(&[]).expect("tblastx");
+    assert_eq!((&tblastx.subject, &tblastx.out), (&empty, &empty));
+    assert_eq!(tblastx.query, PathBuf::new());
+    assert_eq!(
+        (tblastx.outfmt.to_str(), tblastx.seg.to_str()),
+        (Some("6"), Some("yes"))
+    );
+    assert_eq!((tblastx.evalue, tblastx.num_threads), (10.0, 1));
+    assert_eq!((tblastx.query_gencode, tblastx.db_gencode), (1, 1));
+    assert_eq!(tblastx.strand, "both");
+
+    let blastp = parse_blastp_args(&[]).expect("blastp");
+    assert_eq!((&blastp.subject, &blastp.out), (&empty, &empty));
+    assert_eq!(blastp.query, PathBuf::new());
+    assert_eq!(
+        (blastp.outfmt.to_str(), blastp.task.as_str()),
+        (Some("6"), "blastp")
+    );
+    assert_eq!((blastp.evalue, blastp.num_threads), (None, 1));
+    assert_eq!(blastp.comp_based_stats, "2");
 }

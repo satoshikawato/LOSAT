@@ -775,7 +775,7 @@ fn the_calls_of_a_session_are_one_shot_calls() {
         case.check_session(&mut session, &["7"]);
     }
 
-    // The profile files are read by each call.
+    // The profile files are looked at again by each call.
     let mut session = mini.session();
     mini.check_session(&mut session, &["6", "8"]);
     databases.remove("rps_mini.freq");

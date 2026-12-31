@@ -1105,12 +1105,11 @@ fn volume_stamps(base: &std::path::Path) -> VolumeStamps {
     Some([stamp(".aux")?, stamp(".loo")?, stamp(".rps")?])
 }
 
+/// How often the searches of this process have read a volume's `.rps` and `.loo` whole
+/// (`RpsVolumeSetup::open_in_pool`), which a test counts in a child process of its own.
 #[cfg(test)]
-thread_local! {
-    /// How often this thread's searches have read a volume's `.rps` and `.loo` whole
-    /// (`RpsVolumeSetup::open_in_pool`).
-    pub(crate) static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
+pub(crate) static WHOLE_READS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529, 594-601
@@ -1213,7 +1212,7 @@ impl RpsVolumeSetup {
             self.regrouped.remove(&path);
         }
         #[cfg(test)]
-        WHOLE_READS.set(WHOLE_READS.get() + 1);
+        WHOLE_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stamps = volume_stamps(volume.base());
         let files = match self.files_in_pool(volume, cbs, true, pool, buffered_loo_check)? {
             Ok(files) => files,

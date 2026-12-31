@@ -8,7 +8,7 @@ use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::{build_matrix_info, read_aa_composition};
 use crate::core::composition_adjustment::redo_alignment::{
     blast_compo_alignment_new, build_query_word_hashes, redo_calc_lambda, BlastCompoAdjustMode,
-    BlastCompoAlignmentContext, BlastCompoGappingParams, BlastCompoQuerySequence,
+    BlastCompoAlignmentContext, BlastCompoGappingParams, BlastCompoQueryRange,
     BlastCompoSequenceData, BlastCompoSequenceRange, BlastRedoRangeResult, EMatrixAdjustRule,
 };
 use crate::core::composition_adjustment::smith_waterman_match::{SwRedoEndless, SwRedoFailed};
@@ -62,24 +62,20 @@ fn params_in(
 }
 
 /// The whole query and subject, unmasked (`s_SequenceGetProteinRange` without SEG).
-fn whole_range<'seq>(
+fn whole_range<'seq, 'q>(
     matching_seq: &BlastCompoMatchingSequence<'seq>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoQuerySequence,
+    query_info: &'q BlastCompoQueryInfo,
     query_range: &BlastCompoSequenceRange,
-    _query_words: Option<&[u64]>,
     _align: &BlastCompoAlignment,
     _should_test_identical: bool,
     _subject_maybe_biased: bool,
     _params: &BlastRedoAlignParams,
-) -> Result<BlastRedoRangeResult> {
+) -> Result<BlastRedoRangeResult<'q>> {
     let mut subject = BlastCompoSequenceData::from_ncbistdaa(matching_seq.data);
     subject.fit_protein_range_in_place(subject_range);
     Ok(BlastRedoRangeResult {
-        query: BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(
-            orig_query,
-            query_range,
-        ),
+        query: query_info.redo_range(query_range),
         subject,
         subject_maybe_biased: true,
         x_subject_composition: None,
@@ -90,7 +86,7 @@ fn no_x_drop_redo(
     _: &BlastCompoAlignment,
     _: EMatrixAdjustRule,
     _: Option<&AdjustedProteinMatrix>,
-    _: &BlastCompoSequenceData,
+    _: &BlastCompoQueryRange<'_>,
     _: &BlastCompoSequenceRange,
     _: i32,
     _: &BlastCompoSequenceData,
@@ -135,6 +131,7 @@ fn query_info(query: &[u8], searchsp: f64) -> BlastCompoQueryInfo {
         composition: read_aa_composition(query),
         eff_search_space: searchsp,
         words: Some(build_query_word_hashes(query)),
+        without_selenocysteine: std::sync::OnceLock::new(),
     }
 }
 

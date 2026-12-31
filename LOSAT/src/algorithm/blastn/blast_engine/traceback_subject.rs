@@ -113,7 +113,7 @@ pub(super) struct TraceBatch<'a> {
 /// subject's bounds and the traceback of the kept HSPs with the purges and the final list
 /// (`traceback_list::traceback_subject_hits`), its debug line, and the lengths of its edit scripts
 /// and alignments and its time (LOSAT_TIMING). The hits go to `subject_hits`; the progress bar
-/// moves on by one. `subject_ctx` is what `search_subject` read of the call after its early
+/// moves on by one, unless a fence dropped the trace. `subject_ctx` is what `search_subject` read of the call after its early
 /// return without a valid context.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1526,1632-1633,1644,1691-1695,1701-1706

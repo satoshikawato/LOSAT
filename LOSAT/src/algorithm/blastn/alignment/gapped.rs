@@ -5,7 +5,7 @@
 
 use super::greedy::{greedy_align_one_direction, greedy_align_one_direction_ex};
 use crate::common::GapEditOp;
-use crate::core::score_limit::alignment_score;
+use crate::core::score_limit::{add_scores, alignment_score};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign_priv.h:120
 const HSP_MAX_WINDOW: usize = 11;
@@ -1566,7 +1566,7 @@ pub fn extend_gapped_heuristic_with_scratch(
             final_q_end,
             final_s_start,
             final_s_end,
-            alignment_score(i64::from(left_score) + i64::from(right_score)),
+            add_scores(left_score, right_score),
             0,
             0,
             0,

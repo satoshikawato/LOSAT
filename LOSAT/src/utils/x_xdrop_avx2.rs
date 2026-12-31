@@ -658,7 +658,7 @@ unsafe fn align16<const TB: bool, const NIB: bool>(
                     st(e.add(b), _mm256_subs_epu16(ld(e.add(b)), dv));
                     b += 16;
                 }
-                base += i64::from(best_rel);
+                base = crate::core::score_limit::add_scores(base, best_rel);
                 best_rel = 0;
             }
             // no diagonal into the first lane of the band: lane 0 of the row's first block (`hpm`);
@@ -994,7 +994,7 @@ unsafe fn align8<const TB: bool, const EM: bool, const NIB: bool, const LM: bool
                     st(e.add(b), _mm256_subs_epu8(ld(e.add(b)), dv));
                     b += 32;
                 }
-                base += i64::from(best_rel);
+                base = crate::core::score_limit::add_scores(base, best_rel);
                 best_rel = 0;
             }
             let mut hpm = lane0;

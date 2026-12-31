@@ -58,7 +58,7 @@
 //! context's (`SeedBound::thresholds`, `context_rejects`).
 
 use super::extension::UngappedData;
-use crate::core::score_limit::{alignment_score, past_limit};
+use crate::core::score_limit::{alignment_score, past_limit, INT4_LETTERS};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// BLASTNA alphabet size (`blast_encoding.h:91-92`).
@@ -77,7 +77,9 @@ fn cell(matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE], code: u8, base: usize) -> i
 /// The arguments are those of `extend_hit_ungapped_exact_ncbi`: the query buffer without its outer
 /// sentinels (BLASTNA, one byte a letter), the packed subject (ncbi2na, four bases a byte, at least
 /// `subject_len.div_ceil(4)` bytes), the offsets of the hit, the subject length, the X-drop as a
-/// positive number and the BLASTNA matrix. `walk` without a word (its word step compiles away).
+/// positive number and the BLASTNA matrix. `walk` without a word (its word step compiles away). Its
+/// score is NCBI's `Int4`, which a long hit's can leave: the caller passes the hit to
+/// `with_exact_score`.
 #[inline(never)]
 pub(crate) fn extend_hit_ungapped_exact_counted(
     q_seq: &[u8],
@@ -107,7 +109,7 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
 /// word for `None` (as `extend_hit_ungapped_exact_counted`). The word comes from the bound here,
 /// not from the word finders. Inlined into their own extension calls (`na_scan::extend_seed`,
 /// `x_pair_seed_na`'s `NaInputs::extend_seed`), which read the bound where they are called, so that
-/// the finders' loops keep no value for it.
+/// the finders' loops keep no value for it. The caller passes the hit to `with_exact_score`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(crate) fn extend_counted_seed(
@@ -237,54 +239,55 @@ fn walk(
         }
     }
 
-    let length = q_end - q_beg;
-    // (a reward is at most 32766, so no shorter segment's score passes `Int4`)
-    if length > 65_536 && sum_leaves_int4(length, matrix) {
-        score = exact_score(q_seq, s_seq_packed, q_start, s_start, length, matrix, score);
-    }
-
     UngappedData {
         q_start,
         s_start,
-        length,
+        length: q_end - q_beg,
         score,
     }
 }
 
-/// No NCBI counterpart: whether the score of `length` letter pairs under `matrix`, whose largest
-/// score is that of a match (`matrix[0]`), could pass `Int4`, in which the walks form it.
-#[inline(always)]
-fn sum_leaves_int4(length: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> bool {
-    length as u64 * u64::from(matrix[0].unsigned_abs()) > i32::MAX as u64
-}
+/// What the letters of a hit are scored from: the query, the packed subject and the matrix.
+pub(crate) type HitLetters<'a> = (&'a [u8], &'a [u8], &'a [i32; BLASTNA_SIZE * BLASTNA_SIZE]);
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:194-200,222-228
-/// The score of a walk's segment, formed again in 64 bits, where the walk's `Int4` score `walked`
-/// could have wrapped: the mark of a score past `Int4` (`score_limit`), else `walked` (a walk
-/// past the query's sentinels keeps its wrapped sums).
+/// A walk's hit, its score the mark of `score_limit` where `Int4` cannot hold it. The walks add in
+/// `Int4` as NCBI's; a sum of up to `INT4_LETTERS` letters cannot pass it, so an ordinary hit costs
+/// this one comparison. `letters` is asked for a longer hit only: the callers keep nothing for it
+/// while they walk.
+#[inline(always)]
+pub(crate) fn with_exact_score<'a>(
+    mut hit: UngappedData,
+    letters: impl FnOnce() -> HitLetters<'a>,
+) -> UngappedData {
+    if hit.length > INT4_LETTERS {
+        hit.score = exact_score(hit, letters);
+    }
+    hit
+}
+
+/// The score of a hit whose walk could have wrapped, formed again in 64 bits: the mark of a score
+/// past `Int4`, else the walk's own (a walk past the query's sentinels keeps its wrapped sums).
 #[cold]
 #[inline(never)]
-fn exact_score(
-    q_seq: &[u8],
-    s_seq_packed: &[u8],
-    q_start: usize,
-    s_start: usize,
-    length: usize,
-    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
-    walked: i32,
-) -> i32 {
-    let exact: i64 = (0..length)
+fn exact_score<'a>(hit: UngappedData, letters: impl FnOnce() -> HitLetters<'a>) -> i32 {
+    let (q_seq, s_seq_packed, matrix) = letters();
+    // (a match, `matrix[0]`, has the largest score)
+    if hit.length as i64 * i64::from(matrix[0]) <= i64::from(i32::MAX) {
+        return hit.score;
+    }
+    let exact: i64 = (0..hit.length)
         .map(|i| {
-            let p = s_start + i;
+            let p = hit.s_start + i;
             let base = (s_seq_packed[p >> 2] >> ((!p & 3) << 1)) & 3;
-            i64::from(cell(matrix, q_seq[q_start + i], base as usize))
+            i64::from(cell(matrix, q_seq[hit.q_start + i], base as usize))
         })
         .sum();
     let score = alignment_score(exact);
     if past_limit(score) {
         score
     } else {
-        walked
+        hit.score
     }
 }
 

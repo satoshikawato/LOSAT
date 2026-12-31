@@ -2708,7 +2708,7 @@ mod kernel {
         // letters of the problem met so far
         let (mut amb_ok, mut amb, mut present) = (0u32, [0u32; 32], 0u32);
 
-        let mut base: i64 = 0;
+        let mut base: i32 = 0;
         let mut best_rel: i32 = 0;
         let mut a_off = 0usize;
         let mut b_off = 0usize;
@@ -2818,7 +2818,7 @@ mod kernel {
                     store(e.add(b), subsu32(load(e.add(b)), dv));
                     b += 4;
                 }
-                base += i64::from(best_rel);
+                base = crate::core::score_limit::add_scores(base, best_rel);
                 best_rel = 0;
             }
             // no diagonal into the first lane of the band
@@ -2963,7 +2963,7 @@ mod kernel {
             }
         }
 
-        let best = crate::core::score_limit::alignment_score(base + i64::from(best_rel));
+        let best = crate::core::score_limit::add_scores(base, best_rel);
         finish::<TB, NIB>(sc, a_off, b_off, best, fence_hit, cells)
     }
 

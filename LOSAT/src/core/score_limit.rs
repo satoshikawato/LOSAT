@@ -12,10 +12,21 @@
 /// The mark of a score past the limit.
 const LIMIT: i32 = i32::MAX;
 
+/// The letters of nucleotides whose scores' sum `Int4` always holds: a reward is below 32,767
+/// (`blastn::scoring::check_losat_limits`).
+pub(crate) const INT4_LETTERS: usize = (i32::MAX / i16::MAX as i32) as usize;
+
 /// The score of an alignment, or the mark where `Int4` cannot hold it.
 #[inline(always)]
 pub(crate) fn alignment_score(exact: i64) -> i32 {
     exact.clamp(i64::from(i32::MIN), i64::from(LIMIT)) as i32
+}
+
+/// `alignment_score` of the sum of two parts of an alignment, each 0 or more (the mark is one).
+#[inline(always)]
+pub(crate) fn add_scores(a: i32, b: i32) -> i32 {
+    debug_assert!(a >= 0 && b >= 0);
+    a.checked_add(b).unwrap_or(LIMIT)
 }
 
 /// Whether `score` is the mark.

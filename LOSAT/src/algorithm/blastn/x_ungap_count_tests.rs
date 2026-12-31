@@ -1,4 +1,4 @@
-use super::super::extension::extend_hit_ungapped_exact_ported;
+use super::super::extension::{extend_hit_ungapped_exact_ncbi, extend_hit_ungapped_exact_ported};
 use super::*;
 
 fn next(state: &mut u64) -> u64 {
@@ -29,6 +29,19 @@ fn a_walk_past_two_sentinels_wraps_as_ncbis_int4() {
     assert_eq!(key(counted), expected);
     let ported = extend_hit_ungapped_exact_ported(&query, &packed, 3, 3, 5, i32::MIN, &matrix);
     assert_eq!(key(ported), expected);
+    // 70,000 matches of 32,766: the letters' own score is in `Int4`, so the hit is not past the limit
+    // and keeps the walk's score.
+    let matrix = crate::algorithm::blastn::alignment::build_blastna_matrix(32_766, -32_766);
+    let mut query = vec![0u8, 15, 15];
+    query.resize(70_003, 0);
+    let mut packed = vec![0u8; 70_003usize.div_ceil(4)];
+    packed[0] = 0b0100_0000;
+    let args = (query.len(), i32::MIN);
+    let ported = extend_hit_ungapped_exact_ported(&query, &packed, 3, 3, args.0, args.1, &matrix);
+    let score = 69_999 * 32_766 + i64::from(i32::MIN);
+    assert_eq!(key(ported), (0, 0, 70_003, score as i32));
+    let kept = extend_hit_ungapped_exact_ncbi(&query, &packed, 3, 3, args.0, args.1, &matrix);
+    assert_eq!(key(kept), key(ported));
 }
 
 /// Every hit offset of random query blocks (contexts of 1 to 40 letters between sentinels,

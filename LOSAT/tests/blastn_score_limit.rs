@@ -64,6 +64,7 @@ const OTHERS: &[&str] = &[
     "-task megablast -gapopen 98298 -gapextend 65532",
     "-task megablast -no_greedy -gapopen 98298 -gapextend 65532",
     "-task blastn -ungapped",
+    "-task blastn -ungapped -word_size 7",
 ];
 
 /// The search of `name` against itself.

@@ -32,7 +32,7 @@ use std::process::{Command, Stdio};
 
 mod short_btd_support;
 mod temp_support;
-use short_btd_support::{expected_short_btd, short_btd_warnings};
+use short_btd_support::{expected_short_btd, short_btd_warnings, SHORT_BTD};
 use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -921,6 +921,8 @@ fn a_psiblast_archive_holds_the_one_warning_of_a_short_btd() {
         let mut expected = vec![0; archives.len()];
         expected[warned] = 1;
         assert_eq!(archives, expected, "{case}");
+        let coded = format!("code 1,      message \"Warning: [psiblast] {SHORT_BTD}");
+        assert_eq!(text.replace('\n', "").matches(&coded).count(), 1, "{case}");
 
         let sound = search("good", "11");
         let report = |name: &str, archive: &[u8], outfmt: &str| {
@@ -941,7 +943,8 @@ fn a_psiblast_archive_holds_the_one_warning_of_a_short_btd() {
                 formatted == report("sound", &sound.stdout, outfmt),
                 "{case} {outfmt}"
             );
-            // The reports for reading differ, NCBI's too: psiblast's names its round.
+            // The reports for reading differ, NCBI's too: psiblast's has the columns a, alpha and
+            // sigma, which the archive's report lacks.
             if archives.len() == 1 && outfmt != "0" {
                 assert!(formatted == search(short, outfmt).stdout, "{case} {outfmt}");
             }

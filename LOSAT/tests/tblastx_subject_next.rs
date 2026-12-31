@@ -13,69 +13,20 @@
 //! (`losat makeblastdb`).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::TempPath;
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path, then `switches`.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    for (name, value) in switches {
-        command.env(name, value);
-    }
-    command
-}
-
-/// A directory of the test's own, removed with what is in it when the value is dropped.
-fn temp_dir(tag: &str) -> TempPath {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-tblastx-subject-next-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    TempPath::new(dir)
-}
-
-fn letters(name: &str) -> Vec<u8> {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .flat_map(|line| line.trim().bytes())
-        .collect()
-}
-
-fn record(defline: &str, letters: &[u8]) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
-}
+use crate::support::{fasta, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand};
 
 /// The first 6 kb of MjeNMV; the MelaMJNV and PemoMJNVA genomes with ambiguity codes, then 60
 /// pieces of 1,500 bases of both (every fourth with one N).
 fn inputs(dir: &Path) -> (PathBuf, PathBuf) {
-    let query = dir.join("q.fna");
-    std::fs::write(&query, record("mje6k", &letters("MjeNMV.fasta")[..6000])).unwrap();
-    let mut mela = letters("MelaMJNV.fasta");
-    let pemo = letters("PemoMJNVA.fasta");
+    let sequence = |name: &str| letters(&fasta(name)).into_bytes();
+    let query = write_fasta(
+        dir.join("q.fna"),
+        &[("mje6k", &sequence("MjeNMV.fasta")[..6000])],
+        70,
+    );
+    let mut mela = sequence("MelaMJNV.fasta");
+    let pemo = sequence("PemoMJNVA.fasta");
     let iupac = b"NRYKMSWBDHV";
     for (n, at) in (1_000..mela.len()).step_by(997).enumerate() {
         mela[at] = iupac[n % iupac.len()];
@@ -86,8 +37,13 @@ fn inputs(dir: &Path) -> (PathBuf, PathBuf) {
             mela[start..start + len].fill(b'N');
         }
     }
-    let mut set =
-        record("mela MelaMJNV with ambiguity codes", &mela) + &record("pemo PemoMJNVA", &pemo);
+    let mut set = vec![
+        (
+            "mela MelaMJNV with ambiguity codes".to_string(),
+            mela.clone(),
+        ),
+        ("pemo PemoMJNVA".to_string(), pemo.clone()),
+    ];
     for piece in 0..60 {
         let source = if piece % 2 == 0 { &mela } else { &pemo };
         let start = (piece * 7_919) % (source.len() - 1_500);
@@ -95,28 +51,10 @@ fn inputs(dir: &Path) -> (PathBuf, PathBuf) {
         if piece % 4 == 1 {
             letters[700] = b'N';
         }
-        set += &record(&format!("piece{piece}"), &letters);
+        set.push((format!("piece{piece}"), letters));
     }
-    let set_file = dir.join("set.fna");
-    std::fs::write(&set_file, set).unwrap();
+    let set_file = write_fasta(dir.join("set.fna"), &set, 70);
     (query, set_file)
-}
-
-fn makedb(dir: &Path, fasta_file: &Path) -> String {
-    let db = dir.join("set").to_str().unwrap().to_string();
-    let output = losat(&[])
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fasta_file)
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    db
 }
 
 fn tblastx(
@@ -126,21 +64,15 @@ fn tblastx(
     threads: u32,
     switches: &[(&str, &str)],
 ) -> Vec<u8> {
-    let output = losat(switches)
+    losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(subjects)
         .args(["-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{switches:?} {subjects:?} {outfmt} threads {threads}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
+        .threads(threads)
+        .vars(switches)
+        .ok()
+        .stdout
 }
 
 const NEXT_OFF: (&str, &str) = ("LOSAT_X_TBXNEXT", "0");
@@ -177,15 +109,15 @@ fn same_reports(subjects: &[&str], query: &Path) {
 
 #[test]
 fn subject_records_give_the_same_reports_with_the_switches() {
-    let dir = temp_dir("subject");
+    let dir = scratch("losat-tblastx-subject-next-subject");
     let (query, set) = inputs(&dir);
     same_reports(&["-subject", set.to_str().unwrap()], &query);
 }
 
 #[test]
 fn a_database_gives_the_same_reports_with_the_switches() {
-    let dir = temp_dir("db");
+    let dir = scratch("losat-tblastx-subject-next-db");
     let (query, set) = inputs(&dir);
-    let db = makedb(&dir, &set);
+    let db = makeblastdb(&set, "nucl", &dir.join("set"), &[]);
     same_reports(&["-db", &db], &query);
 }

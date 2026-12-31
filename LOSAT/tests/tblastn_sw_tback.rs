@@ -19,51 +19,18 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:251-253
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::support::{crate_dir, losat, test_file, LosatCommand, Run};
 
-fn input(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join(name)
-}
-
-struct Run {
-    stdout: String,
-    stderr: String,
-    code: Option<i32>,
-}
-
-/// `losat tblastn ARGS -num_threads THREADS` with `env` as the only variables that choose a code
-/// path or NCBI's batches.
+/// `losat tblastn ARGS -num_threads THREADS` in the crate's directory with `env` as the variables
+/// of the run.
 fn tblastn(args: &[&str], threads: usize, env: &[(&str, &str)]) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        // `LOSAT_BLASTX_WORKER_LOG` is the log file of the build with `--all-features` (its worker
-        // probe), not a code path.
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .envs(env.iter().copied())
+    losat()
+        .current_dir(crate_dir())
+        .vars(env)
         .arg("tblastn")
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    Run {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+        .threads(threads)
+        .run()
 }
 
 /// `tblastn -query QUERY -subject SUBJECT -searchsp 1000 -evalue 1e4 -sum_stats false
@@ -75,7 +42,7 @@ fn sw_search(
     threads: usize,
     env: &[(&str, &str)],
 ) -> Run {
-    let (query, subject) = (input(query), input(subject));
+    let (query, subject) = (test_file(query), test_file(subject));
     tblastn(
         &[
             "-query",
@@ -126,7 +93,7 @@ fn a_failed_only_match_fails_the_batch() {
             &[],
         );
         assert_eq!(run.code, Some(3), "n{threads}: {}", run.stderr);
-        assert_eq!(run.stdout, "", "n{threads}");
+        assert_eq!(run.text(), "", "n{threads}");
         assert_eq!(run.stderr, TRACEBACK_FAILED, "n{threads}");
     }
 }
@@ -139,7 +106,7 @@ fn a_failed_only_match_fails_the_batch() {
 fn a_failed_last_match_after_a_kept_first_query_is_refused() {
     let alone = sw_search("fasta/x4b/q_pre20.faa", FAIL_RC, "6", 1, &[]);
     assert_eq!(alone.code, Some(0), "{}", alone.stderr);
-    assert_eq!(row_queries(&alone.stdout), ["qpre20"]);
+    assert_eq!(row_queries(&alone.text()), ["qpre20"]);
     let alone0 = sw_search("fasta/x4b/q_pre20.faa", FAIL_RC, "0", 1, &[]);
     for threads in [1, 4] {
         for outfmt in ["6", "0"] {
@@ -147,10 +114,10 @@ fn a_failed_last_match_after_a_kept_first_query_is_refused() {
             assert_eq!(run.code, Some(1), "n{threads} {outfmt}: {}", run.stderr);
             assert!(run.stderr.contains(NCBI_CRASHES), "{}", run.stderr);
             if outfmt == "0" {
-                assert!(run.stdout.starts_with("TBLASTN "), "n{threads}");
-                assert!(!run.stdout.contains("Query="), "n{threads}");
+                assert!(run.text().starts_with("TBLASTN "), "n{threads}");
+                assert!(!run.text().contains("Query="), "n{threads}");
             } else {
-                assert_eq!(run.stdout, "", "n{threads}");
+                assert_eq!(run.text(), "", "n{threads}");
             }
         }
         let batches = [("BATCH_SIZE", "1")];
@@ -160,8 +127,8 @@ fn a_failed_last_match_after_a_kept_first_query_is_refused() {
         assert_eq!(run.stderr, TRACEBACK_FAILED, "n{threads}");
         let pairwise = sw_search("fasta/x4b/q_pre20_w.faa", FAIL_RC, "0", threads, &batches);
         assert_eq!(pairwise.code, Some(3), "n{threads}");
-        assert!(pairwise.stdout.contains("Query= qpre20"), "n{threads}");
-        assert!(!pairwise.stdout.contains("Query= tks_W"), "n{threads}");
+        assert!(pairwise.text().contains("Query= qpre20"), "n{threads}");
+        assert!(!pairwise.text().contains("Query= tks_W"), "n{threads}");
         assert!(alone0.stdout.starts_with(&pairwise.stdout), "n{threads}");
         // Batch 2 (qpre40) fails last after its own kept match: refused after batch 1's report.
         let crash = sw_search(
@@ -184,11 +151,11 @@ fn the_endless_redo_is_refused_after_the_batches_before() {
     let subjects = "fasta/x4b/t_sw_endless_subjects.fna";
     let alone = sw_search("fasta/x4b/q_pre20.faa", subjects, "6", 1, &[]);
     assert_eq!(alone.code, Some(0), "{}", alone.stderr);
-    assert_eq!(row_queries(&alone.stdout), ["qpre20"]);
+    assert_eq!(row_queries(&alone.text()), ["qpre20"]);
     for threads in [1, 4] {
         let run = sw_search("fasta/rps/tks_m.faa", subjects, "6", threads, &[]);
         assert_eq!(run.code, Some(1), "n{threads}: {}", run.stderr);
-        assert_eq!(run.stdout, "", "n{threads}");
+        assert_eq!(run.text(), "", "n{threads}");
         assert!(run.stderr.contains(NEVER_ENDS), "{}", run.stderr);
         assert!(run.stderr.contains("LOSAT's TBLASTN"), "{}", run.stderr);
         let batches = [("BATCH_SIZE", "1")];
@@ -204,7 +171,10 @@ fn the_endless_redo_is_refused_after_the_batches_before() {
 // 3 alignments in both modes (rows db.x4b.cut.*); a cutoff below 0 made a score of 0 significant.
 #[test]
 fn the_default_mode_with_a_database_reads_the_cutoff_of_1() {
-    let (query, db) = (input("fasta/x4b/tq6_160.faa"), input("db_search/tslice"));
+    let (query, db) = (
+        test_file("fasta/x4b/tq6_160.faa"),
+        test_file("db_search/tslice"),
+    );
     for cbs in ["0", "2"] {
         let args = [
             "-query",
@@ -219,7 +189,7 @@ fn the_default_mode_with_a_database_reads_the_cutoff_of_1() {
         ];
         let one = tblastn(&args, 1, &[]);
         assert_eq!(one.code, Some(0), "CBS {cbs}: {}", one.stderr);
-        assert_eq!(row_queries(&one.stdout).len(), 3, "CBS {cbs}");
+        assert_eq!(row_queries(&one.text()).len(), 3, "CBS {cbs}");
         let four = tblastn(&args, 4, &[]);
         assert_eq!(four.stdout, one.stdout, "CBS {cbs}");
     }
@@ -231,9 +201,9 @@ fn the_default_mode_with_a_database_reads_the_cutoff_of_1() {
 // db.x4b.pssm.*).
 #[test]
 fn a_pssm_query_is_refused_at_its_first_match() {
-    let pssm = input("fixtures/db_search/db.ps.asn.rnd.6.asn");
+    let pssm = test_file("fixtures/db_search/db.ps.asn.rnd.6.asn");
     for (subject, outfmt) in [("db_search/tslice.fna", "6"), ("db_search/tslice.fna", "0")] {
-        let subject = input(subject);
+        let subject = test_file(subject);
         let run = tblastn(
             &[
                 "-in_pssm",
@@ -255,21 +225,21 @@ fn a_pssm_query_is_refused_at_its_first_match() {
             run.stderr
         );
         if outfmt == "6" {
-            assert_eq!(run.stdout, "");
+            assert_eq!(run.text(), "");
         } else {
             assert!(
-                run.stdout.starts_with(concat!(
+                run.text().starts_with(concat!(
                     "PSITBLASTN (LOSAT ",
                     env!("CARGO_PKG_VERSION"),
                     ")"
                 )),
                 "{}",
-                run.stdout
+                run.text()
             );
-            assert!(!run.stdout.contains("Query="), "{}", run.stdout);
+            assert!(!run.text().contains("Query="), "{}", run.text());
         }
     }
-    let none = input("fasta/x4b/polycg.fna");
+    let none = test_file("fasta/x4b/polycg.fna");
     for threads in [1, 4] {
         let run = tblastn(
             &[
@@ -285,7 +255,7 @@ fn a_pssm_query_is_refused_at_its_first_match() {
             &[],
         );
         assert_eq!(run.code, Some(0), "{}", run.stderr);
-        assert_eq!(run.stdout, "");
+        assert_eq!(run.text(), "");
     }
 }
 
@@ -295,13 +265,13 @@ fn a_pssm_query_is_refused_at_its_first_match() {
 // db.x4b.ident.*). With one query per batch the first batch fails: nothing is reported.
 #[test]
 fn identity_fails_every_batch_at_the_redo_set_up() {
-    let subject = input("db_search/tslice.fna");
+    let subject = test_file("db_search/tslice.fna");
     for (query, env) in [
         ("db_search/tslice_q.faa", &[][..]),
         ("db_search/tslice_nohit.faa", &[][..]),
         ("db_search/tslice_q.faa", &[("BATCH_SIZE", "1")][..]),
     ] {
-        let query = input(query);
+        let query = test_file(query);
         for threads in [1, 4] {
             let run = tblastn(
                 &[
@@ -319,7 +289,7 @@ fn identity_fails_every_batch_at_the_redo_set_up() {
                 env,
             );
             assert_eq!(run.code, Some(3), "n{threads} {env:?}: {}", run.stderr);
-            assert_eq!(run.stdout, "", "n{threads} {env:?}");
+            assert_eq!(run.text(), "", "n{threads} {env:?}");
             assert_eq!(run.stderr, TRACEBACK_FAILED, "n{threads} {env:?}");
         }
     }

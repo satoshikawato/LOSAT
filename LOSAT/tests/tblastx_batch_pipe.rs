@@ -14,10 +14,8 @@
 //! so each is a batch of its own.
 
 use std::path::Path;
-use std::process::{Command, Output};
 
-mod temp_support;
-use temp_support::TempFile;
+use crate::support::{expect_counts, fasta, losat, LosatCommand, Run, TempFile};
 
 const PIPE_OFF: (&str, &str) = ("LOSAT_X_TBXPIPE", "0");
 const NO_EARLY: (&str, &str) = ("LOSAT_X_TBXPIPEHSPS", "0");
@@ -25,32 +23,14 @@ const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const THREADS: [u32; 5] = [1, 2, 4, 8, 16];
 
 fn letters(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name);
-    std::fs::read(path)
-        .expect("test FASTA")
-        .split(|&b| b == b'\n')
-        .filter(|line| !line.starts_with(b">"))
-        .flatten()
-        .copied()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect()
+    crate::support::letters(&fasta(name)).into_bytes()
 }
 
 /// A FASTA file of `records` (title, letters) in a temporary directory of its own, removed with
 /// the file when the value is dropped (kept when the test panics, to be looked at).
 fn write_fasta(file: &str, records: &[(String, &[u8])]) -> TempFile {
     let path = TempFile::keep_on_failure("losat-tbxpipe", file);
-    let mut text = Vec::new();
-    for (title, seq) in records {
-        text.extend_from_slice(format!(">{title}\n").as_bytes());
-        for line in seq.chunks(70) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(&path, text).expect("write FASTA");
+    crate::support::write_fasta(path.to_path_buf(), records, 70);
     path
 }
 
@@ -77,55 +57,28 @@ fn subjects() -> TempFile {
     )
 }
 
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path
-/// (`LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature needs it
-/// as soon as a search has more than one thread, and it selects nothing).
+/// One search with the variables `switches`, whatever its exit status is.
 fn tblastx(
     query: &Path,
     subjects: &Path,
     threads: u32,
     outfmt: &str,
     switches: &[(&str, &str)],
-) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
+) -> Run {
+    losat()
+        .vars(switches)
         .arg("tblastx")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subjects)
+        .query(query)
+        .subject(subjects)
         .args(["-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT")
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
+        .threads(threads)
+        .run()
 }
 
 /// The counters `names` of the `[X_STATS] TBXPIPE` line.
-fn counters<const N: usize>(output: &Output, names: [&str; N]) -> [u64; N] {
-    let text = stderr(output);
-    let found = text
-        .lines()
-        .find(|line| line.starts_with("[X_STATS] TBXPIPE "))
-        .unwrap_or_else(|| panic!("no TBXPIPE line:\n{text}"));
-    names.map(|name| {
-        let key = format!("{name}=");
-        found
-            .split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {found}"))
-            .parse()
-            .expect("a count")
-    })
+#[track_caller]
+fn counters<const N: usize>(run: &Run, names: [&str; N]) -> [u64; N] {
+    expect_counts(&run.stderr, "[X_STATS] TBXPIPE ", names)
 }
 
 #[test]
@@ -133,15 +86,15 @@ fn the_report_does_not_depend_on_the_pipe_at_any_thread_count() {
     let query = queries("four.fa", &[]);
     let subjects = subjects();
     let off = tblastx(&query, &subjects, 1, "6", &[PIPE_OFF]);
-    assert!(off.status.success(), "{}", stderr(&off));
+    assert_eq!(off.code, Some(0), "{}", off.stderr);
     assert!(!off.stdout.is_empty(), "the pairs have hits");
     for threads in THREADS {
         let on = tblastx(&query, &subjects, threads, "6", &[STATS]);
-        assert!(on.status.success(), "threads {threads}: {}", stderr(&on));
+        assert_eq!(on.code, Some(0), "threads {threads}: {}", on.stderr);
         assert_eq!(on.stdout, off.stdout, "threads {threads}");
         if threads == 1 {
             // One thread: the loop searches every batch itself, as before.
-            assert!(!stderr(&on).contains("TBXPIPE"), "{}", stderr(&on));
+            assert!(!on.stderr.contains("TBXPIPE"), "{}", on.stderr);
             continue;
         }
         let [planned, taken, early, loop_searched, key_mismatch] =
@@ -162,11 +115,7 @@ fn the_pairwise_report_does_not_depend_on_the_pipe() {
     let subjects = subjects();
     let off = tblastx(&query, &subjects, 4, "0", &[PIPE_OFF]);
     let on = tblastx(&query, &subjects, 4, "0", &[]);
-    assert!(
-        off.status.success() && on.status.success(),
-        "{}",
-        stderr(&on)
-    );
+    assert!(off.code == Some(0) && on.code == Some(0), "{}", on.stderr);
     assert_eq!(on.stdout, off.stdout);
 }
 
@@ -176,7 +125,7 @@ fn without_room_for_held_hsps_the_loop_starts_every_batch() {
     let subjects = subjects();
     let off = tblastx(&query, &subjects, 4, "6", &[PIPE_OFF]);
     let held = tblastx(&query, &subjects, 4, "6", &[NO_EARLY, STATS]);
-    assert!(held.status.success(), "{}", stderr(&held));
+    assert_eq!(held.code, Some(0), "{}", held.stderr);
     assert_eq!(held.stdout, off.stdout);
     assert_eq!(
         counters(&held, ["planned", "taken", "early", "loop"]),
@@ -193,15 +142,16 @@ fn a_batch_that_fails_its_checks_stops_the_search_where_the_loop_stopped_it() {
     let subjects = subjects();
     let off = tblastx(&query, &subjects, 8, "6", &[PIPE_OFF]);
     let on = tblastx(&query, &subjects, 8, "6", &[STATS]);
-    assert_eq!(on.status.code(), off.status.code());
-    assert_eq!(off.status.code(), Some(3), "{}", stderr(&off));
+    assert_eq!(on.code, off.code);
+    assert_eq!(off.code, Some(3), "{}", off.stderr);
     assert_eq!(on.stdout, off.stdout);
-    let without_counters: String = stderr(&on)
+    let without_counters: String = on
+        .stderr
         .lines()
         .filter(|line| !line.starts_with("[X_STATS]"))
         .map(|line| format!("{line}\n"))
         .collect();
-    assert_eq!(without_counters, stderr(&off));
+    assert_eq!(without_counters, off.stderr);
     let [planned, taken] = counters(&on, ["planned", "taken"]);
     assert_eq!((planned, taken), (4, 4));
 }

@@ -15,32 +15,17 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::Stdio;
 
-mod temp_support;
-use temp_support::{empty_home, unique_dir};
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::temp::empty_home;
+use crate::support::{counts, crate_dir, losat, scratch, LosatCommand, Run};
 
 /// `losat <program> <args>` from `cwd`, without the variables that change a run, with an empty
 /// home, `LOSAT_X_PSSMCELL=0` where `chains`, and `LOSAT_X_STATS=1` where `stats`.
-fn run(program: &str, args: &[&str], cwd: &Path, chains: bool, stats: bool) -> Output {
-    let home = unique_dir("pssmcell-home");
-    let mut command = Command::new(BIN);
+fn run(program: &str, args: &[&str], cwd: &Path, chains: bool, stats: bool) -> Run {
+    let home = scratch("pssmcell-home");
+    let mut command = losat();
     command.current_dir(cwd).arg(program).args(args);
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || name == "LOSAT_TIMING"
-            || name.starts_with("NCBI")
-            || name.starts_with("BLAST")
-            || matches!(
-                name.as_str(),
-                "BATCH_SIZE" | "BL2SEQ_LEGACY" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT" | "OLD_FSC"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
     empty_home(&mut command, home.path());
     if chains {
         command.env("LOSAT_X_PSSMCELL", "0");
@@ -48,49 +33,38 @@ fn run(program: &str, args: &[&str], cwd: &Path, chains: bool, stats: bool) -> O
     if stats {
         command.env("LOSAT_X_STATS", "1");
     }
-    command
-        .stdin(Stdio::null())
-        .output()
-        .expect("run LOSAT CLI")
+    command.stdin(Stdio::null()).run()
 }
 
 /// The counts of the `[X_STATS] PSSMCELL tables=N chains=M` line of `stderr`; `None` without it.
-fn pssm_cell_counts(stderr: &[u8]) -> Option<(u64, u64)> {
-    String::from_utf8_lossy(stderr).lines().find_map(|line| {
-        let counts = line.strip_prefix("[X_STATS] PSSMCELL tables=")?;
-        let (tables, chains) = counts.split_once(" chains=")?;
-        Some((tables.parse().ok()?, chains.parse().ok()?))
-    })
+fn pssm_cell_counts(stderr: &str) -> Option<[u64; 2]> {
+    counts(stderr, "[X_STATS] PSSMCELL ", ["tables", "chains"])
 }
 
 /// A search run by default and with `=0` from `LOSAT/`: equal stdout, stderr and exit code (exit
 /// code 0, a report); with `LOSAT_X_STATS`, the default's tables built from their cells (at least
 /// `tables`) and none with `=0`.
 fn assert_search_same(program: &str, args: &[&str], tables: u64) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir();
     let cells = run(program, args, root, false, false);
     let chains = run(program, args, root, true, false);
-    assert_eq!(
-        cells.status.code(),
-        Some(0),
-        "{program} {args:?}: {cells:?}"
-    );
+    assert_eq!(cells.code, Some(0), "{program} {args:?}: {cells:?}");
     assert!(!cells.stdout.is_empty(), "{program} {args:?}: no report");
     assert_eq!(
-        (cells.status.code(), &cells.stdout, &cells.stderr),
-        (chains.status.code(), &chains.stdout, &chains.stderr),
+        (cells.code, &cells.stdout, &cells.stderr),
+        (chains.code, &chains.stdout, &chains.stderr),
         "{program} {args:?}"
     );
     let cells = run(program, args, root, false, true);
     let chains = run(program, args, root, true, true);
     assert_eq!(
-        (cells.status.code(), &cells.stdout),
-        (chains.status.code(), &chains.stdout),
+        (cells.code, &cells.stdout),
+        (chains.code, &chains.stdout),
         "{program} {args:?} (LOSAT_X_STATS)"
     );
     assert_eq!(pssm_cell_counts(&chains.stderr), None, "{program} {args:?}");
     if cfg!(feature = "xstats") {
-        let (made, _) = pssm_cell_counts(&cells.stderr)
+        let [made, _] = pssm_cell_counts(&cells.stderr)
             .unwrap_or_else(|| panic!("{program} {args:?}: no [X_STATS] PSSMCELL line"));
         assert!(
             made >= tables,
@@ -227,8 +201,7 @@ fn makeprofiledb(args: &[&str], chains: bool, dir: &Path) -> MadeProfiles {
         out.to_str().unwrap(),
     ];
     all.extend_from_slice(args);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let output = run("makeprofiledb", &all, root, chains, false);
+    let output = run("makeprofiledb", &all, crate_dir(), chains, false);
     let mut files = BTreeMap::new();
     for entry in std::fs::read_dir(dir).unwrap() {
         let entry = entry.unwrap();
@@ -238,9 +211,9 @@ fn makeprofiledb(args: &[&str], chains: bool, dir: &Path) -> MadeProfiles {
         files.insert(name.clone(), dated(&name, &bytes));
     }
     (
-        output.status.code(),
+        output.code,
         dated("stdout", &output.stdout),
-        dated("stderr", &output.stderr),
+        dated("stderr", output.stderr.as_bytes()),
         files,
     )
 }
@@ -254,7 +227,7 @@ type MadeProfiles = (Option<i32>, Vec<u8>, Vec<u8>, BTreeMap<String, Vec<u8>>);
 #[test]
 fn makeprofiledb_is_the_same_with_the_chains() {
     for args in [&[][..], &["-threshold", "-5"][..]] {
-        let dir = unique_dir("pssmcell-mkp");
+        let dir = scratch("pssmcell-mkp");
         let cells = makeprofiledb(args, false, dir.path());
         let chains = makeprofiledb(args, true, dir.path());
         assert_eq!(

@@ -940,191 +940,86 @@ fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does()
     let _ = fs::remove_dir_all(&dir);
 }
 
-// NCBI reference (598d8ae6): c++/src/util/compress/api/zstd.cpp:937-967, 1000-1016
-// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
-// makeblastdb ends a zstd file's data at the end of the file, wherever it falls: from a file cut
-// short inside a frame's blocks it builds the database of the bytes libzstd gave out before the
-// end (exit 0), and from one cut inside the first frame's header nothing ("No sequences added",
-// exit 1). makeblastdb 2.17.0, probes of 2026-12-23 (line RL4, item zstd-cut-first-frame), frames
-// of window log 20: two raw blocks cut 20 bytes into the second one's content give 125 bytes, the
-// second record cut short; an RLE block of 30,000 bytes that ends the file gives the 16,384 bytes
-// of one call's room; 6 bytes of the frame's header give nothing. LOSAT reads them so
-// (`blastinput::compressed`, `StreamCalls`): the database is that of the plain bytes given.
+// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:858-872
+// NCBI reference (598d8ae6): c++/src/util/compress/api/zstd.cpp:1000-1016
+// LOSAT: a `.bz2` or `.zst` file cut short is refused, with exit status 1: makeblastdb leaves no
+// database, a search writes no report. NCBI's makeblastdb builds the database of the bytes before
+// the cut, without a message (`PD-LOSAT-NCBI-DEFECTS`, exception 7). The files give whole records
+// before the cut: a stream of ten blocks cut in the fifth, a frame after a whole one cut in its
+// block, and, for the test of the format, which meets the cut, a frame and a stream that lack their
+// last byte.
 #[test]
-fn makeblastdb_reads_a_zstd_file_cut_short_as_makeblastdb_does() {
-    let dir = temp_path("makedb_zstd_cut", "dir");
-    fs::create_dir_all(&dir).unwrap();
-    // A block's 3-byte header: Last_Block, Block_Type (0 raw, 1 RLE), Block_Size.
-    let block = |kind: u32, size: usize, last: bool| {
-        let size = u32::try_from(size).unwrap();
-        (u32::from(last) | (kind << 1) | (size << 3)).to_le_bytes()[..3].to_vec()
-    };
-    // The magic number; a Frame_Header_Descriptor of no content size and no checksum; the
-    // Window_Descriptor of window log 20.
-    let header = [&0xFD2F_B528u32.to_le_bytes()[..], &[0x00, 0x50]].concat();
-    let record = |name: &str| {
-        let mut text = format!(">{name}\n").into_bytes();
-        text.extend(b"ACGT".iter().cycle().take(100));
-        text.push(b'\n');
-        text
-    };
-    let (a1, a2) = (record("a1"), record("a2"));
-    let raw = [
-        &header[..],
-        &block(0, a1.len(), false),
-        &a1,
-        &block(0, a2.len(), true),
-        &a2,
-    ]
-    .concat();
-    let raw_text = [&a1[..], &a2].concat();
-    let rle = [
-        &header[..],
-        &block(0, 4, false),
-        b">s1\n",
-        &block(1, 30_000, false),
-        b"A",
-        &block(0, 1, true),
-        b"\n",
-    ]
-    .concat();
-    let rle_text = [&b">s1\n"[..], &[b'A'; 30_000], b"\n"].concat();
-    let build = |input: &str, out: &str| {
-        clean_losat_command()
-            .current_dir(&dir)
-            .args(["makeblastdb", "-dbtype", "nucl", "-in", input, "-out", out])
-            .output()
-            .expect("run makeblastdb")
-    };
-    // The file cut short, the bytes of it that makeblastdb read, the sequences it added.
-    for (name, cut, given, added) in [
-        ("raw", &raw[..137], &raw_text[..125], 2),
-        ("rle", &rle[..17], &rle_text[..16_384], 1),
-    ] {
-        fs::write(dir.join(format!("{name}.fna")), given).unwrap();
-        fs::write(dir.join(format!("{name}.fna.zst")), cut).unwrap();
-        let from_plain = build(&format!("{name}.fna"), &format!("db_{name}_plain"));
-        let from_zst = build(&format!("{name}.fna.zst"), &format!("db_{name}_zst"));
-        for (arm, run) in [("plain", &from_plain), ("zst", &from_zst)] {
-            assert_eq!(
-                run.status.code(),
-                Some(0),
-                "{name} {arm}: {}",
-                String::from_utf8_lossy(&run.stderr)
-            );
-        }
-        assert_eq!(from_zst.stderr, from_plain.stderr, "{name}");
-        let log = String::from_utf8_lossy(&from_zst.stdout).into_owned();
-        assert!(
-            log.contains(&format!("added {added} sequences in")),
-            "{name}: {log}"
-        );
-        for extension in ["nsq", "nhr"] {
-            assert_eq!(
-                fs::read(dir.join(format!("db_{name}_zst.{extension}"))).unwrap(),
-                fs::read(dir.join(format!("db_{name}_plain.{extension}"))).unwrap(),
-                "{name}: {extension}"
-            );
-        }
-    }
-    // The frame's header cut after 6 bytes: makeblastdb's stderr (its error in LOSAT's words)
-    // and exit status.
-    fs::write(dir.join("header.fna.zst"), &raw[..6]).unwrap();
-    let from_header = build("header.fna.zst", "db_header");
-    assert_eq!(from_header.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&from_header.stderr),
-        "Warning: [makeblastdb] \nInput file header.fna.zst does NOT appear to be FASTA \
-         (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
-         [prot|nucl] -db ${DBNAME}'\n\nLOSAT database creation error: No sequences added\n"
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:770-841, 858-872
-// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
-// makeblastdb ends a `.bz2` file's data at the end of the file, wherever it falls: from a file
-// cut short it builds the database of the bytes libbzip2 gave out before the end (exit 0), and
-// from one cut inside the stream's header nothing ("No sequences added", exit 1). makeblastdb
-// 2.17.0, probes of 2026-12-23 (line RL4, item compressed-cut-gz-bz2) on
-// `tests/compressed/cut_blocks.fa.bz2` (blocks whose last symbols lie in its bytes 2031, 4023,
-// 5968, 8068, 10033, ..., 19782): cut after the byte 2031, 16,384 bytes (one call's room); after
-// 4023, 98,299; inside block 5, blocks 1-4 (392,614); inside the stream's trailer, all; and
-// `one_block.fa.bz2` cut after its block's last byte, all of it. LOSAT reads them so
-// (`blastinput::compressed`, `Bzip2Streams`): the database is that of the plain bytes given.
-// LOSAT reads a later stream from its own start as makeblastdb reads that stream alone
-// (`PD-LOSAT-NCBI-DEFECTS`, exception 7; makeblastdb stops at the first stream's end): `cut_blocks`
-// cut after its byte 2031 gives the same 16,384 bytes after the whole `one_block`.
-#[test]
-fn makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does() {
-    let dir = temp_path("makedb_bzip2_cut", "dir");
+fn a_bzip2_or_zstd_file_cut_short_is_refused() {
+    let dir = temp_path("cut_compressed", "dir");
     fs::create_dir_all(&dir).unwrap();
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
     let blocks = fs::read(fixtures.join("cut_blocks.fa.bz2")).unwrap();
-    let one = fs::read(fixtures.join("one_block.fa.bz2")).unwrap();
-    let plain = |compressed: &[u8]| {
-        let mut plain = Vec::new();
-        std::io::Read::read_to_end(&mut bzip2::read::BzDecoder::new(compressed), &mut plain)
-            .unwrap();
-        plain
-    };
-    let (blocks_plain, one_plain) = (plain(&blocks), plain(&one));
-    let later = [&one[..], &blocks[..2032]].concat();
-    let later_plain = [&one_plain[..], &blocks_plain[..16_384]].concat();
-    let build = |input: &str, out: &str| {
-        clean_losat_command()
-            .current_dir(&dir)
-            .args(["makeblastdb", "-dbtype", "nucl", "-in", input, "-out", out])
-            .output()
-            .expect("run makeblastdb")
-    };
-    // The file cut short, the bytes of it that makeblastdb read, the sequences it added.
-    for (name, cut, given, added) in [
-        ("block1", &blocks[..2_032], &blocks_plain[..16_384], 1),
-        ("block2", &blocks[..4_024], &blocks_plain[..98_299], 3),
-        ("inside5", &blocks[..9_050], &blocks_plain[..392_614], 10),
-        ("trailer", &blocks[..19_784], &blocks_plain[..], 24),
-        ("one", &one[..2_409], &one_plain[..], 2),
-        ("later", &later[..], &later_plain[..], 3),
+    let one_block = fs::read(fixtures.join("one_block.fa.bz2")).unwrap();
+    let frame = fs::read(fixtures.join("mask_nucl.fna.zst")).unwrap();
+    for (name, suffix, format, cut) in [
+        ("cut.fna.bz2", ".bz2", "bzip2", blocks[..9_050].to_vec()),
+        (
+            "cut.fna.zst",
+            ".zst",
+            "zstd",
+            [&frame[..], &frame[..frame.len() / 2]].concat(),
+        ),
+        (
+            "last.fna.zst",
+            ".zst",
+            "zstd",
+            frame[..frame.len() - 1].to_vec(),
+        ),
+        (
+            "last.fna.bz2",
+            ".bz2",
+            "bzip2",
+            one_block[..one_block.len() - 1].to_vec(),
+        ),
     ] {
-        fs::write(dir.join(format!("{name}.fna")), given).unwrap();
-        fs::write(dir.join(format!("{name}.fna.bz2")), cut).unwrap();
-        let from_plain = build(&format!("{name}.fna"), &format!("db_{name}_plain"));
-        let from_bz2 = build(&format!("{name}.fna.bz2"), &format!("db_{name}_bz2"));
-        for (arm, run) in [("plain", &from_plain), ("bz2", &from_bz2)] {
-            assert_eq!(
-                run.status.code(),
-                Some(0),
-                "{name} {arm}: {}",
-                String::from_utf8_lossy(&run.stderr)
-            );
-        }
-        assert_eq!(from_bz2.stderr, from_plain.stderr, "{name}");
-        let log = String::from_utf8_lossy(&from_bz2.stdout).into_owned();
+        let input = dir.join(name);
+        fs::write(&input, cut).unwrap();
+        let sentence = |file: &str| {
+            format!(
+                "'{file}' is named {suffix} but ends too early: its {format} data is cut short; \
+                 get the file again, or compress it again\n"
+            )
+        };
+        let built = clean_losat_command()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", name, "-out", "db"])
+            .output()
+            .expect("run makeblastdb");
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        assert_eq!(built.status.code(), Some(1), "{name}: {stderr}");
         assert!(
-            log.contains(&format!("added {added} sequences in")),
-            "{name}: {log}"
+            stderr.ends_with(&format!("losat makeblastdb: -in: {}", sentence(name)))
+                && !stderr.contains("does NOT appear to be FASTA"),
+            "{stderr}"
         );
-        for extension in ["nsq", "nhr"] {
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [name], "the failed build leaves no files");
+
+        let whole = temp_path("cut_compressed_other", "fa");
+        fs::write(&whole, GZ_SUBJECT).unwrap();
+        for (role, run) in [
+            ("query", blastn_output(&input, &whole, "0")),
+            ("subject", blastn_output(&whole, &input, "0")),
+        ] {
+            assert_eq!(run.status.code(), Some(1), "{name}, -{role}");
+            assert_eq!(run.stdout, b"", "{name}, -{role}");
             assert_eq!(
-                fs::read(dir.join(format!("db_{name}_bz2.{extension}"))).unwrap(),
-                fs::read(dir.join(format!("db_{name}_plain.{extension}"))).unwrap(),
-                "{name}: {extension}"
+                String::from_utf8_lossy(&run.stderr),
+                format!("Error: -{role}: {}", sentence(&input.display().to_string()))
             );
         }
+        fs::remove_file(&whole).unwrap();
+        fs::remove_file(&input).unwrap();
     }
-    // The stream's header cut after 4 bytes ("BZh1"): makeblastdb's stderr (its error in
-    // LOSAT's words) and exit status.
-    fs::write(dir.join("header.fna.bz2"), &blocks[..4]).unwrap();
-    let from_header = build("header.fna.bz2", "db_header");
-    assert_eq!(from_header.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&from_header.stderr),
-        "Warning: [makeblastdb] \nInput file header.fna.bz2 does NOT appear to be FASTA \
-         (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
-         [prot|nucl] -db ${DBNAME}'\n\nLOSAT database creation error: No sequences added\n"
-    );
-    let _ = fs::remove_dir_all(&dir);
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:792-836

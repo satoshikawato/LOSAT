@@ -126,7 +126,7 @@
 //! path.
 
 use super::timing_env;
-use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
+use crate::utils::x_hint::prefetch;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The slots of a bucket (lanes 0 to 6; lane 7 holds `stash_until` and the saved bits).

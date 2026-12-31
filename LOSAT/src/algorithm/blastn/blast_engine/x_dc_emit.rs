@@ -11,9 +11,9 @@
 //! group with one is written into a buffer without a further branch (each word's bit moves the
 //! buffer's end). For every `BLOCK` words `block` runs three short loops: prefetch the words' cells;
 //! read the cells, drop the empty ones and prefetch their pairs; walk the pairs and append their
-//! seeds. So on x86-64 a cell and its first pairs are on their way to the cache before they are read
-//! (`prefetch` does nothing on other targets), and the scan makes one call per block instead of one
-//! per word.
+//! seeds. So a cell and its first pairs are on their way to the cache before they are read
+//! (`x_hint`: x86_64 and aarch64; elsewhere `prefetch` does nothing), and the scan makes one call per
+//! block instead of one per word.
 //!
 //! Same seeds as the reference path (`=0`: a call of `seed_of_pair` per pair), in the same order:
 //! - The buffer keeps the scan's order: at each place the first template's word, then the second's
@@ -28,8 +28,8 @@
 
 use super::super::{Cut, Inputs, Resume, Seed, SeedOut, SeedRun, StripJob};
 use crate::algorithm::blastn::disc_lookup::{disc_scan_groups, DISC_WORDS};
-use crate::algorithm::blastn::lookup::x_dc_csr::prefetch;
 use crate::algorithm::blastn::lookup::DiscTemplates;
+use crate::utils::x_hint::prefetch;
 
 /// No NCBI counterpart (scheduling only): how many words with hits go through `block` at once. A
 /// constant for every table and input: enough words to prefetch ahead of their use, few enough to

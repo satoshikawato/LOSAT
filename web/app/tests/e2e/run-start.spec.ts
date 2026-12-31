@@ -748,10 +748,9 @@ test('a search strategy searches the database of the form with the options of it
 const CODING =
   'ATGTTTCCTTGTGATGTTGAAAATTGGTGTACTCATTGTGATCAACAAGATATTGATGTTCAATGTTGGGAAATTTGGTGTTGGTGGCCTTGTATTTGTGTTTTTCTGCAATTTGTTGAATGGCTGGTTGGTGAATGGTGGCATAATGAAGTTGATTGGTGTTATCATTCTGTTCAAATG';
 const CODED = 'MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM';
-for (const { form, searched, file, subject, length, difference } of [
-  { form: 'blastx', searched: 'TBLASTX', file: 'tblastx.sub.ss', subject: `>n1\n${CODING}\n`, length: '180 nt', difference: undefined },
-  // The form counts the letters of the protein that are nucleotide codes; BLASTX reads all of them.
-  { form: 'tblastx', searched: 'BLASTX', file: 'blastx.sub.ss', subject: `>p1\n${CODED}\n`, length: '60 aa', difference: 'Read by BLASTX (search strategy other.ss), 1 record differs from the record table (record 1 (p1): length 60 instead of 40).' },
+for (const { form, searched, file, subject, length } of [
+  { form: 'blastx', searched: 'TBLASTX', file: 'tblastx.sub.ss', subject: `>n1\n${CODING}\n`, length: '180 nt' },
+  { form: 'tblastx', searched: 'BLASTX', file: 'blastx.sub.ss', subject: `>p1\n${CODED}\n`, length: '60 aa' },
 ]) {
   test(`a ${form.toUpperCase()} search with a search strategy of ${searched} shows the results of ${searched}`, async ({ page, browserName }) => {
     const query = `>q1\n${CODING}\n`;
@@ -767,9 +766,8 @@ for (const { form, searched, file, subject, length, difference } of [
     await waitStatus(page, 1, 'completed');
     await chooseRun(page, 1);
     await expect(page.getByTestId('results-program')).toHaveText(`${searched} (search strategy other.ss)`);
-    const readDifference = page.getByTestId('results-subject-read-diff');
-    if (difference === undefined) await expect(readDifference).toHaveCount(0);
-    else await expect(readDifference).toHaveText(difference);
+    // The form reads the subject as the program of the file does.
+    await expect(page.getByTestId('results-subject-read-diff')).toHaveCount(0);
     await expect(page.getByTestId('results-subject-length')).toHaveText(length);
     await shoot(page, `12-strategy-${form}-${searched.toLowerCase()}`, browserName);
     await page.getByTestId('results-view-details').click();

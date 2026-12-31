@@ -680,8 +680,9 @@ export type ToolValidation = { readonly ok: true } | { readonly ok: false; reado
 export interface ToolValidateOptions {
   readonly directory?: readonly DirectoryFile[];
   /**
-   * Ends the check, which then rejects with the signal's reason: the read of a file on a disk that does not answer never
-   * ends by itself, and every later check and run waits behind it.
+   * Ends the check, which then rejects with the signal's reason. The read of a file on a disk that does not answer never ends by
+   * itself, with every later check and run behind it: a check that is still not answered a second later ends with its worker, and
+   * what waited behind it goes to the next one.
    */
   readonly signal?: AbortSignal;
 }

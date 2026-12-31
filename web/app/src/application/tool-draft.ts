@@ -310,6 +310,11 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     return [...this.fastaCheckInputs(state), ...(state.stage === 'mask' ? counts(state.ustatSource) : [])];
   }
 
+  /** The check of Make counts does not open its input, which the run reads (LOSAT/src/windowmasker/app.rs, `check`). */
+  protected override checkedInputs(state: ToolDraftState): readonly string[] {
+    return state.stage === 'mk_counts' ? [] : super.checkedInputs(state);
+  }
+
   protected async buildRequests(state: ToolDraftState, extra: readonly string[], signal: AbortSignal): Promise<readonly ToolRequest[]> {
     const prints = this.printsKindOf(state, extra);
     return prints !== null ? [this.buildPrintRequest(state, extra, prints)] : this.buildStageRequests(state, extra, signal);

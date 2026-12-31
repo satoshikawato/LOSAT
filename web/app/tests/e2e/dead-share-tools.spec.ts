@@ -38,11 +38,18 @@ const COUNT = `(() => {
   let reads = 0;
   new BroadcastChannel('share').onmessage = () => (document.documentElement.dataset.shareReads = String(++reads));
 })();`;
-/** Waits until the engine's checks have begun `count` readings of a file of the share, which do not end. */
-const engineReads = (page: Page, count: number) =>
-  withStepTime(ENGINE_CHECK_TIMEOUT, () =>
-    expect(page.locator('html')).toHaveAttribute('data-share-reads', String(count), { timeout: ENGINE_CHECK_TIMEOUT }),
-  );
+const reads = async (page: Page) => Number(await page.locator('html').getAttribute('data-share-reads'));
+/** Waits until the engine's check has begun a reading of a file of the share, which does not end, after the first `before`. */
+const engineReads = (page: Page, before = 0) =>
+  withStepTime(ENGINE_CHECK_TIMEOUT, () => expect.poll(() => reads(page), { timeout: ENGINE_CHECK_TIMEOUT }).toBeGreaterThan(before));
+/** The Engine worker's part of a share that does not answer. */
+async function shareInEngine(page: Page): Promise<void> {
+  await page.context().route(/\/assets\/engine-worker-[^/]*\.js/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: `${ENGINE}\n${await response.text()}` });
+  });
+  await page.addInitScript(COUNT);
+}
 const share = (page: Page, does: 'stops' | 'answers') => page.evaluate((name) => dispatchEvent(new Event(name)), `share-${does}`);
 
 type Prefix = 'wm' | 'ms' | 'mk' | 'bf';
@@ -135,31 +142,38 @@ async function conffile(page: Page, prefix: 'mk' | 'bf'): Promise<void> {
 for (const { tab, prefix, fill, remove } of CHECKED) {
   test(`a file that does not answer in the ${tab} form keeps no search waiting after a Cancel, nor after it is removed`, async ({ page }) => {
     test.skip(!BUILD_HAS_ENGINE, "the FakeEngine's check reads no file");
-    await page.context().route(/\/assets\/engine-worker-[^/]*\.js/, async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, body: `${ENGINE}\n${await response.text()}` });
-    });
-    await page.addInitScript(COUNT);
+    await shareInEngine(page);
     await openSearch(page);
     await paste(page, 'query', FASTA);
     await paste(page, 'subject', FASTA);
     await openTool(page, tab, prefix);
     await fill(page);
-    await engineReads(page, 1);
-    const run = page.getByTestId(`${prefix}-run-losat`);
-    await run.click();
-    await page.getByTestId('start-cancel').click();
-    await expect(run).toHaveText('Run LOSAT');
-    await expect(page.getByTestId(`${prefix}-message`)).toHaveCount(0);
+    await engineReads(page);
+    const toggle = page.getByTestId(`${prefix}-options-toggle`);
+    const cancel = page.getByTestId('start-cancel');
+    // Beside each button; the test above has the lower one of the two forms whose options are closed here.
+    const open = (await toggle.getAttribute('aria-expanded')) === 'true';
+    expect(open).toBe(prefix === 'mk' || prefix === 'bf');
+    for (const below of open ? [false, true] : [false]) {
+      const run = page.getByTestId(`${prefix}-run-losat${below ? '-bottom' : ''}`);
+      await run.click();
+      await expect(cancel).toHaveCount(1);
+      expect((await cancel.boundingBox())!.y > (await toggle.boundingBox())!.y).toBe(below);
+      await cancel.click();
+      await expect(cancel).toHaveCount(0);
+      await expect(run).toHaveText('Run LOSAT');
+      await expect(page.getByTestId(`${prefix}-message${below ? '-bottom' : ''}`)).toHaveCount(0);
+    }
     await page.getByTestId('tab-search').click();
     await submit(page);
     await waitStatus(page, 1, 'completed');
     // Chosen once more by a change of the form, and removed with no press.
     await openToolTab(page, tab);
-    if ((await page.getByTestId(`${prefix}-options-toggle`).getAttribute('aria-expanded')) !== 'true') await page.getByTestId(`${prefix}-options-toggle`).click();
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
     const extra = page.getByTestId(`${prefix}-param-extra`);
+    const before = await reads(page);
     await extra.fill(`${await extra.inputValue()} `);
-    await engineReads(page, 2);
+    await engineReads(page, before);
     await page.getByTestId(remove).click();
     await checked(page, `${prefix}-panel`, 'answered');
     await page.getByTestId('tab-search').click();
@@ -167,3 +181,34 @@ for (const { tab, prefix, fill, remove } of CHECKED) {
     await waitStatus(page, 2, 'completed');
   });
 }
+
+test('a search on two threads that was started while such a file holds the engine begins by itself after a Cancel, and once the file is removed', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, "the FakeEngine's check reads no file");
+  await shareInEngine(page);
+  await openSearch(page);
+  await paste(page, 'query', FASTA);
+  await paste(page, 'subject', FASTA);
+  await page.getByTestId('threads').selectOption('2');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await openTool(page, 'masking', 'ms');
+  for (const [run, how] of [[2, 'Cancel'], [3, 'removed']] as const) {
+    const before = await reads(page);
+    await page.getByTestId('ms-fasta-files').setInputFiles(file(`share${run}.fa`));
+    await engineReads(page, before);
+    // Before the search: a press while a run is there only queues its own.
+    if (how === 'Cancel') await page.getByTestId('ms-run-losat').click();
+    await page.getByTestId('tab-search').click();
+    await submit(page);
+    await expect(page.getByTestId(`run-${run}-option`)).toHaveAttribute('data-status', 'preparing');
+    await openToolTab(page, 'masking');
+    await page.getByTestId(how === 'Cancel' ? 'start-cancel' : 'ms-fasta-remove-0').click();
+    await page.getByTestId('tab-results').click();
+    await waitStatus(page, run, 'completed');
+    await page.getByTestId('results-view-details').click();
+    await expect(page.getByTestId('run-record')).toHaveAttribute('data-path', 'threaded');
+    await openToolTab(page, 'masking');
+    if (how === 'Cancel') await page.getByTestId('ms-fasta-remove-0').click();
+  }
+  await expect(page.getByTestId('run-4-option')).toHaveCount(0);
+});

@@ -340,7 +340,7 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     return state.fastaFiles.flatMap((entry) => (entry.sessionToken === undefined ? [] : [entry.sessionToken]));
   }
 
-  /** The check opens the FASTA input and reads its start (`fastaCheckInputs`), but that of WindowMasker's Make counts, which reads none. */
+  /** The check opens the FASTA input and reads its start (`fastaCheckInputs`). */
   protected override checkedInputs(state: S): readonly string[] {
     return this.readsList(state) ? state.fastaFiles.map((entry) => entry.key) : [];
   }

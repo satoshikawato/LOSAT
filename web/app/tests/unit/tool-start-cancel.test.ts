@@ -42,7 +42,10 @@ class Reading {
   }
 }
 
-/** The four forms on one page: an engine whose check reads the start of `-in` and of the files of the run, one queue, the session's files. */
+/**
+ * The four forms on one page: an engine whose check reads the start of `-in` (not that of Make counts, as LOSAT's) and of the
+ * files of the run, one queue, the session's files.
+ */
 function page(locks?: CoordinatorDeps['countsLocks']) {
   let token = 0;
   const data = new DataService({
@@ -61,7 +64,8 @@ function page(locks?: CoordinatorDeps['countsLocks']) {
   const engine = Object.assign(Object.create(fake) as FakeEngine, {
     validateTool: async (argv: readonly string[], { directory = [], signal }: ToolValidateOptions = {}) => {
       checks.push({ argv, signal });
-      for (const { file } of directory as readonly DirectoryFile[]) await file.slice(0, 1).arrayBuffer();
+      const unread = argv.includes('-mk_counts') ? argv[argv.indexOf('-in') + 1] : undefined;
+      for (const { name, file } of directory as readonly DirectoryFile[]) if (name !== unread) await file.slice(0, 1).arrayBuffer();
       return fake.validateTool(argv);
     },
   });
@@ -137,9 +141,13 @@ interface Case {
 
 const CASES: readonly Case[] = [
   {
-    wait: "WindowMasker: the check, which reads the input's start",
+    wait: "WindowMasker: the check of Mask, which reads the input's start",
     draft: ({ windowmasker }) => windowmasker,
-    fill: ({ windowmasker }, disk) => open(windowmasker, disk, new File([FASTA], 'b.fa')).then(() => windowmasker.setFastaMode('separate')),
+    fill: ({ windowmasker }, disk) => {
+      windowmasker.setStage('mask');
+      windowmasker.setUstatFile(new File(['x'], 'c.counts'));
+      return open(windowmasker, disk, new File([FASTA], 'b.fa')).then(() => windowmasker.setFastaMode('separate'));
+    },
     check: true,
     letGo: ({ windowmasker }) => removeFasta(windowmasker, 'share'),
   },
@@ -366,10 +374,12 @@ it('Cancel lets the session files go also when the file that answers late was th
 });
 
 describe('the check of the form', () => {
-  /** A WindowMasker form with one FASTA file whose check does not end. */
+  /** A form of WindowMasker's Mask with one FASTA file whose check does not end. */
   async function checking() {
     const all = page();
     const disk = new DiskFile(FASTA, 'share');
+    all.windowmasker.setStage('mask');
+    all.windowmasker.setUstatFile(new File(['x'], 'c.counts'));
     await open(all.windowmasker, disk);
     await until(() => all.windowmasker.state.get().validation.state === 'ok');
     disk.dead = true;
@@ -411,6 +421,27 @@ describe('the check of the form', () => {
     expect(signal!.aborted).toBe(true);
     await until(() => draft.state.get().validation.state === 'ok');
     expect(states).not.toContain('invalid');
+  });
+
+  it('of Make counts, which reads no input, goes on when an input is removed', async () => {
+    const { windowmasker: draft, checks, engine } = page();
+    let answer!: () => void;
+    const { validateTool } = engine;
+    vi.spyOn(engine, 'validateTool').mockImplementation(async (argv, options) => {
+      const verdict = await validateTool.call(engine, argv, options);
+      await new Promise<void>((resolve) => (answer = resolve));
+      return verdict;
+    });
+    await open(draft, new File([FASTA], 'a.fa'), new File([FASTA], 'b.fa'));
+    await until(() => checks.length > 0);
+    await settle();
+    removeFasta(draft, 'b.fa');
+    expect(checks[0]!.signal!.aborted).toBe(false);
+    answer();
+    await until(() => checks.length > 1);
+    await settle();
+    answer();
+    await until(() => draft.state.get().validation.state === 'ok');
   });
 
   it('that waits for another one does not follow a Cancel: nobody asks the engine to read the file again', async () => {

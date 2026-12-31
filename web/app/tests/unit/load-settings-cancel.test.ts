@@ -1,4 +1,4 @@
-// Cancel beside "Load settings…" (SearchSettingsFiles.cancelLoad, ui/FileWait.vue): a settings file, or a file that it names, on
+// Cancel under "Load settings…" (SearchSettingsFiles.cancelLoad, ui/FileWait.vue): a settings file, or a file that it names, on
 // a share that does not answer keeps no button of the form off. tests/e2e/dead-share.spec.ts shows it on the page.
 import { nextTick, shallowReactive } from 'vue';
 import type { ProgramId } from 'losat/domain';

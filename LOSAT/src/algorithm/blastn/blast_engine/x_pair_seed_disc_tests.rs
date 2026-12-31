@@ -1,8 +1,8 @@
+use super::super::super::query_batches::TableBatches;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use super::super::super::query_batches::TableBatches;
 use super::super::super::scan_subject_disc_words_with_ranges;
 use super::super::super::{
     build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,

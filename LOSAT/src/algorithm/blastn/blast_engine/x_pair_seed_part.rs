@@ -189,7 +189,7 @@ pub(super) struct SeedParts {
     count: usize,
     /// Of several batches (`SEVERAL`): where each one's letters end in the concatenated query, and
     /// its first partition, `NO_PART` for a batch that is not searched now.
-    batches: [(u32, u16); PASS_BATCHES],
+    places: [(u32, u16); PASS_BATCHES],
 }
 
 const NO_PART: u16 = u16::MAX;
@@ -205,22 +205,22 @@ impl SeedParts {
             (1..=DIAGHASH_NUM_BUCKETS).contains(&per_batch),
             "LOSAT_X_PAIRPARFOLD: {per_batch} partitions"
         );
-        let mut batches = [(u32::MAX, NO_PART); PASS_BATCHES];
+        let mut places = [(u32::MAX, NO_PART); PASS_BATCHES];
         if hashes.several() {
-            for (batch, end) in batches.iter_mut().zip(query_batches.letter_ends()) {
-                batch.0 = end as u32;
+            for (place, end) in places.iter_mut().zip(query_batches.letter_ends()) {
+                place.0 = end as u32;
             }
         }
         let mut count = 0;
         for batch in hashes.searched() {
-            batches[batch].1 = count as u16;
+            places[batch].1 = count as u16;
             count += per_batch;
         }
         Self {
             table: std::array::from_fn(|b| (b % per_batch) as u16),
             per_batch,
             count,
-            batches,
+            places,
         }
     }
 
@@ -233,7 +233,7 @@ impl SeedParts {
             return Some(part);
         }
         // (A seed's word lies in its context, so in its batch's letters.)
-        let (_, first) = *self.batches.iter().find(|&&(end, _)| seed.q < end)?;
+        let (_, first) = *self.places.iter().find(|&&(end, _)| seed.q < end)?;
         (first != NO_PART).then_some(first as usize + part)
     }
 }
@@ -1851,8 +1851,8 @@ fn rebuild(
     while scratch.parts.len() < seed_parts.count {
         scratch.parts.push(PartState::new());
     }
-    let of_batches = scratch.parts.chunks_exact_mut(seed_parts.per_batch);
-    for (batch, states) in hashes.searched().zip(of_batches) {
+    let of_hashes = scratch.parts.chunks_exact_mut(seed_parts.per_batch);
+    for (batch, states) in hashes.searched().zip(of_hashes) {
         rebuild_batch(states, batch, hashes.table(batch), all_dirty, latest);
     }
 }

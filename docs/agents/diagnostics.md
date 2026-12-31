@@ -1698,8 +1698,9 @@ Rebuilding less:
   diagonal hash, letters, counts and hit lists (`query_batches.rs`). The batch loop cuts its batches as before: a batch
   with the input records of a guess takes the guess's lists, any other drops the guesses and is searched itself. A pass
   has batches of one table shape and at most `PASS_BATCHES` of them, and as many letters as keep its table within the bytes
-  of NCBI's for the largest batch. None with `-filtering_db`, a MegaBLAST index, or a database of one sequence on several
-  threads. `LOSAT_X_STATS=1` prints `[X_STATS] BNDBPASS passes= guesses= taken= refused=`.
+  of NCBI's for the largest batch. The strips of a long sequence serve it too: a partition of a seed stage has the seeds of
+  one batch (`x_pair_seed_part.rs`). None with `-filtering_db` or a MegaBLAST index. `LOSAT_X_STATS=1` prints
+  `[X_STATS] BNDBPASS passes= guesses= taken= refused=`.
 - `LOSAT_X_BNDBSMALL=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (perf/bn-db-small-blocks, v4-D12 s29-s30, evidence at the end of this entry): on unless it is `0`; acts for `-db` at
   more than one thread) the largest block of `LOSAT_X_BNDBCUT`'s cut is 256 KiB of the sequence file
@@ -6389,7 +6390,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `helpers_left=` counts them). No `thread::sleep` on wasm32. With LOSAT_TIMING the partitions'
   ungapped-extension times are added to the shared counters once per stage; with the switch the
   `[TIMING] x_pairpar_seed` / `x_pairpardisc_seed` lines end with `partitions= merges= batched= merge=
-  helpers_left=` (without it they are as before), their `fold=` is the CPU time summed over the
+  helpers_left=` (without it they are as before; `batched=` counts the stages whose table held several query batches,
+  `LOSAT_X_BNDBPASS`, which fold in partitions always), their `fold=` is the CPU time summed over the
   participants (not wall time), and `[TIMING] scan_lookup` takes off only the owner's extension time, so
   it stays a figure of the owner's wall time. The one-hit
   fold's own shadow (`LOSAT_X_PAIRPARSHADOW`) went with PAIRPAR's graduation on 2026-10-22: the `=0` runs

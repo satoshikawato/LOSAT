@@ -37,7 +37,7 @@ use crate::algorithm::common::database::ScanEnd;
 use crate::algorithm::phi_search::engine::{
     self, PhiHsp, PhiLink, PhiSearch, PhiSetup, PhiSetupError,
 };
-use crate::algorithm::phi_search::pattern::{PhiError, PhiPattern};
+use crate::algorithm::phi_search::pattern::{PhiError, PhiPattern, WILDCARD_WARNING};
 use crate::algorithm::phi_search::stats;
 use crate::algorithm::pssm_search::gapalign::PssmGapScratch;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
@@ -577,7 +577,7 @@ pub(super) enum PhiStart {
     Search(PhiCall),
     /// NCBI's error of a query's setup: the pattern's compilation (`query` 0, the first query that
     /// NCBI sets up) or the query's occurrences; NCBI's engine stops with it after the reports of
-    /// the queries before (`BLAST engine error: Warning: <message> `).
+    /// the queries before (`BLAST engine error: `, then `batch_error`'s text).
     EngineError { query: usize, text: String },
 }
 
@@ -637,7 +637,7 @@ fn compiled_pattern(
     let phi = args.phi.as_deref();
     match phi.expect("the setup of a PHI-BLAST search") {
         Ok(pattern) => Ok(Ok(pattern)),
-        Err(PhiError::Ncbi(message)) => Ok(Err(batch_error(message.as_bytes(), queries))),
+        Err(PhiError::Ncbi(message)) => Ok(Err(batch_error(&[message.as_bytes()], queries))),
         Err(PhiError::Refusal(message)) => anyhow::bail!("{message}"),
     }
 }
@@ -652,19 +652,24 @@ fn pattern_letters(frame: &QueryFrame) -> (&[u8], Vec<(usize, usize)>) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:223-257
-/// The text of NCBI's error `message` of the pattern in the setup of a batch of `queries` queries,
-/// those without letters too: the message has no query, so NCBI writes it for each of them.
-fn batch_error(message: &[u8], queries: usize) -> String {
-    let text = crate::report::query_warnings::each_query_text(message, queries);
+/// The text of NCBI's error of the pattern, `messages`, in the setup of a batch of `queries`
+/// queries, those without letters too: the messages have no query, so NCBI writes them for each.
+fn batch_error(messages: &[&[u8]], queries: usize) -> String {
+    let text = crate::report::query_warnings::each_query_text(messages, queries);
     String::from_utf8_lossy(&text).into_owned()
 }
 
-/// NCBI's text of the error of a query's occurrences in the setup of its batch, of `queries`
-/// queries (`batch_error`); LOSAT's refusal is the plain error.
-fn occurrences_error(error: PhiSetupError, queries: usize) -> Result<String> {
+/// NCBI's text of the error of the occurrences of `pattern` in a query in the setup of its batch,
+/// of `queries` queries (`batch_error`): the compiler's warning of the pattern comes before it;
+/// LOSAT's refusal is the plain error.
+fn occurrences_error(pattern: &PhiPattern, error: PhiSetupError, queries: usize) -> Result<String> {
     match error {
         PhiSetupError::Refusal(message) => anyhow::bail!("{message}"),
-        error => Ok(batch_error(&error.message(), queries)),
+        error if pattern.many_wildcards => Ok(batch_error(
+            &[WILDCARD_WARNING.as_bytes(), &error.message()],
+            queries,
+        )),
+        error => Ok(batch_error(&[&error.message()], queries)),
     }
 }
 
@@ -698,8 +703,10 @@ pub(super) fn first_batch(
     // The batch's query with letters (`PhiBatch::searched`).
     if let Some(frame) = frames.iter().rev().map(|f| &f[0]).find(|f| f.aa_len > 0) {
         let (letters, segments) = pattern_letters(frame);
-        if let Err(error) = engine::occurrences(pattern, letters, &segments) {
+        let first_length = frames[0][0].aa_len;
+        if let Err(error) = engine::occurrences(pattern, letters, &segments, first_length) {
             return Ok(PhiBatchStart::Error(occurrences_error(
+                pattern,
                 error,
                 frames.len(),
             )?));
@@ -730,12 +737,8 @@ pub(super) fn phi_start(
     db_length: i64,
     db_num_seqs: i64,
 ) -> Result<PhiStart> {
-    // The number of queries of the batch of query `query`.
-    let batch_queries = |query: usize| {
-        let batch = batches.iter().find(|batch| batch.queries.contains(&query));
-        batch.map_or(1, |batch| batch.queries.len())
-    };
-    let pattern = match compiled_pattern(args, batch_queries(0))? {
+    let first_queries = batches.first().map_or(1, |batch| batch.queries.len());
+    let pattern = match compiled_pattern(args, first_queries)? {
         Ok(pattern) => pattern,
         Err(text) => return Ok(PhiStart::EngineError { query: 0, text }),
     };
@@ -750,12 +753,18 @@ pub(super) fn phi_start(
             continue;
         }
         let (letters, segments) = pattern_letters(frame);
+        let batch = batches
+            .iter()
+            .find(|batch| batch.queries.contains(&query))
+            .expect("every query is in a batch");
+        let first_length = query_frames[batch.first()][0].aa_len;
         // Without NCBI's Karlin block the query is set up for its errors alone.
         let set_up = match &karlin {
             Ok(karlin) => engine::setup(&PhiSetup {
                 pattern: std::sync::Arc::clone(pattern),
                 query: letters,
                 segments: &segments,
+                first_length,
                 score: &score,
                 karlin: *karlin,
                 db_length,
@@ -767,12 +776,12 @@ pub(super) fn phi_start(
                 x_drop_final_bits: args.x_drop_final_bits,
             })
             .map(Some),
-            Err(_) => engine::occurrences(pattern, letters, &segments).map(|_| None),
+            Err(_) => engine::occurrences(pattern, letters, &segments, first_length).map(|_| None),
         };
         match set_up {
             Ok(search) => searches.push(search),
             Err(error) => {
-                let text = occurrences_error(error, batch_queries(query))?;
+                let text = occurrences_error(pattern, error, batch.queries.len())?;
                 return Ok(PhiStart::EngineError { query, text });
             }
         }

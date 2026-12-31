@@ -26,50 +26,24 @@
 //!   by the new path with the others' slots empty, and none of the third chunk's 18, which the new
 //!   path takes with no task; at 4 threads none of the second chunk's 18).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
-mod reach_support;
+use crate::support::{fasta, letters, losat, scratch, write_fasta, LosatCommand, Reach, TempPath};
 
 const SWITCH: &str = "LOSAT_X_TBNREDOLPT";
 const OFF: (&str, &str) = ("LOSAT_X_TBNREDOLPT", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
-
 /// The query file (the records of AvCLPV.faa at `proteins`, 0-based) and the subject file (the
 /// AvCLPV genome in pieces of `piece` bases), in a directory of the test's own.
 struct Inputs {
-    dir: PathBuf,
+    _dir: TempPath,
     query: PathBuf,
     subject: PathBuf,
 }
 
 impl Inputs {
     fn new(test: &str, proteins: &[usize], piece: usize) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-tblastn-redo-lpt-{test}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch(&format!("losat-tblastn-redo-lpt-{test}"));
         let query = dir.join("q.faa");
         let text = std::fs::read_to_string(fasta("AvCLPV.faa")).unwrap();
         let starts: Vec<usize> = text.match_indices('>').map(|(at, _)| at).collect();
@@ -78,22 +52,16 @@ impl Inputs {
         };
         let picked: String = proteins.iter().map(|&index| record(index)).collect();
         std::fs::write(&query, picked).unwrap();
-        let subject = dir.join("pieces.fna");
-        let genome = std::fs::read_to_string(fasta("AvCLPV.fasta")).unwrap();
-        let bases: String = genome
-            .lines()
-            .skip(1)
-            .flat_map(|line| line.trim().chars())
-            .collect();
-        let pieces: String = bases
+        let bases = letters(&fasta("AvCLPV.fasta"));
+        let pieces: Vec<(String, &[u8])> = bases
             .as_bytes()
             .chunks(piece)
             .enumerate()
-            .map(|(index, piece)| format!(">p{index}\n{}\n", std::str::from_utf8(piece).unwrap()))
+            .map(|(index, piece)| (format!("p{index}"), piece))
             .collect();
-        std::fs::write(&subject, pieces).unwrap();
+        let subject = write_fasta(dir.join("pieces.fna"), &pieces, piece);
         Self {
-            dir,
+            _dir: dir,
             query,
             subject,
         }
@@ -107,32 +75,19 @@ impl Inputs {
         threads: u32,
         switches: &[(&str, &str)],
     ) -> (Vec<u8>, (bool, bool)) {
-        let reach = reach_support::Reach::new("tblastn_redo_lpt");
+        let reach = Reach::new("tblastn_redo_lpt");
         let mut variables = switches.to_vec();
         variables.push(reach.var());
-        let output = losat(&variables)
+        let run = losat()
             .arg("tblastn")
-            .arg("-query")
-            .arg(&self.query)
-            .arg("-subject")
-            .arg(&self.subject)
+            .query(&self.query)
+            .subject(&self.subject)
             .args(["-max_target_seqs", &targets.to_string()])
             .args(["-outfmt", "6"])
-            .args(["-num_threads", &threads.to_string()])
-            .output()
-            .expect("run LOSAT");
-        assert!(
-            output.status.success(),
-            "targets {targets} {switches:?} threads {threads}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        (output.stdout, reach.sides(SWITCH))
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+            .threads(threads)
+            .vars(&variables)
+            .ok();
+        (run.stdout, reach.sides(SWITCH))
     }
 }
 

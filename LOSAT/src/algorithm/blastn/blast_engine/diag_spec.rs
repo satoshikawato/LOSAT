@@ -124,24 +124,26 @@
 //! subject's own table, when that table has it. Both hand over the lengths after them
 //! (`HandOver::After`).
 //!
-//! A worker's long sequence is checked at the merge of its first chunk batch already (of its
-//! first chunk where the chunks are claimed one by one, LOSAT_X_BNUNITS), when every
-//! sequence before it has been handed over by then (`HandedOver`, `take_over`): the merge goes on
-//! from the one-thread table, as for a subject whose own table has the history, and a chunk that
-//! does not pass is searched again alone. Whether that happens depends on the threads' timing; the
-//! decisions are the one-thread ones either way.
+//! A worker's long sequence, whose chunks the pool searches, is merged at its hand-over (but the
+//! first of the pass, whose history is known, and one that a MegaBLAST database index covers, whose
+//! word finder reads no table: the worker merges these as their chunks come). Until then each
+//! chunk's list and what its search hands over stay apart (`DiagHashTable::apart`,
+//! `HandOver::Apart`). The hand-over puts the history at the sequence's start into its table and
+//! merges the chunks in order (`OrdinalCheck::merge_apart`), as a subject whose own table has the
+//! history does: a chunk that does not pass is scanned a second time, and searched again where that
+//! refuses it, alone and before its list is merged. So the threads' timing decides nothing here.
 //!
 //! Most sequences pass with any lengths: every reach of their chunks is 0. Such a sequence is never
-//! searched again, so its hand-over can wait: its chunks' words stay with the worker, and come with
-//! the next record of the same worker's block or, after the last one, with the block
-//! (`hand_over_kept`, `HandOver::Later`, `end_of_block`). Until then the ordinal does not count as
-//! handed over (`HandedOver::done`).
+//! searched again, so its hand-over can wait, but where its chunks are apart: its chunks' words stay
+//! with the worker, and come with the next record of the same worker's block or, after the last one,
+//! with the block (`hand_over_kept`, `HandOver::Later`, `end_of_block`).
 //!
 //! The memory it takes, beside the chains (`ChunkWords`): 4 bytes for a chunk (a hard range is a
 //! chunk); when it made two cells or more in some buckets, 4 bytes more and 4 for each of them (12
 //! for one with thousands of cells or a scan that stepped back); nothing per hit. A record is one
 //! heap block with 36 bytes more (`Packed`). A sequence's entry in the block's list of results is
-//! 56 bytes (32 without the hand-over). The blocks of a database count all of it within their
+//! 56 bytes (32 without the hand-over). A long sequence's chunks keep their lists, before the
+//! sequence's reap, and 48 bytes each. The blocks of a database count all of it within their
 //! bound (`x_waiting_bytes`).
 //!
 //! Buckets the chunk does not touch keep their length. When the one-thread offset reaches a
@@ -158,12 +160,11 @@
 //! stays recorded.
 //!
 //! Where it is used: the sequences of a database and the subjects of a subject set that the pool's
-//! workers search (`subject_passes.rs`, `OrdinalOwner`), and the chunk batches of a long subject
-//! (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
-//! batches' chunks over with its own (`append_spec_chunks`) when it did not take the history over
-//! (`take_over`). A second scan and a search again run on the thread that hands over, chunk after
-//! chunk. A window below 0 has its own table (`neg_window.rs`) and is always searched on one thread
-//! (`run.rs` `search`), so that table has the one-thread history.
+//! workers search (`subject_passes.rs`, `OrdinalOwner`), and the chunks of a long subject that the
+//! pool searches (`prelim_subject.rs`, `ChunkMerge`). A second scan and a search again run on the
+//! thread that hands over or merges, chunk after chunk. A window below 0 has its own table
+//! (`neg_window.rs`) and is always searched on one thread (`run.rs` `search`), so that table has the
+//! one-thread history.
 //!
 //! The one-hit seed stages in strips (`x_pair_seed.rs`, `x_pair_seed_na.rs`; LOSAT_X_BNUNITS) take
 //! such a chunk too, from its start or from where its scan stopped. Their folds take the steps of
@@ -214,23 +215,26 @@
 //! two-hit search of such a chunk by a pool's worker can therefore still differ from the
 //! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)
 
-use super::{DiagHashCell, DiagHashTable, OffsetPair, DIAGHASH_NUM_BUCKETS};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use super::database::XWaitingBytes;
+use super::{DiagHashCell, DiagHashTable, OffsetPair, PrelimHit, DIAGHASH_NUM_BUCKETS};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The counters of the summary line `print_summary` (LOSAT_X_STATS): the sequences and chunks that a
-/// hand-over scanned a second time, and those of them that it searched again.
+/// hand-over or a merge scanned a second time, those of them that it searched again, and the letters
+/// of these.
 static X_SECOND_SCANS: AtomicU64 = AtomicU64::new(0);
 static X_SEARCHED_AGAIN: AtomicU64 = AtomicU64::new(0);
+static X_LETTERS_AGAIN: AtomicU64 = AtomicU64::new(0);
 
 /// The summary line `main` prints at exit under LOSAT_X_STATS, when a second scan ran.
 pub(super) fn print_summary() {
     let scans = X_SECOND_SCANS.load(Ordering::Relaxed);
     if crate::utils::xstats::on() && scans > 0 {
         crate::report::ostream::diag_line!(
-            "[X_STATS] DIAGSPEC second_scans={} again={}",
+            "[X_STATS] DIAGSPEC second_scans={} again={} letters={}",
             scans,
-            X_SEARCHED_AGAIN.load(Ordering::Relaxed)
+            X_SEARCHED_AGAIN.load(Ordering::Relaxed),
+            X_LETTERS_AGAIN.load(Ordering::Relaxed)
         );
     }
 }
@@ -683,10 +687,7 @@ impl Searched {
             ..ChunkCounts::default()
         };
         let found = match self.words[..] {
-            [len] if self.counts == only_scans => HandOver::Quiet {
-                len,
-                scans: scans as u32,
-            },
+            [len] if self.counts == only_scans => HandOver::Quiet { len },
             _ => HandOver::Searched(Packed::of(self)),
         };
         self.words.clear();
@@ -695,31 +696,6 @@ impl Searched {
         self.asks = false;
         self.counts = ChunkCounts::default();
         found
-    }
-
-    /// What another table searched right after this one's last chunk.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    fn append(&mut self, found: HandOver) {
-        match found {
-            HandOver::Quiet { len, scans } => {
-                self.words.push(len);
-                self.counts.scans += u64::from(scans);
-            }
-            HandOver::Searched(other) => {
-                debug_assert!(
-                    other.parts().0.is_empty(),
-                    "a chunk's table keeps no sequence"
-                );
-                self.words.extend_from_slice(other.chunks());
-                // (Whether a reach is not 0 is not asked: a long sequence is one record.)
-                self.asks = true;
-                self.counts += other.counts();
-            }
-            HandOver::Nothing | HandOver::Later | HandOver::After(_) => {}
-        }
     }
 }
 
@@ -764,6 +740,14 @@ impl Packed {
     fn chunks(&self) -> &[u32] {
         self.parts().1
     }
+
+    /// The letters of the sequence's chunks.
+    fn letters(&self) -> u64 {
+        let mut chunks = self.chunks();
+        std::iter::from_fn(|| next_chunk(&mut chunks))
+            .map(|chunk| u64::from(chunk.len))
+            .sum()
+    }
 }
 
 /// What the search of a sequence, or of a chunk of a long subject, hands over in ordinal order.
@@ -775,31 +759,46 @@ pub(super) enum HandOver {
     /// worker's block (`DiagHashTable::hand_over_kept`): it is not handed over yet.
     Later,
     /// One chunk of `len` letters searched without the history that passes with any lengths and
-    /// added nothing to the counters but `scans` scans (0 or 1).
-    Quiet {
-        len: u32,
-        #[cfg_attr(
-            not(all(
-                feature = "parallel",
-                any(not(target_arch = "wasm32"), feature = "wasm-threads")
-            )),
-            allow(dead_code)
-        )]
-        scans: u32,
-    },
+    /// added nothing to the counters but its scan.
+    Quiet { len: u32 },
     /// Searched without the history: its chunks, to check.
     Searched(Packed),
-    /// Searched or merged on the one-thread table (`begin_first`, `OrdinalCheck::begin_again`,
-    /// `take_over`): the lengths after it.
+    /// A long sequence whose chunks the pool searched without the history: its chunks, to check and
+    /// to merge (`OrdinalCheck::merge_apart`).
+    Apart(Box<Apart>),
+    /// Searched or merged on the one-thread table (`begin_first`): the lengths after it.
     After(Box<ChainLengths>),
 }
 
+/// What the pool found in a chunk of a long subject: its list, and what its search hands over.
+pub(super) type ChunkFound = (Vec<PrelimHit>, HandOver);
+
+/// A worker's long sequence before its merge (`HandOver::Apart`).
+#[derive(Debug)]
+pub(super) struct Apart {
+    /// The chunks (`ChunkWords`) of the sequences before it that wait in the worker's table
+    /// (`HandOver::Later`).
+    before: Vec<u32>,
+    /// Its own chunks, in order.
+    chunks: Vec<ChunkFound>,
+}
+
 /// The heap bytes it holds.
-impl super::database::XWaitingBytes for HandOver {
+impl XWaitingBytes for HandOver {
     fn x_waiting_bytes(&self) -> usize {
         match self {
             Self::Nothing | Self::Later | Self::Quiet { .. } => 0,
             Self::Searched(found) => std::mem::size_of_val(&*found.0),
+            Self::Apart(apart) => {
+                let of = |(hits, found): &ChunkFound| {
+                    hits.x_waiting_bytes()
+                        .saturating_add(found.x_waiting_bytes())
+                };
+                std::mem::size_of::<Apart>()
+                    .saturating_add(apart.before.x_waiting_bytes())
+                    .saturating_add(apart.chunks.x_waiting_bytes())
+                    .saturating_add(apart.chunks.iter().map(of).sum())
+            }
             Self::After(lengths) => std::mem::size_of::<ChainLengths>()
                 .saturating_add(std::mem::size_of_val(lengths.len.as_slice())),
         }
@@ -911,8 +910,8 @@ impl OrdinalCheck {
         }
     }
 
-    /// The check of the chunks that follow what `table`, NCBI's one-thread table, has searched (a
-    /// long subject's chunk batch).
+    /// The check of the chunks that follow what `table`, NCBI's one-thread table, has searched (the
+    /// merge of a long subject's chunks).
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -931,7 +930,7 @@ impl OrdinalCheck {
     pub(super) fn accepts(&mut self, found: HandOver) -> Result<(), Packed> {
         let found = match found {
             HandOver::Nothing | HandOver::Later => return Ok(()),
-            HandOver::Quiet { len, .. } => {
+            HandOver::Quiet { len } => {
                 self.lengths.end_chunk(len as usize);
                 return Ok(());
             }
@@ -940,12 +939,10 @@ impl OrdinalCheck {
                 return Ok(());
             }
             HandOver::Searched(found) => found,
+            HandOver::Apart(_) => unreachable!("a long sequence is settled by `merge_apart`"),
         };
-        let (mut before, mut chunks) = found.parts();
-        while let Some(chunk) = next_chunk(&mut before) {
-            self.lengths.after(&chunk);
-            self.lengths.end_chunk(chunk.len as usize);
-        }
+        let (before, mut chunks) = found.parts();
+        self.pass(before);
         let mut first = true;
         while let Some(chunk) = next_chunk(&mut chunks) {
             // A chunk that does not pass leaves the lengths as they were at its start, so only a
@@ -965,9 +962,41 @@ impl OrdinalCheck {
         Ok(())
     }
 
-    /// The second scan of the sequence of `found`, which did not pass (`accepts`), by `search` on the
-    /// table that `table` gives of `state` (module doc): `None` when every decision was the
-    /// one-thread one. Else what `search` gives on the one-thread table at the sequence's start.
+    /// The lengths after `chunks` (`ChunkWords`), which pass with any lengths.
+    fn pass(&mut self, mut chunks: &[u32]) {
+        while let Some(chunk) = next_chunk(&mut chunks) {
+            self.lengths.after(&chunk);
+            self.lengths.end_chunk(chunk.len as usize);
+        }
+    }
+
+    /// The hand-over of the long sequence `apart`: `search`, its search, on the one-thread table at
+    /// its start (the table that `table` gives of `state`), which holds its chunks' results
+    /// (`DiagHashTable::apart`). In place of searching the chunks it checks and merges these in order
+    /// and leaves the one-thread table after them, whose lengths are taken. Returns what `search`
+    /// gives.
+    pub(super) fn merge_apart<S, R, E>(
+        &mut self,
+        apart: Apart,
+        state: &mut S,
+        table: impl Fn(&mut S) -> &mut DiagHashTable,
+        search: impl FnOnce(&mut S) -> Result<R, E>,
+    ) -> Result<R, E> {
+        self.pass(&apart.before);
+        self.begin_again(table(state));
+        table(state).apart = apart.chunks;
+        let found = search(state);
+        let table = table(state);
+        // (A sequence whose masks cannot be read a second time leaves them: the batch then fails.)
+        table.apart = Vec::new();
+        self.lengths.take_table(table);
+        self.lengths.offset = table.offset;
+        found
+    }
+
+    /// The second scan of the sequence or chunk of `found`, which did not pass (`accepts`), by
+    /// `search` on the table that `table` gives of `state` (module doc): `None` when every decision
+    /// was the one-thread one. Else what `search` gives on the one-thread table at the sequence's start.
     /// Either way the lengths move past the sequence. `take_back` takes the counts of what does not
     /// stand out of the search's counters: the second scan's, and the first search's when the
     /// sequence is searched again. An error of `search` is returned at once.
@@ -980,6 +1009,7 @@ impl OrdinalCheck {
         mut search: impl FnMut(&mut S) -> Result<R, E>,
     ) -> Result<Option<R>, E> {
         let first_search = found.counts();
+        let letters = found.letters();
         X_SECOND_SCANS.fetch_add(1, Ordering::Relaxed);
         table(state).begin_verify(self.lengths.clone(), found);
         let scanned = search(state);
@@ -992,6 +1022,7 @@ impl OrdinalCheck {
         }
         take_back(first_search);
         X_SEARCHED_AGAIN.fetch_add(1, Ordering::Relaxed);
+        X_LETTERS_AGAIN.fetch_add(letters, Ordering::Relaxed);
         self.begin_again(table(state));
         let found = search(state)?;
         self.lengths.take_table(table(state));
@@ -1023,76 +1054,17 @@ pub(super) fn take_back(
     }
 }
 
-/// What the hand-over in ordinal order shares with the workers whose sequences it checks: the
-/// check, with the one-thread lengths after every sequence handed over so far, and where that is.
-/// A worker's table has it (`DiagHashTable::begin_worker`), so that the merge of a long sequence
-/// goes on from the one-thread table when that sequence is the next one (`take_over`).
-pub(super) struct HandedOver {
-    check: Mutex<OrdinalCheck>,
-    /// Every sequence before this ordinal has been handed over.
-    next: AtomicUsize,
-}
-
-impl HandedOver {
-    /// Before the first sequence of a pass (`OrdinalCheck::new`).
-    pub(super) fn new(window: i32) -> Self {
-        Self {
-            check: Mutex::new(OrdinalCheck::new(window)),
-            next: AtomicUsize::new(0),
-        }
-    }
-
-    /// The check, for the hand-over of a sequence or for the worker that searches the next one
-    /// (never both at once: `take_over`).
-    pub(super) fn check(&self) -> MutexGuard<'_, OrdinalCheck> {
-        self.check.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Sequence `ordinal` has been handed over, and with it every sequence before it: the hand-overs
-    /// come in ordinal order, and a sequence that hands nothing over leaves the one-thread table as it
-    /// is (one without letters or left out by the database index, or one shorter than a word that is
-    /// not searched) or comes with a later record of its block (`Searched::start`), at the latest
-    /// under the block's last ordinal. Not called for
-    /// `HandOver::Later`, for a sequence that could not be read again, nor for any after it.
-    pub(super) fn done(&self, ordinal: usize) {
-        self.next.store(ordinal + 1, Ordering::Release);
-    }
-}
-
 impl DiagHashTable {
-    /// The table of a worker whose sequences `handed_over` checks: searched without the history
-    /// (`begin_spec`).
-    pub(super) fn begin_worker(&mut self, handed_over: &Arc<HandedOver>) {
-        self.handed_over = Some(Arc::clone(handed_over));
-        self.begin_spec();
-    }
-
-    /// A worker's long sequence `ordinal` goes on from the one-thread table when it can: every
-    /// sequence before it has been handed over, and no chunk of it (nor of a sequence before it in
-    /// its block) waits in this table. Then this table is the one-thread table at the sequence's
-    /// start, and the check of the chunks that follow is returned: the merge of a chunk batch checks
-    /// each chunk at once, so one that does not pass is searched again alone, not the whole sequence
-    /// at its hand-over. The lengths stay those before this sequence for as long as its search
-    /// takes: the next hand-over can only be its own.
+    /// Keeps what the pool found in the next chunk of a long sequence for the sequence's hand-over
+    /// (`hand_over`), on the table of the worker that searches the sequence. The list keeps no spare
+    /// room: it waits.
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    pub(super) fn take_over(&mut self, ordinal: usize) -> Option<OrdinalCheck> {
-        let handed_over = self.handed_over.as_ref()?;
-        let spec = self.spec.as_deref()?;
-        if spec.verify.is_some()
-            || !spec.found.is_empty()
-            || handed_over.next.load(Ordering::Acquire) != ordinal
-        {
-            return None;
-        }
-        let lengths = handed_over.check().lengths.clone();
-        self.begin_exact(&lengths);
-        Some(OrdinalCheck {
-            before: lengths.clone(),
-            lengths,
-        })
+    pub(super) fn keep_apart(&mut self, (mut hits, found): ChunkFound) {
+        hits.shrink_to_fit();
+        self.apart.push((hits, found));
     }
 
     /// The start of a chunk searched without the history: empty chains, cells made at the tails
@@ -1238,26 +1210,39 @@ impl DiagHashTable {
     }
 
     /// What was searched since the last hand-over: the lengths after it when it was searched on the
-    /// one-thread table (`known`, or a worker's table that took it over, `take_over`), and the table
-    /// goes on without the history; else its chunks (none on a table with the history).
+    /// one-thread table (`known`), and the table goes on without the history; else its chunks (none
+    /// on a table with the history), with the lists of a long sequence's.
     #[inline(never)]
     pub(super) fn hand_over(&mut self, known: bool) -> HandOver {
-        if known || (self.handed_over.is_some() && self.spec.is_none()) {
+        if known {
             let after = ChainLengths::of_table(self);
             self.begin_spec();
             return HandOver::After(Box::new(after));
         }
-        self.spec
-            .as_deref_mut()
-            .map_or(HandOver::Nothing, |spec| spec.found.hand_over())
+        let Some(spec) = self.spec.as_deref_mut() else {
+            return HandOver::Nothing;
+        };
+        if self.apart.is_empty() {
+            return spec.found.hand_over();
+        }
+        let Searched {
+            mut words, start, ..
+        } = std::mem::take(&mut spec.found);
+        debug_assert_eq!(start, words.len(), "its own chunks are apart");
+        words.shrink_to_fit();
+        HandOver::Apart(Box::new(Apart {
+            before: words,
+            chunks: std::mem::take(&mut self.apart),
+        }))
     }
 
     /// `hand_over` of a database's sequence on a worker's table, `kept` when it has preliminary
     /// HSPs. One whose chunks pass with any lengths waits for the next hand-over (at the latest
-    /// `end_of_block`): `HandOver::Later` when it is kept, `None` when there is nothing to keep.
+    /// `end_of_block`): `HandOver::Later` when it is kept, `None` when there is nothing to keep. A long
+    /// one whose chunks are apart never waits: its list is made at its hand-over.
     #[inline]
     pub(super) fn hand_over_kept(&mut self, known: bool, kept: bool) -> Option<HandOver> {
-        if !known {
+        if !known && self.apart.is_empty() {
             if let Some(spec) = self.spec.as_deref_mut() {
                 if !spec.found.asks {
                     spec.found.end_passing_sequence();
@@ -1266,13 +1251,6 @@ impl DiagHashTable {
             }
         }
         Some(self.hand_over(known))
-    }
-
-    /// Whether the table is a worker's (`begin_worker`), which hands its sequences over for the
-    /// check. Any other table that searches sequences in ordinal order has the history.
-    #[inline(always)]
-    pub(super) fn is_worker(&self) -> bool {
-        self.handed_over.is_some()
     }
 
     /// The end of a worker's block of sequences: the chunks after its last hand-over, if any.
@@ -1288,23 +1266,12 @@ impl DiagHashTable {
         (!found.is_empty()).then(|| found.hand_over())
     }
 
-    /// Whether the table is searched without the history (`begin_spec`).
+    /// Whether the table is searched without the history (`begin_spec`): between two sequences, a
+    /// worker's table, which hands them over for the check. Any other table that searches sequences
+    /// in ordinal order has the history.
+    #[inline(always)]
     pub(super) fn is_spec(&self) -> bool {
         self.spec.is_some()
-    }
-
-    /// What another table searched without the history right after this one's last chunk: its
-    /// chunks are handed over with this table's own (`hand_over`). This table's offset stays:
-    /// without the history no decision depends on it (every level and every hit of a chunk has the
-    /// same offset). Nothing on a table with the history.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(super) fn append_spec_chunks(&mut self, found: HandOver) {
-        if let Some(spec) = self.spec.as_deref_mut() {
-            spec.found.append(found);
-        }
     }
 
     /// A partition's table at the start of a one-hit seed stage in strips on `stage`, whose cells it

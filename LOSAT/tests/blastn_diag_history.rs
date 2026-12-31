@@ -97,19 +97,21 @@ fn queries(count: usize) -> Vec<u8> {
 /// The task of the searches that name no other options.
 const MEGABLAST: &[&str] = &["-task", "megablast"];
 
-/// The archive with its version identifier masked (`ident "..."`), and the counts of each query
-/// batch (`[TIMING] <stage>: ...s (calls=N)`: scans, ungapped extensions, gapped extensions), of
-/// the queries in `dir` against `subjects` (`-db` or `-subject` with its file) with the options
-/// `options` and the variables `switches`; and the chunks whose seed stage ran in strips on several
-/// threads (`[TIMING] x_pairpar_seed: chunks=N`).
-fn search(
+/// The archive's file of a search at `threads` threads (`run`).
+fn archive(dir: &Path, threads: usize) -> PathBuf {
+    dir.join(format!("t{threads}.asn"))
+}
+
+/// Runs `blastn` on the queries in `dir` against `subjects` (`-db` or `-subject` with its file) with
+/// the options `options` and the variables `variables`, which writes the `-outfmt 11` archive
+/// `archive`: its exit status and its standard error.
+fn run(
     dir: &Path,
     options: &[&str],
     subjects: [&OsStr; 2],
     threads: usize,
-    switches: &[(&str, &str)],
-) -> (Vec<u8>, [Vec<u64>; 3], u64) {
-    let out = dir.join(format!("t{threads}.asn"));
+    variables: &[(&str, &str)],
+) -> (std::process::ExitStatus, String) {
     let mut command = losat();
     command
         .arg("blastn")
@@ -124,16 +126,36 @@ fn search(
             &threads.to_string(),
             "-out",
         ])
-        .arg(&out)
-        .env("LOSAT_TIMING", "1")
-        .envs(switches.iter().copied());
+        .arg(archive(dir, threads))
+        .envs(variables.iter().copied());
     let _log = worker_log_if_unset(&mut command, "diag-history");
     let output = command.output().expect("run losat blastn");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "blastn at {threads} threads: {stderr}"
+    (
+        output.status,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// The archive with its version identifier masked (`ident "..."`), and the counts of each query
+/// batch (`[TIMING] <stage>: ...s (calls=N)`: scans, ungapped extensions, gapped extensions), of
+/// the queries in `dir` against `subjects` (`-db` or `-subject` with its file) with the options
+/// `options` and the variables `switches`; and the chunks whose seed stage ran in strips on several
+/// threads (`[TIMING] x_pairpar_seed: chunks=N`).
+fn search(
+    dir: &Path,
+    options: &[&str],
+    subjects: [&OsStr; 2],
+    threads: usize,
+    switches: &[(&str, &str)],
+) -> (Vec<u8>, [Vec<u64>; 3], u64) {
+    let (status, stderr) = run(
+        dir,
+        options,
+        subjects,
+        threads,
+        &[switches, &[("LOSAT_TIMING", "1")]].concat(),
     );
+    assert!(status.success(), "blastn at {threads} threads: {stderr}");
     let calls = ["scan_lookup", "ungapped_extend", "gapped_extend"].map(|stage| {
         let calls: Vec<u64> = stderr
             .lines()
@@ -154,7 +176,7 @@ fn search(
         .filter_map(|line| line.strip_prefix("[TIMING] x_pairpar_seed: chunks="))
         .map(|rest| rest.split(' ').next().unwrap().parse::<u64>().unwrap())
         .sum();
-    let text = String::from_utf8(std::fs::read(&out).unwrap()).unwrap();
+    let text = String::from_utf8(std::fs::read(archive(dir, threads)).unwrap()).unwrap();
     let mut masked = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(at) = rest.find("ident \"") {
@@ -355,12 +377,11 @@ fn megablast_long_subject_every_thread_count_matches_one_thread() {
 }
 
 /// A tiny first sequence and one of three chunks (`long_sequence`), as a database and as subjects:
-/// the first is handed over long before the chunks of the second, which are tasks of the pool, are
-/// merged, so the merge takes the one-thread history over and checks each chunk
-/// (`diag_spec.rs`, `take_over`).
+/// the chunks of the second are tasks of the pool, and are checked and merged at its hand-over
+/// (`diag_spec.rs`, `merge_apart`).
 #[test]
 fn megablast_long_sequence_after_a_tiny_one_matches_one_thread() {
-    let dir = unique_dir("losat-diag-history-take-over");
+    let dir = unique_dir("losat-diag-history-tiny-long");
     std::fs::write(dir.join("query.fa"), queries(7_250)).unwrap();
     let mut prng = Prng(0xd1b5_4a32_d192_ed03);
     let letters = long_sequence(&mut prng, 10_400_000, &dense_sequences());
@@ -376,6 +397,93 @@ fn megablast_long_sequence_after_a_tiny_one_matches_one_thread() {
             &[2, 4],
             &[&[]],
         );
+    }
+}
+
+/// The counts of `[X_STATS] DIAGSPEC second_scans=N again=N letters=N`: the sequences and chunks
+/// searched again on the one-thread table, and their letters.
+fn searched_again(stderr: &str) -> (u64, u64) {
+    let counts = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("[X_STATS] DIAGSPEC second_scans="))
+        .unwrap_or_else(|| panic!("no second scan: {stderr}"));
+    let (_, counts) = counts.split_once(" again=").expect("again=");
+    let (again, letters) = counts.split_once(" letters=").expect("letters=");
+    (again.parse().unwrap(), letters.parse().unwrap())
+}
+
+/// Short and long sequences in turn, as a database and as subjects: a tiny one, one of three chunks
+/// with the first dense sequence in the second, a short one, and one of two chunks with the second
+/// dense sequence in the second. The chunks with a dense sequence decide otherwise than on the
+/// one-thread table, and they alone are searched again: at least their letters, and fewer than those
+/// of the first long sequence. Sixteen threads can have both long sequences in work at once.
+/// `LOSAT_X_BNUNITS=0` merges by batches of chunks, and `LOSAT_X_BNREAD=0` gives the hand-over the
+/// whole sequence. On a database cut short in its first long sequence, whose last byte is read with
+/// its block, the search ends with one thread's error.
+#[test]
+fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
+    let dir = unique_dir("losat-diag-history-turns");
+    std::fs::write(dir.join("query.fa"), queries(0)).unwrap();
+    let mut prng = Prng(0x5851_f42d_4c95_7f2d);
+    let dense = dense_sequences();
+    let first = long_sequence(
+        &mut prng,
+        10_400_000,
+        &[String::new(), dense[0].clone(), String::new()],
+    );
+    let second = long_sequence(&mut prng, 5_400_000, &[String::new(), dense[1].clone()]);
+    let subjects = dir.join("subjects.fa");
+    write_fasta(
+        &subjects,
+        &[
+            TINY.as_bytes(),
+            &first,
+            &dense[0].as_bytes()[..2000],
+            &second,
+        ],
+    );
+    let db = dir.join("db");
+    make_database(&subjects, &db, None);
+    let switches: &[&[(&str, &str)]] =
+        &[&[], &[("LOSAT_X_BNUNITS", "0")], &[("LOSAT_X_BNREAD", "0")]];
+    for (option, file) in [("-db", &db), ("-subject", &subjects)] {
+        let target = [OsStr::new(option), file.as_os_str()];
+        for options in [MEGABLAST, &["-task", "megablast", "-ungapped"]] {
+            matches_one_thread(&dir, options, target, &[2, 4, 16], switches);
+        }
+        for switches in switches {
+            let stderr = run(
+                &dir,
+                MEGABLAST,
+                target,
+                4,
+                &[*switches, &[("LOSAT_X_STATS", "1")]].concat(),
+            )
+            .1;
+            let (again, letters) = searched_again(&stderr);
+            assert!(again >= 2, "{option} {switches:?}: {again} searched again");
+            // (The chunk of 5,000,000 letters of the first long sequence, the last one of the second.)
+            assert!(
+                (5_400_000..first.len() as u64).contains(&letters),
+                "{option} {switches:?}: {letters} letters searched again, {again} times"
+            );
+        }
+    }
+
+    // (Four letters a byte: inside the first long sequence.)
+    let nsq = db.with_extension("nsq");
+    let bytes = std::fs::read(&nsq).unwrap();
+    std::fs::write(&nsq, &bytes[..2_000_000]).unwrap();
+    let target = [OsStr::new("-db"), db.as_os_str()];
+    let failed = |threads| {
+        let (status, stderr) = run(&dir, MEGABLAST, target, threads, &[]);
+        assert!(!status.success(), "a damaged database at {threads} threads");
+        (status.code(), stderr)
+    };
+    let one_thread = failed(1);
+    assert!(!one_thread.1.is_empty());
+    for threads in [2, 4, 16] {
+        assert_eq!(failed(threads), one_thread, "{threads} threads");
     }
 }
 

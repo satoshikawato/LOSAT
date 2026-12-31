@@ -29,22 +29,26 @@
 //! `plan_strips` cuts only the walk from
 //! the point (`ScanPoint::clip` again, ranges by ordinal), with the strips on the grid of their
 //! ranges, and the stages fold those strips on the table and after the hits the reference prefix
-//! left (the partitioned folds copy the table and append after the hits there; on the maps of
-//! LOSAT_X_DCLATEST a disc stage takes over the table's live cells, `x_dc_latest.rs` (viii)). So
+//! left (the partitioned folds copy the table and append after the hits there). A discontiguous
+//! table's chunk without an idle thread does not take the reference scan but its stage on one thread
+//! (LOSAT_X_BNDCONE, `x_pair_seed::run_ranges_alone`), whose walk has the same hook, and goes on
+//! inside `disc::run` from where that stops, on the table or the array it left, or on the maps of
+//! LOSAT_X_DCLATEST, whose live entries the partitions' maps take over (`x_dc_latest.rs` (viii)). So
 //! the reference walk stopped at a point, then a stage from it, leaves the table and hits of the
 //! stage from `START`, which is the reference's (the strips' exactness). (On a one-hit table searched
 //! without the one-thread history: the hits and what the chunk hands over, `diag_spec.rs`.)
 //!
 //! The switch (`on`, a strict-set switch). On a pool of two threads or more every chunk asks for
-//! its stage (`prelim_subject::x_stage_wanted`), one in a stage's scope for helpers, claimants of
+//! its stage (`prelim_subject::x_stage_wanted`, a discontiguous table's in `disc::run`), one in a stage's scope for helpers, claimants of
 //! its subject and idle threads (`XHelpers::top_up`; a scan of one strip for none), and its
 //! subjects and chunks stay tasks of the pool. With `=0`, and at one thread with either setting,
 //! the stages take only a chunk that one subject's owner searches by itself, with every other
 //! thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
-//! (`x_few_subj.rs`): the scans and stages before the switch. The switch's own side is a chunk in
+//! (`x_few_subj.rs`): the scans and stages before the switch (any other dc-megablast chunk its
+//! stage on one thread, LOSAT_X_BNDCONE). The switch's own side is a chunk in
 //! the scope of a strips or partitioned stage on a pool, where `count_chunk` counts where its
-//! stage ran (`[X_STATS] BNUNITS`): from its start, or after a reference scan whose stage asked
-//! for idle threads (`XHelpers::wanted`); its reference side a dc-megablast chunk in the scope of
+//! stage ran (`[X_STATS] BNUNITS`): from its start, or after a scan on the chunk's thread alone
+//! whose stage asked for idle threads (`XHelpers::wanted`); its reference side a dc-megablast chunk in the scope of
 //! PAIRPARDISC / PAIRPARDISCARR without a pool (LOSAT_X_BNDCONE's one-thread stage, `disc::run`
 //! and `disc::run_array`).
 //!
@@ -54,8 +58,9 @@
 //! thread and claimant jobs of the pool claim the jobs in chunk order, and the thread that stores
 //! the list the merge waits for merges the lists in chunk order (`XChunkClaims::store`) by the
 //! batches' statements, so the subject's list is the batches' (NCBI's one-thread loop merges the
-//! chunks' lists in that order). A list leaves at its merge; `live_max=` of the line above counts
-//! the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
+//! chunks' lists in that order; a worker's subject on a one-hit diagonal hash keeps them apart, in
+//! that order, for its hand-over, `diag_spec.rs`). A list leaves at its merge, or where it is kept
+//! apart; `live_max=` of the line above counts the lists between their claim and that. The batch's registry (`XUnits`, attached to its pool) makes the
 //! threads of a pass over the subjects (`x_bnstream`) run a pending job of the pool (such a
 //! claimant, or another job queued with it) before a new subject while one is spawned and not yet
 //! started (`XUnits::claims_open`). Each claiming thread, the subject's own too, joins its own
@@ -135,10 +140,11 @@ pub(super) fn on() -> bool {
 pub(super) enum ChunkStage {
     /// From the chunk's start (`ScanPoint::START`): idle threads were there.
     Start,
-    /// From the point where the reference scan with the split hook stopped (`Split`).
+    /// From the point where the scan on the chunk's thread alone stopped (`Split`).
     Split,
-    /// Nowhere: the reference ran to the chunk's end.
-    Reference,
+    /// On the chunk's thread alone to its end, no thread came: the reference scan, or for a
+    /// discontiguous table the stage on one thread (LOSAT_X_BNDCONE).
+    Alone,
 }
 
 /// The chunks counted by `count_chunk`, by `ChunkStage` (with LOSAT_X_STATS).
@@ -146,8 +152,9 @@ static CHUNK_STAGES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// Records the switch's own side and counts, once per chunk, where the stage of a chunk of subject
 /// `s_id` in the scope of a strips or partitioned stage on a pool ran (`x_count_stage` in
-/// `prelim_subject.rs`: the chunk took its stage at the start, or its reference scan ran with
-/// helpers that asked for idle threads, `XHelpers::wanted`): with LOSAT_X_STATS
+/// `prelim_subject.rs`: the chunk took its stage at the start, or the scan on its thread alone, the
+/// reference scan or a discontiguous table's stage, ran with helpers that asked for idle threads,
+/// `XHelpers::wanted`): with LOSAT_X_STATS
 /// (`crate::utils::xstats::on`), and in the tests' record of the subject when a test follows it
 /// (`TestRecord::stages`).
 pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
@@ -169,7 +176,8 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 /// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
 /// counted, a subject's chunks were claimed in order or a look-ahead board made a scratch: the
 /// chunks in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage
-/// ran from their start (`at_start`), from a later point (`splits`) or not at all (`none`), the most
+/// ran with helpers from their start (`at_start`), from a later point (`splits`) or not at all
+/// (`none`: the chunk's thread scanned it alone, `ChunkStage::Alone`), the most
 /// chunk hit lists alive at once across one query batch's subjects, the largest over the run
 /// (`live_max`, `XUnits`), and the most look-ahead scratches of one query batch's board alive at
 /// once, the largest over the run (`ahead_scratch_max`, `XBoardScratch`: fewer than the batch's
@@ -363,8 +371,8 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
 /// that comes waits at most one segment for its part of the chunk.
 pub(super) const SPLIT_SEG: usize = 1 << 14;
 
-/// The hook of the reference scan of a chunk whose stage found no idle thread at its start
-/// (`XHelpers::wanted`): before each segment of `SPLIT_SEG` grid points it asks the stage's
+/// The hook of the scan of a chunk on its thread alone (the reference scan, or a discontiguous
+/// table's stage) whose stage found no idle thread at its start (`XHelpers::wanted`): before each segment of `SPLIT_SEG` grid points it asks the stage's
 /// helpers for one more (`XHelpers::split`: a claimant of the chunk's subject or an idle thread),
 /// unless one strip is left, which has nothing to share; with one, the scan stops there and the
 /// stage takes the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) with it
@@ -439,7 +447,7 @@ impl ScanHook for Split<'_, '_> {
 }
 
 /// The tests' split of the chunks of one subject (by its id, `test_splits`): the stage takes no
-/// token at the chunk's start (`XHelpers::held`), the reference scan walks segments of `seg` grid
+/// token at the chunk's start (`XHelpers::held`), the scan on the chunk's thread walks segments of `seg` grid
 /// points and stops at the check numbered `at` (from 0; `usize::MAX`: never) with a token taken
 /// without the idle test. `checks` counts the checks of the chunk being scanned.
 #[cfg(test)]
@@ -485,20 +493,15 @@ pub(super) fn test_split(s_id: &str) -> Option<TestSplit> {
         .and_then(|(_, record)| record.split)
 }
 
-/// Records a chunk of subject `s_id` that a test follows: the kernel that scanned it, where its
+/// Records a chunk of subject `s_id` that a test follows: the kernel that scanned it, whether its
 /// scan stopped and its initial hits after the chunk's scan.
 #[cfg(test)]
-pub(super) fn test_record(
-    s_id: &str,
-    kind: &'static str,
-    stop: Option<ScanPoint>,
-    hits: &[super::UngappedHit],
-) {
+pub(super) fn test_record(s_id: &str, kind: &'static str, stop: bool, hits: &[super::UngappedHit]) {
     if let Some((_, record)) = test_splits()
         .iter_mut()
         .find(|(id, _)| s_id.contains(id.as_str()))
     {
-        record.stops += usize::from(stop.is_some());
+        record.stops += usize::from(stop);
         record.kinds.push(kind);
         record.hits.push(
             hits.iter()

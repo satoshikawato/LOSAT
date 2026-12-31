@@ -1418,8 +1418,8 @@ impl Drop for XPromise {
 /// No NCBI counterpart (scheduling only): the helpers one wide stage holds for its helper jobs,
 /// one job per helper (EXPERIMENT LOSAT_X_BNUNITS): offers of the claimants of its chunk's subject
 /// (`XOffers`) first, then tokens of idle threads. The stage tops them up at its start (`top_up`;
-/// none: it is `wanted` and leaves its chunk to the reference scan, which asks `split` before each
-/// segment), keeps as many as it spawns jobs (`keep`), takes more while it has strips to hand out
+/// none: it is `wanted` and leaves its chunk to the scan on the chunk's thread alone (the reference
+/// scan, or a discontiguous table's stage), which asks `split` before each segment), keeps as many as it spawns jobs (`keep`), takes more while it has strips to hand out
 /// and seats free (`late`), and each job takes one up on its thread (`take_up`). A token that no
 /// job took up goes back when this drops, and the chunk's offers close.
 /// The tokens are counted, not kept as `XToken`s: they are all of `idle`, and a count keeps the
@@ -1564,15 +1564,15 @@ impl<'a> XHelpers<'a> {
         }
     }
 
-    /// Whether a stage found no helper (`top_up`), so its chunk goes to the reference scan, with a
-    /// split hook if the chunk can be shared (`splittable`).
+    /// Whether a stage found no helper (`top_up`), so its chunk goes to the scan on its thread alone,
+    /// with a split hook if the chunk can be shared (`splittable`).
     pub(crate) fn wanted(&self) -> bool {
         self.wanted.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Whether the reference scan of the chunk takes the split hook: a stage is `wanted`, and its
-    /// scan has more than one strip. A scan of one strip has nothing to split off, so the
-    /// reference walks it without the hook, as before the switch (the tests' split stops any scan).
+    /// Whether the scan of the chunk on its thread alone takes the split hook: a stage is `wanted`,
+    /// and its scan has more than one strip. A scan of one strip has nothing to split off, so the
+    /// thread walks it without the hook, as before the switch (the tests' split stops any scan).
     pub(crate) fn splittable(&self) -> bool {
         #[cfg(test)]
         if self.by_hand {

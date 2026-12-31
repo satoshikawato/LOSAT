@@ -55,8 +55,8 @@
 //! partition's map): the maps (`PartState::latest`) carry their entries from stage to stage,
 //! all dead at the next stage's start (module comment (vii) of `x_dc_latest.rs`), and are emptied
 //! where they may not be (after the offset's clear, or on another thread's table). A stage from a
-//! later point of its chunk gives each map the live cells of its buckets (module comment (viii)
-//! there).
+//! later point of its chunk gives each map the live entries of its buckets in the map of the thread
+//! that scanned the chunk before the point (module comment (viii) there).
 //!
 //! Why the output is the same:
 //! - A seed's fold reads and writes the table only through its own diagonal's bucket: the
@@ -111,7 +111,7 @@ fn switch_on() -> bool {
 pub(super) fn partitions(threads: usize) -> Option<usize> {
     if switch_on() {
         // A stage on a pool has two threads or more; one thread in the dc-megablast stages
-        // without a pool (LOSAT_X_BNDCONE).
+        // of a search on one thread or of a task of the pool (LOSAT_X_BNDCONE).
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARFOLD", threads >= 2);
     }
     (switch_on() && threads >= 2).then(|| threads.min(DIAGHASH_NUM_BUCKETS))
@@ -275,7 +275,7 @@ impl PartState {
                 #[cfg(debug_assertions)]
                 x_last_fresh: true,
                 spec: None,
-                handed_over: None,
+                apart: Vec::new(),
             },
             hits: Vec::new(),
             out: PartOut::default(),
@@ -406,9 +406,6 @@ pub(in super::super) struct PartScratch {
     /// `Some(0)` the strips' lists, `Some(k)` pieces of `k` seeds.
     #[cfg(test)]
     pub(super) x_pieces: Option<usize>,
-    /// EXPERIMENT (LOSAT_X_DCLATEST): the owner's map of the latest inserts in a stage without
-    /// partitions (`x_pair_seed_disc.rs` `seed_stage_latest`); carried from stage to stage.
-    pub(super) latest: DiagLatest,
 }
 
 /// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): the free scratches of a
@@ -435,6 +432,14 @@ pub(in super::super) struct FoldScratch<'a> {
 }
 
 impl<'a> FoldScratch<'a> {
+    /// The same for another stage of the chunk.
+    pub(super) fn again(&mut self) -> FoldScratch<'_> {
+        FoldScratch {
+            own: &mut *self.own,
+            pool: self.pool,
+        }
+    }
+
     /// The scratch of a stage that runs (a chunk that goes to the reference scan takes none, and no
     /// lock), given back when the stage ends.
     pub(super) fn take(self) -> StageScratch<'a> {
@@ -450,7 +455,7 @@ impl<'a> FoldScratch<'a> {
 /// drop gives the pool's back, without the partitions' long lists (`PartState::give_back`) and
 /// without the pieces' seeds (`PartScratch::store`, whose pages the pieces of every stage add to: a
 /// free scratch of a megablast `-db` search at 16 threads held 5 to 10 MB of them). A stage that
-/// unwinds frees it: its partitions are gone and the owner's map may be half written.
+/// unwinds frees it: its partitions are gone.
 pub(super) struct StageScratch<'a>(FoldScratch<'a>);
 
 impl std::ops::Deref for StageScratch<'_> {
@@ -487,7 +492,7 @@ pub(super) struct FoldPart<'a> {
     pub(super) scratch: &'a mut PartScratch,
     pub(super) parts: usize,
     /// EXPERIMENT (LOSAT_X_DCLATEST): the partitions fold into their maps, which start so.
-    pub(super) latest: Option<super::latest::Start>,
+    pub(super) latest: Option<super::latest::Start<'a>>,
     /// EXPERIMENT (LOSAT_X_BNUNITS): the offers of the subject's claimants and the
     /// tokens of the idle threads that help the stage (`Inputs::helpers`): one participant job for
     /// each (`run_participants`).
@@ -1598,13 +1603,13 @@ fn run_participants(
 /// On a one-hit table searched without the one-thread history the copies have its state too
 /// (`DiagHashTable::x_begin_part`).
 /// EXPERIMENT (LOSAT_X_DCLATEST): with `latest` the partitions fold into their maps instead, which
-/// start the stage (`DiagLatest::begin`; from a later point of the chunk with the live cells of
-/// their buckets, `take_over_live`), and the tables are not copied.
+/// start the stage (`DiagLatest::begin`; from a later point of the chunk with the live entries of
+/// their buckets in the thread's map, `DiagLatest::take_over`), and the tables are not copied.
 fn rebuild(
     scratch: &mut PartScratch,
     hash: &DiagHashTable,
     parts: usize,
-    latest: Option<super::latest::Start>,
+    latest: Option<super::latest::Start<'_>>,
 ) {
     scratch.parts.truncate(parts);
     while scratch.parts.len() < parts {
@@ -1629,12 +1634,11 @@ fn rebuild(
             t.x_last_fresh = hash.x_last_fresh;
         }
     }
-    if let Some(start) = latest {
-        let states = &mut scratch.parts;
-        super::latest::take_over_live(hash, start, |bucket, cell, s0| {
-            states[bucket % parts]
-                .latest
-                .take_over(cell, s0, start.bound0);
+    if let Some((bound0, (alone, s0))) = latest.and_then(|start| Some((start.bound0, start.from?)))
+    {
+        alone.each_live(bound0, |diag, level, saved| {
+            let part = &mut scratch.parts[bucket_of_diag(diag) % parts];
+            part.latest.take_over(diag, level, saved, s0, bound0);
         });
     }
 }

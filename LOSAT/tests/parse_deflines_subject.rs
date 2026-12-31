@@ -670,6 +670,41 @@ fn outfmt_0_of_one_record_with_masks_is_written() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// TBLASTX's `nident` alone for a subject that the scope finds as the query, whose HSPs (F over Y in
+// every column) have no identity: the row shows the subject's own count, 0, and the HSP's frames,
+// not the count of the query's letters against themselves (`tblastx::tabular::row_letters`). With
+// another field of the alignment NCBI's formatter reads the found query, and so does LOSAT.
+#[test]
+fn tblastx_counts_a_subject_found_as_the_query_by_its_own_letters() {
+    let (query, subject) = ("TTT".repeat(40), "TAC".repeat(40));
+    let table = |fields: &str| {
+        let extra = ["-seg", "no", "-threshold", "9"];
+        let (status, out, err) = run_with(
+            "tblastx-nident",
+            "tblastx",
+            &query,
+            &subject,
+            &["x"],
+            &["x"],
+            fields,
+            &extra,
+        );
+        assert_eq!((status, err.as_str()), (0, ""));
+        let out = String::from_utf8(out).unwrap();
+        out.lines().map(str::to_string).collect::<Vec<_>>()
+    };
+    let alone = table("6 nident sframe");
+    assert!(!alone.is_empty());
+    assert!(alone.iter().all(|row| row == "0\t1"), "{alone:?}");
+    let opened = table("6 nident sframe length");
+    assert_eq!(opened.len(), alone.len());
+    for row in &opened {
+        let cells: Vec<&str> = row.split('\t').collect();
+        assert_eq!(cells[0], cells[2], "{row}");
+    }
+}
+
 // The option reads the subject's ids; without it the same file has no conflicts.
 #[test]
 fn the_same_files_without_the_option_are_searched() {

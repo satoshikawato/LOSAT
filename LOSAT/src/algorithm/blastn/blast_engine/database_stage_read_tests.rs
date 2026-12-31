@@ -858,3 +858,62 @@ fn a_failing_page_in_a_hard_masked_gap_fails_no_search() {
         }
     }
 }
+
+/// Two long sequences after a short one, searched on the one-hit diagonal hash (a query of more than
+/// 8,000 letters): the pool searches their chunks without the one-thread table's history, and keeps
+/// what they find for the sequence's hand-over (`HandOver::Apart`). A chunk whose letters cannot be
+/// read is the search's error at every thread count: the later sequence's when only that fails, the
+/// earlier one's when both do.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_read_of_a_chunk_kept_for_the_hand_over_is_the_searchs_error() {
+    let dir = TempDir::unique("bnread-stage-apart");
+    let input = dir.join("apart.fna");
+    let mut text = Vec::new();
+    for (seed, length) in [(81, 200), (82, 10_400_000), (83, 5_400_000)] {
+        text.extend_from_slice(format!(">{seed}\n").as_bytes());
+        for line in letters(seed, length).chunks(80) {
+            text.extend_from_slice(line);
+            text.push(b'\n');
+        }
+    }
+    std::fs::write(&input, text).unwrap();
+    let name = name_in(&dir, "apart");
+    makeblastdb(&[
+        "-in",
+        input.to_str().unwrap(),
+        "-dbtype",
+        "nucl",
+        "-out",
+        &name,
+    ]);
+    // Its first 100 letters are the second sequence's, in the chunk after the one that fails.
+    let query = [&letters(82, 6_000_100)[6_000_000..], &letters(84, 9_000)].concat();
+    let query = [b">q\n".as_slice(), &query, b"\n".as_slice()].concat();
+    let search_at = |threads: &str| {
+        let options = ["-num_threads", threads, "-dust", "no"];
+        let search = crate::api::validate(crate::api::Program::Blastn, &options).unwrap();
+        let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+        let inputs = crate::api::Inputs::database(&records, &name);
+        crate::api::run_collect(&search, inputs, &["6"])
+            .map(|outcome| outcome.reports[0].bytes.clone())
+            .map_err(|error| error.to_string())
+    };
+    let whole = search_at("1").unwrap();
+    assert!(!whole.is_empty());
+    for threads in ["2", "4", "16"] {
+        assert_eq!(search_at(threads).unwrap(), whole, "{threads} threads");
+    }
+    for ordinal in [2, 1] {
+        let (path, start, _) = stored_at(&open(&name), &name, ordinal);
+        let at = start + 700_000;
+        failing_ranges::fail(&path, at, at + 8);
+        for threads in ["1", "2", "4", "16"] {
+            let error = search_at(threads).unwrap_err();
+            assert!(
+                error.contains(&format!("the test's failing range {at}..")),
+                "sequence {ordinal} at {threads} threads: {error}"
+            );
+        }
+    }
+}

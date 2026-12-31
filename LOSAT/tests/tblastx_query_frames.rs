@@ -14,65 +14,28 @@
 //! `tests/reach_support`) show that the pool path ran at 4, 8 and 16 threads and not at 1. That
 //! those bytes equal NCBI's is the business of the TBLASTX fixtures.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
 
-mod reach_support;
+use crate::support::{fasta, letters, losat, scratch, write_fasta, LosatCommand, Reach, TempPath};
 
 const OFF: (&str, &str) = ("LOSAT_X_TBXQFRAMES", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The letters of the first record of a FASTA file.
-fn letters(name: &str) -> Vec<u8> {
-    std::fs::read(fasta(name))
-        .expect("read FASTA")
-        .split(|&byte| byte == b'\n')
-        .skip(1)
-        .flat_map(|line| {
-            line.iter()
-                .copied()
-                .filter(|byte| !byte.is_ascii_whitespace())
-        })
-        .collect()
-}
-
-/// A file name in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_tbxqframes_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// The query and subject files, removed when dropped. Queries: 8 pieces of the first 60,000
+/// The query and subject files in a `scratch` directory. Queries: 8 pieces of the first 60,000
 /// letters of MelaMJNV, of 1,200 to 3,300 letters, every second with a run of codons that SEG
 /// masks in some frames (`CAG`, `GCA`, `AAAAAG`, `CCTCCA` repeats), then a query of four letters
 /// and one of two letters. Subject: those 60,000 letters.
 struct Inputs {
     queries: PathBuf,
     subject: PathBuf,
+    _dir: TempPath,
 }
 
 impl Inputs {
     fn new() -> Self {
-        let genome = letters("MelaMJNV.fasta");
+        let genome = letters(&fasta("MelaMJNV.fasta")).into_bytes();
         let genome = &genome[..60_000];
-        let mut text = Vec::new();
-        let mut put = |title: String, seq: &[u8]| {
-            text.extend_from_slice(format!(">{title}\n").as_bytes());
-            for line in seq.chunks(60) {
-                text.extend_from_slice(line);
-                text.push(b'\n');
-            }
-        };
+        let mut records: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut put = |title: String, seq: &[u8]| records.push((title, seq.to_vec()));
         for i in 0..8usize {
             let start = i * 7_100 + 211 * i;
             let len = 1_200 + (i * 977) % 2_100;
@@ -87,63 +50,35 @@ impl Inputs {
         }
         put("four".into(), b"ACGT");
         put("two".into(), b"AC");
-        let queries = temp_path("queries.fa");
-        std::fs::write(&queries, text).expect("write the queries");
-        let mut text = b">subject\n".to_vec();
-        for line in genome.chunks(60) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
+        let dir = scratch("losat_tbxqframes");
+        let queries = write_fasta(dir.join("queries.fa"), &records, 60);
+        let subject = write_fasta(dir.join("subject.fa"), &[("subject", genome)], 60);
+        Inputs {
+            queries,
+            subject,
+            _dir: dir,
         }
-        let subject = temp_path("subject.fa");
-        std::fs::write(&subject, text).expect("write the subject");
-        Inputs { queries, subject }
     }
 }
 
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.queries);
-        let _ = std::fs::remove_file(&self.subject);
-    }
-}
-
-/// One search, `-outfmt 6` on standard output, with `vars` as its only `LOSAT_*` variables (and
-/// `BATCH_SIZE`). `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe`
-/// feature (`cargo test --all-features`, as in CI) needs that file name as soon as a search has
-/// more than one thread, and it selects nothing. Returns the report and the standard error.
+/// One search, `-outfmt 6` on standard output, with `vars` as its only variables that choose a
+/// code path or the batches. Returns the report and the standard error.
 fn tblastx(
     inputs: &Inputs,
     extra: &[&str],
     threads: u32,
     vars: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(&inputs.queries)
-        .arg("-subject")
-        .arg(&inputs.subject)
+        .query(&inputs.queries)
+        .subject(&inputs.subject)
         .args(extra)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{extra:?} {vars:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(vars)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// `env` and `more` as one list of variables for `tblastx`.
@@ -171,7 +106,7 @@ fn check(env: &[(&'static str, &'static str)], extra: &[&str]) {
             "{env:?} {extra:?} {OFF:?} threads {threads}: the report differs"
         );
         assert_eq!(stderr, "", "{env:?} {extra:?} {OFF:?} threads {threads}");
-        let reach = reach_support::Reach::new("qframes");
+        let reach = Reach::new("qframes");
         let (report, stderr) = tblastx(&inputs, extra, threads, &with(env, &[reach.var()]));
         assert!(
             report == expected,
@@ -217,7 +152,7 @@ fn seg_no_is_not_acted_on() {
     let (expected, _) = tblastx(&inputs, &extra, 1, &[OFF]);
     assert!(!expected.is_empty());
     for threads in [1, 4, 8, 16] {
-        let reach = reach_support::Reach::new("qframes_seg_no");
+        let reach = Reach::new("qframes_seg_no");
         let (report, _) = tblastx(&inputs, &extra, threads, &[reach.var()]);
         assert!(report == expected, "threads {threads}: default differs");
         let sides = reach.sides("LOSAT_X_TBXQFRAMES");

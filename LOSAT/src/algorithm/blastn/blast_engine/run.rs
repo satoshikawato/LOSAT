@@ -291,6 +291,7 @@ mod traceback_finish;
 // ungapped search (a child module, so that it uses the private types of this file).
 #[path = "traceback_subject.rs"]
 mod traceback_subject;
+use traceback_subject::TracedLetters;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427 (the loop of
 // `BLAST_PreliminarySearchEngine` on the subjects) and c++/src/algo/blast/core/blast_traceback.c:1521
@@ -990,9 +991,10 @@ struct DiagHashTable {
     // (`diag_spec.rs`): its chains in the order their cells were made, and what the check in
     // ordinal order needs of the chunk. `None` for every other search (NCBI's table).
     spec: Option<Box<diag_spec::Spec>>,
-    // No NCBI counterpart: a worker's table, what the hand-over in ordinal order shares with it
-    // (`diag_spec.rs`, `take_over`). `None` on every other table.
-    handed_over: Option<std::sync::Arc<diag_spec::HandedOver>>,
+    // No NCBI counterpart: what the pool found in the chunks of a long sequence, not merged yet
+    // (`diag_spec.rs`): on a worker's table from their search to the sequence's hand-over, and on the
+    // hand-over's table until they are merged. Empty at every other time.
+    apart: Vec<diag_spec::ChunkFound>,
 }
 
 impl DiagHashTable {
@@ -1011,7 +1013,7 @@ impl DiagHashTable {
             #[cfg(debug_assertions)]
             x_last_fresh: true,
             spec: None,
-            handed_over: None,
+            apart: Vec::new(),
         }
     }
 
@@ -3259,15 +3261,17 @@ impl UngappedHit {
 // No NCBI counterpart: only where LOSAT keeps its buffers (no value changes).
 /// EXPERIMENT (LOSAT_X_BNMAPPED, a switch of the strict set, `utils/xswitch.rs`: on unless it is
 /// `0`): the large per-subject buffers of BLASTN (the
-/// blocks and sequences read from a database and their BLASTNA letters, `database.rs`; the
-/// ungapped hits of a subject as the seed stages push them, `x_push_ungapped`, and as the merge of
-/// the folded strips puts them together, `x_pair_seed_part.rs`; the scratch of their stable sort by
-/// score (LOSAT_X_BNSORTINPLACE at `0`), but not in the per-query groups of `LOSAT_X_QGROUPPAR`; and
-/// the destinations of their grouping by query, `x_qgroup_par::group_in_place`) are kept in buffers
-/// that glibc maps from 1 MiB on, so that they are returned when they are dropped instead of
-/// staying in the arena of the worker thread that freed them; the database's buffers and the sort's scratch go
-/// to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so that the next
-/// thread that needs one takes it with its pages resident. A worker of the preliminary stage
+/// blocks and sequences read from a database and their BLASTNA letters, `database.rs`; megablast's
+/// one-byte copy of a chunk on its first fenced greedy call, `alignment/x_greedy_prelim.rs`
+/// `XPrelimChunkCopy`, made in `prelim_subject.rs`; the ungapped hits of a subject as the seed stages
+/// push them, `x_push_ungapped`, and as the merge of the folded strips puts them together,
+/// `x_pair_seed_part.rs`; the scratch of their stable sort by score (LOSAT_X_BNSORTINPLACE at `0`),
+/// but not in the per-query groups of `LOSAT_X_QGROUPPAR`; and the destinations of their grouping by
+/// query, `x_qgroup_par::group_in_place`) are kept in buffers that glibc maps from 1 MiB on, so that
+/// they are returned when they are dropped instead of staying in the arena of the worker thread that
+/// freed them; the database's buffers and the chunk copies (when the chunk's gapped stage ends) and
+/// the sort's scratch go to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so
+/// that the next thread that needs one takes it with its pages resident. A worker of the preliminary stage
 /// reads its blocks below 1 MiB into one buffer that it keeps from one block to the next, only its
 /// bytes past those of the last block zeroed (`database.rs` `x_read_block`; a block of 1 MiB or
 /// more, one long sequence, and one job's bytes of a longer one, `StageWindow`, take a buffer of
@@ -3367,8 +3371,7 @@ pub(super) fn x_bn_tb_range() -> bool {
 }
 
 /// No NCBI counterpart: the shortest sequence that LOSAT_X_BNTBRANGE decodes in ranges, 1 Mi
-/// bases (below it the whole BLASTNA is small, and an allocation below glibc's mmap threshold
-/// may come from an arena that writes it); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
+/// bases (below it the whole BLASTNA is small); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
 /// sequence, for the tests: the fixtures' sequences are short).
 pub(super) fn x_tb_range_min() -> usize {
     static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -4358,10 +4361,14 @@ struct SubjectScratch {
     // tables and buffers of the partitioned fold of the strips paths. A partitioned stage on the
     // chains copies `diag_hash` into the partition tables, so no table content carries over from
     // one stage to the next; with LOSAT_X_DCLATEST the stages on the maps copy no table, and the
-    // maps (each partition's and the owner's, `PartState::latest`, `PartScratch::latest`) carry
-    // their entries from stage to stage, dead at the next stage's start (`DiagLatest::begin`).
+    // partitions' maps (`PartState::latest`) carry their entries from stage to stage, dead at the
+    // next stage's start (`DiagLatest::begin`).
     // Empty with the switch off or a batch's `x_pair_seed::PartPool`. No NCBI counterpart.
     x_pair_fold: x_pair_seed::PartScratch,
+    // EXPERIMENT (LOSAT_X_DCLATEST, `x_dc_latest.rs`): this thread's map of the latest inserts, for
+    // the stages it folds alone; its entries are carried as the partitions' maps carry theirs.
+    // No NCBI counterpart.
+    x_dc_latest: x_pair_seed::DiagLatest,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     diag_table_offset: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157
@@ -4403,6 +4410,7 @@ impl SubjectScratch {
             diag_hash: DiagHashTable::new(window_size as i32),
             // No NCBI counterpart: empty until a partitioned stage runs (LOSAT_X_PAIRPARFOLD).
             x_pair_fold: x_pair_seed::PartScratch::default(),
+            x_dc_latest: x_pair_seed::DiagLatest::default(),
             diag_table_offset: window_size as i32,
             neg: None,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
@@ -4620,24 +4628,6 @@ impl QueryContextIndex {
             }
         }
         self.x_context_for_offset_ref(n)
-    }
-
-    /// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) the constant-time form as a value
-    /// (`x_ctx_o1::CtxO1::x_view`), `None` without one; for `x_context_with`.
-    fn x_view(&self) -> Option<x_ctx_o1::XView<'_>> {
-        self.x_o1.as_ref().map(x_ctx_o1::CtxO1::x_view)
-    }
-
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219
-    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): `context_for_offset` with the constant-time form `form`
-    /// made once (`x_view`, or `x_ctx_o1::XNone` without one): the form's answer, else the
-    /// out-of-line forms, as `context_for_offset` asks them. The same answer for every `n`.
-    #[inline(always)]
-    fn x_context_with<G: x_ctx_o1::XCtxGet>(&self, form: &G, n: usize) -> usize {
-        match form.get(n) {
-            Some(context) => context,
-            None => self.x_context_for_offset_ref(n),
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-243 (BSearchContextInfo)
@@ -8357,13 +8347,14 @@ fn search_database(
     held: &mut HeldBlastn,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = args.db_filter.resolve(
-        &settings,
-        args.app().ncbi_name(),
-        &mut crate::report::archive::RunDiagnostics::new(
-            &mut *outputs.diagnostics,
-            args.archive.as_ref(),
-        ),
+    let list = held.list(
+        args.database_name().as_deref(),
+        &mut *outputs.diagnostics,
+        args.archive.as_ref(),
+        |writes| {
+            args.db_filter
+                .resolve(&settings, args.app().ncbi_name(), writes)
+        },
     )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
@@ -9622,7 +9613,7 @@ struct BlastnSubjectRef<'a> {
     letters: Option<&'a [u8]>,
     /// The BLASTNA letters of a database sequence in the traceback
     /// (`database::traceback_listed`), without sentinel bytes; `None` otherwise.
-    blastna: Option<&'a [u8]>,
+    blastna: Option<TracedLetters<'a>>,
     /// EXPERIMENT (LOSAT_X_BNSTORE): the packed subject of a subject set's record that keeps
     /// no letters: its lowercase masks and the traceback's BLASTNA letters come from it.
     store: Option<&'a PackedNucleotide>,

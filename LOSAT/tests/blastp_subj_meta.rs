@@ -11,66 +11,24 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod reach_support;
-
-/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each
-/// `0`, the default before, unless the search sets it: every search here runs as it was written,
-/// with the switches off that it does not name (the default runs in `default_bundle.rs`).
-const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
-    ("LOSAT_X_BPDBCUT", "0"),
-    ("LOSAT_X_BPLKPAHEAD", "0"),
-    ("LOSAT_X_BPREDOLPT", "0"),
-    ("LOSAT_X_BPREDOPAR", "0"),
-    ("LOSAT_X_DIAGLV", "0"),
-    ("LOSAT_X_PAIRPARDISC", "0"),
-    ("LOSAT_X_PAIRPARFOLD", "0"),
-    ("LOSAT_X_QPREPPAR", "0"),
-    ("LOSAT_X_RPTSTREAM", "0"),
-];
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of one test (test-unique: tests of this file run side by side).
-fn test_dir(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("losat-bpsubjmeta-{test}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// What one run printed, and its exit code.
-struct Run {
-    stdout: Vec<u8>,
-    stderr: String,
-    code: Option<i32>,
-}
+use crate::support::{fasta, losat, scratch, LosatCommand, Reach, Run, PREVIOUS_DEFAULT};
 
 /// One blastp run of the fixture queries (`MeenMJNV.faa`) against `subject` (`-subject FILE` or
 /// `-db NAME`) with `-task task`, with `vars` as its only `LOSAT_*` variables that choose a code
 /// path, `BATCH_SIZE` 3000 (several query batches, so several blocks) and `-outfmt outfmt`.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing; without the caller's value a file of the test's directory is
-/// named.
 fn blastp(
-    dir: &Path,
     task: &str,
     subject: &[&OsStr],
     threads: u32,
     vars: &[(&str, &str)],
     outfmt: &str,
 ) -> Run {
-    blastp_with(dir, task, subject, threads, vars, outfmt, &[])
+    blastp_with(task, subject, threads, vars, outfmt, &[])
 }
 
 /// `blastp` with the arguments `extra` after the others (e.g. `-max_target_seqs 3`).
 fn blastp_with(
-    dir: &Path,
     task: &str,
     subject: &[&OsStr],
     threads: u32,
@@ -78,87 +36,57 @@ fn blastp_with(
     outfmt: &str,
     extra: &[&str],
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os("LOSAT_BLASTX_WORKER_LOG").is_none() {
-        command.env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
-    }
-    let output = command
+    losat()
         .arg("blastp")
         .args(["-task", task])
-        .arg("-query")
-        .arg(fixture("MeenMJNV.faa"))
+        .query(fasta("MeenMJNV.faa"))
         .args(subject)
         .args(["-evalue", "0.001", "-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(extra)
         .env("BATCH_SIZE", "3000")
-        .envs(PREVIOUS_DEFAULT.iter().copied())
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    Run {
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
-}
-
-/// `base` with `extra` added.
-fn with<'a>(base: &[(&'a str, &'a str)], extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-    base.iter().chain(extra).copied().collect()
+        .vars(PREVIOUS_DEFAULT)
+        .vars(vars)
+        .run()
 }
 
 /// The block search (`base` names `LOSAT_X_BPQBLOCK`) and the search of all queries
 /// (`LOSAT_X_BPQBLOCK=0`) give the same report, standard error and exit code; returns the run of
 /// the search of all queries and the reach rows of the block run.
 fn same_runs(
-    dir: &Path,
     task: &str,
     subject: &[&OsStr],
     threads: u32,
     base: &[(&str, &str)],
     outfmt: &str,
-) -> (Run, reach_support::Reach) {
-    same_runs_with(dir, task, subject, threads, base, outfmt, &[])
+) -> (Run, Reach) {
+    same_runs_with(task, subject, threads, base, outfmt, &[])
 }
 
 /// `same_runs` with the arguments `extra` in every run.
 fn same_runs_with(
-    dir: &Path,
     task: &str,
     subject: &[&OsStr],
     threads: u32,
     base: &[(&str, &str)],
     outfmt: &str,
     extra: &[&str],
-) -> (Run, reach_support::Reach) {
+) -> (Run, Reach) {
     let what = format!("{task} {base:?} threads {threads} outfmt {outfmt} {extra:?}");
     let all = blastp_with(
-        dir,
         task,
         subject,
         threads,
-        &with(base, &[("LOSAT_X_BPQBLOCK", "0")]),
+        &[base, &[("LOSAT_X_BPQBLOCK", "0")]].concat(),
         outfmt,
         extra,
     );
-    let reach = reach_support::Reach::new("subj_meta");
+    let reach = Reach::new("subj_meta");
     let blocks = blastp_with(
-        dir,
         task,
         subject,
         threads,
-        &with(base, &[reach.var()]),
+        &[base, &[reach.var()]].concat(),
         outfmt,
         extra,
     );
@@ -176,8 +104,7 @@ fn same_runs_with(
 // blastp at 4 threads in both block sizes, blastp-fast at 1 thread in blocks of 20,000.
 #[test]
 fn block_search_reports_are_the_reports_of_the_search_of_all_queries() {
-    let dir = test_dir("blocks");
-    let subject = fixture("MejoMJNV.faa");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     for (task, threads, sizes) in [
         ("blastp", 4, &["1", "20000"][..]),
@@ -185,7 +112,7 @@ fn block_search_reports_are_the_reports_of_the_search_of_all_queries() {
     ] {
         for &letters in sizes {
             let base = [("LOSAT_X_BPQBLOCK", letters)];
-            let (all, reach) = same_runs(&dir, task, &subject, threads, &base, "6");
+            let (all, reach) = same_runs(task, &subject, threads, &base, "6");
             let what = format!("{task} threads {threads} blocks of {letters}");
             assert_eq!(all.code, Some(0), "{what}: {}", all.stderr);
             assert!(!all.stdout.is_empty(), "{what}: the fixture pair has rows");
@@ -197,9 +124,8 @@ fn block_search_reports_are_the_reports_of_the_search_of_all_queries() {
     }
     // With the parallel subject loop in runs (`LOSAT_X_BPSUBJRUN`), as the workstation runs it.
     let base = [("LOSAT_X_BPQBLOCK", "1"), ("LOSAT_X_BPSUBJRUN", "1")];
-    let (_, reach) = same_runs(&dir, "blastp-fast", &subject, 4, &base, "6");
+    let (_, reach) = same_runs("blastp-fast", &subject, 4, &base, "6");
     assert!(reach.sides("LOSAT_X_BPQBLOCK").0);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The fixture's subject proteome with the title of the subject that the first row of the report
@@ -207,7 +133,7 @@ fn block_search_reports_are_the_reports_of_the_search_of_all_queries() {
 /// NCBI guesses: no tabular ID can be written for it), in `dir`; returns its path.
 fn subject_file_with_an_undecodable_reported_title(dir: &Path, first_row: &[u8]) -> PathBuf {
     let sseqid = first_row.split(|&byte| byte == b'\t').nth(1).unwrap();
-    let text = std::fs::read(fixture("MejoMJNV.faa")).unwrap();
+    let text = std::fs::read(fasta("MejoMJNV.faa")).unwrap();
     let mut out = Vec::new();
     let mut replaced = 0;
     for line in text.split_inclusive(|&byte| byte == b'\n') {
@@ -233,10 +159,9 @@ fn subject_file_with_an_undecodable_reported_title(dir: &Path, first_row: &[u8])
 // such a subject set whatever the block size, before any block runs, at any thread count.
 #[test]
 fn a_reported_subject_without_a_tabular_id_is_refused_alike_in_blocks() {
-    let dir = test_dir("undecodable");
-    let subject = fixture("MejoMJNV.faa");
+    let dir = scratch("losat-bpsubjmeta-undecodable");
+    let subject = fasta("MejoMJNV.faa");
     let reference = blastp(
-        &dir,
         "blastp",
         &[OsStr::new("-subject"), subject.as_os_str()],
         1,
@@ -252,7 +177,7 @@ fn a_reported_subject_without_a_tabular_id_is_refused_alike_in_blocks() {
     let path = subject_file_with_an_undecodable_reported_title(&dir, first_row);
     let subject = [OsStr::new("-subject"), path.as_os_str()];
     let base = [("LOSAT_X_BPQBLOCK", "1")];
-    let (all, _) = same_runs(&dir, "blastp", &subject, 4, &base, "6");
+    let (all, _) = same_runs("blastp", &subject, 4, &base, "6");
     assert_ne!(all.code, Some(0));
     assert!(
         all.stderr
@@ -262,7 +187,6 @@ fn a_reported_subject_without_a_tabular_id_is_refused_alike_in_blocks() {
     );
     let qaccver = first_row.split(|&byte| byte == b'\t').next().unwrap();
     assert_eq!(all.stdout, [qaccver, &b"\t"[..]].concat());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The fixture's subject proteome with the titles of the subjects that the report `reference`
@@ -286,7 +210,7 @@ fn subject_file_with_retitled_reported_subjects(
         "{} reported",
         reported.len()
     );
-    let text = std::fs::read(fixture("MejoMJNV.faa")).unwrap();
+    let text = std::fs::read(fasta("MejoMJNV.faa")).unwrap();
     let mut out = Vec::new();
     let mut replaced = 0;
     for line in text.split_inclusive(|&byte| byte == b'\n') {
@@ -323,10 +247,9 @@ fn subject_file_with_retitled_reported_subjects(
 // as blastp's, shows all seven retitled subjects).
 #[test]
 fn generated_subject_ids_are_written_alike_in_blocks() {
-    let dir = test_dir("generated-ids");
-    let original = fixture("MejoMJNV.faa");
+    let dir = scratch("losat-bpsubjmeta-generated-ids");
+    let original = fasta("MejoMJNV.faa");
     let reference = blastp(
-        &dir,
         "blastp",
         &[OsStr::new("-subject"), original.as_os_str()],
         1,
@@ -348,15 +271,7 @@ fn generated_subject_ids_are_written_alike_in_blocks() {
     let outfmt = "6 qseqid sseqid sacc saccver stitle slen evalue bitscore";
     let base = [("LOSAT_X_BPQBLOCK", "1")];
     let task = "blastp-fast";
-    let (all, reach) = same_runs_with(
-        &dir,
-        task,
-        &subject,
-        4,
-        &base,
-        outfmt,
-        &["-max_target_seqs", "3"],
-    );
+    let (all, reach) = same_runs_with(task, &subject, 4, &base, outfmt, &["-max_target_seqs", "3"]);
     assert_eq!(all.code, Some(0), "{task}: {}", all.stderr);
     assert!(
         reach.sides("LOSAT_X_BPQBLOCK").0,
@@ -370,5 +285,4 @@ fn generated_subject_ids_are_written_alike_in_blocks() {
             String::from_utf8_lossy(generated)
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

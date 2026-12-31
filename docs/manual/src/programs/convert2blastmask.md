@@ -1,3 +1,5 @@
+<!-- description: Convert lowercase-masked FASTA or interval records into ASN.1 masks for makeblastdb -mask_data with LOSAT convert2blastmask; also outputs XML or intervals. -->
+
 # convert2blastmask
 
 `losat convert2blastmask` (`convert2blastmask` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) converts lower-case masked FASTA or interval records into masking files for [`makeblastdb -mask_data`](makeblastdb.md), matching NCBI `convert2blastmask` 2.17.0 byte for byte.

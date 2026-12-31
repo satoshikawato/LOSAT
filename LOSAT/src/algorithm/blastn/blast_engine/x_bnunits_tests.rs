@@ -661,7 +661,7 @@ fn splits_give_the_reference(
     );
     assert_eq!(
         base.stages,
-        vec![ChunkStage::Reference; base.kinds.len()],
+        vec![ChunkStage::Alone; base.kinds.len()],
         "{key}: the stages of a split that never stops"
     );
     let check = |seg: usize, at: usize| {
@@ -973,8 +973,8 @@ fn a_lone_subject_takes_its_stage_at_the_start() {
     }
 }
 
-// Stage D2c: a chunk whose scan is one strip (400 grid points at most) runs no stage although
-// three threads are idle: nothing of it can be shared. Fails on stage D2b, where such a chunk took
+// Stage D2c: a chunk whose scan is one strip (400 grid points at most) runs no stage with helpers
+// (dc-megablast runs its stage on the chunk's thread alone) although three threads are idle: nothing of it can be shared. Fails on stage D2b, where such a chunk took
 // its stage at the start (tables, strip buffers and a merge for a helper without a strip).
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
@@ -1002,7 +1002,7 @@ fn a_chunk_of_one_strip_runs_no_stage() {
                 && record
                     .stages
                     .iter()
-                    .all(|&stage| stage == ChunkStage::Reference),
+                    .all(|&stage| stage == ChunkStage::Alone),
             "{key}: the stages {:?}",
             record.stages
         );

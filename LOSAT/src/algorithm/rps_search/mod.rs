@@ -12,12 +12,14 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1131-1158
 
 pub(crate) mod cdd_input;
+pub(crate) mod cell_check;
 pub(crate) mod engine;
 pub(crate) mod prelim;
 pub(crate) mod profile;
 pub(crate) mod redo;
 pub(crate) mod rescale;
 pub(crate) mod scan;
+pub(crate) mod score_check;
 pub(crate) mod scoring;
 pub(crate) mod traceback;
 pub(crate) mod volumes;
@@ -89,6 +91,8 @@ pub(crate) struct RpsRowsWhole<'a> {
 }
 
 impl PssmRows for RpsRowsWhole<'_> {
+    const ANY_SCORE: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         &self.rows[pos]
@@ -101,6 +105,8 @@ impl PssmRows for RpsRowsWhole<'_> {
 }
 
 impl PssmRows for RpsRows<'_> {
+    const ANY_SCORE: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         &self.rows[pos]
@@ -149,6 +155,8 @@ pub(crate) struct ProfileSlice<'a> {
 }
 
 impl PssmRows for ProfileSlice<'_> {
+    const ANY_SCORE: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         &self.rows[self.start + pos]

@@ -49,6 +49,8 @@
 //! threads not above p, floored to tenths (workstation, node 1, 2026-10-20: Sakai against MG1655 +
 //! pO157, EDL933, MG1655 + EDL933, and MG1655 in 3 and in 10 parts; dc-megablast 1.75 / 2.56 /
 //! 3.24 / 3.40 with EDL933, blastn 1.74 / 2.94 / 4.18 / 4.75, megablast 1.51 / 2.06 / 2.55 / 2.74).
+//! (On that date dc-megablast's searches on one thread and its tasks ran the general loop; both run
+//! the strips stage on their thread now, LOSAT_X_BNDCONE.)
 //! Every cell of the probe that the rule changes was faster in the new shape; MG1655 in 10 parts,
 //! where the subject tasks fill the pool (x1.01-1.48 slower in the new shape), and 2,000 16S genes
 //! (x5.2 slower) keep theirs.

@@ -103,7 +103,7 @@ written = search.run_to_file(query, subject, outfmt="14", path="report.xml")
 print(written.diagnostics)
 ```
 
-`search.batches(query, subject)` runs one NCBI query batch at a time, holding one batch in memory while yielding the full search's rows and stats. With a `Database`, one call opens it once for all its batches; without a session, each further call, including `search.run`, opens it again ([Searching one database many times](#searching-one-database-many-times)). The call closes the database after its last batch, or when the iterator is deleted before that. Leaving the loop stops the search:
+`search.batches(query, subject)` runs one NCBI query batch at a time, holding one batch in memory while yielding the full search's rows and stats. With a `Database`, one call opens it once for all its batches, and each further `Search` call (`search.run` included) opens it again, even while a session is open; the calls of a session share one opening ([Searching one database many times](#searching-one-database-many-times)). The call closes the database after its last batch, or when the iterator is deleted before that. Leaving the loop stops the search:
 
 ```python
 batches = search.batches(query, subject)
@@ -139,11 +139,11 @@ with search.open_session(pylosat.Database("db")) as session:
         query = pylosat.Sequences.from_pairs([(hit.subject_id, seq)])
 ```
 
-When all queries are known at the start, one call with all of them is much faster: 1,000 short queries on a 10 MB database at 1 thread took 7.8 s in one call and 30 s one by one, with a session or without. A session saves only the opening: about 0.1 ms a call for a database of one file, and about 7 ms for 256 volumes. It does not make the search itself faster and does not keep threads between calls.
+When all queries are known at the start, make one call with all of them. For short queries it is much faster: 1,000 `blastp` queries of 50 to 150 letters on a 10 MB database at 1 thread took 7.8 s in one call and 30 s one by one, with a session or without. The longer the queries, the smaller the gain. A session saves only the opening: about 0.1 ms a call for a database of one volume, and about 7 ms for one of 256 volumes. It does not make the search itself faster and does not keep threads between calls.
 
 The options, the database, the configuration files, `BLASTDB`, and the working directory in which the name is looked up are fixed at the opening. Messages about configuration files come once, with the opening (`session.diagnostics`), not with the calls. If `BLASTDB` holds a relative directory, it follows the working directory, so after `os.chdir` a call may not find its files.
 
-A database that changed on disk is opened again at the next call; a change while a search runs is not noticed. A call that fails leaves the session usable. A session runs one call at a time: a call from a second thread waits, and a call while a `Batches` of the session has not ended raises `RuntimeError`. Several sessions can search at the same time.
+If the database changes on disk, the next call opens it again; a call that is already running does not notice the change. A call that fails leaves the session usable. A session runs one call at a time: a call from a second thread waits, and a call raises `RuntimeError` while a `Batches` of the session is unfinished. Take a `Batches` to its end, or delete it (`del batches`) before the next call if you left its loop early. Several sessions can search at the same time.
 
 ## Database and masking tools
 

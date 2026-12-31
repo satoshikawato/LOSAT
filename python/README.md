@@ -102,7 +102,7 @@ The GIL is released while a search runs, so other Python threads go on. Python c
 
 ## Searching one database many times
 
-Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is much faster.
+Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
 
 ```python
 seen = set()

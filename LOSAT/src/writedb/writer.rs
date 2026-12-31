@@ -25,6 +25,7 @@ use super::platform::Platform;
 pub use super::volume::Indices;
 use super::volume::{IndexScratch, Volume};
 use super::WriteDbError;
+use crate::blastinput::ncbi_environment::PathRules;
 use crate::seqdb::column::MASK_DATA_TITLE;
 use crate::seqid::model::{Dbtag, ObjectId};
 use crate::seqid::{DeflineSet, ParsedSeqId};
@@ -967,7 +968,7 @@ impl WriteDb {
                 let vol_names: Vec<&[u8]> = self
                     .volumes
                     .iter()
-                    .map(|volume| file_name(volume.volume_name()))
+                    .map(|volume| PathRules::HOST.name(volume.volume_name()))
                     .collect();
                 let vol_num_oids: Vec<u32> = self.volumes.iter().map(Volume::oid).collect();
                 lmdb.insert_volumes_info(&vol_names, &vol_num_oids)?;
@@ -1282,10 +1283,10 @@ impl WriteDb {
                 if i > 0 {
                     dblist.push(b' ');
                 }
-                dblist.extend_from_slice(file_name(volume.volume_name()));
+                dblist.extend_from_slice(PathRules::HOST.name(volume.volume_name()));
             }
         } else {
-            dblist.extend_from_slice(file_name(&self.dbname));
+            dblist.extend_from_slice(PathRules::HOST.name(&self.dbname));
         }
         let mut masklist = Vec::new();
         for name in self.mask.gi_mask_names().filter(|name| !name.is_empty()) {
@@ -1498,17 +1499,6 @@ fn union_of_tax_ids(deflines: &[crate::seqid::BlastDefline]) -> Vec<i32> {
     tax_ids.sort_unstable();
     tax_ids.dedup();
     tax_ids
-}
-
-/// `GetName` of a `CDirEntry` of `path`: the part after the last path separator.
-fn file_name(path: &[u8]) -> &[u8] {
-    match path
-        .iter()
-        .rposition(|&c| crate::blastinput::ncbi_environment::PathRules::HOST.is_separator(c))
-    {
-        Some(at) => &path[at + 1..],
-        None => path,
-    }
 }
 
 #[cfg(test)]

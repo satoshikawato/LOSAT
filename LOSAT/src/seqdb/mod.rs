@@ -3391,24 +3391,7 @@ impl SeqDb {
 
     /// [`SeqDb::compare_volume_paths`] of two paths given as their bytes.
     pub(crate) fn compare_volume_names(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-        fn base_name(path: &[u8]) -> &[u8] {
-            let separator = |byte: &u8| *byte == b'/' || (cfg!(windows) && *byte == b'\\');
-            let name = match path.iter().rposition(separator) {
-                Some(at) => &path[at + 1..],
-                None => path,
-            };
-            if name.len() > 4 {
-                let (stem, extension) = name.split_at(name.len() - 4);
-                if extension[0] == b'.'
-                    && matches!(extension[1], b'n' | b'p')
-                    && matches!(&extension[2..], b"al" | b"in" | b"db")
-                {
-                    return stem;
-                }
-            }
-            name
-        }
-        base_name(a).cmp(base_name(b)).then_with(|| a.cmp(b))
+        alias::volume_order(a, b)
     }
 
     /// The number of the volume that holds `ordinal` (`CSeqDBVolSet::FindVol`).

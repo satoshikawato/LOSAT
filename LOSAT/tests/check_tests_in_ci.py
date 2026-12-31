@@ -18,7 +18,9 @@ push, pull_request(_target), merge_group or schedule, or one such a workflow
 calls (`uses: ./.github/workflows/<file>`). A name only in a `paths:` filter, in
 a comment, or in a workflow that runs only when dispatched (release readiness,
 platform certification) does not count. A file name shared by two directories
-counts as named for both.
+counts as named for both. The files that `LOSAT/tests/run_checks.py --tests` runs by pattern
+(`LOSAT/tests/test_*.py` and `tests/test_*.py`, less its table TESTS_ELSEWHERE) need no such name:
+they count as run while a workflow of that kind runs `run_checks.py --tests`.
 
 Only files named `test_*.py` and `test_*.js` are test files here. web/app's vitest and
 Playwright files (`*.test.ts`, `*.spec.ts`) are run by web.yml as suites and are out of
@@ -51,6 +53,9 @@ import re
 import sys
 from pathlib import Path
 from typing import Iterable, Sequence
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run_checks  # noqa: E402  (the table of the test files it does not run)
 
 SKIPPED_DIRS = frozenset({".git", ".worktrees", "target", "node_modules", ".venv", "__pycache__"})
 TEST_FILE_RE = re.compile(r"^test_.*\.(py|js)$")
@@ -142,8 +147,14 @@ def automatic_run_texts(root: Path) -> dict[str, str]:
     return {name: run_text(lines[name]) for name in sorted(seen)}
 
 
+# `run_checks.py --tests`, which runs the test files of run_checks.TEST_PATTERNS by pattern.
+RUN_CHECKS_TESTS_RE = re.compile(r"\brun_checks\.py\b[^\n]*--tests\b")
+
+
 def is_run(path: str, workflows: dict[str, str]) -> bool:
-    """Whether a running workflow names the file, or runs the directory suite that holds it."""
+    """Whether a running workflow runs the file by `run_checks.py --tests`, names it, or runs the directory suite that holds it."""
+    if run_checks.run_by_pattern(path) and any(RUN_CHECKS_TESTS_RE.search(text) for text in workflows.values()):
+        return True
     for directory, (workflow, command) in DIRECTORY_SUITES.items():
         if path.startswith(directory + "/") and command.search(workflows.get(workflow, "")):
             return True

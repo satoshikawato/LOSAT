@@ -10,8 +10,6 @@
 //! - Secondary index (midpoint lists): subject offset range
 //! - Nodes can be internal (with children) or leaves (with HSP)
 
-#![allow(dead_code)]
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.h:83-89
 // Indexing modes: query only (`eQueryOnly`), query and subject (`eQueryAndSubject`),
 // or query only ignoring strand (`eQueryOnlyStrandIndifferent`).
@@ -28,8 +26,9 @@ pub enum IndexMethod {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:41-45
-// Tree navigation directions: left (`eIntervalTreeLeft`), right (`eIntervalTreeRight`),
-// or neither (`eIntervalTreeNeither`).
+// Tree navigation directions: left (`eIntervalTreeLeft`) and right (`eIntervalTreeRight`). NCBI's
+// `eIntervalTreeNeither` (no parent: a root or the new leaf) has no variant here: `new`,
+// `alloc_subject_root_node` and `alloc_leaf_node` make those nodes.
 /// Which half of a node's range for tree navigation
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum IntervalDirection {
@@ -37,8 +36,6 @@ enum IntervalDirection {
     Left,
     /// Node will handle right half of parent node
     Right,
-    /// No parent node is assumed (for root allocation)
-    Neither,
 }
 
 // Result of endpoint comparison
@@ -597,9 +594,6 @@ impl BlastIntervalTree {
         let (leftend, rightend) = match which_half {
             IntervalDirection::Left => (parent.leftend, midpt),
             IntervalDirection::Right => (midpt + 1, parent.rightend), // +1 is CRITICAL
-            IntervalDirection::Neither => {
-                panic!("Neither direction not valid for child allocation")
-            }
         };
 
         let node = IntervalNode::new_internal(leftend, rightend);
@@ -667,7 +661,6 @@ impl BlastIntervalTree {
             IntervalDirection::Right => {
                 in_hsp.query_end == tree_hsp.query_end && in_hsp.subject_end == tree_hsp.subject_end
             }
-            IntervalDirection::Neither => false,
         };
 
         if match_found {
@@ -729,7 +722,6 @@ impl BlastIntervalTree {
         let target_offset = match which_end {
             IntervalDirection::Left => in_hsp.subject_offset,
             IntervalDirection::Right => in_hsp.subject_end,
-            IntervalDirection::Neither => return false,
         };
 
         let mut root_idx = root_index;
@@ -853,7 +845,6 @@ impl BlastIntervalTree {
         let target_offset = match which_end {
             IntervalDirection::Left => in_q_start + in_hsp.query_offset,
             IntervalDirection::Right => in_q_start + in_hsp.query_end,
-            IntervalDirection::Neither => return false,
         };
 
         let mut root_idx = 0usize;
@@ -960,7 +951,6 @@ impl BlastIntervalTree {
                 in_hsp.subject_end,
                 X_SALT_END,
             ),
-            IntervalDirection::Neither => return false,
         };
         if possible {
             return self.interval_tree_has_hsp_endpoint(in_hsp, in_q_start, which_end);
@@ -1117,12 +1107,6 @@ impl BlastIntervalTree {
         );
     }
 
-    /// Legacy add_hsp without index_method (defaults to QueryAndSubject)
-    #[inline]
-    pub fn add_hsp_compat(&mut self, hsp: TreeHsp, query_context_offset: i32) {
-        self.add_hsp(hsp, query_context_offset, IndexMethod::QueryAndSubject);
-    }
-
     /// Internal helper for adding HSP after leaf node has been allocated
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:601-793
     fn add_hsp_internal(
@@ -1277,7 +1261,6 @@ impl BlastIntervalTree {
             IntervalDirection::Right => {
                 self.nodes[parent_root_index].rightptr = mid_index as i32;
             }
-            IntervalDirection::Neither => {}
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:726-743
@@ -1634,86 +1617,6 @@ impl BlastIntervalTree {
         }
     }
 
-    /// Internal recursive helper for containment check (legacy - kept for reference)
-    #[allow(dead_code)]
-    fn contains_hsp_recursive(
-        &self,
-        root_index: usize,
-        region_start: i32,
-        region_end: i32,
-        hsp: &TreeHsp,
-        query_context_offset: i32,
-        min_diag_separation: i32,
-    ) -> bool {
-        let node = &self.nodes[root_index];
-
-        // Check if leaf node
-        if let Some(tree_hsp) = self.leaf_hsp(node) {
-            // Leaf node - check containment directly
-            return Self::is_hsp_contained(
-                hsp,
-                query_context_offset,
-                tree_hsp,
-                node.leftptr, // leftptr stores query_context_offset for leaves
-                min_diag_separation,
-            );
-        }
-
-        // Internal node - first check midpoint subtree
-        let midptr = node.midptr;
-        if midptr > 0
-            && self.midpoint_tree_contains_hsp(
-                midptr as usize,
-                hsp,
-                query_context_offset,
-                min_diag_separation,
-            )
-        {
-            return true;
-        }
-
-        // Descend to appropriate subtree
-        let middle = ((node.leftend as i64 + node.rightend as i64) / 2) as i32;
-
-        let next_idx = if region_end < middle {
-            node.leftptr
-        } else if region_start > middle {
-            node.rightptr
-        } else {
-            // Straddles middle - all potential containers already checked
-            0
-        };
-
-        if next_idx == 0 {
-            return false;
-        }
-
-        self.contains_hsp_recursive(
-            next_idx as usize,
-            region_start,
-            region_end,
-            hsp,
-            query_context_offset,
-            min_diag_separation,
-        )
-    }
-
-    fn midpoint_tree_contains_hsp(
-        &self,
-        root_index: usize,
-        hsp: &TreeHsp,
-        query_context_offset: i32,
-        min_diag_separation: i32,
-    ) -> bool {
-        self.midpoint_tree_containing_hsp(
-            root_index,
-            hsp,
-            query_context_offset,
-            min_diag_separation,
-        )
-        .is_some()
-    }
-
     /// Check midpoint subtree (subject-indexed).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:864-927 s_MidpointTreeContainsHSP
     ///
@@ -1877,6 +1780,7 @@ impl BlastIntervalTree {
     }
 
     /// Get number of nodes in the tree
+    #[cfg(test)]
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }

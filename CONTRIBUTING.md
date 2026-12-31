@@ -95,14 +95,19 @@ search. The tests do not need the variable; without it nothing is recorded.
 
 For manual and documentation changes:
 
+Every page in `docs/manual/src/SUMMARY.md` must start on line 1 with `<!-- description: ... -->` (its text for search results: 70 to 160 characters, unique to that page). After `mdbook build docs/manual`, run `finish_manual.py` to check those descriptions and finish the built site:
+
 ```bash
-python3 -m unittest tests/test_check_manual_links.py
+python3 -m unittest tests/test_check_manual_links.py tests/test_finish_manual.py
 python3 scripts/check_manual_links.py docs/manual/src --repo-root . \
   --repo-readme README.md --repo-readme benchmarks/README.md \
   --repo-readme benchmarks/v0.2.0/README.md --repo-readme docs/release/v0.2.0.md \
   --repo-readme packaging/bioconda/README.md \
   --package-readme LOSAT/README.md --package-readme python/README.md \
-  --package-readme web/packages/losat/README.md --check-figure-sync
+  --package-readme packaging/pypi/README.md --package-readme web/packages/losat/README.md \
+  --check-figure-sync
+mdbook build docs/manual
+python3 scripts/finish_manual.py docs/manual/src docs/manual/book --site-url https://satoshikawato.github.io/LOSAT/
 ```
 
 For packaging changes:

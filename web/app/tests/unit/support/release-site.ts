@@ -34,6 +34,10 @@ const SITE = {
   'later.js': 'export const later = document.location.href;\n',
   'style.css': 'body { color: #123456; }\n',
   'public/_headers': '/*\n  X-Test: 1\n',
+  'public/robots.txt': 'User-agent: *\n',
+  'public/sitemap.xml': '<urlset/>\n',
+  'public/llms.txt': '# t\n',
+  'public/card.png': 'a picture',
   'public/icons/a b.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>\n',
 };
 

@@ -101,14 +101,14 @@
 //! fallback holds, not a rule on sizes, threads or options. For both writers: a format observer
 //! (`FormatProbe`, which marks every row as it is written; the Web adapter). For the default
 //! fields: the BLASTN trace (`tracing::enabled`; it logs rows in the serial order); a subject
-//! whose id fails, and a `-db` HSP starting left of its query's record (the
-//! serial writer writes such rows as the failed lookup leaves them, or stops, `write_query_rows`,
-//! which carries the result set's rows from one to the next). For a field list: a subject whose
-//! lookups do not all find what they ask (`SubjectRows::of` gives `None`): its rows show the
-//! values of the last subject found before it, or stop (`report::tabular::TabularRows`), which a
-//! piece that starts after its query's first row does not have. The
-//! sizes `ROWS_PER_THREAD`, `ROW_BYTES`, `PIECE_BYTES`, `WINDOW_BYTES`, `PIECE_COST` and
-//! `HEADER_BYTES` and the estimates of `RowParts` only size pieces and windows.
+//! whose id fails, and a `-db` HSP starting left of its query's record (the serial writer writes
+//! such rows as the failed lookup leaves them, or stops, `write_query_rows`, which carries the
+//! result set's rows from one to the next). For a field list: a subject whose lookups do not all
+//! find what they ask (`SubjectRows::of` gives `None`): its rows show the values of the last
+//! subject found before it, or stop (`report::tabular::TabularRows`), which a piece that starts
+//! after its query's first row does not have. The sizes `ROWS_PER_THREAD`, `ROW_BYTES`,
+//! `PIECE_BYTES`, `WINDOW_BYTES`, `PIECE_COST` and `HEADER_BYTES` and the estimates of `RowParts`
+//! only size pieces and windows.
 //!
 //! Memory: the formatted bytes of one window (`WINDOW_BYTES` x threads, less `PIECE_COST` and the
 //! posts at its queries' starts and ends for each of its pieces, plus one piece: about 4.4 MiB at
@@ -367,8 +367,7 @@ pub(crate) fn write_tabular(
     // The serial writer writes the reports that a format observer marks row by row, and those
     // with a subject whose lookups do not all find what they ask: such a subject's rows show the
     // values of the last subject found before it, or stop (`report::tabular::TabularRows`), which
-    // a piece that starts after its query's first row does not have. So it writes those of a run in
-    // which some subject's load throws, whose values are of the query that shows it.
+    // a piece that starts after its query's first row does not have.
     let warns = warnings.is_some();
     let pooled = pool
         .filter(|_| probe.is_none())
@@ -406,10 +405,10 @@ impl SubjectRows {
     /// find what it asks (`SubjectValues::finds_every_lookup`; a subject whose values are refused
     /// does not). These are the values that each list's rows show (`values_for` of the list's
     /// query and subject, `TabularLines::write_query_lines`), the same for every query, so the
-    /// answer is that of every list's. Where `warns` (the report has warnings, `PieceSink::warns`) and the
-    /// rows look taxids up (`BlastnTabular::names`), each row of a subject posts its lookups
-    /// (`PieceSink::lookups`; every row of a subject found sets it, `sets_subject`), and the
-    /// subject's bytes count them (`PieceLines::lookup_bytes`), so that the estimate grows with
+    /// answer is that of every list's. Where `warns` (the report has warnings, `PieceSink::warns`)
+    /// and the rows look taxids up (`BlastnTabular::names`), each row of a subject posts its
+    /// lookups (`PieceSink::lookups`; every row of a subject found sets it, `sets_subject`), and
+    /// the subject's bytes count them (`PieceLines::lookup_bytes`), so that the estimate grows with
     /// the subject's taxids as the posts do.
     fn of(
         pool: &SearchPool<'_>,

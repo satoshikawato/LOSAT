@@ -90,8 +90,8 @@ pub(crate) fn query_records<'a>(
         let subject = subject_records.len() as u32;
         // A database sequence's length is not read: BLASTN's subject row is the plus
         // strand (`s_GetAlignmentStart`).
-        // The start of the subject's interval, by which the remap moves the Seq-align, unless it
-        // keeps the pair at the searched coordinates (line WUX item D-59-3).
+        // The start of the subject's `-subject_loc` interval, by which the Seq-align moves to the
+        // subject's own coordinates, whatever its ids match (`PD-LOSAT-NCBI-DEFECTS`).
         subject_records.push(subjects.record(s_idx, subject_placements.offset(s_idx), 0));
         for hsp in &hsp_list.hsps {
             debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");

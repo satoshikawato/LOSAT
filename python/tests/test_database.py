@@ -503,8 +503,8 @@ def test_blastdbcheck_writes_the_report_of_the_command_line(
         assert (raised.value.output_bytes, raised.value.diagnostics_bytes) == (stdout, stderr)
 
 
-# `Search.resolve`: (program, database, volumes, alias files). `lst` and `jd` are in the
-# directories of `BLASTDB`, the others under LOSAT/tests.
+# `Search.resolve`: (program, database, volumes, alias files). A name without a directory is found
+# by `BLASTDB`, which names the directories `LISTS`; the others are under LOSAT/tests.
 LISTS = ("blastdbcmd/j/lst", "blastdbcmd/j/jd")
 RESOLVED = [
     ("blastp", "db_search/paja", 1, 0),
@@ -605,7 +605,7 @@ FAILURES = [
     ("absent", {}, "No alias or index file found", False),
     ("alias", {}, "Could not find volume or alias", False),
     (".pin", {}, "No alias or index file found", False),
-    ("plain", {"seqidlist": "{L}"}, "", True),
+    ("plain", {"seqidlist": "{L}"}, "DB contains no accession info", True),
     (".pos", {"negative_seqidlist": "{L}"}, "db.pos", True),
     (".ptf", {"taxids": "9606", "no_taxid_expansion": True}, "db.ptf", False),
     ("whole", {"taxids": "1", "no_taxid_expansion": True}, "Taxonomy ID(s) not found in", False),
@@ -653,18 +653,21 @@ def test_a_resolved_database_has_the_warnings_of_its_opening(tmp_path, monkeypat
     assert resolved.files == pylosat.Search("blastp").resolve(database).files
 
 
-def test_a_database_resolves_for_every_kind_of_query():
+def test_a_database_resolves_for_every_kind_of_query(losat):
     # The options of psiblast's alignment query, which its parser takes with `-in_msa` only; and a
     # dry run, whose search opens no database.
     database = pylosat.Database(engine_file("db_search/paja"))
-    plain = pylosat.Search("psiblast").resolve(database)
+    metadata = json.loads(losat("blastdbcmd", "-db", database.name, "-metadata")[0])
     for words in (
         ["-msa_master_idx", "2"],
         ["-msa_master_idx=2"],
         ["-ignore_msa_master"],
         ["-dryrun"],
     ):
-        assert pylosat.Search.from_argv("psiblast", words).resolve(database) == plain
+        resolved = pylosat.Search.from_argv("psiblast", words).resolve(database)
+        assert (resolved.name, resolved.volumes) == (database.name, (database.name,))
+        assert list(resolved.files) == metadata["files"]
+        assert resolved.diagnostics_bytes == b""
     # An option that no search of a database takes.
     with pytest.raises(pylosat.ArgumentError, match="subject_loc"):
         pylosat.Search("blastp", subject_loc="1-2").resolve(database)

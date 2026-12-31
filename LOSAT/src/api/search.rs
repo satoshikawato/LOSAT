@@ -183,7 +183,12 @@ impl Search {
         let query = match inputs.query_file {
             Some(file @ QueryFile::Pssm(_)) => (PSSM, file.path().as_os_str()),
             Some(file @ QueryFile::Alignment(_)) => (MSA, file.path().as_os_str()),
-            None if inputs.opening && names_alignment(&self.argv) => some_alignment(),
+            None if inputs.opening
+                && self.program == Program::Psiblast
+                && names_alignment(&self.argv) =>
+            {
+                some_alignment()
+            }
             None => (QUERY, OsStr::new(inputs.query_name)),
         };
         let subject_flag = if inputs.database { DATABASE } else { SUBJECT };
@@ -353,20 +358,20 @@ const DATABASE: &str = "-db";
 pub(crate) const IN_MEMORY: &[&str] =
     &["query", "subject", "phi_pattern", "import_search_strategy"];
 
-/// The options of the words of a session's opening (`Search::opening`) that name no file and no
-/// records: its queries are those of the calls.
+/// The options of the words of an opening (`Search::opening`) that name no file and no records: a
+/// session's queries are those of its calls, a resolution has none.
 pub(crate) const OPENING_QUERIES: &[&str] = &["query", "in_msa"];
 
-/// The words with which `parse_for_some_inputs` and a session's opening parse the options of an
-/// alignment: a name, whose file nothing reads.
+/// The words with which `parse_for_some_inputs` and an opening (`Search::opening`) parse the
+/// options of an alignment: a name, whose file nothing reads.
 fn some_alignment() -> (&'static str, &'static OsStr) {
     (MSA, OsStr::new("alignment"))
 }
 
 // No NCBI counterpart: NCBI's application knows its query and its format before it opens its
 // database.
-/// Takes from the arguments `commands` of a session's opening (`Search::opening`) what only some
-/// calls refuse, so that the opening refuses what every call refuses and nothing else. Each call
+/// Takes from the arguments `commands` of an opening (`Search::opening`) what only some calls of a
+/// session refuse, so that the opening refuses what every call refuses and nothing else. Each call
 /// checks every option for its own queries and formats.
 ///
 /// What the queries decide before the database is open:

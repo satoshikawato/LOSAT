@@ -617,13 +617,16 @@ class Batches(Iterator[Batch]):
 class ResolvedDatabase:
     """The database that a search will use (`Search.resolve`).
 
-    The names and paths are `str` as `os.fsdecode` gives them, so they open again.
+    Names and paths are `str` as `os.fsdecode` gives them where the file system encoding is UTF-8:
+    bytes that are not UTF-8 are surrogates. So the paths open again, those that are relative
+    (`BLASTDB` can name a relative directory) in the same working directory.
     """
 
     search_path: str
-    """The directories in which the search looks for its database, in one string, as
-    `blastdbcmd -show_blastdb_search_path` prints it: the working directory, those of `BLASTDB`
-    and those of `.ncbirc`."""
+    """The directories in which the search looks for its database, in one string, in the form that
+    `blastdbcmd -show_blastdb_search_path` prints: the working directory, those of `BLASTDB` and
+    that of `[BLAST] BLASTDB` in the search's configuration files (`.ncbirc`, `<program>.ini`,
+    `-conffile`)."""
     name: str
     """The name as the search keeps it: the value of `-db` without the white space at its ends,
     one or several names, with their directories."""
@@ -901,14 +904,17 @@ class Search:
           `.nhr`, the indexes of the ids, and their protein forms) is not checked. A search that
           comes to read one that is missing fails there; `files` does not have its name.
         - Errors and warnings of the other options (`-matrix`, `-word_size`), and LOSAT's refusals
-          after the opening (the word size, the data of the database's masks, a count of 0
-          sequences), are the search's alone.
+          after the opening (of a report's format, the word size, the data of the database's masks,
+          a count of 0 sequences), are the search's alone.
         - An alias file that gives its counts (`NSEQ` and `LENGTH`) and names an id list or an OID
           list file: a search without a list of its own (`-taxids`, `-seqidlist`, `-gilist` and the
           like) writes the lines about that list, and meets the error of one that cannot be read,
           at its first request of sequences, so neither is reported here.
         - Nothing stays open or locked: a search sees files that changed after this call.
-        - `-dryrun` changes nothing here: the database is resolved.
+        - `-dryrun` changes nothing here: the database is resolved. The file of `-logfile` gets what
+          the search writes there for its start and its database.
+        - psiblast's `msa_master_idx` and `ignore_msa_master`, which a search takes with an
+          `Alignment` only, are no error here.
         """
         if not isinstance(db, Database):
             raise TypeError(f"resolve takes a Database, not {db!r}")

@@ -12,7 +12,8 @@ use crate::search::checked;
 use crate::{exception, Failure, Written};
 
 /// The search path, the name, the molecule, the volumes, the alias files, the files and the
-/// diagnostics. A name or path becomes a `str` as `os.fsdecode` makes it, so that it opens again.
+/// diagnostics. A name or path becomes a `str` as PyO3 decodes an `OsStr`: UTF-8, other bytes as
+/// surrogates.
 type ResolvedRow<'py> = (
     OsString,
     OsString,

@@ -31,6 +31,7 @@
 //! the 16 values of the hit they read crossed a struct on every hit and cost `-task blastn
 //! -ungapped` 0.3 % more instructions even inlined.
 
+use super::diag_spec::HitWrites;
 use super::neg_window::NegSteps;
 use super::prelim_subject::ScanBatch;
 use super::x_bn_ext_first;
@@ -190,6 +191,106 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         scan_pause_ns,
         track_scan_pause,
     );
+}
+
+/// No NCBI counterpart: a hit of a two-stage table that a table searched without the one-thread
+/// history rejected, with what the steps of a hit that is not rejected read (`extend_pairs_in`, and
+/// the fold of the strips, `x_pair_seed::fold`; one hit).
+pub(super) struct RejectedHit<'a> {
+    pub(super) two_stage: &'a TwoStageLookup,
+    /// Whether the word's type asks for masked seeds (`type_of_word`).
+    pub(super) has_locations: bool,
+    pub(super) search_seq_packed: &'a [u8],
+    pub(super) s_len: usize,
+    pub(super) s_range: usize,
+    pub(super) encoded_query_concat_blastna: &'a [u8],
+    pub(super) q_context_end: usize,
+    /// The word's start, after its left extension.
+    pub(super) q_off: usize,
+    pub(super) s_off: usize,
+    pub(super) exact_ungapped: bool,
+    pub(super) x_dropoff: i32,
+    pub(super) reduced_cutoff: i32,
+    pub(super) cutoff_score: i32,
+    pub(super) score_matrix: &'a [i32; 256],
+    pub(super) nucl_score_table: &'a [i32; 256],
+}
+
+impl RejectedHit<'_> {
+    /// Notes the hit in `diag_hash` for the check in ordinal order (`diag_spec.rs`): what it would
+    /// write, with nothing saved or counted. Nothing for a masked word, which writes nothing.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:887-941 (the steps that
+    /// `extend_pairs_in` takes for the hit)
+    #[cold]
+    #[inline(never)]
+    pub(super) fn note(
+        &self,
+        diag_hash: &mut DiagHashTable,
+        diag_offset: isize,
+        diag_hash_window: i32,
+    ) {
+        let (word_length, lut_word_length) = (
+            self.two_stage.word_length(),
+            self.two_stage.lut_word_length(),
+        );
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:41-69 (s_MBLookup)
+        let mut is_seed_masked = |s_pos: usize, q_pos: usize| -> bool {
+            if s_pos + lut_word_length > self.s_range {
+                return true;
+            }
+            let kmer = mask_lookup_index(
+                packed_kmer_at_seed_mask(self.search_seq_packed, s_pos, lut_word_length),
+                lut_word_length,
+            );
+            !self.two_stage.has_hits(kmer) || !self.two_stage.contains_hit(kmer, (q_pos + 1) as u32)
+        };
+        let (word_type, extended, q_off, s_off) = type_of_word(
+            self.q_off,
+            self.s_off,
+            self.has_locations,
+            self.q_context_end,
+            self.s_range,
+            word_length,
+            lut_word_length,
+            false,
+            &mut is_seed_masked,
+        );
+        if word_type == 0 {
+            return;
+        }
+        let s_end = self.s_off + word_length + extended;
+        let ungapped = if self.exact_ungapped {
+            extend_hit_ungapped_exact_ncbi(
+                self.encoded_query_concat_blastna,
+                self.search_seq_packed,
+                q_off,
+                s_off,
+                self.s_len,
+                self.x_dropoff,
+                self.score_matrix,
+            )
+        } else {
+            extend_hit_ungapped_approx_ncbi(
+                self.encoded_query_concat_blastna,
+                self.search_seq_packed,
+                q_off,
+                s_off,
+                s_end,
+                self.s_len,
+                self.x_dropoff,
+                self.nucl_score_table,
+                self.reduced_cutoff,
+                self.score_matrix,
+            )
+        };
+        diag_hash.note_rejected(
+            (self.s_off as isize - self.q_off as isize) as i32,
+            (self.s_off + diag_offset as usize) as i32,
+            HitWrites::of(s_end, Some(&ungapped), self.cutoff_score, diag_offset),
+            diag_hash_window,
+        );
+    }
 }
 
 /// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
@@ -482,13 +583,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
                 diag_hash.retrieve(diag as i32)
             }
             .unwrap_or((0, 0, false));
-            // No NCBI counterpart: on a table searched without the one-thread history the hit is
-            // noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
-            let level = diag_hash.decided::<HISTORY>(
-                diag as i32,
-                (s_ext_start + diag_offset as usize) as i32,
-                level,
-            );
             (level, hit_saved)
         } else {
             (0, false)
@@ -498,6 +592,28 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
 
         // Hit within explored area should be rejected
         if s_off_pos_i32 < last_hit {
+            // No NCBI counterpart: on a table searched without the one-thread history the check in
+            // ordinal order may need the hit (`diag_spec.rs`; no test with `HISTORY`).
+            if !HISTORY && diag_hash.asks_rejected(diag as i32, s_off_pos_i32, last_hit) {
+                let hit = RejectedHit {
+                    two_stage,
+                    has_locations: small_na_word.is_some() || !ctx.masks.is_empty(),
+                    search_seq_packed,
+                    s_len,
+                    s_range,
+                    encoded_query_concat_blastna,
+                    q_context_end,
+                    q_off: q_ext_start,
+                    s_off: s_ext_start,
+                    exact_ungapped,
+                    x_dropoff: x_dropoff_scores[context_idx],
+                    reduced_cutoff: reduced_cutoff_scores[context_idx],
+                    cutoff_score: cutoff_scores[context_idx],
+                    score_matrix,
+                    nucl_score_table,
+                };
+                hit.note(diag_hash, diag_offset, diag_hash_window);
+            }
             continue;
         }
 
@@ -780,7 +896,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 // No NCBI counterpart: a search of the chunk again takes the count back
                 // (`diag_spec.rs`).
-                diag_hash.note_extended();
+                diag_hash.note_extended(true);
             }
             if track_scan_pause {
                 *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);

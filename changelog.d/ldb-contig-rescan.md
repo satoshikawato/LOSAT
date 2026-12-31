@@ -1,3 +1,2 @@
-- BLASTN: a search on several threads against a database of many long sequences (contigs) no longer scans a sequence a
-  second time to check that its hits are those of one thread; it checks them from notes of the first search. The reports
-  do not change.
+- BLASTN: searches on several threads against long sequences and contigs are faster: LOSAT no longer searches a sequence
+  a second time when that would give the same hits. The reports do not change.

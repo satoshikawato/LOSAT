@@ -6,7 +6,7 @@
 //! the table is emptied only when the offset reaches a quarter of the largest 4-byte integer). A
 //! thread of a parallel search does not know what that table holds when its chunk starts. What
 //! follows shows what it does hold that can change a decision, how a thread searches a chunk
-//! without knowing it, and how the hand-over in ordinal order proves that the decisions are the
+//! without knowing it, and how the hand-over in ordinal order proves that the hits it saved are the
 //! one-thread ones, or searches the sequence again on the one-thread table (`begin_exact`).
 //!
 //! One-hit decisions (window 0; na_ungapped.c:798-944, LOSAT's folds `na_scan.rs`,
@@ -90,7 +90,7 @@
 //!
 //!    Only the hits that are rejected or insert are looked at. A rejected hit is below a level of
 //!    its bucket, so it ends no run, and an insert of this chunk wrote that level: it needs only
-//!    the test against the closed runs (`at_rejected_hit`). A hit that is not rejected and is
+//!    the test against the closed runs (`asks_rejected`). A hit that is not rejected and is
 //!    masked needs nothing: it writes no cell and is not saved, whether the one-thread table
 //!    rejects it or not, and a run that it could have ended goes on to the next insert, which ends
 //!    it when it is past the same levels, and else belongs to it. An insert has both tests
@@ -98,34 +98,50 @@
 //!    that a later one wrote over is read by no hit, in no chain.
 //!
 //! The replay (`OneThreadChain::replay`), for a bucket whose `reach > L`: its decisions may still be
-//! the one-thread ones, and most often are (repeats on many diagonals). The first search notes what
-//! can tell (`Note`), and the hand-over follows the one-thread chain through the notes in the form
-//! of item 3 and compares each decision, without a scan. A bucket is noted from its second cell on:
-//! until then the one-thread chain has the same one cell before its dead ones (item 3), so that cell
-//! is the first note. The hits and what each writes depend on no table, so up to the first decision
-//! that differs both chains get the same inserts, and it is enough to note:
-//! - Every insert (`at_insert`): it differs when the one-thread chain rejects the hit.
-//! - A rejected hit when an insert of its run before it could have found stale the level that
-//!   rejected it (`stale_below`). Of every other rejected hit the one-thread chain has that level
-//!   too. Say the last insert on the hit's diagonal wrote level `m`: both chains wrote it, it is the
-//!   largest of that diagonal (item 4), so the level `l` read here is at most `m`, and no later
-//!   insert found a cell of `m` stale, as it would have found one of `l` stale. So the one-thread
-//!   chain still has `m`, which rejects the hit. (The order of the scan is not used: the test is
-//!   against the largest `s_off_pos` of the run's inserts so far.)
-//! - Nothing for a hit that is masked and not rejected, as in item 5.
+//! the one-thread ones, and most often are (repeats on many diagonals); where they are not, the
+//! hits that differ most often save nothing (a second word of a repeat too short to be saved). The
+//! first search notes what can tell (`Note`), and the hand-over follows the one-thread chain through
+//! the notes in the form of item 3, without a scan: it decides each noted hit as that chain does,
+//! and inserts what the hit writes. The hits and what each writes depend on no table, so where the
+//! same hits are saved the first search stands: only the bucket's length and LOSAT_TIMING's count of
+//! extensions are the one-thread chain's (`Extensions`). When a saved hit is among the differences the
+//! sequence is searched again. A bucket is noted from its second cell on: until then the one-thread
+//! chain has the same one cell before its dead ones (item 3), so that cell is the first note.
+//! Every insert is noted (`at_insert`), and a rejected hit that the one-thread chain may not reject
+//! (`note_rejected`): the first search finds out what that hit would write, as for one that is not
+//! rejected (its word's mask, its extension), and writes it into the note alone. A masked hit is not
+//! noted: it writes nothing in any chain.
 //!
-//! Only the runs that count keep their notes (`close_run`), each with the cells made before it (`n`)
-//! and after it. A noted run is replayed on `max(L, n)` dead cells, `L` being the one-thread length
-//! by then. A run whose decisions are the one-thread ones can still leave the one-thread chain
-//! shorter than the one here: where the two wrote different cells, a later insert can find a stale
-//! cell there and none here. A run without notes after it passes for every length from its own `n`
-//! on (item 5), but not for a shorter one, so the sequence is then searched again (`closed`). With a
-//! length of `n` at least, such a run leaves `max(L, cells made)`. A bucket whose scan stepped back
-//! into a closed run (the largest reach) has no notes, and the sequence is searched again.
+//! Which rejected hits are noted: those that a level below `stale_below` rejects. That is the
+//! largest, over the run so far, of
+//! - `s_off_pos + word - 1` of the inserts and of the noted rejected hits: every hit that the
+//!   one-thread chain can have inserted. A cell that one of them found stale had a level below it;
+//! - `level + 1` of an insert before `lost`, that is, before a level of the run that the one-thread
+//!   chain may have where this chain has it no more: one of a cell that an insert of another diagonal
+//!   took, or one that a noted rejected hit would have written. The one-thread chain may reject such an
+//!   insert.
 //!
-//! When the replay finds a difference the sequence is searched again on the one-thread table
-//! (`begin_exact`: `L` dead cells per bucket, NCBI's form), which gives the lengths after it. That
-//! repeats every ungapped and gapped extension of the sequence, on the one thread that hands over.
+//! Every other rejected hit is rejected in the one-thread chain too. Say the last insert on the
+//! hit's diagonal, here, wrote level `m`. It is the largest of that diagonal (item 4), so the level
+//! `l` read here is at most `m`, and `m >= l >= stale_below`. If the one-thread chain rejected that
+//! insert, it had a larger level of the diagonal than the insert's `s_off_pos`, which this chain had
+//! lost or never had: the insert was before `lost`, and `stale_below` is above `m`. So it inserted,
+//! and had `m`. None of its later inserts found that cell stale, as `m >= stale_below`, and one on the
+//! same diagonal leaves a level of `m` at least (item 4). So it still has `m` or more, which rejects the
+//! hit. (The order of the scan is not used.)
+//!
+//! A run ends (item 5) past the levels of the noted rejected hits as well (`max_level`), so the
+//! one-thread chain too has only dead cells then. The runs before the first that counts keep no
+//! notes: with them the bucket has `max(L, n)` cells, `n` being those made here. From that run on
+//! every run is noted, because the one-thread chain can have another length than this one after it.
+//! A bucket whose scan stepped back into a closed run (the largest reach) has no notes, and the
+//! sequence is searched again.
+//!
+//! A search again is on the one-thread table (`begin_exact`: `L` dead cells per bucket, NCBI's form),
+//! which gives the lengths after it. It repeats every ungapped and gapped extension of the sequence,
+//! on the one thread that hands over. It is left for the two cases that LOSAT_X_STATS counts: a
+//! saved hit that differs (`saved_differs`), where the hits of the first search are not the one-thread
+//! ones, and a scan that stepped back (`stepped_back`).
 //!
 //! The first sequence of a pass is searched on the one-thread table itself (`begin_first`): that
 //! table is new there, so its history is known, and nothing is checked. Without this it would be
@@ -139,7 +155,7 @@
 //! sequence before it has been handed over by then (`HandedOver`, `take_over`): the merge goes on
 //! from the one-thread table, as for a subject whose own table has the history, and a chunk that
 //! does not pass is searched again alone. Whether that happens depends on the threads' timing; the
-//! decisions are the one-thread ones either way.
+//! hits are the one-thread ones either way.
 //!
 //! Most sequences pass with any lengths: every reach of their chunks is 0. Such a sequence is never
 //! searched again, so its hand-over can wait: its chunks' words stay with the worker, and come with
@@ -150,8 +166,8 @@
 //! The memory it takes, beside the chains (`ChunkWords`): 4 bytes for a chunk (a hard range is a
 //! chunk); when it made two cells or more in some buckets, 4 bytes more and 4 for each of them (12
 //! for one with thousands of cells or a scan that stepped back), and for a bucket with a reach 4
-//! bytes, 4 for the word's length, and 12 for each run that counts and each hit noted in it: at most
-//! the hits that insert there, and the rejected ones the replay asks for. While a chunk is searched
+//! bytes, 4 for the word's length, and 16 for each run from the first that counts on and for each hit
+//! noted in it: the hits that insert there, and at most the rejected ones. While a chunk is searched
 //! the open runs have their notes too, in buffers that the table keeps. A record is one
 //! heap block with 36 bytes more (`Packed`). A sequence's entry in the block's list of results is
 //! 56 bytes (32 without the hand-over). The blocks of a database count all of it within their
@@ -174,12 +190,13 @@
 //! workers search (`subject_passes.rs`, `OrdinalOwner`), and the chunk batches of a long subject
 //! (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
 //! batches' chunks over with its own (`append_spec_chunks`) when it did not take the history over
-//! (`take_over`). A replay and a search again run on the thread that hands over. A window below 0 has its own table (`neg_window.rs`) and is always searched on one thread
-//! (`run.rs` `search`), so that table has the one-thread history.
+//! (`take_over`). A replay and a search again run on the thread that hands over. A window below 0 has
+//! its own table (`neg_window.rs`) and is always searched on one thread (`run.rs` `search`), so that
+//! table has the one-thread history.
 //!
 //! The one-hit seed stages in strips (`x_pair_seed.rs`, `x_pair_seed_na.rs`; LOSAT_X_BNUNITS) take
 //! such a chunk too, from its start or from where its scan stopped. Their folds take the steps of
-//! the scan's (`decided`, `insert_plain`), so a stage that one thread folds changes the table as the
+//! the scan's (`asks_rejected`, `insert_plain`), so a stage that one thread folds changes the table as the
 //! scan does. A stage split by bucket (`x_pair_seed_part.rs`) gives each partition the table and its
 //! state and notes at the stage's start (`x_begin_part`), and a partition folds the hits of its buckets in the
 //! order of the scan. By item 1 a bucket's chain, its bit in `Spec::several`, its `SpecBucket` and
@@ -227,12 +244,20 @@
 //! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)
 
 use super::{DiagHashCell, DiagHashTable, DIAGHASH_NUM_BUCKETS};
+use crate::algorithm::blastn::extension::UngappedData;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// The counters of the summary line `print_summary` (LOSAT_X_STATS): the chunks whose notes a
-/// hand-over replayed, and the sequences and chunks that it searched again.
+/// The counters of the summary line `print_summary` (LOSAT_X_STATS): the rejected hits that the first
+/// searches noted (each took an ungapped extension), the bytes of all notes handed over, the chunks whose notes a hand-over replayed,
+/// those of them that stand though a decision differs, the chunks that do not stand, for a saved hit
+/// and for a scan that stepped back, and the sequences and chunks that were searched again for it.
+static X_NOTED: AtomicU64 = AtomicU64::new(0);
+static X_NOTE_BYTES: AtomicU64 = AtomicU64::new(0);
 static X_REPLAYED: AtomicU64 = AtomicU64::new(0);
+static X_REPAIRED: AtomicU64 = AtomicU64::new(0);
+static X_SAVED_DIFFERS: AtomicU64 = AtomicU64::new(0);
+static X_STEPPED_BACK: AtomicU64 = AtomicU64::new(0);
 static X_SEARCHED_AGAIN: AtomicU64 = AtomicU64::new(0);
 
 /// The summary line `main` prints at exit under LOSAT_X_STATS, when notes were replayed.
@@ -240,8 +265,13 @@ pub(super) fn print_summary() {
     let replayed = X_REPLAYED.load(Ordering::Relaxed);
     if crate::utils::xstats::on() && replayed > 0 {
         crate::report::ostream::diag_line!(
-            "[X_STATS] DIAGSPEC replayed={} again={}",
+            "[X_STATS] DIAGSPEC noted={} note_bytes={} replayed={} repaired={} saved_differs={} stepped_back={} again={}",
+            X_NOTED.load(Ordering::Relaxed),
+            X_NOTE_BYTES.load(Ordering::Relaxed),
             replayed,
+            X_REPAIRED.load(Ordering::Relaxed),
+            X_SAVED_DIFFERS.load(Ordering::Relaxed),
+            X_STEPPED_BACK.load(Ordering::Relaxed),
             X_SEARCHED_AGAIN.load(Ordering::Relaxed)
         );
     }
@@ -270,26 +300,67 @@ struct SpecBucket {
     reach: u32,
     /// The cells made before the open run.
     run_made: u32,
-    /// The largest level written since the chain had one cell, that cell's level included, and at
-    /// the end of the last closed run.
+    /// The largest level that a hit of the bucket wrote, or a noted rejected one would have, since
+    /// the chain had one cell, that cell's level included, and the same at the end of the last closed
+    /// run.
     max_level: i32,
     closed_level: i32,
-    /// The bucket's notes (`Spec::notes`): where those of the open run start, whether that run counts
-    /// (else its notes go when it closes), and the largest level that one of its inserts found stale
-    /// or would have (`Note`: the inserts whose cell the first search kept as one, not the first).
+    /// Where the notes of the open run start in the bucket's (`Spec::notes`).
     run_at: u32,
-    run_counts: bool,
+    /// A hit of the open run that a level below `stale_below` rejects is noted, and an insert below
+    /// `lost` is one that the one-thread chain may reject (module doc, "The replay").
     stale_below: i32,
+    lost: i32,
 }
 
-/// The words of a note (module doc, "The replay"): a diagonal, an `s_off_pos` and a level. `RUN` as
-/// the level starts a run: the cells made before it, and those made at its end when it closed (0
-/// for the run that the chunk's end leaves open). `REJECTED` is a rejected hit; any other level is
-/// the one an insert wrote (a level is above 0). The first cell of a bucket has no `s_off_pos` (0):
-/// no other cell is there for it to find stale.
-type Note = [u32; 3];
-const RUN: u32 = u32::MAX;
-const REJECTED: u32 = u32::MAX - 1;
+/// The words of a note (module doc, "The replay"): a hit's diagonal, its `s_off_pos`, the level it
+/// writes when it is not rejected, and what it is (`REJECTED`, `SAVED`, `EXTENDED`, of the first
+/// search's hit). `RUN` starts a run: its first word is the cells made before it (0 for a run after
+/// one that counts). The first cell of a bucket has no `s_off_pos` (0): no other cell is there for it
+/// to find stale.
+type Note = [u32; 4];
+const RUN: u32 = 1;
+/// The first search rejected the hit (else it inserted).
+const REJECTED: u32 = 2;
+/// The hit's extension reaches the cutoff: a hit that is not rejected is saved.
+const SAVED: u32 = 4;
+/// The hit's extension runs when it is not rejected (LOSAT_TIMING's count; known in a run with it).
+const EXTENDED: u32 = 8;
+
+/// What a hit does when no cell rejects it (and its word is not masked): the level it writes, whether
+/// it is saved, and whether its ungapped extension runs (a seed that LOSAT_X_BNSEEDBOUND rejects has
+/// none).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HitWrites {
+    pub(super) level: i32,
+    pub(super) saved: bool,
+    pub(super) extended: bool,
+}
+
+impl HitWrites {
+    /// What a hit with the ungapped extension `extension` (`None`: a seed that a bound rejected) and its
+    /// context's `cutoff` writes at the chunk's `offset`; `word_end` is the end of its word
+    /// (na_ungapped.c:923-941, one hit).
+    pub(super) fn of(
+        word_end: usize,
+        extension: Option<&UngappedData>,
+        cutoff: i32,
+        offset: isize,
+    ) -> Self {
+        let saved = extension.filter(|ungapped| ungapped.score >= cutoff);
+        let s_end = saved.map_or(word_end, |ungapped| ungapped.s_start + ungapped.length);
+        Self {
+            level: (s_end + offset as usize) as i32,
+            saved: saved.is_some(),
+            extended: extension.is_some(),
+        }
+    }
+
+    /// The last word of its note.
+    fn kind(self) -> u32 {
+        SAVED * u32::from(self.saved) + EXTENDED * u32::from(self.extended)
+    }
+}
 
 impl SpecBucket {
     /// The bucket whose chain is one cell, of `level`, when it gets a second one: no run of it was
@@ -302,8 +373,8 @@ impl SpecBucket {
             max_level: level,
             closed_level: i32::MIN,
             run_at: 1,
-            run_counts: false,
             stale_below: i32::MIN,
+            lost: i32::MIN,
         }
     }
 
@@ -313,7 +384,6 @@ impl SpecBucket {
     fn note_rank(&mut self, rank: u32) {
         if rank > self.run_made {
             self.reach = self.reach.max(rank);
-            self.run_counts = true;
         }
     }
 }
@@ -325,12 +395,16 @@ pub(super) struct Spec {
     /// The state of each bucket of `several` (what another bucket has here is of an earlier chunk).
     buckets: Vec<SpecBucket>,
     /// The notes of each bucket of `several`: the word's length, then the `Note`s of the closed runs
-    /// that count and of the open one (what another bucket has here is of an earlier chunk).
+    /// from the first that counts on, and of the open one (what another bucket has here is of an
+    /// earlier chunk).
     notes: Vec<Vec<u32>>,
     /// The largest `closed_level` and `stale_below` of the buckets: a rejected hit at the one or
     /// after, whose level is at the other or after, needs no look at its bucket.
     closed_level: i32,
     stale_below: i32,
+    /// Whether the extension of the last hit that no cell rejected ran (`note_extended`; its insert is
+    /// next).
+    extended: bool,
     /// What the chunk added to the search's counters, which a search again would count a second
     /// time.
     counts: ChunkCounts,
@@ -346,37 +420,51 @@ impl Spec {
             notes: vec![Vec::new(); DIAGHASH_NUM_BUCKETS],
             closed_level: i32::MIN,
             stale_below: i32::MIN,
+            extended: false,
             counts: ChunkCounts::default(),
             found: Searched::default(),
         }
     }
 
     /// A hit at `s_off_pos` that `level` rejected: below the levels of a closed run of its bucket no
-    /// length passes (module doc, item 5), and it is noted when an insert of its run could have found
-    /// that level stale (module doc, "The replay"). Few hits are either, so this is two tests per
+    /// length passes (module doc, item 5), and whether it is to be noted (module doc, "The replay":
+    /// the one-thread chain may lack that level). Few hits are either, so this is two tests per
     /// rejected hit.
     #[inline(always)]
-    fn at_rejected_hit(&mut self, diag: i32, s_off_pos: i32, level: i32) {
-        if s_off_pos < self.closed_level || level < self.stale_below {
-            self.look_at_rejected_hit(diag, s_off_pos, level);
-        }
+    fn asks_rejected(&mut self, diag: i32, s_off_pos: i32, level: i32) -> bool {
+        (s_off_pos < self.closed_level || level < self.stale_below)
+            && self.look_at_rejected_hit(diag, s_off_pos, level)
     }
 
-    /// `at_rejected_hit` with its bucket. (One with one cell closed no run and needs no notes: what it
+    /// `asks_rejected` with its bucket. (One with one cell closed no run and needs no notes: what it
     /// has here is of an earlier chunk.)
     #[inline(never)]
-    fn look_at_rejected_hit(&mut self, diag: i32, s_off_pos: i32, level: i32) {
+    fn look_at_rejected_hit(&mut self, diag: i32, s_off_pos: i32, level: i32) -> bool {
         let bucket = bucket_of(diag);
         if self.several[bucket / u64::BITS as usize] >> (bucket % u64::BITS as usize) & 1 == 0 {
-            return;
+            return false;
         }
         let b = &mut self.buckets[bucket];
         if s_off_pos < b.closed_level {
             b.reach = u32::MAX;
         }
-        if level < b.stale_below {
-            self.notes[bucket].extend([diag as u32, s_off_pos as u32, REJECTED]);
+        level < b.stale_below
+    }
+
+    /// The note of a rejected hit that `asks_rejected` asked for, which `writes` that when it is not
+    /// rejected: from here on the one-thread chain may have its cell.
+    fn note_rejected(&mut self, diag: i32, s_off_pos: i32, word: i32, writes: HitWrites) {
+        if crate::utils::xstats::on() {
+            X_NOTED.fetch_add(1, Ordering::Relaxed);
         }
+        let bucket = bucket_of(diag);
+        let b = &mut self.buckets[bucket];
+        b.stale_below = b.stale_below.max(s_off_pos + word - 1);
+        b.lost = b.lost.max(writes.level);
+        b.max_level = b.max_level.max(writes.level);
+        self.stale_below = self.stale_below.max(b.stale_below);
+        let kind = REJECTED | writes.kind();
+        self.notes[bucket].extend([diag as u32, s_off_pos as u32, writes.level as u32, kind]);
     }
 
     /// The second cell of a bucket whose chain is one cell, `one`: its state and its notes start.
@@ -387,12 +475,12 @@ impl Spec {
         let notes = &mut self.notes[bucket];
         notes.clear();
         notes.push(word as u32);
-        notes.extend([0, 0, RUN]);
-        notes.extend([one.diag as u32, 0, one.level as u32]);
+        notes.extend([0, 0, 0, RUN]);
+        notes.extend([one.diag as u32, 0, one.level as u32, 0]);
     }
 
     /// The insert of a hit of `diag` at `s_off_pos` into a bucket with two cells or more (or its
-    /// second one), before it writes `level`: when the hit is past every level of the bucket by a
+    /// second one), before it writes `writes.level`: when the hit is past every level of the bucket by a
     /// word's length (`word`), the open run ends (module doc, item 5). Whether it ended: then every
     /// cell of the bucket is writable.
     fn at_insert(
@@ -400,21 +488,22 @@ impl Spec {
         bucket: usize,
         diag: i32,
         s_off_pos: i32,
-        level: i32,
+        writes: HitWrites,
         word: i32,
     ) -> bool {
+        let level = writes.level;
         let b = &mut self.buckets[bucket];
         let notes = &mut self.notes[bucket];
-        // (NCBI's test of a stale cell, `s_off - level > 1 - word`, na_ungapped.c:418.)
-        let stale_below = s_off_pos + word - 1;
-        self.stale_below = self.stale_below.max(stale_below);
         let ends = s_off_pos - word >= b.max_level;
         if ends {
-            close_run(b, notes, true);
-            notes.extend([b.made, 0, RUN]);
+            close_run(b, notes);
+            // (After a run that counts the replay knows the cells made.)
+            let made = if b.reach == 0 { b.made } else { 0 };
+            notes.extend([made, 0, 0, RUN]);
             b.run_made = b.made;
             b.closed_level = b.max_level;
-            b.stale_below = stale_below;
+            b.stale_below = i32::MIN;
+            b.lost = i32::MIN;
             self.closed_level = self.closed_level.max(b.max_level);
             // (The level written is at least `s_off_pos`: module doc, the one-hit decisions.)
             debug_assert!(level >= b.max_level);
@@ -422,9 +511,14 @@ impl Spec {
             if s_off_pos < b.closed_level {
                 b.reach = u32::MAX;
             }
-            b.stale_below = b.stale_below.max(stale_below);
+            if s_off_pos < b.lost {
+                b.stale_below = b.stale_below.max(level + 1);
+            }
         }
-        notes.extend([diag as u32, s_off_pos as u32, level as u32]);
+        // (NCBI's test of a stale cell, `s_off - level > 1 - word`, na_ungapped.c:418.)
+        b.stale_below = b.stale_below.max(s_off_pos + word - 1);
+        self.stale_below = self.stale_below.max(b.stale_below);
+        notes.extend([diag as u32, s_off_pos as u32, level as u32, writes.kind()]);
         b.max_level = b.max_level.max(level);
         ends
     }
@@ -458,9 +552,13 @@ impl Spec {
                 left &= left - 1;
                 let b = &mut self.buckets[bucket];
                 let notes = &mut self.notes[bucket];
-                close_run(b, notes, false);
+                close_run(b, notes);
                 let &mut SpecBucket { made, reach, .. } = b;
                 self.found.asks |= reach != 0;
+                if crate::utils::xstats::on() && reach != 0 && reach != u32::MAX {
+                    let bytes = std::mem::size_of_val(notes.as_slice()) as u64;
+                    X_NOTE_BYTES.fetch_add(bytes, Ordering::Relaxed);
+                }
                 push_history(
                     words,
                     BucketHistory {
@@ -482,17 +580,18 @@ impl Spec {
     }
 }
 
-/// The end of the open run of `b`, whose notes stay when it counts: at an insert past its levels
-/// (`closed`), with the cells made by then, or at the chunk's end.
-fn close_run(b: &mut SpecBucket, notes: &mut Vec<u32>, closed: bool) {
-    let at = b.run_at as usize;
-    if !std::mem::take(&mut b.run_counts) {
-        notes.truncate(at);
-    } else if closed {
-        notes[at + 1] = b.made;
+/// The end of the open run of `b`, at an insert past its levels or at the chunk's end: its notes stay
+/// when it counts or one before it did (then a reach is not 0).
+fn close_run(b: &mut SpecBucket, notes: &mut Vec<u32>) {
+    if b.reach == 0 {
+        notes.truncate(b.run_at as usize);
     }
     b.run_at = notes.len() as u32;
 }
+
+/// What the check finds of a chunk that stands (`ChainLengths::take`): the ungapped extensions that the
+/// one-thread search makes beyond the first search's (below 0: fewer), of which none saves a hit.
+type Extensions = i64;
 
 /// A bucket's one-thread chain in the replay of a run (module doc, item 3): the cells made
 /// after the `dead`-th (`head`, the newest last), then the first `dead` cells made (`taken`, in the
@@ -519,37 +618,42 @@ impl OneThreadChain {
     }
 
     /// The replay of `b`'s notes on a bucket of `len` cells (module doc, "The replay"): the bucket's
-    /// length after the chunk when every decision was the one-thread one, else `None`.
-    fn replay(&mut self, b: &BucketHistory<'_>, len: u32) -> Option<u32> {
-        // (No notes: the scan stepped back into a closed run.)
-        let (&word, notes) = b.notes.split_first()?;
+    /// length after the chunk and what `Extensions` counts, with whether a decision was another one than
+    /// the first search's; `None` when that decides a hit that is saved, or without notes.
+    fn replay(&mut self, b: &BucketHistory<'_>, len: u32) -> Option<(u32, Extensions, bool)> {
+        let Some((&word, notes)) = b.notes.split_first() else {
+            // (The scan stepped back into a closed run.)
+            X_STEPPED_BACK.fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
         let window_size = 1 - word as i32;
+        let (mut added, mut differs) = (0, false);
         self.begin(len);
-        // The cells the first search had made at the end of the last run, when it closed.
-        let mut closed = 0;
-        for &[diag, s_off, level] in notes.as_chunks::<{ std::mem::size_of::<Note>() / 4 }>().0 {
-            if level == RUN {
-                let [made_before, made_after] = [diag, s_off];
-                if self.len() < closed {
-                    return None;
-                }
+        for &[diag, s_off, level, kind] in
+            notes.as_chunks::<{ std::mem::size_of::<Note>() / 4 }>().0
+        {
+            if kind == RUN {
+                let made_before = diag;
                 self.begin(self.len().max(made_before));
-                closed = made_after;
                 continue;
             }
             let (diag, s_off) = (diag as i32, s_off as i32);
             let rejected = s_off < self.level(diag);
-            if rejected != (level == REJECTED) {
-                return None;
+            if rejected != (kind & REJECTED != 0) {
+                if kind & SAVED != 0 {
+                    X_SAVED_DIFFERS.fetch_add(1, Ordering::Relaxed);
+                    return None;
+                }
+                differs = true;
+                if kind & EXTENDED != 0 {
+                    added += if rejected { -1 } else { 1 };
+                }
             }
             if !rejected {
                 self.insert(diag, level as i32, s_off, window_size);
             }
         }
-        match closed {
-            0 => Some(self.len()),
-            _ => (self.len() >= closed).then(|| self.len().max(b.made)),
-        }
+        Some((self.len(), added, differs))
     }
 
     /// NCBI's retrieve (na_ungapped.c:361-381): the level of the first cell of `diag`, 0 for none.
@@ -900,41 +1004,42 @@ impl ChainLengths {
         lengths
     }
 
-    /// The check of `chunk`, searched without the history (module doc): `true` when every bucket's
-    /// reach is at most its length, or the replay of its notes finds the one-thread decisions, with
-    /// the lengths after it; `false` (lengths unchanged) when not. The caller then ends the chunk
-    /// (`end_chunk`) with its length.
+    /// The check of `chunk`, searched without the history (module doc): what it adds to the count of
+    /// extensions, with the lengths after it, when every bucket's reach is at most its length or the
+    /// replay of its notes finds the hits it saved to be the one-thread ones; `None` (lengths
+    /// unchanged) when not. The caller then ends the chunk (`end_chunk`) with its length.
     #[inline]
-    fn take(&mut self, chunk: &ChunkWords<'_>) -> bool {
+    fn take(&mut self, chunk: &ChunkWords<'_>) -> Option<Extensions> {
         if chunk.histories().all(|b| b.reach <= self.of(b.bucket)) {
             self.after(chunk);
-            return true;
+            return Some(0);
         }
         self.replay(chunk)
     }
 
     /// `take` with a bucket whose reach is above its length.
     #[inline(never)]
-    fn replay(&mut self, chunk: &ChunkWords<'_>) -> bool {
+    fn replay(&mut self, chunk: &ChunkWords<'_>) -> Option<Extensions> {
         X_REPLAYED.fetch_add(1, Ordering::Relaxed);
         let mut chain = OneThreadChain::default();
         let mut after = Vec::new();
+        let (mut added, mut differs) = (0, false);
         for b in chunk.histories() {
             let len = self.of(b.bucket);
-            let len = if b.reach <= len {
-                Some(len.max(b.made))
-            } else {
-                chain.replay(&b, len)
-            };
-            let Some(len) = len else {
-                return false;
-            };
+            if b.reach <= len {
+                after.push((b.bucket, len.max(b.made)));
+                continue;
+            }
+            let (len, more, other) = chain.replay(&b, len)?;
             after.push((b.bucket, len));
+            added += more;
+            differs |= other;
         }
         for (bucket, len) in after {
             self.len[usize::from(bucket)] = len;
         }
-        true
+        X_REPAIRED.fetch_add(u64::from(differs), Ordering::Relaxed);
+        Some(added)
     }
 
     /// The lengths after `chunk`, whose reaches are at most its buckets' lengths (`take`).
@@ -1000,20 +1105,20 @@ impl OrdinalCheck {
         }
     }
 
-    /// What a search handed over, in ordinal order: `Ok` when nothing more is to do, with the
-    /// lengths after it: it was searched on the one-thread table, or every bucket of its chunks
-    /// passes. Else what it added to the search's counters, with the lengths at its start, for
-    /// `search_again`.
-    pub(super) fn accepts(&mut self, found: HandOver) -> Result<(), ChunkCounts> {
+    /// What a search handed over, in ordinal order: `Ok` when what it found stands, with the lengths
+    /// after it: it was searched on the one-thread table, or every chunk of it passes (`take`); the
+    /// caller adds the number to the search's count of extensions (`add_extensions`). Else what it
+    /// added to the search's counters, with the lengths at its start, for `search_again`.
+    pub(super) fn accepts(&mut self, found: HandOver) -> Result<Extensions, ChunkCounts> {
         let found = match found {
-            HandOver::Nothing | HandOver::Later => return Ok(()),
+            HandOver::Nothing | HandOver::Later => return Ok(0),
             HandOver::Quiet { len, .. } => {
                 self.lengths.end_chunk(len as usize);
-                return Ok(());
+                return Ok(0);
             }
             HandOver::After(lengths) => {
                 self.lengths = *lengths;
-                return Ok(());
+                return Ok(0);
             }
             HandOver::Searched(found) => found,
         };
@@ -1022,23 +1127,24 @@ impl OrdinalCheck {
             self.lengths.after(&chunk);
             self.lengths.end_chunk(chunk.len as usize);
         }
-        let mut first = true;
+        let (mut first, mut added) = (true, 0);
         while let Some(chunk) = next_chunk(&mut chunks) {
             // A chunk that does not pass leaves the lengths as they were at its start, so only a
             // sequence of more than one chunk needs the lengths before it.
             if first && !chunks.is_empty() {
                 self.before.set_to(&self.lengths);
             }
-            if !self.lengths.take(&chunk) {
+            let Some(more) = self.lengths.take(&chunk) else {
                 if !first {
                     self.lengths.set_to(&self.before);
                 }
                 return Err(found.counts());
-            }
+            };
+            added += more;
             self.lengths.end_chunk(chunk.len as usize);
             first = false;
         }
-        Ok(())
+        Ok(added)
     }
 
     /// What `search` gives, on the table that `table` gives of `state`, for the sequence that did not
@@ -1084,6 +1190,17 @@ pub(super) fn take_back(
         timing.ungapped_calls.fetch_sub(counts.extended, Relaxed);
         timing.scan_calls.fetch_sub(counts.scans, Relaxed);
         timing.gapped_calls.fetch_sub(counts.gapped, Relaxed);
+    }
+}
+
+/// Puts the ungapped extensions of a search that stands (`OrdinalCheck::accepts`) in LOSAT_TIMING's
+/// count: those of the one-thread search.
+pub(super) fn add_extensions(added: Extensions, batch: &super::prelim_subject::PrelimBatch<'_>) {
+    if let Some(timing) = batch.timing_ref {
+        // (A number below 0 is taken off: atomic arithmetic wraps.)
+        timing
+            .ungapped_calls
+            .fetch_add(added as u64, Ordering::Relaxed);
     }
 }
 
@@ -1408,13 +1525,14 @@ impl DiagHashTable {
         }
     }
 
-    /// An ungapped extension (LOSAT_TIMING's count, whose block it is called from), on a table
-    /// searched without the history; nothing on any other table. (Not every insert follows one: a
-    /// seed that LOSAT_X_BNSEEDBOUND rejects is inserted without its extension.)
+    /// Whether the ungapped extension of a hit that no cell rejects ran (LOSAT_TIMING's count, whose
+    /// blocks it is called from), on a table searched without the history; nothing on any other
+    /// table. (A seed that LOSAT_X_BNSEEDBOUND rejects is inserted without its extension.)
     #[inline]
-    pub(super) fn note_extended(&mut self) {
+    pub(super) fn note_extended(&mut self, extended: bool) {
         if let Some(spec) = self.spec.as_deref_mut() {
-            spec.counts.extended += 1;
+            spec.counts.extended += u64::from(extended);
+            spec.extended = extended;
         }
     }
 
@@ -1436,29 +1554,29 @@ impl DiagHashTable {
         }
     }
 
-    /// The level that decides a hit on `diag` at `s_off_pos`, which read `level` (0 for no cell): the
-    /// hit is rejected when `s_off_pos` is before it. On a table searched without the history a
-    /// rejected hit is noted for the check (`at_rejected_hit`). Gives `level`.
-    ///
-    /// The caller asked before its hits, once for a chunk or a batch of pairs: `HISTORY`, that the
-    /// table has the history (`is_spec` is false: no test).
+    /// A hit on `diag` at `s_off_pos` that `level`, the one it read, rejects, on a table searched
+    /// without the history (a scan asks once, for a chunk or a batch of pairs, whether its table is
+    /// one: `is_spec`): whether the check needs to know what the hit writes when it is not rejected.
+    /// The caller then finds that out and notes it (`note_rejected`), unless the word is masked: such a
+    /// hit writes nothing in any chain.
     #[inline(always)]
-    pub(super) fn decided<const HISTORY: bool>(
+    pub(super) fn asks_rejected(&mut self, diag: i32, s_off_pos: i32, level: i32) -> bool {
+        debug_assert!(s_off_pos < level);
+        (self.spec.as_deref_mut()).is_some_and(|spec| spec.asks_rejected(diag, s_off_pos, level))
+    }
+
+    /// The note of a rejected hit that `asks_rejected` asked for; `window_size` as an insert's.
+    #[inline(never)]
+    pub(super) fn note_rejected(
         &mut self,
         diag: i32,
         s_off_pos: i32,
-        level: i32,
-    ) -> i32 {
-        if HISTORY {
-            debug_assert!(self.spec.is_none());
-            return level;
+        writes: HitWrites,
+        window_size: i32,
+    ) {
+        if let Some(spec) = self.spec.as_deref_mut() {
+            spec.note_rejected(diag, s_off_pos, 1 - window_size, writes);
         }
-        if s_off_pos < level {
-            if let Some(spec) = self.spec.as_deref_mut() {
-                spec.at_rejected_hit(diag, s_off_pos, level);
-            }
-        }
-        level
     }
 
     /// The insert on a table searched without the history into a bucket with no cell, or with one
@@ -1498,8 +1616,8 @@ impl DiagHashTable {
 
     /// `insert_inl`'s statements on a table searched without the history: the same cell is written
     /// (the first writable one), a cell is made at the chain's tail instead of its head, and the
-    /// bucket's reach, cells made and notes are kept (module doc). `s_off` is the inserting hit's `s_off_pos`, the one its
-    /// decision was made with (na_ungapped.c:839, 939-941).
+    /// bucket's reach, cells made and notes are kept (module doc). `s_off` is the inserting hit's
+    /// `s_off_pos`, the one its decision was made with (na_ungapped.c:839, 939-941).
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn insert_spec(
@@ -1524,7 +1642,12 @@ impl DiagHashTable {
         };
         let made = self.cells.len(bucket);
         let several = made > 1;
-        if several && spec.at_insert(bucket, diag, s_off, level, 1 - window_size) {
+        let writes = HitWrites {
+            level,
+            saved: hit_saved,
+            extended: spec.extended,
+        };
+        if several && spec.at_insert(bucket, diag, s_off, writes, 1 - window_size) {
             // The first cell is the one to write, and the last one's rank is the number of cells
             // the run starts with, which does not count (module doc, item 5): no walk.
             self.cells.set(bucket, 0, cell);
@@ -1535,8 +1658,13 @@ impl DiagHashTable {
             if several {
                 // (The first one is found again where no other cell is writable.)
                 let last = self.cells.writable::<true>(bucket, diag, stale_below);
+                let b = &mut spec.buckets[bucket];
                 if let Some(last) = last.filter(|&last| last != first) {
-                    spec.buckets[bucket].note_rank(last as u32 + 1);
+                    b.note_rank(last as u32 + 1);
+                }
+                let old = self.cells.cell(bucket, first);
+                if old.diag != diag {
+                    b.lost = b.lost.max(old.level);
                 }
             }
             self.cells.set(bucket, first, cell);
@@ -1546,7 +1674,7 @@ impl DiagHashTable {
             if !several {
                 let word = 1 - window_size;
                 spec.begin_bucket(bucket, self.cells.cell(bucket, 0), word);
-                spec.at_insert(bucket, diag, s_off, level, word);
+                spec.at_insert(bucket, diag, s_off, writes, word);
             }
             spec.buckets[bucket].made += 1;
         }

@@ -43,6 +43,7 @@
 //! threads on and 1,465 offsets (about 2.3 MB) at 4 threads; the seeds in flight stay at about
 //! (`AHEAD_PER_THREAD` + 1) x threads strips.
 
+use super::super::diag_spec::HitWrites;
 use super::super::x_bnunits::ScanPoint;
 use super::super::x_diag_lv;
 use super::super::{
@@ -191,6 +192,38 @@ impl NaInputs<'_> {
                 self.score_matrix,
             )
         }
+    }
+
+    /// No NCBI counterpart: `na_scan::note_rejected_hit` of these inputs, for the rejected `seed`.
+    #[cold]
+    #[inline(never)]
+    fn note_rejected_hit(
+        &self,
+        batch: Option<(&SeedBound, SeedThresholds)>,
+        seed: &Seed,
+        diag_hash: &mut DiagHashTable,
+    ) {
+        let (q_off, s_off) = (seed.q as usize, seed.s as usize);
+        let context_idx = self.query_context_index.context_for_offset(q_off);
+        let cutoff = self.cutoff_scores[context_idx];
+        let bounded = match batch {
+            Some((bound, thresholds)) => {
+                let flanks = bound.flanks(self.search_seq_packed, s_off, self.s_len);
+                let query = self.encoded_query_concat_blastna;
+                let (rejected, reach) = bound.batch_rejects(thresholds, query, q_off, flanks);
+                let x_dropoff = self.x_dropoff_scores[context_idx];
+                rejected || bound.context_rejects(reach, x_dropoff, cutoff)
+            }
+            None => self.exact_ungapped && self.seed_rejected(q_off, s_off, context_idx, cutoff),
+        };
+        let ungapped = (!bounded).then(|| self.extend_seed(q_off, s_off, context_idx));
+        let word_end = s_off + self.word_length;
+        diag_hash.note_rejected(
+            (s_off as isize - q_off as isize) as i32,
+            (s_off + self.diag_offset as usize) as i32,
+            HitWrites::of(word_end, ungapped.as_ref(), cutoff, self.diag_offset),
+            self.diag_hash_window,
+        );
     }
 }
 
@@ -428,13 +461,15 @@ fn fold_na<const PT: bool, const HISTORY: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:656-672
         let s_off_pos = kmer_start + diag_offset as usize;
         let s_off_pos_i32 = s_off_pos as i32;
-        // No NCBI counterpart: on a table searched without the one-thread history the rejected hit
-        // is noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
-        let last_hit = diag_hash.decided::<HISTORY>(diag as i32, s_off_pos_i32, last_hit);
 
         // Hit within explored area should be rejected
         if s_off_pos_i32 < last_hit {
             counts.skipped += 1;
+            // No NCBI counterpart: on a table searched without the one-thread history the check in
+            // ordinal order may need the hit (`diag_spec.rs`; no test with `HISTORY`).
+            if !HISTORY && diag_hash.asks_rejected(diag as i32, s_off_pos_i32, last_hit) {
+                x.note_rejected_hit(batch, seed, diag_hash);
+            }
             continue;
         }
 
@@ -450,6 +485,10 @@ fn fold_na<const PT: bool, const HISTORY: bool>(
         // LOSAT_X_BNSEEDBOUND, as in `scan_na_lookup`: a seed whose exact extension cannot reach its
         // context's cutoff gets the insert of a failed extension, without the walk.
         let Some(context_idx) = context_left(x, batch, &mut word, seed) else {
+            if !HISTORY {
+                // No NCBI counterpart: LOSAT_TIMING counts no extension (`diag_spec.rs`).
+                diag_hash.note_extended(false);
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
             part::insert_t::<false, false, HISTORY>(
                 diag_hash,
@@ -489,7 +528,7 @@ fn fold_na<const PT: bool, const HISTORY: bool>(
             if !HISTORY {
                 // No NCBI counterpart: a search of the chunk again takes the count back
                 // (`diag_spec.rs`).
-                diag_hash.note_extended();
+                diag_hash.note_extended(true);
             }
             *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
         }

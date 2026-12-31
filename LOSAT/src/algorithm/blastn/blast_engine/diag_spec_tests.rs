@@ -4,13 +4,15 @@ use super::super::{advance_diag_table_offset, diag_hash_insert_window, DiagHashT
 use super::*;
 
 /// One hit as the scan hands it to the table: its diagonal, its subject offset (chunk
-/// coordinates), the end its extension reaches, and whether its word is masked (no insert).
+/// coordinates), the end it writes, whether its word is masked (no insert), and whether its extension
+/// is saved.
 #[derive(Clone, Copy, Debug)]
 struct Hit {
     diag: i32,
     s_off: i32,
     end: i32,
     masked: bool,
+    saved: bool,
     /// Rejected by LOSAT_X_BNSEEDBOUND: inserted, but its extension did not run (and counts none).
     bounded: bool,
 }
@@ -31,6 +33,17 @@ fn inserted(decisions: &[Vec<Decision>]) -> Vec<Vec<bool>> {
     decisions.iter().map(of).collect()
 }
 
+/// Which hits of `chunks` were saved: what the gapped stage gets, in the order of the scan.
+fn saved(chunks: &[Chunk], decisions: &[Vec<Decision>]) -> Vec<Vec<bool>> {
+    let of = |((_, hits), made): (&Chunk, Vec<bool>)| {
+        hits.iter()
+            .zip(made)
+            .map(|(h, made)| h.saved && made)
+            .collect()
+    };
+    chunks.iter().zip(inserted(decisions)).map(of).collect()
+}
+
 /// NCBI's one-hit decision (`s_BlastnDiagHashExtendInitialHit`, na_ungapped.c:832-944, window 0,
 /// word 28) on `h`.
 fn one_hit(h: &mut DiagHashTable, hit: Hit) -> Decision {
@@ -38,17 +51,22 @@ fn one_hit(h: &mut DiagHashTable, hit: Hit) -> Decision {
     assert_eq!(w, -27);
     let s_off_pos = hit.s_off + h.offset;
     let last_hit = h.retrieve(hit.diag).map_or(0, |c| c.0);
-    let last_hit = h.decided::<false>(hit.diag, s_off_pos, last_hit);
+    let writes = HitWrites {
+        level: hit.end + h.offset,
+        saved: hit.saved,
+        extended: !hit.bounded,
+    };
     if s_off_pos < last_hit {
+        if h.asks_rejected(hit.diag, s_off_pos, last_hit) && !hit.masked {
+            h.note_rejected(hit.diag, s_off_pos, writes, w);
+        }
         return Decision::Rejected;
     }
     if hit.masked {
         return Decision::Masked;
     }
-    if !hit.bounded {
-        h.note_extended();
-    }
-    h.insert_plain(hit.diag, hit.end + h.offset, 0, true, s_off_pos, w);
+    h.note_extended(!hit.bounded);
+    h.insert_plain(hit.diag, writes.level, 0, hit.saved, s_off_pos, w);
     Decision::Inserted
 }
 
@@ -58,6 +76,7 @@ fn hit(diag: i32, s_off: i32, end: i32) -> Hit {
         s_off,
         end,
         masked: false,
+        saved: true,
         bounded: false,
     }
 }
@@ -123,13 +142,14 @@ fn chunks_in(found: &Packed) -> usize {
 }
 
 /// How a sequence was settled at its hand-over: every reach was at most its length, the replay found
-/// the one-thread decisions, or the sequence was searched again, for another decision or
-/// (`AgainAlike`) because its notes do not tell: a scan that stepped back, or a one-thread chain
-/// shorter than the first search's after a run.
+/// the one-thread decisions, or others that save the same hits (`Repaired`), or the sequence was
+/// searched again, for a saved hit that differs or (`AgainAlike`) because it has no notes: a scan that
+/// stepped back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Settled {
     Passed,
     Replayed,
+    Repaired,
     Again,
     AgainAlike,
 }
@@ -147,8 +167,8 @@ fn passes(mut lengths: ChainLengths, mut chunks: &[u32]) -> bool {
 }
 
 /// The hand-over of `chunks`, for which a worker made the decisions `got` and NCBI's table `want`
-/// (`ncbi` is that table after them): what stands are NCBI's decisions, with its lengths and offset
-/// after them, and the counters keep one search.
+/// (`ncbi` is that table after them): what stands are the hits that NCBI saves, with its lengths and
+/// offset after them, and the counters are those of one search on its table.
 fn settle(
     check: &mut OrdinalCheck,
     found: HandOver,
@@ -166,8 +186,20 @@ fn settle(
     let mut table = DiagHashTable::new(0);
     let mut taken_back = None;
     let settled = match check.accepts(found) {
-        Ok(()) if passes => Settled::Passed,
-        Ok(()) => Settled::Replayed,
+        Ok(added) => {
+            let extended = counts_of(chunks, want).extended;
+            let first = counts_of(chunks, got).extended;
+            assert_eq!(first.wrapping_add_signed(added), extended, "extensions");
+            match inserted(got) == inserted(want) {
+                true if passes => Settled::Passed,
+                true => Settled::Replayed,
+                false => {
+                    assert!(!passes, "every decision of a sequence that passes stands");
+                    assert_eq!(saved(chunks, got), saved(chunks, want));
+                    Settled::Repaired
+                }
+            }
+        }
         Err(counts) => {
             let Ok(again) = check.search_again(
                 counts,
@@ -178,16 +210,13 @@ fn settle(
             );
             assert_eq!(again, want, "searched again: decisions");
             assert_eq!(taken_back, Some(first_search));
-            if inserted(got) == inserted(want) {
+            if saved(chunks, got) == saved(chunks, want) {
                 Settled::AgainAlike
             } else {
                 Settled::Again
             }
         }
     };
-    if matches!(settled, Settled::Passed | Settled::Replayed) {
-        assert_eq!(inserted(got), inserted(want), "{settled:?}");
-    }
     assert_eq!(lengths(&check.lengths), lengths_of(ncbi), "{settled:?}");
     assert_eq!(check.lengths.offset, ncbi.offset, "{settled:?}");
     settled
@@ -228,11 +257,11 @@ fn against_old_cells(b: i32, hits: &[Hit]) -> ((u32, u32), Vec<Settled>) {
 }
 
 /// The chain's order decides the last two hits of `order_case`: with fewer old cells than its reach
-/// it is searched again. Without those two hits the order decides nothing, and the replay finds that
-/// out.
+/// it is searched again, or stands when those two hits are not saved. Without them the order decides
+/// nothing, and the replay finds that out.
 #[test]
 fn chain_order_case_checked_against_every_history() {
-    use Settled::{Again, Passed, Replayed};
+    use Settled::{Again, Passed, Repaired, Replayed};
     let b = 7;
     let mut hits = order_case(b);
     let mut spec = DiagHashTable::new(0);
@@ -243,6 +272,13 @@ fn chain_order_case_checked_against_every_history() {
     let (record, settled) = against_old_cells(b, &hits);
     assert_eq!(record, (2, 2));
     assert_eq!(settled, [Again, Again, Passed, Passed, Passed]);
+    for (d, e) in [(false, false), (true, false), (false, true)] {
+        (hits[3].saved, hits[4].saved) = (d, e);
+        let (record, settled) = against_old_cells(b, &hits);
+        assert_eq!(record, (2, 2));
+        let other = if d || e { Again } else { Repaired };
+        assert_eq!(settled, [other, other, Passed, Passed, Passed]);
+    }
     hits.truncate(3);
     let (record, settled) = against_old_cells(b, &hits);
     assert_eq!(record, (2, 2));
@@ -335,7 +371,7 @@ fn chunk_words_keep_every_history() {
                 let notes: &[u32] = if reach == 0 || made == 1 {
                     &[]
                 } else {
-                    &[28, 5, RUN]
+                    &[28, 5, 0, 0, RUN]
                 };
                 let history = BucketHistory {
                     bucket,
@@ -395,8 +431,9 @@ fn buckets_with_one_cell_are_not_handed_over() {
     let found = searched([&three[..], &ones].concat());
     let [a, b, c, d] = three.map(|hit| hit.diag as u32);
     // (With the table's offset, which the chunk of the first search moved on by its 5,000 letters.)
-    let mut notes = vec![28, 0, 0, RUN, a, 0, 6000, b, 5100, 6000];
-    notes.extend([c, 5100, 6100, d, 6050, 7000]);
+    let kind = SAVED | EXTENDED;
+    let mut notes = vec![28, 0, 0, 0, RUN, a, 0, 6000, 0, b, 5100, 6000, kind];
+    notes.extend([c, 5100, 6100, kind, d, 6050, 7000, kind]);
     let history = BucketHistory {
         bucket: 69,
         made: 3,
@@ -427,17 +464,15 @@ fn buckets_with_one_cell_are_not_handed_over() {
         len: 5000,
         others: &others,
     };
-    assert!(
-        !check.take(&without_notes),
-        "a reach of 2 on an empty chain"
-    );
+    let refused = check.take(&without_notes);
+    assert_eq!(refused, None, "a reach of 2 on an empty chain");
     assert_eq!(check.len, [0; DIAGHASH_NUM_BUCKETS], "unchanged");
     let mut want = [0; DIAGHASH_NUM_BUCKETS];
     // (On the first two lengths the notes are replayed: no later hit reads the cells.)
     for len in [0, 1, 2, 3, 7] {
         check.len[69] = len;
         want[69] = len.max(3);
-        assert!(check.take(&words));
+        assert_eq!(check.take(&words), Some(0));
         assert_eq!(check.len, want);
     }
     // An emptied table forgets them (blast_extend.c:174-179).
@@ -447,10 +482,10 @@ fn buckets_with_one_cell_are_not_handed_over() {
 }
 
 /// A run with the one-thread decisions that leaves the one-thread chain a cell shorter than the first
-/// search's (found by the random streams): the runs after it, which have no notes, need not pass,
-/// so the sequence is searched again.
+/// search's (found by the random streams): the runs after it do not count, and are replayed all the
+/// same.
 #[test]
-fn a_shorter_one_thread_chain_is_searched_again() {
+fn the_runs_after_a_shorter_one_thread_chain_are_replayed() {
     let hits: Vec<Hit> = [
         (3, 23, 54),
         (0, 46, 77),
@@ -470,7 +505,7 @@ fn a_shorter_one_thread_chain_is_searched_again() {
     .into();
     let (record, settled) = against_old_cells(7, &hits);
     assert_eq!(record, (4, 2));
-    assert_eq!(settled[0], Settled::AgainAlike);
+    assert_eq!(settled[0], Settled::Replayed);
     assert_eq!(settled[2..], [Settled::Passed; 3]);
 }
 
@@ -568,12 +603,16 @@ fn chunk_hits(rng: &mut Rng, len: i32, mut steps_back: bool) -> Vec<Hit> {
         let s_off = (pos - rng.below(9)).max(0);
         let b = if rng.below(2) == 0 { 3 } else { 7 };
         let diag = b + 512 * rng.below(6);
+        let bounded = hits.len() % 5 == 0;
+        // Few of the hits are saved, and these end further on.
+        let saved = !bounded && rng.below(24) == 0;
         hits.push(Hit {
             diag,
             s_off,
-            end: s_off + 28 + rng.below(40),
+            end: s_off + 28 + rng.below(if saved { 40 } else { 8 }),
             masked: rng.below(10) == 0,
-            bounded: hits.len() % 5 == 0,
+            saved,
+            bounded,
         });
     }
     hits
@@ -586,7 +625,7 @@ fn chunk_hits(rng: &mut Rng, len: i32, mut steps_back: bool) -> Vec<Hit> {
 #[test]
 fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-    let (mut passed, mut replayed, mut again) = (0, 0, 0);
+    let (mut passed, mut replayed, mut repaired, mut again) = (0, 0, 0, 0);
     let (mut resets, mut later_differences, mut alike) = (0, 0, 0);
     let (mut stepped_again, mut long_replays) = (0, 0);
     let mut worker = DiagHashTable::new(0);
@@ -646,24 +685,31 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                     assert!(!stepped, "no notes of a scan that stepped back");
                     long_replays += usize::from(chunks.len() > 1);
                 }
+                Settled::Repaired => {
+                    repaired += 1;
+                    assert!(!stepped, "no notes of a scan that stepped back");
+                }
                 Settled::Again => {
                     again += 1;
                     stepped_again += usize::from(stepped);
                     later_differences += usize::from(got[0] == want[0]);
                 }
-                Settled::AgainAlike => alike += usize::from(!stepped),
+                Settled::AgainAlike => {
+                    alike += 1;
+                    assert!(stepped, "searched again for nothing");
+                }
             }
         }
     }
     eprintln!(
-        "passed {passed}, replayed {replayed} ({long_replays} of several chunks), searched again \
-         {again} ({later_differences} at a later chunk, {stepped_again} stepped back), alike \
+        "passed {passed}, replayed {replayed} ({long_replays} of several chunks), repaired \
+         {repaired}, searched again {again} ({later_differences} at a later chunk, {stepped_again} stepped back), alike \
          {alike}, emptied {resets}"
     );
-    assert!(alike * 20 < again, "{alike} searched again for nothing");
     for reached in [
         passed,
         replayed,
+        repaired,
         long_replays,
         again,
         later_differences,

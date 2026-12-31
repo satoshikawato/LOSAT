@@ -452,12 +452,12 @@ fn calls(stderr: &str, stage: &str) -> u64 {
 
 /// The search of the database `db` at four threads, whose workers search all sequences but the first
 /// without the history of the one-thread diagonal hash: `check_on`, and against one thread the
-/// report and the ungapped extensions of `LOSAT_TIMING`, from which a hand-over takes back what does
-/// not stand, with the bound asked either way. The hand-over replays a chunk's notes
-/// (`[X_STATS] DIAGSPEC replayed=N again=N`), and with `again` searches one again, as a decision
-/// of the replay was not one thread's. The inserts of the seeds that the bound rejects are part
-/// of what it checks.
-fn check_history(query: &Path, db: &Path, by: By, again: bool) {
+/// report and the ungapped extensions of `LOSAT_TIMING`, which a hand-over makes those of one thread,
+/// with the bound asked either way. The hand-over replays a chunk's notes
+/// (`[X_STATS] DIAGSPEC ... replayed=N repaired=N ... again=N`), and with `differs` some decision of
+/// it was not one thread's. The inserts of the seeds that the bound rejects are part of what it
+/// checks.
+fn check_history(query: &Path, db: &Path, by: By, differs: bool) {
     const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
     let target = ("-db", db);
     let args = ["-task", "blastn-short", "-evalue", "10"];
@@ -476,20 +476,34 @@ fn check_history(query: &Path, db: &Path, by: By, again: bool) {
         );
         let stats = blastn(query, target, &args, 4, &[switches, &[STATS]].concat()).1;
         assert!(rejected(&stats) > Some(0), "{switches:?}: {stats}");
-        let (_, searched_again) = stats
+        let line = stats
             .lines()
-            .find_map(|line| line.strip_prefix("[X_STATS] DIAGSPEC replayed="))
-            .and_then(|counts| counts.split_once(" again="))
+            .find_map(|line| line.strip_prefix("[X_STATS] DIAGSPEC "))
             .unwrap_or_else(|| panic!("{switches:?}: no replay: {stats}"));
-        assert_eq!(searched_again != "0", again, "{switches:?}: {stats}");
+        let count = |name: &str| {
+            let of = |field: &str| {
+                field
+                    .split_once('=')
+                    .filter(|(key, _)| *key == name)?
+                    .1
+                    .parse()
+                    .ok()
+            };
+            line.split(' ')
+                .find_map(of)
+                .unwrap_or_else(|| panic!("no {name}: {line}"))
+        };
+        let (replayed, other): (u64, u64) = (count("replayed"), count("repaired") + count("again"));
+        assert!(replayed > 0, "{switches:?}: {line}");
+        assert_eq!(other != 0, differs, "{switches:?}: {line}");
     }
 }
 
 /// Four sequences, each longer than the one before: a longer sequence makes more cells in a bucket
-/// than the sequences before it left there, so it is scanned a second time, and every decision
-/// turns out to be one thread's.
+/// than the sequences before it left there, so its notes are replayed, and every decision turns out
+/// to be one thread's.
 #[test]
-fn database_sequences_scanned_a_second_time_give_the_same_search() {
+fn database_sequences_whose_notes_are_replayed_give_the_same_search() {
     let letters = subject_letters();
     let mut text = String::new();
     let mut start = 0;
@@ -515,9 +529,9 @@ fn database_sequences_scanned_a_second_time_give_the_same_search() {
 }
 
 /// The hit-dense queries and sequences of `tests/blastn_diag_history.rs`: the second sequence's
-/// decisions are not one thread's, so it is searched again.
+/// decisions are not one thread's.
 #[test]
-fn a_database_sequence_searched_again_gives_the_same_search() {
+fn a_database_sequence_with_other_decisions_gives_the_same_search() {
     let dense = |name: &str| {
         let file = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/diag_history")

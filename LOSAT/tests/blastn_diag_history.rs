@@ -313,7 +313,7 @@ const TINY: &str = "GCTTAACGGATCCATTGCAGTCAAGGTACCTTGACGATCA";
 
 /// A first sequence without a hit before the two dense ones: the first sequence, whose history is
 /// known, leaves no cell, so the second starts from empty chains and is checked like any other.
-/// Both dense ones are searched again. (Dev bc7b0f199c fails: 3,882 ungapped extensions at two
+/// Both dense ones have other decisions than one thread's. (Dev bc7b0f199c fails: 3,882 ungapped extensions at two
 /// threads, 3,884 at one.)
 #[test]
 fn megablast_db_after_a_tiny_first_sequence_matches_one_thread() {
@@ -323,7 +323,7 @@ fn megablast_db_after_a_tiny_first_sequence_matches_one_thread() {
 
 /// The first 2,000 letters of each dense sequence: the second one's reach is above what the first
 /// one's few cells allow, and the replay finds every decision to be the one-thread one, so
-/// nothing is searched again (from a build that counts them; the longer pieces are). It guards the
+/// nothing changes (from a build that counts them; the longer pieces have others). It guards the
 /// replay's effects: hits and counts it must not change. (Dev bc7b0f199c passes, 191 ungapped
 /// extensions at one and two threads.)
 #[test]

@@ -1248,13 +1248,32 @@ fn fold<const PT: bool, const HISTORY: bool>(
         };
         let s_off_pos = s_ext_start + diag_offset as usize;
         let s_off_pos_i32 = s_off_pos as i32;
-        // No NCBI counterpart: on a table searched without the one-thread history the rejected hit
-        // is noted for the check in ordinal order (`diag_spec.rs`; no test with `HISTORY`).
-        let last_hit = diag_hash.decided::<HISTORY>(diag as i32, s_off_pos_i32, last_hit);
 
         // Hit within explored area should be rejected
         if s_off_pos_i32 < last_hit {
             counts.skipped += 1;
+            // No NCBI counterpart: on a table searched without the one-thread history the check in
+            // ordinal order may need the hit (`diag_spec.rs`; no test with `HISTORY`).
+            if !HISTORY && diag_hash.asks_rejected(diag as i32, s_off_pos_i32, last_hit) {
+                let hit = super::pair_extend::RejectedHit {
+                    two_stage,
+                    has_locations: !ctx.masks.is_empty(),
+                    search_seq_packed,
+                    s_len,
+                    s_range,
+                    encoded_query_concat_blastna: x.encoded_query_concat_blastna,
+                    q_context_end,
+                    q_off: q_ext_start,
+                    s_off: s_ext_start,
+                    exact_ungapped,
+                    x_dropoff: x.x_dropoff_scores[context_idx],
+                    reduced_cutoff: x.reduced_cutoff_scores[context_idx],
+                    cutoff_score,
+                    score_matrix: x.score_matrix,
+                    nucl_score_table: x.nucl_score_table,
+                };
+                hit.note(diag_hash, diag_offset, diag_hash_window);
+            }
             continue;
         }
 
@@ -1369,7 +1388,7 @@ fn fold<const PT: bool, const HISTORY: bool>(
             if !HISTORY {
                 // No NCBI counterpart: a search of the chunk again takes the count back
                 // (`diag_spec.rs`).
-                diag_hash.note_extended();
+                diag_hash.note_extended(true);
             }
             *scan_pause_ns = scan_pause_ns.saturating_add(elapsed_ns);
         }

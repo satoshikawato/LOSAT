@@ -2098,14 +2098,18 @@ Rebuilding less:
   batch=<seeds> context=<seeds> extended=<seeds>` at exit counts the seeds rejected by each step and those extended.
   On the diagonal hash of a worker that searches database sequences or subjects without the one-thread table's history
   (`diag_spec.rs`) a rejected seed inserts as a failed extension does, so the check in ordinal order sees the same hits
-  with the bound and without it. A sequence that this check searches again has its seeds in the counts each time
-  (LOSAT_TIMING's counts take the first search's back); `[X_STATS] DIAGSPEC replayed=<n> again=<n>`, printed when a
-  chunk's notes were replayed, counts these replays and the searches again, of every blastn search.
+  with the bound and without it. A sequence that this check searches again has its seeds in the counts each time, and
+  one that stands with other decisions than one thread's those of its search (LOSAT_TIMING's counts are corrected in
+  both cases); `[X_STATS] DIAGSPEC noted=<n> note_bytes=<n> replayed=<n> repaired=<n> saved_differs=<n> stepped_back=<n>
+  again=<n>`, printed when a chunk's notes were replayed, counts, of every blastn search: the rejected hits that were
+  extended for the notes, the bytes of the notes handed over, the chunks whose notes were replayed, those that stand
+  with other decisions, those that do not (a saved hit differs; the scan stepped back over soft masks), and the searches
+  again.
   Tests: lib tests in `x_ungap_count_tests.rs` (the batch's thresholds reject only what every context's do),
   `x_pair_seed_na_tests.rs` (the fold in both forms against the fold without a bound); `tests/blastn_seed_bound.rs`
   (reports and counts against `=0`, with contexts of unequal cutoffs, subjects shorter than a word and its letters,
-  sequences with cutoffs of their own, and databases at 4 threads whose sequences are scanned a second time or searched
-  again, against one thread too).
+  sequences with cutoffs of their own, and databases at 4 threads whose notes are replayed, with one thread's decisions
+  and with others, against one thread too).
 - `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
   place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the

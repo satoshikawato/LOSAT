@@ -32,6 +32,7 @@
 //! `special_subject`'s copy, and the chunk's own values), and what it writes is `NaScanState`, both
 //! built once per chunk. Nothing here runs on the pool.
 
+use super::diag_spec::HitWrites;
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
 use super::x_bnunits::{ScanHook, ScanPoint, Split};
@@ -149,7 +150,7 @@ fn seed_rejected(
 /// The ungapped extension of the seed at query offset `q_off` (in the concatenated query) and
 /// chunk offset `s_off`: the exact walk, with the seed's word from the bound of the seeds
 /// (LOSAT_X_BNSEEDBOUND; without a word when it is off), or the approximate one. Inlined into its
-/// one caller, `extend_hit`.
+/// callers, `extend_hit` and the rare `note_rejected_hit`.
 #[inline(always)]
 fn extend_seed(
     x: &NaScanInputs<'_>,
@@ -367,8 +368,11 @@ fn extend_hit<const DIAGNOSTICS: bool>(
             });
         }
         if rejected {
-            if DIAGNOSTICS && scan.debug_enabled {
-                *state.dbg_ungapped_low += 1;
+            if DIAGNOSTICS {
+                state.diag_hash.note_extended(false);
+                if scan.debug_enabled {
+                    *state.dbg_ungapped_low += 1;
+                }
             }
             return None;
         }
@@ -391,7 +395,7 @@ fn extend_hit<const DIAGNOSTICS: bool>(
             .ungapped_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
-        state.diag_hash.note_extended();
+        state.diag_hash.note_extended(true);
         state.scan_pause_ns = state.scan_pause_ns.saturating_add(elapsed_ns);
     }
     if DIAGNOSTICS {
@@ -415,6 +419,44 @@ fn extend_hit<const DIAGNOSTICS: bool>(
     Some(ungapped.s_start + ungapped.length)
 }
 
+/// No NCBI counterpart: the note of the rejected hit at query offset `q_off` and chunk offset `s_off`
+/// on a table searched without the one-thread history (`diag_spec.rs`): what the steps of
+/// `word_hits` and `extend_hit` for a hit that is not rejected (one hit: no off-diagonal hit) would
+/// write, with nothing saved or counted.
+#[cold]
+#[inline(never)]
+fn note_rejected_hit(
+    x: &NaScanInputs<'_>,
+    state: &mut NaScanState<'_>,
+    q_off: usize,
+    s_off: usize,
+) {
+    let scan = x.scan;
+    let context_idx = scan.query_context_index.context_for_offset(q_off);
+    let cutoff_score = scan.cutoff_scores[context_idx];
+    let x_dropoff = scan.x_dropoff_scores[context_idx];
+    let bounded = scan.seed_bound.is_some_and(|bound| match scan.seed_batch {
+        Some(batch) => {
+            let flanks = bound.flanks(x.search_seq_packed, s_off, x.s_len);
+            let query = scan.encoded_query_concat_blastna;
+            let (rejected, reach) = bound.batch_rejects(batch, query, q_off, flanks);
+            rejected || bound.context_rejects(reach, x_dropoff, cutoff_score)
+        }
+        None => {
+            bound.thresholds(x_dropoff, cutoff_score).is_some()
+                && seed_rejected(x, q_off, s_off, context_idx, cutoff_score)
+        }
+    });
+    let ungapped = (!bounded).then(|| extend_seed(x, q_off, s_off, context_idx));
+    let word_end = s_off + scan.safe_k;
+    state.diag_hash.note_rejected(
+        (s_off as isize - q_off as isize) as i32,
+        (s_off + x.diag_offset as usize) as i32,
+        HitWrites::of(word_end, ungapped.as_ref(), cutoff_score, x.diag_offset),
+        scan.diag_hash_window,
+    );
+}
+
 /// The lookup hits `matches` of the subject word `kmer` at chunk offset `s_off`, in the table's
 /// order (`q_off_1 == 0` is skipped): for each hit its diagonal, the diagonal's last hit and the
 /// `last_hit` test, in two-hit mode the off-diagonal search of the single word
@@ -434,12 +476,11 @@ fn extend_hit<const DIAGNOSTICS: bool>(
 /// without one, and with the diagnostics (`DIAGNOSTICS`, `scan_na_lookup`), so that a loop holds no
 /// value of the others.
 ///
-/// On a hash searched without the one-thread history (`HASH_SPEC`) every hit that read its diagonal
-/// asks `DiagHashTable::decided`, before any bound: a rejected hit is noted there.
-/// A hit that passes inserts what it inserts on any other table, whether its extension or a
-/// bound decided it, and the insert keeps what the check in ordinal order needs
-/// (`insert_first`, `insert_spec`). So a bound changes neither the hits that are compared nor what
-/// is handed over.
+/// On a hash searched without the one-thread history (`HASH_SPEC`) a rejected hit asks
+/// `DiagHashTable::asks_rejected` and is noted where the check in ordinal order needs it
+/// (`note_rejected_hit`). A hit that passes inserts what it inserts on any other table, whether its
+/// extension or a bound decided it, and the insert keeps what that check needs (`insert_first`,
+/// `insert_spec`). So a bound changes neither the hits that are compared nor the ones that are saved.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:631-775
 /// (`s_BlastnDiagTableExtendInitialHit`) and :799-944 (`s_BlastnDiagHashExtendInitialHit`)
@@ -492,16 +533,6 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
                 state.diag_hash.retrieve(diag as i32)
             }
             .map_or((0, false), |(level, _hit_len, saved)| (level, saved));
-            // No NCBI counterpart: on a table searched without the one-thread history the hit is
-            // noted for the check in ordinal order (`diag_spec.rs`; no test on any other table).
-            let level = match TABLE {
-                HASH_SPEC => state
-                    .diag_hash
-                    .decided::<false>(diag as i32, s_off_pos as i32, level),
-                _ => state
-                    .diag_hash
-                    .decided::<true>(diag as i32, s_off_pos as i32, level),
-            };
             (level, saved)
         } else {
             let entry = &state.hit_level_array[diag as usize];
@@ -510,6 +541,13 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:671-672
         // Only a hit before the diagonal's last hit is skipped here (NCBI tests no mask here).
         if (s_off_pos as i32) < last_hit {
+            // No NCBI counterpart: on a table searched without the one-thread history the check in
+            // ordinal order may need the hit (`diag_spec.rs`; no test on any other table).
+            if TABLE == HASH_SPEC
+                && (state.diag_hash).asks_rejected(diag as i32, s_off_pos as i32, last_hit)
+            {
+                note_rejected_hit(x, state, q_off, s_off);
+            }
             continue;
         }
 
@@ -549,6 +587,7 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
                     bound.batch_rejects(batch, scan.encoded_query_concat_blastna, q_off, flanks);
                 if DIAGNOSTICS && rejected {
                     bound.note(SeedFate::Batch);
+                    state.diag_hash.note_extended(false);
                     if scan.debug_enabled {
                         *state.dbg_ungapped_low += 1;
                     }

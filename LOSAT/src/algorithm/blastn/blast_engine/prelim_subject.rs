@@ -2326,8 +2326,9 @@ impl<'m> ChunkMerge<'m> {
         }
         match self.check.as_mut() {
             None => self.subject_scratch.diag_hash.append_spec_chunks(found),
-            Some(check) => {
-                if let Err(found) = check.accepts(found) {
+            Some(check) => match check.accepts(found) {
+                Ok(added) => diag_spec::add_extensions(added, batch),
+                Err(found) => {
                     let held;
                     let held = if DEFERRED {
                         if self.window.is_none() {
@@ -2365,7 +2366,7 @@ impl<'m> ChunkMerge<'m> {
                     );
                     hits = again;
                 }
-            }
+            },
         }
         // An empty list is neither merged nor followed by the best-hit filter.
         if hits.is_empty() {

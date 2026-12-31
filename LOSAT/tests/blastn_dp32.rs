@@ -21,50 +21,14 @@
 //! 32-bit lanes.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod reach_support;
+use crate::support::{fasta, letters, losat, scratch, LosatCommand, Reach};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_DP32", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of its own per test and process (the tests of this binary run in parallel).
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("losat-dp32-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("make the test directory");
-        TestDir(dir)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
-fn letters(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).expect("read the FASTA file");
-    text.lines()
-        .skip_while(|line| !line.starts_with('>'))
-        .skip(1)
-        .take_while(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect()
-}
-
 /// The query (letters 3,000..9,000 of LvMJNV) and the subject (the query with every 13th letter
 /// changed, letters 2,000..2,003 deleted and two letters inserted at 4,000).
-fn pair(dir: &TestDir) -> (PathBuf, PathBuf) {
+fn pair(dir: &Path) -> (PathBuf, PathBuf) {
     let genome = letters(&fasta("LvMJNV.fasta"));
     let query = &genome.as_bytes()[3_000..9_000];
     let mut subject: Vec<u8> = Vec::with_capacity(query.len());
@@ -86,52 +50,41 @@ fn pair(dir: &TestDir) -> (PathBuf, PathBuf) {
             c
         });
     }
-    let q = dir.0.join("q.fna");
+    let q = dir.join("q.fna");
     std::fs::write(
         &q,
         format!(">q\n{}\n", String::from_utf8(query.to_vec()).unwrap()),
     )
     .expect("write the query");
-    let s = dir.0.join("s.fna");
+    let s = dir.join("s.fna");
     std::fs::write(&s, format!(">s\n{}\n", String::from_utf8(subject).unwrap()))
         .expect("write the subject");
     (q, s)
 }
 
-/// One search (`-outfmt 0` on standard output) with the given variables as its only `LOSAT_*`
-/// variables that choose a code path. Returns the report and the standard error.
+/// One search (`-outfmt 0` on standard output) with the given variables. Returns the report and
+/// the standard error.
 fn search(query: &Path, subject: &Path, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(["-task", "blastn", "-reward", "5", "-penalty", "-4"])
         .args(["-gapopen", "10", "-gapextend", "6"])
         .args(["-xdrop_gap", "1e5", "-xdrop_gap_final", "1e5"])
         .args(["-outfmt", "0", "-num_threads", "1"])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{switches:?}: {stderr}");
-    (output.stdout, stderr)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 // The default search takes the switch's path (here the 32-bit lanes) and gives the bytes of
 // `LOSAT_X_DP32=0`, which runs the scalar ports; neither prints a line on standard error.
 #[test]
 fn the_report_does_not_depend_on_the_32_bit_lanes() {
-    let dir = TestDir::new("report");
+    let dir = scratch("losat-dp32-report");
     let (query, subject) = pair(&dir);
-    let reach = reach_support::Reach::new("dp32");
+    let reach = Reach::new("dp32");
     let (default, default_stderr) = search(&query, &subject, &[reach.var()]);
     assert!(
         String::from_utf8_lossy(&default).contains("Identities"),

@@ -1598,13 +1598,7 @@ fn open_new_database(
     // count and length are the ones its index file holds in its header
     // (`LocatedDatabase::volume_totals`); no volume is opened.
     let totals = &located.volume_totals;
-    let dbname = match output_dbname
-        .iter()
-        .rposition(|&byte| byte == std::path::MAIN_SEPARATOR as u8)
-    {
-        Some(off) => &output_dbname[off + 1..],
-        None => output_dbname,
-    };
+    let dbname = crate::seqdb::alias::base_name(output_dbname);
     let version5 = located.version5;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1730-1732
     // The date is the one the volumes' indexes hold; `CTime` throws where a date that a failed

@@ -28,11 +28,10 @@
 //! made `WITHOUT ROWID`, some with a key of a collation SQLite does not have, or a virtual table.
 
 use std::fs;
-use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-mod temp_support;
-use temp_support::{empty_home, unique_dir};
+use crate::support::temp::empty_home;
+use crate::support::{losat, test_file, unique_dir};
 
 /// NCBI's standard error of `blastdbcmd -db tfe_n -taxids 7742 -outfmt %a` on that file.
 const NCBI_STDERR: &str = include_str!("seqdb/taxsqlite/index_text.blastdbcmd.err");
@@ -49,28 +48,20 @@ fn blastdbcmd_with(taxonomy: &str, args: &[&str]) -> Output {
 /// `taxonomy4blast.sqlite3`, the file `taxonomy` of `tests/seqdb/taxsqlite`.
 fn losat_with(taxonomy: &str, words: &[&str]) -> Output {
     let dir = unique_dir("losat-dbcmd-taxdamaged");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let source = tests.join("db_search/taxfilter");
+    let source = test_file("db_search/taxfilter");
     for ext in "ndb nhr nin nog nos not nsq ntf nto".split(' ') {
         let name = format!("tfe_n.{ext}");
         fs::copy(source.join(&name), dir.join(&name)).unwrap();
     }
     fs::copy(
-        tests.join("seqdb/taxsqlite").join(taxonomy),
+        test_file("seqdb/taxsqlite").join(taxonomy),
         dir.join("taxonomy4blast.sqlite3"),
     )
     .unwrap();
     let home = dir.join("home");
     fs::create_dir(&home).unwrap();
-    // No NCBI, BLAST or LOSAT variable but `BLASTDB`, which names the run's directory as it did
-    // for NCBI, and a home without files.
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
+    // `BLASTDB` names the run's directory as it did for NCBI, and the home has no files.
+    let mut command = losat();
     empty_home(&mut command, &home);
     command
         .current_dir(&dir)
@@ -604,7 +595,7 @@ fn the_root_that_is_its_own_parent_ends_on_every_plan() {
 /// line RL4 item tax-sqlite-index-other-definitions (2026-12-24).
 #[test]
 fn a_search_with_taxids_ends_as_ncbis_on_each_kind_of_index_definition() {
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/taxfilter/q.fna");
+    let query = test_file("db_search/taxfilter/q.fna");
     let hits = include_str!("seqdb/taxsqlite/idx_i_parent.blastn.out");
     for (case, out, err, rc) in [
         ("i_parent", hits, "", 0),
@@ -673,7 +664,7 @@ fn a_view_named_taxidinfo_is_refused_in_losats_words() {
         refusal("BLASTDBCMD")
     );
     assert_eq!(output.status.code(), Some(1));
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/taxfilter/q.fna");
+    let query = test_file("db_search/taxfilter/q.fna");
     let search = |more: &[&str]| {
         let mut words = vec!["blastn", "-db", "tfe_n", "-query", query.to_str().unwrap()];
         words.extend(["-outfmt", "6 qseqid sseqid staxid"]);

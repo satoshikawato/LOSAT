@@ -392,3 +392,69 @@ fn a_later_round_shows_the_letters_of_the_users_query() {
     assert_eq!(round_letters(&located(1), "MKXLA"), None);
     assert_eq!(round_letters(&located(1), ""), None);
 }
+
+/// The archive `name` of the frozen rows with the path of its database made absolute.
+fn archive_with_db(name: &str) -> String {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/blast_formatter/db/");
+    archive(name).replace("database \"db/", &format!("database \"{folder}"))
+}
+
+fn assert_ends(text: &str, formats: &[&str], message: &str) {
+    for format in formats {
+        let (status, written, err) = formatted(text, format);
+        assert_eq!(status, 1, "{format} ({written} bytes): {err}");
+        assert!(err.contains(message), "{format}: {err}");
+    }
+}
+
+// The second hit's id, gnl|PIG|abc, is in the database, and NCBI's lookup of it throws: its reports
+// lose the hit with exit status 0. A report that reads the hit is refused, a table that does not
+// is written, and so is every report where a load before registered the id (pig_row).
+#[test]
+fn a_hit_on_whose_id_the_lookup_throws_is_not_left_out() {
+    let text = archive_with_db("pig_rowac");
+    let message = "Seq-id NCBI BLAST+'s lookup in the database fails";
+    let formats = [
+        "0",
+        "2",
+        "5",
+        "15",
+        "16",
+        "17",
+        "18",
+        "6",
+        "7",
+        "10",
+        "6 stitle",
+        "6 slen",
+        "6 sseq",
+        "6 evalue sallseqid",
+    ];
+    assert_ends(&text, &formats, message);
+    assert_written(&text, &["6 evalue", "6 qseqid qstart", "11", "12"]);
+    let registered = archive_with_db("pig_row");
+    assert_written(&registered, &["0", "5", "15", "17", "18", "6", "6 stitle"]);
+}
+
+// A hit whose id the database does not hold, after one that was found: NCBI's row has the titles,
+// the taxonomy and the ids of `sall*` of the hit before.
+#[test]
+fn a_row_does_not_show_the_values_of_the_hit_before() {
+    let text = archive_with_db("pig_rowac");
+    let (before, second) = text.split_at(text.rfind("general {").unwrap());
+    let (_, after) = second.split_once('}').unwrap();
+    let text = format!("{before}local str \"nowhere\"{after}");
+    let message = "the ids, titles or taxonomy of the hit before";
+    for fields in [
+        "stitle",
+        "salltitles",
+        "staxids",
+        "sscinames",
+        "sallseqid",
+        "sallacc",
+    ] {
+        assert_ends(&text, &[&format!("6 evalue {fields}")], message);
+        assert_ends(&text, &[&format!("6 sseqid {fields}")], message);
+    }
+    assert_written(&text, &["6", "6 evalue", "6 sseqid evalue", "0", "5"]);
+}

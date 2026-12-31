@@ -1854,7 +1854,7 @@ pub(super) fn print_object(
         let table_hits = if matrix_only { 0 } else { num_descriptions };
         let mut read_hits = ReadHits::of_query(
             &alignments[set.clone()],
-            (ungapped && !set.is_empty(), formatting.html),
+            ungapped && !set.is_empty(),
             (sort, prefetched),
             tblastx,
             (table_hits, formatting.counts.num_alignments),
@@ -2115,8 +2115,9 @@ pub(super) fn print_object(
             let (object, hits) = ((inputs, &scope), (&runs[..], &run_ids[..], &joined));
             let (shown, read) = ((table_hits, sources_before), &read_hits.titles);
             let titles = hit_titles(&mut subjects, object, hits, sort_inputs, shown, read)?;
-            let reads = (&read_hits, table_runs, sort.sorts());
-            refuse_registered_hits(&subjects, (&runs, &joined), reads, formatting, inputs)?;
+            if sort.sorts() {
+                refuse_registered_hits(&subjects, (&runs, &joined), &read_hits, inputs)?;
+            }
             Ok(titles)
         });
         // As every error of the plan: the deferred tables before it first (NCBI's table of
@@ -2353,8 +2354,6 @@ pub(super) fn print_object(
             (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
         );
     let loads = HitLoads::default();
-    let load_throws = |source: &SubjectSource| source.load_throws().is_some();
-    let shown_throws = subjects.sources.iter().any(load_throws);
     let ReportParts {
         mut blastn_report,
         blastn_queries,
@@ -2476,7 +2475,6 @@ pub(super) fn print_object(
         // Before the swap: `q_run_parsed` holds this query's runs' subjects.
         pq.seq_align_ids(&q_run_parsed, &mut config.seq_align_ids);
         config.sorted_hits_stand = !pq.id_matches.regroup();
-        let q_loads = shown_throws.then(|| thrown_loads(&q_run_parsed));
         swap_run_values(
             (
                 blastn_report.as_mut().filter(|_| swap_blastn),
@@ -2575,7 +2573,7 @@ pub(super) fn print_object(
             &mut out,
             &config,
             &mut warnings,
-            q_loads.as_ref().unwrap_or(&loads),
+            &loads,
             blastn_report.as_mut(),
             &blastn_queries,
             (translated, rows),
@@ -2623,23 +2621,6 @@ pub(super) fn print_object(
         (preamble, html),
         error,
     ))
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881, 1950-1981
-/// The loads of a query's subjects whose lookup throws on the id (`SubjectSource::load_throws`),
-/// by run of `run_parsed` (the subjects of the query's runs, `run_values`), for `print_object`
-/// where a subject of the object has one (decided once for the object by its sources: no other
-/// source's loads throw, `tabular::load_given`; every other object's reports read its
-/// `HitLoads::default`): the writers
-/// end the run where the alignments load one (`x_pairwise_par::alignment_end`) or write NCBI's
-/// skipped line in its place, as the search programs do where the prefetch fails (`AfterThrow`).
-fn thrown_loads(run_parsed: &[Option<Arc<ParsedSubject>>]) -> HitLoads {
-    HitLoads::of_throws(
-        run_parsed
-            .iter()
-            .enumerate()
-            .filter_map(|(run, parsed)| Some((run, parsed.as_deref()?.lookup_throws()?))),
-    )
 }
 
 /// The report's configuration of the object (`print_object`): its line length, program, rows,
@@ -3198,12 +3179,6 @@ pub(super) const UNSET_GI: &str = "the -show_gis GI of the outfmt 0 to 4 descrip
      local or SRA subject Seq-id that neither the request nor the database holds, where NCBI \
      BLAST+ reads memory the archive does not decide";
 
-/// [`UNSET_GI`] of a subject whose lookup in the database throws on the id
-/// (`SubjectSource::load_throws`), which the database may hold.
-pub(super) const UNSET_GI_THROWN: &str = "the -show_gis GI of the outfmt 0 to 4 description line \
-     of a subject Seq-id whose lookup in the database throws on the id itself, where NCBI BLAST+ \
-     reads memory the archive does not decide";
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1577-1585
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:392-402
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
@@ -3258,18 +3233,12 @@ fn refuse_no_bioseq_lines(
         let refusal = described
             .iter()
             .map(|&run| pq.runs[run])
-            .find_map(|at| Some((at, refused_sources.get(&at)?)));
-        let Some((at, reason)) = refusal else {
+            .find_map(|at| refused_sources.get(&at));
+        let Some(reason) = refusal else {
             continue;
         };
-        let throws = sources[at as usize].load_throws().is_some();
         return Err(match reason {
-            None if throws => Refusal::Undecided(UNSET_GI_THROWN).into(),
             None => Refusal::Undecided(UNSET_GI).into(),
-            Some(reason) if throws => refused(&format!(
-                "a subject Seq-id whose lookup in the database throws on the id itself and that \
-                 {reason}"
-            )),
             Some(reason) => refused(&format!(
                 "a local or SRA subject Seq-id that neither the request nor the database holds \
                  and that {reason}"
@@ -4215,33 +4184,24 @@ fn displayed_hits(
     displayed
 }
 
-/// The refusals of a query's hits by the loads of their subjects: an id whose lookup throws and a
-/// load that registers it (`Subjects::refuse_registered_later`), where the plan looked the hits up
-/// in the order of the Seq-aligns, which may be another than that of NCBI's report. None where it
-/// looked them up in NCBI's (`ReadHits::in_order`): each read then gave what NCBI's finds
-/// (`ReadHits::thrown`). `runs` and `joined`: the sources of each hit; `read_hits`: the hits
+/// The refusals of a sorted query's hits by the loads of their subjects: an id whose lookup throws
+/// and a load that registers it (`Subjects::refuse_registered_later`), where the plan looked the
+/// hits up in the order of the Seq-aligns, which may be another than that of NCBI's report. None
+/// where it looked them up in NCBI's (`ReadHits::in_order`): each read then gave what NCBI's finds
+/// (`ReadHits::registered`). `runs` and `joined`: the sources of each hit; `read_hits`: the hits
 /// that the report reads.
 fn refuse_registered_hits(
     subjects: &Subjects<'_>,
     (runs, joined): (&[u32], &JoinedBioseqs<'_>),
-    (read_hits, table_runs, sorted): (&ReadHits, bool, bool),
-    formatting: &super::formatting::Formatting,
+    read_hits: &ReadHits,
     inputs: &ObjectInputs<'_>,
 ) -> Result<()> {
     if read_hits.in_order {
         return Ok(());
     }
-    // Without a sort, the hits that both the description table and the alignments read: none
-    // under `-html`, where a throw in the table ends the report.
-    let counts = &formatting.counts;
-    let read = match (sorted, table_runs && !formatting.html) {
-        (true, _) => runs.len(),
-        (false, true) => counts.num_descriptions.min(counts.num_alignments),
-        (false, false) => 0,
-    };
     let hits = runs.iter().copied().enumerate().chain(joined.hit_sources());
-    let read = hits.filter(|&(hit, _)| hit < read && hit < read_hits.unread_from);
-    subjects.refuse_registered_later(read.map(|(_, at)| at as usize), sorted, inputs.formats())
+    let read = hits.filter(|&(hit, _)| hit < runs.len() && hit < read_hits.unread_from);
+    subjects.refuse_registered_later(read.map(|(_, at)| at as usize), inputs.formats())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
@@ -8578,15 +8538,13 @@ struct ReadHits<'a> {
     in_order: bool,
     /// The Seq-aligns that `load_in_order` looked up (`LookupOrder::reads`).
     read: Vec<bool>,
-    /// Whether the report is `-html`'s, which ends at a throw in the description table.
-    html: bool,
     /// The second lookups of the description lines that `load_in_order` made, by the Seq-align
     /// that starts each hit (ascending).
     titles: Vec<(usize, HitTitle)>,
     /// What the reads of `load_in_order` found for each subject id whose lookup in the database
-    /// throws, by the Seq-align read (ascending): the throw, or the sequence that a load before
-    /// that read registered the id for (`Subjects::read_of_throw`).
-    thrown: FxHashMap<&'a ParsedSeqId, Vec<(usize, usize)>>,
+    /// throws, by the Seq-align read (ascending): the sequence that a load before that read
+    /// registered the id for (`Subjects::read_of_throw`).
+    registered: FxHashMap<&'a ParsedSeqId, Vec<(usize, usize)>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498, 1588
@@ -8686,13 +8644,13 @@ impl<'a> LookupOrder<'a> {
 
 impl<'a> ReadHits<'a> {
     /// The Seq-aligns that the report reads of `set`, those of one query (`iter_set` of `set`,
-    /// `ungapped`; `html`: of a report under `-html`), under the sort `sort` (`prefetched`: after
+    /// `ungapped`), under the sort `sort` (`prefetched`: after
     /// the prefetch) and TBLASTX (`tblastx`); `counts`: the hits of the description table (0 where
     /// none runs; none runs either where the first Seq-align is `type global`) and of the
     /// alignments.
     fn of_query(
         set: &[crate::report::serial::asn_types::view::V<'a>],
-        (ungapped, html): (bool, bool),
+        ungapped: bool,
         (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
         tblastx: bool,
         (table, shown): (usize, usize),
@@ -8727,17 +8685,15 @@ impl<'a> ReadHits<'a> {
             order,
             in_order: false,
             read: Vec::new(),
-            html,
             titles: Vec::new(),
-            thrown: FxHashMap::default(),
+            registered: FxHashMap::default(),
         }
     }
 
     /// Looks the ids of the hits up in NCBI's order where the plan's can differ (`order`), before
     /// the plan reads the Seq-aligns, whose lookups then find them (`Subjects::index_of`). An id
-    /// whose lookup throws can find a sequence at a later read (`thrown`): refused where the table
-    /// meets the throw of a Seq-align whose subject the display then finds, but under `-html`,
-    /// where that throw ends the report.
+    /// whose lookup throws finds the sequence of a load before (`registered`): refused where the
+    /// display finds another for a Seq-align than the table did.
     fn load_in_order<'db>(
         &mut self,
         subjects: &mut Subjects<'db>,
@@ -8753,7 +8709,7 @@ impl<'a> ReadHits<'a> {
             let title = subjects.hit_title(inputs, scope, index, id)?;
             self.titles.push((at, title));
             if subjects.read_of_throw(index) {
-                self.thrown.entry(id).or_default().push((at, index));
+                self.registered.entry(id).or_default().push((at, index));
             }
         }
         self.titles.sort_unstable_by_key(|&(at, _)| at);
@@ -8765,16 +8721,13 @@ impl<'a> ReadHits<'a> {
             };
             last = Some((id, index));
             if subjects.read_of_throw(index) {
-                self.thrown.entry(id).or_default().push((at, index));
+                self.registered.entry(id).or_default().push((at, index));
             }
         }
-        for reads in self.thrown.values_mut() {
+        for reads in self.registered.values_mut() {
             // Each Seq-align's read by the table stays before the display's.
             reads.sort_by_key(|&(at, _)| at);
-            let ends = |index: usize| self.html && subjects.sources[index].load_throws().is_some();
-            let apart = |pair: &[(usize, usize)]| {
-                pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 && !ends(pair[0].1)
-            };
+            let apart = |pair: &[(usize, usize)]| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1;
             if reads.windows(2).any(apart) {
                 return Err(refused(SCOPE_ELSEWHERE));
             }
@@ -8784,10 +8737,10 @@ impl<'a> ReadHits<'a> {
     }
 
     /// The subject index that NCBI's read of the Seq-align `at` found for its subject id `id`,
-    /// whose lookup throws (`thrown`); of a Seq-align that no read of the order asked, that of the
+    /// whose lookup throws (`registered`); of a Seq-align that no read of the order asked, that of the
     /// read of the id before it (else after it). `None` for the other ids.
-    fn thrown_read(&self, at: usize, id: &ParsedSeqId) -> Option<usize> {
-        let reads = self.thrown.get(id)?;
+    fn registered_read(&self, at: usize, id: &ParsedSeqId) -> Option<usize> {
+        let reads = self.registered.get(id)?;
         let next = reads.partition_point(|&(read, _)| read <= at);
         Some(reads.get(next.saturating_sub(1))?.1)
     }
@@ -8802,7 +8755,7 @@ impl<'a> ReadHits<'a> {
     }
 
     /// The subject index of the subject id `id` of the Seq-align `place` (its hit and its index):
-    /// looked up where the report reads it (`Subjects::index_of`; `thrown_read`), else found
+    /// looked up where the report reads it (`Subjects::index_of`; `registered_read`), else found
     /// without the handles of a lookup (`Subjects::index_unread`). NCBI asks nothing for an id
     /// that it does not read: where the database does not have it, the subject of the Seq-align
     /// before it in its hit (`in_hit`) stands for it, whose id it `Match`es.
@@ -8813,7 +8766,7 @@ impl<'a> ReadHits<'a> {
         (inputs, scope): (&ObjectInputs<'db>, &ScopeBioseqs<'_, '_>),
         id: &ParsedSeqId,
     ) -> Result<usize> {
-        if let Some(index) = self.thrown_read(place.1, id) {
+        if let Some(index) = self.registered_read(place.1, id) {
             return Ok(index);
         }
         if self.reads(place) {
@@ -9569,8 +9522,7 @@ impl<'s> SinkCell<'s> {
         match self.failed.borrow_mut().take() {
             Some(failed) => failed,
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:517-521
-            // A serial exception that a writer raises (`CInvalidChoiceSelection` of a subject's
-            // load that throws, `HitLoads::of_throws`) is the loop's `catch`: an invalid archive.
+            // A serial exception that a writer raises is the loop's `catch`: an invalid archive.
             None => match crate::ncbi_exception::NcbiException::of_io_error(&error) {
                 Some(exception) if super::archive::is_serial_exception(exception) => {
                     super::archive::invalid_archive()

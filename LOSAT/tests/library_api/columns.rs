@@ -386,3 +386,30 @@ fn columns_of_unusual_titles_and_taxa_in_a_child() {
         }
     }
 }
+
+/// The batches of a session take columns as those of `run_batches` do, in each of its calls.
+#[test]
+fn the_batches_of_a_session_have_the_same_columns() {
+    let columns = Columns::parse(REPORT_COLUMNS.split_whitespace()).unwrap();
+    for case in DATABASE_CASES {
+        let context = format!("{} {}", case.program, case.db);
+        let db = engine_tests(case.db);
+        let search = validate(case.program, case.options).unwrap();
+        let query = std::fs::read(engine_tests(case.query)).unwrap();
+        let (queries, _) = read_inputs(&search, &query, b"").unwrap();
+        let alone = with_columns(&search, Inputs::database(&queries, &db), &columns);
+        let mut session = losat::api::open_session(&search, &db, &mut Vec::new()).unwrap();
+        for call in 0..2 {
+            let mut batches = session
+                .batches(losat::api::Queries::new(&queries))
+                .unwrap()
+                .with_columns(columns.clone());
+            for (batch, values) in &alone {
+                let own = batches.next().unwrap().unwrap();
+                assert!(own.hsps == batch.hsps, "{context}: call {call}");
+                assert_eq!(batches.take_columns().as_ref(), Some(values), "{context}");
+            }
+            assert!(batches.next().is_none(), "{context}: call {call}");
+        }
+    }
+}

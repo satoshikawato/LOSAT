@@ -157,10 +157,11 @@ impl OrdinalOwner {
 
     /// The preliminary HSPs of database sequence `ordinal` at its hand-over: those of its search,
     /// or those of its search again or of its chunks' merge (`search_again`; `search`, the stage's
-    /// kernel) on the sequence read again (`database::search_again`; of a long one that is its length
-    /// and its last byte, and a chunk's letters where the chunk is searched again). Every sequence handed over is one that NCBI's scan
-    /// reads, so what is counted again goes to the batch's count, to which the count of the
-    /// sequence's block is added after the scan (`ScanEnd::counted`).
+    /// kernel) on the sequence read again (`database::search_again`; of a long one that is its
+    /// length and its last byte, and a chunk's letters where the chunk is searched again). Every
+    /// sequence handed over is one that NCBI's scan reads, so what is counted again goes to the
+    /// batch's count, to which the count of the sequence's block is added after the scan
+    /// (`ScanEnd::counted`).
     fn hand_over<F>(
         &mut self,
         ordinal: u32,

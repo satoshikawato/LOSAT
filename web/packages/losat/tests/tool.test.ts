@@ -6,7 +6,7 @@
 import { closeSync, openAsBlob, openSync, readdirSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordKeys } from '../src/domain/dataset.ts';
 import { parseToolDescription } from '../src/domain/tool-description.ts';
 import { FRAME_BEGIN, FRAME_BYTES, FRAME_END, FRAME_TRUNCATE, ownedFrame, parseToolFrame, type DirectoryFrame, type ToolFrame } from '../src/domain/tool-frames.ts';
@@ -17,9 +17,10 @@ import { ABI_EXPORTS } from '../src/infra/reactor/artifact.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
 import { WasmEngine } from '../src/infra/engine-worker/gateway.ts';
+import { TOOL_CREDIT_LIMIT } from '../src/infra/engine-worker/tool-credit.ts';
 import { BLOB_FOLD_BYTES, ToolOutputRouter } from '../src/infra/engine-worker/tool-output.ts';
-import type { EngineCommand, EngineEvent, WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
-import { ENGINE_ENDED, ENGINE_NOT_STARTED } from '../src/infra/engine-worker/gateway.ts';
+import type { EngineCommand, EngineEvent, WorkerRun, WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
+import { ENDED_CHECK_MS, ENGINE_ENDED, ENGINE_NOT_STARTED } from '../src/infra/engine-worker/gateway.ts';
 import { answer, keyFrames, send } from './support/record-frames.ts';
 
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -742,7 +743,7 @@ const ASSETS = {
   threads: { url: '/threads.wasm', sha256: 'b'.repeat(64), size: 1, artifactSha256: 'c'.repeat(64), transform: 'shared-memory guard' },
 };
 
-function setup() {
+function setup(threadsLoaded: Promise<void> = Promise.resolve()) {
   const workers: FakeWorker[] = [];
   const engine = new WasmEngine({
     assets: ASSETS,
@@ -758,7 +759,10 @@ function setup() {
       workers.push(worker);
       return worker as unknown as Worker;
     },
-    loadModule: async (module) => ({ asset: ASSETS[module] }),
+    loadModule: async (module) => {
+      if (module === 'threads') await threadsLoaded;
+      return { asset: ASSETS[module] };
+    },
   });
   return { engine, workers };
 }
@@ -1205,6 +1209,266 @@ describe('WasmEngine.runTool', () => {
       run.worker.send({ type: 'tool-validated', generation: run.worker.generation, id: again.id, verdict: { ok: false, message: 'old' } });
       workers[1]!.send({ type: 'tool-validated', generation: again.generation, id: again.id, verdict: { ok: true } });
       expect(await pending).toEqual({ ok: true });
+    });
+
+    describe('whose caller waits no more', () => {
+      beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+      afterEach(() => void vi.useRealTimers());
+      const query = encode('>q\nACGT\n');
+      const search = (runId: string) => ({ runId, argv: ['blastn'], query: { bytes: query, records: [], sha256: 'q', revisionIds: [] } }) as unknown as EngineRunRequest;
+      const searches = (worker: FakeWorker | undefined) => (worker?.posted ?? []).filter((command): command is WorkerRun => command.type === 'run');
+      const turn = (worker: FakeWorker, at: number) => {
+        const { id, generation } = worker.validations[at]!;
+        worker.send({ type: 'tool-validating', generation, id });
+      };
+      const say = (worker: FakeWorker, at: number) => {
+        const { id, generation } = worker.validations[at]!;
+        worker.send({ type: 'tool-validated', generation, id, verdict: { ok: true } });
+      };
+      /** A check that the worker is at, and that its caller then ends. */
+      async function ended(threadsLoaded?: Promise<void>) {
+        const { engine, workers } = setup(threadsLoaded);
+        const stop = new AbortController();
+        const check = engine.validateTool(['windowmasker', '-a'], { signal: stop.signal });
+        await vi.waitFor(() => expect(workers[0]?.validations).toHaveLength(1));
+        turn(workers[0]!, 0);
+        const end = async () => {
+          stop.abort();
+          await expect(check).rejects.toBe(stop.signal.reason);
+        };
+        return { engine, workers, worker: workers[0]!, end };
+      }
+
+      it('keeps the worker when it answers in time, and the run behind it stays there', async () => {
+        const { engine, workers, worker, end } = await ended();
+        const run = await started(engine, workers, ['windowmasker', '-mk_counts']);
+        await end();
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS - 1);
+        expect(worker.terminated).toBe(false);
+        say(worker, 0);
+        await vi.advanceTimersByTimeAsync(2 * ENDED_CHECK_MS);
+        expect(worker.terminated).toBe(false);
+        run.done(0);
+        expect((await run.promise).status).toBe(0);
+        expect(workers).toHaveLength(1);
+      });
+
+      it('ends the worker that may read a file for it for good; the other checks go to the next worker', async () => {
+        const { engine, workers, worker, end } = await ended();
+        const other = engine.validateTool(['windowmasker', '-b']);
+        await vi.waitFor(() => expect(worker.validations).toHaveLength(2));
+        await end();
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        expect(worker.terminated).toBe(true);
+        await vi.waitFor(() => expect(workers[1]?.validations).toHaveLength(1));
+        expect(workers[1]!.validations[0]!.argv).toEqual(['windowmasker', '-b']);
+        say(workers[1]!, 0);
+        expect(await other).toEqual({ ok: true });
+        // One whose signal was given before is not asked.
+        const stop = new AbortController();
+        stop.abort();
+        await expect(engine.validateTool(['windowmasker', '-a'], { signal: stop.signal })).rejects.toBe(stop.signal.reason);
+        expect(workers[1]!.validations).toHaveLength(1);
+      });
+
+      it('gives the search that waits behind it to the next worker, with its inputs, before the other checks', async () => {
+        const { engine, workers, worker, end } = await ended();
+        const other = engine.validateTool(['windowmasker', '-b']);
+        await vi.waitFor(() => expect(worker.validations).toHaveLength(2));
+        const phases: string[] = [];
+        const searched = engine.run(search('s1'), { postMessage: () => undefined }, (phase) => phases.push(phase));
+        await vi.waitFor(() => expect(searches(worker)).toHaveLength(1));
+        await end();
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        await vi.waitFor(() => expect(workers[1]?.validations).toHaveLength(1));
+        expect(workers[1]!.posted.map(({ type }) => type).filter((type) => type !== 'threads')).toEqual(['init', 'run', 'tool-validate']);
+        const again = searches(workers[1])[0]!;
+        expect(again.query!.pieces).toEqual([query]);
+        // What the ended worker still says is not heard.
+        worker.send({ type: 'phase', generation: worker.generation, runId: 's1', phase: 'running' });
+        workers[1]!.send({ type: 'phase', generation: again.generation, runId: 's1', phase: 'preparing' });
+        expect(phases).toEqual(['preparing']);
+        workers[1]!.send({ type: 'done', generation: again.generation, runId: 's1', ok: true, result: { path: 'serial', threads: 1, memory: MEMORY } } as unknown as EngineEvent);
+        expect((await searched).runtimeGeneration).toBe(again.generation);
+        say(workers[1]!, 0);
+        expect(await other).toEqual({ ok: true });
+        expect(workers).toHaveLength(2);
+      });
+
+      it('leaves a search that still loads its module alone: it is posted once', async () => {
+        let load!: () => void;
+        const { engine, workers, worker, end } = await ended(new Promise((resolve) => (load = resolve)));
+        void engine.run({ ...search('s1'), requestedThreads: 4 }, { postMessage: () => undefined }, () => undefined);
+        await end();
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        expect(worker.terminated).toBe(true);
+        load();
+        await vi.waitFor(() => expect(searches(workers[1])).toHaveLength(1));
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        expect(searches(workers[1])).toHaveLength(1);
+        expect(searches(worker)).toHaveLength(0);
+        expect(workers).toHaveLength(2);
+      });
+
+      it('gives a tool run that waits behind it to the next worker, where it can be cancelled', async () => {
+        const { engine, workers, end } = await ended();
+        const cancel = new AbortController();
+        const run = await started(engine, workers, ['windowmasker', '-mk_counts'], { signal: cancel.signal });
+        await end();
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        await vi.waitFor(() => expect(workers[1]?.tools).toHaveLength(1));
+        cancel.abort();
+        await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
+        expect(workers[1]!.terminated).toBe(true);
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        expect(workers).toHaveLength(2);
+      });
+
+      it('counts the bytes of a tool run that goes to the next worker from zero', async () => {
+        const { engine, workers, end } = await ended();
+        const run = await started(engine, workers, ['windowmasker', '-mk_counts']);
+        // The first worker had posted this when it ended, and the page takes none of it.
+        const before = new Int32Array(run.worker.tools[0]!.credit!);
+        before[0] = TOOL_CREDIT_LIMIT + 1;
+        await end();
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        await vi.waitFor(() => expect(workers[1]?.tools).toHaveLength(1));
+        const [next] = workers[1]!.tools;
+        const cells = new Int32Array(next!.credit!);
+        expect(cells[0]).toBe(0);
+        cells[0] = 5;
+        const at = { generation: next!.generation, runId: next!.runId };
+        workers[1]!.send({ type: 'tool-chunk', ...at, stream: 'stdout', bytes: encode('hello') });
+        await vi.waitFor(() => expect(cells[0]).toBe(0));
+        expect(before[0]).toBe(TOOL_CREDIT_LIMIT + 1);
+        engine.cancel(next!.runId);
+        await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
+        expect(cells[1]).toBe(1);
+      });
+
+      it('does not end the next worker when its own ended before', async () => {
+        const { engine, workers, end } = await ended();
+        const cancel = new AbortController();
+        const run = await started(engine, workers, ['windowmasker', '-mk_counts'], { signal: cancel.signal });
+        await end();
+        cancel.abort();
+        await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
+        const next = engine.runTool(['windowmasker', '-mk_counts']);
+        await vi.waitFor(() => expect(workers[1]?.tools).toHaveLength(1));
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        expect(workers[1]!.terminated).toBe(false);
+        const { runId, generation } = workers[1]!.tools[0]!;
+        workers[1]!.send({ type: 'tool-done', generation, runId, result: { status: 0, memory: MEMORY } });
+        expect((await next).status).toBe(0);
+      });
+
+      it('has its time from its turn on, however long the run before it takes', async () => {
+        const { engine, workers } = setup();
+        const run = await started(engine, workers, ['windowmasker', '-mk_counts']);
+        const stop = new AbortController();
+        const check = engine.validateTool(['windowmasker', '-a'], { signal: stop.signal });
+        await vi.waitFor(() => expect(run.worker.validations).toHaveLength(1));
+        stop.abort();
+        await expect(check).rejects.toBe(stop.signal.reason);
+        await vi.advanceTimersByTimeAsync(5 * ENDED_CHECK_MS);
+        run.done(0);
+        expect((await run.promise).status).toBe(0);
+        turn(run.worker, 0);
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS - 1);
+        expect(run.worker.terminated).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(run.worker.terminated).toBe(true);
+      });
+
+      it('does not start a run again that has its status and waits for its sinks', async () => {
+        const { engine, workers } = setup();
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const run = await started(engine, workers, ['windowmasker', '-mk_counts'], { sinks: { onStdout: () => gate } });
+        const stop = new AbortController();
+        const check = engine.validateTool(['windowmasker', '-a'], { signal: stop.signal });
+        await vi.waitFor(() => expect(run.worker.validations).toHaveLength(1));
+        run.chunk('stdout', 'x');
+        run.done(0);
+        turn(run.worker, 0);
+        stop.abort();
+        await expect(check).rejects.toBe(stop.signal.reason);
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        expect(run.worker.terminated).toBe(true);
+        release();
+        expect((await run.promise).status).toBe(0);
+        expect(workers).toHaveLength(1);
+      });
+
+      it('leaves the next check of the worker its time', async () => {
+        const { engine, workers, worker, end } = await ended();
+        const other = engine.validateTool(['windowmasker', '-b']);
+        await vi.waitFor(() => expect(worker.validations).toHaveLength(2));
+        await end();
+        say(worker, 0);
+        turn(worker, 1);
+        await vi.advanceTimersByTimeAsync(2 * ENDED_CHECK_MS);
+        expect(worker.terminated).toBe(false);
+        say(worker, 1);
+        expect(await other).toEqual({ ok: true });
+        expect(workers).toHaveLength(1);
+      });
+    });
+
+    it('ended before it went to a worker, ends none; ended after its answer, changes nothing', async () => {
+      const { engine, workers } = setup();
+      const early = new AbortController();
+      const unasked = engine.validateTool(['windowmasker', '-a'], { signal: early.signal });
+      const late = new AbortController();
+      const answered = engine.validateTool(['windowmasker', '-b'], { signal: late.signal });
+      early.abort();
+      await expect(unasked).rejects.toBe(early.signal.reason);
+      await vi.waitFor(() => expect(workers[0]?.validations).toHaveLength(1));
+      const worker = workers[0]!;
+      const { id, generation } = worker.validations[0]!;
+      worker.send({ type: 'tool-validated', generation, id, verdict: { ok: true } });
+      expect(await answered).toEqual({ ok: true });
+      late.abort();
+      const again = new AbortController();
+      const unposted = engine.validateTool(['windowmasker', '-a'], { signal: again.signal });
+      again.abort();
+      await expect(unposted).rejects.toBe(again.signal.reason);
+      expect(worker.terminated).toBe(false);
+    });
+
+    it('ended, is not posted again when the run that waits behind it is cancelled', async () => {
+      const { engine, workers } = setup();
+      const stop = new AbortController();
+      const check = engine.validateTool(['windowmasker', '-a'], { signal: stop.signal });
+      await vi.waitFor(() => expect(workers[0]?.validations).toHaveLength(1));
+      const cancel = new AbortController();
+      const run = await started(engine, workers, ['windowmasker', '-mk_counts'], { signal: cancel.signal });
+      stop.abort();
+      await expect(check).rejects.toBe(stop.signal.reason);
+      cancel.abort();
+      await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
+      expect(run.worker.terminated).toBe(true);
+      const next = engine.runTool(['windowmasker', '-mk_counts']);
+      await vi.waitFor(() => expect(workers[1]?.tools).toHaveLength(1));
+      expect(workers[1]!.validations).toEqual([]);
+      const { runId, generation } = workers[1]!.tools[0]!;
+      workers[1]!.send({ type: 'tool-done', generation, runId, result: { status: 0, memory: MEMORY } });
+      expect((await next).status).toBe(0);
+    });
+
+    it('ended, still ends the worker when the instance stopped at it', async () => {
+      const { engine, workers } = setup();
+      const run = await started(engine, workers, ['windowmasker', '-mk_counts']);
+      const stop = new AbortController();
+      const check = engine.validateTool(['windowmasker', '-a'], { signal: stop.signal });
+      await vi.waitFor(() => expect(run.worker.validations).toHaveLength(1));
+      const { id, generation } = run.worker.validations[0]!;
+      stop.abort();
+      await expect(check).rejects.toBe(stop.signal.reason);
+      run.worker.send({ type: 'started', generation });
+      run.worker.send({ type: 'tool-validate-failed', generation, id, error: { name: 'EngineStoppedError', message: 'the engine stopped', stopped: true } });
+      await expect(run.promise).rejects.toThrow(ENGINE_ENDED);
+      expect(run.worker.terminated).toBe(true);
     });
 
     it('fails with the reason when the worker never started, and does not start workers for good', async () => {

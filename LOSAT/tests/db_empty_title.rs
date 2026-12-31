@@ -11,12 +11,10 @@
 //! the OID (row `db.id.on.tn.btd.0.reject`; BLASTN, TBLASTX and BLASTX refuse that taxonomy
 //! database when they load these databases, before any sequence).
 
-use std::process::{Command, Output};
+use std::path::Path;
 
-mod temp_support;
-use temp_support::empty_home;
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, losat, scratch, LosatCommand, Run};
 
 /// The programs with their database, query (paths under `tests/db_search/`), the heading NCBI
 /// makes with the good taxonomy database, and the name in LOSAT's refusals.
@@ -75,84 +73,48 @@ const RESTRICTED: [(&str, &str, &str, &str, &str); 3] = [
 /// `tests/db_search/`) from `LOSAT/` with
 /// `BLASTDB=tests/seqdb/taxdb/<taxdb>` and without the other variables that change a search;
 /// `home` is an empty directory for HOME (no `~/.ncbirc`).
-fn run(program: &str, db: &str, query: &str, taxdb: &str, home: &str) -> Output {
-    let mut command = Command::new(BIN);
+fn run(program: &str, db: &str, query: &str, taxdb: &str, home: &Path) -> Run {
+    let mut command = losat();
     command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(crate_dir())
         .arg(program)
         .args(["-db", &format!("tests/db_search/{db}")])
         .args(["-query", &format!("tests/db_search/{query}")])
-        .args(["-outfmt", "0", "-num_threads", "1"]);
-    for (name, _) in std::env::vars() {
-        // `LOSAT_BLASTX_WORKER_LOG` stays: an `--all-features` binary writes its probe there.
-        if name.starts_with("LOSAT_X_")
-            || name.starts_with("NCBI")
-            || matches!(
-                name.as_str(),
-                "BATCH_SIZE" | "BL2SEQ_LEGACY" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command.env("BLASTDB", format!("tests/seqdb/taxdb/{taxdb}"));
-    empty_home(&mut command, home);
-    command.output().expect("run LOSAT CLI")
+        .args(["-outfmt", "0"])
+        .threads(1)
+        .env("BLASTDB", format!("tests/seqdb/taxdb/{taxdb}"));
+    empty_home(&mut command, home).run()
 }
 
 #[test]
 fn an_empty_title_is_made_from_the_name_of_its_taxid_in_outfmt_0() {
-    let home = std::env::temp_dir().join(format!("losat_db_empty_title_{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
-    let home = home.to_str().unwrap().to_owned();
+    let home = scratch("losat_db_empty_title");
     for (program, db, query, heading, name) in PROGRAMS {
         let named = run(program, db, query, "good", &home);
-        let stdout = String::from_utf8_lossy(&named.stdout);
-        assert!(
-            named.status.success(),
-            "{program}: {}",
-            String::from_utf8_lossy(&named.stderr)
-        );
+        let stdout = named.text();
+        assert_eq!(named.code, Some(0), "{program}: {}", named.stderr);
         assert!(stdout.contains(heading), "{program}: {stdout}");
         let unnamed = run(program, db, query, "no_btd", &home);
-        assert!(
-            unnamed.status.success(),
-            "{program}: {}",
-            String::from_utf8_lossy(&unnamed.stderr)
-        );
-        assert!(
-            !String::from_utf8_lossy(&unnamed.stdout).contains("Homo sapiens"),
-            "{program}"
-        );
+        assert_eq!(unnamed.code, Some(0), "{program}: {}", unnamed.stderr);
+        assert!(!unnamed.text().contains("Homo sapiens"), "{program}");
         let crashes = run(program, db, query, "btd_empty", &home);
-        let stderr = String::from_utf8_lossy(&crashes.stderr);
-        assert!(!crashes.status.success(), "{program}: {stderr}");
+        let stderr = &crashes.stderr;
+        assert_ne!(crashes.code, Some(0), "{program}: {stderr}");
         assert!(
             stderr.contains("reads unmapped memory")
                 && stderr.contains(&format!("not supported by LOSAT's {name}")),
             "{program}: {stderr}"
         );
     }
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 #[test]
 fn an_empty_title_of_a_restricted_database_is_made_from_the_name_of_its_taxid() {
-    let home = std::env::temp_dir().join(format!(
-        "losat_db_empty_title_restricted_{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&home).unwrap();
-    let home = home.to_str().unwrap().to_owned();
+    let home = scratch("losat_db_empty_title_restricted");
     for (program, db, query, heading, _) in RESTRICTED {
         let named = run(program, db, query, "good", &home);
-        let stdout = String::from_utf8_lossy(&named.stdout);
-        assert!(
-            named.status.success(),
-            "{program}: {}",
-            String::from_utf8_lossy(&named.stderr)
-        );
+        let stdout = named.text();
+        assert_eq!(named.code, Some(0), "{program}: {}", named.stderr);
         assert!(stdout.contains(heading), "{program}: {stdout}");
     }
-    std::fs::remove_dir_all(&home).unwrap();
 }

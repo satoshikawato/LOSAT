@@ -12,12 +12,10 @@
 //! take their own paths on these searches (DIAGLV has no rule of its own: not recorded).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-mod reach_support;
+use crate::support::{
+    fasta, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand, Reach,
+};
 
 /// The blastp switches of the bundle.
 const BLASTP: &[&str] = &[
@@ -36,48 +34,11 @@ const BLASTN: &[&str] = &[
     "LOSAT_X_RPTSTREAM",
 ];
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of this test file (`label`: one per test).
-fn work_dir(label: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("default_bundle")
-        .join(label);
-    std::fs::create_dir_all(&dir).expect("work directory");
-    dir
-}
-
-/// One LOSAT run with `args` and `vars` as its only variables that choose a code path or NCBI's
-/// batches (`BATCH_SIZE` too). `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the
-/// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
-/// soon as a search has more than one thread, and it selects nothing. Must exit with 0; returns
-/// the report and standard error.
-fn losat(args: &[&str], vars: &[(&str, &str)]) -> (Vec<u8>, String, Option<TempFile>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "default_bundle_worker");
-    let output = command
-        .args(args)
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{args:?} {vars:?}: {stderr}");
-    (output.stdout, stderr, log)
+/// One LOSAT run with `args` and `vars`. Must exit with 0; returns the report and standard error.
+fn search(args: &[&str], vars: &[(&str, &str)]) -> (Vec<u8>, String) {
+    let run = losat().args(args).vars(vars).run();
+    assert_eq!(run.code, Some(0), "{args:?} {vars:?}: {}", run.stderr);
+    (run.stdout, run.stderr)
 }
 
 /// The search `args` (with `base` set in every run) gives one report and one standard error with
@@ -95,7 +56,7 @@ fn one_report(
         base.iter().copied().chain(extra).collect()
     };
     let default_vars: Vec<(&str, &str)> = base.iter().chain(first).copied().collect();
-    let (report, stderr, _log) = losat(args, &default_vars);
+    let (report, stderr) = search(args, &default_vars);
     assert!(!report.is_empty(), "{args:?}: the search has hits");
     let mut arms = Vec::new();
     for &name in switches {
@@ -109,7 +70,7 @@ fn one_report(
             .collect(),
     ));
     for vars in &arms {
-        let (other, other_stderr, _log) = losat(args, vars);
+        let (other, other_stderr) = search(args, vars);
         assert!(
             other == report,
             "{args:?}: the report differs with {vars:?}"
@@ -135,49 +96,25 @@ fn counts(stderr: &str, prefix: &str) -> std::collections::HashMap<String, u64> 
         .collect()
 }
 
-/// A protein database of the subject proteome, made with `losat makeblastdb`; returns its name.
-fn protein_database(label: &str) -> PathBuf {
-    let name = work_dir(label).join("MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    name
-}
-
-/// Twelve pieces of LC738874 (1.5-3.7 kb) as queries, in a file of this test.
-fn pieces(label: &str) -> PathBuf {
-    let text = std::fs::read_to_string(fixture("LC738874.fasta")).expect("fixture");
-    let genome: String = text.lines().filter(|line| !line.starts_with('>')).collect();
-    let mut fasta = String::new();
-    for i in 0..12usize {
-        let start = i * 13_000;
-        fasta.push_str(&format!(
-            ">piece{i}\n{}\n",
-            &genome[start..start + 1_500 + 200 * i]
-        ));
-    }
-    let file = work_dir(label).join("pieces.fna");
-    std::fs::write(&file, fasta).expect("query file");
-    file
+/// Twelve pieces of LC738874 (1.5-3.7 kb) as queries, in a file in `dir`.
+fn pieces(dir: &Path) -> PathBuf {
+    let genome = letters(&fasta("LC738874.fasta"));
+    let records: Vec<(String, &str)> = (0..12usize)
+        .map(|i| {
+            let start = i * 13_000;
+            let piece = &genome[start..start + 1_500 + 200 * i];
+            (format!("piece{i}"), piece)
+        })
+        .collect();
+    write_fasta(dir.join("pieces.fna"), &records, usize::MAX)
 }
 
 /// blastp-fast with `-subject` and exact blastp with `-db`, each in blocks (two blocks of the default
 /// `LOSAT_X_BPQBLOCK` for the 77,448 letters of the query proteome) at four threads.
 #[test]
 fn blastp_gives_one_report_with_the_switches_on_and_off() {
-    let query = fixture("MeenMJNV.faa");
-    let subject = fixture("MejoMJNV.faa");
+    let query = fasta("MeenMJNV.faa");
+    let subject = fasta("MejoMJNV.faa");
     let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
     let fast = [
         "blastp",
@@ -195,10 +132,11 @@ fn blastp_gives_one_report_with_the_switches_on_and_off() {
         "4",
     ];
     // The first (default) run of each search also writes the reach rows (S2: no extra run).
-    let reach_fast = reach_support::Reach::new("blastp_fast");
+    let reach_fast = Reach::new("blastp_fast");
     one_report(&fast, &[], &[reach_fast.var()], BLASTP);
-    let db = protein_database("blastp");
-    let db = db.to_str().unwrap();
+    let dir = scratch("default_bundle-blastp");
+    let db = makeblastdb(&fasta("MejoMJNV.faa"), "prot", &dir.join("MejoMJNV"), &[]);
+    let db = db.as_str();
     let exact = [
         "blastp",
         "-query",
@@ -212,7 +150,7 @@ fn blastp_gives_one_report_with_the_switches_on_and_off() {
         "-num_threads",
         "4",
     ];
-    let reach_db = reach_support::Reach::new("blastp_db");
+    let reach_db = Reach::new("blastp_db");
     one_report(&exact, &[], &[reach_db.var()], BLASTP);
     // The rows come from the default runs whose reports every `=0` arm above matched, so the
     // equalities compare these paths (a later change of scope or input would otherwise make
@@ -236,7 +174,7 @@ fn blastp_gives_one_report_with_the_switches_on_and_off() {
     );
     // The default runs BPREDOPAR's path (and BPREDOLPT's windows); its switch at 0 does not.
     let timing = [("LOSAT_TIMING", "1")];
-    let (_, stderr, _log) = losat(&fast, &timing);
+    let (_, stderr) = search(&fast, &timing);
     let lines: Vec<&str> = stderr
         .lines()
         .filter(|line| line.starts_with("[TIMING] x_bpredopar: "))
@@ -249,7 +187,7 @@ fn blastp_gives_one_report_with_the_switches_on_and_off() {
         lines.iter().all(|line| line.contains(" lpt_windows=")),
         "{lines:?}"
     );
-    let (_, stderr, _log) = losat(&fast, &[("LOSAT_TIMING", "1"), ("LOSAT_X_BPREDOPAR", "0")]);
+    let (_, stderr) = search(&fast, &[("LOSAT_TIMING", "1"), ("LOSAT_X_BPREDOPAR", "0")]);
     assert!(!stderr.contains("[TIMING] x_bpredopar: "), "{stderr}");
 }
 
@@ -257,8 +195,9 @@ fn blastp_gives_one_report_with_the_switches_on_and_off() {
 /// threads.
 #[test]
 fn blastn_gives_one_report_with_the_switches_on_and_off() {
-    let query = pieces("blastn");
-    let subject = fixture("LC738868.fasta");
+    let dir = scratch("default_bundle-blastn");
+    let query = pieces(&dir);
+    let subject = fasta("LC738868.fasta");
     let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
     let batches = [("BATCH_SIZE", "4000")];
     for task in ["dc-megablast", "blastn", "megablast"] {
@@ -276,7 +215,7 @@ fn blastn_gives_one_report_with_the_switches_on_and_off() {
             "4",
         ];
         // The default run also writes the reach rows (no extra run).
-        let reach = reach_support::Reach::new(task);
+        let reach = Reach::new(task);
         one_report(&args, &batches, &[reach.var()], BLASTN);
         // The default runs the strips stages: PAIRPARDISC's for dc-megablast, PAIRPAR's
         // (megablast, blastn) otherwise, each fold split by PAIRPARFOLD (partitions), and
@@ -291,7 +230,7 @@ fn blastn_gives_one_report_with_the_switches_on_and_off() {
             ("LOSAT_TIMING", "1"),
             ("LOSAT_X_STATS", "1"),
         ];
-        let (_, stderr, _log) = losat(&args, &observed);
+        let (_, stderr) = search(&args, &observed);
         let seeds = counts(&stderr, stage);
         assert!(
             seeds["chunks"] > 0 && seeds["partitions"] > 0,
@@ -310,7 +249,7 @@ fn blastn_gives_one_report_with_the_switches_on_and_off() {
             ("LOSAT_TIMING", "1"),
             ("LOSAT_X_PAIRPARFOLD", "0"),
         ];
-        let (_, stderr, _log) = losat(&args, &folded_off);
+        let (_, stderr) = search(&args, &folded_off);
         let unfolded = counts(&stderr, stage);
         assert_eq!(
             unfolded.get("partitions").copied().unwrap_or(0),

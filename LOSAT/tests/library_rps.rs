@@ -174,7 +174,7 @@ impl<'a> Case<'a> {
     }
 
     /// Each format alone, bytes, diagnostics and error, against the command line; then the
-    /// formats that do not fail in one call, in both orders.
+    /// formats that do not fail, if any, in one call, in both orders.
     fn check_formats(&self, formats: &[&str]) {
         let context = self.context();
         let (records, search) = self.read();
@@ -219,6 +219,10 @@ impl<'a> Case<'a> {
                     );
                 }
             }
+        }
+        // A call without a format is an error of the caller's.
+        if passed.is_empty() {
+            return;
         }
         for _ in 0..2 {
             let together: Vec<&str> = passed.iter().map(|(outfmt, ..)| *outfmt).collect();
@@ -832,8 +836,11 @@ fn an_incomplete_database_is_the_command_lines() {
 
     let case = Case::new("nq.fna", databases.name("rps_mini"), &[]);
     let refused = case.check_failure("6");
-    assert!(refused.to_string().contains(".freq"), "{refused}");
-    // The failing format leaves what it wrote; so does each of several.
+    assert!(
+        refused.to_string().contains("no frequency ratios"),
+        "{refused}"
+    );
+    // Each format fails alone, and leaves what it wrote before the error.
     case.check_formats(&["0", "5", "11", "7"]);
     Case::new(
         "nq.fna",
@@ -877,7 +884,7 @@ fn the_messages_follow_the_logfile() {
     for (query, db, expected) in [
         ("mask.faa", "rps_mini", "no freq ratios"),
         ("mask.faa", "rps_mini3v", "rps_mini3v"),
-        ("nq.fna", "rps_mini", ".freq"),
+        ("nq.fna", "rps_mini", "no frequency ratios"),
         ("nq.fna", "rps_mini3v", "rps_mini3v"),
     ] {
         let case = Case::new(query, databases.name(db), &options);

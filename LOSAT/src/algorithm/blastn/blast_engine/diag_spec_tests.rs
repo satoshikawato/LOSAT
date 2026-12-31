@@ -394,8 +394,9 @@ fn buckets_with_one_cell_are_not_handed_over() {
     assert_eq!(searched(ones.to_vec()).chunks(), [5000]);
     let found = searched([&three[..], &ones].concat());
     let [a, b, c, d] = three.map(|hit| hit.diag as u32);
-    let mut notes = vec![28, 0, 0, RUN, a, 0, 1000, b, 100, 1000];
-    notes.extend([c, 100, 1100, d, 1050, 2000]);
+    // (With the table's offset, which the chunk of the first search moved on by its 5,000 letters.)
+    let mut notes = vec![28, 0, 0, RUN, a, 0, 6000, b, 5100, 6000];
+    notes.extend([c, 5100, 6100, d, 6050, 7000]);
     let history = BucketHistory {
         bucket: 69,
         made: 3,

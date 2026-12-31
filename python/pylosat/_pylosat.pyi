@@ -326,7 +326,8 @@ class Records:
 
 class Record:
     """One record of `Records`. The texts have one U+FFFD per maximal ill-formed subpart of their
-    bytes, as `bytes.decode("utf-8", "replace")` gives."""
+    bytes, as `bytes.decode("utf-8", "replace")` gives. Two are equal if they are the same record of
+    one `Search.read`."""
 
     @property
     def index(self) -> int:
@@ -341,7 +342,8 @@ class Record:
     def id_bytes(self) -> bytes: ...
     @property
     def title(self) -> str:
-        """The defline after `>`; empty without one."""
+        """The defline after `>`, without white space at its ends, up to the first control character
+        (a tab is one); with `parse_deflines` without the ids. Empty without a title."""
     @property
     def title_bytes(self) -> bytes: ...
     @property

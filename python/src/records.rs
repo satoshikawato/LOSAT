@@ -6,6 +6,7 @@
 //! subject records a subject (`_api.py`).
 
 use std::borrow::Cow;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use losat::api::{self, FastaRecord, InputRecords, QueryEnd, Role, Search};
@@ -50,7 +51,7 @@ pub fn read_inputs(
 }
 
 /// One input of a reading, in the place of a FASTA input.
-#[pyclass(frozen, from_py_object, module = "pylosat._pylosat")]
+#[pyclass(frozen, sequence, from_py_object, module = "pylosat._pylosat")]
 #[derive(Clone)]
 pub struct Records {
     /// The whole reading, which the records of its other input share.
@@ -134,6 +135,13 @@ impl Record {
         &self.records.get().records()[self.index]
     }
 
+    /// The reading, whether a subject's, and the number: what makes it one record.
+    fn place(&self) -> (*const InputRecords, bool, usize) {
+        let records = self.records.get();
+        let subject = matches!(records.role, Role::Subject);
+        (Arc::as_ptr(&records.reading), subject, self.index)
+    }
+
     /// The id that the reports of the search write for the record.
     fn report_id(&self) -> api::Id {
         let records = self.records.get();
@@ -181,6 +189,17 @@ impl Record {
     #[getter]
     fn warnings_bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         PyBytes::new(py, &self.record().warnings)
+    }
+
+    /// Whether both are the same record of one reading.
+    fn __eq__(&self, other: &Self) -> bool {
+        self.place() == other.place()
+    }
+
+    fn __hash__(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.place().hash(&mut hasher);
+        hasher.finish()
     }
 
     fn __repr__(&self) -> String {

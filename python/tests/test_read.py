@@ -169,6 +169,12 @@ def test_the_values_of_a_record():
     assert (records[-1].index, records[-2].index) == (1, 0)
     assert [record.index for record in records[::-1]] == [1, 0]
     assert records[5:] == []
+    assert [record.index for record in reversed(records)] == [1, 0]
+    assert records[0] == first != second
+    assert first in records and list(records).index(second) == 1
+    assert {records[0], first, records[1]} == {first, second}
+    again = search.read(Sequences.from_text(text), Sequences.from_text(text))
+    assert len({first, again.query[0], again.subject[0]}) == 3
     for outside in (2, -3):
         with pytest.raises(IndexError):
             records[outside]
@@ -258,7 +264,10 @@ def test_a_database_and_a_session(parse_deflines):
         assert output.getvalue() == report
         assert list(session.batches(records)) == list(session.batches(query))
         with pytest.raises(ValueError, match="subject records"):
-            session.run(search.read(subject=query).subject)  # type: ignore[arg-type]
+            session.run(search.read(subject=query).subject)
+        other = Search("blastp", parse_deflines=not parse_deflines).read(query).query
+        with pytest.raises(ArgumentError, match="-parse_deflines: the query records"):
+            session.run(other)
         assert session.run(records, outfmt="6").reports[0].bytes == report
 
 
@@ -304,7 +313,7 @@ def test_a_pattern():
     assert of_records == expected
 
 
-def test_records_of_other_options_are_refused():
+def test_records_of_other_options_are_refused(tmp_path):
     query, subject = Sequences.from_text(">lcl|a\n" + "ACGTTGCAAC" * 6), SUBJECT
     nucleotides = Sequences.from_text(">lcl|b\n" + "ACGTTGCAAC" * 6)
     plain, parsed = (Search("blastn", parse_deflines=on) for on in (False, True))
@@ -321,11 +330,12 @@ def test_records_of_other_options_are_refused():
         ("run", {}),
         ("run", {"outfmt": "6"}),
         ("batches", {}),
-        ("run_to_file", {"outfmt": "6", "path": "not_written"}),
+        ("run_to_file", {"outfmt": "6", "path": tmp_path / "not_written"}),
         ("run_into", {"outfmt": "6", "output": io.BytesIO()}),
     ):
         text = refusal(parsed, *records, method=method, **options)
         assert text.startswith("-parse_deflines: the query records were read without it")
+    assert not (tmp_path / "not_written").exists()
     assert "-parse_deflines: the subject" in refusal(parsed, query, read.subject)
     assert "read with it" in refusal(plain, parsed.read(query).query, nucleotides)
     assert "read for blastn, not for tblastx" in refusal(Search("tblastx"), *records)
@@ -368,8 +378,10 @@ def test_what_a_search_does_not_take():
         search.run(read.subject, SUBJECT)
     with pytest.raises(ValueError, match="the query records of a Search.read, not its subject"):
         search.batches(query, read.query)
-    with pytest.raises(TypeError, match="Search.read"):
+    with pytest.raises(TypeError, match="the query of a Search.read"):
         search.run(read, SUBJECT)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="the subject of a Search.read or a Database"):
+        search.run(query, read)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="a query, a subject or both"):
         search.read()
     for other in (Database("db"), read.query):
@@ -385,6 +397,35 @@ def test_a_dry_run_reads_nothing(tmp_path):
     outcome = search.run(read.query, read.subject, outfmt="6")
     assert outcome == search.run(missing, missing, outfmt="6")
     assert outcome.reports[0].bytes == b""
+
+    # Records that a search read are not looked at either, whatever they were read for.
+    query = Sequences.from_text(copies(2))
+    for reader in (Search("blastp"), Search("tblastn")):
+        full = reader.read(query)
+        assert search.run(full.query, SUBJECT, outfmt="6") == search.run(
+            query, SUBJECT, outfmt="6"
+        )
+        assert search.batches(full.query, SUBJECT).query_count == 0
+    # The records of a dry run are none, also for a search that searches.
+    outcome = Search("blastp").run(search.read(query).query, SUBJECT, outfmt="6")
+    assert (len(outcome.hsps), outcome.query_stats, outcome.reports[0].bytes) == (0, [], b"")
+
+
+def test_an_input_without_a_record():
+    search = Search("blastp")
+    for text in ("", "# a comment\n"):
+        empty = Sequences.from_text(text)
+        read = search.read(empty, empty)
+        assert (len(read.query), len(read.subject), read.query_error) == (0, 0, None)
+        for ends in ((read.query, SUBJECT), (SUBJECT, read.subject)):
+            of_text = tuple(empty if isinstance(side, Records) else side for side in ends)
+            results = []
+            for inputs in (ends, of_text):
+                try:
+                    results.append(search.run(*inputs, outfmt="6"))
+                except LosatError as error:
+                    results.append(values(error))
+            assert results[0] == results[1]
 
 
 def test_two_threads_search_the_same_records():

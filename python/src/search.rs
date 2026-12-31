@@ -114,16 +114,21 @@ impl Loaded {
             NamedSubject::Records(_) => None,
         };
         let reading = read_inputs(&search, query_source, subject_source)?;
+        // A dry run has the empty reading for records too, as for the inputs that it does not read.
+        let given = |records: &Records| match search.dry_run() {
+            true => Arc::clone(&reading),
+            false => Arc::clone(&records.reading),
+        };
         let (query, query_name) = match query {
             NamedQuery::Records(records) => {
-                (Query::Records(records.reading), records.name.to_string())
+                (Query::Records(given(&records)), records.name.to_string())
             }
             NamedQuery::Fasta((_, name)) => (Query::Records(Arc::clone(&reading)), name),
             NamedQuery::Pssm(path) => (Query::Pssm(path), String::new()),
             NamedQuery::Alignment { path } => (Query::Alignment(path), String::new()),
         };
         let (subject, subject_name) = match subject {
-            NamedSubject::Records(records) => (Some(records.reading), records.name.to_string()),
+            NamedSubject::Records(records) => (Some(given(&records)), records.name.to_string()),
             NamedSubject::Named(Some(_), name) => (Some(reading), name),
             NamedSubject::Named(None, database) => (None, database),
         };

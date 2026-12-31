@@ -17,7 +17,7 @@ import os
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Protocol, overload
+from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, overload
 
 from . import _pylosat
 from ._pylosat import HspTable, Records, SearchError, TableRow
@@ -239,6 +239,11 @@ def _subject(subject: Sequences | Records | Database) -> _pylosat._Subject:
         return _records(subject, "subject")
     if isinstance(subject, Database):
         return None, subject.name
+    if not isinstance(subject, Sequences):
+        raise TypeError(
+            "the subject is a Sequences (from_fasta, from_text or from_pairs), the subject of a "
+            f"Search.read or a Database, not {subject!r}"
+        )
     return _input(subject, "subject")
 
 
@@ -523,13 +528,17 @@ class Outcome:
         return _messages_of(self.query_messages, query)
 
 
+_QueryRecords = TypeVar("_QueryRecords", bound="Records | None", covariant=True)
+_SubjectRecords = TypeVar("_SubjectRecords", bound="Records | None", covariant=True)
+
+
 @dataclass(frozen=True)
-class InputRecords:
+class InputRecords(Generic[_QueryRecords, _SubjectRecords]):
     """The records of a search's FASTA inputs, read once (`Search.read`)."""
 
-    query: Records | None
+    query: _QueryRecords
     """The query records, to give to a search as its query; `None` if no query was given."""
-    subject: Records | None
+    subject: _SubjectRecords
     """The subject records, to give to a search as its subject; `None` if no subject was given."""
     query_error: SearchError | None
     """The reader's error on the query record after the last one of `query`, if it met one: what a
@@ -736,9 +745,20 @@ class Search:
     def __reduce__(self) -> tuple[object, tuple[str, tuple[str, ...]]]:
         return (Search.from_argv, (self._program, self._argv))
 
+    @overload
+    def read(self, query: Sequences, subject: None = None) -> InputRecords[Records, None]: ...
+    @overload
+    def read(self, query: Sequences, subject: Sequences) -> InputRecords[Records, Records]: ...
+    @overload
+    def read(self, query: None = None, *, subject: Sequences) -> InputRecords[None, Records]: ...
+    @overload
+    def read(
+        self, query: Sequences | None, subject: Sequences | None
+    ) -> InputRecords[Records | None, Records | None]: ...
+
     def read(
         self, query: Sequences | None = None, subject: Sequences | None = None
-    ) -> InputRecords:
+    ) -> InputRecords[Records | None, Records | None]:
         """Reads the FASTA inputs of a search: their records, to look at or for many searches.
 
         `query` and `subject` of the result take the place of the `Sequences` in `run`,
@@ -756,7 +776,11 @@ class Search:
         the reader's messages about it. A subject that the reader refuses, or a file that does not
         open, raises here what the search raises. The reader's error on a query record is in
         `InputRecords.query_error`: a search raises it when it reaches that record, after the
-        reports of the query batches before. The GIL is released.
+        reports of the query batches before. An input without a record gives empty `Records` and no
+        error here: a search of them ends as that of the input. The GIL is released.
+
+        A search with `-dryrun` reads nothing: its records are none, also for another search, and it
+        takes any records unchecked.
         """
         if query is None and subject is None:
             raise TypeError("read takes a query, a subject or both")

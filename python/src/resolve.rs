@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use losat::api::{self, Inputs, Molecule, Program, ResolvedDatabase};
+use losat::api::{self, Inputs, Molecule, ResolvedDatabase};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
@@ -23,25 +23,6 @@ type ResolvedRow<'py> = (
     Bound<'py, PyBytes>,
 );
 
-/// psiblast's options that its parser takes with an alignment query only.
-const ALIGNMENT_OPTIONS: [&str; 2] = ["msa_master_idx", "ignore_msa_master"];
-
-/// The inputs of a search of `argv` against `database`, without a query. An argv with an option
-/// of an alignment query is one of `-in_msa`: a name stands for its file, which no resolution
-/// reads (as in the opening of a session).
-fn inputs<'a>(program: Program, argv: &[String], database: &'a str) -> Inputs<'a> {
-    let of_alignment = |word: &String| {
-        let key = word.split('=').next().unwrap_or_default();
-        let name = key.strip_prefix('-').unwrap_or_default();
-        ALIGNMENT_OPTIONS.contains(&name.strip_prefix('-').unwrap_or(name))
-    };
-    if program == Program::Psiblast && argv.iter().any(of_alignment) {
-        Inputs::msa_database("alignment".as_ref(), database)
-    } else {
-        Inputs::database(&[], database)
-    }
-}
-
 fn strings(paths: Vec<PathBuf>) -> Vec<OsString> {
     paths.into_iter().map(PathBuf::into_os_string).collect()
 }
@@ -58,8 +39,7 @@ pub fn resolve<'py>(
     let mut diagnostics = Vec::new();
     let resolved = py.detach(|| {
         let search = checked(program, &argv)?;
-        let inputs = inputs(search.program(), &argv, database);
-        api::resolve_database(&search, inputs, &mut diagnostics)
+        api::resolve_database(&search, Inputs::database(&[], database), &mut diagnostics)
     });
     let ResolvedDatabase {
         search_path,

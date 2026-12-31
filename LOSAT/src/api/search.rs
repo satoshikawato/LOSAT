@@ -207,8 +207,8 @@ impl Search {
         parse_for_some_inputs(self.program, &self.argv).expect("validated argv")
     }
 
-    /// The inputs of the search that opens the database `name` for a session (`api::open_session`):
-    /// no query, given as what the argv's options need, as `validate` checks an argv before its
+    /// The inputs of the search that opens the database `name` for a session (`api::open_session`)
+    /// or for its names alone (`api::resolve_database`): no query, given as what the argv's options need, as `validate` checks an argv before its
     /// inputs are known (`parse_for_some_inputs`): query records, or for psiblast's
     /// `-msa_master_idx` and `-ignore_msa_master` an alignment (`Search::words`), whose file no
     /// opening reads. `Search::command` leaves out what only some calls refuse

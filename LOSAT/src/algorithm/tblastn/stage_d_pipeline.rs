@@ -2851,9 +2851,9 @@ fn preliminary_profile<'a>(
     }
 }
 
-/// LOSAT's refusal of a stop of a split batch's chunks (`SplitBatchSteps`), after the reports of
-/// the batches before (the form of PD-LOSAT-NCBI-DEFECTS 1.40 for a refusal in the middle of a
-/// run).
+/// LOSAT's refusal of a stop of a split batch's chunks (`SplitBatchSteps`), or of a window without
+/// a diagonal table in a batch or chunk (`run_preliminary_subjects`), after the reports of the
+/// batches before (the form of PD-LOSAT-NCBI-DEFECTS 1.40 for a refusal in the middle of a run).
 fn split_batch_stop(refusal: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(refusal))
 }
@@ -3810,7 +3810,7 @@ fn run_preliminary_subjects(
         inputs.search.window,
         "TBLASTN",
     )
-    .map_err(crate::blastinput::app::ErrorAfterBatchReports::new)?;
+    .map_err(split_batch_stop)?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:303-342
     // `-best_hit_overhang` / `-best_hit_score_edge` select NCBI's best hit writer, else
     // `-culling_limit` its culling writer, in place of the collector, once per call (the options

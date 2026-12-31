@@ -1,6 +1,6 @@
 use super::*;
 use crate::algorithm::rps_search::scan::{
-    q_place, s_place, word_count, RpsBuckets, RpsDiagonals, RpsWordList,
+    s_place, word_count, RpsBuckets, RpsDiagonals, RpsWordList,
 };
 use crate::seqdb::rps::tests::write_wide_volume;
 use crate::seqdb::rps::RPS_BACKBONE_SIZE;
@@ -54,12 +54,13 @@ fn scanned(table: &RpsTable<'_>, subject: &[u8]) -> Vec<(u32, u32)> {
     let mut list = RpsWordList::default();
     list.make(table, subject, 0..words, ROWS, all);
     let mut buckets = RpsBuckets::default();
-    buckets.open(0..ROWS, words);
+    buckets.open(0..ROWS);
     buckets.fill(table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
     let mut hits = Vec::new();
     buckets.drain(|block| {
         for &entry in block.entries {
-            hits.push((block.q_base + q_place(entry), block.s_base + s_place(entry)));
+            let s = block.s_base + s_place(entry);
+            hits.push((block.query_offset(entry, s, 0), s));
         }
     });
     hits

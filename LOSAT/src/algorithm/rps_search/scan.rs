@@ -8,7 +8,7 @@
 //! `RpsWordList` has the words that have hits left and the next hit of each, so that a range costs
 //! a word without a hit in it one comparison.
 
-use crate::seqdb::rps::{entry_q_off, RPS_BUCKET_BITS, RPS_HITS_PER_CELL, RPS_WORDSIZE};
+use crate::seqdb::rps::{RPS_BUCKET_BITS, RPS_HITS_PER_CELL, RPS_WORDSIZE};
 
 /// What a scan reads of a volume's table: its cells, overflow array and presence bits.
 #[derive(Clone, Copy)]
@@ -18,13 +18,12 @@ pub(crate) struct RpsTable<'a> {
     pub(crate) pv: &'a [u64],
 }
 
-/// The bits of a hit's row inside its bucket; an entry's other bits are its query offset's low ones
-/// (`RpsBuckets`).
-const BUCKET_BITS: u32 = RPS_BUCKET_BITS;
-const BUCKET_MASK: u32 = (1 << BUCKET_BITS) - 1;
-
-/// The bits of a query offset that an entry holds: a segment is `2^SEGMENT_SHIFT` offsets.
-const SEGMENT_SHIFT: u32 = u32::BITS - BUCKET_BITS;
+/// An entry of a bucket: the low `PLACE_BITS` bits of the hit's place, its diagonal less the range's
+/// first one, below those of its query offset less the first one of the block's segment, which is
+/// `2^SEGMENT_SHIFT` offsets.
+pub(crate) const PLACE_BITS: u32 = 17;
+const PLACE_MASK: u32 = (1 << PLACE_BITS) - 1;
+const SEGMENT_SHIFT: u32 = u32::BITS - PLACE_BITS;
 
 /// The entries of one block of a bucket: 4 KB.
 pub(crate) const BLOCK_ENTRIES: usize = 1024;
@@ -32,30 +31,36 @@ pub(crate) const BLOCK_ENTRIES: usize = 1024;
 /// One block of a bucket's entries.
 type Block = Box<[u32; BLOCK_ENTRIES]>;
 
-/// The hits of one bucket and one segment: `fill` entries of its last block, and the full blocks
-/// before it (`RpsBuckets::chains`).
+/// The last block of a bucket: its first `fill` entries, of the current segment.
 struct Bucket {
     block: Block,
     fill: usize,
 }
 
+/// A block before the last one of its bucket, with the first query offset of its segment.
+struct ClosedBlock {
+    block: Block,
+    fill: usize,
+    s_base: u32,
+}
+
 /// One worker's buckets of hits, kept from scan to scan. A hit takes 4 bytes, where NCBI's
-/// `BlastOffsetPair` takes 8: its row in the bucket (`BUCKET_BITS` bits) and the low bits of its
-/// query offset; the offsets of each segment have buckets of their own, so every offset reads back
-/// whole.
+/// `BlastOffsetPair` takes 8: its place, which is what the word finder reads of every hit, and its
+/// query offset; with its bucket they give its row (`RpsHits::query_offset`). At the first word of
+/// a new segment every bucket's block is closed.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:197-208
 #[derive(Default)]
 pub(crate) struct RpsBuckets {
     /// The first row of the first bucket.
     first_row: u32,
-    /// The buckets of one segment, and the segments.
     count: usize,
-    segments: usize,
-    /// `count` buckets for each segment, segment after segment.
+    /// The first query offset of the current segment.
+    s_base: u32,
+    /// At least `count` buckets.
     heads: Vec<Bucket>,
-    /// The full blocks of each of `heads`, in the order they were filled.
-    chains: Vec<Vec<Block>>,
+    /// The closed blocks of each of `heads`, in the order they were filled.
+    chains: Vec<Vec<ClosedBlock>>,
     /// Blocks that no bucket holds.
     free: Vec<Block>,
     /// The hits held (up to one more for each word read).
@@ -64,22 +69,28 @@ pub(crate) struct RpsBuckets {
 
 /// The hits of one block (`RpsBuckets::drain`): its entries, the first row of their bucket and the
 /// first query offset of their segment.
+#[derive(Clone, Copy)]
 pub(crate) struct RpsHits<'a> {
     pub(crate) entries: &'a [u32],
     pub(crate) q_base: u32,
     pub(crate) s_base: u32,
 }
 
-/// The place of an entry's row in its bucket.
-#[inline(always)]
-pub(crate) fn q_place(entry: u32) -> u32 {
-    entry & BUCKET_MASK
+impl RpsHits<'_> {
+    /// The row of the hit `entry`, whose query offset is `s_off`, of a range from the diagonal
+    /// `first` on: the row of its bucket on its diagonal (the place's lost bits stand for more rows
+    /// than a bucket has).
+    #[inline(always)]
+    pub(crate) fn query_offset(&self, entry: u32, s_off: u32, first: i32) -> u32 {
+        let row = (first as u32).wrapping_add(entry).wrapping_add(s_off);
+        self.q_base + (row.wrapping_sub(self.q_base) & PLACE_MASK)
+    }
 }
 
 /// The place of an entry's query offset in its segment.
 #[inline(always)]
 pub(crate) fn s_place(entry: u32) -> u32 {
-    entry >> BUCKET_BITS
+    entry >> PLACE_BITS
 }
 
 /// What `RpsWordList::make` takes of each word's hits: those from the diagonal `first` on, or with
@@ -197,13 +208,12 @@ impl RpsWordList {
 }
 
 impl RpsBuckets {
-    /// Empty buckets for the rows `rows` and the query offsets below `words`.
-    pub(crate) fn open(&mut self, rows: std::ops::Range<usize>, words: usize) {
-        self.first_row = rows.start as u32 & !BUCKET_MASK;
-        self.count = (rows.end - self.first_row as usize).div_ceil(1 << BUCKET_BITS);
-        self.segments = words.div_ceil(1 << SEGMENT_SHIFT);
-        let heads = self.count * self.segments;
-        while self.heads.len() < heads {
+    /// Empty buckets for the rows `rows`.
+    pub(crate) fn open(&mut self, rows: std::ops::Range<usize>) {
+        let first_bucket = rows.start >> RPS_BUCKET_BITS;
+        self.first_row = (first_bucket << RPS_BUCKET_BITS) as u32;
+        self.count = rows.end.div_ceil(1 << RPS_BUCKET_BITS) - first_bucket;
+        while self.heads.len() < self.count {
             let block = self.free.pop().unwrap_or_else(new_block);
             self.heads.push(Bucket { block, fill: 0 });
             self.chains.push(Vec::new());
@@ -227,80 +237,87 @@ impl RpsBuckets {
         (first, last): (i32, u32),
         most_hits: usize,
     ) -> usize {
-        let Self {
-            first_row,
-            count,
-            heads,
-            chains,
-            free,
-            hits,
-            ..
-        } = self;
+        // The table's entries of the first diagonal at the offset 0 and of the first row.
         let first_zero = first + (RPS_WORDSIZE as i32 - 1);
+        let row_zero = self.first_row as i32 + (RPS_WORDSIZE as i32 - 1);
         for (at, word) in list.words.iter_mut().enumerate().skip(from) {
             let zero = first_zero + word.s as i32;
             let mut entry = word.entry;
-            if entry.wrapping_sub(zero) as u32 > last {
+            let mut place = entry.wrapping_sub(zero) as u32;
+            if place > last {
                 continue;
             }
-            let segment = (word.s >> SEGMENT_SHIFT) as usize * *count;
-            let s_bits = word.s << BUCKET_BITS;
-            let mut run = overflow[word.next as usize..word.end as usize].iter();
+            if word.s.wrapping_sub(self.s_base) >> SEGMENT_SHIFT != 0 {
+                self.start_segment(word.s >> SEGMENT_SHIFT << SEGMENT_SHIFT);
+            }
+            let s_bits = (word.s - self.s_base) << PLACE_BITS;
+            let heads = &mut self.heads[..self.count];
+            let run = &overflow[word.next as usize..word.end as usize];
+            let mut read = 0;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:422-436
+            // (`s_AddToRPSBucket`)
             word.entry = loop {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:422-436
-                // (`s_AddToRPSBucket`)
-                let position = entry_q_off(entry) - *first_row;
-                let bucket = segment + (position >> BUCKET_BITS) as usize;
+                let bucket = (entry.wrapping_sub(row_zero) as u32 >> RPS_BUCKET_BITS) as usize;
                 let head = &mut heads[bucket];
                 if head.fill >= BLOCK_ENTRIES {
-                    next_block(head, &mut chains[bucket], free);
+                    close_block(head, &mut self.chains[bucket], &mut self.free, self.s_base);
                 }
-                head.block[head.fill] = s_bits | (position & BUCKET_MASK);
+                head.block[head.fill] = s_bits | (place & PLACE_MASK);
                 head.fill += 1;
-                let Some(&next) = run.next() else {
+                if read == run.len() {
                     break i32::MAX;
-                };
-                entry = next;
-                if entry.wrapping_sub(zero) as u32 > last {
+                }
+                entry = run[read];
+                read += 1;
+                place = entry.wrapping_sub(zero) as u32;
+                if place > last {
                     break entry;
                 }
             };
-            let next = word.end - run.len() as u32;
-            *hits += (next - word.next) as usize + 1;
-            word.next = next;
-            if *hits >= most_hits {
+            word.next += read as u32;
+            self.hits += read + 1;
+            if self.hits >= most_hits {
                 return at + 1;
             }
         }
         list.words.len()
     }
 
+    /// The segment from the query offset `s_base` on.
+    #[cold]
+    #[inline(never)]
+    fn start_segment(&mut self, s_base: u32) {
+        for (head, chain) in self.heads.iter_mut().zip(&mut self.chains) {
+            if head.fill > 0 {
+                close_block(head, chain, &mut self.free, self.s_base);
+            }
+        }
+        self.s_base = s_base;
+    }
+
     /// The hits of every bucket, bucket by bucket, each bucket's in the order they were made; the
     /// buckets are empty after it.
     #[inline(always)]
     pub(crate) fn drain(&mut self, mut read: impl FnMut(RpsHits<'_>)) {
-        for bucket in 0..self.count {
-            for segment in 0..self.segments {
-                let at = segment * self.count + bucket;
-                let (head, chain) = (&mut self.heads[at], &mut self.chains[at]);
-                if head.fill == 0 {
-                    continue;
-                }
-                // (One call of `read`, which is inlined here.)
-                for block in 0..=chain.len() {
-                    let entries = match chain.get(block) {
-                        Some(full) => &full[..],
-                        None => &head.block[..head.fill],
-                    };
-                    read(RpsHits {
-                        entries,
-                        q_base: self.first_row + ((bucket as u32) << BUCKET_BITS),
-                        s_base: (segment as u32) << SEGMENT_SHIFT,
-                    });
-                }
-                self.free.append(chain);
+        let mut q_base = self.first_row;
+        for (head, chain) in self.heads.iter_mut().zip(&mut self.chains).take(self.count) {
+            for closed in chain.drain(..) {
+                read(RpsHits {
+                    entries: &closed.block[..closed.fill],
+                    q_base,
+                    s_base: closed.s_base,
+                });
+                self.free.push(closed.block);
+            }
+            if head.fill > 0 {
+                read(RpsHits {
+                    entries: &head.block[..head.fill],
+                    q_base,
+                    s_base: self.s_base,
+                });
                 head.fill = 0;
             }
+            q_base += 1 << RPS_BUCKET_BITS;
         }
         self.hits = 0;
     }
@@ -310,12 +327,20 @@ fn new_block() -> Block {
     Box::new([0; BLOCK_ENTRIES])
 }
 
-/// A new block for `head`, whose full one goes to `chain`.
+/// A new block for `head`, whose entries, of the segment from `s_base` on, go to `chain`.
 #[inline(never)]
-fn next_block(head: &mut Bucket, chain: &mut Vec<Block>, free: &mut Vec<Block>) {
+fn close_block(
+    head: &mut Bucket,
+    chain: &mut Vec<ClosedBlock>,
+    free: &mut Vec<Block>,
+    s_base: u32,
+) {
     let fresh = free.pop().unwrap_or_else(new_block);
-    chain.push(std::mem::replace(&mut head.block, fresh));
-    head.fill = 0;
+    chain.push(ClosedBlock {
+        block: std::mem::replace(&mut head.block, fresh),
+        fill: std::mem::take(&mut head.fill),
+        s_base,
+    });
 }
 
 /// The first entry of the ascending `run` that is not before `zero`.

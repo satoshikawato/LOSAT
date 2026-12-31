@@ -82,7 +82,7 @@ impl<'a> RpsRows<'a> {
 /// of a search without `Lc`: no code of the step, and one value fewer to keep in the loops.
 /// `wordfinder::search_range` scans with it in every search whose `Lc` is the rows' count (every
 /// database but one whose alias file's `LENGTH` and `NSEQ` give another `Lc`), and with `RpsRows`
-/// (the bound and the step) out of line otherwise, and where it reads a query in NCBI's order.
+/// (the bound and the step) out of line otherwise.
 #[derive(Clone, Copy)]
 pub(crate) struct RpsRowsWhole<'a> {
     rows: &'a [[i32; BLASTAA_SIZE]],

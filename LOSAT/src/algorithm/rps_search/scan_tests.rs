@@ -42,12 +42,14 @@ impl Table {
     }
 }
 
-/// Every hit of `buckets` as (row, query offset), in the order they are read.
-fn drained(buckets: &mut RpsBuckets) -> Vec<(u32, u32)> {
+/// Every hit of `buckets`, filled from the diagonal `first` on, as (row, query offset), in the
+/// order they are read.
+fn drained(buckets: &mut RpsBuckets, first: i32) -> Vec<(u32, u32)> {
     let mut hits = Vec::new();
     buckets.drain(|block| {
         for &entry in block.entries {
-            hits.push((block.q_base + q_place(entry), block.s_base + s_place(entry)));
+            let s = block.s_base + s_place(entry);
+            hits.push((block.query_offset(entry, s, first), s));
         }
     });
     hits
@@ -80,11 +82,11 @@ fn hits_fill_the_buckets_of_rows_in_scan_order() {
     let subject = [1u8, 2, 3, 1, 2, 3];
     let mut list = all_hits(&table, &subject, 0..4, 5_100);
     let mut buckets = RpsBuckets::default();
-    buckets.open(0..5_100, 4);
+    buckets.open(0..5_100);
     let end = buckets.fill(&table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
     assert_eq!(end, list.len());
     assert_eq!(
-        drained(&mut buckets),
+        drained(&mut buckets, 0),
         [
             (8, 0),
             (18, 1),
@@ -97,7 +99,7 @@ fn hits_fill_the_buckets_of_rows_in_scan_order() {
             (4098, 3),
         ]
     );
-    assert!(drained(&mut buckets).is_empty());
+    assert!(drained(&mut buckets, 0).is_empty());
 }
 
 // A scan stops before the word whose hits do not fit, and the next one starts there.
@@ -121,7 +123,7 @@ fn lcg(state: &mut u64) -> u32 {
 }
 
 /// The words `[1, 1, 1]`, `[1, 1, 2]`, `[2, 1, 1]` and `[1, 2, 1]` with ascending lists of 900, 3, 4
-/// and 1 rows below 9,000, and a query that has them across a segment of 2^21 offsets, with its hits
+/// and 1 rows below 9,000, and a query that has them across a segment of 2^15 offsets, with its hits
 /// as (diagonal, query offset) in ascending order.
 fn across_a_segment() -> (Table, Vec<u8>, Vec<(i32, u32)>) {
     let mut state = 12_345u64;
@@ -157,7 +159,7 @@ fn across_a_segment() -> (Table, Vec<u8>, Vec<(i32, u32)>) {
 }
 
 // The ranges of diagonals of a query have every hit once, each diagonal's in the order of the
-// query, whole across a segment of 2^21 query offsets, whether a scan stops early, the list goes on
+// query, whole across a segment of 2^15 query offsets, whether a scan stops early, the list goes on
 // from the range before or is made for each.
 #[test]
 fn the_ranges_of_diagonals_have_every_hit_once() {
@@ -182,7 +184,7 @@ fn the_ranges_of_diagonals_have_every_hit_once() {
                 };
                 list.make(&table.view(), &subject, start..words, 9_000, of);
             }
-            buckets.open(first.max(0) as usize..9_000, words);
+            buckets.open(first.max(0) as usize..9_000);
             let mut read = 0;
             while read < list.len() {
                 let at = (first, width as u32 - 1);
@@ -190,7 +192,7 @@ fn the_ranges_of_diagonals_have_every_hit_once() {
                 assert!(next > read);
                 read = next;
                 let mut last = None;
-                for (row, s) in drained(&mut buckets) {
+                for (row, s) in drained(&mut buckets, first) {
                     let hit = Some((row / 2_048, s));
                     assert!(last <= hit, "{last:?} {hit:?}");
                     last = hit;
@@ -226,10 +228,10 @@ fn a_range_has_the_hits_of_the_diagonals_a_table_length_apart() {
         };
         list.make(&table.view(), &subject, start..words, 9_000, of);
         let mut buckets = RpsBuckets::default();
-        buckets.open(0..9_000, words);
+        buckets.open(0..9_000);
         buckets.fill(&table.overflow, &mut list, 0, (first, u32::MAX), usize::MAX);
         let mut last = None;
-        for (row, s) in drained(&mut buckets) {
+        for (row, s) in drained(&mut buckets, first) {
             assert!(last <= Some((row / 2_048, s)));
             last = Some((row / 2_048, s));
             let diagonal = row as i32 - s as i32;
@@ -241,7 +243,7 @@ fn a_range_has_the_hits_of_the_diagonals_a_table_length_apart() {
     assert_eq!(found, expected);
 }
 
-// NCBI's buckets of rows across a segment of 2^21 query offsets: each one's hits in the order of the
+// NCBI's buckets of rows across a segment of 2^15 query offsets: each one's hits in the order of the
 // scan, a word's in the order of its cell (lists in any order).
 #[test]
 fn the_buckets_of_rows_are_ncbis_across_a_segment() {
@@ -269,9 +271,9 @@ fn the_buckets_of_rows_are_ncbis_across_a_segment() {
     }
     let mut list = all_hits(&table, &subject, 0..words, rows);
     let mut buckets = RpsBuckets::default();
-    buckets.open(0..rows, words);
+    buckets.open(0..rows);
     buckets.fill(&table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
-    assert_eq!(drained(&mut buckets), expected.concat());
+    assert_eq!(drained(&mut buckets, 0), expected.concat());
 }
 
 // The blocks of a bucket come back once they are read, and the next scan takes them again.
@@ -288,9 +290,9 @@ fn the_blocks_are_used_again() {
     };
     for _ in 0..3 {
         let mut list = all_hits(&table, &subject, 0..10, 2_000);
-        buckets.open(0..2_000, 10);
+        buckets.open(0..2_000);
         buckets.fill(&table.overflow, &mut list, 0, (0, u32::MAX), usize::MAX);
-        assert_eq!(drained(&mut buckets).len(), 20_000);
+        assert_eq!(drained(&mut buckets, 0).len(), 20_000);
         assert_eq!(blocks(&buckets), 20_000usize.div_ceil(BLOCK_ENTRIES));
     }
 }

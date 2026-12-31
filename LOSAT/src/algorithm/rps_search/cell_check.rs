@@ -31,7 +31,7 @@ impl<'a> CellCheck<'a> {
     /// words whose cell lists a hit outside the profiles' rows.
     ///
     /// It is the file's own table unless a word's cell lists its hits not in ascending order, as
-    /// the scan needs them (`RpsBuckets::fill`): then it is the sorted copy
+    /// the scan needs them (`RpsWordList::make`): then it is the sorted copy
     /// (`RpsVolumeFiles::sorted_table`), which gives the scan the same hits. Such a cell gets no
     /// mark, so every scan that has its word, in this mapping of the volume or a later one, comes
     /// to the copy, and the marks need no order between threads: a thread that does not see a mark
@@ -65,7 +65,8 @@ impl<'a> CellCheck<'a> {
         })
     }
 
-    /// The table as the file has it, for a scan in NCBI's order.
+    /// The table as the file has it, for a scan that takes a word's hits in the order of its cell
+    /// (`wordfinder::RpsScanPlan`).
     pub(crate) fn file_table(&self) -> RpsTable<'a> {
         let (cells, overflow) = self.files.file_table();
         RpsTable {

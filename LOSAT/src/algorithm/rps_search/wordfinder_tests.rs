@@ -16,15 +16,6 @@ fn the_table_is_the_power_of_two_past_the_concatenation_and_the_window() {
     assert_eq!(diag_array_length(1, 0), 1);
 }
 
-#[test]
-fn the_entry_keeps_ncbis_31_bit_signed_field_and_flag() {
-    let mut entry = 0u32;
-    entry.set(-40, true);
-    assert_eq!((entry.last_hit(), entry.flag()), (-40, true));
-    entry.set(i32::MAX / 4 + 10, false);
-    assert_eq!((entry.last_hit(), entry.flag()), (i32::MAX / 4 + 10, false));
-}
-
 /// A table and its rows, as the tests make them.
 struct Fixture {
     rows: Vec<[i32; 28]>,
@@ -441,26 +432,22 @@ fn a_used_table_gives_the_hits_of_a_fresh_one() {
     search(&mut scratch, 40, other);
     assert!(scratch.diag.offset >= i32::MAX / 4);
     assert_eq!(search(&mut scratch, 40, query), expected);
-    assert_eq!(scratch.diag.offset, 40);
-    assert!(scratch
-        .diag
-        .array
-        .iter()
-        .all(|&entry| entry.last_hit() == -40));
+    assert_eq!(scratch.diag.offset, 43);
+    assert!(scratch.diag.array.iter().all(|&entry| entry == 0));
     assert_eq!(search(&mut scratch, 40, query), expected);
     assert_eq!(search(&mut scratch, 0, query), fresh(0, query));
     assert_eq!(scratch.diag.window, 0);
 }
 
-// The entries of a range's table, not of the volume's: 65,536 at most.
+// The entries of a range's table, not of the volume's: 131,072 at most.
 #[test]
 fn a_worker_holds_the_table_of_one_range() {
     let mut state = 5;
-    let fixture = random_fixture(70_000, 400, false, &mut state);
+    let fixture = random_fixture(140_000, 800, false, &mut state);
     let subject: Vec<u8> = (0..9_000).map(|_| lcg(&mut state) as u8 % 4 + 1).collect();
-    let shape = RpsScanShape::new(70_000, 70_000, 40, RpsRangeSizes::SEARCH);
+    let shape = RpsScanShape::new(140_000, 140_000, 40, RpsRangeSizes::SEARCH);
     let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &subject);
-    // 78,997 diagonals.
+    // 148,997 diagonals.
     assert_eq!((plan.ranges, plan.scans.len(), plan.shared), (2, 1, false));
     let mut scratches = Default::default();
     by_ranges(
@@ -471,7 +458,7 @@ fn a_worker_holds_the_table_of_one_range() {
         &subject,
         true,
     );
-    assert_eq!(scratches[0].diag.array.len(), 65_536);
+    assert_eq!(scratches[0].diag.array.len(), 131_072);
 }
 
 /// LOSAT_X_RPSPAIR: `x_pair::extend_pair` gives the initial HSPs of `pssm_extend_two_hit` (`=0`)

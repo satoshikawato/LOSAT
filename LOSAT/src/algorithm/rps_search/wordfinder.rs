@@ -34,8 +34,8 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
 
 use super::scan::{
-    ncbi_scans, q_place, s_place, word_count, RpsBuckets, RpsDiagonals, RpsHits, RpsTable,
-    RpsWordList,
+    ncbi_scans, s_place, word_count, RpsBuckets, RpsDiagonals, RpsHits, RpsTable, RpsWordList,
+    PLACE_BITS,
 };
 use super::x_pair;
 use super::RpsRows;
@@ -44,33 +44,13 @@ use crate::algorithm::pssm_search::rows::PssmRows;
 use crate::algorithm::pssm_search::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
 use crate::seqdb::rps::{RPS_BUCKET_SIZE, RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
 
-/// One entry of the diagonal table (`DiagStruct`: a 31-bit signed `last_hit` and a 1-bit
-/// `flag`), packed in a `u32` as NCBI's bit fields are. The table is a `Vec<u32>` so that a
-/// zeroed one comes from the allocator's zeroed pages (`vec![0u32; n]`, `calloc`), as NCBI's.
+/// The `flag` of an entry of the diagonal table (`DiagStruct`: a 31-bit signed `last_hit` and a
+/// 1-bit `flag`, a bit field; here a `u32`, so that a zeroed table comes from the allocator's zeroed
+/// pages (`vec![0u32; n]`, `calloc`), as NCBI's). `last_hit` is never negative here
+/// (`RpsDiagTable::first_offset`), so an entry without the flag is its `last_hit`.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
-trait RpsDiag {
-    fn last_hit(&self) -> i32;
-    fn flag(&self) -> bool;
-    fn set(&mut self, last_hit: i32, flag: bool);
-}
-
-impl RpsDiag for u32 {
-    #[inline(always)]
-    fn last_hit(&self) -> i32 {
-        ((*self << 1) as i32) >> 1
-    }
-
-    #[inline(always)]
-    fn flag(&self) -> bool {
-        *self >> 31 != 0
-    }
-
-    #[inline(always)]
-    fn set(&mut self, last_hit: i32, flag: bool) {
-        *self = (last_hit as u32 & 0x7fff_ffff) | (u32::from(flag) << 31);
-    }
-}
+const FLAG: u32 = 1 << 31;
 
 /// The diagonal table of one worker (`BLAST_DiagTable` of `ewp`): the entries of the range that it
 /// searches.
@@ -82,6 +62,13 @@ pub(crate) struct RpsDiagTable {
 }
 
 impl RpsDiagTable {
+    /// The offset of a zeroed table: NCBI's `window`, at which an entry 0 is no hit, and a word
+    /// more, so that no extension leaves an entry below 0. (A larger offset moves the entries that
+    /// it writes with it; after a clear NCBI's entries are `-window`, no hit either.)
+    fn first_offset(window: i32) -> i32 {
+        window + RPS_WORDSIZE as i32
+    }
+
     /// `length` entries that hold no hit, and their offset (`diag_offset`). A new table is
     /// allocated zeroed and not written (`BlastExtendWordNew`'s `calloc`).
     ///
@@ -89,7 +76,7 @@ impl RpsDiagTable {
     fn open(&mut self, length: usize, window: i32) -> (&mut [u32], i32) {
         if self.array.len() < length || self.window != window {
             self.array = vec![0u32; length];
-            self.offset = window;
+            self.offset = Self::first_offset(window);
             self.window = window;
         }
         (&mut self.array[..length], self.offset)
@@ -101,10 +88,8 @@ impl RpsDiagTable {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:102-104 (`s_BlastDiagClear`)
     fn exit(&mut self, subject_length: i32) {
         if self.offset >= i32::MAX / 4 {
-            self.offset = self.window;
-            for entry in &mut self.array {
-                entry.set(-self.window, false);
-            }
+            self.offset = Self::first_offset(self.window);
+            self.array.fill(0);
         } else {
             self.offset += subject_length + self.window;
         }
@@ -145,7 +130,7 @@ pub(crate) struct RpsWordParams<'a> {
 /// The sizes of a query's ranges, which its results do not depend on (tests read others).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RpsRangeSizes {
-    /// The entries of a range, a power of 2 of at least 2,048.
+    /// The entries of a range, a power of 2 from 2,048 to `2^PLACE_BITS`.
     pub(crate) entries: usize,
     /// The hits at which a worker stops its scan and reads them, where it may: what bounds the hits
     /// that it holds (by one word's more).
@@ -158,7 +143,7 @@ pub(crate) struct RpsRangeSizes {
 
 impl RpsRangeSizes {
     pub(crate) const SEARCH: Self = Self {
-        entries: 32 * RPS_BUCKET_SIZE,
+        entries: 1 << PLACE_BITS,
         pass_hits: 1 << 19,
         scan_hits: RPS_MAX_SCAN_HITS,
         section_words: 1 << 17,
@@ -387,7 +372,7 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     } else {
         first.max(0) as usize
     };
-    buckets.open(first_row..end_row, words);
+    buckets.open(first_row..end_row);
     // A worker that goes on with the next range of a query has the list of its words.
     let known = list.at == Some((query, range));
     let kept = !plan.shared && words <= sizes.section_words;
@@ -428,11 +413,12 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
 }
 
 /// The body of both word finders' loops on the hits of one block. `table` has the entries of the
-/// range, a power of 2 of them, its first one that of the diagonal `first`.
+/// range, a power of 2 of them, its first one that of the diagonal `first`. (A function of its own:
+/// the loop keeps its values in registers.)
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
-#[inline(always)]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn read_block<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     params: &RpsWordParams<'_>,
@@ -447,30 +433,44 @@ fn read_block<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     let wordsize = RPS_WORDSIZE as i32;
     let window = params.window;
     // Slice to `mask + 1` so that a masked place is statically in bounds.
-    let mask = table.len() - 1;
-    let table = &mut table[..=mask];
-    let entries = hits.entries;
-    let (q_base, s_base) = (hits.q_base as i32, hits.s_base as i32);
-    // `query_offset - subject_offset - first` is `q - s + diag_base`, and `subject_offset +
-    // diag_offset` is `s + s_diag_offset`.
-    let diag_base = q_base - s_base - first;
-    let s_diag_offset = diag_offset.wrapping_add(s_base);
+    let mask = table.len() as u32 - 1;
+    let table = &mut table[..=mask as usize];
+    // The entry of a hit at the segment's first offset.
+    let s_diag_offset = diag_offset as u32 + hits.s_base;
     // LOSAT_X_RPSPAIR: the extensions of `PAIR`, for the `xstats` line at exit (added once a
     // block; without the feature the count is not kept).
     let mut pairs = 0u64;
-    // An index loop (the slice iterator's step took six instructions per hit here).
-    let mut next = 0;
-    while next < entries.len() {
-        let hit = entries[next];
-        next += 1;
-        let q = q_place(hit) as i32;
-        let s = s_place(hit) as i32;
-        let entry = &mut table[(q - s + diag_base) as usize & mask];
-        let (query_offset, subject_offset) = (q_base + q, s_base + s);
-        if !TWO_HIT {
-            if s < entry.last_hit() - s_diag_offset {
+    for &hit in hits.entries {
+        let entry = &mut table[(hit & mask) as usize];
+        // `subject_offset + diag_offset`.
+        let now = s_place(hit) + s_diag_offset;
+        let last = *entry;
+        let first_end = if TWO_HIT {
+            if last & FLAG != 0 {
+                if now >= last & !FLAG {
+                    *entry = now;
+                }
                 continue;
             }
+            let diff = now.wrapping_sub(last) as i32;
+            if diff >= window {
+                *entry = now;
+                continue;
+            }
+            if diff < wordsize {
+                continue;
+            }
+            last as i32 - diag_offset + wordsize
+        } else {
+            if now < last {
+                continue;
+            }
+            0
+        };
+        let subject_offset = hits.s_base + s_place(hit);
+        let query_offset = hits.query_offset(hit, subject_offset, first) as i32;
+        let subject_offset = subject_offset as i32;
+        let (ungapped, last_off, extended) = if !TWO_HIT {
             let hit = pssm_extend_one_hit(
                 rows,
                 subject,
@@ -479,33 +479,8 @@ fn read_block<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
                 params.dropoff,
                 wordsize,
             );
-            if hit.ungapped_data.score >= params.cutoff {
-                init_hsps.push(RpsInitHsp {
-                    q_off: query_offset,
-                    s_off: subject_offset,
-                    ungapped: hit.ungapped_data,
-                });
-            }
-            entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, entry.flag());
-            continue;
-        }
-        if entry.flag() {
-            if s + s_diag_offset < entry.last_hit() {
-                continue;
-            }
-            entry.set(s + s_diag_offset, false);
+            (hit.ungapped_data, hit.s_last_off, true)
         } else {
-            // `last_hit - diag_offset` less the segment's first offset.
-            let last_hit = entry.last_hit() - s_diag_offset;
-            let diff = s - last_hit;
-            if diff >= window {
-                entry.set(s + s_diag_offset, entry.flag());
-                continue;
-            }
-            if diff < wordsize {
-                continue;
-            }
-            let first_end = s_base + last_hit + wordsize;
             let hit = if PAIR {
                 pairs += 1;
                 x_pair::extend_pair(
@@ -527,19 +502,21 @@ fn read_block<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
                     wordsize,
                 )
             };
-            if hit.ungapped_data.score >= params.cutoff {
-                init_hsps.push(RpsInitHsp {
-                    q_off: query_offset,
-                    s_off: subject_offset,
-                    ungapped: hit.ungapped_data,
-                });
-            }
-            if hit.right_extend {
-                entry.set(hit.s_last_off - (wordsize - 1) + diag_offset, true);
-            } else {
-                entry.set(s + s_diag_offset, entry.flag());
-            }
+            (hit.ungapped_data, hit.s_last_off, hit.right_extend)
+        };
+        if ungapped.score >= params.cutoff {
+            init_hsps.push(RpsInitHsp {
+                q_off: query_offset,
+                s_off: subject_offset,
+                ungapped,
+            });
         }
+        *entry = if extended {
+            // (The one-hit finder has no flag.)
+            (last_off - (wordsize - 1) + diag_offset) as u32 | if TWO_HIT { FLAG } else { 0 }
+        } else {
+            now
+        };
     }
     if PAIR {
         x_pair::count(pairs);

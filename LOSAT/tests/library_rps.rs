@@ -319,7 +319,9 @@ fn a_masked_query_has_the_identities_of_the_rows() {
     // Seq-align (NCBI's `db.rps.mini.lcm.6` and `db.rps.of8.lcm`).
     let tk = expected
         .iter()
-        .find(|hsp| hsp.query_id.as_bytes() == b"tk_lc" && hsp.subject_id.as_bytes().ends_with(b"101"))
+        .find(|hsp| {
+            hsp.query_id.as_bytes() == b"tk_lc" && hsp.subject_id.as_bytes().ends_with(b"101")
+        })
         .expect("the hit of tk_lc in CDD|101");
     assert_eq!(tk.num_ident, 190);
     let seqalign = String::from_utf8(case.cli("8", &[]).stdout).unwrap();
@@ -398,11 +400,56 @@ fn the_threads_change_nothing() {
     for threads in ["0", "4", "0"] {
         let other = of(threads);
         for (report, expected) in other.reports.iter().zip(&one.reports) {
-            assert!(report.bytes == expected.bytes, "{threads} {}", report.outfmt);
+            assert!(
+                report.bytes == expected.bytes,
+                "{threads} {}",
+                report.outfmt
+            );
         }
         assert_eq!(other.hsps, one.hsps, "{threads}");
         assert_eq!(other.query_stats, one.query_stats, "{threads}");
     }
+}
+
+/// Two calls at the same time, and one after a call that failed, give what each gives alone.
+#[test]
+fn the_calls_share_nothing() {
+    let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
+    let formats = ["6", "11", "0"];
+    let options = &["-num_threads", "2"];
+    let cases = [
+        Case::new("q40.faa", databases.name("rps_mini"), options),
+        Case::new(
+            "mask.faa",
+            databases.name("rps_mini3v"),
+            &["-lcase_masking"],
+        ),
+    ];
+    let call = |case: &Case| {
+        let (records, search) = case.read();
+        run_collect(&search, records.database(&case.db), &formats).unwrap()
+    };
+    let alone = [call(&cases[0]), call(&cases[1])];
+    let same = |ours: &losat::api::Outcome, expected: &losat::api::Outcome| {
+        for (report, expected) in ours.reports.iter().zip(&expected.reports) {
+            assert!(report.bytes == expected.bytes, "{}", report.outfmt);
+        }
+        assert_eq!(ours.hsps, expected.hsps);
+        assert_eq!(ours.query_stats, expected.query_stats);
+        assert_eq!(ours.diagnostics, expected.diagnostics);
+    };
+    std::thread::scope(|scope| {
+        for (case, expected) in cases.iter().zip(&alone) {
+            let (call, same) = (&call, &same);
+            scope.spawn(move || {
+                for _ in 0..3 {
+                    same(&call(case), expected);
+                }
+            });
+        }
+    });
+    Case::new("mask.faa", databases.name("nosuch"), &[]).check_failure("6");
+    same(&call(&cases[0]), &alone[0]);
 }
 
 /// Batches of one query each (`BATCH_SIZE=1`) against the whole search under the same variable,
@@ -439,46 +486,46 @@ fn the_batches_child() {
         for options in [&["-lcase_masking"][..], &["-parse_deflines"]] {
             // xoj.faa has query messages.
             for query in ["mask.faa", "xoj.faa", "q40.faa"] {
-                let case = Case::new(query, databases.name(db), options);
-                let context = case.context();
-                let (records, search) = case.read();
-                let name = case.query_path();
-                let inputs = records.database(&case.db).named(&name, "ignored");
-                let whole = run_collect(&search, inputs, &["6"]).unwrap();
-                let mut report = Vec::new();
-                let mut diagnostics = Vec::new();
-                run(
-                    &search,
-                    inputs,
-                    &mut [("6", &mut report)],
-                    &mut diagnostics,
-                )
-                .unwrap();
-                assert!(report == whole.reports[0].bytes, "{context}");
-                assert_eq!(diagnostics, whole.diagnostics, "{context}");
-                let (mut hsps, mut stats, mut messages, mut batches) =
-                    (Vec::new(), Vec::new(), Vec::new(), 0);
-                diagnostics.clear();
-                for batch in run_batches(&search, inputs).unwrap() {
-                    let batch = batch.unwrap();
-                    batches += 1;
-                    hsps.extend(batch.hsps);
-                    stats.extend(batch.query_stats);
-                    messages.extend(batch.query_messages);
-                    diagnostics.extend(batch.diagnostics);
-                }
-                assert!(batches > 1, "{context}: {batches} batches");
-                assert_eq!(hsps, whole.hsps, "{context}");
-                assert_eq!(stats, whole.query_stats, "{context}");
-                assert_eq!(messages, whole.query_messages, "{context}");
-                assert_eq!(
-                    String::from_utf8_lossy(&diagnostics),
-                    String::from_utf8_lossy(&whole.diagnostics),
-                    "{context}"
-                );
+                check_batches(&Case::new(query, databases.name(db), options));
             }
         }
     }
+    // Every batch checks the database's frequency ratios: the warning comes once.
+    databases.remove("rps_mini.freq");
+    check_batches(&Case::new("mask.faa", databases.name("rps_mini"), &[]));
+}
+
+/// The batches of `run_batches`, one after the other, are the whole search.
+fn check_batches(case: &Case) {
+    let context = case.context();
+    let (records, search) = case.read();
+    let name = case.query_path();
+    let inputs = records.database(&case.db).named(&name, "ignored");
+    let whole = run_collect(&search, inputs, &["6"]).unwrap();
+    let mut report = Vec::new();
+    let mut diagnostics = Vec::new();
+    run(&search, inputs, &mut [("6", &mut report)], &mut diagnostics).unwrap();
+    assert!(report == whole.reports[0].bytes, "{context}");
+    assert_eq!(diagnostics, whole.diagnostics, "{context}");
+    let (mut hsps, mut stats, mut messages, mut batches) = (Vec::new(), Vec::new(), Vec::new(), 0);
+    diagnostics.clear();
+    for batch in run_batches(&search, inputs).unwrap() {
+        let batch = batch.unwrap();
+        batches += 1;
+        hsps.extend(batch.hsps);
+        stats.extend(batch.query_stats);
+        messages.extend(batch.query_messages);
+        diagnostics.extend(batch.diagnostics);
+    }
+    assert!(batches > 1, "{context}: {batches} batches");
+    assert_eq!(hsps, whole.hsps, "{context}");
+    assert_eq!(stats, whole.query_stats, "{context}");
+    assert_eq!(messages, whole.query_messages, "{context}");
+    assert_eq!(
+        String::from_utf8_lossy(&diagnostics),
+        String::from_utf8_lossy(&whole.diagnostics),
+        "{context}"
+    );
 }
 
 /// `run_to_file`: outfmt 13 and 14 write their side files as the command line does.
@@ -562,7 +609,11 @@ fn the_inputs_and_options_of_other_programs_are_refused() {
     assert!(text.contains("subject"), "{text}");
 
     // An option that the program does not have, a value it refuses: not `-subject`'s error.
-    for options in [&["-bogus", "1"][..], &["-evalue", "x"], &["-matrix", "PAM30"]] {
+    for options in [
+        &["-bogus", "1"][..],
+        &["-evalue", "x"],
+        &["-matrix", "PAM30"],
+    ] {
         let case = Case::new("mask.faa", databases.name("rps_mini"), options);
         let error = validate(case.program, options).unwrap_err();
         let text = String::from_utf8(case.cli("6", &[]).stderr).unwrap();
@@ -582,12 +633,14 @@ fn the_inputs_and_options_of_other_programs_are_refused() {
         records.database(&case.db).phi_pattern(b"ID x\nPA A.\n"),
     ] {
         let error = run_collect(&search, inputs, &["6"]).unwrap_err();
-        assert!(
-            error.to_string().contains(case.program.name()),
-            "{error}"
-        );
+        assert!(error.to_string().contains(case.program.name()), "{error}");
     }
-    for option in ["-import_search_strategy", "-export_search_strategy", "-in_pssm", "-db"] {
+    for option in [
+        "-import_search_strategy",
+        "-export_search_strategy",
+        "-in_pssm",
+        "-db",
+    ] {
         let error = validate(case.program, &[option, "x"]).unwrap_err();
         assert!(matches!(error, Error::Argv(_)), "{option}: {error}");
         assert!(error.to_string().contains(option), "{option}: {error}");

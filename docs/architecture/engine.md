@@ -155,7 +155,7 @@ the diagram leaves out also close the cycle: `core` → `common` (`GapEditOp`), 
 | `tblastn` | `TblastnArgs::run` | `run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | |
 | `tblastx` | `blast_engine::run` | `run_local`, `run_local_database` | `lookup/` is the protein word lookup that the other protein programs also use |
 | `psiblast` | `psiblast::run` → `blastp::run` | through `api` as `Program::Psiblast` | PSSM build and files, rounds, `-in_pssm` |
-| `rpsblast` | `rpsblast::run` → `blastp::run` | none | arguments only |
+| `rpsblast` | `rpsblast::run` → `blastp::run` | the library: through `api` as `Program::Rpsblast`, databases only; LOSAT Web: none | arguments only |
 | `pssm_search` | none | none | the search of a query given as a PSSM, reached from blastp's hooks |
 | `rps_search` | none | none | the search of a profile database, reached from blastp's hooks |
 | `common` | none | none | `-db` glue (`database.rs`), masks, tabular helpers, chaining |

@@ -135,9 +135,7 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<Batc
             }
             None => QueryBatchSizes::of_subjects(args, inputs.lengths(Role::Subject))?,
         },
-        Commands::Blastp(_) | Commands::Rpsblast(_) => {
-            BatchSizes::Fixed(query_batch_size(10000)?)
-        },
+        Commands::Blastp(_) | Commands::Rpsblast(_) => BatchSizes::Fixed(query_batch_size(10000)?),
         Commands::Tblastn(_) => BatchSizes::Fixed(query_batch_size(20000)?),
         Commands::Tblastx(args) => crate::algorithm::tblastx::blast_engine::library_batch_sizes(
             args,

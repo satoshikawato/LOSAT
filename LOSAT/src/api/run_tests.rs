@@ -56,6 +56,45 @@ fn groups_follow_the_hit_list_sizes() {
     assert_eq!(search_groups(&same, &[0, 6], None), vec![vec![0, 1]]);
 }
 
+// No NCBI counterpart: the command line writes one format per run.
+#[test]
+fn rpsblast_searches_its_two_identity_counts_apart() {
+    let groups = |program, options: &[&str], formats: &[&str]| {
+        let command = validate(program, options)
+            .unwrap()
+            .command_alone(Inputs::database(&[], "db"))
+            .unwrap();
+        let numbers: Vec<i32> = formats
+            .iter()
+            .map(|format| format.split(' ').next().unwrap().parse().unwrap())
+            .collect();
+        split_by_identities(&command, formats, search_groups(&command, &numbers, None))
+    };
+    let again = [
+        "0", "1", "2", "3", "4", "5", "6", "7", "13", "14", "15", "16", "18",
+    ];
+    let all = |formats: &[&str]| vec![(0..formats.len()).collect::<Vec<usize>>()];
+    assert_eq!(groups(Program::Rpsblast, &[], &again), all(&again));
+    let kept = ["6 qseqid", "7 delim=, std", "8", "9", "10", "12", "20"];
+    assert_eq!(groups(Program::Rpsblast, &[], &kept), all(&kept));
+    // The first format's search comes first, each in the call's order.
+    let mixed = ["8", "0", "6 qseqid", "6"];
+    assert_eq!(
+        groups(Program::Rpsblast, &[], &mixed),
+        vec![vec![0, 2], vec![1, 3]]
+    );
+    assert_eq!(groups(Program::Blastp, &[], &mixed), all(&mixed));
+    // After the split by the hit list sizes, which puts the tables first.
+    assert_eq!(
+        groups(
+            Program::Rpsblast,
+            &["-num_alignments", "1"],
+            &["0", "6", "8"]
+        ),
+        vec![vec![1], vec![2], vec![0]]
+    );
+}
+
 // The archive that shares the search of a psiblast call with rounds, or with one round that saves
 // its PSSM, fails alone (`FormatRefusal::FailsAlone`: the engine stops it where its own run may
 // differ, and the call goes on with the other formats), and any other archive of one round keeps

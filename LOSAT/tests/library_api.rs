@@ -498,7 +498,8 @@ const RANGE_CASES: &[Case] = &[
 ];
 
 /// Every typed column of the HSP records, in the order of `check_columns`.
-pub(crate) const COLUMNS: &str = "6 length nident positive mismatch gapopen gaps qlen slen qstart qend \
+pub(crate) const COLUMNS: &str =
+    "6 length nident positive mismatch gapopen gaps qlen slen qstart qend \
      sstart send qframe sframe sstrand score bitscore evalue qaccver saccver pident";
 
 /// One row of `COLUMNS` against the record of its HSP.
@@ -5893,7 +5894,11 @@ fn cli_output(program: &str, words: &[&str]) -> std::process::Output {
 /// (`"losat"`), or the reader's error of a file that does not open (`read_input_file`: an
 /// `Error::Input` of NCBI's `Command line argument error: `) without its last newlines
 /// (`"reader"`); `None` when none gives it.
-pub(crate) fn failure_rule(stderr: &[u8], diagnostics: &[u8], error: &Error) -> Option<&'static str> {
+pub(crate) fn failure_rule(
+    stderr: &[u8],
+    diagnostics: &[u8],
+    error: &Error,
+) -> Option<&'static str> {
     let tail = stderr.strip_prefix(diagnostics)?;
     if tail == error.message() {
         Some("ncbi")

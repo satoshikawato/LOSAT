@@ -2492,7 +2492,7 @@ fn no_alignment_sets(
 pub(crate) fn rps_counts_again(app: BlastpApp, outfmt: impl AsRef<[u8]>) -> bool {
     use crate::blastinput::app::{parse_formatting_string, ReportFormat};
     let outfmt = outfmt.as_ref();
-    tabular::custom_tabular_spec(outfmt, app).is_none()
+    super::tabular::custom_tabular_spec(outfmt, app).is_none()
         && !parse_formatting_string(outfmt)
             .ok()
             .and_then(|choice| ReportFormat::from_number(choice.number))
@@ -5510,10 +5510,7 @@ fn before_database(
 
 /// What follows the opening of the database, for the callers of `before_database`: rpsblast's
 /// `-num_threads 0` is one thread for each volume of the database.
-fn after_database(
-    resolved: &mut ResolvedBlastpArgs,
-    database: Option<&database::BlastpDatabase>,
-) {
+fn after_database(resolved: &mut ResolvedBlastpArgs, database: Option<&database::BlastpDatabase>) {
     if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database) {
         if rps.auto_threads {
             resolved.num_threads = rps_hooks::volume_count(database);

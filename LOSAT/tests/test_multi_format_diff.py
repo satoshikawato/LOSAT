@@ -1038,13 +1038,29 @@ class NotRunTests(unittest.TestCase):
                                    f"deltablast ({diff.NOT_RUN_PROGRAM})": 1})
         self.assertIn(f"blastp ({diff.NOT_RUN_PROCESS}): 1", diff.summary([], skipped, 0))
 
+    def test_a_program_that_the_mode_leaves_out_is_counted(self):
+        # LOSAT Web's modes search with every program of the library but rpsblast and rpstblastn:
+        # their rows are counted. A program that `--programs` leaves out is not.
+        rows = [{**self.ROW, "row_id": f"db.x76.{program}.f0", "program": program, "extra_args": "", "covers": ""}
+                for program in ("rpsblast", "rpstblastn", "deltablast", "blastp", "blastx")]
+        with mock.patch.object(diff.fixtures, "read_manifest", return_value=({}, rows)):
+            cases, skipped = diff.manifest_cases({}, {"blastp"}, known=diff.WEB_PROGRAMS)
+            _, library = diff.manifest_cases({}, {"blastp"})
+        self.assertEqual([case.program for case in cases], ["blastp"])
+        refused = {f"deltablast ({diff.NOT_RUN_PROGRAM})": 1}
+        self.assertEqual(skipped, {f"rpsblast ({diff.NOT_RUN_WEB})": 1,
+                                   f"rpstblastn ({diff.NOT_RUN_WEB})": 1, **refused})
+        self.assertEqual(library, refused)
+        self.assertIn(f"rpsblast ({diff.NOT_RUN_WEB}): 1", diff.summary([], skipped, 0))
+
     def test_the_rps_cells_mix_the_two_identity_counts(self):
         for program in ("rpsblast", "rpstblastn"):
             cases, skipped = diff.manifest_cases({}, {program}, None)
             self.assertTrue(cases)
             self.assertNotIn(f"{program} ({diff.NOT_RUN_PROGRAM})", skipped)
             for case in cases:
-                self.assertEqual([one for one in diff.RPS_COUNT_LISTS if one not in case.lists], [], case.stem)
+                missing = [one for one in diff.RPS_COUNT_LISTS if one not in case.lists]
+                self.assertEqual(missing, [], case.stem)
 
     def test_the_split_record_cells_run_the_record_set_lists(self):
         # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells run the lists whose throw answers give two record sets,

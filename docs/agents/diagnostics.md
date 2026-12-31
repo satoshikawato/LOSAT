@@ -1736,7 +1736,7 @@ Rebuilding less:
   threads with `LOSAT_X_BNHANDANY`, see its entry; by one fixed thread, the owner, with its `=0`), at most
   2 blocks per thread past the last one handed over (16 with `LOSAT_X_BNDBWIDE`; `blastn/blast_engine/x_db_stream.rs`, exactness argument in its header; the driver is
   `x_bnstream::search_in_order`, that of the `-subject` path's `LOSAT_X_BNSTREAM`, here with its `assist`: a thread
-  that waits for room in the window, or with `LOSAT_X_BNHANDANY=0` the owner for the next block, runs the pool's
+  that waits for room in the window, or the one that hands over for the next block, runs the pool's
   pending jobs first, such as the chunks of a long sequence that another thread's search hands out). The blocks are
   listed 65,536 at a time. Without
   it the stage searches rounds of 8 blocks per thread and merges a round's results when the whole round is searched,
@@ -1937,9 +1937,10 @@ Rebuilding less:
   cycles and 8 MiB more than with `=0` at 16 threads); another thread takes it only where that
   can open an item: when it finds the window full, or after an item it claimed half a window past the last item
   handed over while the window does not reach the last item. The thread that holds it when no item is left hands over
-  the rest, so a pass that fits in its window (a database of a few blocks) is handed over by its caller alone. A thread with no item to claim runs a
-  pending job of the pool (also on the `-subject` path, whose `=0` loop runs none), else sleeps until
-  there is an item to claim (woken by the thread that hands over, once for a run of results that are
+  the rest, so a pass that fits in its window (a database of a few blocks) is handed over by its caller alone, unless
+  the waiting bytes narrow the window (`LOSAT_X_BNDBWIDE`; never at 2 blocks per thread or fewer). A thread with no
+  item to claim runs a pending job of the pool (also on the `-subject` path, whose `=0` loop runs none), else sleeps
+  until there is an item to claim (woken by the thread that hands over, once for a run of results that are
   there or at half an open window, not after each of them; 20 us doubling to 1 ms without a wakeup;
   the same wait, `std::thread::park_timeout`, in native builds and in the threaded Wasm module, where std
   waits on a futex with a timeout and not through WASI's `poll_oneoff`); a thread with no item left

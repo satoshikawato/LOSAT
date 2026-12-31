@@ -485,7 +485,7 @@ impl SubjectPasses<'_> {
     /// threads search all subjects of the batch and then hand them over, or, with
     /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones
     /// (with `LOSAT_X_BNHANDANY`, one of the threads hands over the results that are there; only
-    /// the one that holds the hand-over waits for the others' last results); the hand-over searches a subject again on the
+    /// that one waits for the others' last results); the hand-over searches a subject again on the
     /// one-thread diagonal table when a worker's search of it made other decisions
     /// (`OrdinalOwner::search_again`).
     fn search_subjects<const UNGAPPED: bool>(

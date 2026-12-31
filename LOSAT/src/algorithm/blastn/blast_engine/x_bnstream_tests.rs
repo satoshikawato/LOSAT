@@ -793,12 +793,13 @@ fn hand_any_a_nested_parallel_call_in_every_participant_does_not_hang() {
 }
 
 // No owner waits for the slow first item: the thread that searched the other item finds none
-// left, leaves the pass and, a free worker of the pool, runs the chunks that the slow item's
-// search hands out (without `assist`; with `=0` the owner, when it is not the thread of item 0,
+// left and runs the chunks that the slow item's search hands out: as a free worker of the pool, for
+// it leaves the pass, or, where it calls the pass and so holds the hand-over, as pending jobs
+// (without `assist`; with `=0` the owner, when it is not the thread of item 0,
 // spins and runs none). The first chunk holds until another thread has run a chunk (`Signal`);
 // the wait gives up after a minute, and the assertion fails instead of the test hanging.
 #[test]
-fn hand_any_a_thread_with_no_item_left_leaves_the_pass() {
+fn hand_any_a_thread_with_no_item_left_helps_the_slow_item() {
     use rayon::prelude::*;
     use std::collections::HashSet;
     for _ in 0..4 {
@@ -1192,9 +1193,10 @@ fn a_run_of_results_wakes_the_sleepers_once() {
 // EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a thread that finds no room to claim is
 // counted as waiting until its next item. Two threads, a window of one item: item 0's search ends
 // once the other thread is counted; either thread hands item 0 over (the one that waits may still be
-// spinning) and stays there until the other has claimed item 1, whose search ends once no thread is
-// counted. Catches a thread that sleeps without the count (no hand-over wakes it) and a count that
-// stays (every hand-over wakes).
+// spinning) and stays there until the other has claimed item 1. That thread then holds the hand-over
+// with no item left: it is counted, sleeps, and is the only one counted while item 1 is searched.
+// Catches a thread that sleeps without the count (no hand-over wakes it) and a count that stays
+// (every hand-over wakes).
 #[test]
 fn a_thread_counts_as_waiting_until_its_next_item() {
     use crate::utils::thread_wait_tests::wait_for;
@@ -1207,7 +1209,9 @@ fn a_thread_counts_as_waiting_until_its_next_item() {
             wait_for(|| waiting() == 1, "the other thread counted as waiting");
         } else {
             started_1.store(true, Ordering::SeqCst);
-            wait_for(|| waiting() == 0, "no thread counted during item 1");
+            let asleep = || shared.sleepers.0.load(Ordering::SeqCst) == 1;
+            wait_for(asleep, "the holder's sleep");
+            assert_eq!(waiting(), 1, "the holder alone is counted during item 1");
         }
     };
     let mut handed = Vec::new();

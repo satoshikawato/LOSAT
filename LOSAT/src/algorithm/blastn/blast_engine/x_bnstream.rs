@@ -30,9 +30,10 @@
 //! thread an item to claim: where it finds the window full, or, while the window does not reach the
 //! last item, after an item it claimed half a window ahead (`Window::hands_over`). The thread that
 //! holds it when no item is left hands over the rest. With 336,000 short subjects the hit lists went
-//! from core to core for every one of them; with a first holder left to chance they grew in the heap
-//! of another thread in every pass, and in a pass that fits in its window (a database of a few
-//! blocks) in the heaps of several threads. Every thread runs the loop of the helpers
+//! from core to core for every one of them. With a first holder left to chance they grew in the heap
+//! of another thread in every pass. Where a thread also took the hand-over with no item left, or
+//! half a window ahead in a window that held every item (a database of a few blocks), they grew in
+//! the heaps of several threads in one pass. Every thread runs the loop of the helpers
 //! (`Window::participant`):
 //! a thread with no item to claim runs a pending job of the pool whatever `assist` says, else
 //! sleeps until the window moves (`Window::sleep`: the thread that hands items over wakes it, once
@@ -74,7 +75,8 @@ use crate::utils::xahead::Padded;
 /// to be handed over. Past `floor` items after the last one handed over, an item is claimed only
 /// while `waiting_bytes` (kept by the caller) is at most `max_bytes`. The item at the start of the
 /// window is always within `floor`, so it is always claimed and handed over (by the owner, or
-/// with LOSAT_X_BNHANDANY by a thread that finds the window full, if none did before).
+/// with LOSAT_X_BNHANDANY by a thread that finds the window full, if none did before, or with no
+/// item left by the thread that holds the hand-over).
 pub(super) struct WaitingBound<'a> {
     pub(super) floor: usize,
     pub(super) waiting_bytes: &'a AtomicUsize,
@@ -104,7 +106,8 @@ struct Window<'a, R> {
     /// pool; at first the thread that calls the pass, `drive`), with which it stays (`hands_over`).
     holder: Padded<AtomicUsize>,
     /// LOSAT_X_BNHANDANY: advances whenever a sleeping thread may find something new (an item to
-    /// claim or none left, `wake_for_items`, or a failed search).
+    /// claim or none left, `wake_for_items`, a last result for the holder of the hand-over,
+    /// `wake_holder`, or a failed search).
     wakes: Padded<AtomicUsize>,
     /// LOSAT_X_BNHANDANY: the threads of the pass between a look that found no item to claim, or a
     /// pending job they ran in place of an item, and their next item (`participant`): while there
@@ -375,14 +378,16 @@ impl<'a, R> Window<'a, R> {
 
     /// LOSAT_X_BNHANDANY: whether thread `me` of the pass, which has just stored the result of item
     /// `i`, claimed when `handed` items were handed over, looks for results to hand over now: the
-    /// hand-over stays with the thread that held it last, as it did with the owner, so that what `hand_over` keeps (the hit lists, and the freed lists of the other threads) stays in
-    /// one core's cache, and every pass starts with the thread that calls it, so that they grow in
-    /// that thread's heap first; another thread takes it when it claimed half a window or more ahead
-    /// (the holder searches a long item), and any thread that finds the window full does before it
-    /// waits (`participant`). Both make room for the items past the window; once it reaches the last
-    /// item a hand-over opens none, so the holder keeps it to the end of the pass (`leaves`), and a
-    /// pass that fits in its window is handed over by its caller. It reads no line that is written for
-    /// every item.
+    /// hand-over stays with the thread that held it last, as it did with the owner, so that what
+    /// `hand_over` keeps (the hit lists, and the freed lists of the other threads) stays in one core's
+    /// cache, and every pass starts with the thread that calls it, so that they grow in that thread's
+    /// heap first; another thread takes it when it claimed half a window or more ahead (the holder
+    /// searches a long item), and any thread that finds the window full does before it waits
+    /// (`participant`). Both make room for the items past the window. Once the window reaches the last
+    /// item a hand-over opens none, unless the waiting bytes narrow the window (`WaitingBound`; a
+    /// thread then finds it full), so the holder keeps it to the end of the pass (`leaves`), and a pass
+    /// that fits in a window which no bytes narrow is handed over by its caller alone. It reads no line
+    /// that is written for every item.
     fn hands_over(&self, me: usize, i: usize, handed: usize) -> bool {
         self.holder.0.load(Ordering::Relaxed) == me
             || (i - handed >= (self.window / 2).max(1) && handed + self.window < self.n)
@@ -409,20 +414,21 @@ impl<'a, R> Window<'a, R> {
 
     /// LOSAT_X_BNHANDANY: called by thread `me` of the pass after it stored a result
     /// (`hands_over`), found the window full, or holds the hand-over with no item left. While the
-    /// result at the start of the window is there, it takes the hand-over (if another thread holds it, that thread hands this result
-    /// over) and hands over the results in item order while they are there, as the owner did, and
-    /// looks again after letting go. Whether it handed one over.
+    /// result at the start of the window is there, it takes the hand-over (if another thread holds it,
+    /// that thread hands this result over) and hands over the results in item order while they are
+    /// there, as the owner did, and looks again after letting go. Whether it handed one over.
     ///
     /// No result is left behind: with no item left the holder calls this until every item is handed
     /// over (`leaves`), and before that a thread that finds the window full calls it, whoever holds
-    /// the hand-over. Such a thread does not sleep beside a result it stored that nobody hands over:
-    /// it stores its result (`ready`), then a sequentially consistent fence, then reads `handed` and
-    /// `ready` and tries `handing` (a sequentially consistent swap); the holder lets go of `handing` (a sequentially consistent store), then
-    /// reads `handed` and `ready` again. If the storing thread found `handing` held and the holder
-    /// read `ready` before the store, the holder's read would precede the fence, the fence the
-    /// failed swap, the swap the holder's letting go, and that the holder's read, in the single
-    /// order of sequentially consistent operations: a cycle. The same holds for a thread that read
-    /// `handed` before the holder moved it to the stored item.
+    /// the hand-over. Such a thread does not sleep beside a result it stored that nobody hands
+    /// over: it stores its result (`ready`), then a sequentially consistent fence, then reads
+    /// `handed` and `ready` and tries `handing` (a sequentially consistent swap); the holder lets
+    /// go of `handing` (a sequentially consistent store), then reads `handed` and `ready` again. If
+    /// the storing thread found `handing` held and the holder read `ready` before the store, the
+    /// holder's read would precede the fence, the fence the failed swap, the swap the holder's
+    /// letting go, and that the holder's read, in the single order of sequentially consistent
+    /// operations: a cycle. The same holds for a thread that read `handed` before the holder moved
+    /// it to the stored item.
     fn hand_over_ready(
         &self,
         me: usize,
@@ -537,8 +543,8 @@ impl<'a, R> Window<'a, R> {
     /// it does so whoever held the hand-over, looks again for `X_FULL_TURNS` turns where the window is
     /// a source, then runs a pending job of the pool, else sleeps until the window moves; it leaves
     /// when no item is left, or when a search or a hand-over failed; the thread that holds the
-    /// hand-over then waits in the same way for the results of the others and hands them over
-    /// (`leaves`). EXPERIMENT (LOSAT_X_BNUNITS,
+    /// hand-over then gives its search state back, waits in the same way for the results of the others
+    /// and hands them over (`leaves`). EXPERIMENT (LOSAT_X_BNUNITS,
     /// stage D1): with the batch's registry it also runs a pending job before it claims an item while
     /// a subject's chunk claims have a claimant job spawned and not yet started
     /// (`XUnits::claims_open`), and sleeps on the registry's wakeup.
@@ -601,7 +607,11 @@ impl<'a, R> Window<'a, R> {
                     self.wake_holder();
                     return;
                 }
-                Claim::Full | Claim::Done => {
+                claim @ (Claim::Full | Claim::Done) => {
+                    if matches!(claim, Claim::Done) {
+                        // (it searches no item of this pass again)
+                        state = None;
+                    }
                     if self.hand_over_ready(me, hand_over) {
                         continue;
                     }

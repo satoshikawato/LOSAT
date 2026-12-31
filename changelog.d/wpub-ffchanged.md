@@ -20,5 +20,4 @@
   its old size, so that IDs at its end were left out without a word.
 - npm package `losat`: a run can be told what the page read of a file (`DirectoryFile.blocks`, made with `blockMark`). `run`,
   `runTool` and `validateTool` then reject with a `RunFileChangedError`, whose `cause` is the browser's error where it gave
-  one, when the file has other bytes or cannot be read any more. A mark may be missing for a block that the page did not
-  read: `ToolRunResult.marks` gives those that the run made.
+  one, when the file has other bytes or cannot be read any more.

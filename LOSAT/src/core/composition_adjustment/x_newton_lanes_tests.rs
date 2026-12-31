@@ -297,10 +297,18 @@ fn x_newton_batch_returns_only_exact_input_matches() {
     let want = expected(&problems[..5]);
     prefetch(problems[..5].to_vec());
     let mut x = [0.0f64; NN];
-    // A different relative entropy (one ulp) misses.
+    // A relative entropy, a value of q or a probability one ulp away misses.
     let p = &problems[2];
-    let re = f64::from_bits(p.relative_entropy.to_bits() + 1);
-    assert_eq!(take(&mut x, &p.q[..], &p.row, &p.col, re), None);
+    let ulp = |value: f64| f64::from_bits(value.to_bits() + 1);
+    let (mut q, mut row, mut col) = (*p.q, p.row, p.col);
+    q[NN - 1] = ulp(q[NN - 1]);
+    row[N - 1] = ulp(row[N - 1]);
+    col[N - 1] = ulp(col[N - 1]);
+    let re = p.relative_entropy;
+    assert_eq!(take(&mut x, &p.q[..], &p.row, &p.col, ulp(re)), None);
+    assert_eq!(take(&mut x, &q, &p.row, &p.col, re), None);
+    assert_eq!(take(&mut x, &p.q[..], &row, &p.col, re), None);
+    assert_eq!(take(&mut x, &p.q[..], &p.row, &col, re), None);
     // Exact inputs hit once each, in any order.
     for i in [3usize, 0, 4, 1, 2] {
         let p = &problems[i];

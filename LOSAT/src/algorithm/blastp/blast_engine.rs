@@ -3976,7 +3976,8 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// (`RowBuildInputs::rows`; line RG item X7-2b, row `db.x7.ps.qloc.i2.f6`). The held
 /// letters of an HSP are those of the pair of its query (the call's, `BlastpHsp::q_idx`) and
 /// subject, as the tables read them (`batch_holder_ids`): PHI-BLAST's occurrence lists of a query
-/// are numbered by occurrence (line DBID hlb 2c, review rv2c S1).
+/// are numbered by occurrence (line DBID hlb 2c, review rv2c S1). A pair whose identities this
+/// recount changes shows a count that is not the hit's own (`EngineCounts::note_other`).
 ///
 /// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
@@ -4050,6 +4051,11 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
             if let Some(before) = recount_hsp::<PHI>(hsp, (query, subject), matrix, q_offset) {
                 if before != (hsp.num_ident, hsp.num_positives) {
                     engine_counts.keep((q_idx as u32, list_index as u32, hsp_index as u32), before);
+                }
+                // The count before is of the hit's own letters, but rpsblast's, which is the
+                // masked query's (`RpsSearchRun::recount_identities`).
+                if HAS_HELD && before.0 != hsp.num_ident {
+                    engine_counts.note_other(hsp.q_idx, hsp.s_idx);
                 }
             }
         }

@@ -56,7 +56,7 @@ pub struct Hsp {
     pub bit_score: f64,
     /// The engine's identities, which the Seq-align takes as its `num_ident`: the reports count
     /// those that they print on their rows, and read these where NCBI's read the Seq-align's (its
-    /// scores, and `nident` alone where they are 0).
+    /// scores).
     pub identity: usize,
     pub positive: usize,
     pub edit_script: Vec<GapEditOp>,

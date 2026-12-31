@@ -176,9 +176,7 @@ pub struct HspRecord {
     /// Smith-Waterman alignment of `-use_sw_tback` may start with some) are left out, also of
     /// `gap_open` and `gaps`.
     pub length: usize,
-    /// The columns of identical letters (`nident`). In rpsblast and rpstblastn also where their
-    /// tables print 0: a field list that reads nothing else of the alignment, for a query with
-    /// masked letters.
+    /// The columns of identical letters (`nident`).
     pub num_ident: usize,
     /// The columns of a positive score (`positive`): the identities in a nucleotide search,
     /// which has no scoring matrix, and in rpsblast and rpstblastn, whose tables have none either

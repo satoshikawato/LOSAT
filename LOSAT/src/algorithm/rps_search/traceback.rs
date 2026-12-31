@@ -202,7 +202,7 @@ pub(super) fn swap_roles(hsp_list: &mut BlastpHspList, query_length: impl Fn(i32
 /// count but the aligned sequences of their scope (the outfmt 0 `Identities`, the tabular
 /// `nident`, `pident` and `mismatch`), so the HSPs of a run whose writer prints the HSP's count
 /// (outfmt 0, the default outfmt 6 and 7) take these; a tabular report with a field list counts on
-/// its rows and keeps the traceback's count, which opens NCBI's alignment block for `nident`
+/// its rows and keeps the traceback's count, by which NCBI reads the subject for `nident` alone
 /// (`blastp::tabular::needs_rows`, `rps_hooks::rps_search`). The traceback's count stays with the
 /// HSP for its Seq-align's `num_ident` (`BlastpHsp::replace_num_ident`). The roles are
 /// swapped already (`swap_roles`: query offsets on the user query, subject offsets on the profile).

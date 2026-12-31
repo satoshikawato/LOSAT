@@ -26,6 +26,9 @@
 //! `tests/fixtures/db_search_long/phi_merge.*.out` (outfmt 6 and 0, `-subject` and `-db`, with
 //! and without `-sum_stats true`), frozen from official NCBI BLAST+ 2.17.0 (`PHI_MERGE_DIR=<dir>`
 //! keeps the inputs).
+//!
+//! The last test is of `nident` alone where the database holds a sequence with the query's
+//! generated id (LOSAT PR #2632).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -737,4 +740,77 @@ fn a_sequence_with_the_id_of_the_query_shows_the_querys_gis() {
     ];
     let table = ["-outfmt", "6 qseqid sseqid sallgi"];
     assert_eq!(run(&[&psiblast[..], &table].concat()), "p\tQuery_1\t0\n");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
+// `nident` alone in PHI-BLAST's tables, each made of the rows of one pattern occurrence:
+// `tests/db_search/hr2/phQ1` holds `lcl|Query_1`, the generated id of the call's first query (read
+// without `-parse_deflines`), with other letters, and `lcl|other1`. The scope finds the query for
+// `Query_1` in the reports of the first query alone, so the rows of each of its occurrences keep
+// NCBI's 0 there (two occurrences in `pq_m1.faa`; the second's row showed 295, the query against
+// itself), and the rows of the second query (`pq_12.faa`) show their hit's own count, as every row
+// of `other1`.
+#[test]
+fn nident_alone_keeps_the_0_of_a_found_query_in_every_occurrence_of_that_query() {
+    let rows = |queries: &str| -> Vec<(String, String, usize)> {
+        let output = losat()
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["psiblast", "-db", "tests/db_search/hr2/phQ1", "-query"])
+            .arg(format!("tests/db_search/multidb/{queries}"))
+            .args(["-phi_pattern", "tests/fixtures/phi/nglst.pat"])
+            .args(["-num_iterations", "1", "-num_threads", "1"])
+            .args(["-outfmt", "6 qseqid sseqid nident"])
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{queries}: {err}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let cells: Vec<&str> = line.split('\t').collect();
+                let count = cells[2].parse().unwrap();
+                (cells[0].to_string(), cells[1].to_string(), count)
+            })
+            .collect()
+    };
+    for (queries, first) in [("pq_m1.faa", "qm1"), ("pq_12.faa", "qp1")] {
+        let rows = rows(queries);
+        let found = |row: &&(String, String, usize)| row.0 == first && row.1 == "Query_1";
+        let others = rows.iter().filter(|row| !found(row)).count();
+        assert!(rows.iter().filter(found).count() >= 1, "{rows:?}");
+        assert!(others >= 2, "{rows:?}");
+        for row in &rows {
+            assert_eq!(row.2 == 0, found(&row), "{row:?} of {rows:?}");
+        }
+    }
+}
+
+// The query itself in the search set, read with `-parse_deflines`: the scope finds the query for the
+// hit's id, whose letters are the hit's own, so `nident` alone shows the count that the table with
+// `pident` shows (NCBI: 0).
+#[test]
+fn nident_alone_counts_the_hit_of_a_query_on_itself() {
+    let counts = |fields: &str| -> Vec<usize> {
+        let tk = "tests/fasta/psiblast/tk.faa";
+        let output = losat()
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["psiblast", "-query", tk, "-subject", tk, "-parse_deflines"])
+            .args(["-phi_pattern", "tests/fixtures/phi/ploop.pat"])
+            .args(["-num_iterations", "1", "-num_threads", "1", "-outfmt"])
+            .arg(format!("6 qseqid sseqid nident{fields}"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{err}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| line.split('\t').nth(2).unwrap().parse().unwrap())
+            .collect()
+    };
+    let alone = counts("");
+    assert!(alone.first().is_some_and(|&count| count > 0), "{alone:?}");
+    assert_eq!(alone, counts(" pident"));
 }

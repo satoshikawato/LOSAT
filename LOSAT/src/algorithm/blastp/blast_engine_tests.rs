@@ -4039,6 +4039,30 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+    // The count is of the holder's letters and another than the hit's own: the custom tables ask for
+    // the pair (`TabularSpec::keeps_engine_count`), also in PHI-BLAST, whose engine counts keep
+    // nothing. A recount on letters that give the count that the hit had notes no pair.
+    assert!(engine_counts.shows_other(0, 0) && !engine_counts.shows_other(0, 1));
+    let mut recounted_from = |num_ident: usize| {
+        let list = hit_lists[0].as_mut().unwrap();
+        list.hsplist_array[0].hsps[0].num_ident = num_ident;
+        let mut engine_counts = super::super::seqalign::EngineCounts::of_call(true);
+        recount_shown_identities::<true, true>(
+            &mut hit_lists,
+            ShownQueries {
+                records: &queries,
+                bioseq: None,
+                phi_shown: &[],
+            },
+            ShownSubjects::Records(&subjects),
+            ScoringMatrix::Blosum62,
+            (false, Some((&held, &query_offsets))),
+            &mut engine_counts,
+        );
+        assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 0);
+        engine_counts.shows_other(0, 0)
+    };
+    assert!(recounted_from(2) && !recounted_from(5));
 }
 
 // The holders' letters reach as far as every reader of an HSP reads them

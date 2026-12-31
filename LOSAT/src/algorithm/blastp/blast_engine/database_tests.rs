@@ -48,11 +48,11 @@ fn holds_non_residue_byte_gives_the_value_of_the_byte_by_byte_test() {
                 let bytes: Vec<u8> = (0..length)
                     .map(|_| {
                         let r = random.next();
-                        if gap_every != 0 && r % gap_every == 0 {
+                        if gap_every != 0 && r.is_multiple_of(gap_every) {
                             NCBISTDAA_GAP
-                        } else if r % 11 == 0 {
+                        } else if r.is_multiple_of(11) {
                             NCBISTDAA_O
-                        } else if r % 97 == 0 {
+                        } else if r.is_multiple_of(97) {
                             wrong.unwrap_or(1)
                         } else {
                             1 + (r % 25) as u8

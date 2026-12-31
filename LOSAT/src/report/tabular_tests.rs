@@ -2821,7 +2821,7 @@ fn row_counts_equal_the_loop_they_replaced() {
         let near: Vec<u8> = qrow
             .iter()
             .map(|&q| {
-                if rng.next() % 4 == 0 {
+                if rng.next().is_multiple_of(4) {
                     rng.pick(letters)
                 } else {
                     q

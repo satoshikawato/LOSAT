@@ -2,6 +2,10 @@ use super::*;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::matrix::{blosum62_score, ncbistdaa, BLASTAA_SIZE};
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1032-1114: the complement of the masks of one context, without the

@@ -69,7 +69,7 @@ fn random_denseg(rng: &mut Random, base: u64) -> Denseg {
 /// Masks inside, outside and across the ends of the row `lo..=hi`, adjacent, of one position, at
 /// its first position (column 0 or the row's first residue), with frames, added to `masks`.
 fn random_masks(rng: &mut Random, (lo, hi): (u64, u64), masks: &mut Vec<Mask>) {
-    // The rows are short: their lengths fit the generator's `u32`.
+    // The rows are short: their lengths fit `u32`.
     let mut below = |n: u64| rng.below(u32::try_from(n).unwrap());
     let lo = u32::try_from(lo).unwrap();
     for _ in 0..1 + below(4) {

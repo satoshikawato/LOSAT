@@ -4,7 +4,6 @@
 //! No NCBI counterpart: test plumbing (NCBI's own generator is `utils::random_gen`).
 
 /// One generator: its state and its step. The constructors name the step and take the seed.
-#[derive(Clone)]
 pub(crate) struct Random {
     state: u64,
     step: fn(&mut u64) -> u64,
@@ -69,9 +68,15 @@ impl Random {
         (self.step)(&mut self.state)
     }
 
-    /// The next number modulo `n`, in the type of `n`; 0 when `n` is 0.
-    pub(crate) fn below<N: Bound>(&mut self, n: N) -> N {
-        N::from_u64(self.next() % n.to_u64().max(1))
+    /// The next number modulo `n`, in the type of `n` (an integer type); 0 when `n` is 0.
+    pub(crate) fn below<N: TryInto<u64> + TryFrom<u64>>(&mut self, n: N) -> N {
+        let Ok(bound) = n.try_into() else {
+            panic!("a bound is not negative")
+        };
+        let Ok(number) = N::try_from(self.next() % bound.max(1)) else {
+            unreachable!("a number below a value of a type is one of the type")
+        };
+        number
     }
 
     /// `low` plus the next number modulo the count of the integers from `low` to `high`, both
@@ -85,7 +90,7 @@ impl Random {
         (self.next() >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    /// The value at the place [`Random::below`] gives for their count.
+    /// One of `values`: the one at `below(values.len())`.
     pub(crate) fn pick<T: Copy>(&mut self, values: &[T]) -> T {
         values[self.below(values.len())]
     }
@@ -95,26 +100,6 @@ impl Random {
         (0..length).map(|_| self.pick(values)).collect()
     }
 }
-
-/// The integer types of [`Random::below`]. A bound is not negative.
-pub(crate) trait Bound: Copy {
-    fn to_u64(self) -> u64;
-    fn from_u64(value: u64) -> Self;
-}
-
-macro_rules! bounds {
-    ($($integer:ty)*) => {$(
-        impl Bound for $integer {
-            fn to_u64(self) -> u64 {
-                u64::try_from(self).expect("a bound is not negative")
-            }
-            fn from_u64(value: u64) -> Self {
-                value.try_into().expect("the value is below a bound of its type")
-            }
-        }
-    )*};
-}
-bounds!(u8 u32 u64 usize i32 i64);
 
 /// The first numbers of each step, computed outside this file (Python, from the published
 /// definitions): a changed step would change the cases of every test that uses it.

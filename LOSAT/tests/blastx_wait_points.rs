@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 mod llvm_profile;
 
 use crate::support::temp::{expected_losat_bytes, home_and_worker_log};
-use crate::support::{losat, unique_dir};
+use crate::support::{clean, losat, unique_dir};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 const QUERY: &str = "tests/fasta/outfmt11/arch_bx_batches.fna";
@@ -453,6 +453,7 @@ fn size_limit_run(
     let so = dir.path().join("so");
     let stderr = dir.path().join("err");
     let mut command = Command::new("sh");
+    clean(&mut command);
     command
         .arg("-c")
         .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)

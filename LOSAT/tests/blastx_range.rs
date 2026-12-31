@@ -9,7 +9,9 @@
 //! batches before); and that a range goes with every format but those NCBI's formatting handler
 //! refuses.
 
-use crate::support::{argument, fasta, losat, scratch, test_file, LosatCommand, Run};
+#[cfg(feature = "parallel")]
+use crate::support::fasta;
+use crate::support::{argument, losat, scratch, test_file, LosatCommand, Run};
 
 /// One `losat blastx` run with `args` and `env` as its only variables that choose a code path.
 fn blastx(args: &[&str], env: &[(&str, &str)]) -> Run {

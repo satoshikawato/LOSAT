@@ -76,7 +76,7 @@ impl Inputs {
     }
 }
 
-/// One `blastx` run with `env` and `LOSAT_X_REACH` set to a directory of its own: the run and the
+/// One `blastx` run, which must succeed, with `env` and `LOSAT_X_REACH` set to a directory of its own: the run and the
 /// sides of the switch that it recorded, (new, ref).
 fn blastx(args: &[&str], env: &[(&str, &str)]) -> (Run, (bool, bool)) {
     let reach = Reach::new("blastx-scan-byte");
@@ -85,7 +85,7 @@ fn blastx(args: &[&str], env: &[(&str, &str)]) -> (Run, (bool, bool)) {
         .args(args)
         .vars(env)
         .vars(&[reach.var()])
-        .run();
+        .ok();
     let sides = reach.sides(SWITCH);
     (run, sides)
 }

@@ -35,18 +35,19 @@ const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
 
 /// The beginnings of the names of the variables that LOSAT or NCBI's libraries read: LOSAT's
 /// switches and diagnostics, the registry's `NCBI_CONFIG...`, the databases' and matrices' paths
-/// (`BLASTDB`, `BLASTMAT`), the serializer's and the Seq-id's settings.
-const REMOVED_PREFIXES: [&str; 8] = [
-    "LOSAT_", "BLEMIR_", "NCBI", "BLAST", "LMDB_", "SEQ_ID_", "SERIAL_", "DIAG_",
+/// (`BLASTDB`, `BLASTMAT`), the serializer's, the Seq-id's and the object packers' settings.
+const REMOVED_PREFIXES: [&str; 9] = [
+    "LOSAT_", "BLEMIR_", "NCBI", "BLAST", "LMDB_", "SEQ_ID_", "SERIAL_", "DIAG_", "OBJECTS_",
 ];
 
 /// The other variables that change a search, its batches or its report.
-const REMOVED_NAMES: [&str; 13] = [
+const REMOVED_NAMES: [&str; 14] = [
     "ADAPTIVE_CBS",
     "ARCHIVE_FORMAT",
     "BATCH_SIZE",
     "BL2SEQ_LEGACY",
     "CHUNK_SIZE",
+    "COLUMNS",
     "CTOOLKIT_COMPATIBLE",
     "FMTCFG",
     "MAX_LMDB_TXN_ENTRY",
@@ -57,7 +58,7 @@ const REMOVED_NAMES: [&str; 13] = [
     "WINDOW_MASKER_PATH",
 ];
 
-/// Whether [`losat`] takes the variable `name` out of a run's environment.
+/// Whether [`clean`] takes the variable `name` out of a run's environment.
 fn is_removed(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
     name != WORKER_LOG
@@ -68,17 +69,24 @@ fn is_removed(name: &OsStr) -> bool {
 }
 
 /// The `losat` binary of this build without any variable of the caller's shell that chooses a code
-/// path, a database or a format: only what the test sets itself decides its run. Every test starts
-/// the binary through this function. The home directory stays the caller's; a test that a
-/// `.ncbirc` there could change gives the run an empty one (`temp::empty_home`).
+/// path, a database or a format: only what the test sets itself decides its run. A test that starts
+/// the binary through another program (`sh`, `prlimit`) gives that command to [`clean`] instead.
+/// The home directory stays the caller's; a test that a `.ncbirc` there could change gives the run
+/// an empty one (`temp::empty_home`).
 pub fn losat() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    clean(&mut command);
+    command
+}
+
+/// Takes the caller's variables that LOSAT or NCBI's libraries read out of `command`'s environment.
+/// Call it before the test sets its own.
+pub fn clean(command: &mut Command) {
     for (name, _) in std::env::vars_os() {
         if is_removed(&name) {
             command.env_remove(name);
         }
     }
-    command
 }
 
 /// The options that nearly every run has, and its end, on a [`Command`] made by [`losat`].

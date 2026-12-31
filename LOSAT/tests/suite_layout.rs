@@ -499,7 +499,7 @@ fn suite_members(root: &str) -> Vec<Member> {
 }
 
 /// The module with what the tests share (`tests/support/mod.rs`): a suite root declares it beside its
-/// members, once, and it holds no test.
+/// members, once; `the_shared_module_holds_no_test_and_changes_no_process_state` checks it.
 const SUPPORT: (&str, &str) = ("support", "../support/mod.rs");
 
 /// The file stem a member declares through `#[path = "../<file>.rs"]`, if it has that form.
@@ -726,6 +726,74 @@ fn suite_members_do_not_change_the_process_environment() {
         }
     }
     assert!(problems.is_empty(), "\n{}\n", lines(&problems));
+}
+
+/// The problems of the shared module `root` and of every file it declares: a change of the process
+/// environment or process-wide state, a declaration that the walk cannot follow, and a test, which
+/// every suite that declares the module would run again.
+fn support_problems(root: &Path) -> Vec<String> {
+    let walk = walk_from(root);
+    let mut problems: Vec<String> = walk
+        .unresolved
+        .iter()
+        .map(|unresolved| {
+            format!("{unresolved}; the walk cannot follow it, so fix the declaration")
+        })
+        .collect();
+    for (file, change) in &walk.changes {
+        problems.push(format!(
+            "{} uses {change}, which changes the process environment or process-wide state for every \
+             test of a suite: set the variable on the command of the run instead",
+            shown(file)
+        ));
+    }
+    for file in &walk.visited {
+        let test = [
+            Token::Punct('#'),
+            Token::Punct('['),
+            Token::Ident("test".to_string()),
+            Token::Punct(']'),
+        ];
+        if tokenize(&read(file)).windows(4).any(|part| part == test) {
+            problems.push(format!(
+                "{} holds a `#[test]`, which every suite that declares the shared module would run: \
+                 move it to a test file",
+                shown(file)
+            ));
+        }
+    }
+    problems
+}
+
+#[test]
+fn the_shared_module_holds_no_test_and_changes_no_process_state() {
+    let problems = support_problems(&manifest_dir().join("tests/support/mod.rs"));
+    assert!(problems.is_empty(), "\n{}\n", lines(&problems));
+
+    // Each kind of problem is seen, also in a file that the module declares.
+    let dir =
+        std::env::temp_dir().join(format!("losat-suite-layout-support-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("create the fixture directory");
+    let root = dir.join("mod.rs");
+    fs::write(&root, "pub mod inner;\npub mod missing;\n").expect("write the root");
+    fs::write(
+        dir.join("inner.rs"),
+        "#[test]\nfn one() {\n    std::env::set_var(\"A\", \"1\");\n}\n",
+    )
+    .expect("write the inner file");
+    let found = support_problems(&root);
+    fs::remove_dir_all(&dir).expect("remove the fixture directory");
+    for part in ["missing", "set_var(...)", "holds a `#[test]`"] {
+        assert_eq!(
+            found
+                .iter()
+                .filter(|problem| problem.contains(part))
+                .count(),
+            1,
+            "{part}: {found:?}"
+        );
+    }
+    assert_eq!(found.len(), 3, "{found:?}");
 }
 
 /// The walk must see the environment changes of the lone files, also through an inline block

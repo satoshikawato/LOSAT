@@ -8,6 +8,8 @@
 
 #[path = "../run_local_tblastx.rs"]
 mod run_local_tblastx;
+#[path = "../support/mod.rs"]
+mod support;
 #[path = "../tblastx_avg0_one_subject.rs"]
 mod tblastx_avg0_one_subject;
 #[path = "../tblastx_band.rs"]

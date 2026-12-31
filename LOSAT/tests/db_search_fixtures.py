@@ -103,8 +103,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-pident` (`counted_row`): NCBI's `nident`, the only column of the
   alignment, is a 0 that is no count; stdout is compared with NCBI's run with `pident` as a further, last column,
   <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row. The SHA-256 of
-  <row_id>.pident.out is in side_sha256. ` | ncbi-pident but lines N[,N...]`: in those lines NCBI's count stays: the letters
-  that NCBI counts with `pident` there are another record's (Seq-ids that meet).
+  <row_id>.pident.out is in side_sha256. ` | ncbi-pident but lines N[,N...]`: in those lines NCBI's count stays: one of NCBI's
+  two runs counts another record's letters there (Seq-ids that meet).
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
   memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory; valgrind reports the reads and
   goes on. Where those bytes reach the run, NCBI may crash there or write bytes that the heap's layout decides, which

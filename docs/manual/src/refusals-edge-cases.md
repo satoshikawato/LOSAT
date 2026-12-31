@@ -1,3 +1,5 @@
+<!-- description: Look up rare and pathological BLAST inputs that LOSAT refuses where NCBI BLAST+ crashes, overflows 32-bit integers, loops, or reads invalid memory. -->
+
 # Rare and pathological inputs
 
 This companion page lists rare and pathological input refusals separated from [What LOSAT refuses](refusals.md). In nearly every case below, NCBI BLAST+ 2.17.0 crashes, overflows 32-bit integers, enters an endless loop, reads uninitialised or out-of-bounds memory, or gives host- or address-dependent output.

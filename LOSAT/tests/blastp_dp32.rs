@@ -20,39 +20,13 @@
 //! clamped X-drop stays past the 16-bit lanes: the 32-bit lanes).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod reach_support;
+use crate::support::{fasta, losat, scratch, write_fasta, LosatCommand, Reach};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_DP32", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of its own per test and process (the tests of this binary run in parallel).
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("losat-bpdp32-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("make the test directory");
-        TestDir(dir)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
 /// The random protein and its copy with every ninth letter changed.
-fn pair(dir: &TestDir) -> (PathBuf, PathBuf) {
+fn pair(dir: &Path) -> (PathBuf, PathBuf) {
     const LETTERS: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
     let mut state = 0x2545_F491u32;
     let mut next = move || {
@@ -65,10 +39,9 @@ fn pair(dir: &TestDir) -> (PathBuf, PathBuf) {
         .enumerate()
         .map(|(i, &c)| if i % 9 == 4 { LETTERS[next() % 20] } else { c })
         .collect();
-    let q = dir.0.join("q.faa");
-    std::fs::write(&q, format!(">q\n{}\n", String::from_utf8(query).unwrap())).expect("write");
-    let s = dir.0.join("s.faa");
-    std::fs::write(&s, format!(">s\n{}\n", String::from_utf8(subject).unwrap())).expect("write");
+    // One line per sequence: the line width is its length.
+    let q = write_fasta(dir.join("q.faa"), &[("q", &query)], query.len());
+    let s = write_fasta(dir.join("s.faa"), &[("s", &subject)], subject.len());
     (q, s)
 }
 
@@ -80,33 +53,23 @@ fn search(
     args: &[&str],
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(args)
-        .args(["-outfmt", "0", "-num_threads", "1"])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{args:?} {switches:?}: {stderr}");
-    (output.stdout, stderr)
+        .args(["-outfmt", "0"])
+        .threads(1)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 // Each default search takes the switch's path and gives the bytes of `LOSAT_X_DP32=0`, which runs
 // the scalar ports; no run prints a line on standard error.
 #[test]
 fn the_report_does_not_depend_on_the_32_bit_lanes() {
-    let dir = TestDir::new("report");
+    let dir = scratch("losat-bpdp32-report");
     let (query, subject) = pair(&dir);
     let fixture = (
         fasta("outfmt0/e2e_protein_query.faa"),
@@ -132,7 +95,7 @@ fn the_report_does_not_depend_on_the_32_bit_lanes() {
         ),
     ];
     for (q, s, args) in searches {
-        let reach = reach_support::Reach::new("bpdp32");
+        let reach = Reach::new("bpdp32");
         let (default, default_stderr) = search(q, s, args, &[reach.var()]);
         assert!(
             String::from_utf8_lossy(&default).contains("Identities"),

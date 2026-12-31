@@ -1625,8 +1625,9 @@ fn ncbi_table_batches<'a>(
 /// its chunks, each with its own table (`search_split_query_batches`), whose merged lists replace
 /// the call's lists of the batch's queries: the call's table holds no word of them, so its scan
 /// finds no hit of them. The call keeps their contexts, its set-up (`split_steps::first_batch_setup`,
-/// where a split batch meets the failures of its set-up first) and its scan of the subjects (the
-/// reads and each subject's statistics of all its queries), so every error comes where it came.
+/// where a split batch meets the failures of its set-up first) and its pass over the subjects (the
+/// reads and each subject's statistics of all its queries), so every error comes where it came;
+/// where the table holds no word at all (`is_empty`) that pass scans no subject.
 #[derive(Default)]
 struct CallTableWords(Option<Vec<std::ops::Range<usize>>>);
 
@@ -1661,6 +1662,11 @@ impl CallTableWords {
     /// chunks build their own tables after the call's scan (`search_split_query_batches`).
     fn splits(&self) -> bool {
         self.0.is_some()
+    }
+
+    /// Whether the table holds no word: every searched batch is split.
+    fn is_empty(&self) -> bool {
+        self.0.as_ref().is_some_and(Vec::is_empty)
     }
 
     /// Whether the table holds the words of the batch whose searched queries are `searched` (a
@@ -14576,6 +14582,7 @@ fn search_head<'a>(
         context_lookup_bounds,
         concatenated_query,
         x_context_table,
+        scans,
         query_valid,
         query_batch_skipped,
     } = call_setup::call_lookup(
@@ -14769,7 +14776,7 @@ fn search_head<'a>(
         &lookup,
         &contexts,
         &concatenated_query,
-        x_blocks.as_deref(),
+        (x_blocks.as_deref(), scans),
         &mut x_owned_soft_subjects,
     )?;
 
@@ -14888,6 +14895,24 @@ fn search_head<'a>(
         rps_multi_volume,
         rps_unlisted,
     } = match db_masking.as_ref() {
+        // The table holds no word (`CallTableWords::is_empty`): the subjects are read and their
+        // statistics made, for their errors, and none is scanned.
+        None if !scans => prelim_run::run_preliminary_with(
+            &prelim_stage,
+            &|scratch: &mut BlastpSubjectScratch,
+              s_idx: usize,
+              subject: BlastpSubjectRef<'_>,
+              subject_result: &mut BlastpSubjectResult,
+              _: &BlastpPrelimValues<'_>| {
+                prelim_kernel::pass_subject(scratch, s_idx, subject, subject_result, window)
+            },
+            &batch_values,
+            &subject_parameters,
+            &mut preliminary_hit_lists,
+            &mut x_compact_hit_lists,
+            &mut prelim_filter,
+            outputs,
+        )?,
         None => prelim_run::run_preliminary_with(
             &prelim_stage,
             &|scratch: &mut BlastpSubjectScratch,
@@ -14924,6 +14949,10 @@ fn search_head<'a>(
     if tree_without_end.load(std::sync::atomic::Ordering::Relaxed) {
         anyhow::bail!("BLASTP: an interval tree insertion of a whole subject never ends");
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:844,901
+    // NCBI extends on the query block itself (`query->sequence`). The scan's two copies of it (3
+    // bytes per letter) end with the scan, before the query chunks' searches and the redo.
+    drop((concatenated_query, x_ungap_sent));
 
     // `-culling_limit`: `s_BlastHSPCullingFinal` makes the hit lists of the queries from the
     // trees (hspfilter_culling.c:516-581; `culling.rs`), where the collector's lists were

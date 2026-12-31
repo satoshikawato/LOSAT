@@ -212,7 +212,7 @@ describe('parseRelease', () => {
   });
 
   it('takes the names of Vite and of the engine as those of their content, and no other', () => {
-    expect(['/assets/a-01234567.js', '/engine/losat-web-serial-0123456789abcdef.wasm.gzip'].map(isNamedByContent)).toEqual([true, true]);
+    expect(['/entry/index-01234567.js', '/assets/a-01234567.js', '/engine/losat-web-serial-0123456789abcdef.wasm.gzip'].map(isNamedByContent)).toEqual([true, true, true]);
     expect(['/', '/favicon.svg', '/LICENSE.txt', '/assets.txt'].map(isNamedByContent)).toEqual([false, false, false, false]);
   });
 });

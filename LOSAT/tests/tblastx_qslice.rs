@@ -16,16 +16,7 @@
 //! `LOSAT_X_TBXPREFETCH` on every unit) and the default with `=0`; the reach rows (`LOSAT_X_REACH`,
 //! `tests/reach_support`) show that the groups were cut.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-mod reach_support;
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{GenomePieces, Reach};
 
 const SLICES: (&str, &str) = ("LOSAT_X_TBXQSLICE", "4096");
 const OFF: (&str, &str) = ("LOSAT_X_TBXQSLICE", "0");
@@ -38,105 +29,9 @@ const PREFETCH: (&str, &str) = ("LOSAT_X_TBXPREFETCH", "2");
 /// The bases of each piece: frames of about 50,000 letters, so the unit path runs.
 const BASES: usize = 150_000;
 
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
-
-/// The letters of a one-record FASTA file.
-fn letters(name: &str) -> String {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect()
-}
-
-/// A FASTA record of `letters` in lines of 70.
-fn record(defline: &str, letters: &str) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.as_bytes().chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
-}
-
-/// The query and subject files: the first `BASES` of MelaMJNV and of PemoMJNVA, in a directory of
-/// the test's own.
-struct Inputs {
-    dir: PathBuf,
-    query: PathBuf,
-    subject: PathBuf,
-}
-
-impl Inputs {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-tblastx-qslice-{test}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let query = dir.join("q.fna");
-        let subject = dir.join("s.fna");
-        std::fs::write(
-            &query,
-            record("mela MelaMJNV piece", &letters("MelaMJNV.fasta")[..BASES]),
-        )
-        .unwrap();
-        std::fs::write(
-            &subject,
-            record("pemo PemoMJNVA piece", &letters("PemoMJNVA.fasta")[..BASES]),
-        )
-        .unwrap();
-        Self {
-            dir,
-            query,
-            subject,
-        }
-    }
-
-    /// One TBLASTX search on standard output (`-outfmt 6`); returns the report and the standard
-    /// error.
-    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-        let output = losat(switches)
-            .arg("tblastx")
-            .arg("-query")
-            .arg(&self.query)
-            .arg("-subject")
-            .arg(&self.subject)
-            .args(["-outfmt", "6"])
-            .args(["-num_threads", &threads.to_string()])
-            .output()
-            .expect("run LOSAT");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(
-            output.status.success(),
-            "{switches:?} threads {threads}: {stderr}"
-        );
-        (output.stdout, stderr)
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 #[test]
 fn sliced_units_give_the_same_report() {
-    let inputs = Inputs::new("slices");
+    let inputs = GenomePieces::new("losat-tblastx-qslice", BASES, BASES);
     for threads in [1, 2] {
         let (off, _) = inputs.tblastx(threads, &[OFF]);
         assert!(!off.is_empty(), "threads {threads}: no hits");
@@ -148,7 +43,7 @@ fn sliced_units_give_the_same_report() {
             &[][..],
         ] {
             // `=4096` cuts each group on x86-64; the default cuts nothing on this input.
-            let reach = reach_support::Reach::new("slices");
+            let reach = Reach::new("slices");
             let mut arm: Vec<(&str, &str)> = switches.to_vec();
             arm.push(reach.var());
             let (report, _) = inputs.tblastx(threads, &arm);

@@ -8,7 +8,8 @@
 //! array keeps NCBI's placement (`db.dl.ql.tail5.f6`, NCBI's run of that query alone with the range).
 
 use std::path::Path;
-use std::process::Command;
+
+use crate::support::{crate_dir, losat, scratch, LosatCommand};
 
 /// The fields of the rows: none reads a query letter.
 const FIELDS: &str =
@@ -17,9 +18,8 @@ const FIELDS: &str =
 /// The run of `losat deltablast` on `query` against the fixture's `dbs` and `deltatest` with `args`: its
 /// standard output, after checking that it succeeds.
 fn deltablast(root: &Path, query: &str, args: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+    let run = losat()
         .current_dir(root)
-        .env_remove("BLASTDB")
         .args(["deltablast", "-query", query])
         .args([
             "-db",
@@ -28,14 +28,8 @@ fn deltablast(root: &Path, query: &str, args: &[&str]) -> String {
             "tests/db_search/delta/deltatest",
         ])
         .args(args)
-        .output()
-        .expect("runs losat");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).expect("tabular rows are text")
+        .ok();
+    String::from_utf8(run.stdout).expect("tabular rows are text")
 }
 
 /// The frozen standard output of the row `row` (`tests/fixtures/db_search`).
@@ -46,7 +40,7 @@ fn frozen(root: &Path, row: &str) -> String {
 
 #[test]
 fn a_range_past_ncbis_alignment_writes_the_domain_rows_of_the_range_and_the_rows_of_its_letters() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir();
     let got = deltablast(
         root,
         "tests/db_search/delta/q_dd.faa",
@@ -87,7 +81,7 @@ fn a_batch_of_ranges_keeps_each_querys_placement() {
     // `q_three.faa` with the range 5-1094: qserp and YP_009220615.1, whose last kept domain hits end past the
     // range's length in their records (NCBI 2.17.0 crashes on the batch), then qtail, whose cells stay in their
     // rows (NCBI completes qtail alone).
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = crate_dir();
     let got = deltablast(
         root,
         "tests/db_search/delta/q_three.faa",
@@ -127,12 +121,8 @@ fn a_batch_of_ranges_keeps_each_querys_placement() {
 
 #[test]
 fn exception_37_range_writes_xml_archive_and_search_strategy() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let temp = std::env::temp_dir().join(format!(
-        "losat-deltablast-qle37-struct-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::create_dir_all(&temp);
+    let root = crate_dir();
+    let temp = scratch("losat-deltablast-qle37-struct");
     let strat_path = temp.join("strat.asn");
 
     // `q_serpin.faa -query_loc 10-200` is an exception 37 range (NCBI crashes in the domain
@@ -182,6 +172,4 @@ fn exception_37_range_writes_xml_archive_and_search_strategy() {
     assert!(xml_sh.contains("<Hit_id>gnl|CDD|29117</Hit_id>"));
     assert!(xml_sh.contains("<Hsp_query-from>10</Hsp_query-from>"));
     assert!(xml_sh.contains("<Iteration_iter-num>2</Iteration_iter-num>"));
-
-    let _ = std::fs::remove_dir_all(&temp);
 }

@@ -319,7 +319,8 @@ NCBI BLAST+ looks sequences up by Seq-id alone. Its `blast_formatter` can show a
 
 LOSAT shows the aligned sequence, or stops with an error if the archive lacks it or cannot tell a hit's query (see Limit; [What LOSAT refuses](refusals.md#blast_formatter)):
 
-- **Covered.** Archives of `-subject` (queries and hits) and database searches (query only; subjects use NCBI's lookup).
+- **Covered.** Archives of `-subject` (queries and hits) and database searches (queries; database hits use NCBI's lookup except in the PSI-BLAST case below).
+- **PSI-BLAST.** In the later rounds of a `psiblast` archive, or in an archive of a search started with `-in_pssm`, NCBI can show the query's title (or `N/A` in tables) for a database hit with the query's id. LOSAT shows the database sequence's own title in every format.
 - **Masks.** Where query masks appear (lower case, XML2, JSON), NCBI can give a query's masks to an earlier unmasked query, even in ordinary archives with unique ids. LOSAT gives each query its own, as the search does.
 - **Limit.** A `-subject` sequence sharing the query's Seq-id and starting with the whole query gets the query's title and, if longer, length. The archive cannot tell them apart.
 - **Advice.** Give a search's sequences different ids, or rerun the search with the wanted `-outfmt`.

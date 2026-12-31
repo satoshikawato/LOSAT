@@ -638,8 +638,8 @@ fn a_gap_line_before_any_defline_stops_a_parse_deflines_read() {
 // The read before the search reads as the search does (under `-parse_deflines` a first line
 // that is not a defline is the reader's error) and adds its ids to a copy of the search's: a
 // subject with the id of a query that only that read has read is not found as it, and that read
-// reads a query with the id of a subject the search has read, as the search does (the search
-// resolves such a find, line RG-XT item X7-6), leaving the search's ids as they were.
+// reads a query with the id of a subject the search has read, as the search does, leaving the
+// search's ids as they were.
 #[test]
 fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
     let dir = dir("settings");

@@ -1198,10 +1198,6 @@ pub(super) struct QueryScan {
     /// Under `-parse_deflines`, the scopes of the queries read, in the search's batches
     /// (`prescan_queries`; `QueryScopes::read_ahead`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    /// The queries of the batches read (every query of the run where the read ends at the end of
-    /// the file): with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
-    /// the run (`native::reported_batch`, line RG item X7-1).
-    pub queries: usize,
 }
 
 /// Reads the query file once before the search (`scan_queries`), with the search's reader
@@ -1413,7 +1409,6 @@ pub(super) fn scan_queries(
         Ok(())
     });
     scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
-    scan.queries = written;
     match scanned {
         Err(error) if error.is::<XmlRefusal>() => Err(error),
         // The end of the queries: the epilog writes the held report.

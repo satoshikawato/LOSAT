@@ -441,7 +441,8 @@ fn scan_xml_titles(
 /// The call's reading again of its query records in memory (`query_records`, the input records,
 /// those that `-query_loc` skips among them, in the case of `lowercase`), as the command line's
 /// reader rereads the query file (`batch_views::reread_query_records`): a query whose ids repeat
-/// those of an earlier record that the batches no longer hold reads that record whole; `around`: the letters on each side of a `-query_loc` interval that the reader keeps.
+/// those of an earlier record that the batches no longer hold reads that record whole; `around`:
+/// the letters on each side of a `-query_loc` interval that the reader keeps.
 fn read_records_again(
     query_records: &[fasta_reader::FastaRecord],
     lowercase: bool,

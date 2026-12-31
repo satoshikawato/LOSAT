@@ -201,9 +201,7 @@ fn display_alignment(
             } else {
                 b'-'
             };
-            // A holder shorter than the aligned range shows the gap residue past its end
-            // (`row_letters::shown_subject_letter`), a stored `-` of the row; so do the letters
-            // of a found query (`pairwise_hits`).
+            // The gap residue among the subject's letters is a stored `-` of the row.
             let sc = if consume_s {
                 crate::report::row_letters::shown_subject_letter(subject_letters, si, b'-')
             } else {
@@ -390,8 +388,8 @@ impl<'a> ShownSubjects<'a> {
 }
 
 /// The records of a subject set whose ids `-parse_deflines` read, by subject index: as subjects
-/// (`db_subject::own_records`, each shown as itself alone), with what the tabular rows show of each (`None`: shown as a
-/// record without the option).
+/// (`db_subject::own_records`, each shown as itself alone), with what the tabular rows show of
+/// each (`None`: shown as a record without the option).
 #[derive(Default)]
 pub(crate) struct RecordsParsed {
     pub(crate) subjects: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>,

@@ -1453,8 +1453,8 @@ impl BatchPrefetch {
     }
 
     /// What NCBI's BLAST database data loader loads for the batch, for RPSTBLASTN's lines of its
-    /// first read of a subject (`rps_scope_reads`): `common::database::batch_loads` of its Seq-aligns (every
-    /// subject of its Seq-aligns where its prefetch is on, else what the first format's rows read,
+    /// first read of a subject (`rps_scope_reads`): `common::database::batch_loads` of its
+    /// Seq-aligns (every subject of its Seq-aligns where its prefetch is on, else what the first format's rows read,
     /// `rows`), and those rows where its prefetch failed before it loaded anything (`fails`, a
     /// subject row whose range it cannot take: BLASTX's ungapped HSPs of length 0, RPSTBLASTN's
     /// alignments that start with a gap; the reports then read the subjects as with the prefetch

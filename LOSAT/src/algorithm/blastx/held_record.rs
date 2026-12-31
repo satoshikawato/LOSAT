@@ -36,7 +36,7 @@ const LOCAL_BELIEVED: u8 = 8;
 const STRAND_SHIFT: u8 = 4;
 /// With `LOCAL_BELIEVED`: the inline Seq-id's mark of the record's Seq-hist alignment
 /// (`BelievedIds::hist`: the generated local id of a first word with a range), which the Bioseq
-/// written for a repeat of the record, or for it as a found query, holds.
+/// written for a repeat of the record holds.
 const LOCAL_HIST: u8 = 64;
 
 /// The four DNA letters for 2-bit packing (`PACKED_2BIT`).

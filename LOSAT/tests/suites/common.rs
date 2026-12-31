@@ -227,6 +227,8 @@ mod rps_cell_check;
 mod rps_pair;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rps_query_blocks.rs"]
+mod rps_query_blocks;
 #[path = "../rps_score_check.rs"]
 mod rps_score_check;
 #[path = "../rps_seg_once.rs"]

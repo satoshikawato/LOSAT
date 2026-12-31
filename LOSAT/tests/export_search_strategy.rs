@@ -487,6 +487,41 @@ fn blastp_query_blocks_do_not_change_the_strategy_file() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// rpsblast's rows of several query batches (`BATCH_SIZE`) in blocks of one batch and in the search
+/// of all queries: NCBI's strategy file, streams and exit status of each. Some rows end at a later
+/// batch, after the reports before it (a volume without its sequence file, a title that XML
+/// refuses): such a run writes no reach file, so the rows that end well show the block search.
+#[test]
+fn rpsblast_query_blocks_do_not_change_the_strategy_file() {
+    let cases: Vec<Case> = cases()
+        .into_iter()
+        .filter(|case| {
+            case.program == "rpsblast" && case.env.iter().any(|(name, _)| name == "BATCH_SIZE")
+        })
+        .collect();
+    assert!(cases.iter().any(|case| case.rc != 0), "a row that fails");
+    for case in &cases {
+        for threads in ["1", "4"] {
+            let reach = reach_support::Reach::new("strategy_rps");
+            check(
+                case,
+                &[("LOSAT_X_BPQBLOCK", "1"), reach.var()],
+                threads,
+                "rpsqblock1",
+            );
+            if ["rpsblast.q40.b2000", "rpsblast.3v.q40.b2000"].contains(&case.name.as_str()) {
+                assert_eq!(
+                    reach.sides("LOSAT_X_BPQBLOCK"),
+                    (true, false),
+                    "{} threads {threads}",
+                    case.name
+                );
+            }
+            check(case, &[("LOSAT_X_BPQBLOCK", "0")], threads, "rpsqblock0");
+        }
+    }
+}
+
 /// The default-on switches that the strategy's paths cross, at their `0` side (the paths they
 /// replaced, which give the same bytes): blastx's flow of batches (`LOSAT_X_BXFLOW`), blastn's
 /// streamed report and query reading (`LOSAT_X_RPTSTREAM`, `LOSAT_X_QSTREAM`, `LOSAT_X_BNQPACK`),

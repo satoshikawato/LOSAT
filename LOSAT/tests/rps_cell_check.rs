@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod reach_support;
 mod temp_support;
 use temp_support::{empty_home, unique_dir, worker_log_if_unset, TempPath};
 
@@ -222,6 +223,48 @@ fn the_batches_before_the_bad_cell_are_reported() {
             assert_refused(&refused, program, GLP_INDEX, &case);
             assert_eq!(refused.stdout, first, "{case}");
         }
+    }
+}
+
+// rpsblast in query blocks (`LOSAT_X_BPQBLOCK`): the refusal of a later batch comes after the same
+// reports, with the same messages and status, as in the search of all queries, where the batch is the
+// first of its block, and where it is the second and a batch before it in the block is still
+// reported. It fails where the block's own query or batch numbers get into the refusal, or a block
+// that ends early leaves out (or writes twice) its reported batches.
+#[test]
+fn a_batch_refused_in_a_later_block_writes_what_the_search_of_all_queries_writes() {
+    let [(_, _dir, db), ..] = bad_databases("blocks");
+    let (_plain_dir, plain) = database("blocks_plain", |_| {});
+    let files = [KINASE, KINASE, KINASE, SERPIN, KINASE];
+    // Each query is a batch; blocks of one batch, or of two (the kinase has 730 letters).
+    for letters in ["1", "731"] {
+        for threads in ["1", "4"] {
+            for outfmt in ["0", "5", "7", "11", "16"] {
+                let case = format!("blocks of {letters}, {threads} threads, outfmt {outfmt}");
+                let args = ["-num_threads", threads, "-outfmt", outfmt];
+                let arm = |value| {
+                    let vars = [("BATCH_SIZE", "10"), ("LOSAT_X_BPQBLOCK", value)];
+                    run("rpsblast", &db, &files, &args, &vars)
+                };
+                let (blocks, all) = (arm(letters), arm("0"));
+                assert_refused(&all, "rpsblast", GLP_INDEX, &case);
+                assert!(!all.stdout.is_empty(), "{case}: the reports before");
+                assert_eq!(blocks.status, all.status, "{case}");
+                assert_eq!(blocks.stderr, all.stderr, "{case}");
+                assert!(blocks.stdout == all.stdout, "{case}: the reports");
+            }
+        }
+        // A run that fails writes no reach file: on the database as it was, the same queries are
+        // searched in these blocks.
+        let reach = reach_support::Reach::new("rps_cell_check");
+        let vars = [
+            ("BATCH_SIZE", "10"),
+            ("LOSAT_X_BPQBLOCK", letters),
+            reach.var(),
+        ];
+        let plain = run("rpsblast", &plain, &files, &["-outfmt", "7"], &vars);
+        assert_eq!(plain.status, Some(0), "{}", plain.stderr);
+        assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, false), "{letters}");
     }
 }
 

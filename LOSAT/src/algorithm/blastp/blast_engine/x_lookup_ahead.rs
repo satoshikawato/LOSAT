@@ -1480,7 +1480,8 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                 counted_prebuilt: true,
                 start_next: None,
                 after_prelim_flat: None,
-                table_taken_later: later_blocks >= 1,
+                // rpsblast's blocks build no table, so none takes this one's (empty) vectors.
+                table_taken_later: later_blocks >= 1 && super::x_block_table(self.args).is_some(),
             });
         }
         X_BLOCKS.fetch_add(1, Ordering::Relaxed);

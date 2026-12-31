@@ -18,42 +18,24 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-mod temp_support;
-use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::temp::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::{bare, scratch};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-toolkit-version-{name}-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 /// `losat <program> <words>` in `dir` with an environment of NCBI's probes (`env -i PATH HOME`),
 /// its standard output on `stdout`.
 fn run_to(dir: &Path, program: &str, words: &[&str], stdout: Stdio) -> Output {
-    let mut command = Command::new(BIN);
-    command.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut command, "/nonexistent");
+    let mut command = bare(BIN, dir);
     command
         .env("BLAST_USAGE_REPORT", "false")
-        .current_dir(dir)
         .arg(program)
         .args(words)
-        .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::piped());
-    // The `--all-features` build's BLASTX diagnostic probe needs its log (as in CI).
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        command.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
     command.spawn().unwrap().wait_with_output().unwrap()
 }
 
@@ -194,7 +176,7 @@ fn expected(program: &str, word: &str) -> String {
 
 #[test]
 fn the_full_versions_are_ncbi_s_forms_with_losat_s_values() {
-    let dir = scratch("forms");
+    let dir = scratch("losat-toolkit-version-forms");
     for (program, value_option) in PROGRAMS {
         for word in ["-version-full", "-version-full-xml", "-version-full-json"] {
             let text = expected(program, word);
@@ -247,12 +229,11 @@ fn the_full_versions_are_ncbi_s_forms_with_losat_s_values() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn the_full_versions_come_before_the_configuration() {
-    let dir = scratch("start");
+    let dir = scratch("losat-toolkit-version-start");
     for (program, _) in PROGRAMS {
         let text = expected(program, "-version-full");
         // A malformed `<program>.ini` and `.ncbirc` are not read (probes `vf_ini_bad`,
@@ -299,19 +280,19 @@ fn the_full_versions_come_before_the_configuration() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The library's tools (`api::run_makeblastdb`, `run_blastdbcmd`, `run_dustmasker`,
-/// `run_segmasker`, `run_windowmasker`, `run_convert2blastmask`, `run_makembindex`, `run_blast_formatter`) run NCBI's
-/// application start as the command line does: they print the versions to their output (line RG item E1w-2 for makeblastdb). The search
-/// programs of the library return reports, and refuse the words (`cli::version_word_refusal`), which
-/// name the Web engine's ABI v2 among the places that print them where it runs the program (line
-/// WQA's D14, 2026-11-20).
+/// `run_segmasker`, `run_windowmasker`, `run_convert2blastmask`, `run_makembindex`,
+/// `run_makeprofiledb`, `run_blastdb_aliastool`, `run_blastdbcheck`, `run_blast_formatter`,
+/// `run_rpsbproc`) run NCBI's application start as the command line does: they print the versions
+/// to their output (line RG item E1w-2 for makeblastdb). The search programs of the library return
+/// reports, and refuse the words (`cli::version_word_refusal`), which name the Web engine's ABI v2
+/// among the places that print them where it runs the program (line WQA's D14, 2026-11-20).
 /// The library runs are `examples/library_command_line`, in the command line's environment.
 #[test]
 fn the_library_s_tools_print_the_versions_as_the_command_line() {
-    let dir = scratch("library");
+    let dir = scratch("losat-toolkit-version-library");
     let example = crate::library_examples::example_binary("library_command_line");
     let library = |program: &str, words: &[&str]| {
         let mut command = Command::new(&example);
@@ -335,7 +316,11 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
                 | "windowmasker"
                 | "convert2blastmask"
                 | "makembindex"
+                | "makeprofiledb"
+                | "blastdb_aliastool"
+                | "blastdbcheck"
                 | "blast_formatter"
+                | "rpsbproc"
         );
         for word in [
             "-version",
@@ -366,15 +351,7 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
                         (Some(0), text.clone(), 0),
                         "{program} {words:?}"
                     );
-                } else if matches!(
-                    program,
-                    "rpsblast"
-                        | "rpstblastn"
-                        | "rpsbproc"
-                        | "makeprofiledb"
-                        | "blastdb_aliastool"
-                        | "blastdbcheck"
-                ) {
+                } else if matches!(program, "rpsblast" | "rpstblastn") {
                     // Not in the library.
                 } else {
                     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -390,7 +367,6 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
         }
         let _ = fs::remove_file(dir.join("log.txt"));
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI writes the version to `cout` and never checks it: a full disk drops it, exit status 0
@@ -403,7 +379,7 @@ fn the_library_s_tools_print_the_versions_as_the_command_line() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_version_on_a_full_disk_ends_with_the_text_of_a_failed_write() {
-    let dir = scratch("full");
+    let dir = scratch("losat-toolkit-version-full");
     for (program, ..) in PROGRAMS {
         for word in ["-version-full-xml", "-version-full-json"] {
             let full = fs::OpenOptions::new()
@@ -419,5 +395,4 @@ fn a_version_on_a_full_disk_ends_with_the_text_of_a_failed_write() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }

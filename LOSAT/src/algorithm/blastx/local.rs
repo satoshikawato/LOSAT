@@ -573,7 +573,6 @@ fn reader_batches(
         hold_skipped: false,
         batch_size,
         count,
-        blank_batch: true,
     });
     for record in query_records {
         let query = from_shared_ref(record, lowercase)?;
@@ -1715,8 +1714,8 @@ pub(super) fn open_search_database<'o>(
     outfmts: impl Iterator<Item = &'o [u8]> + Clone,
 ) -> Result<BlastxDatabase> {
     let program = args.program();
-    let (keeps_scope, separate_xml2) =
-        crate::report::db_subject::FormatThrow::scope_flags(outfmts.clone().next());
+    let keeps_scope =
+        crate::report::db_subject::FormatThrow::first_keeps_scope(outfmts.clone().next());
     let database = BlastxDatabase::open_held(
         held,
         name,
@@ -1733,7 +1732,6 @@ pub(super) fn open_search_database<'o>(
     .showing_gis(args.show_gis)
     .keeping_scope(
         keeps_scope,
-        separate_xml2,
         crate::report::db_subject::FormatThrow::record_keeps_scope(outfmts),
     );
     // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's own
@@ -1787,11 +1785,9 @@ fn search_database(
         .ok_or_else(app::missing_subject_error)?;
     // The handler of the database arguments reads the list before the other handlers
     // (`native::run_inner`).
-    let list = args.db_filter.resolve(
-        settings,
-        args.app_name(),
-        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
-    )?;
+    let list = held.list(Some(&name), &mut *outputs.diagnostics, archive, |writes| {
+        args.db_filter.resolve(settings, args.app_name(), writes)
+    })?;
     // `-out` (`run_to_file`) is made where the command line opens it (`native::run`).
     outputs.open_out()?;
     check_filtering(args)?;

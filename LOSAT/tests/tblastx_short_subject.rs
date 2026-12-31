@@ -33,7 +33,8 @@
 //! (line RG item X-short-tbx-link-2, probes on ws 2026-11-25, whose NCBI bytes the test compares).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+
+use crate::support::{scratch, write_fasta, LosatCommand, Run};
 
 /// The refusal's message on standard error.
 const REFUSAL: &str = "TBLASTX: the ungapped re-evaluation of an alignment on a subject (or its \
@@ -47,68 +48,25 @@ const SEARCH: [&str; 6] = ["-window_size", "0", "-seg", "no", "-evalue", "1e10"]
 /// query's report, whose own start is `\n\nQuery= ` after the prolog.
 const EPILOG: &str = "\n\n  Database: User specified sequence set";
 
-/// A temporary directory of this test, removed when it is dropped (also when an assertion fails).
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-tblastx-short-subject-{tag}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Writes the FASTA `records` (id, letters) to `dir/name`.
+/// Writes the FASTA `records` (id, letters) to `dir/name`, one line per sequence.
 fn fasta(dir: &Path, name: &str, records: &[(&str, &str)]) -> PathBuf {
-    let path = dir.join(name);
-    let text: String = records
-        .iter()
-        .map(|(id, letters)| format!(">{id}\n{letters}\n"))
-        .collect();
-    std::fs::write(&path, text).unwrap();
-    path
+    write_fasta(dir.join(name), records, usize::MAX)
 }
 
-/// `losat ARGS` in `dir` with no `LOSAT_*`, `NCBI*` or `BLASTDB` variable but
-/// `LOSAT_BLASTX_WORKER_LOG` (a binary built with the `blastx-worker-probe` feature needs that file
-/// name once a search has more than one thread; it selects nothing), `BATCH_SIZE` only as
-/// `batch_size` says.
-fn losat(dir: &Path, batch_size: Option<&str>, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(text.as_ref(), "BATCH_SIZE" | "BLASTDB")
-        {
-            command.env_remove(name);
-        }
-    }
+/// `losat ARGS` in `dir`, `BATCH_SIZE` only as `batch_size` says.
+fn losat(dir: &Path, batch_size: Option<&str>, args: &[&str]) -> Run {
+    let mut command = crate::support::losat();
     if let Some(size) = batch_size {
         command.env("BATCH_SIZE", size);
     }
-    command
-        .current_dir(dir)
-        .env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"))
-        .args(args)
-        .output()
-        .expect("run LOSAT")
+    command.current_dir(dir).args(args).run()
 }
 
 /// The output of a refused search: exit status 1, standard error ending with the refusal (after
 /// NCBI's warnings of the search, such as that of a seqid list in text).
-fn assert_refused(output: &Output, case: &str) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
+fn assert_refused(output: &Run, case: &str) {
+    let stderr = &output.stderr;
+    assert_eq!(output.code, Some(1), "{case}: {stderr}");
     assert!(
         stderr.ends_with(&format!("Error: {REFUSAL}\n")) && stderr.matches(REFUSAL).count() == 1,
         "{case}: {stderr}"
@@ -122,8 +80,8 @@ fn assert_refused(output: &Output, case: &str) {
 /// out the epilog. In one batch the refusal comes before any report: only `-outfmt 0`'s prolog.
 #[test]
 fn the_reports_of_the_query_batches_before_the_refusal_are_written() {
-    let temp = TempDir::new("batches");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastx-short-subject-batches");
+    let dir = temp.path();
     let qa = "A".repeat(30);
     let query = fasta(
         dir,
@@ -148,7 +106,7 @@ fn the_reports_of_the_query_batches_before_the_refusal_are_written() {
             let case = format!("outfmt {outfmt} threads {threads}");
             let alone = search(&first, None);
             assert!(
-                alone.status.success() && !alone.stdout.is_empty(),
+                alone.code == Some(0) && !alone.stdout.is_empty(),
                 "{case}: qa alone"
             );
             let refused = search(&query, Some("1"));
@@ -190,11 +148,7 @@ fn makeblastdb(dir: &Path, name: &str, records: &[(&str, &str)], parse_seqids: b
         args.push("-parse_seqids");
     }
     let made = losat(dir, None, &args);
-    assert!(
-        made.status.success(),
-        "makeblastdb {name}: {}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+    assert_eq!(made.code, Some(0), "makeblastdb {name}: {}", made.stderr);
 }
 
 /// A subject of 11 bases that the negative seqid list excludes leaves the search at the
@@ -202,8 +156,8 @@ fn makeblastdb(dir: &Path, name: &str, records: &[(&str, &str)], parse_seqids: b
 /// subject; the same list without it is refused.
 #[test]
 fn a_subject_the_fetch_excludes_is_not_refused() {
-    let temp = TempDir::new("fetch");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastx-short-subject-fetch");
+    let dir = temp.path();
     let set = [("w12", "TGGTGGTGGTTT"), ("w11", "TGGTGGTGGTT")];
     makeblastdb(dir, "w12w11", &set, true);
     let query = fasta(dir, "nq.fna", &[("nq", "ATGCATTATTGGTGGTGGTTT")]);
@@ -219,7 +173,7 @@ fn a_subject_the_fetch_excludes_is_not_refused() {
         };
         let excluded = search("-negative_seqidlist", "w11.txt");
         let kept = search("-seqidlist", "w12.txt");
-        assert_eq!(excluded.status.code(), Some(0), "threads {threads}");
+        assert_eq!(excluded.code, Some(0), "threads {threads}");
         assert!(
             !excluded.stdout.is_empty() && excluded.stdout == kept.stdout,
             "threads {threads}: the report of w12"
@@ -236,8 +190,8 @@ fn a_subject_the_fetch_excludes_is_not_refused() {
 /// dies): refused, as without them.
 #[test]
 fn a_database_subject_with_ambiguous_bases_is_refused() {
-    let temp = TempDir::new("amb");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastx-short-subject-amb");
+    let dir = temp.path();
     makeblastdb(dir, "amb11", &[("amb11", "TGGTGGTGGNN")], false);
     let query = fasta(dir, "nq.fna", &[("nq", "ATGCATTATTGGTGGTGGTTT")]);
     for threads in ["1", "4"] {
@@ -253,9 +207,9 @@ fn a_database_subject_with_ambiguous_bases_is_refused() {
 
 /// The refusal of a header that the re-evaluation's fetch cannot read, sequence 1 of database `dbD`
 /// (after NCBI's warning of a seqid list in text).
-fn assert_fetch_refused(output: &Output, case: &str) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
+fn assert_fetch_refused(output: &Run, case: &str) {
+    let stderr = &output.stderr;
+    assert_eq!(output.code, Some(1), "{case}: {stderr}");
     let last = stderr.lines().last().unwrap_or_default();
     assert!(
         stderr.ends_with('\n')
@@ -305,8 +259,8 @@ const Q8_OUTFMT_0: &str = concat!(
 /// report of `q8` is written whole first, NCBI's bytes.
 #[test]
 fn a_header_the_fetch_cannot_read_fails_the_batch_after_the_batches_before() {
-    let temp = TempDir::new("header");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastx-short-subject-header");
+    let dir = temp.path();
     let w12 = ("w12", "TGGTGGTGGTTT");
     makeblastdb(dir, "dbW", &[w12], true);
     let n30 = "N".repeat(30);
@@ -383,8 +337,8 @@ const Q8_PAM30_OUTFMT_0: &str = concat!(
 /// this version.
 #[test]
 fn a_list_of_only_alignments_of_length_zero_or_less_reaches_the_fetch() {
-    let temp = TempDir::new("inverted");
-    let dir = temp.0.as_path();
+    let temp = scratch("losat-tblastx-short-subject-inverted");
+    let dir = temp.path();
     let w12 = ("w12", "TGGTGGTGGTTT");
     makeblastdb(dir, "dbW", &[w12], true);
     let pad = "TAA".repeat(100);
@@ -425,18 +379,10 @@ fn a_list_of_only_alignments_of_length_zero_or_less_reaches_the_fetch() {
             assert!(refused.stdout.is_empty(), "{case}");
         }
         let reaped = search("dbD", &q, None, &["-evalue", "1", "-outfmt", "6"]);
-        assert_eq!(
-            reaped.status.code(),
-            Some(0),
-            "threads {threads}: -evalue 1"
-        );
+        assert_eq!(reaped.code, Some(0), "threads {threads}: -evalue 1");
         assert!(reaped.stdout.is_empty(), "threads {threads}: -evalue 1");
         let undamaged = search("dbU", &q, None, &deep);
-        assert_eq!(
-            undamaged.status.code(),
-            Some(0),
-            "threads {threads}: undamaged"
-        );
+        assert_eq!(undamaged.code, Some(0), "threads {threads}: undamaged");
         assert!(undamaged.stdout.is_empty(), "threads {threads}: undamaged");
         for (outfmt, before) in [("6", ""), ("7", Q8_OUTFMT_7), ("0", Q8_PAM30_OUTFMT_0)] {
             let case = format!("threads {threads}: q8 then q, outfmt {outfmt}");

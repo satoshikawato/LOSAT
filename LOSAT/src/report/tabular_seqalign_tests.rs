@@ -54,6 +54,7 @@ fn blastn_context(spec: &TabularSpec) -> RowContext<'_> {
         codes: &BLASTN_CODES,
         query_found: true,
         subject_found: true,
+        subject_is_query: false,
     }
 }
 
@@ -117,6 +118,53 @@ fn a_row_without_counted_fields_reads_no_letters() {
     let row = hsp(&read[0], &ctx, &empty, &mut buffers).unwrap();
     assert!(row.rows.is_none());
     assert_eq!(row.evalue, 0.002);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// `nident` alone at a Seq-align's count of 0 counts the subject's letters, but not where the
+// scope finds a query for the subject's id: that row keeps the archive's 0 and the frames 0. With
+// a field that opens NCBI's block it reads the letters as NCBI does.
+#[test]
+fn nident_alone_counts_no_letters_of_a_query_found_as_the_subject() {
+    let align = value(
+        "Seq-align ::= { type partial, dim 2, score { { id str \"score\", value int 20 }, \
+         { id str \"e_value\", value real { 1, 10, -5 } }, { id str \"bit_score\", value real \
+         { 120, 10, -1 } }, { id str \"num_ident\", value int 0 } }, segs denseg { dim 2, \
+         numseg 1, ids { local str \"q1\", local str \"s1\" }, starts { 0, 0 }, lens { 4 } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let codes = GeneticCodes::new(1, 0);
+    let protein = || RowSequence {
+        letters: RowSource::Held(b"MAFK", 0),
+        size: 4,
+        protein: true,
+        gap_letters: false,
+    };
+    for (fields, subject_is_query, reads) in [
+        ("nident frames", false, true),
+        ("nident frames", true, false),
+        ("nident frames pident", true, true),
+    ] {
+        let spec = spec(fields);
+        let mut ctx = translated_context(&spec, 4, [false, false], &codes);
+        ctx.query_length = 4;
+        ctx.subject_is_query = subject_is_query;
+        let scores = row_scores(&read[0], &spec).unwrap();
+        let plan = row_plan(&read[0], scores, &ctx).unwrap();
+        let by_identities = plan.looks_up_subject(&spec, SubjectFetch::WithIdentities);
+        assert_eq!(by_identities, reads, "{fields}");
+        let letters = RowLetters {
+            query: protein(),
+            subject: protein(),
+            codes: [None; 2],
+        };
+        let mut buffers = RowBuffers::default();
+        let row = row_hsp(&plan, &ctx, &letters, &mut buffers).unwrap();
+        assert_eq!(row.rows.is_some(), reads, "{fields}");
+        assert_eq!((row.num_ident, row.engine_ident), (0, 0));
+        let frame = i32::from(reads);
+        assert_eq!((row.q_frame, row.s_frame), (frame, frame), "{fields}");
+    }
 }
 
 #[test]
@@ -228,6 +276,7 @@ fn translated_context<'s>(
         codes,
         query_found: true,
         subject_found: true,
+        subject_is_query: false,
     }
 }
 

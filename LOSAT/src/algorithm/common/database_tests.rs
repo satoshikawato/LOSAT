@@ -2451,16 +2451,6 @@ fn taxonomy_texts_need_a_tax_id_that_a_load_looks_up() {
     };
     assert!(!unknown.differ(&plain, &holder));
     assert!(unknown.differ(&taxed, &taxed_holder));
-    let error = |taxid| LookupTexts {
-        offset_error_taxid: Some(taxid),
-        ..LookupTexts::default()
-    };
-    assert!(error(100_003).differ(&plain, &taxed_holder));
-    assert!(error(100_001).differ(&taxed, &holder));
-    // Another tax id of the error's slot (`100_001 + 256`) differs only under a taxonomy cache
-    // collision (`PrefetchLookups::differ`).
-    assert!(!error(100_001 + 256).differ(&taxed, &holder));
-    assert!(!error(100_004).differ(&taxed, &taxed_holder));
     assert!(!LookupTexts::default().differ(&taxed, &taxed_holder));
 }
 
@@ -2842,6 +2832,46 @@ fn partial_ranges_are_ncbis() {
         x_partial_ranges_padded([(5000, 9000), (6000, 6100)], 20000, 1024),
         vec![(3976, 10024)]
     );
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNTBRANGE): `x_partial_ranges_held` gives the ranges of
+// `x_partial_ranges`, and its parts hold the bases of every range with its fences and of every
+// read, and no others.
+#[test]
+fn held_parts_are_the_ranges_their_fences_and_the_reads() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    for case in 0..2_000 {
+        let length = 1 + next(200_000);
+        let (mut spans, mut reads) = (Vec::new(), Vec::new());
+        for _ in 0..next(40) {
+            let from = next(length);
+            let to = from + 1 + next((length - from).min(500));
+            let to = to.min(length);
+            spans.push((from, to));
+            reads.push((
+                from.saturating_sub(next(6_000)),
+                (to + next(6_000)).min(length),
+            ));
+        }
+        let (ranges, held) = x_partial_ranges_held(spans.clone(), reads.clone(), length);
+        assert_eq!(ranges, x_partial_ranges(spans, length), "case {case}");
+        assert_eq!(ranges.len(), held.len(), "case {case}");
+        let fenced = ranges
+            .iter()
+            .map(|&(from, to)| (from.saturating_sub(1), to + 1));
+        let all = reads.into_iter().chain(fenced).collect();
+        assert_eq!(
+            crate::seqdb::BasePieces::new(held, length),
+            crate::seqdb::BasePieces::new(all, length),
+            "case {case}"
+        );
+    }
 }
 
 // blast_traceback.c:1346-1363: a translated HSP's span, turned over the sequence for a frame

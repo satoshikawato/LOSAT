@@ -727,7 +727,9 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
     // the warnings go with the first written format where it writes them, and are also kept for
     // the later formats that write them where the caller takes each format's (`later`).
     // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
-    let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
+    // deltablast's domain section in an archive is a pairwise report, which writes them.
+    let result_warnings =
+        (outputs.first_writes_query_warnings() || args.section_in_archive()) && args.phi.is_none();
     let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
     let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
     (result_warnings, later, later_subject)
@@ -3145,14 +3147,12 @@ fn batch_scope_posts(
                         })
                     }
                 };
+            // (The PSSM's reads by ordinal ids too, `PssmReads::domain_reads`.)
             let pssm_asks = || {
                 pssm_made
-                    && span.clone().any(|query| {
-                        pssm_reads
-                            .one_by_one(query)
-                            .iter()
-                            .any(|&rank| asked(query..query + 1, rank))
-                    })
+                    && (pssm_reads.domain_reads(span.end).iter().enumerate())
+                        .skip(span.start)
+                        .any(|(query, ranks)| ranks.iter().any(|&r| asked(query..query + 1, r)))
             };
             scope_posts.push((batch.searched.start, lines.posts(reads || pssm_asks())));
         }
@@ -3469,9 +3469,8 @@ fn other_answers_texts(
             .map(|(report, rows)| (report_reads, (report, rows, of.throw)));
         let held = answer_pssm_held(prep, (answers, walks, domain), answer)?;
         let held = held.as_ref().map(|(held, _)| held);
-        let own_run = (answer, answer_keeps_scope(prep.outputs, answers, answer));
         let reads = (other, &walks[answer], one_by_one);
-        let posts = database.as_answer_run(own_run, || {
+        let posts = database.as_answer_run(answer, || {
             other_answer_prefetch_posts(prep, reads, held, batch_seq_aligns, unchanged)
         });
         if let Some((posts, texts)) = posts_or_refusals(refusals, formats_of(answer), posts)? {
@@ -3683,23 +3682,6 @@ fn posts_or_refusals<T>(
         }
     }
     Ok(None)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-/// Whether the formatter of the run alone of the formats of the answer `answer` keeps its scope
-/// across the batches (`FormatThrow::outfmt_keeps_scope` of its first format).
-fn answer_keeps_scope(
-    outputs: &ReportOutputs<'_>,
-    answers: &crate::report::db_subject::FormatAnswers,
-    answer: usize,
-) -> bool {
-    answer_formats(answers, outputs.formats.len(), answer)
-        .next()
-        .is_some_and(|format| {
-            crate::report::db_subject::FormatThrow::outfmt_keeps_scope(
-                outputs.formats[format].outfmt,
-            )
-        })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360

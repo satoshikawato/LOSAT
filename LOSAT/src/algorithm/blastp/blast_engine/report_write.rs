@@ -1008,6 +1008,17 @@ fn write_xml_of<const PHI: bool>(
             let mut kept = reports
                 .xml2_carries
                 .map(|carries| carries.take_kept(format_index));
+            // The report loads the database sequence that the scope gives a dropped query
+            // (`DroppedFind`): of its texts, LOSAT writes the warning of a short `taxdb.btd`.
+            if let (Some(database), Some(warnings)) = (database, warnings.as_mut()) {
+                let first = ranges.searched_base;
+                for query in first..first + xml.queries.records.len() {
+                    if let Some(find) = args.dropped_queries.find(query) {
+                        let line = database.short_btd_line(&find.taxids)?;
+                        warnings.reads_and_sink().1.write_all(line.as_bytes())?;
+                    }
+                }
+            }
             blast_xml::write_blastp_xml(
                 &xml,
                 &mut document,
@@ -1711,12 +1722,17 @@ pub(super) fn write_pairwise(
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:187
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:246-248
-    // (`args.line_length`: `-line_length`, else 60; `args.sort`: blastp's
-    // `-sorthits` and `-sorthsps`, none for psiblast and rpsblast.)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2938-2958
+    // (`line_length`: `-line_length`, else 60; 60 too where the report is in a BLAST archive,
+    // whose number is above 4: PHI-BLAST's round and deltablast's domain section. `args.sort`:
+    // blastp's `-sorthits` and `-sorthsps`, none for psiblast and rpsblast.)
     // Outfmt 1 to 4 sort by `-sorthits` as outfmt 0 and read no `-sorthsps`
     // (`PairwiseView::report_sort`).
     let pairwise_config = PairwiseConfig {
-        line_length: args.line_length,
+        line_length: args
+            .formatting
+            .of_format(crate::blastinput::app::parse_formatting_string(format.outfmt)?.number)
+            .line_length(),
         show_frame: false,
         program: args.report_program().to_string(),
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -2453,6 +2469,7 @@ pub(super) fn write_custom_tabular(
         },
         names: names.as_ref(),
         engine_counts,
+        occurrences_of: None,
         query_other_coding: args
             .psi_search
             .as_ref()
@@ -2604,6 +2621,7 @@ pub(super) fn write_custom_tabular(
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),
+                occurrences_of: Some(searched as u32),
                 ..tab
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2054

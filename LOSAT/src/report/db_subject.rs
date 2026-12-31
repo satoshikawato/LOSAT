@@ -6905,13 +6905,6 @@ impl ParsedSubject {
         &self.set
     }
 
-    /// Whether unrecorded-call holders for this subject could not be listed
-    /// (`Holders::Unknown`).
-    pub fn holders_unknown(&self) -> bool {
-        self.resolution.unrecorded.loader.unknown().is_some()
-            || self.resolution.unrecorded.scope.unknown().is_some()
-    }
-
     /// Whether the outfmt 0 description line and heading show GIs (`-show_gis`).
     pub fn shows_gis(&self) -> bool {
         self.show_gis
@@ -11012,18 +11005,11 @@ impl FormatThrow {
             .is_some()
     }
 
-    /// `(keeps_scope, separate_xml2)` for the first format `outfmt` of a run (`None` when a call
-    /// has no output format): whether NCBI's formatter keeps its scope across query batches
-    /// ([`Self::outfmt_keeps_scope`]), and whether any XML2/JSON format in the call is secondary
-    /// (`!Self::is_xml2`).
-    pub fn scope_flags(outfmt: Option<impl AsRef<[u8]>>) -> (bool, bool) {
-        match outfmt {
-            Some(outfmt) => (
-                Self::outfmt_keeps_scope(outfmt.as_ref()),
-                !Self::is_xml2(outfmt.as_ref()),
-            ),
-            None => (false, false),
-        }
+    /// Whether NCBI's formatter keeps its scope across query batches
+    /// ([`Self::outfmt_keeps_scope`]) in a run whose first format is `outfmt` (`None` when a call
+    /// has no output format).
+    pub fn first_keeps_scope(outfmt: Option<impl AsRef<[u8]>>) -> bool {
+        outfmt.is_some_and(|outfmt| Self::outfmt_keeps_scope(outfmt.as_ref()))
     }
 
     /// Whether the run's [`ScopeRecord`] keeps earlier batches' scopes across query batches:

@@ -12,10 +12,10 @@
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::Stdio;
 
-mod temp_support;
-use temp_support::{Finished, TempFile};
+use crate::support::temp::expected_losat_bytes;
+use crate::support::{argument, crate_dir, losat, scratch, test_file, LosatCommand, Reach, Run};
 
 const QUERY: &str = "tests/fasta/outfmt0/tblastx_multi_query.fasta";
 const SUBJECT: &str = "tests/fasta/outfmt0/tblastx_multi_subject.fasta";
@@ -26,62 +26,27 @@ const DB: &str = "tests/db_search/xslice";
 const SEQUENCE: &str = "AGACTAAAGATTTAAGATTAGAAAAGAAAAAATGTCTAAATAATCAATTACCTTCATTCTATACATGTATGACGAATAATCCATCTTCTTGTATGAATACGACACTATTTGACGGTATATATAACAATGATTACATTTATAGTGATGAAAATGATGTTGACATGAGTGATGCTGACTCTG";
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_matrix")
-        .join(name);
+    let path = crate::support::fixture("tblastx_matrix").join(name);
     fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-fn run(args: &[&str], threads: &str) -> Finished<Output, TempFile> {
+fn run(args: &[&str], threads: &str) -> Run {
     run_with_stdin(args, threads, b"")
 }
 
 /// LOSAT with `stdin` on a pipe (written, then closed).
-fn run_with_stdin(args: &[&str], threads: &str, stdin: &[u8]) -> Finished<Output, TempFile> {
-    run_with_env(args, threads, stdin, &[])
+fn run_with_stdin(args: &[&str], threads: &str, stdin: &[u8]) -> Run {
+    run_in(crate_dir(), args, threads, stdin, &[])
 }
 
-/// `run_with_stdin` with the variables `envs` set for the run.
-/// The `Output` stays with the run's worker log (removed when it is dropped, kept when the test
-/// panics).
-fn run_with_env(
-    args: &[&str],
-    threads: &str,
-    stdin: &[u8],
-    envs: &[(&str, &Path)],
-) -> Finished<Output, TempFile> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    run_in(dir, args, threads, stdin, envs)
-}
-
-/// `run_with_env` in the directory `dir`.
-fn run_in(
-    dir: &Path,
-    args: &[&str],
-    threads: &str,
-    stdin: &[u8],
-    envs: &[(&str, &Path)],
-) -> Finished<Output, TempFile> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") || name_text.starts_with("NCBI") {
-            command.env_remove(&name);
-        }
-    }
-    for name in ["BATCH_SIZE", "CHUNK_SIZE", "BLASTDB", "BLASTMAT"] {
-        command.env_remove(name);
-    }
-    let log = TempFile::keep_on_failure("losat_tblastx_matrix_worker", "worker.log");
-    command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-    for (name, value) in envs {
-        command.env(name, value);
-    }
-    let mut child = command
+/// `run_with_stdin` in the directory `dir` with the variables `envs` set for the run.
+fn run_in(dir: &Path, args: &[&str], threads: &str, stdin: &[u8], envs: &[(&str, &str)]) -> Run {
+    let mut child = losat()
         .current_dir(dir)
         .arg("tblastx")
         .args(args)
-        .args(["-num_threads", threads])
+        .threads(threads)
+        .vars(envs)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -93,7 +58,7 @@ fn run_in(
         .expect("stdin")
         .write_all(stdin)
         .expect("write stdin");
-    Finished::new(child.wait_with_output().expect("LOSAT output"), log)
+    child.wait_with_output().expect("LOSAT output").into()
 }
 
 /// LOSAT prints NCBI's bytes of `case` and exits with `status`, at 1, 4, 8 and 16 threads.
@@ -104,19 +69,19 @@ fn equals_ncbi(case: &str, args: &[&str], status: i32) {
 /// `equals_ncbi` with `stdin` on the pipe (the standard input of NCBI's run).
 fn equals_ncbi_with_stdin(case: &str, args: &[&str], stdin: &[u8], status: i32) {
     let (out, err) = (
-        temp_support::expected_losat_bytes(fixture(&format!("{case}.out"))),
-        temp_support::expected_losat_bytes(fixture(&format!("{case}.err"))),
+        expected_losat_bytes(fixture(&format!("{case}.out"))),
+        expected_losat_bytes(fixture(&format!("{case}.err"))),
     );
     for threads in ["1", "4", "8", "16"] {
         let output = run_with_stdin(args, threads, stdin);
-        assert_eq!(output.status.code(), Some(status), "{case} n{threads}");
+        assert_eq!(output.code, Some(status), "{case} n{threads}");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&out),
             "{case} n{threads} stdout"
         );
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            output.stderr,
             String::from_utf8_lossy(&err),
             "{case} n{threads} stderr"
         );
@@ -250,12 +215,12 @@ fn a_name_read_as_identity_without_its_statistics_is_refused() {
             &["-query", query, subject[0], subject[1], "-matrix", name],
             "1",
         );
-        assert_eq!(output.status.code(), Some(1), "{name}");
+        assert_eq!(output.code, Some(1), "{name}");
         let empty = run(
             &["-query", "-", subject[0], subject[1], "-matrix", name],
             "1",
         );
-        assert_eq!(empty.status.code(), Some(0), "{name} without queries");
+        assert_eq!(empty.code, Some(0), "{name} without queries");
         assert!(
             !output.stdout.is_empty()
                 && output.stdout.ends_with(b"\n\n")
@@ -270,7 +235,7 @@ fn a_name_read_as_identity_without_its_statistics_is_refused() {
             "{name}: the epilog follows the refused run's bytes: {}",
             String::from_utf8_lossy(epilog)
         );
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = &output.stderr;
         assert!(
             stderr.contains(&format!("-matrix {name} is read as IDENTITY"))
                 && stderr.contains("not supported by LOSAT"),
@@ -304,17 +269,17 @@ fn run_unlisted(
     format: &str,
     threads: &str,
     split: Option<&str>,
-) -> Finished<Output, TempFile> {
-    let subjects = TempFile::new("losat_tblastx_unlisted_matrix", "ns.fa");
-    let path: &Path = subjects.as_ref();
+) -> Run {
+    let dir = scratch("losat_tblastx_unlisted_matrix");
+    let path = dir.join("ns.fa");
     let letters = "ACGTTGCAAG".repeat(1000);
     let records: String = (1..=4).map(|n| format!(">s{n}\n{letters}\n")).collect();
     fs::write(path, records).expect("write the subjects");
-    let matrices = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unlisted_matrix");
-    let mut envs = vec![("BLASTMAT", matrices.as_path())];
-    envs.extend(split.map(|size| ("BATCH_SIZE", Path::new(size))));
+    let matrices = argument(&test_file("fixtures/unlisted_matrix"));
+    let mut envs = vec![("BLASTMAT", matrices.as_str())];
+    envs.extend(split.map(|size| ("BATCH_SIZE", size)));
     run_in(
-        path.parent().expect("the subjects' directory"),
+        &dir,
         &[
             "-query", "-", "-subject", "ns.fa", "-matrix", matrix, "-outfmt", format,
         ],
@@ -330,14 +295,14 @@ fn unlisted_equals_ncbi(
     (status, out, err): (i32, &[u8], &[u8]),
 ) {
     let (out, err) = (
-        temp_support::expected_losat_bytes(out.to_vec()),
-        temp_support::expected_losat_bytes(err.to_vec()),
+        expected_losat_bytes(out.to_vec()),
+        expected_losat_bytes(err.to_vec()),
     );
     for threads in ["1", "4"] {
         let output = run_unlisted(matrix, query, format, threads, None);
         let case = format!("{matrix} outfmt {format} n{threads}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            output.stderr,
             String::from_utf8_lossy(&err),
             "{case} stderr"
         );
@@ -346,7 +311,7 @@ fn unlisted_equals_ncbi(
             String::from_utf8_lossy(&out),
             "{case} stdout"
         );
-        assert_eq!(output.status.code(), Some(status), "{case}");
+        assert_eq!(output.code, Some(status), "{case}");
     }
 }
 
@@ -377,12 +342,8 @@ fn an_unlisted_matrix_reports_a_batch_without_a_valid_context() {
                 ),
             );
             let archive = run_unlisted(matrix, &query, "11", "1", None);
-            assert_eq!(archive.status.code(), Some(0), "{matrix} {name} outfmt 11");
-            assert_eq!(
-                String::from_utf8_lossy(&archive.stderr),
-                "",
-                "{matrix} {name} outfmt 11"
-            );
+            assert_eq!(archive.code, Some(0), "{matrix} {name} outfmt 11");
+            assert_eq!(archive.stderr, "", "{matrix} {name} outfmt 11");
         }
     }
 }
@@ -396,7 +357,7 @@ fn an_unlisted_matrix_refuses_a_batch_with_a_valid_context() {
     let [(_, x), _] = queries_without_context();
     let query = format!("{x}>nq\n{SEQUENCE}\n");
     let expected = |name: &str| {
-        let bytes = temp_support::expected_losat_bytes(fixture(name));
+        let bytes = expected_losat_bytes(fixture(name));
         String::from_utf8(bytes).expect("the frozen file is text")
     };
     let warning = expected("unlisted_x.err");
@@ -414,12 +375,12 @@ fn an_unlisted_matrix_refuses_a_batch_with_a_valid_context() {
                 let output = run_unlisted(matrix, &query, format, threads, split);
                 let case = format!("{matrix} outfmt {format} BATCH_SIZE {split:?} n{threads}");
                 let stdout = String::from_utf8_lossy(&output.stdout);
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
+                let stderr = &output.stderr;
+                assert_eq!(output.code, Some(1), "{case}: {stderr}");
                 let refused = if split.is_some() {
                     stderr.strip_prefix(warning.as_str())
                 } else {
-                    Some(&*stderr)
+                    Some(stderr.as_str())
                 };
                 assert!(
                     refused.is_some_and(|text| !text.contains("Warning")
@@ -521,8 +482,8 @@ fn a_batch_that_is_not_set_up_reads_no_matrix() {
 fn a_refused_matrix_name_stops_the_batch_after_its_strategy_request() {
     let query = format!(">q1\n-{SEQUENCE}\n");
     let request = |name: &str, status: i32, error: &str| {
-        let file = TempFile::keep_on_failure("losat_tblastx_matrix_strategy", "request.ss");
-        let path: &Path = file.as_ref();
+        let dir = scratch("losat_tblastx_matrix_strategy");
+        let path = dir.join("request.ss");
         let output = run_with_stdin(
             &[
                 "-query",
@@ -539,8 +500,8 @@ fn a_refused_matrix_name_stops_the_batch_after_its_strategy_request() {
             "1",
             query.as_bytes(),
         );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(status), "{name}: {stderr}");
+        let stderr = &output.stderr;
+        assert_eq!(output.code, Some(status), "{name}: {stderr}");
         assert_eq!(
             output.stdout,
             fixture("identityx_blank_15.out"),
@@ -565,22 +526,6 @@ fn a_refused_matrix_name_stops_the_batch_after_its_strategy_request() {
     );
 }
 
-/// The runs of LOSAT_X_PAIRPAR's own side that `LOSAT_X_REACH` recorded in `dir` (the second
-/// column of its rows).
-fn units_reached(dir: &Path) -> u64 {
-    let mut runs = 0;
-    for entry in fs::read_dir(dir).expect("reach directory") {
-        let text = fs::read_to_string(entry.expect("reach file").path()).expect("reach file");
-        for row in text.lines() {
-            let fields: Vec<&str> = row.split('\t').collect();
-            if fields.first() == Some(&"LOSAT_X_PAIRPAR") {
-                runs += fields[1].parse::<u64>().expect("reach count");
-            }
-        }
-    }
-    runs
-}
-
 /// Series SCT, SC7b: another matrix's search takes the unit path (PAIRLUT's group tables with its
 /// neighbour words, PAIRPAR's units, the table walks of TBXUNGAP with its byte table) and prints
 /// what the reference frame loop prints. A query of 3 kb (6,000 letters) against 20 kb of the
@@ -589,53 +534,42 @@ fn units_reached(dir: &Path) -> u64 {
 /// four threads (the units of the one subject).
 #[test]
 fn another_matrix_takes_the_unit_path_with_the_reference_output() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir =
-        std::env::temp_dir().join(format!("losat_tblastx_matrix_units_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("temporary directory");
+    let dir = scratch("losat_tblastx_matrix_units");
     let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
     let head =
-        |path: &str, bytes: usize| fs::read(root.join(path)).expect("FASTA")[..bytes].to_vec();
-    fs::write(
-        &query,
-        head("tests/fasta/truncated/AP027131_50k.fasta", 3100),
-    )
-    .expect("query");
-    fs::write(
-        &subject,
-        head("tests/fasta/truncated/AP027133_50k.fasta", 20400),
-    )
-    .expect("subject");
+        |path: &str, bytes: usize| fs::read(test_file(path)).expect("FASTA")[..bytes].to_vec();
+    fs::write(&query, head("fasta/truncated/AP027131_50k.fasta", 3100)).expect("query");
+    fs::write(&subject, head("fasta/truncated/AP027133_50k.fasta", 20400)).expect("subject");
     let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
-    let on = Path::new("1");
     for matrix in [
         "BLOSUM45", "BLOSUM50", "BLOSUM80", "BLOSUM90", "PAM30", "PAM70", "PAM250", "IDENTITY",
     ] {
         let args = [
             "-query", query, "-subject", subject, "-matrix", matrix, "-outfmt", "6",
         ];
-        let reach = dir.join(format!("reach_{matrix}"));
-        fs::create_dir_all(&reach).expect("reach directory");
-        let units = run_with_env(&args, "1", b"", &[("LOSAT_X_REACH", &reach)]);
-        assert!(units_reached(&reach) > 0, "{matrix}: the units did not run");
-        let reach_off = dir.join(format!("reach_{matrix}_off"));
-        fs::create_dir_all(&reach_off).expect("reach directory");
-        let reference = run_with_env(
+        let reach = Reach::new("matrix-units");
+        let units = run_in(crate_dir(), &args, "1", b"", &[reach.var()]);
+        let reach_off = Reach::new("matrix-reference");
+        let reference = run_in(
+            crate_dir(),
             &args,
             "1",
             b"",
-            &[
-                ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", on),
-                ("LOSAT_X_REACH", &reach_off),
-            ],
+            &[("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1"), reach_off.var()],
         );
-        assert_eq!(units_reached(&reach_off), 0, "{matrix}: the units ran");
         let four = run(&args, "4");
         for output in [&units, &reference, &four] {
-            assert_eq!(output.status.code(), Some(0), "{matrix}");
+            assert_eq!(output.code, Some(0), "{matrix}");
             assert!(output.stderr.is_empty(), "{matrix}");
         }
+        assert!(
+            reach.sides("LOSAT_X_PAIRPAR").0,
+            "{matrix}: the units did not run"
+        );
+        assert!(
+            !reach_off.sides("LOSAT_X_PAIRPAR").0,
+            "{matrix}: the units ran"
+        );
         assert!(!reference.stdout.is_empty(), "{matrix}: no hits");
         assert_eq!(
             String::from_utf8_lossy(&units.stdout),
@@ -648,7 +582,6 @@ fn another_matrix_takes_the_unit_path_with_the_reference_output() {
             "{matrix} n4"
         );
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI BLAST+ 2.17.0 prints the bytes of the name as typed.
@@ -656,16 +589,13 @@ fn another_matrix_takes_the_unit_path_with_the_reference_output() {
 #[test]
 fn a_name_that_is_not_utf8_is_printed_as_typed() {
     use std::os::unix::ffi::OsStrExt;
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unlisted_matrix");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(fixtures)
+    let output = losat()
+        .current_dir(test_file("fixtures/unlisted_matrix"))
         .args([
             "tblastx", "-query", "n.x.fa", "-subject", "n.v.fa", "-matrix",
         ])
         .arg(std::ffi::OsStr::from_bytes(b"IDENTITY\xff"))
-        .output()
-        .expect("run LOSAT");
-    assert_eq!(output.status.code(), Some(0));
+        .ok();
     let line = b"\nMatrix: IDENTITY\xff\n";
     let report = output.stdout.as_slice();
     assert!(

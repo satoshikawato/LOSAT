@@ -241,8 +241,8 @@ pub(super) struct RpsSearchRun<'a> {
     /// their alignment block), not on the masked query of the traceback's count
     /// (`rps_search::traceback::formatter_identities`). LOSAT's outfmt 0 and default tabular
     /// writers print the HSP's count, so the engine counts again for them; the tabular writer of
-    /// a field list or outfmt 10 counts on the rows itself and reads the traceback's count for
-    /// the block's gate (`tabular::needs_rows`). Decided once from the reports that the call
+    /// a field list or outfmt 10 counts on the rows itself; the traceback's count says there which
+    /// subjects NCBI reads for `nident` alone (`tabular::needs_rows`). Decided once from the reports that the call
     /// writes (`call_setup::requested_reports`: no `BlastpReport::CustomTabular`), so that the
     /// count and the report read one decision.
     pub(super) recount_identities: bool,
@@ -366,7 +366,7 @@ pub(super) fn rps_set_up(
     let setup = RpsVolumeSetup::new(rps.program())
         .with_scoring(&rps.matrix_search, args.scoring)
         .with_database(database.name(), volumes.volumes.len(), rps.domain_search);
-    match setup.set_up(volumes.first(), cbs_mode(args) > 0, rps.domain_search)? {
+    match setup.set_up(volumes.first(), cbs_mode(args) > 0)? {
         Ok(()) => Ok(()),
         Err(error) => {
             let RpsEngineError(text) = rps_volume_error(error, records, scopes, start);
@@ -511,7 +511,7 @@ pub(super) fn rps_search(
         } else {
             None
         };
-        let files = match setup.open_in_pool(volume, cbs > 0, Some(pool), rps.domain_search)? {
+        let files = match setup.open(volume, cbs > 0)? {
             Ok(files) => files,
             Err(error) => {
                 let first = run.batches.first().cloned().unwrap_or_default();

@@ -901,8 +901,7 @@ fn named_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
     }
 }
 
-/// The names of `named_case`'s taxids, each lookup with a text of its own, and the texts of
-/// opening the database.
+/// The names of `named_case`'s taxids and the texts of opening the database.
 fn case_names() -> TabularNames {
     let names = |taxid: i32, scientific: &str, common: &str| crate::seqdb::taxdb::TaxNames {
         taxid,
@@ -911,16 +910,13 @@ fn case_names() -> TabularNames {
         blast_name: b"mammals".to_vec(),
         super_kingdom: Ok(b"Eukaryota".to_vec()),
     };
-    let answer = |taxid: i32, found: Option<crate::seqdb::taxdb::TaxNames>| {
-        (taxid, (found, vec![format!("lookup of {taxid}")]))
-    };
     TabularNames::of_answers(
         Some("blastn"),
         vec!["open".to_string()],
         [
-            answer(9606, Some(names(9606, "Homo sapiens", "human"))),
-            answer(10090, Some(names(10090, "Mus musculus", "house mouse"))),
-            answer(99990, None),
+            (9606, Some(names(9606, "Homo sapiens", "human"))),
+            (10090, Some(names(10090, "Mus musculus", "house mouse"))),
+            (99990, None),
         ]
         .into_iter()
         .collect(),
@@ -1368,10 +1364,6 @@ fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
         1,
         "{texts}"
     );
-    for taxid in [9606, 10090, 99990] {
-        let lookup = format!("Error: [blastn] lookup of {taxid}\n");
-        assert!(texts.matches(&lookup).count() > 1, "{lookup}{texts}");
-    }
     let report = String::from_utf8(report_bytes(&serial.0)).unwrap();
     // Premise: a row of subject s0 shows its taxids and the names that its lookups find.
     assert!(
@@ -1807,7 +1799,7 @@ fn kingdom_names() -> TabularNames {
                     blast_name: b"primates".to_vec(),
                     super_kingdom: Ok(b"Eukaryota".to_vec()),
                 };
-                (taxid, (Some(names), Vec::new()))
+                (taxid, Some(names))
             })
             .collect(),
     )

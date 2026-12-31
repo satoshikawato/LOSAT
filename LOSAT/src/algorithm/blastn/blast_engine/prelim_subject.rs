@@ -1180,8 +1180,11 @@ pub(super) fn chunk_hsp_list<const UNGAPPED: bool>(
     // No NCBI counterpart: the look-ahead's schedule (scheduling only).
     // No NCBI counterpart: the greedy aligner's view of this chunk's bytes and its copy of the
     // chunk, made on its first fenced call (`XPrelimChunkCopy`), dropped with the chunk's gapped
-    // stage.
-    let x_chunk_copy = XPrelimChunkCopy::new(s_seq_packed);
+    // stage: with LOSAT_X_BNMAPPED a buffer of `X_BYTES`, given back to it then.
+    let x_chunk_copy = XPrelimChunkCopy::new(
+        s_seq_packed,
+        super::x_bn_mapped().then_some(&crate::utils::x_mapped::X_BYTES),
+    );
     let gapped = prelim_hsp_list::GappedPrelim {
         batch,
         s_idx,
@@ -2289,18 +2292,17 @@ pub(super) fn finish_ungapped_prelim(
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
     let mut x_subject_vec: Vec<u8>;
-    let s_blastna: Option<&[u8]> = match (subject.blastna, subject.store, subject.letters) {
-        (Some(blastna), _, _) => Some(blastna),
-        (None, Some(store), _) => {
+    let s_blastna: Option<&[u8]> = match (subject.store, subject.letters) {
+        (Some(store), _) => {
             x_subject_vec = Vec::new();
             x_blastna_into(store, &mut x_subject_vec);
             Some(x_subject_vec.as_slice())
         }
-        (None, None, Some(letters)) => {
+        (None, Some(letters)) => {
             x_subject_vec = encode_iupac_to_blastna(letters);
             Some(x_subject_vec.as_slice())
         }
-        (None, None, None) => None,
+        (None, None) => None,
     };
     if let Some(s_blastna) = s_blastna {
         // (`percent_identity` and the cutoffs are the values the traceback

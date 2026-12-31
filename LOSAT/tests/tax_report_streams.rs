@@ -30,7 +30,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::expected_short_btd;
 use temp_support::empty_home;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -237,16 +239,17 @@ fn ncbi_fixture(name: &str) -> Vec<u8> {
 }
 
 /// NCBI's bytes of the `-out /dev/stdout` fixture `name` (`ncbi_fixture`, NCBI's run on Linux) on
-/// this host, whose texts on standard error are `error`. NCBI's macOS build: the `-out` file's
+/// this host, whose texts on standard error are `error`, with the one warning of `losat`, the run's
+/// output, for them (`expected_short_btd`). NCBI's macOS build: the `-out` file's
 /// buffer (libc++'s over a C `FILE` of the pipe's `st_blksize`, 16,384 bytes) writes nothing before
 /// the report's 16,385th byte (`mac_file_buffer`), which these reports (8,712 to 8,718 bytes) do
 /// not reach, so every text on standard error comes first, in its order, and the report at the
 /// exit.
 #[cfg(unix)]
-fn ncbi_out_fixture(name: &str, error: &str) -> Vec<u8> {
+fn ncbi_out_fixture(name: &str, error: &str, losat: &[u8]) -> Vec<u8> {
     let linux = ncbi_fixture(name);
     if !cfg!(target_os = "macos") {
-        return linux;
+        return expected_short_btd(&linux, losat);
     }
     let linux = String::from_utf8(linux).unwrap();
     let report = linux.replace(error, "");
@@ -256,9 +259,8 @@ fn ncbi_out_fixture(name: &str, error: &str) -> Vec<u8> {
         0,
         "{name}: the report reaches a write of the -out buffer on a pipe of {blksize}-byte blocks"
     );
-    [error.repeat(linux.matches(error).count()), report]
-        .concat()
-        .into_bytes()
+    let mac = [error.repeat(linux.matches(error).count()), report].concat();
+    expected_short_btd(mac.as_bytes(), losat)
 }
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -283,7 +285,7 @@ fn the_out_files_buffer_writes_at_the_end_of_ncbis_insertions() {
             std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(exit, Some(0), "{}", case.name);
             assert!(
-                bytes == ncbi_out_fixture(&format!("{}.out.txt", case.name), OFFSET_ERROR),
+                bytes == ncbi_out_fixture(&format!("{}.out.txt", case.name), OFFSET_ERROR, &bytes),
                 "{} at {threads} threads:\n{}",
                 case.name,
                 String::from_utf8_lossy(&bytes)
@@ -303,7 +305,11 @@ fn the_standard_outputs_texts_come_after_the_report_before_them() {
             std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(exit, Some(0), "{}", case.name);
             assert!(
-                bytes == ncbi_fixture(&format!("{}.stdout.txt", case.name)),
+                bytes
+                    == expected_short_btd(
+                        &ncbi_fixture(&format!("{}.stdout.txt", case.name)),
+                        &bytes
+                    ),
                 "{} at {threads} threads:\n{}",
                 case.name,
                 String::from_utf8_lossy(&bytes)
@@ -331,7 +337,13 @@ fn a_full_out_file_fails_where_ncbis_buffer_writes() {
                 output.status.code(),
                 String::from_utf8_lossy(&output.stderr)
             ),
-            (Some(case.fsize.exit), case.fsize.stderr.concat().into()),
+            (
+                Some(case.fsize.exit),
+                String::from_utf8_lossy(&expected_short_btd(
+                    case.fsize.stderr.concat().as_bytes(),
+                    &output.stderr
+                ))
+            ),
             "{}",
             case.name
         );
@@ -414,8 +426,8 @@ fn a_blastx_strategy_report_is_written_where_ncbis_buffer_writes_it() {
             std::fs::remove_dir_all(&dir).unwrap();
             assert_eq!(exit, Some(0), "{name}");
             let want = match options.is_empty() {
-                true => ncbi_fixture(name),
-                false => ncbi_out_fixture(name, &OFFSET_ERROR.replace("blastp", "blastx")),
+                true => expected_short_btd(&ncbi_fixture(name), &bytes),
+                false => ncbi_out_fixture(name, &OFFSET_ERROR.replace("blastp", "blastx"), &bytes),
             };
             assert!(
                 bytes == want,

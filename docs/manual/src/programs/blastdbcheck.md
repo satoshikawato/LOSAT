@@ -1,3 +1,5 @@
+<!-- description: Check BLAST databases and folders for missing files, index errors, broken aliases, and CDD headers using LOSAT blastdbcheck (-full, -random, -dir). -->
+
 # blastdbcheck
 
 `losat blastdbcheck` (`blastdbcheck` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) checks a BLAST database (`-db`) or every database in a directory (`-dir`; `-recursive` adds its subdirectories) for missing or empty files, out-of-bounds index entries, missing definition lines, inconsistent alias counts and failed Seq-id lookups. It exits `0` when all checks pass and `1` when any fails, matching NCBI `blastdbcheck` 2.17.0 (including files truncated within the last 4 KiB memory page) except as noted below.
@@ -18,7 +20,7 @@ losat blastdbcheck -dir DIR [-recursive] [-verbosity 0-4]
 | Alias files | Target files exist and `NSEQ`, `LENGTH`, `FIRST_OID`, `LAST_OID`, `MAXOID` and `OIDLIST` match the database. |
 | CDD headers (`-cdd_delta`) | `.aux`, `.loo`, `.rps`, `.freq`, `.wcounts` and `.obsr` headers, magic numbers, profile counts and offset tables in protein DELTA-BLAST profile databases. |
 
-Sampled sequences: `-full` (all), `-stride N` (every `N`-th), `-random N` (`N` random), `-ends N` (first and last `N`), or `200` random by default (clock-seeded, as in NCBI). `-verbosity`: `0` silent, `1` failures, `2` (default) volume summary, `3` failure details, `4` per-sequence status. `-logfile FILE` writes to `FILE`. Run `losat blastdbcheck -help` for all options.
+Sampled sequences of each volume: `-full` (all), `-stride N` (every `N`-th), `-random N` (`N` random), `-ends N` (first and last `N`), or `200` random by default (clock-seeded, as in NCBI). `-verbosity`: `0` silent, `1` failures, `2` (default) volume summary, `3` failure details, `4` per-sequence status. `-logfile FILE` writes to `FILE`. Run `losat blastdbcheck -help` for all options.
 
 ## Differences from NCBI BLAST+
 

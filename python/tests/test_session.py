@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import _thread
 import gc
+import io
 import pickle
 import signal
 import sys
@@ -116,6 +117,59 @@ def test_run_to_file_is_that_of_the_search(case, tmp_path):
             expected = search.run_to_file(query, database, outfmt="0", path=alone)
             assert session.run_to_file(query, outfmt="0", path=held) == expected
             assert held.read_bytes() == alone.read_bytes() != b""
+
+
+@each_program
+def test_run_into_is_that_of_the_search(case):
+    search, queries, database = opened(case)
+    with search.open_session(database) as session:
+        for query in queries:
+            alone, held = io.BytesIO(), io.BytesIO()
+            expected = search.run_into(query, database, outfmt="0", output=alone)
+            assert session.run_into(query, outfmt="0", output=held) == expected
+            assert held.getvalue() == alone.getvalue() != b""
+
+
+@pytest.mark.parametrize("outfmt", ["6", "0"])
+def test_the_output_of_run_into_cannot_use_the_session(outfmt, large):
+    """Each call of the output is inside the call, that of the last bytes and the flush too."""
+    search, query, database = large
+    with search.open_session(database) as session:
+        refused = []
+
+        class Output:
+            def use(self) -> None:
+                for call in (lambda: session.run(query), session.close):
+                    with pytest.raises(RuntimeError, match=NESTED):
+                        call()
+                    refused.append(call)
+
+            def write(self, data: bytes) -> None:
+                self.use()
+
+            flush = use
+
+        session.run_into(query, outfmt=outfmt, output=Output())
+        assert len(refused) >= 4
+        assert session.run(query) == search.run(query, database)
+
+
+def test_an_output_that_fails_leaves_the_session_open(large):
+    search, query, database = large
+
+    class Full:
+        def write(self, data: bytes) -> None:
+            raise OSError("full")
+
+    with search.open_session(database) as session:
+        with pytest.raises(OSError, match="full") as caught:
+            session.run_into(query, outfmt="0", output=Full())
+        assert caught.value.bytes_written == 0
+        with pytest.raises(TypeError, match="binary mode"):
+            session.run_into(query, outfmt="0", output=io.StringIO())
+        assert session.run(query) == search.run(query, database)
+    with pytest.raises(ValueError, match=CLOSED):
+        session.run_into(query, outfmt="0", output=io.BytesIO())
 
 
 @each_program

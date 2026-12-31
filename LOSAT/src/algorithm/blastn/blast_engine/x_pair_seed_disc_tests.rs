@@ -2,6 +2,7 @@
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
+use super::super::super::query_batches::TableBatches;
 use super::super::super::scan_subject_disc_words_with_ranges;
 use super::super::super::{
     build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
@@ -62,17 +63,53 @@ fn stage_of(
         hash.x_lv2_begin();
     }
     match (lean, !hash.x_last.is_empty()) {
-        (false, false) => seed_stage_of::<false, false, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        (false, false) => seed_stage_of::<false, false, false, false>(
+            x,
+            disc,
+            threads,
+            StageHashes::one(hash),
+            hits,
+            None,
+            false,
+            fold_part,
+            lists,
+            None,
         ),
-        (false, true) => seed_stage_of::<false, true, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        (false, true) => seed_stage_of::<false, true, false, false>(
+            x,
+            disc,
+            threads,
+            StageHashes::one(hash),
+            hits,
+            None,
+            false,
+            fold_part,
+            lists,
+            None,
         ),
-        (true, false) => seed_stage_of::<true, false, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        (true, false) => seed_stage_of::<true, false, false, false>(
+            x,
+            disc,
+            threads,
+            StageHashes::one(hash),
+            hits,
+            None,
+            false,
+            fold_part,
+            lists,
+            None,
         ),
-        (true, true) => seed_stage_of::<true, true, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        (true, true) => seed_stage_of::<true, true, false, false>(
+            x,
+            disc,
+            threads,
+            StageHashes::one(hash),
+            hits,
+            None,
+            false,
+            fold_part,
+            lists,
+            None,
         ),
     }
 }
@@ -95,18 +132,50 @@ fn fold_serial(
 ) {
     let out = &mut part::PartOut::default();
     match (lean, !hash.x_last.is_empty()) {
-        (false, false) => {
-            fold_two_hit::<false, false, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (false, true) => {
-            fold_two_hit::<false, false, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (true, false) => {
-            fold_two_hit::<false, true, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (true, true) => {
-            fold_two_hit::<false, true, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
+        (false, false) => fold_two_hit::<false, false, false, false>(
+            x,
+            seeds,
+            hash,
+            hits,
+            None,
+            pause,
+            counts,
+            out,
+            &[],
+        ),
+        (false, true) => fold_two_hit::<false, false, true, false>(
+            x,
+            seeds,
+            hash,
+            hits,
+            None,
+            pause,
+            counts,
+            out,
+            &[],
+        ),
+        (true, false) => fold_two_hit::<false, true, false, false>(
+            x,
+            seeds,
+            hash,
+            hits,
+            None,
+            pause,
+            counts,
+            out,
+            &[],
+        ),
+        (true, true) => fold_two_hit::<false, true, true, false>(
+            x,
+            seeds,
+            hash,
+            hits,
+            None,
+            pause,
+            counts,
+            out,
+            &[],
+        ),
     }
 }
 
@@ -279,6 +348,7 @@ fn inputs<'a>(
         scan_step: 1,
         query_context_index: &c.index,
         query_contexts: &c.contexts,
+        query_batches: TableBatches::one(),
         encoded_query_concat_blastna: &c.concat,
         encoded_query_concat_blastna_with_sentinels: &c.concat_sentinels,
         cutoff_scores: &[30, 30],
@@ -413,8 +483,16 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     let (state, keys, stats_seeds, strips) = pool.install(|| {
                         let mut hash = new_hash();
                         let mut hits = Vec::new();
-                        let stats =
-                            seed_stage(&x, disc, threads, &mut hash, &mut hits, None, false, None);
+                        let stats = seed_stage(
+                            &x,
+                            disc,
+                            threads,
+                            StageHashes::one(&mut hash),
+                            &mut hits,
+                            None,
+                            false,
+                            None,
+                        );
                         (
                             hash_state(&hash),
                             hits.iter().map(key).collect::<Vec<_>>(),
@@ -472,7 +550,16 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                         let mut hash = new_lv_hash();
                         let mut hits = Vec::new();
                         let before = super::super::super::x_diag_lv::test_skips();
-                        seed_stage(&x, disc, threads, &mut hash, &mut hits, None, false, None);
+                        seed_stage(
+                            &x,
+                            disc,
+                            threads,
+                            StageHashes::one(&mut hash),
+                            &mut hits,
+                            None,
+                            false,
+                            None,
+                        );
                         (
                             hash_state(&hash),
                             hits.iter().map(key).collect::<Vec<_>>(),
@@ -560,7 +647,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                 let fold_memo_free =
                     |xc: &Inputs<'_>, hash: &mut DiagHashTable, hits: &mut Vec<UngappedHit>| {
                         let mut pause = 0u64;
-                        fold_two_hit::<false, false, false>(
+                        fold_two_hit::<false, false, false, false>(
                             xc,
                             &seeds,
                             hash,
@@ -676,7 +763,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                     let stats =
                                         if lean == lean_on() && lists == seed_lean_on() {
                                             seed_stage(
-                                                xc, disc, threads, &mut hash, &mut hits, None,
+                                                xc, disc, threads, StageHashes::one(&mut hash), &mut hits, None,
                                                 false, fold_part,
                                             )
                                         } else {
@@ -971,7 +1058,7 @@ fn scope_is_the_two_hit_discontiguous_stage() {
             let (mut levels, mut lens) = (Vec::new(), Vec::new());
             assert!(!super::super::run(
                 &x,
-                &mut hash,
+                StageHashes::one(&mut hash),
                 DiagArray {
                     levels: &mut levels,
                     lens: &mut lens,
@@ -1152,7 +1239,7 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
     let (mut own, mut own_hits, mut own_out) =
         (table(), Vec::new(), part::PartOut::of_test_strip(TRACK));
     let mut own_counts = FoldCounts::default();
-    fold_two_hit_t::<PT, LEAN, MEMO, TRACK>(
+    fold_two_hit_t::<PT, LEAN, MEMO, TRACK, false>(
         x,
         seeds,
         &mut own,
@@ -1165,7 +1252,7 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
     );
     let (mut hash, mut hits, mut out) = (table(), Vec::new(), part::PartOut::of_test_strip(TRACK));
     let mut counts = FoldCounts::default();
-    fold_two_hit_on::<PT, LEAN, _>(
+    fold_two_hit_on::<PT, LEAN, false, _>(
         x,
         seeds,
         &mut Chains::<PT, LEAN, MEMO, TRACK>::new(x, &mut hash),
@@ -1270,7 +1357,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                         let mut hash = plain_table(w, diag_offset as i32);
                         let (mut reads, mut inserts, mut hits) =
                             (Vec::new(), Vec::new(), Vec::new());
-                        fold_two_hit_on::<false, false, _>(
+                        fold_two_hit_on::<false, false, false, _>(
                             &xw,
                             &seeds,
                             &mut Traced {
@@ -1289,7 +1376,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                         // the chains' own fold (`fold_two_hit_t`, written out) is that fold
                         let mut own = plain_table(w, diag_offset as i32);
                         let mut own_hits = Vec::new();
-                        fold_two_hit_t::<false, false, false, true>(
+                        fold_two_hit_t::<false, false, false, true, false>(
                             &xw,
                             &seeds,
                             &mut own,
@@ -1311,7 +1398,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                         map.begin(lv.bound(diag_offset as usize));
                         let (mut map_reads, mut map_inserts, mut map_hits) =
                             (Vec::new(), Vec::new(), Vec::new());
-                        fold_two_hit_on::<false, false, _>(
+                        fold_two_hit_on::<false, false, false, _>(
                             &xw,
                             &seeds,
                             &mut Traced {
@@ -1477,7 +1564,7 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
                                     &xc,
                                     disc,
                                     threads,
-                                    &mut table,
+                                    StageHashes::one(&mut table),
                                     &mut hits,
                                     None,
                                     false,
@@ -1627,7 +1714,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                 // the reference: the chains, seed by seed
                 let mut hash = plain_table(w, diag_offset as i32);
                 let (mut reads, mut inserts, mut hits) = (Vec::new(), Vec::new(), Vec::new());
-                fold_two_hit_on::<false, false, _>(
+                fold_two_hit_on::<false, false, false, _>(
                     &x,
                     &seeds,
                     &mut Traced {
@@ -1656,7 +1743,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                     Some(bound0) => {
                         to_maps += 1;
                         map.begin(bound0);
-                        fold_two_hit_on::<false, false, _>(
+                        fold_two_hit_on::<false, false, false, _>(
                             &x,
                             &seeds,
                             &mut Traced {
@@ -1675,7 +1762,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                     }
                     None => {
                         to_chains += 1;
-                        fold_two_hit_on::<false, false, _>(
+                        fold_two_hit_on::<false, false, false, _>(
                             &x,
                             &seeds,
                             &mut Traced {
@@ -1710,7 +1797,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                         let (mut levels, mut lens) = (Vec::new(), Vec::new());
                         let ran = run(
                             &x,
-                            &mut table,
+                            StageHashes::one(&mut table),
                             DiagArray {
                                 levels: &mut levels,
                                 lens: &mut lens,
@@ -1829,7 +1916,7 @@ fn map_fold<const PT: bool, const LEAN: bool>(
     let mut out = part::PartOut::of_test_strip(false);
     let pos = if PT { pos } else { &[] };
     if reg {
-        fold_reg::fold_two_hit_reg::<PT, LEAN>(
+        fold_reg::fold_two_hit_reg::<PT, LEAN, false>(
             x,
             seeds,
             map,
@@ -1841,7 +1928,7 @@ fn map_fold<const PT: bool, const LEAN: bool>(
             pos,
         );
     } else {
-        fold_two_hit_on::<PT, LEAN, _>(
+        fold_two_hit_on::<PT, LEAN, false, _>(
             x,
             seeds,
             &mut Latest::new(x, map),
@@ -2451,6 +2538,7 @@ fn the_hoisted_emit_gives_the_seeds_of_seed_of_pair() {
             let x = Inputs {
                 query_context_index: &index,
                 query_contexts: &contexts,
+                query_batches: TableBatches::one(),
                 ..inputs(&c, &lookup, 0, 40)
             };
             let view = index.x_view();
@@ -2660,6 +2748,7 @@ fn the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan() {
                     subject_masked: masked,
                     query_context_index: &index,
                     query_contexts: contexts,
+                    query_batches: TableBatches::one(),
                     ..inputs(&c, &lookup, 0, 40)
                 };
                 for strips in [1usize, 5, 33] {
@@ -3195,7 +3284,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                     let mut prefix_hash = new_hash();
                     let mut prefix_hits = Vec::new();
                     // as the reference fold: without the memo, and with its mark
-                    fold_two_hit::<false, false, false>(
+                    fold_two_hit::<false, false, false, false>(
                         &x,
                         &prefix,
                         &mut prefix_hash,
@@ -3232,7 +3321,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         let ran = pool.install(|| {
                             run(
                                 &xp,
-                                &mut hash,
+                                StageHashes::one(&mut hash),
                                 DiagArray {
                                     levels: &mut arr_levels,
                                     lens: &mut arr_lens,
@@ -3288,7 +3377,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     &xp,
                                     disc,
                                     threads,
-                                    &mut hash,
+                                    StageHashes::one(&mut hash),
                                     &mut hits,
                                     None,
                                     false,
@@ -3317,7 +3406,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         let mut map = DiagLatest::default();
                         map.begin(bound0);
                         let mut hits = prefix_hits.clone();
-                        fold_two_hit_latest::<false, true>(
+                        fold_two_hit_latest::<false, true, false>(
                             &xp,
                             &seeds[prefix.len()..],
                             &mut map,
@@ -3391,7 +3480,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             let ran = pool.install(|| {
                                 run(
                                     &xp_arr,
-                                    &mut new_hash(),
+                                    StageHashes::one(&mut new_hash()),
                                     arr,
                                     &mut hits,
                                     FoldScratch {

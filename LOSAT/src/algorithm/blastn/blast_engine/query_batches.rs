@@ -51,7 +51,6 @@ use super::{
     advance_diag_hash_offset, score_compare_prelim_hits, DiagHashTable, PrelimHit, QueryContext,
     SubjectScratch, UngappedHit,
 };
-use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::x_ungap_count::{
     extend_counted_seed, Flanks, SeedBound, SeedReach, SeedThresholds,
 };
@@ -128,6 +127,11 @@ impl TableBatches {
 
     pub(super) fn len(&self) -> usize {
         self.letters.len()
+    }
+
+    /// Where each batch's letters end in the concatenated query.
+    pub(super) fn letter_ends(&self) -> impl Iterator<Item = usize> + '_ {
+        self.letters.iter().map(|letters| letters.end)
     }
 
     /// The batch of `context`.
@@ -270,7 +274,7 @@ impl<'a> BatchQuery<'a> {
         s_off: usize,
         s_len: usize,
         x_dropoff: i32,
-        matrix: &BlastnaMatrix,
+        matrix: &[i32; 256],
         seed: Option<&SeedBound>,
     ) -> UngappedData {
         let mut hit = extend_counted_seed(
@@ -300,7 +304,7 @@ impl<'a> BatchQuery<'a> {
         s_off: usize,
         s_len: usize,
         x_dropoff: i32,
-        matrix: &BlastnaMatrix,
+        matrix: &[i32; 256],
     ) -> UngappedData {
         let mut hit = extend_hit_ungapped_exact_ncbi(
             self.letters,
@@ -330,7 +334,7 @@ impl<'a> BatchQuery<'a> {
         x_dropoff: i32,
         score_table: &[i32; 256],
         reduced_cutoff: i32,
-        matrix: &BlastnaMatrix,
+        matrix: &[i32; 256],
     ) -> UngappedData {
         let mut hit = extend_hit_ungapped_approx_ncbi(
             self.letters,
@@ -438,6 +442,16 @@ impl BatchHashes {
             rest: (1..batches).map(|_| DiagHashTable::new(window)).collect(),
             searched: BatchSet::ALL,
             second_scan: false,
+        }
+    }
+
+    /// The hashes for a chunk's seed stage (`x_pair_seed.rs`).
+    #[inline(always)]
+    pub(super) fn stage(&mut self) -> StageHashes<'_> {
+        StageHashes {
+            first: &mut self.first,
+            rest: &mut self.rest,
+            searched: self.searched,
         }
     }
 
@@ -616,6 +630,76 @@ impl BatchHashes {
     pub(super) fn note_gapped(&mut self, calls: &[AtomicU64; PASS_BATCHES]) {
         for (table, calls) in self.tables().zip(calls) {
             table.note_gapped(calls.load(Ordering::Relaxed));
+        }
+    }
+}
+
+/// The diagonal hashes that a chunk's seed stage folds into (`x_pair_seed.rs`): the hash of a table
+/// of one batch, or those of several (`BatchHashes`).
+pub(super) struct StageHashes<'s> {
+    first: &'s mut DiagHashTable,
+    rest: &'s mut [DiagHashTable],
+    searched: BatchSet,
+}
+
+impl StageHashes<'_> {
+    pub(super) fn several(&self) -> bool {
+        !self.rest.is_empty()
+    }
+
+    pub(super) fn reborrow(&mut self) -> StageHashes<'_> {
+        StageHashes {
+            first: &mut *self.first,
+            rest: &mut *self.rest,
+            searched: self.searched,
+        }
+    }
+
+    /// The batches searched now, in their order (the one of a table of one batch).
+    pub(super) fn searched(&self) -> impl Iterator<Item = usize> {
+        let searched = self.searched;
+        (0..=self.rest.len()).filter(move |&batch| searched.has(batch))
+    }
+
+    pub(super) fn table(&mut self, batch: usize) -> &mut DiagHashTable {
+        of_batch(&mut *self.first, &mut *self.rest, batch)
+    }
+
+    /// The hash of the first batch searched now: all of them are searched one way
+    /// (`PairTables::lead`).
+    pub(super) fn lead(&mut self) -> &mut DiagHashTable {
+        let batch = if self.several() {
+            self.searched.first()
+        } else {
+            0
+        };
+        self.table(batch)
+    }
+
+    /// `BatchHashes::note_scan`.
+    pub(super) fn note_scan(&mut self) {
+        BatchHashes::note_scan(&mut *self.first, &mut *self.rest, self.searched);
+    }
+}
+
+#[cfg(test)]
+impl TableBatches {
+    /// A table of one batch, for tests whose stages ask it nothing else.
+    pub(super) fn one() -> &'static Self {
+        static ONE: std::sync::LazyLock<TableBatches> =
+            std::sync::LazyLock::new(|| TableBatches::new(&[], &[0], 0));
+        &ONE
+    }
+}
+
+#[cfg(test)]
+impl<'s> StageHashes<'s> {
+    /// The hash of a table of one batch.
+    pub(super) fn one(first: &'s mut DiagHashTable) -> Self {
+        Self {
+            first,
+            rest: &mut [],
+            searched: BatchSet::ALL,
         }
     }
 }

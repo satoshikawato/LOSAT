@@ -46,13 +46,22 @@ impl Input {
     /// A database of 60 records of 1,500 letters, and `count` queries, each with a piece of 200 letters
     /// of two records where `hits` says so of its number, the second one of the other strand.
     fn new(label: &str, count: usize, hits: impl Fn(usize) -> bool) -> Self {
+        Self::with(label, false, count, hits)
+    }
+
+    /// `new`, with `one_record` a database of one record, the 60 of `new` one after the other.
+    fn with(label: &str, one_record: bool, count: usize, hits: impl Fn(usize) -> bool) -> Self {
         let dir = unique_dir(label);
         let mut letters = Letters(0x9E37_79B9_7F4A_7C15);
         let subjects: Vec<Vec<u8>> = (0..60).map(|_| letters.take(1_500)).collect();
-        let records: Vec<_> = (0..)
-            .map(|s| format!("s{s}"))
-            .zip(subjects.clone())
-            .collect();
+        let records: Vec<_> = if one_record {
+            vec![("s0".to_string(), subjects.concat())]
+        } else {
+            (0..)
+                .map(|s| format!("s{s}"))
+                .zip(subjects.clone())
+                .collect()
+        };
         std::fs::write(dir.path().join("db.fa"), fasta(&records)).unwrap();
         let made = Command::new(env!("CARGO_BIN_EXE_losat"))
             .current_dir(dir.path())
@@ -289,6 +298,52 @@ fn every_option_keeps_its_rows() {
             "{extra:?} {passes:?}"
         );
         assert!(run.stdout.len() > 1_000, "{extra:?}");
+    }
+}
+
+/// A database of one record, whose scan the threads share in strips (`x_pair_seed.rs`): the strips fold
+/// the hits of several batches, each batch's into its own diagonal hash.
+#[test]
+fn the_strips_of_one_sequence_hold_several_batches() {
+    let input = Input::with("db-pass-strips", true, 6 + 2 * 44, |_| true);
+    input.write_queries();
+    let env = [("CHUNK_SIZE", CHUNK)];
+    for (options, stage) in [
+        (&["-outfmt", "6"][..], "x_pairpar_seed"),
+        (&["-outfmt", "6", "-ungapped"], "x_pairpar_seed"),
+        (
+            &["-outfmt", "6", "-task", "blastn", "-word_size", "7"],
+            "x_pairparna_seed",
+        ),
+        (
+            &["-outfmt", "6", "-task", "dc-megablast"],
+            "x_pairpardisc_seed",
+        ),
+    ] {
+        let (run, passes) = same(&input, options, &env);
+        assert_eq!(run.code, Some(0), "{options:?} {}", run.messages);
+        assert!(passes.taken > 0, "{options:?} {passes:?}");
+        assert!(run.stdout.len() > 1_000, "{options:?}");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command
+            .current_dir(input.dir.path())
+            .args(["blastn", "-query", "q.fa", "-db", "db", "-num_threads", "4"])
+            .args(options)
+            .env("LOSAT_TIMING", "1")
+            .envs(env);
+        let _log = worker_log_if_unset(&mut command, "db-pass");
+        let output = command.output().expect("run LOSAT blastn");
+        assert!(output.stdout == run.stdout, "{options:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let batched = stderr
+            .lines()
+            .find(|line| line.contains(stage))
+            .and_then(|line| line.split(' ').find_map(|f| f.strip_prefix("batched=")))
+            .and_then(|count| count.parse::<u64>().ok());
+        assert!(
+            batched.is_some_and(|count| count > 0),
+            "{options:?} {stderr}"
+        );
     }
 }
 

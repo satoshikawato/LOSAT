@@ -47,11 +47,12 @@
 //! started again at a word gives the words from that one on, and the first pairs of that word
 //! that an earlier piece took are passed over); the fold's statements do not change.
 
-use super::super::super::{DiagHashTable, UngappedHit, DIAGHASH_NUM_BUCKETS};
+use super::super::super::query_batches::StageHashes;
+use super::super::super::UngappedHit;
 use super::super::{Resume, Seed, SeedOut};
 use super::{
-    bucket_of, lock, merge, pause, run_participants, AtHome, Failing, InStage, OwnLines,
-    PartScratch, PartState, PartStats, Run, Stall, IN_STAGE,
+    lock, merge, pause, run_participants, AtHome, Failing, InStage, OwnLines, PartScratch,
+    PartState, PartStats, Run, SeedParts, Stall, IN_STAGE,
 };
 use std::cell::{Cell, UnsafeCell};
 use std::mem::{size_of, MaybeUninit};
@@ -500,11 +501,10 @@ unsafe fn written<T>(s: &[MaybeUninit<T>]) -> &[T] {
 }
 
 /// No NCBI counterpart (scheduling only): the receiver of a piece's seeds: each seed to the
-/// block chain of its partition (`table`: the partition of each bucket, `bucket % parts`), with
-/// its position in the strip's scan order (`k`, counted on from the pieces before), until
+/// block chain of its partition (`parts`), with its position in the strip's scan order (`k`, counted on from the pieces before), until
 /// `limit` (`room`, which `Cut` reads).
-pub(in super::super) struct PieceSink<'a> {
-    table: &'a [u16; DIAGHASH_NUM_BUCKETS],
+pub(in super::super) struct PieceSink<'a, const SEVERAL: bool = false> {
+    parts: &'a SeedParts,
     seeds: &'a mut [MaybeUninit<Seed>],
     pos: &'a mut [MaybeUninit<u32>],
     links: &'a mut Links,
@@ -512,14 +512,16 @@ pub(in super::super) struct PieceSink<'a> {
     limit: u32,
 }
 
-impl SeedOut for PieceSink<'_> {
+impl<const SEVERAL: bool> SeedOut for PieceSink<'_, SEVERAL> {
     #[inline(always)]
     fn push(&mut self, seed: Seed) {
-        let p = self.table[bucket_of(&seed)] as usize;
+        let Some(p) = self.parts.of::<SEVERAL>(&seed) else {
+            return;
+        };
         let a = &mut *self.links;
         debug_assert!(p < a.chains.len());
-        // SAFETY: the table holds `bucket % parts`, and there are `parts` chains and `parts` runs
-        // (`reset`).
+        // SAFETY: `of` gives a partition below `SeedParts::count`, and there are that many chains
+        // and runs (`reset`).
         if unsafe { a.chains.get_unchecked(p) }.fill as usize == BLOCK {
             // (a block of the arena, below `next.len()`: `take` panics when none is free, which
             // keeps the stores below in the arena whatever the caller does)
@@ -707,15 +709,14 @@ fn strip_of(lane: u64) -> usize {
 /// same. `ahead` bounds the strips handed out past the slowest partition's (as there), the pool
 /// the pieces.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn seed_stage_pieces<FP, FF>(
+pub(super) fn seed_stage_pieces<const SEVERAL: bool, FP, FF>(
     n: usize,
     threads: usize,
     ahead: usize,
-    hash: &mut DiagHashTable,
+    hashes: StageHashes<'_>,
     hits: &mut Vec<UngappedHit>,
     scratch: &mut PartScratch,
-    parts: usize,
-    occ0: u32,
+    seed_parts: &SeedParts,
     piece_seeds: usize,
     scan: &FP,
     fold: &FF,
@@ -723,11 +724,12 @@ pub(super) fn seed_stage_pieces<FP, FF>(
     helpers: Option<&crate::utils::threading::XHelpers<'_>>,
 ) -> PartStats
 where
-    FP: Fn(usize, Option<Resume>, &mut PieceSink<'_>) -> Option<Resume> + Sync,
+    FP: Fn(usize, Option<Resume>, &mut PieceSink<'_, SEVERAL>) -> Option<Resume> + Sync,
     FF: Fn(&mut PartState, &[Seed], &[u32]) + Sync,
 {
     crate::utils::xreach::x_reach!("LOSAT_X_SEEDPIECE", true);
     let threads = threads.max(1);
+    let parts = seed_parts.count;
     let slots_n = PIECES_PER_THREAD * threads + RESERVED;
     let states: Vec<Mutex<OwnLines<PartState>>> = scratch
         .parts
@@ -773,7 +775,6 @@ where
     let left = AtomicUsize::new(0);
     let runs = AtomicU64::new(0);
     let away = AtomicU64::new(0);
-    let table: [u16; DIAGHASH_NUM_BUCKETS] = std::array::from_fn(|b| (b % parts) as u16);
 
     // The slowest partition's next piece (every partition has folded the pieces below it); the
     // pieces below it go back to the pool, by the participant that moves `freed`.
@@ -880,7 +881,7 @@ where
                 let arena = unsafe { pool[slot as usize].0.fill() };
                 arena.reset(parts, piece_seeds);
                 let mut sink = PieceSink {
-                    table: &table,
+                    parts: seed_parts,
                     seeds: arena.seeds,
                     pos: arena.pos,
                     links: &mut arena.links,
@@ -1168,10 +1169,9 @@ where
         stats.ungapped_calls += st.out.ungapped_calls;
     }
     merge(
-        hash,
+        hashes,
         hits,
         &mut states,
-        occ0,
         n,
         &mut scratch.order,
         &mut scratch.apps,

@@ -11536,7 +11536,7 @@ fn run_in_pool(
     // NCBI's reader's count of the records into the batches (`BatchCount`).
     let mut batch_count = BatchCount::of(query_scopes.as_ref());
     // What the passes over the database found for the batches after the one that made them.
-    let mut ahead = db_pass::Ahead::new(&args, source, parallel_pool.threads());
+    let mut ahead = db_pass::Ahead::new(&args, source);
     // Where a query's report of a batch whose prefetch is off ends the run at a subject whose
     // load throws, no report and no batch's prefetch after it loads anything
     // (`database::QueryFetches`).

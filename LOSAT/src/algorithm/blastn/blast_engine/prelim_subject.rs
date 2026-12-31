@@ -938,9 +938,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // the gate before the switch (`x_stage_wanted`). The second scan of a sequence, which
             // looks at few hits, asks for no stage (`diag_spec.rs`).
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
-            // (The strips fold one NCBI batch; the scan below takes a table of several.)
             let x_wanted = !diag_hashes.is_verify()
-                && batch.query_batches.len() == 1
                 && x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
                     x_pair_seed::wants(
                         two_stage.disc().is_some(),
@@ -962,6 +960,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     scan_step: scan.scan_step,
                     query_context_index: scan.query_context_index,
                     query_contexts: scan.query_contexts,
+                    query_batches: scan.query_batches,
                     encoded_query_concat_blastna: scan.encoded_query_concat_blastna,
                     encoded_query_concat_blastna_with_sentinels: scan
                         .encoded_query_concat_blastna_with_sentinels,
@@ -993,7 +992,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             if let Some(x) = &x_inputs {
                 if x_pair_seed::run(
                     x,
-                    &mut diag_hashes.first,
+                    diag_hashes.stage(),
                     x_pair_seed::DiagArray {
                         levels: &mut *hit_level_array,
                         lens: &mut *hit_len_array,
@@ -1065,7 +1064,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 };
                 let ran = x_pair_seed::run(
                     &x,
-                    &mut diag_hashes.first,
+                    diag_hashes.stage(),
                     x_pair_seed::DiagArray {
                         levels: &mut *hit_level_array,
                         lens: &mut *hit_len_array,
@@ -1106,9 +1105,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // (LOSAT_X_BNUNITS): the helpers, the gate and the split as for a two-stage table
             // above.
             let x_helpers = chunk_helpers(batch.x_idle, s_id);
-            // (The strips fold one NCBI batch; the scan below takes a table of several.)
             let x_wanted = !diag_hashes.is_verify()
-                && batch.query_batches.len() == 1
                 && x_stage_wanted(batch.x_idle, batch.use_parallel, reuse_prelim_hits, || {
                     x_pair_seed::wants_na(
                         use_array_indexing,
@@ -1131,6 +1128,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     scan_step: scan.scan_step,
                     query_context_index: scan.query_context_index,
                     query_contexts: scan.query_contexts,
+                    query_batches: scan.query_batches,
                     encoded_query_concat_blastna: scan.encoded_query_concat_blastna,
                     cutoff_scores: scan.cutoff_scores,
                     x_dropoff_scores: scan.x_dropoff_scores,
@@ -1160,7 +1158,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             if let Some(x) = &x_inputs {
                 if x_pair_seed::run_na(
                     x,
-                    &mut diag_hashes.first,
+                    diag_hashes.stage(),
                     ungapped_hits,
                     x_pair_seed::FoldScratch {
                         own: &mut subject_scratch.x_pair_fold,
@@ -1222,7 +1220,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                 };
                 let ran = x_pair_seed::run_na(
                     &x,
-                    &mut diag_hashes.first,
+                    diag_hashes.stage(),
                     ungapped_hits,
                     x_pair_seed::FoldScratch {
                         own: &mut subject_scratch.x_pair_fold,

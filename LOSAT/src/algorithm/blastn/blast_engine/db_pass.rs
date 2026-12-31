@@ -42,10 +42,9 @@
 //! nothing: the batch is then searched alone, and meets what is its own.
 //!
 //! Where no batch is looked ahead of: a `-subject` search, whose subjects are held already; a search
-//! with a MegaBLAST database index, which has no lookup table; `-filtering_db`, whose masks come from a
-//! search of their own; and a database of one sequence on several threads, whose chunks are scanned in
-//! strips over one batch's hash (`x_pair_seed.rs`). After a guess that the loop cut otherwise, the next
-//! guess is made after a batch of the largest size only (`Ahead::looks`).
+//! with a MegaBLAST database index, which has no lookup table; and `-filtering_db`, whose masks come from
+//! a search of their own. After a guess that the loop cut otherwise, the next guess is made after a batch
+//! of the largest size only (`Ahead::looks`).
 
 use super::batch_shape::ShapeInputs;
 use super::query_batches::TableBatches;
@@ -125,12 +124,11 @@ pub(super) struct Ahead {
 }
 
 impl Ahead {
-    pub(super) fn new(args: &BlastnArgs, subjects: SubjectSource<'_>, threads: usize) -> Self {
+    pub(super) fn new(args: &BlastnArgs, subjects: SubjectSource<'_>) -> Self {
         let able = on()
             && matches!(subjects, SubjectSource::Database(_))
             && args.megablast_index_loaded.is_none()
-            && args.repeat_filter.is_none()
-            && (threads <= 1 || subjects.num_subjects() > 1);
+            && args.repeat_filter.is_none();
         Self {
             found: VecDeque::new(),
             able,

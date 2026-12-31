@@ -175,13 +175,11 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
         let mut hits: Vec<UngappedHit> = Vec::with_capacity(capacity);
         hits.extend((0..before).map(|i| hit_of(1_000_000 + i)));
         let mut hash = DiagHashTable::new(16);
-        let occ0 = hash.occupancy;
         let (mut order, mut apps) = (Vec::new(), Vec::new());
         merge(
-            &mut hash,
+            StageHashes::one(&mut hash),
             &mut hits,
             &mut states,
-            occ0,
             1,
             &mut order,
             &mut apps,
@@ -302,12 +300,10 @@ fn the_merge_grows_its_list_as_the_pushes_do() {
     hits_by_strips_here(&mut here, &lists_of(&states), strips, &mut Vec::new());
     let mut merged = Vec::new();
     let mut hash = DiagHashTable::new(16);
-    let occ0 = hash.occupancy;
     merge(
-        &mut hash,
+        StageHashes::one(&mut hash),
         &mut merged,
         &mut states,
-        occ0,
         strips,
         &mut Vec::new(),
         &mut Vec::new(),
@@ -740,17 +736,22 @@ fn partitioned_in(
         };
         let mut hits = Vec::new();
         let stats = if let Some(piece_seeds) = pieces {
-            rebuild(scratch, hash, parts, true, None);
-            let occ0 = hash.occupancy;
+            let seed_parts = SeedParts::new(parts, &StageHashes::one(hash), TableBatches::one());
+            rebuild(
+                scratch,
+                &mut StageHashes::one(hash),
+                &seed_parts,
+                true,
+                None,
+            );
             piece::seed_stage_pieces(
                 cuts.len() - 1,
                 threads,
                 ahead.max(1),
-                hash,
+                StageHashes::one(hash),
                 &mut hits,
                 scratch,
-                parts,
-                occ0,
+                &seed_parts,
                 piece_seeds,
                 &scan_piece,
                 &fold,
@@ -763,7 +764,8 @@ fn partitioned_in(
                 cuts.len() - 1,
                 threads,
                 ahead,
-                hash,
+                StageHashes::one(hash),
+                TableBatches::one(),
                 &mut hits,
                 FoldPart {
                     scratch,
@@ -1263,7 +1265,8 @@ fn a_panicking_participant_ends_the_stage() {
                         strips,
                         threads,
                         2,
-                        &mut hash,
+                        StageHashes::one(&mut hash),
+                        TableBatches::one(),
                         &mut hits,
                         FoldPart {
                             scratch: &mut scratch,
@@ -1367,17 +1370,23 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
                         st.counts.seeds += seeds.len() as u64;
                     };
                     let mut hits = Vec::new();
-                    rebuild(&mut scratch, &hash, threads, true, None);
-                    let occ0 = hash.occupancy;
+                    let seed_parts =
+                        SeedParts::new(threads, &StageHashes::one(&mut hash), TableBatches::one());
+                    rebuild(
+                        &mut scratch,
+                        &mut StageHashes::one(&mut hash),
+                        &seed_parts,
+                        true,
+                        None,
+                    );
                     piece::seed_stage_pieces(
                         strips,
                         threads,
                         2,
-                        &mut hash,
+                        StageHashes::one(&mut hash),
                         &mut hits,
                         &mut scratch,
-                        threads,
-                        occ0,
+                        &seed_parts,
                         PIECE,
                         &scan,
                         &fold,

@@ -211,7 +211,7 @@ fn fasta(records: &[(String, &[u8])]) -> Vec<u8> {
         .collect()
 }
 
-/// Subjects `s0`, `s1`, ..., as FASTA and as a database.
+/// Subjects `<name>_0`, `<name>_1`, ..., as FASTA and as a database.
 struct Subjects {
     fasta: Vec<u8>,
     dir: std::path::PathBuf,
@@ -222,7 +222,7 @@ impl Subjects {
         let records: Vec<(String, &[u8])> = subjects
             .iter()
             .enumerate()
-            .map(|(i, letters)| (format!("s{i}"), &letters[..]))
+            .map(|(i, letters)| (format!("{name}_{i}"), &letters[..]))
             .collect();
         let fasta = fasta(&records);
         let process = crate::utils::test_dir::process_id();
@@ -392,18 +392,26 @@ fn as_each_alone<'w>(
 // of `a`'s, so with one hash for both, its insert takes over the cell of `a`'s diagonal (one-hit
 // megablast: a cell is stale below the hit's offset plus 27), and `a`'s next seed inside its match is
 // extended and saved again. Ten copies, whose ends lie at different places of the scan's stride.
-#[test]
-fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
+///
+/// The queries `a` and `b`, and the subjects: one a copy, `before` letters and more before it, or with
+/// `joined` one subject of all copies; and one more with a match at the end of `a`'s minus strand and
+/// one at the start of `b`.
+fn matches_of_one_bucket(before: usize, joined: bool) -> ([Vec<u8>; 2], Vec<Vec<u8>>) {
     // Each query is above the 8,000 letters of a diagonal array with both its strands.
     const QUERY: usize = 7_000;
     let mut letters = Letters(7);
     let a = letters.take(QUERY);
     let mut b = letters.take(QUERY);
-    let mut subjects = Vec::new();
+    let mut subjects: Vec<Vec<u8>> = Vec::new();
     // `b`'s first letter in the concatenated query: after both strands of `a` and their sentinels.
     let b_start = 2 * (QUERY + 1);
     for copy in 0..10 {
-        let mut subject = letters.take(100 + 7 * copy);
+        let mut subject = if joined {
+            subjects.pop().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        subject.extend(letters.take(before + 7 * copy));
         let (a_from, s_from) = (670 * copy + 100, subject.len());
         let a_end = a_from + 300;
         subject.extend_from_slice(&a[a_from..a_end]);
@@ -421,14 +429,18 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
         subject.extend(letters.take(90));
         subjects.push(subject);
     }
-    // A match at the end of `a`'s minus strand and one at the start of `b`.
     let mut ends = letters.take(50);
     ends.extend_from_slice(&a[2..80]);
     ends.extend(letters.take(33));
     ends.extend_from_slice(&b[1..80]);
     ends.extend(letters.take(40));
     subjects.push(ends);
+    ([a, b], subjects)
+}
 
+#[test]
+fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
+    let ([a, b], subjects) = matches_of_one_bucket(100, false);
     let subjects = Subjects::new("batches_of_one_bucket", &subjects);
     let one_hit: (&[&str], _) = (&["megablast"], None);
     for options in [
@@ -450,6 +462,83 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
                     one_hash[0] > counts[0] + counts[1],
                     "{one_hash:?} {counts:?}"
                 );
+            }
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941,1673-1684
+// The same matches in one long subject, whose scan the threads share (`x_pair_seed.rs`): in strips from
+// its start, from a point where the scan of the thread that has it stopped, and by that thread alone;
+// as the only subject and after others, where the hashes have no one-thread history.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[test]
+fn batches_in_one_table_fold_the_strips_of_a_long_subject_as_each_alone() {
+    use super::super::x_bnunits::{ChunkStage, TestRecord, TestSplit, TEST_SPLITS};
+    let ([a, b], mut subjects) = matches_of_one_bucket(12_000, true);
+    let long = subjects.swap_remove(0);
+    let mut random = Letters(17);
+    let mut others: Vec<Vec<u8>> = (0..12).map(|_| random.take(3_000)).collect();
+    others.push(long.clone());
+    let split = |at| {
+        Some(TestSplit {
+            seg: 32,
+            at,
+            checks: 0,
+        })
+    };
+    for (name, subjects) in [("strips_alone", vec![long]), ("strips_after", others)] {
+        let key = format!("{name}_{}", subjects.len() - 1);
+        let subjects = Subjects::new(name, &subjects);
+        for (options, kernel) in [
+            (&["megablast"][..], "two_stage"),
+            (&["megablast", "-ungapped"], "two_stage"),
+            (&["blastn"], "two_stage"),
+            (&["blastn", "-word_size", "7"], "na"),
+            (&["dc-megablast"], "two_stage"),
+        ] {
+            for db in [false, true] {
+                let (window, threads) = (None, 1);
+                let one = Way {
+                    options,
+                    window,
+                    threads,
+                    db,
+                };
+                let alone_a = search(&[("a", &a)], &subjects, one, false);
+                let alone_b = search(&[("b", &b)], &subjects, one, false);
+                for (split, stage) in [
+                    (None, ChunkStage::Start),
+                    (split(0), ChunkStage::Split),
+                    (split(9), ChunkStage::Split),
+                    (split(usize::MAX), ChunkStage::Reference),
+                ] {
+                    let record = TestRecord {
+                        split,
+                        ..TestRecord::default()
+                    };
+                    TEST_SPLITS.lock().unwrap().push((key.clone(), record));
+                    let way = Way { threads: 4, ..one };
+                    let both = search(&[("a", &a), ("b", &b)], &subjects, way, true);
+                    let mut splits = TEST_SPLITS.lock().unwrap();
+                    let at = splits.iter().position(|(id, _)| *id == key).unwrap();
+                    let (_, record) = splits.remove(at);
+                    drop(splits);
+                    let what = format!("{name} {way:?} {split:?} {:?}", both.settled);
+                    let alone = [alone_a.counts[0], alone_b.counts[0]];
+                    assert_eq!(both.counts, alone, "{what}");
+                    assert!(alone[0] >= 10 && alone[1] >= 10, "{what}");
+                    assert_eq!(
+                        both.rows,
+                        [&alone_a.rows[..], &alone_b.rows].concat(),
+                        "{what}"
+                    );
+                    // (After others the threads can be busy with them when the scan starts.)
+                    if name == "strips_alone" || split.is_some() {
+                        assert_eq!(record.stages.first(), Some(&stage), "{what}");
+                    }
+                    assert!(record.kinds.iter().all(|&kind| kind == kernel), "{what}");
+                }
             }
         }
     }

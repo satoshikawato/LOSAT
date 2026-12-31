@@ -190,8 +190,10 @@ announceMessages(() => state.value.message);
 // --- "Save settings", "Load settings…" and "Edit Search" ----------------------------------
 
 const settingsInput = ref<HTMLInputElement>();
-/** Settings are on their way into the form, or its search is starting: neither may change under the other. */
-const settingsBusy = computed(() => settingsState.value.busy || state.value.submitting);
+/** Gets the focus of the Cancel beside it as that goes. */
+const settingsLoad = ref<HTMLButtonElement>();
+/** Settings are on their way into the form, also those of an "Edit Search" that still reads, or its search is starting: none may change under another. */
+const settingsBusy = computed(() => settingsState.value.busy || settingsState.value.asking === true || state.value.submitting);
 const settingsMessage = (from: SettingsMessageText['from']): SettingsMessageText | undefined => {
   const message = settingsState.value.message;
   return message?.from === from ? message : undefined;
@@ -426,9 +428,16 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
           <div class="parameters-actions">
             <button type="button" data-testid="restore-defaults" @click="restoreDefaults">Restore default search parameters</button>
             <button type="button" data-testid="settings-save" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settings.save()">Save settings</button>
-            <button type="button" data-testid="settings-load" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settingsInput?.click()">
+            <button ref="settingsLoad" type="button" data-testid="settings-load" :aria-disabled="settingsBusy || undefined" @click="settingsBusy || settingsInput?.click()">
               Load settings…
             </button>
+            <StartCancel
+              data-testid="settings-cancel"
+              :starting="settingsState.reading === true"
+              says="Loading settings…"
+              @cancel="settings.cancelLoad()"
+              @focus-lost="settingsLoad?.focus()"
+            />
             <!-- Opened by the button: out of the accessibility tree, as the inputs' file field (WA2-AX-13). -->
             <input
               ref="settingsInput"

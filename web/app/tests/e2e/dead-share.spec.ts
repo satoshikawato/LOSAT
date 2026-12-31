@@ -1,11 +1,12 @@
 // Chosen files on a network share that does not answer: "Run LOSAT" has a way out of the wait for one that the search takes, waits
-// for no other, and a file that the form lets go keeps no place that a later one needs (tests/unit/start-cancel.test.ts has each input).
+// for no other, and a file that the form lets go keeps no place that a later one needs. "Edit Search" and "Load settings" have such
+// a way out, too (tests/unit/start-cancel.test.ts, edit-search-cancel.test.ts and load-settings-cancel.test.ts have each input).
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { tabForward } from './support/keyboard';
-import { openParameters, openSearch, paste, program, submit, waitStatus } from './support/search';
+import { openParameters, openSearch, paste, pickRun, program, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
 test.setTimeout(120_000);
@@ -37,6 +38,14 @@ const answer = (page: Page) => page.evaluate(() => new BroadcastChannel('share')
 /** A file for `setInputFiles`; one of the disk would add nothing, since its readings are the ones held. */
 const file = (name: string, content: string | Buffer) => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(content) });
 
+async function fitsBothWidths(page: Page): Promise<void> {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `overflow at ${width}`).toBe(false);
+    expect(await axeViolations(page, ['main']), `axe at ${width}`).toEqual([]);
+  }
+}
+
 test('Cancel beside "Starting…" ends the start of a search whose file lies on a share that does not answer', async ({ page }) => {
   await openWithDeadFiles(page);
   await page.getByTestId('subject-files').setInputFiles(file('dead.fa', QUERY));
@@ -50,11 +59,7 @@ test('Cancel beside "Starting…" ends the start of a search whose file lies on 
   await expect(cancel).toHaveText('Cancel');
   await expect(run).toHaveText('Starting…');
   expect(await run.boundingBox(), 'Cancel moves no button').toEqual(place);
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `overflow at ${width}`).toBe(false);
-    expect(await axeViolations(page, ['main']), `axe at ${width}`).toEqual([]);
-  }
+  await fitsBothWidths(page);
   await run.focus();
   await tabForward(page);
   await expect(cancel).toBeFocused();
@@ -82,6 +87,87 @@ test('Cancel beside "Starting…" ends the start of a search whose file lies on 
   await expect(card).toHaveAttribute('data-status', 'ready');
   await submit(page);
   await waitStatus(page, 1, 'completed');
+});
+
+test('"Edit Search" says that it reads the files of the form, and Cancel or taking the file out of the form ends that', async ({ page }) => {
+  await openWithDeadFiles(page);
+  await paste(page, 'subject', QUERY);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('subject-input').fill('');
+  await page.getByTestId('subject-files').setInputFiles(file('dead.fa', QUERY));
+  const card = page.getByTestId('subject-source-0');
+  await expect(card).toHaveAttribute('data-status', 'indexing');
+  await pickRun(page, 1);
+  const edit = page.getByTestId('results-edit-search');
+  const line = page.getByTestId('results-edit-wait');
+  await edit.click();
+  await expect(line).toHaveText(/^Reading the files…\s*Cancel$/);
+  await expect(page.getByTestId('announce-status')).toHaveText('Reading the files…');
+  await expect(edit).toHaveAttribute('aria-disabled', 'true');
+  await fitsBothWidths(page);
+  await page.getByTestId('results-edit-cancel').focus();
+  await page.keyboard.press('Enter');
+  await expect(line).toHaveCount(0);
+  await expect(edit).toBeFocused();
+  await expect(edit).not.toHaveAttribute('aria-disabled');
+  await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
+  await edit.click();
+  await expect(line).toBeVisible();
+  await page.getByTestId('tab-search').click();
+  await expect(card).toHaveAttribute('data-status', 'indexing');
+  await expect(page.getByTestId('settings-message')).toHaveCount(0);
+  await page.getByTestId('subject-source-0-remove').click();
+  // The subject of the run, which the page has.
+  await expect(card).toHaveAttribute('data-status', 'ready');
+  await expect(page.getByTestId('settings-message')).toHaveCount(0);
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+});
+
+const settingsText = (evalue: string, ...options: readonly string[]) =>
+  JSON.stringify({ format: 'LOSAT Web search settings', schema: 1, program: 'blastn', options: ['-evalue', evalue, ...options], threads: 'auto' });
+
+test('Cancel beside "Load settings…" ends the wait for a settings file, or for a file that it names', async ({ page }) => {
+  await openWithDeadFiles(page);
+  await openParameters(page);
+  const evalue = page.getByTestId('param-evalue');
+  await evalue.fill('3');
+  const button = page.getByTestId('settings-load');
+  const cancel = page.getByTestId('settings-cancel');
+  const load = async (name: string, text: string) => {
+    await button.focus();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+    await chooser.setFiles(file(name, text));
+  };
+  const cancelled = async () => {
+    await expect(cancel).toHaveText('Cancel');
+    await expect(button).toHaveAttribute('aria-disabled', 'true');
+    await tabForward(page);
+    await expect(cancel).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(cancel).toHaveCount(0);
+    await expect(button).toBeFocused();
+    for (const id of ['settings-load', 'settings-save']) await expect(page.getByTestId(id)).not.toHaveAttribute('aria-disabled');
+    await expect(page.getByTestId('settings-message')).toHaveCount(0);
+    await expect(evalue).toHaveValue('3');
+  };
+  await load('dead.json', settingsText('1'));
+  await expect(page.getByTestId('announce-status')).toHaveText('Loading settings…');
+  await expect(cancel).toBeVisible();
+  await fitsBothWidths(page);
+  await cancelled();
+  // The file in Additional options goes with its words, and is still being read when a settings file names it again.
+  await page.getByTestId('param-extra').fill('-import_search_strategy dead.ss');
+  await page.getByTestId('param-strategy-file').setInputFiles(file('dead.ss', 'x'));
+  await page.getByTestId('param-extra').fill('');
+  await load('named.json', settingsText('1', '-import_search_strategy', 'dead.ss'));
+  await cancelled();
+  await load('local.json', settingsText('2'));
+  await expect(page.getByTestId('settings-message')).toHaveText('Loaded local.json.');
+  await expect(cancel).toHaveCount(0);
+  await expect(evalue).toHaveValue('2');
 });
 
 // As many as are read at once (MAX_SCANS, MAX_INFLATIONS): each kept its place, and no later file was read before a reload.

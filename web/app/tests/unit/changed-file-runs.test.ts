@@ -416,18 +416,27 @@ it('Edit Search gives back the copy of a search strategy file that was not read 
   expect((await form.search()).at(-1)!.strategy).toEqual(run!.strategy);
 });
 
-it.each([0, 100])('"Make database" goes on when the program changes to another one of the same kind %i ms after the press', async (after) => {
+it.each([
+  ['at once after the press', false],
+  ['while its run is checked', true],
+] as const)('"Make database" goes on when the program changes to another one of the same kind %s', async (_name, checked) => {
   const form = settingsForm();
   form.draft.setProgram('blastp');
   form.draft.addFiles('subject', [new File(['>p1\nMKVLAAGIVGLLLAAACSSQ\n>p2\nMKVLAAGIVGLLL\n'], 's.fa')]);
   await form.draft.idle();
   form.draft.setIncluded('subject', form.sources('subject')[0]!.key, [1], false);
   await form.draft.idle();
-  const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const validate = form.engine.validateTool!.bind(form.engine);
-  form.engine.validateTool = async (argv) => (await slow(200), validate(argv));
   const check = form.data.checkInput.bind(form.data);
-  vi.spyOn(form.data, 'checkInput').mockImplementation(async (reader, ids) => (await slow(600), check(reader, ids)));
+  const gate = () => {
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    return { open, opened };
+  };
+  const [run, input] = [gate(), gate()];
+  const validates = vi.fn(async (argv: readonly string[]) => (await run.opened, validate(argv)));
+  form.engine.validateTool = validates;
+  vi.spyOn(form.data, 'checkInput').mockImplementation(async (reader, ids) => (await input.opened, check(reader, ids)));
   const { draft, coordinator, engine } = form;
   const service = new SubjectDatabase({
     draft,
@@ -439,10 +448,13 @@ it.each([0, 100])('"Make database" goes on when the program changes to another o
     readToolOutputPreview: (runId, key, max) => coordinator.readToolOutputPreview(runId, key, max),
   });
   const making = service.make();
-  await slow(after);
+  if (checked) await vi.waitFor(() => expect(validates).toHaveBeenCalled());
   draft.setProgram('psiblast');
   // Offered to nobody while it is checked, and still there.
   expect(subjectForDatabase(draft.state.get())).toBeUndefined();
+  run.open();
+  await settle();
+  input.open();
   expect(await making).toBe(true);
   expect(coordinator.state.get().runs.map(({ status }) => status)).toEqual(['completed']);
   expect(draft.state.get()).toMatchObject({ program: 'psiblast', subjectSource: 'database', database: { madeBy: 1 } });

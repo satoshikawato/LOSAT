@@ -157,11 +157,23 @@ it('a -conffile file is read once for changes of other options while its disk do
   await settle();
   draft.setField('-evalue', '1');
   await settle();
+  draft.setExtra('-conffile share.ini -qcov_hsp_perc 10');
+  await settle();
   expect(draft.state.get().validation).toEqual({ state: 'checking' });
   expect(reads).toHaveBeenCalledTimes(1);
   draft.setConffile(new DiskFile('[BLAST]\n', 'local.ini'));
   await draft.idle();
   expect(draft.state.get().validation).toEqual({ state: 'ok' });
+});
+
+it('a validation without a -conffile file is waited for when the program changes: only that file can take for ever', async () => {
+  const validate = vi.fn(() => new Promise<never>(() => undefined));
+  const { draft } = settingsForm({ validate });
+  await vi.waitFor(() => expect(validate).toHaveBeenCalled());
+  draft.setProgram('tblastx');
+  await settle();
+  await settle();
+  expect(validate).toHaveBeenCalledTimes(1);
 });
 
 it('Cancel comes once the start has lasted 0.4 s, and goes with it', async () => {

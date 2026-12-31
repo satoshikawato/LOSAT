@@ -114,7 +114,7 @@ import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, 
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
-import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyNameOf, unreadableFile } from './conffile';
+import { CONFFILE_FLAG, conffileNameOf, registryName, STRATEGY_FLAG, strategyNameOf, unreadableFile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
 import { afterChange, unansweredPress } from './press-message';
 import { planSettings, stillLeftOut, type LeftOut } from './settings-plan';
@@ -647,7 +647,7 @@ export class SearchDraft {
   private validationTurn: Promise<UnavailableError | undefined> = Promise.resolve(undefined);
   /** The validations that run or wait for their turn. */
   private validationsOpen = 0;
-  /** What the last validation read the -conffile file for (`conffileNow`). */
+  /** What the last validation could read the -conffile file for (`conffileNow`). */
   private conffileRead: readonly unknown[] = [];
   private nextKey = 1;
   /**
@@ -3770,8 +3770,9 @@ export class SearchDraft {
       } else {
         start = started.start;
         registry = this.registryFile(program, start);
+        const asked = this.deps.engine.validate(argv, registry, strategy);
         this.conffileRead = this.conffileNow();
-        const result = await this.untilNext('conffile', this.deps.engine.validate(argv, registry, strategy));
+        const result = await (registry === undefined ? asked : this.untilNext('conffile', asked));
         // The form has let the file go, and its next validation waits for this one.
         if (result === undefined) return undefined;
         validation = result.ok ? { state: 'ok' } : { state: 'invalid', message: result.message };
@@ -3798,10 +3799,10 @@ export class SearchDraft {
     return unavailable;
   }
 
-  /** What the reading of a -conffile file is for: the program and the words that name it, and the file. */
+  /** What the reading of a -conffile file is for: the program, the name that the words give the file, and the file. */
   private conffileNow(): readonly unknown[] {
-    const { program, conffiles } = this.state.get();
-    return [this.extraKey(), conffiles[program]];
+    const { program, conffiles, extra } = this.state.get();
+    return [program, conffileNameOf(extra[program]), conffiles[program]];
   }
 
   /** The registry file of the argv's `-conffile`: the chosen file under the argv's name (`registryName`); undefined without either. */

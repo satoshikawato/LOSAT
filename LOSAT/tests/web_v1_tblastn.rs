@@ -1,8 +1,8 @@
 //! The shared vector of web ABI v1's TBLASTN (`tests/fixtures/web_v1_tblastn/cases.tsv`): its
-//! expected files are the bytes `losat tblastn` writes for each case, so `losat_web_run_pair` and
-//! `losat_web_run_pair_handles` (`src/web_api.rs`, whose tests run on wasm32-wasip1 in the web
-//! workflow) and `tblastn::web::run_pair` (`src/algorithm/tblastn/web.rs`) are held to the
-//! command line through them. When the vector was made (2026-11-04), every case but the two
+//! expected files are the bytes `losat tblastn` writes for each case, so `losat_web_run_pair`
+//! (`src/web_api.rs`, whose tests run on wasm32-wasip1 in the web workflow) and
+//! `tblastn::web::run_pair` (`src/algorithm/tblastn/web.rs`) are held to the command line through
+//! them. When the vector was made (2026-11-04), every case but the two
 //! parser errors (LOSAT's own messages) was also byte-identical to NCBI BLAST+ 2.17.0 tblastn, on
 //! standard output and standard error. ABI v1 keeps those two messages (it is frozen); the command
 //! line now reads its arguments with NCBI's reader (line RG item K4i-2b), whose report the test
@@ -17,21 +17,19 @@ fn the_cli_writes_the_bytes_of_the_web_v1_tblastn_vector() {
     let cases = std::fs::read_to_string(dir.join("cases.tsv")).expect("cases");
     let mut count = 0;
     for line in cases.lines().filter(|line| !line.starts_with('#')) {
-        let [name, query, subject, label, outfmt, extra, kind] =
-            line.split('\t').collect::<Vec<_>>()[..]
+        let [name, query, subject, outfmt, extra, kind] = line.split('\t').collect::<Vec<_>>()[..]
         else {
-            panic!("seven columns: {line:?}");
+            panic!("six columns: {line:?}");
         };
-        // The query is named `query` and the subject by its label, as `losat_web_run_pair`
-        // (`subject`) and `losat_web_run_pair_handles` (the stored label) name them.
+        // The query is named `query` and the subject `subject`, as `losat_web_run_pair` names them.
         let work = root.join(name);
         std::fs::create_dir_all(&work).expect("work directory");
         std::fs::copy(dir.join(query), work.join("query")).expect("query");
-        std::fs::copy(dir.join(subject), work.join(label)).expect("subject");
+        std::fs::copy(dir.join(subject), work.join("subject")).expect("subject");
         // The words of `losat_web_run_pair`: the extra words, then `-outfmt` and its value.
         let output = losat()
             .current_dir(&work)
-            .args(["tblastn", "-query", "query", "-subject", label])
+            .args(["tblastn", "-query", "query", "-subject", "subject"])
             .args(extra.split_whitespace())
             .args(["-outfmt", outfmt])
             .run();
@@ -68,5 +66,5 @@ fn the_cli_writes_the_bytes_of_the_web_v1_tblastn_vector() {
         }
         count += 1;
     }
-    assert_eq!(count, 11);
+    assert_eq!(count, 10);
 }

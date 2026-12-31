@@ -20,8 +20,8 @@
 //      would stay empty.
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm (the decompressed engine
 //      modules), or manifest files.
-//   6. `release.json` lists exactly the files of dist (but `_headers`, `sw.js` and itself), each with its
-//      SHA-256 and size, and the rules of `_headers`; its id is the one that these give and that `index.html`
+//   6. `release.json` lists exactly the files of dist (but `_headers`, `sw.js`, itself and the files that only
+//      crawlers read: app/build/release-list.ts, OUTSIDE_THE_LIST), each with its SHA-256 and size, and the rules of `_headers`; its id is the one that these give and that `index.html`
 //      names (app/build/release-list.ts, the check that the build makes of itself); `sw.js` is one classic script.
 //   7. A file that the site loads by itself carries a digest of its content in its name, so that no page can
 //      load a file of another release under a name of its own. The exceptions are the icons and the manifest
@@ -64,6 +64,10 @@ export const REQUIRED_DIST_FILES = [
   'icon-192.png',
   'icon-512.png',
   'icon-maskable-512.png',
+  'robots.txt',
+  'sitemap.xml',
+  'llms.txt',
+  'card.png',
   'LICENSE.txt',
   'THIRD_PARTY_NOTICES.txt',
   'THIRD_PARTY_LICENSES.txt',

@@ -1116,8 +1116,9 @@ pub(crate) struct RpsVolumeSetup {
     opens: SearchOpens,
     /// The volumes (`recorded_volume_path`) whose files `check` or `open` has checked: `open`
     /// opens them again as `reopen` does (series PR, item PS13a: deltablast's domain search opens
-    /// the volume for each query batch, with this set-up kept from search to search,
-    /// `engine::RpsRunState`). Each with what the searches have checked of it since.
+    /// the volume for each query batch and rpsblast for each block of query batches, with this
+    /// set-up kept from search to search, `engine::RpsRunState`). Each with what the searches have
+    /// checked of it since.
     checked: std::collections::BTreeMap<Vec<u8>, CheckedVolume>,
     /// Where NCBI looks for the file of a matrix name that its tables do not have.
     matrix_search: MatrixSearch,

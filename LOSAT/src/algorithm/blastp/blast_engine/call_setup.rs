@@ -799,12 +799,12 @@ pub(super) fn db_extent<'a>(
 /// so only a database search reaches 0 (review E of D1a-4, N2). The one test of the refusal:
 /// `check_setup_count` makes it in the call, after the reports of the batches before the call's
 /// first searched batch, where NCBI crashes (`split_steps::first_batch_setup`, line RG item
-/// bp-SF1); in blastp's block search the first block that holds a valid query makes it, after the
+/// bp-SF1); in the block search the first block that holds a valid query makes it, after the
 /// reports of the blocks before (`run_one_block`, as the call of all queries; review D of D1a-4,
 /// SF1). `setup_fails` makes it only where a query of the call
 /// is valid: a call of invalid queries only is reported as NCBI reports such a batch (exit 0;
 /// review C of line RG D1a-4, MF1: probes e1 and e6). A call is NCBI's query batches of the run
-/// (blastp and rpsblast; a block of them in blastp's block search) or one query's round
+/// (blastp and rpsblast; a block of them in the block search) or one query's round
 /// (psiblast, which searches one query per batch). blastp's,
 /// psiblast's and rpsblast's call of every program's refusal (`common::database::check_setup_count`;
 /// rpstblastn: `RpsUnit::check_setup_count` per unit in its batches, the same gate).

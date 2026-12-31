@@ -76,7 +76,8 @@
 //! either setting, case 3a removed that build); for exact blastp
 //! (`AaLookupTable`) where its table is built in place (`x_query_blocks::x_bp_aa_spares`), not
 //! with `LOSAT_DIAGNOSTICS` (whose reference builder prints its phases, which would come earlier).
-//! Not at one thread or for the search of all queries. The query chunks of a split batch build their
+//! Not at one thread, for the search of all queries or for rpsblast's blocks, which build no table
+//! of their queries (`x_block_table`). The query chunks of a split batch build their
 //! own tables inside their block's search; for blastp-fast the last of a block's chunks starts the
 //! next block's build (above); exact blastp's build ahead, sized on the block's own table
 //! (`x_make_room`), starts when that table is ready, as where no batch is split. The last block starts

@@ -4373,11 +4373,12 @@ fn finish_greedy_gapped_core(
 /// and `s_off` of the subject range `subject` (`greedy_gapped_alignment_internal`); the offsets of
 /// the result are NCBI's `Int4` offsets in the context and in the range, outside them where the
 /// alignment is (a subject start below 0 in the range lies before the range's start, its shift in
-/// the whole subject).
+/// the whole subject). `subject_length` is the whole subject's (`subject` may hold a part of it).
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2762-2936
 pub fn greedy_gapped_alignment_with_traceback(
     query: ContextQuery<'_>,
     subject: AdjustedSubject<'_>,
+    subject_length: usize,
     q_off: i32,
     s_off: i32,
     reward: i32,
@@ -4394,7 +4395,7 @@ pub fn greedy_gapped_alignment_with_traceback(
     let core = greedy_gapped_alignment_internal(
         query,
         subject,
-        subject.buf.len(),
+        subject_length,
         q_off,
         s_off,
         reward,

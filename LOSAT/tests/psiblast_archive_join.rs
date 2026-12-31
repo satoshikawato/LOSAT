@@ -31,10 +31,7 @@ use losat::api::{
 };
 use losat::web_adapter::{search_groups, try_parse_cli, Commands};
 
-mod reach_support;
-mod temp_support;
-use reach_support::Reach;
-use temp_support::{unique_dir, TempPath};
+use crate::support::{scratch, Reach, TempPath};
 
 const SWITCH: &str = "LOSAT_X_PSIARCH";
 const CHILD: &str = "PSIARCH_JOIN_CHILD";
@@ -1096,25 +1093,14 @@ struct Child {
 
 impl Child {
     /// Runs the test `test` (`child_outcomes` or `child_reach`) in a child process of this test
-    /// binary, with no `LOSAT_` variable of this process but `LOSAT_X_PSIARCH` set to `switch`
-    /// (`None`: unset) and the variables `vars`.
+    /// binary, in the cleaned environment of `support::clean`, with `LOSAT_X_PSIARCH` set to
+    /// `switch` (`None`: unset) and the variables `vars`.
     fn run(label: &str, test: &str, switch: Option<&str>, vars: &[(&str, &str)]) -> Child {
-        let dir = unique_dir(&format!("psiarch_join_{label}"));
+        let dir = scratch(&format!("psiarch_join_{label}"));
         let mut command = Command::new(std::env::current_exe().expect("test binary"));
-        for (name, _) in std::env::vars_os() {
-            let text = name.to_string_lossy();
-            // The variables that change what the reader prefetches or how it batches
-            // (`tests/library_api.rs` skips on them too): each case sets what it needs.
-            if text.starts_with("LOSAT_")
-                || text.starts_with("NCBI")
-                || matches!(&*text, "PRE_FETCH_SEQS_LIMIT" | "BATCH_SIZE" | "BLASTDB")
-                || name == CHILD
-                || name == REACH_CALL
-                || name == REACH_ENTRY
-                || name == ROUNDS_ENV
-            {
-                command.env_remove(name);
-            }
+        crate::support::clean(&mut command);
+        for name in [CHILD, REACH_CALL, REACH_ENTRY, ROUNDS_ENV] {
+            command.env_remove(name);
         }
         if let Some(value) = switch {
             command.env(SWITCH, value);

@@ -14,126 +14,61 @@
 //! batch (eighteen). `[X_STATS] PAIRPAR ... ctx_tables=` (`LOSAT_X_STATS`) counts the batches
 //! that took the table.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{
+    counted_search, expect_counts, fasta, letters, scratch, write_fasta, TempPath,
+};
 
 const OFF: (&str, &str) = ("LOSAT_X_TBXCTXTABLE", "0");
-
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
-
-/// The letters of a one-record FASTA file.
-fn letters(name: &str) -> String {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect()
-}
-
-/// A FASTA record of `letters` in lines of 70.
-fn record(defline: &str, letters: &str) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.as_bytes().chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
-}
 
 /// The query and subject files in a directory of the test's own: `pieces` pieces of 20,000 bases
 /// of MelaMJNV as the queries, the first 60,000 bases of PemoMJNVA as the subject.
 struct Inputs {
-    dir: PathBuf,
     query: PathBuf,
     subject: PathBuf,
+    _dir: TempPath,
 }
 
 impl Inputs {
     fn new(test: &str, pieces: usize) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-tblastx-ctx-table-{test}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let query = dir.join("q.fna");
-        let subject = dir.join("s.fna");
-        let mela = letters("MelaMJNV.fasta");
-        let queries: String = (0..pieces)
+        let dir = scratch(&format!("losat-tblastx-ctx-table-{test}"));
+        let mela = letters(&fasta("MelaMJNV.fasta"));
+        let queries: Vec<(String, &str)> = (0..pieces)
             .map(|p| {
-                record(
-                    &format!("mela{p} MelaMJNV piece {p}"),
+                (
+                    format!("mela{p} MelaMJNV piece {p}"),
                     &mela[p * 20_000..(p + 1) * 20_000],
                 )
             })
             .collect();
-        std::fs::write(&query, queries).unwrap();
-        std::fs::write(
-            &subject,
-            record(
-                "pemo PemoMJNVA piece",
-                &letters("PemoMJNVA.fasta")[..60_000],
-            ),
-        )
-        .unwrap();
+        let query = write_fasta(dir.join("q.fna"), &queries, 70);
+        let pemo = letters(&fasta("PemoMJNVA.fasta"));
+        let subject = write_fasta(
+            dir.join("s.fna"),
+            &[("pemo PemoMJNVA piece", &pemo[..60_000])],
+            70,
+        );
         Self {
-            dir,
             query,
             subject,
+            _dir: dir,
         }
     }
 
     /// One TBLASTX search on standard output (`-outfmt 6`); returns the report and the batches
     /// that took the table (`ctx_tables`).
-    fn tblastx(&self, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, u64) {
-        let output = losat(&[&[("LOSAT_X_STATS", "1")][..], switches].concat())
-            .arg("tblastx")
-            .arg("-query")
-            .arg(&self.query)
-            .arg("-subject")
-            .arg(&self.subject)
-            .args(["-outfmt", "6"])
-            .args(["-num_threads", &threads.to_string()])
-            .output()
-            .expect("run LOSAT");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success(),
-            "{switches:?} threads {threads}: {stderr}"
+    fn tblastx(&self, threads: usize, switches: &[(&str, &str)]) -> (Vec<u8>, u64) {
+        let (report, stderr) = counted_search(
+            "tblastx",
+            &self.query,
+            &self.subject,
+            &[],
+            threads,
+            switches,
         );
-        let tables = stderr
-            .lines()
-            .filter(|line| line.starts_with("[X_STATS] PAIRPAR "))
-            .flat_map(str::split_whitespace)
-            .find_map(|field| field.strip_prefix("ctx_tables="))
-            .unwrap_or_else(|| panic!("no ctx_tables counter:\n{stderr}"))
-            .parse()
-            .expect("counter");
-        (output.stdout, tables)
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let [tables] = expect_counts(&stderr, "[X_STATS] PAIRPAR ", ["ctx_tables"]);
+        (report, tables)
     }
 }
 

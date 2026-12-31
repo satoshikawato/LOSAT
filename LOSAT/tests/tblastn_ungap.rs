@@ -15,56 +15,27 @@
 //! the fixture comparisons. `LOSAT_X_REACH` records no side of the switch. The input (the first 40
 //! proteins of AvCLPV against its genome) gives extensions and HSPs.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
-mod reach_support;
+use crate::support::{fasta, first_records, losat, scratch, LosatCommand, Reach, TempPath};
 
 const SWITCH: &str = "LOSAT_X_TBNUNGAP";
 const OFF: (&str, &str) = ("LOSAT_X_TBNUNGAP", "0");
 /// The proteins of the query.
 const PROTEINS: usize = 40;
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
-
 /// The query file (the first `PROTEINS` records of AvCLPV.faa), in a directory of the test's own.
 struct Inputs {
-    dir: PathBuf,
     query: PathBuf,
+    _dir: TempPath,
 }
 
 impl Inputs {
     fn new(test: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("losat-tblastn-ungap-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch(&format!("losat-tblastn-ungap-{test}"));
         let query = dir.join("q.faa");
-        let text = std::fs::read_to_string(fasta("AvCLPV.faa")).unwrap();
-        let end = text
-            .match_indices('>')
-            .nth(PROTEINS)
-            .map_or(text.len(), |(at, _)| at);
-        std::fs::write(&query, &text[..end]).unwrap();
-        Self { dir, query }
+        std::fs::write(&query, first_records(&fasta("AvCLPV.faa"), PROTEINS)).unwrap();
+        Self { query, _dir: dir }
     }
 
     /// One tblastn search of the AvCLPV genome on standard output (`-outfmt 6`) with `matrix`;
@@ -75,15 +46,14 @@ impl Inputs {
         threads: u32,
         switches: &[(&str, &str)],
     ) -> (Vec<u8>, (bool, bool)) {
-        let reach = reach_support::Reach::new("tblastn_ungap");
+        let reach = Reach::new("tblastn_ungap");
         let mut variables = switches.to_vec();
         variables.push(reach.var());
-        let output = losat(&variables)
+        let run = losat()
+            .vars(&variables)
             .arg("tblastn")
-            .arg("-query")
-            .arg(&self.query)
-            .arg("-subject")
-            .arg(fasta("AvCLPV.fasta"))
+            .query(&self.query)
+            .subject(fasta("AvCLPV.fasta"))
             .args(["-matrix", matrix])
             .args(if matrix == "BLOSUM45" {
                 // The options this case has run with since the test was written.
@@ -92,21 +62,9 @@ impl Inputs {
                 &[][..]
             })
             .args(["-outfmt", "6"])
-            .args(["-num_threads", &threads.to_string()])
-            .output()
-            .expect("run LOSAT");
-        assert!(
-            output.status.success(),
-            "{matrix} {switches:?} threads {threads}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        (output.stdout, reach.sides(SWITCH))
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+            .threads(threads)
+            .ok();
+        (run.stdout, reach.sides(SWITCH))
     }
 }
 

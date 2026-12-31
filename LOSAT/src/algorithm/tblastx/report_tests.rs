@@ -195,7 +195,11 @@ fn engine_counts_read_the_hard_masked_letters() {
     let query = b"GCT".repeat(10);
     let shown = Arc::new(PackedNucleotide::from_subject_letters(&subject).expect("letters"));
     let engine = Arc::new(mask_nucleotide_store(&shown, &[(0, 2)]));
-    let stores = [ReportedStore { shown, engine }];
+    let stores = [ReportedStore {
+        shown,
+        engine,
+        held: false,
+    }];
     let lengths = [subject.len() as u32];
     let subjects = SubjectLetters::Database {
         lengths: &lengths,

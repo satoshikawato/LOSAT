@@ -43,8 +43,6 @@ fn only_the_reports_that_show_letters_read_the_subjects() {
         "7 std sseq",
         "10 sseq",
         "20 btop",
-        // Alone in the counts' block, `nident` reads the rows of some HSPs.
-        "6 nident",
         "not a format",
     ] {
         assert!(reads(outfmt), "{outfmt}");
@@ -56,6 +54,7 @@ fn only_the_reports_that_show_letters_read_the_subjects() {
         "20",
         "6 std",
         "6 qseqid sseqid slen evalue",
+        "6 nident",
         "6 nident pident",
         "8",
         "9",

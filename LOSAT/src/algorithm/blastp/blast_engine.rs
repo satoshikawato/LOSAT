@@ -5171,7 +5171,12 @@ pub fn run(
     // theirs (probe F04 of line DI-8), and a list error leaves no `-out`, only the error archive
     // that NCBI's `PrintErrorArchive` writes for outfmt 11 (probe E of line DI-8).
     let list = match args.db {
-        Some(_) => match resolve_db_list(&mut args, &settings, &mut *diagnostics) {
+        Some(_) => match resolve_db_list(
+            &mut args,
+            &settings,
+            &mut HeldBlastp::default(),
+            &mut *diagnostics,
+        ) {
             Ok(list) => list,
             Err(error) => {
                 write_run_error_archive(&args, archive.as_ref(), &error);
@@ -6382,27 +6387,27 @@ fn run_local_database_call(
 }
 
 /// The taxid or seqid list of `-db` as the handler of the database arguments reads it
-/// (`DbFilterArgs::resolve`), its writes written to `diagnostics` as the run's diagnostics handler
+/// (`DbFilterArgs::resolve`), once per opening of the database of the run `held`
+/// (`HeldDatabase::list`), its writes written to `diagnostics` as the run's diagnostics handler
 /// writes them (`RunDiagnostics` of the run's archive) and kept with their kinds in `args` for
 /// psiblast's second `SetOptions`, which runs that handler again (`BlastpArgs::db_handler_writes`).
 fn resolve_db_list(
     args: &mut BlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    held: &mut HeldBlastp,
     diagnostics: &mut dyn Write,
 ) -> Result<Option<crate::seqdb::DbList>> {
-    let archive = args.archive.clone();
-    let mut kept = crate::report::archive::DiagnosticWrites::default();
-    let list = args.db_filter.resolve(
-        settings,
-        args.app.ncbi_name(),
-        &mut crate::report::archive::RunDiagnostics::keeping(
-            diagnostics,
-            archive.as_ref(),
-            &mut kept,
-        ),
-    );
-    args.db_handler_writes = kept;
-    list
+    let list = held.list(
+        args.database_name().as_deref(),
+        diagnostics,
+        args.archive.as_ref(),
+        |writes| {
+            args.db_filter
+                .resolve(settings, args.app.ncbi_name(), writes)
+        },
+    )?;
+    args.db_handler_writes = held.list_writes();
+    Ok(list)
 }
 
 /// `run_local_database` from the taxid or seqid list on, of the call's arguments `args`, which it
@@ -6416,7 +6421,7 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = resolve_db_list(args, settings, &mut *outputs.diagnostics)?;
+    let list = resolve_db_list(args, settings, &mut *held, &mut *outputs.diagnostics)?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     args.matrix_search = Some(settings.matrix_search.clone());

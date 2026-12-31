@@ -31,38 +31,9 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
-use std::process::Command;
 
-mod temp_support;
-use temp_support::unique_dir;
-
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `blastn_db_search.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// xorshift64*: the inputs' letters, the same on every host.
-struct Prng(u64);
-
-impl Prng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn letter(&mut self) -> u8 {
-        b"ACGT"[(self.next() >> 62) as usize]
-    }
-}
+use crate::support::nucl::Prng;
+use crate::support::{losat, makeblastdb, unique_dir, write_fasta, LosatCommand};
 
 /// The subjects: their names and lengths.
 const SUBJECTS: [(&str, usize); 4] = [
@@ -124,15 +95,12 @@ fn write_inputs(dir: &Path) -> Vec<String> {
         .iter()
         .map(|&(_, length)| (0..length).map(|_| prng.letter()).collect())
         .collect();
-    let mut fasta = String::new();
-    for ((name, _), sequence) in SUBJECTS.iter().zip(&sequences) {
-        writeln!(fasta, ">{name} chunk bytes test").unwrap();
-        for line in sequence.chunks(80) {
-            fasta.push_str(std::str::from_utf8(line).unwrap());
-            fasta.push('\n');
-        }
-    }
-    std::fs::write(dir.join("subjects.fna"), fasta).unwrap();
+    let records: Vec<_> = SUBJECTS
+        .iter()
+        .zip(&sequences)
+        .map(|((name, _), sequence)| (format!("{name} chunk bytes test"), sequence))
+        .collect();
+    write_fasta(dir.join("subjects.fna"), &records, 80);
 
     let mut query = Vec::new();
     let mut rows = Vec::new();
@@ -226,13 +194,7 @@ fn search(dir: &Path, task: &str, query: &str, target: [&str; 2], threads: u32) 
         .args(target)
         .args(["-task", task, "-dust", "no", "-evalue", "1e-5"])
         .args(["-outfmt", OUTFMT, "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run losat blastn");
-    assert!(
-        output.status.success() && output.stderr.is_empty(),
-        "{task} {query} {target:?} at {threads} threads: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .silent();
     String::from_utf8(output.stdout).expect("UTF-8 rows")
 }
 
@@ -241,18 +203,11 @@ fn chunked_subjects_give_each_copy_s_hsp_at_every_chunk_end() {
     let dir = unique_dir("losat-blastn-chunk-bytes");
     let rows = write_inputs(&dir);
     let expected: String = rows.concat();
-    let db = dir.join("subjects").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.join("subjects.fna"))
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
+    let db = makeblastdb(
+        &dir.join("subjects.fna"),
+        "nucl",
+        &dir.join("subjects"),
+        &[],
     );
     let subjects = dir.join("subjects.fna").to_str().unwrap().to_string();
     let mut failed = Vec::new();
@@ -293,16 +248,10 @@ fn chunked_subjects_give_each_copy_s_hsp_at_every_chunk_end() {
 
 /// Runs `losat` with `args` and the variables `vars`; returns its rows and its diagnostics.
 fn run_with(args: &[&str], vars: &[(&str, &str)]) -> (String, String) {
-    let output = losat()
-        .args(args)
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run losat");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{args:?} {vars:?}: {stderr}");
+    let output = losat().args(args).vars(vars).ok();
     (
         String::from_utf8(output.stdout).expect("UTF-8 rows"),
-        stderr,
+        output.stderr,
     )
 }
 
@@ -334,10 +283,7 @@ fn a_long_sequences_chunks_read_their_bytes_as_the_whole_block() {
     let db = db.as_str();
     let fasta = dir.join("subjects.fna").to_str().unwrap().to_string();
     let fasta = fasta.as_str();
-    run_with(
-        &["makeblastdb", "-in", fasta, "-dbtype", "nucl", "-out", db],
-        &[],
-    );
+    makeblastdb(Path::new(fasta), "nucl", Path::new(db), &[]);
     run_with(&["makembindex", "-input", db], &[]);
     let q = dir.join("q.fna").to_str().unwrap().to_string();
     let query = dir.join("query.fna").to_str().unwrap().to_string();
@@ -429,12 +375,11 @@ fn short_hard_chunks_share_the_reads_of_their_jobs() {
     let dir = unique_dir("losat-blastn-bnread-hard");
     let mut prng = Prng(20_261_226);
     let sequence: Vec<u8> = (0..GAPS_LEN).map(|_| prng.letter()).collect();
-    let mut fasta = String::from(">gaps hard mask test\n");
-    for line in sequence.chunks(80) {
-        fasta.push_str(std::str::from_utf8(line).unwrap());
-        fasta.push('\n');
-    }
-    std::fs::write(dir.join("gaps.fna"), fasta).unwrap();
+    write_fasta(
+        dir.join("gaps.fna"),
+        &[("gaps hard mask test", &sequence)],
+        80,
+    );
     let items: Vec<String> = (GAPS_PERIOD..=GAPS_LEN)
         .step_by(GAPS_PERIOD)
         .flat_map(|end| [(end - 100, end - 54), (end - 50, end - 1)])

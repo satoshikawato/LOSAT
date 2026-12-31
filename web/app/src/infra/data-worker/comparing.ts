@@ -1,7 +1,7 @@
 // The readings that tell whether the user's files changed (DataService.unchanged), each in a worker of its own. The thread of
 // the Data worker writes the outputs of a run with synchronous calls, 0.5 s for 200 MB, in which a reading there stood still. A
-// worker that has ended its reading stays for the next one. One whose reading is stopped ends: a disk that does not answer
-// (a network share) answers no signal either.
+// worker that has ended its reading stays for the next one. One whose reading is stopped ends, as a disk that does not answer
+// (a network share) answers no signal either, and another is started at once in its place, as the checker of the inputs does.
 import { limitStart } from 'losat';
 import type { BlocksRead, CompareFile } from '../data/source-file';
 import { COMPARE_METHODS, type CompareService } from './compare-service';
@@ -47,9 +47,12 @@ export function comparingOver(start: () => CompareEndpoint): Comparing {
       ready.push(worker);
       return marks;
     } catch (error) {
-      // It may still read, or be short of memory: the next reading gets a new one. The idle ones give their memory back too.
+      // It may still read, or be short of memory: the next reading gets a new one.
       worker?.end();
-      for (const idle of ready.splice(0)) idle.end();
+      if (signal?.aborted !== true) {
+        // The idle ones give their memory back too.
+        for (const idle of ready.splice(0)) idle.end();
+      } else if (worker !== undefined && ready.length < MAX_COMPARES) ready.push(open());
       throw error;
     } finally {
       if (stopped !== undefined) signal?.removeEventListener('abort', stopped);

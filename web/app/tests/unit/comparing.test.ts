@@ -32,7 +32,7 @@ it('keeps a worker for the next reading', async () => {
   expect(counts).toEqual({ started: 1, ended: 0 });
 });
 
-it('ends the worker of a reading that is stopped, and takes a new one for the next', async () => {
+it('ends the worker of a reading that is stopped, and starts another in its place', async () => {
   const { compare, counts } = workers();
   const stop = new AbortController();
   const hung = Array.from({ length: MAX_COMPARES }, () => compare(never, read, stop.signal));
@@ -41,7 +41,31 @@ it('ends the worker of a reading that is stopped, and takes a new one for the ne
   stop.abort(new Error('cancelled'));
   for (const reading of hung) await expect(reading).rejects.toThrow('cancelled');
   expect(await next).toEqual([local.name]);
-  expect(counts).toEqual({ started: MAX_COMPARES + 1, ended: MAX_COMPARES });
+  expect(counts).toEqual({ started: 2 * MAX_COMPARES, ended: MAX_COMPARES });
+});
+
+it('keeps the idle worker when another reading is stopped, and has as many ready as before', async () => {
+  const { compare, compareFirst, prepare, counts } = workers();
+  prepare();
+  const stop = new AbortController();
+  const hung = compareFirst(never, read, stop.signal);
+  await settle();
+  stop.abort(new Error('cancelled'));
+  await expect(hung).rejects.toThrow('cancelled');
+  expect(counts).toEqual({ started: MAX_COMPARES + 1, ended: 1 });
+  await Promise.all(Array.from({ length: MAX_COMPARES }, () => compare(local, read)));
+  expect(counts).toEqual({ started: MAX_COMPARES + 1, ended: 1 });
+});
+
+it('starts none in the place of a stopped one where as many are ready', async () => {
+  const { compareFirst, prepare, counts } = workers();
+  const stop = new AbortController();
+  const hung = compareFirst(never, read, stop.signal);
+  await settle();
+  prepare();
+  stop.abort(new Error('cancelled'));
+  await expect(hung).rejects.toThrow('cancelled');
+  expect(counts).toEqual({ started: MAX_COMPARES + 1, ended: 1 });
 });
 
 it('takes a new worker after a reading that failed', async () => {
@@ -71,7 +95,7 @@ it('ends the idle workers with one whose reading failed', async () => {
 });
 
 it('takes a reading that is stopped while it waits out of the line', async () => {
-  const { compare, counts } = workers();
+  const { compare } = workers();
   const running = new AbortController();
   const hung = Array.from({ length: MAX_COMPARES }, () => compare(never, read, running.signal));
   const stop = new AbortController();
@@ -86,7 +110,6 @@ it('takes a reading that is stopped while it waits out of the line', async () =>
   expect(await compare(local, read)).toEqual([local.name]);
   last.abort(new Error('done'));
   await Promise.allSettled(others);
-  expect(counts.started).toBe(2 * MAX_COMPARES);
 });
 
 it('has a place for the first readings of files beside those of the runs', async () => {

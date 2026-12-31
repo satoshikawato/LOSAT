@@ -589,7 +589,8 @@ pub(super) fn write_tblastn_tabular(
                 // `num_ident` there is the Seq-align's `num_ident` score (the engine's identities,
                 // `payload.num_ident`), which can differ from the report's identities: with
                 // `nident` and no other field of the block NCBI reads the rows only where the
-                // engine's are positive. The row prints the report's count either way.
+                // engine's are positive. The row prints the report's count either way, but not a
+                // count of a holder's letters (`TabularSpec::keeps_engine_count`, below).
                 // A row whose subject's load throws prints none of its letters.
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-986,1045-1068
                 // NULLB-start alignments throw inside `CreateDensegFromStdseg`
@@ -680,7 +681,7 @@ pub(super) fn write_tblastn_tabular(
                         whole_length,
                     ),
                 };
-                let row = TabularHsp {
+                let mut row = TabularHsp {
                     q_start: i64::from(q_start),
                     q_end: i64::from(q_end),
                     s_start,
@@ -720,6 +721,9 @@ pub(super) fn write_tblastn_tabular(
                         ),
                     },
                 };
+                if spec.keeps_engine_count(engine_ident, || tab.shown.counts_holder(q_idx, oid)) {
+                    row = row.closed();
+                }
                 // One printed row is one HSP; the probe marks it without changing it.
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;

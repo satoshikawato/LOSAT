@@ -24,6 +24,10 @@ fn frame(letters: &[u8]) -> QueryFrame {
     }
 }
 
+fn values(block: &KarlinParams) -> (f64, f64, f64) {
+    (block.lambda, block.k, block.h)
+}
+
 #[test]
 fn the_values_are_made_again_only_for_another_scoring() {
     let b62 = ProteinScoringSpec::default();
@@ -48,7 +52,10 @@ fn the_values_are_made_again_only_for_another_scoring() {
         ] {
             assert_eq!(scoring.take(spec).unwrap(), again);
             assert_eq!(scoring.spec, spec);
-            assert_eq!(scoring.gapped, lookup_protein_params(&spec));
+            assert_eq!(
+                values(&scoring.gapped),
+                values(&lookup_protein_params(&spec))
+            );
             assert_eq!(scoring.sbp.is_some(), cbs);
         }
     }
@@ -71,16 +78,18 @@ fn the_blocks_of_a_matrix_are_the_set_ups() {
             prepare_matrix_lookup_query_for_word_size(&frames, 3, false, matrix, None);
         let blocks =
             QueryBlocks::of_matrix(matrix, queries.iter().map(|q| Some(q.as_slice())), &batches);
-        let values = |block: &KarlinParams| (block.lambda, block.k, block.h);
         for (ctx, block) in contexts.iter().zip(&blocks.queries) {
             assert_eq!(
                 block.as_ref().map(values),
                 ctx.is_valid.then(|| values(&ctx.karlin_params))
             );
         }
-        assert_eq!(blocks.queries[1], None);
-        let block = |query: usize| blocks.queries[query].unwrap();
-        assert_eq!(blocks.batches, [block(0), block(2), block(2), block(3)]);
+        assert!(blocks.queries[1].is_none());
+        let block = |query: usize| values(&blocks.queries[query].unwrap());
+        assert_eq!(
+            blocks.batches.iter().map(values).collect::<Vec<_>>(),
+            [block(0), block(2), block(2), block(3)]
+        );
     }
 }
 

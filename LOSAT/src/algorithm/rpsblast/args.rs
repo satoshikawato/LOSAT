@@ -256,6 +256,7 @@ impl RpsblastArgs {
                 use_sw_tback: self.use_sw_tback,
                 domain_search: false,
                 matrix_search: Default::default(),
+                shown: Default::default(),
             }),
             delta: None,
         })

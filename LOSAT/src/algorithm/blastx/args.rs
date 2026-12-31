@@ -341,7 +341,7 @@ pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
     /// one knows it.
     fn handle_sets(&self) -> Vec<crate::report::archive::options::Param>;
     /// The matrix name and the gap costs (existence, extension) that the reports show: the last
-    /// volume's (`ResolvedOptions::shown_scoring`).
+    /// volume's (`ResolvedOptions::epilog_scoring`).
     fn shown(&self) -> (&str, (i32, i32));
     /// Whether the batches' results are merged over a database of several volumes, as NCBI's
     /// `CLocalRPSBlast` merges them: the merge keeps only NCBI's messages of error severity (no
@@ -685,15 +685,15 @@ impl ResolvedOptions {
     /// The matrix name as typed and the gap costs (existence, extension) that outfmt 0's epilog,
     /// 5 and 13 to 16 show: an RPSTBLASTN run's are those that the search of a batch leaves in the
     /// options (`RpsTblastnSearch::shown`), every other's the search's own.
-    pub(crate) fn shown_scoring(&self) -> (&str, (i32, i32)) {
+    pub(crate) fn epilog_scoring(&self) -> (&str, (i32, i32)) {
         match &self.rpstblastn {
             Some(search) => search.shown(),
             None => (&self.matrix, (self.gap_open, self.gap_extend)),
         }
     }
 
-    /// `shown_scoring`'s name in bytes (a name that is not UTF-8 as typed).
-    pub(crate) fn shown_matrix_bytes(&self) -> &[u8] {
+    /// `epilog_scoring`'s name in bytes (a name that is not UTF-8 as typed).
+    pub(crate) fn epilog_matrix_bytes(&self) -> &[u8] {
         match &self.rpstblastn {
             Some(search) => search.shown().0.as_bytes(),
             None => &self.matrix_bytes,

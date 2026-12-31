@@ -199,8 +199,8 @@ pub struct HspRecord {
     /// The composition-based statistics method that scored the HSP, where the program has one:
     /// 0 none, 1 `Composition-based stats`, 2 `Compositional matrix adjust`.
     pub comp_adjust_method: Option<u8>,
-    /// The aligned query row, `-` for gaps, where the search renders it. In blastx, tblastx and
-    /// rpstblastn its masked letters are in lower case, as in outfmt 0.
+    /// The aligned query row, `-` for gaps, where the search renders it. In blastn, blastx, tblastn,
+    /// tblastx and rpstblastn its masked letters are in lower case, as in outfmt 0.
     pub query_aligned: Option<String>,
     /// The aligned subject row, `-` for gaps, where the search renders it.
     pub subject_aligned: Option<String>,

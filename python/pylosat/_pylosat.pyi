@@ -187,8 +187,8 @@ class Hsp:
         """The composition-based statistics method, where the program has one."""
     @property
     def query_aligned(self) -> str | None:
-        """`qseq`: the aligned query row, `-` for gaps. In blastx, tblastx and rpstblastn its masked
-        letters are in lower case, as in outfmt 0."""
+        """`qseq`: the aligned query row, `-` for gaps. In blastn, blastx, tblastn, tblastx and
+        rpstblastn its masked letters are in lower case, as in outfmt 0."""
     @property
     def subject_aligned(self) -> str | None:
         """`sseq`: the aligned subject row, `-` for gaps."""

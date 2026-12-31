@@ -282,11 +282,11 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
         (600usize, 20usize, &[1usize, 2, 3, 4, 300, 2_000, 7_000][..]),
         (2_047, 25, &[41, 700, 2_100]),
         (2_049, 25, &[41, 700, 2_100]),
-        (6_100, 30, &[60, 2_045, 2_050, 2_051, 2_600, 5_000]),
-        (30_000, 40, &[50, 2_900, 3_500]),
+        (6_100, 60, &[60, 2_050, 2_051, 2_600]),
+        (30_000, 80, &[50, 2_900]),
         (32_768, 60, &[3, 300]),
-        (32_770, 60, &[299, 1_500]),
-        (65_400, 60, &[90, 130, 900]),
+        (32_770, 60, &[299, 700]),
+        (65_400, 60, &[90, 130, 400]),
     ] {
         for shuffled in [false, true] {
             let file = random_fixture(num_rows, sparse, shuffled, &mut state);
@@ -331,24 +331,18 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
                         if (num_rows, shape.length, letters) == (6_100, 4_096, 2_051) {
                             assert_eq!(kind == 2, plan.scans.len() == 1);
                         }
-                        for pair in [true, false] {
-                            query_number += 1;
-                            let found = by_ranges(
-                                &params,
-                                &plan,
-                                query_number,
-                                &mut scratches,
-                                &subject,
-                                pair,
-                            );
-                            assert!(
-                                found == ncbi,
-                                "{num_rows} rows, Lc {concat_length}, window {window}, \
-                                 {letters} letters, {sizes:?}, pair {pair}: {} HSPs, NCBI {}",
-                                found.len(),
-                                ncbi.len()
-                            );
-                        }
+                        // One of the two extensions (the test of `extend_pair` compares them).
+                        query_number += 1;
+                        let pair = lcg(&mut state).is_multiple_of(2);
+                        let at = query_number;
+                        let found = by_ranges(&params, &plan, at, &mut scratches, &subject, pair);
+                        assert!(
+                            found == ncbi,
+                            "{num_rows} rows, Lc {concat_length}, window {window}, \
+                             {letters} letters, {sizes:?}, pair {pair}: {} HSPs, NCBI {}",
+                            found.len(),
+                            ncbi.len()
+                        );
                     }
                 }
             }

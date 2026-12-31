@@ -41,12 +41,7 @@
 //! reverse); `LOSAT_X_REACH` shows the broadcast ran at 2 and 4 threads by default and that the
 //! reference side (the loop) ran at one thread.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-mod reach_support;
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
+use crate::support::{fasta, letters, losat, LosatCommand, Reach, TempFile};
 
 const SWITCH: (&str, &str) = ("LOSAT_X_MBLUTONCE", "1");
 const OFF: (&str, &str) = ("LOSAT_X_MBLUTONCE", "0");
@@ -55,55 +50,28 @@ const PREFAULT_OFF: (&str, &str) = ("LOSAT_X_MBLUTPREFAULT", "0");
 const MB24_OFF: (&str, &str) = ("LOSAT_X_MB24", "0");
 const BAR_OFF: (&str, &str) = ("LOSAT_X_MBONCEBAR", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// One search, `-outfmt 6` on standard output, with the given variables as its only `LOSAT_*`
-/// variables. `LOSAT_BLASTX_WORKER_LOG` stays, or is set to a file of this test when the
-/// environment has none: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one thread,
-/// and it selects nothing. Returns the report and the standard error.
+/// One search, `-outfmt 6` on standard output, with the given variables. Returns the report and the
+/// standard error.
 fn blastn(
     task: &str,
     query: &str,
     subject: &str,
     threads: u32,
     switches: &[(&str, &str)],
-) -> (Vec<u8>, String, Option<TempFile>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastn_mb_lookup_once_worker");
+) -> (Vec<u8>, String) {
     // LOSAT_X_BNCSRPACK lays out every contiguous table of 4^8 to 4^11 cells as CSR, with no
     // chains to fill: `-task blastn`'s tables keep the chains these tests are about with it off.
-    command.env("LOSAT_X_BNCSRPACK", "0");
-    let output = command
+    let run = losat()
+        .env("LOSAT_X_BNCSRPACK", "0")
         .arg("blastn")
         .args(["-task", task])
-        .arg("-query")
-        .arg(fasta(query))
-        .arg("-subject")
-        .arg(fasta(subject))
+        .query(fasta(query))
+        .subject(fasta(subject))
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{task} {switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr, log)
+        .threads(threads)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The value of `name` (`name=VALUE`) in the line of `stderr` that starts with `prefix`.
@@ -125,11 +93,11 @@ const ONCE: &str = "[TIMING] x_mb_lookup_once: ";
 /// `LOSAT_TIMING`, and at one thread; the read-once fill counted where
 /// it ran.
 fn check(task: &str, query: &str, subject: &str) {
-    let (reference, stderr, _log) = blastn(task, query, subject, 4, &[OFF]);
+    let (reference, stderr) = blastn(task, query, subject, 4, &[OFF]);
     assert!(!reference.is_empty(), "{task}: no hits");
     assert_eq!(stderr, "", "{task}");
     for switches in [&[SWITCH][..], &[]] {
-        let (report, stderr, _log) = blastn(task, query, subject, 4, switches);
+        let (report, stderr) = blastn(task, query, subject, 4, switches);
         assert!(
             report == reference,
             "{task} {switches:?}: the report differs"
@@ -138,7 +106,7 @@ fn check(task: &str, query: &str, subject: &str) {
     }
 
     // With the switch off: the fill of `x_mb_lookup_par` makes every pool build.
-    let (report, stderr, _log) = blastn(task, query, subject, 4, &[OFF, TIMING]);
+    let (report, stderr) = blastn(task, query, subject, 4, &[OFF, TIMING]);
     assert!(report == reference, "{task}");
     let parallel = field(&stderr, BUILD, "parallel=");
     assert!(parallel > 0, "{task}: no table on the pool:\n{stderr}");
@@ -146,7 +114,7 @@ fn check(task: &str, query: &str, subject: &str) {
     assert!(!stderr.contains(ONCE), "{task}: {stderr}");
 
     for switches in [&[SWITCH, TIMING][..], &[TIMING]] {
-        let (report, stderr, _log) = blastn(task, query, subject, 4, switches);
+        let (report, stderr) = blastn(task, query, subject, 4, switches);
         assert!(report == reference, "{task} {switches:?}");
         assert_eq!(field(&stderr, BUILD, "parallel="), parallel, "{task}");
         assert_eq!(
@@ -161,7 +129,7 @@ fn check(task: &str, query: &str, subject: &str) {
         );
     }
 
-    let (report, stderr, _log) = blastn(task, query, subject, 1, &[SWITCH, TIMING]);
+    let (report, stderr) = blastn(task, query, subject, 1, &[SWITCH, TIMING]);
     assert!(report == reference, "{task} at one thread");
     assert_eq!(field(&stderr, BUILD, "parallel="), 0, "{task}: {stderr}");
     assert_eq!(field(&stderr, BUILD, "once="), 0, "{task}: {stderr}");
@@ -181,9 +149,9 @@ fn blastn_gives_the_same_report_and_reads_its_table_once() {
 #[test]
 fn megablast_prefaults_the_pages_the_fill_writes() {
     let (task, query) = ("megablast", "LC738868.fasta");
-    let (reference, _, _log) = blastn(task, query, query, 8, &[OFF]);
+    let (reference, _) = blastn(task, query, query, 8, &[OFF]);
     assert!(!reference.is_empty());
-    let (report, stderr, _log) = blastn(task, query, query, 8, &[TIMING]);
+    let (report, stderr) = blastn(task, query, query, 8, &[TIMING]);
     assert!(report == reference, "the report differs with the round");
     let fills = field(&stderr, ONCE, "fills=");
     assert!(fills > 0, "{stderr}");
@@ -193,7 +161,7 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
         touches > 12_000 && touches <= 12_290,
         "nearly every page of the 4^12 table of 3-byte cells: {stderr}"
     );
-    let (report, stderr, _log) = blastn(task, query, query, 8, &[MB24_OFF, TIMING]);
+    let (report, stderr) = blastn(task, query, query, 8, &[MB24_OFF, TIMING]);
     assert!(report == reference, "the report differs with 4-byte cells");
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), fills, "{stderr}");
     let touches = field(&stderr, ONCE, "prefault_touches=");
@@ -201,7 +169,7 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
         touches > 16_000 && touches <= 16_385,
         "nearly every page of the 4^12 table of 4-byte cells: {stderr}"
     );
-    let (report, stderr, _log) = blastn(task, query, query, 8, &[PREFAULT_OFF, TIMING]);
+    let (report, stderr) = blastn(task, query, query, 8, &[PREFAULT_OFF, TIMING]);
     assert!(report == reference, "the report differs without the round");
     assert_eq!(field(&stderr, ONCE, "fills="), fills, "{stderr}");
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), 0, "{stderr}");
@@ -209,7 +177,7 @@ fn megablast_prefaults_the_pages_the_fill_writes() {
     // 2 threads: the first chunk of 65,536 positions marks some 10,600 pages, more than half of
     // every region, so the marks stop there (every chunk's would be some 12,270). At least 23
     // regions of 512 pages lie whole inside the table, and half of their pages are 5,888.
-    let (report, stderr, _log) = blastn(task, query, query, 2, &[TIMING]);
+    let (report, stderr) = blastn(task, query, query, 2, &[TIMING]);
     assert!(report == reference, "the report differs at 2 threads");
     let fills = field(&stderr, ONCE, "fills=");
     assert!(fills > 0, "{stderr}");
@@ -248,16 +216,9 @@ fn megablast_advises_the_last_builds_table_only() {
         target_pointer_width = "64"
     ));
     let subject = "LC738868.fasta";
-    let letters = |name: &str| -> String {
-        std::fs::read_to_string(fasta(name))
-            .expect("read a genome")
-            .lines()
-            .filter(|line| !line.starts_with('>'))
-            .collect()
-    };
-    let genome = letters(subject);
+    let genome = letters(&fasta(subject));
     let repeat = UNIT.repeat(5_000) + &genome[150_000..150_300];
-    let small = letters("LC738869.fasta")[..100_000].to_string();
+    let small = letters(&fasta("LC738869.fasta"))[..100_000].to_string();
     let (repeat, genome, small) = (repeat.as_str(), genome.as_str(), small.as_str());
     let write = |records: &[&str]| {
         let file = TempFile::new("blastn_mb_lookup_once_repeat", "query.fasta");
@@ -281,10 +242,10 @@ fn megablast_advises_the_last_builds_table_only() {
         let file = write(records);
         let query = file.to_str().expect("a UTF-8 path");
         let off = [switches, &[PREFAULT_OFF]].concat();
-        let (reference, _, _log) = blastn("megablast", query, subject, 4, &off);
+        let (reference, _) = blastn("megablast", query, subject, 4, &off);
         assert!(!reference.is_empty(), "{what}: no hits");
         let timed = [switches, &[TIMING]].concat();
-        let (report, stderr, _log) = blastn("megablast", query, subject, 4, &timed);
+        let (report, stderr) = blastn("megablast", query, subject, 4, &timed);
         assert!(report == reference, "{what}: the report differs");
         assert_eq!(field(&stderr, ONCE, "fills="), fills, "{what}: {stderr}");
         let ran = field(&stderr, ONCE, "prefault_rounds=");
@@ -301,7 +262,7 @@ fn megablast_advises_the_last_builds_table_only() {
     let touches = |records: &[&str], threads: u32| {
         let file = write(records);
         let query = file.to_str().expect("a UTF-8 path");
-        let (_, stderr, _log) = blastn("megablast", query, subject, threads, &[BATCH, TIMING]);
+        let (_, stderr) = blastn("megablast", query, subject, threads, &[BATCH, TIMING]);
         field(&stderr, ONCE, "prefault_touches=")
     };
     let alone = touches(&[repeat], 4);
@@ -316,18 +277,18 @@ fn megablast_advises_the_last_builds_table_only() {
 /// `=0` at 1, 2 and 4 threads; the broadcast's side reached by default at 2 and 4 threads, only the
 /// reference side at one thread; the switch writes nothing on standard error.
 fn check_broadcast(task: &str, query: &str, subject: &str) {
-    let (reference, stderr, _log) = blastn(task, query, subject, 4, &[BAR_OFF]);
+    let (reference, stderr) = blastn(task, query, subject, 4, &[BAR_OFF]);
     assert!(!reference.is_empty(), "{task}: no hits");
     assert_eq!(stderr, "", "{task}");
     for threads in [1u32, 2, 4] {
-        let (report, stderr, _log) = blastn(task, query, subject, threads, &[BAR_OFF]);
+        let (report, stderr) = blastn(task, query, subject, threads, &[BAR_OFF]);
         assert!(
             report == reference,
             "{task} =0 threads {threads}: the report differs"
         );
         assert_eq!(stderr, "", "{task} =0 threads {threads}");
-        let reach = reach_support::Reach::new("mboncebar");
-        let (report, stderr, _log) = blastn(task, query, subject, threads, &[reach.var()]);
+        let reach = Reach::new("mboncebar");
+        let (report, stderr) = blastn(task, query, subject, threads, &[reach.var()]);
         assert!(
             report == reference,
             "{task} threads {threads}: the report differs"

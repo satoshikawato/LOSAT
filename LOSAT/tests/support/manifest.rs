@@ -1,36 +1,9 @@
 //! The rows of `tests/db_search_manifest/*.tsv` as tests run them: a row's cells (`ManifestRow`,
-//! `manifest_rows`, `manifest_row`), its run of `losat` (`row_run`, with `losat_command`'s
-//! environment) and its frozen NCBI stdout and stderr in LOSAT's words (`frozen_stdout`,
-//! `frozen_stderr`).
-#![allow(
-    dead_code,
-    clippy::duplicate_mod,
-    reason = "each test file that declares this module uses a different subset of it, and the suites load it through several #[path] files"
-)]
+//! `manifest_rows`, `manifest_row`), its run of `losat` (`row_run`) and its frozen NCBI stdout and
+//! stderr in LOSAT's words (`frozen_stdout`, `frozen_stderr`).
 
-use std::path::Path;
-use std::process::Command;
-
-use super::temp_support::empty_home;
-
-/// `losat` without the variables that choose a code path or NCBI's batches.
-pub fn losat_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        // `LOSAT_BLASTX_WORKER_LOG` is the log file of the build with `--all-features` (its worker
-        // probe), not a code path.
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+use super::temp::empty_home;
+use super::{crate_dir, fixture, losat, test_file, LosatCommand};
 
 /// A row of a `db_search_manifest` TSV: its id, program, kind, `db` cell, query, extra arguments
 /// (the `NAME=VALUE` words are the run's environment), outfmt and exit status.
@@ -65,8 +38,7 @@ pub fn manifest_row(name: &str, row_id: &str) -> ManifestRow {
 
 /// Every row of `tests/db_search_manifest/NAME`.
 fn all_rows(name: &str) -> Vec<ManifestRow> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest = std::fs::read_to_string(root.join("tests/db_search_manifest").join(name))
+    let manifest = std::fs::read_to_string(test_file("db_search_manifest").join(name))
         .unwrap_or_else(|error| panic!("read {name}: {error}"));
     manifest
         .lines()
@@ -96,7 +68,6 @@ pub fn row_run(
     threads: usize,
     env: &[(&str, &str)],
 ) -> (Option<i32>, Vec<u8>, Vec<u8>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let (row_env, args): (Vec<&str>, Vec<&str>) = row.extra.split_whitespace().partition(|word| {
         word.split_once('=').is_some_and(|(name, _)| {
             !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
@@ -106,22 +77,17 @@ pub fn row_run(
         Some(path) => ["-subject", path],
         None => ["-db", row.db.as_str()],
     };
-    let mut command = losat_command();
-    empty_home(&mut command, root);
+    let mut command = losat();
+    empty_home(&mut command, crate_dir());
     let output = command
-        .current_dir(root)
-        .env_remove("BLASTDB")
+        .current_dir(crate_dir())
         .envs(row_env.iter().filter_map(|word| word.split_once('=')))
-        .envs(env.iter().copied())
+        .vars(env)
         .args([row.program.as_str(), "-query", row.query.as_str()])
         .args(subjects)
         .args(args)
-        .args([
-            "-outfmt",
-            row.outfmt.as_str(),
-            "-num_threads",
-            &threads.to_string(),
-        ])
+        .args(["-outfmt", row.outfmt.as_str()])
+        .threads(threads)
         .output()
         .expect("run LOSAT");
     (output.status.code(), output.stdout, output.stderr)
@@ -131,8 +97,7 @@ pub fn row_run(
 /// (`losat::wording::losat_output_bytes`: the program and version line and the messages as LOSAT
 /// writes them), the bytes LOSAT writes for the row.
 pub fn frozen_stdout(row: &ManifestRow) -> Vec<u8> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let ncbi = std::fs::read(root.join(format!("tests/fixtures/db_search/{}.out", row.row_id)))
+    let ncbi = std::fs::read(fixture(&format!("db_search/{}.out", row.row_id)))
         .expect("read the frozen stdout");
     losat::wording::losat_output_bytes(&ncbi).into_owned()
 }
@@ -140,8 +105,7 @@ pub fn frozen_stdout(row: &ManifestRow) -> Vec<u8> {
 /// The frozen NCBI stderr of a row (`tests/fixtures/db_search/ROW.err`, none when NCBI wrote
 /// none) in LOSAT's words, as `db_search_fixtures.py check` compares it.
 pub fn frozen_stderr(row: &ManifestRow) -> Vec<u8> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    match std::fs::read(root.join(format!("tests/fixtures/db_search/{}.err", row.row_id))) {
+    match std::fs::read(fixture(&format!("db_search/{}.err", row.row_id))) {
         Ok(ncbi) => losat::wording::losat_output_bytes(&ncbi).into_owned(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => panic!("read the frozen stderr of {}: {error}", row.row_id),

@@ -9,8 +9,7 @@
 // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
 // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
 
-use std::path::Path;
-use std::process::Command;
+use crate::support::{crate_dir, losat, scratch, test_file, LosatCommand, Run};
 
 const TOO_FEW_MATCHES: &str = "Warning: [deltablast] Examining 5 or more matches is recommended\n";
 const UTF8_WARNING: &str = "Warning: (803.10) [deltablast] ASN.1 input: UTF8String data for \
@@ -25,22 +24,17 @@ const QSERP_HIT: &str = "qserp\tCDD:29117\t80.165\t363\t72\t0\t2\t364\t2\t364\t4
 
 /// Runs `losat deltablast` with one query per batch on the queries `queries` (fixture files, in
 /// that order) against `-db "t5/pdo_none t5/pds"` and `-rpsdb delta/deltatest_utf8`, with its
-/// domain sections, `-outfmt 6`: (exit status, standard output, standard error).
-fn run_batches_of_one(tag: &str, queries: &[&str]) -> (i32, String, String) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("deltablast_utf8_once-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+/// domain sections, `-outfmt 6`.
+fn run_batches_of_one(tag: &str, queries: &[&str]) -> Run {
+    let dir = scratch(&format!("deltablast_utf8_once-{tag}"));
     let query = dir.join("queries.faa");
     let mut letters = Vec::new();
     for file in queries {
-        letters.extend(std::fs::read(root.join("tests/db_search").join(file)).unwrap());
+        letters.extend(std::fs::read(test_file("db_search").join(file)).unwrap());
     }
     std::fs::write(&query, letters).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(root)
-        .env_remove("BLASTDB")
+    losat()
+        .current_dir(crate_dir())
         .env("BATCH_SIZE", "1")
         .args([
             "deltablast",
@@ -57,32 +51,25 @@ fn run_batches_of_one(tag: &str, queries: &[&str]) -> (i32, String, String) {
             "1",
         ])
         .args(["-outfmt", "6"])
-        .output()
-        .expect("runs losat");
-    let _ = std::fs::remove_dir_all(&dir);
-    (
-        output.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+        .run()
 }
 
 /// `q1` first: batch 1's read of `-db`'s header posts the warning; batch 2's domain search and
 /// domain section read the domain database's UTF8String header and post nothing more.
 #[test]
 fn a_domain_read_after_the_db_read_posts_no_second_utf8_warning() {
-    let (rc, stdout, stderr) = run_batches_of_one("q1s", &["t5/hd_q1.faa", "delta/q_serpin.faa"]);
-    assert_eq!(rc, 0, "{stderr}");
-    assert_eq!(stdout, format!("{Q1_HIT}{QSERP_HIT}"));
-    assert_eq!(stderr, format!("{TOO_FEW_MATCHES}{UTF8_WARNING}"));
+    let run = run_batches_of_one("q1s", &["t5/hd_q1.faa", "delta/q_serpin.faa"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.text(), format!("{Q1_HIT}{QSERP_HIT}"));
+    assert_eq!(run.stderr, format!("{TOO_FEW_MATCHES}{UTF8_WARNING}"));
 }
 
 /// `qserp` first: batch 1's domain search posts the warning; batch 2's read of `-db`'s header
 /// posts nothing more.
 #[test]
 fn a_db_read_after_the_domain_read_posts_no_second_utf8_warning() {
-    let (rc, stdout, stderr) = run_batches_of_one("sq1", &["delta/q_serpin.faa", "t5/hd_q1.faa"]);
-    assert_eq!(rc, 0, "{stderr}");
-    assert_eq!(stdout, format!("{QSERP_HIT}{Q1_HIT}"));
-    assert_eq!(stderr, format!("{TOO_FEW_MATCHES}{UTF8_WARNING}"));
+    let run = run_batches_of_one("sq1", &["delta/q_serpin.faa", "t5/hd_q1.faa"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.text(), format!("{QSERP_HIT}{Q1_HIT}"));
+    assert_eq!(run.stderr, format!("{TOO_FEW_MATCHES}{UTF8_WARNING}"));
 }

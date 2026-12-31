@@ -35,7 +35,7 @@ these are the steps around them.
    it). `LOSAT/Cargo.toml` and `LOSAT/Cargo.lock` are runtime inputs, which stay as they are from
    the promotion to the tag. So do these texts, which tests read or the archives hold; they are
    final here: `docs/manual/src/refusals.md` (it names the version), `docs/agents/`,
-   `docs/product_decisions/`, `docs/evidence/` (but for the release's own folder), `packaging/`,
+   `docs/product_decisions/`, `docs/evidence/` (but for the release's own folder), `packaging/bioconda/`,
    `LICENSE` and `THIRD_PARTY_NOTICES`.
 2. Promote `dev` to `main` (`CONTRIBUTING.md`, "Branches and auto-merge") and keep `main` frozen until
    the tag ("Publish" below).

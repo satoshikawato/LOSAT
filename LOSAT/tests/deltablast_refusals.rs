@@ -8,21 +8,14 @@
 //! to be one domain but sorts as two (or the reverse) are unit tests of `rps_search::cdd_input`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use crate::support::{crate_dir, losat, scratch, test_file, LosatCommand, Run};
 
 const RPS: [&str; 2] = ["-rpsdb", "tests/db_search/delta/deltatest"];
 
-struct Run {
-    rc: i32,
-    stdout: Vec<u8>,
-    stderr: String,
-}
-
 fn run_query(query: &str, args: &[&str]) -> Run {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(root)
-        .env_remove("BLASTDB")
+    losat()
+        .current_dir(crate_dir())
         .args([
             "deltablast",
             "-query",
@@ -31,18 +24,12 @@ fn run_query(query: &str, args: &[&str]) -> Run {
             "tests/db_search/delta/dbs",
         ])
         .args(args)
-        .output()
-        .expect("runs losat");
-    Run {
-        rc: output.status.code().unwrap_or(-1),
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
+        .run()
 }
 
 /// Asserts the run refused with `text` and wrote nothing to the standard output.
 fn assert_refused(run: &Run, what: &str, text: &str) {
-    assert_ne!(run.rc, 0, "{what}");
+    assert_ne!(run.code, Some(0), "{what}");
     assert!(run.stderr.contains(text), "{what}: {}", run.stderr);
     assert!(
         run.stderr
@@ -59,7 +46,7 @@ fn assert_refused(run: &Run, what: &str, text: &str) {
 
 /// Asserts the run refused with `text` after the start of the outfmt 0 report, `prolog`.
 fn assert_refused_after(run: &Run, what: &str, text: &str, prolog: &[u8]) {
-    assert_ne!(run.rc, 0, "{what}");
+    assert_ne!(run.code, Some(0), "{what}");
     assert!(run.stderr.contains(text), "{what}: {}", run.stderr);
     assert!(
         run.stderr
@@ -93,28 +80,30 @@ fn prolog(args: &[&str]) -> Vec<u8> {
     }
     all.extend_from_slice(args);
     let run = run_raw(&all, &[]);
-    assert_eq!(run.rc, 1, "prolog {args:?}: {}", run.stderr);
+    assert_eq!(run.code, Some(1), "prolog {args:?}: {}", run.stderr);
     run.stdout
 }
 
 #[test]
 fn outfmts_13_to_16_are_written_and_17_19_21_are_ncbi_errors() {
     // Item PS15b-6: psiblast's XML2 and JSON writer (the rows db.dl15b6.* freeze NCBI's bytes).
-    let temp = TempDir(
-        std::env::temp_dir().join(format!("losat-deltablast-of1316-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&temp.0).unwrap();
+    let temp = scratch("losat-deltablast-of1316");
     for (format, out_name, side_name) in [
         ("13", "out13.json", "out13_1.json"),
         ("14", "out14.xml", "out14_1.xml"),
     ] {
-        let out_file = temp.0.join(out_name);
-        let side_file = temp.0.join(side_name);
+        let out_file = temp.join(out_name);
+        let side_file = temp.join(side_name);
         let out_str = out_file.to_str().unwrap();
         let mut args = RPS.to_vec();
         args.extend_from_slice(&["-outfmt", format, "-out", out_str]);
         let run = run_query("q_serpin.faa", &args);
-        assert_eq!(run.rc, 0, "outfmt {format} with -out: {}", run.stderr);
+        assert_eq!(
+            run.code,
+            Some(0),
+            "outfmt {format} with -out: {}",
+            run.stderr
+        );
         assert!(
             run.stdout.is_empty() && out_file.is_file() && side_file.is_file(),
             "outfmt {format} with -out writes its master file and side file ({side_name})"
@@ -122,7 +111,12 @@ fn outfmts_13_to_16_are_written_and_17_19_21_are_ncbi_errors() {
         let mut args = RPS.to_vec();
         args.extend_from_slice(&["-outfmt", format]);
         let run = run_query("q_serpin.faa", &args);
-        assert_eq!(run.rc, 1, "outfmt {format} without -out: {}", run.stderr);
+        assert_eq!(
+            run.code,
+            Some(1),
+            "outfmt {format} without -out: {}",
+            run.stderr
+        );
         assert!(
             run.stderr
                 .contains(&format!("Please provide a file name for outfmt {format}.")),
@@ -135,7 +129,7 @@ fn outfmts_13_to_16_are_written_and_17_19_21_are_ncbi_errors() {
         let mut args = RPS.to_vec();
         args.extend_from_slice(&["-outfmt", format]);
         let run = run_query("q_serpin.faa", &args);
-        assert_eq!(run.rc, 0, "outfmt {format}: {}", run.stderr);
+        assert_eq!(run.code, Some(0), "outfmt {format}: {}", run.stderr);
         assert!(run.stdout.starts_with(start), "outfmt {format}");
     }
 
@@ -147,7 +141,7 @@ fn outfmts_13_to_16_are_written_and_17_19_21_are_ncbi_errors() {
         let mut args = RPS.to_vec();
         args.extend_from_slice(&["-outfmt", format]);
         let run = run_query("q_serpin.faa", &args);
-        assert_eq!(run.rc, 1, "outfmt {format}: {}", run.stderr);
+        assert_eq!(run.code, Some(1), "outfmt {format}: {}", run.stderr);
         assert!(
             run.stderr.contains(needle),
             "outfmt {format}: {}",
@@ -185,25 +179,14 @@ fn a_query_of_x_with_other_queries_in_a_one_round_batch_is_refused() {
     }
 }
 
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn save_last_with_one_round_and_a_first_query_without_alignments_is_refused_after_the_cdd_pssm_files(
 ) {
     // NCBI writes the batch's CDD PSSM files and its (empty) outfmt 6 report, then stops with an exception for a
     // null pointer (exit 255) where it would compute the last PSSM from the query's alignments (probe none1).
-    let temp = TempDir(
-        std::env::temp_dir().join(format!("losat-deltablast-none1-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&temp.0).unwrap();
-    let ascii = temp.0.join("a");
-    let asn = temp.0.join("s");
+    let temp = scratch("losat-deltablast-none1");
+    let ascii = temp.join("a");
+    let asn = temp.join("s");
     let mut args = RPS.to_vec();
     args.extend_from_slice(&["-outfmt", "6", "-save_pssm_after_last_round"]);
     args.extend_from_slice(&[
@@ -228,21 +211,12 @@ fn save_last_with_one_round_and_a_first_query_without_alignments_is_refused_afte
 // db.dl.sset.nd1.c0.0) ---
 
 fn run_raw(args: &[&str], envs: &[(&str, &str)]) -> Run {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
-    cmd.current_dir(root)
-        .env_remove("BLASTDB")
+    losat()
+        .current_dir(crate_dir())
         .arg("deltablast")
-        .args(args);
-    for &(k, v) in envs {
-        cmd.env(k, v);
-    }
-    let output = cmd.output().expect("runs losat");
-    Run {
-        rc: output.status.code().unwrap_or(-1),
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    }
+        .args(args)
+        .vars(envs)
+        .run()
 }
 
 fn copy_db_without(src_dir: &Path, stem: &str, dst_dir: &Path, skip_ext: &str) -> PathBuf {
@@ -263,13 +237,10 @@ fn copy_db_without(src_dir: &Path, stem: &str, dst_dir: &Path, skip_ext: &str) -
 
 #[test]
 fn first_batch_stops_check_rpsdb_and_domain_options_first() {
-    let temp = TempDir(
-        std::env::temp_dir().join(format!("losat-deltablast-order-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&temp.0).unwrap();
-    let qe2 = temp.0.join("qe2.fa");
-    let qe = temp.0.join("qe.fa");
-    let q1 = temp.0.join("q1.fa");
+    let temp = scratch("losat-deltablast-order");
+    let qe2 = temp.join("qe2.fa");
+    let qe = temp.join("qe.fa");
+    let q1 = temp.join("q1.fa");
     std::fs::write(
         &qe2,
         ">q1\nMKVLAAGIVALLLAAGCSSSKEETLKKAMDELTANG\n>empty\n\n",
@@ -277,8 +248,8 @@ fn first_batch_stops_check_rpsdb_and_domain_options_first() {
     .unwrap();
     std::fs::write(&qe, ">empty\n\n").unwrap();
     std::fs::write(&q1, ">q1\nMKVLAAGIVALLLAAGCSSSKEETLKKAMDELTANG\n").unwrap();
-    let delta_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
-    let nopsq = copy_db_without(&delta_dir, "dbs", &temp.0.join("nopsq"), "psq");
+    let delta_dir = test_file("db_search/delta");
+    let nopsq = copy_db_without(&delta_dir, "dbs", &temp.join("nopsq"), "psq");
 
     // c1: multi-query batch with empty query + missing -rpsdb -> -rpsdb error (exit 2)
     let c1 = run_raw(
@@ -292,7 +263,7 @@ fn first_batch_stops_check_rpsdb_and_domain_options_first() {
         ],
         &[],
     );
-    assert_eq!(c1.rc, 2, "c1: {}", c1.stderr);
+    assert_eq!(c1.code, Some(2), "c1: {}", c1.stderr);
     assert!(
         c1.stderr
             .contains("No alias or index file found for protein database [nosuch]"),
@@ -313,7 +284,7 @@ fn first_batch_stops_check_rpsdb_and_domain_options_first() {
         ],
         &[],
     );
-    assert_eq!(c2.rc, 2, "c2: {}", c2.stderr);
+    assert_eq!(c2.code, Some(2), "c2: {}", c2.stderr);
     assert!(
         c2.stderr
             .contains("No alias or index file found for protein database [nosuch]"),
@@ -334,7 +305,7 @@ fn first_batch_stops_check_rpsdb_and_domain_options_first() {
         ],
         &[("CHUNK_SIZE", "abc")],
     );
-    assert_eq!(c3.rc, 2, "c3: {}", c3.stderr);
+    assert_eq!(c3.code, Some(2), "c3: {}", c3.stderr);
     assert!(
         c3.stderr
             .contains("No alias or index file found for protein database [nosuch]"),
@@ -354,7 +325,7 @@ fn first_batch_stops_check_rpsdb_and_domain_options_first() {
         ],
         &[],
     );
-    assert_eq!(c4.rc, 2, "c4: {}", c4.stderr);
+    assert_eq!(c4.code, Some(2), "c4: {}", c4.stderr);
     assert!(
         c4.stderr
             .contains("No alias or index file found for protein database [nosuch]"),
@@ -374,7 +345,7 @@ fn first_batch_stops_check_rpsdb_and_domain_options_first() {
         ],
         &[],
     );
-    assert_eq!(c4_valid.rc, 2, "c4_valid: {}", c4_valid.stderr);
+    assert_eq!(c4_valid.code, Some(2), "c4_valid: {}", c4_valid.stderr);
     assert!(
         c4_valid.stderr.contains("dbs.psq) not found"),
         "c4_valid: {}",
@@ -395,7 +366,7 @@ fn first_batch_stops_check_rpsdb_and_domain_options_first() {
         ],
         &[],
     );
-    assert_eq!(c5.rc, 1, "c5: {}", c5.stderr);
+    assert_eq!(c5.code, Some(1), "c5: {}", c5.stderr);
     assert!(
         c5.stderr
             .contains("expect value or cutoff score must be greater than zero"),
@@ -407,21 +378,19 @@ fn first_batch_stops_check_rpsdb_and_domain_options_first() {
 
 #[test]
 fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
-    let temp = TempDir(
-        std::env::temp_dir().join(format!("losat-deltablast-cdfiles-{}", std::process::id())),
-    );
-    let delta_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
+    let temp = scratch("losat-deltablast-cdfiles");
+    let delta_dir = test_file("db_search/delta");
     let orig_wcounts = std::fs::read(delta_dir.join("deltatest.wcounts")).unwrap();
     let orig_obsr = std::fs::read(delta_dir.join("deltatest.obsr")).unwrap();
 
     // m4: 4-byte valid magic .wcounts -> no-hit query exits 0; hit query refuses cleanly.
-    let m4 = copy_db_without(&delta_dir, "deltatest", &temp.0.join("m4"), "");
-    std::fs::write(temp.0.join("m4/deltatest.wcounts"), &orig_wcounts[..4]).unwrap();
+    let m4 = copy_db_without(&delta_dir, "deltatest", &temp.join("m4"), "");
+    std::fs::write(temp.join("m4/deltatest.wcounts"), &orig_wcounts[..4]).unwrap();
     let run = run_query(
         "q_none.faa",
         &["-rpsdb", m4.to_str().unwrap(), "-outfmt", "6"],
     );
-    assert_eq!(run.rc, 0, "m4 no-hit: {}", run.stderr);
+    assert_eq!(run.code, Some(0), "m4 no-hit: {}", run.stderr);
     let run = run_query(
         "q_serpin.faa",
         &["-rpsdb", m4.to_str().unwrap(), "-outfmt", "6"],
@@ -429,13 +398,13 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
     assert_refused(&run, "m4 hit", "shorter than its header");
 
     // h20: 20-byte truncated header .wcounts -> no-hit exits 0; hit refuses.
-    let h20 = copy_db_without(&delta_dir, "deltatest", &temp.0.join("h20"), "");
-    std::fs::write(temp.0.join("h20/deltatest.wcounts"), &orig_wcounts[..20]).unwrap();
+    let h20 = copy_db_without(&delta_dir, "deltatest", &temp.join("h20"), "");
+    std::fs::write(temp.join("h20/deltatest.wcounts"), &orig_wcounts[..20]).unwrap();
     let run = run_query(
         "q_none.faa",
         &["-rpsdb", h20.to_str().unwrap(), "-outfmt", "6"],
     );
-    assert_eq!(run.rc, 0, "h20 no-hit: {}", run.stderr);
+    assert_eq!(run.code, Some(0), "h20 no-hit: {}", run.stderr);
     let run = run_query(
         "q_serpin.faa",
         &["-rpsdb", h20.to_str().unwrap(), "-outfmt", "6"],
@@ -443,13 +412,13 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
     assert_refused(&run, "h20 hit", "shorter than its header");
 
     // o4: 4-byte valid magic .obsr -> no-hit exits 0; hit refuses.
-    let o4 = copy_db_without(&delta_dir, "deltatest", &temp.0.join("o4"), "");
-    std::fs::write(temp.0.join("o4/deltatest.obsr"), &orig_obsr[..4]).unwrap();
+    let o4 = copy_db_without(&delta_dir, "deltatest", &temp.join("o4"), "");
+    std::fs::write(temp.join("o4/deltatest.obsr"), &orig_obsr[..4]).unwrap();
     let run = run_query(
         "q_none.faa",
         &["-rpsdb", o4.to_str().unwrap(), "-outfmt", "6"],
     );
-    assert_eq!(run.rc, 0, "o4 no-hit: {}", run.stderr);
+    assert_eq!(run.code, Some(0), "o4 no-hit: {}", run.stderr);
     let run = run_query(
         "q_serpin.faa",
         &["-rpsdb", o4.to_str().unwrap(), "-outfmt", "6"],
@@ -457,13 +426,13 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
     assert_refused(&run, "o4 hit", "shorter than its header");
 
     // bad4: 4-byte wrong magic .wcounts -> NCBI corrupt profile error (exit 3).
-    let bad4 = copy_db_without(&delta_dir, "deltatest", &temp.0.join("bad4"), "");
-    std::fs::write(temp.0.join("bad4/deltatest.wcounts"), [0u8; 4]).unwrap();
+    let bad4 = copy_db_without(&delta_dir, "deltatest", &temp.join("bad4"), "");
+    std::fs::write(temp.join("bad4/deltatest.wcounts"), [0u8; 4]).unwrap();
     let run = run_query(
         "q_none.faa",
         &["-rpsdb", bad4.to_str().unwrap(), "-outfmt", "6"],
     );
-    assert_eq!(run.rc, 3, "bad4: {}", run.stderr);
+    assert_eq!(run.code, Some(3), "bad4: {}", run.stderr);
     assert!(
         run.stderr
             .contains("is either corrupt or constructed for an incompatible architecture"),
@@ -472,8 +441,8 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
     );
 
     // e0: empty .wcounts -> refused before NCBI crashes.
-    let e0 = copy_db_without(&delta_dir, "deltatest", &temp.0.join("e0"), "");
-    std::fs::write(temp.0.join("e0/deltatest.wcounts"), []).unwrap();
+    let e0 = copy_db_without(&delta_dir, "deltatest", &temp.join("e0"), "");
+    std::fs::write(temp.join("e0/deltatest.wcounts"), []).unwrap();
     let run = run_query(
         "q_none.faa",
         &["-rpsdb", e0.to_str().unwrap(), "-outfmt", "6"],
@@ -489,11 +458,11 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
         ("w1", "deltatest.wcounts", &[0x17u8][..]),
         ("w3b", "deltatest.wcounts", &[0x17u8, 0x1f, 0x00][..]),
     ] {
-        let db = copy_db_without(&delta_dir, "deltatest", &temp.0.join(name), "");
-        std::fs::write(temp.0.join(name).join(file), bytes).unwrap();
+        let db = copy_db_without(&delta_dir, "deltatest", &temp.join(name), "");
+        std::fs::write(temp.join(name).join(file), bytes).unwrap();
         for q in ["q_none.faa", "q_serpin.faa"] {
             let run = run_query(q, &["-rpsdb", db.to_str().unwrap(), "-outfmt", "6"]);
-            assert_eq!(run.rc, 3, "{name} {q}: {}", run.stderr);
+            assert_eq!(run.code, Some(3), "{name} {q}: {}", run.stderr);
             assert!(
                 run.stderr
                     .contains("is either corrupt or constructed for an incompatible architecture"),
@@ -507,13 +476,13 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
         ("w3", "deltatest.wcounts", &[0x17u8, 0x1e, 0x00][..]),
         ("o2", "deltatest.obsr", &[0x17u8, 0x1e][..]),
     ] {
-        let db = copy_db_without(&delta_dir, "deltatest", &temp.0.join(name), "");
-        std::fs::write(temp.0.join(name).join(file), bytes).unwrap();
+        let db = copy_db_without(&delta_dir, "deltatest", &temp.join(name), "");
+        std::fs::write(temp.join(name).join(file), bytes).unwrap();
         let run = run_query(
             "q_none.faa",
             &["-rpsdb", db.to_str().unwrap(), "-outfmt", "6"],
         );
-        assert_eq!(run.rc, 0, "{name} q_none: {}", run.stderr);
+        assert_eq!(run.code, Some(0), "{name} q_none: {}", run.stderr);
         let run = run_query(
             "q_serpin.faa",
             &["-rpsdb", db.to_str().unwrap(), "-outfmt", "6"],
@@ -522,7 +491,7 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
     }
 
     // Zero-count .wcounts column: refused on a non-X query residue, succeeds on an X query residue.
-    let zc = copy_db_without(&delta_dir, "deltatest", &temp.0.join("zc"), "");
+    let zc = copy_db_without(&delta_dir, "deltatest", &temp.join("zc"), "");
     let mut zbytes = orig_wcounts.clone();
     let num_profiles = i32::from_le_bytes(zbytes[4..8].try_into().unwrap()) as usize;
     let data_start = 8 + 4 * (num_profiles + 1);
@@ -530,7 +499,7 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
     for b in &mut zbytes[data_start..] {
         *b = 0;
     }
-    std::fs::write(temp.0.join("zc/deltatest.wcounts"), &zbytes).unwrap();
+    std::fs::write(temp.join("zc/deltatest.wcounts"), &zbytes).unwrap();
     let run = run_query(
         "q_serpin.faa",
         &["-rpsdb", zc.to_str().unwrap(), "-outfmt", "6"],
@@ -540,14 +509,13 @@ fn short_and_corrupt_wcounts_and_obsr_match_ncbi_open_and_refuse_on_hit() {
 
 #[test]
 fn domain_search_refusal_names_deltablast() {
-    let temp =
-        TempDir(std::env::temp_dir().join(format!("losat-deltablast-a3d7-{}", std::process::id())));
-    let delta_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
+    let temp = scratch("losat-deltablast-a3d7");
+    let delta_dir = test_file("db_search/delta");
     // A3: truncate .loo of a copy of deltatest (keeping its valid 4-byte magic) so domain search
     // refuses in DELTABLAST's name, not RPSBLAST's.
-    let badloo = copy_db_without(&delta_dir, "deltatest", &temp.0.join("badloo"), "");
+    let badloo = copy_db_without(&delta_dir, "deltatest", &temp.join("badloo"), "");
     let orig_loo = std::fs::read(delta_dir.join("deltatest.loo")).unwrap();
-    std::fs::write(temp.0.join("badloo/deltatest.loo"), &orig_loo[..16]).unwrap();
+    std::fs::write(temp.join("badloo/deltatest.loo"), &orig_loo[..16]).unwrap();
     let run = run_query(
         "q_serpin.faa",
         &["-rpsdb", badloo.to_str().unwrap(), "-outfmt", "6"],
@@ -570,11 +538,9 @@ fn domain_search_refusal_names_deltablast() {
 /// would write it again, comes after the files.
 #[test]
 fn the_profile_files_open_before_the_lookup_of_the_kept_hits() {
-    let temp =
-        TempDir(std::env::temp_dir().join(format!("losat-deltablast-nowc-{}", std::process::id())));
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let temp = scratch("losat-deltablast-nowc");
     let files_error = |run: &Run, what: &str, base: &str| {
-        assert_eq!(run.rc, 3, "{what}: {}", run.stderr);
+        assert_eq!(run.code, Some(3), "{what}: {}", run.stderr);
         assert!(run.stdout.is_empty(), "{what}: {:?}", run.stdout);
         let last = run.stderr.lines().last().unwrap_or_default();
         assert!(
@@ -585,9 +551,9 @@ fn the_profile_files_open_before_the_lookup_of_the_kept_hits() {
         );
     };
     let dpig = copy_db_without(
-        &root.join("tests/db_search/dlz"),
+        &test_file("db_search/dlz"),
         "dpig",
-        &temp.0.join("nowc"),
+        &temp.join("nowc"),
         "wcounts",
     );
     let run = run_raw(
@@ -607,19 +573,15 @@ fn the_profile_files_open_before_the_lookup_of_the_kept_hits() {
     assert_eq!(run.stderr.lines().count(), 1, "nowc: {}", run.stderr);
 
     copy_db_without(
-        &root.join("tests/db_search/delta"),
+        &test_file("db_search/delta"),
         "deltatest",
-        &temp.0.join("delta"),
+        &temp.join("delta"),
         "wcounts",
     );
-    let idlist = temp.0.join("idlist");
+    let idlist = temp.join("idlist");
     std::fs::create_dir_all(&idlist).unwrap();
     for name in ["dt_sqffn.pal", "dt_ff.txt"] {
-        std::fs::copy(
-            root.join("tests/db_search/idlist").join(name),
-            idlist.join(name),
-        )
-        .unwrap();
+        std::fs::copy(test_file("db_search/idlist").join(name), idlist.join(name)).unwrap();
     }
     let run = run_raw(
         &[

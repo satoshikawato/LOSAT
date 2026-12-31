@@ -330,14 +330,7 @@ fn overhead(
 /// directory.
 pub(crate) fn make_lmdb_name(base_name: &[u8], protein: bool) -> Vec<u8> {
     let suffix: &[u8] = if protein { b".pdb" } else { b".ndb" };
-    let name = match base_name
-        .iter()
-        .rposition(|&c| c == std::path::MAIN_SEPARATOR as u8)
-    {
-        Some(last_slash) => &base_name[last_slash + 1..],
-        None => base_name,
-    };
-    [name, suffix].concat()
+    [crate::seqdb::alias::base_name(base_name), suffix].concat()
 }
 
 impl IndexFile {

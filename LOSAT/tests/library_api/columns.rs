@@ -10,12 +10,26 @@ const REPORT_COLUMNS: &str = "qseqid qgi qacc sseqid sallseqid sgi sallgi sacc s
      staxids ssciname scomname sblastname sskingdom sscinames scomnames sblastnames sskingdoms \
      frames btop qcovs qcovhsp qcovus stitle salltitles";
 
+/// `check_columns` of every column of `REPORT_COLUMNS`.
+fn check_report_columns(
+    program: Program,
+    query: &Path,
+    subject: Result<&Path, &str>,
+    pattern: Option<&Path>,
+    options: &[&str],
+) -> (Vec<u8>, usize) {
+    let names: Vec<&str> = REPORT_COLUMNS.split_whitespace().collect();
+    assert_eq!(names.len(), 26);
+    check_columns(&names, program, query, subject, pattern, options)
+}
+
 /// The library's search of `query` (the file's bytes) against `subject` (`-subject`'s file) or
-/// the database `db`, batch by batch with every column of `REPORT_COLUMNS`: each row of
+/// the database `db`, batch by batch with the columns `names`: each row of
 /// `-outfmt 6` with `score`, those columns and `ppos` is the command line's, and the batches are
 /// those of a search without columns, those of packed records too (blastn). Gives the report and the
 /// number of batches.
-fn check_report_columns(
+fn check_columns(
+    names: &[&str],
     program: Program,
     query: &Path,
     subject: Result<&Path, &str>,
@@ -54,9 +68,8 @@ fn check_report_columns(
         assert!(output.status.success(), "{context}: {stderr}");
         output
     };
-    let names: Vec<&str> = REPORT_COLUMNS.split_whitespace().collect();
-    let columns = Columns::parse(&names).unwrap();
-    assert_eq!(columns.iter().count(), 26);
+    let columns = Columns::parse(names).unwrap();
+    assert_eq!(columns.iter().count(), names.len());
     let mut plain = run_batches(&search, inputs).unwrap();
     let mut batches = run_batches(&search, inputs)
         .unwrap()
@@ -73,7 +86,7 @@ fn check_report_columns(
         assert_eq!(values.len(), batch.hsps.len(), "{context}");
         for (at, hsp) in batch.hsps.iter().enumerate() {
             report.extend_from_slice(hsp.raw_score.to_string().as_bytes());
-            for name in &names {
+            for name in names {
                 report.push(b'\t');
                 match values.get(Column::from_name(name).unwrap()).unwrap() {
                     ColumnData::Int(numbers) => match numbers[at] {
@@ -84,7 +97,13 @@ fn check_report_columns(
                     other => panic!("{name}: {other:?}"),
                 }
             }
-            report.extend_from_slice(format!("\t{:.2}\n", hsp.percent_positives()).as_bytes());
+            // The row of a subject whose load throws has no counts; its record has them.
+            let frames = values.get(Column::from_name("frames").unwrap());
+            let ppos = match frames {
+                Some(ColumnData::Text(frames)) if frames.get(at) == Some(b"0/0") => 0.0,
+                _ => hsp.percent_positives(),
+            };
+            report.extend_from_slice(format!("\t{ppos:.2}\n").as_bytes());
         }
     }
     assert!(plain.next().is_none(), "{context}");
@@ -127,6 +146,9 @@ fn check_report_columns(
         "sallacc",
         "stitle",
     ] {
+        if !names.contains(&name) {
+            continue;
+        }
         let column = Column::from_name(name).unwrap();
         let alone = with_columns(&search, inputs, &Columns::parse([name]).unwrap());
         assert_eq!(alone.len(), of_all.len(), "{context}: {name}");
@@ -236,6 +258,158 @@ fn a_batch_that_fails_has_no_columns() {
     );
     assert!(batches.take_columns().is_none());
     assert!(batches.next().is_none());
+}
+
+/// The variable that makes [`columns_of_a_subject_whose_load_throws_in_a_child`] run.
+const COLUMNS_THROW_CHILD: &str = "LOSAT_TEST_COLUMNS_THROW_CHILD";
+
+/// Subjects of the second database whose load throws, after a loaded one (the cases of the rows
+/// `db.pfo.*.tab.dflt.6`: each query a batch, whose formatter loads the subjects one by one). Such
+/// a subject's row has the length 0 and the title of the subject before it.
+#[test]
+fn columns_of_a_subject_whose_load_throws() {
+    run_in_child(
+        "columns::columns_of_a_subject_whose_load_throws_in_a_child",
+        &[
+            ("PRE_FETCH_SEQS_LIMIT", "1"),
+            ("BATCH_SIZE", "1"),
+            ("BLASTDB", &engine_tests("seqdb/taxdb/t5")),
+            (COLUMNS_THROW_CHILD, "1"),
+        ],
+    );
+}
+
+/// The run of the test above in its child process; without [`COLUMNS_THROW_CHILD`] it does nothing.
+#[test]
+fn columns_of_a_subject_whose_load_throws_in_a_child() {
+    if std::env::var_os(COLUMNS_THROW_CHILD).is_none() {
+        return;
+    }
+    let nucleotide = ["multidb/na", "multidb/nnp"];
+    let protein = ["multidb/pa", "ids/noacc_v5"];
+    for (program, dbs, query) in [
+        (Program::Blastn, nucleotide, "mix2_q.fna"),
+        (Program::Blastp, protein, "mix2_qc.faa"),
+        (Program::Blastx, protein, "mix2_qcx.fna"),
+        (Program::Psiblast, protein, "mix2_qc.faa"),
+        (Program::Tblastn, nucleotide, "mix2_qt.faa"),
+        (Program::Tblastx, nucleotide, "mix2_q.fna"),
+    ] {
+        let db = dbs
+            .map(|db| engine_tests(&format!("db_search/{db}")))
+            .join(" ");
+        let query = engine_tests(&format!("db_search/multidb/{query}"));
+        let options = ["-evalue", "1e-10"];
+        let (report, _) = check_report_columns(program, query.as_ref(), Err(&db), None, &options);
+        let thrown = |row: &[u8]| {
+            row.split(|&byte| byte == b'\t')
+                .any(|value| value == b"0/0")
+        };
+        let rows: Vec<&[u8]> = report.split_inclusive(|&byte| byte == b'\n').collect();
+        let count = rows.iter().copied().filter(|row| thrown(row)).count();
+        assert!(count > 0 && count < rows.len(), "{program}: {count}");
+    }
+    // The ids of a subject's second definition line throw, for `sall*` alone (row
+    // `db.t7.b.gbs9.blastn.f6all`): with one of them the row's other columns fail too.
+    let (program, options) = (Program::Blastn, ["-task", "blastn"]);
+    let query = engine_tests("db_search/t7/nq.fna");
+    let db = engine_tests("db_search/t7/ngbs9");
+    let search = validate(program, &options).unwrap();
+    let bytes = std::fs::read(&query).unwrap();
+    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+    let mut thrown = Vec::new();
+    for names in [&["btop", "frames"][..], &["btop", "frames", "sallseqid"]] {
+        let columns = Columns::parse(names).unwrap();
+        let mut report = Vec::new();
+        for (batch, values) in with_columns(&search, Inputs::database(&queries, &db), &columns) {
+            assert_eq!(values.len(), batch.hsps.len());
+            for at in 0..batch.hsps.len() {
+                let row: Vec<&[u8]> = names
+                    .iter()
+                    .map(|name| match values.get(Column::from_name(name).unwrap()) {
+                        Some(ColumnData::Text(text)) => text.get(at).unwrap(),
+                        other => panic!("{name}: {other:?}"),
+                    })
+                    .collect();
+                report.extend_from_slice(&row.join(&b'\t'));
+                report.push(b'\n');
+            }
+        }
+        // `length` opens the counts, without which `frames` is `0/0` in every row.
+        let output = command(env!("CARGO_BIN_EXE_losat"))
+            .args([program.name(), "-query", &query, "-db", &db])
+            .args(options)
+            .args(["-outfmt", &format!("6 length {}", names.join(" "))])
+            .output()
+            .expect("run the command line");
+        let rows: Vec<u8> = output
+            .stdout
+            .split_inclusive(|&byte| byte == b'\n')
+            .flat_map(|row| {
+                row.splitn(2, |&byte| byte == b'\t')
+                    .nth(1)
+                    .unwrap()
+                    .to_vec()
+            })
+            .collect();
+        assert!(!rows.is_empty());
+        assert_eq!(
+            String::from_utf8_lossy(&report),
+            String::from_utf8_lossy(&rows),
+            "{names:?}"
+        );
+        thrown.push(rows.windows(3).any(|text| text == b"0/0"));
+    }
+    assert_eq!(thrown, [false, true]);
+}
+
+/// A subject of which one definition line has no Seq-id (OID 1 of `ln`; row `db.il.ps.ln.qaq.rej.6`):
+/// `sallacc` fails its batch as it fails the command line, after the batch before; every other
+/// column has the command line's values.
+#[test]
+fn a_definition_line_without_a_seq_id_fails_sallacc_alone() {
+    let query = engine_tests("db_search/idlist/lnq.faa");
+    let db = engine_tests("db_search/idlist/ln");
+    let options = ["-evalue", "1e-10"];
+    let names: Vec<&str> = REPORT_COLUMNS
+        .split_whitespace()
+        .filter(|&name| name != "sallacc")
+        .collect();
+    for program in [Program::Blastp, Program::Psiblast] {
+        let (report, _) = check_columns(&names, program, query.as_ref(), Err(&db), None, &options);
+        assert!(!report.is_empty(), "{program}");
+    }
+    let program = Program::Psiblast;
+    let search = validate(program, &options).unwrap();
+    let bytes = std::fs::read(&query).unwrap();
+    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+    let inputs = Inputs::database(&queries, &db);
+    let mut plain = run_batches(&search, inputs).unwrap();
+    let mut batches = run_batches(&search, inputs)
+        .unwrap()
+        .with_columns(Columns::parse(["btop", "sallacc"]).unwrap());
+    let first = batches.next().unwrap().unwrap();
+    assert!(first == plain.next().unwrap().unwrap());
+    let values = batches.take_columns().unwrap();
+    assert!(!first.hsps.is_empty());
+    assert_eq!(values.len(), first.hsps.len());
+    let error = batches.next().unwrap().unwrap_err().to_string();
+    assert!(plain.next().unwrap().is_ok());
+    assert!(batches.take_columns().is_none());
+    assert!(batches.next().is_none());
+    let output = command(env!("CARGO_BIN_EXE_losat"))
+        .args([program.name(), "-query", &query, "-db", &db])
+        .args(options)
+        .args(["-outfmt", "6 std btop sallacc"])
+        .output()
+        .expect("run the command line");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("has a definition line without a Seq-id"),
+        "{error}"
+    );
+    assert!(stderr.contains(&error), "{error}\n{stderr}");
 }
 
 /// The files of `columns_of_unusual_titles_and_taxa` in `directory`: queries, subjects, and the

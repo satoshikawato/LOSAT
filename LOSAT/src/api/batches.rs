@@ -628,8 +628,11 @@ impl Batches<'_> {
     /// NCBI's warning. And a batch fails where that report fails.
     ///
     /// A value is the text or the number of its column in that report, whatever the other columns
-    /// are. Where `sscinames` or `scomnames` is asked for, it is that of a report with `staxids`
-    /// too, which has an entry for each taxid without a name.
+    /// are, with two exceptions. Where `sscinames` or `scomnames` is asked for, it is that of a
+    /// report with `staxids` too, which has an entry for each taxid without a name. And a subject
+    /// that the report cannot look up has a row as NCBI BLAST+ writes it, with `frames` `0/0`, an
+    /// empty `btop` and the title of the subject before it; `sallseqid`, `sallgi` and `sallacc` can
+    /// fail this way where the other columns do not.
     ///
     /// ```no_run
     /// use losat::api::{read_inputs, run_batches, validate, Column, ColumnData, Columns, Inputs};

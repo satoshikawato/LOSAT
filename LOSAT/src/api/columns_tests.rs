@@ -251,3 +251,26 @@ fn columns_of_the_records_alone_make_no_report() {
     assert_eq!(values.len(), 1);
     assert!(values.columns.is_empty());
 }
+
+/// A dry run's one batch has the columns without values, as it has no records.
+#[test]
+fn a_dry_run_has_columns_without_values() {
+    let record = [FastaRecord::new("Query_1", b"q", PROTEIN)];
+    let search = validate(Program::Blastp, &["-dryrun"]).unwrap();
+    assert!(search.dry_run());
+    let inputs = Inputs::new(&record, &record);
+    let plain: Vec<_> = run_batches(&search, inputs).unwrap().collect();
+    let columns = Columns::parse(["stitle", "qcovs"]).unwrap();
+    let mut batches = run_batches(&search, inputs).unwrap().with_columns(columns);
+    assert_eq!(plain.len(), 1);
+    assert_eq!(batches.next().as_ref(), Some(&plain[0]));
+    let values = batches.take_columns().unwrap();
+    assert!(values.is_empty());
+    assert!(text("stitle", &values).is_empty());
+    assert_eq!(
+        values.get(Column::from_name("qcovs").unwrap()),
+        Some(&ColumnData::Int(Vec::new()))
+    );
+    assert!(batches.next().is_none());
+    assert!(batches.take_columns().is_none());
+}

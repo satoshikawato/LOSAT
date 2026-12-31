@@ -145,7 +145,9 @@ impl<D: SearchDatabase> HeldDatabase<D> {
     /// earlier search of the run opened the database, it is restricted to the list already: nothing
     /// is read, the writes of the read are written again to `stream` (as messages of the archive
     /// `archive`), and the answer is `None`, which [`HeldDatabase::open`] does not look at. NCBI's
-    /// application reads its list once, before it makes the run's one `CSeqDB`.
+    /// application reads its list before it makes the run's one `CSeqDB`, and not again for a
+    /// query batch (psiblast's second `SetOptions` of a PHI-BLAST search with rounds reads it once
+    /// more: `BlastpArgs::db_handler_writes`).
     pub(crate) fn list(
         &mut self,
         name: Option<&[u8]>,
@@ -193,6 +195,8 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         archive: Option<&ArchiveHandle>,
         fresh: impl FnOnce(&mut RunDiagnostics<'_>, Option<OpenedDatabase>) -> Result<D>,
     ) -> Result<D> {
+        // Taken before `hold_for`, which forgets it for another name.
+        let list_in_held = std::mem::take(&mut self.list_in_held);
         self.hold_for(name);
         let later_batch = first_query_ordinal > 0;
         if let Some(opened) = self.opened.as_mut() {
@@ -213,7 +217,7 @@ impl<D: SearchDatabase> HeldDatabase<D> {
             }
         }
         anyhow::ensure!(
-            !self.list_in_held,
+            !list_in_held,
             "LOSAT internal error: a search whose list is in the held database opens its own"
         );
         let mut writes = DiagnosticWrites::default();

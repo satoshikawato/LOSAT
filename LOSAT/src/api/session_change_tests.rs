@@ -122,6 +122,7 @@ impl Compared {
         assert_eq!(lists, if opens { lists_alone } else { 0 }, "list reads");
         match (call, alone) {
             (Ok(call), Ok(alone)) => {
+                assert!(lists_alone <= 1, "list reads of a call of its own");
                 assert_eq!(call, alone);
                 assert_eq!(of_alone, 1);
                 let report = String::from_utf8(call.reports[0].bytes.clone()).unwrap();

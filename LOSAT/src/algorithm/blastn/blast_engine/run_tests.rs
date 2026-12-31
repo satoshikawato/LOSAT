@@ -673,51 +673,30 @@ fn a_merge_that_leaves_nothing_of_the_second_list_sorts_the_first() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1526,2991-2995
-// PD-LOSAT-NCBI-DEFECTS 1.21 / 1.122 (rule 3): merging two HSPs whose density-scaled score leaves
-// `Int4` must return `ChunkMergeUndefined` (and a typed `ShortChunkSeedRefusal` naming the OID in
-// `merge_prelim_hit_list`) instead of panicking.
+// Two HSPs whose merged score leaves `Int4` end the search with the error of `score_limit`, at a
+// chunk of the subject and at a chunk of the query.
 #[test]
-fn merge_prelim_hit_lists_refuses_scaled_score_outside_int4() {
-    let mut combined = vec![prelim_hit(0, 1, 0, 1_100, 0, 1_100, 1_500_000_000)];
-    let incoming = vec![prelim_hit(0, 1, 1_000, 2_100, 1_000, 2_100, 1_500_000_000)];
+fn a_merged_score_past_int4_is_the_limits_error() {
+    let expected = score_limit_error().to_string();
+    let first = || vec![prelim_hit(0, 1, 0, 1_100, 0, 1_100, 1_500_000_000)];
+    let second = || vec![prelim_hit(0, 1, 1_000, 2_100, 1_000, 2_100, 1_500_000_000)];
     let split = HspListSplit::Subject { offset: 1_000 };
-    assert!(matches!(
-        merge_prelim_hit_lists(&mut combined, incoming, split, 100, true),
-        Err(crate::core::blast_hits::ChunkMergeUndefined)
-    ));
+    let error = merge_prelim_hit_lists(&mut first(), second(), split, 100, true).unwrap_err();
+    assert_eq!(error.to_string(), expected);
 
-    // Query-chunk merge surfaces a typed `ShortChunkSeedRefusal` naming the mapped database OID
-    // rather than the internal ordinal id (`PrelimHspList::oid`).
-    let mut hitlist1 = HitList::new(3);
-    hitlist1.update(PrelimHspList {
-        oid: 42,
-        hsps: vec![prelim_hit(0, 1, 1_000, 2_100, 1_000, 2_100, 1_500_000_000)],
-        best_evalue: 0.0,
-    });
-    let mut combined_hl = HitList::new(3);
-    combined_hl.update(PrelimHspList {
-        oid: 42,
-        hsps: vec![prelim_hit(0, 1, 0, 1_100, 0, 1_100, 1_500_000_000)],
-        best_evalue: 0.0,
-    });
-    let mut combined_opt = Some(combined_hl);
-    let error = merge_prelim_hit_list(
-        hitlist1,
-        &mut combined_opt,
-        [1_000, -1],
-        100,
-        |ordinal| ordinal + 100,
-        "BLASTN",
-    )
-    .expect_err("scaled score > Int4::MAX must be refused");
-    assert!(
-        error.is::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>(),
-        "expected ShortChunkSeedRefusal, got {error:?}"
-    );
-    let text = error.to_string();
-    assert!(text.contains("BLASTN: sequence of OID 142"), "{text}");
-    assert!(!text.contains("OID 42"), "{text}");
-    assert!(text.contains("undefined in NCBI BLAST+"), "{text}");
+    let hit_list = |hsps| {
+        let mut list = HitList::new(3);
+        list.update(PrelimHspList {
+            oid: 42,
+            hsps,
+            best_evalue: 0.0,
+        });
+        list
+    };
+    let mut combined = Some(hit_list(first()));
+    let error = merge_prelim_hit_list(hit_list(second()), &mut combined, [1_000, -1], 100)
+        .expect_err("a merged score past the limit");
+    assert_eq!(error.to_string(), expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1330-1355
@@ -1167,15 +1146,7 @@ fn merging_prelim_hit_lists_appends_shared_subjects_and_keeps_the_size() {
     combined.update(list(2, &[60]));
     combined.update(list(7, &[40]));
     let mut combined = Some(combined);
-    merge_prelim_hit_list(
-        hitlist1,
-        &mut combined,
-        [0, 0],
-        100,
-        |ordinal| ordinal,
-        "BLASTN",
-    )
-    .unwrap();
+    merge_prelim_hit_list(hitlist1, &mut combined, [0, 0], 100).unwrap();
     let mut merged = combined.unwrap();
     assert_eq!(merged.hsplist_max, 3);
     merged.sort_by_evalue();
@@ -1186,7 +1157,7 @@ fn merging_prelim_hit_lists_appends_shared_subjects_and_keeps_the_size() {
     let mut empty = None;
     let mut single = HitList::new(3);
     single.update(list(5, &[10]));
-    merge_prelim_hit_list(single, &mut empty, [0, 0], 100, |ordinal| ordinal, "BLASTN").unwrap();
+    merge_prelim_hit_list(single, &mut empty, [0, 0], 100).unwrap();
     assert_eq!(prelim_scores(empty.as_ref().unwrap()), vec![(5, vec![10])]);
 }
 

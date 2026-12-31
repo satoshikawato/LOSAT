@@ -1643,8 +1643,7 @@ pub fn extend_gapped_heuristic_with_scratch(
         }
     }
 
-    let total_score =
-        alignment_score(i64::from(left_score) + i64::from(seed_score) + i64::from(right_score));
+    let total_score = left_score + seed_score + right_score;
     let total_matches = left_matches + seed_matches + right_matches;
     let total_mismatches = left_mismatches + seed_mismatches + right_mismatches;
     let total_gaps = left_gaps + right_gaps;

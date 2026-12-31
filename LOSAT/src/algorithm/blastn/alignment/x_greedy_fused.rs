@@ -53,11 +53,12 @@
 //!   (`x_first_mismatch`, the same predicate eight bytes at a time and then byte by byte), the C
 //!   fence test with its bound and the C updates in order. The exception is a diagonal past the
 //!   end of `seq1` (`x_past_seq1_end`), which is handled in place.
-//! - The same integers. `seq2_index`, `seq1_index`, the extent and the scores are the C
-//!   expressions on `i32`. `xdrop_score` is the reference's
+//! - The same integers. `seq2_index`, `seq1_index` and the extent are the C expressions on `i32`;
+//!   the scores (`max_score`, `raw`) are formed in 64 bits, as in `blast_greedy_align_rows`, and
+//!   are C's where `Int4` holds them (`score_limit`). `xdrop_score` is the reference's
 //!   `((raw as f64) / (match_cost as f64 / 2.0)).ceil() as i32`, except for `match_cost == 2`
-//!   (megablast's reward 1, doubled by `BLAST_AffineGreedyAlign`): the divisor is then 1.0, and
-//!   an `i32` divided by 1.0 and rounded up is itself (exact in `f64`), so `raw` is used as it is.
+//!   (megablast's reward 1, doubled by `BLAST_AffineGreedyAlign`, and reward 2): the divisor is
+//!   then 1.0, and `raw`, which is an extent less the X-drop, is itself exact in `f64` and `i32`.
 //! - The same exits, with the same values in the outputs: converged -> `best_dist`; past
 //!   `max_dist` -> -1; a fence at the stop byte of a slide -> `fence_hit` and 0, at once (the cell
 //!   of that diagonal and the seed are not written, as in C). The outputs `seq1_align_len`,
@@ -104,7 +105,7 @@ struct XFuseInput {
 #[derive(Clone, Copy)]
 struct XFuseMem {
     rows: [*mut i32; 2],
-    max_score: *mut i32,
+    max_score: *mut i64,
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:463-470
@@ -163,7 +164,7 @@ fn x_best_key(extent: i32, k: i32) -> i64 {
 /// keeps no live FP registers across `x_cell_cold`.
 #[cold]
 #[inline(never)]
-fn x_ceil_div(raw: i32, match_cost: i32) -> i32 {
+fn x_ceil_div(raw: i64, match_cost: i32) -> i32 {
     ((raw as f64) / (match_cost as f64 / 2.0)).ceil() as i32
 }
 
@@ -331,9 +332,10 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
         *previous.add((hot.diag_upper + 1) as usize) = INVALID_OFFSET;
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:531-533
-        let raw = *max_score_raw.add(d as usize) + op_cost * d - xdrop_threshold;
+        let raw = *max_score_raw.add(d as usize) + i64::from(op_cost) * i64::from(d)
+            - i64::from(xdrop_threshold);
         let xdrop_score = if unit_divisor {
-            raw
+            raw as i32
         } else {
             x_ceil_div(raw, match_cost)
         };
@@ -469,7 +471,8 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
         } else {
             0
         };
-        let curr_score = curr_extent * (match_cost / 2) - d * op_cost;
+        let curr_score =
+            i64::from(curr_extent) * i64::from(match_cost / 2) - i64::from(d) * i64::from(op_cost);
         let previous_max = *max_score.add((d - 1) as usize);
         if curr_score >= previous_max {
             *max_score.add(d as usize) = curr_score;
@@ -610,7 +613,7 @@ fn x_fused_on(
     reverse: bool,
     input: &XFuseInput,
     last_seq2_off: &mut [Vec<i32>; 2],
-    max_score: &mut [i32],
+    max_score: &mut [i64],
     out: &mut XFuseOut,
 ) -> i32 {
     let base_row_len = (2 * input.max_dist + 6) as usize;

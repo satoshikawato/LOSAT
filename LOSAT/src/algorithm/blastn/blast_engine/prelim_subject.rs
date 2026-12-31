@@ -178,21 +178,13 @@ pub(super) struct PrelimBatch<'a> {
     /// The subject's masks: its lowercase masks (`-lcase_masking`); with `-db_soft_mask` or
     /// `-db_hard_mask`, the database and the masking (the algorithm whose masks a database
     /// sequence's search reads, and the kind), and the first error of those reads by ordinal id
-    /// (the batch returns it after the preliminary stage). The same cell holds the chunk-merge
-    /// refusals (`record_batch_chunk_merge_error`), the alignment scores past the limit
-    /// (`merge_chunk_list`) and the out-of-memory report of a full list of initial hits
-    /// (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
+    /// (the batch returns it after the preliminary stage). The same cell holds the alignment
+    /// scores past the limit (`merge_chunk_list`) and the out-of-memory report of a full list of
+    /// initial hits (`record_full_hit_list`): of all of them the first by ordinal id, then by chunk
     /// (`ErrorAt`, `record_first_error`).
     pub(super) lcase_masking: bool,
     pub(super) db_mask: Option<(&'a database::BlastnDatabase, &'a ResolvedMask)>,
-    /// The database's ordinal-to-OID map (`None` for a prepared `-subject` set, where the subject
-    /// index is already its sequence number), used to name a sequence by OID in chunk-merge
-    /// refusals (`record_batch_chunk_merge_error`).
-    pub(super) db_oids: Option<crate::seqdb::OidMap<'a>>,
     pub(super) db_mask_error: &'a ErrorCell,
-    /// The name in LOSAT's refusals of the batch's search: the running application's
-    /// (`BlastnArgs::app`), not BLASTN's where it runs another program's strategy.
-    pub(super) program: &'static str,
     /// The seeds of the MegaBLAST database index that the batch is searched with (`None`
     /// without one, and for a batch split into query chunks: each chunk has its own), which
     /// replace the scan of every chunk (`mb_index_seeds::index_chunk_hits`).
@@ -1299,31 +1291,9 @@ fn batch_jobs<'a>(chunks: &'a [SubjectChunk], job_ends: &[usize]) -> Vec<&'a [Su
         .collect()
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1526
-// PD-LOSAT-NCBI-DEFECTS 1.21 / 1.122 (rule 3): records the earliest subject (by ordinal id,
-// matching `read_db_seq_ranges` and preserving OID order, then by the offset of the chunk,
-// `ErrorAt`) whose subject-chunk merge produces an undefined scaled score (outside `Int4`) or
-// zero length sum, naming the sequence by its OID (`oid_of(ordinal)`).
-#[cold]
-#[inline(never)]
-fn record_chunk_merge_error(
-    error_cell: &ErrorCell,
-    s_idx: usize,
-    chunk_offset: usize,
-    oid_of: impl FnOnce(u32) -> u32,
-    program: &str,
-) {
-    let ordinal = s_idx as u32;
-    let oid = oid_of(ordinal);
-    let error = crate::algorithm::common::hard_chunk_scan::chunk_merge_undefined_refusal(
-        oid, None, program,
-    );
-    record_first_error(error_cell, (ordinal, chunk_offset), error);
-}
-
 /// No NCBI counterpart: where the batch's search met an error: the subject's ordinal id and the
-/// offset of the chunk whose list was full or whose merge was refused (0 for a failed read of the
-/// subject's masks, which ends the subject before its chunks, `read_db_seq_ranges`).
+/// offset of the chunk whose list was full or whose score passed the limit (0 for a failed read of
+/// the subject's masks, which ends the subject before its chunks, `read_db_seq_ranges`).
 pub(super) type ErrorAt = (u32, usize);
 
 /// No NCBI counterpart: the batch's error cell (`PrelimBatch::db_mask_error`): the error of the
@@ -1335,8 +1305,8 @@ pub(super) type ErrorCell = std::sync::Mutex<Option<(ErrorAt, anyhow::Error)>>;
 /// (`PrelimBatch::db_mask_error`) unless it holds one met at a smaller `ErrorAt` (an earlier
 /// subject by ordinal id, or an earlier chunk of the same subject), so that the error reported is
 /// the first the one-thread search meets whatever order the threads take. The one-thread loop stops
-/// a subject at its first refused merge, while the threads search a batch of its chunks before they
-/// merge them, so the out-of-memory report of a later chunk can come first; by subject alone the
+/// a subject at its first score past the limit, while the threads search a batch of its chunks
+/// before they merge them, so the out-of-memory report of a later chunk can come first; by subject alone the
 /// report of such a subject would change with the thread count. No two different errors have one
 /// `ErrorAt`: a full list's chunk is not merged (its list is empty), a failed read ends the subject
 /// before its chunks, and a subject's chunks start at increasing offsets, but for hard ranges that
@@ -1383,29 +1353,11 @@ fn record_full_hit_list(
     );
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:578-585
-// Wraps `record_chunk_merge_error` with the batch's `OidMap` (or identity for `-subject`).
-#[cold]
-#[inline(never)]
-fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_offset: usize) {
-    record_chunk_merge_error(
-        batch.db_mask_error,
-        s_idx,
-        chunk_offset,
-        |ordinal| {
-            batch
-                .db_oids
-                .map_or(ordinal, |oids| oids.oid(ordinal).get())
-        },
-        batch.program,
-    );
-}
-
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:564-580
 /// Merges the list `hits` of subject `s_idx`'s chunk (its offset and overlap), not empty and sorted
-/// by score, into the subject's, and gives back its emptied buffer. `None`: the list holds a score
-/// past the limit (`score_limit`), or NCBI does not define the merge; the error is in the
-/// batch's error cell (`record_first_error`) and the subject's search ends.
+/// by score, into the subject's, and gives back its emptied buffer. `None`: a score is past the
+/// limit (`score_limit`), in the list or merged; the error is in the batch's error cell
+/// (`record_first_error`) and the subject's search ends.
 fn merge_chunk_list<const UNGAPPED: bool>(
     batch: &PrelimBatch<'_>,
     s_idx: usize,
@@ -1413,22 +1365,15 @@ fn merge_chunk_list<const UNGAPPED: bool>(
     combined: &mut Vec<PrelimHit>,
     hits: Vec<PrelimHit>,
 ) -> Option<Vec<PrelimHit>> {
-    if past_limit(hits[0].prelim_score) {
-        record_first_error(
-            batch.db_mask_error,
-            (s_idx as u32, offset),
-            score_limit_error(),
-        );
-        return None;
-    }
-    let split = HspListSplit::Subject { offset };
-    match merge_prelim_hit_lists(combined, hits, split, overlap, !UNGAPPED) {
-        Ok(hits) => Some(hits),
-        Err(_) => {
-            record_batch_chunk_merge_error(batch, s_idx, offset);
-            None
-        }
-    }
+    let merged = if past_limit(hits[0].prelim_score) {
+        Err(score_limit_error())
+    } else {
+        let split = HspListSplit::Subject { offset };
+        merge_prelim_hit_lists(combined, hits, split, overlap, !UNGAPPED)
+    };
+    merged
+        .map_err(|error| record_first_error(batch.db_mask_error, (s_idx as u32, offset), error))
+        .ok()
 }
 
 /// The preliminary search of one subject's chunks and the merge of their lists: the chunks that

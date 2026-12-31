@@ -13,10 +13,9 @@
 
 use super::{
     affine_first_mismatch, alignment_score, debug_greedy_traceback_enabled,
-    finish_greedy_gapped_core, gdb3, gdb3_i64, greedy_scores_leave_int4, prior_at, prior_row_base,
-    AffineRow, ContextQuery, GapAlignOpType, GapPrelimEditBlock, GreedyAlignScratch,
-    GreedyGappedCore, GreedyOffset, GreedySeed, SeqPointer, INVALID_DIAG, INVALID_GREEDY_OFFSET,
-    INVALID_OFFSET,
+    finish_greedy_gapped_core, gdb3, gdb3_i64, prior_at, prior_row_base, AffineRow, ContextQuery,
+    GapAlignOpType, GapPrelimEditBlock, GreedyAlignScratch, GreedyGappedCore, GreedyOffset,
+    GreedySeed, SeqPointer, INVALID_DIAG, INVALID_GREEDY_OFFSET, INVALID_OFFSET,
 };
 
 /// Sentinel for an absent parent node in `AffineNode`.
@@ -169,14 +168,13 @@ fn get_next_sparse_affine_tback_from_indel(
     state
 }
 
-/// Returns true when the dense 32-bit affine greedy table sizes, the per-distance score products or
-/// the scores of a half of at most `letters` letters could overflow `i32`.
+/// Returns true when the dense 32-bit affine greedy table sizes or per-distance score products
+/// would overflow `i32`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:802-873,979-1125
 #[cold]
 #[inline(never)]
 pub(super) fn dense_affine_overflows(
-    letters: i32,
     max_dist: i32,
     mut xdrop_threshold: i32,
     mut match_score: i32,
@@ -195,10 +193,6 @@ pub(super) fn dense_affine_overflows(
     let mut op_cost = match_score + mismatch_score;
     let mut gap_open = in_gap_open;
     let mut gap_extend = in_gap_extend + match_score_half;
-    let step = op_cost.max(gap_open + gap_extend);
-    if greedy_scores_leave_int4(letters, max_dist, match_score, step, xdrop_threshold) {
-        return true;
-    }
     let score_common_factor = gdb3(&mut op_cost, &mut gap_open, &mut gap_extend);
     let max_penalty = op_cost.max(gap_open + gap_extend);
     let Some(xdrop_offset) = xdrop_threshold

@@ -238,7 +238,8 @@ fn walk(
     }
 
     let length = q_end - q_beg;
-    if sum_leaves_int4(length, matrix) {
+    // (a reward is at most 32766, so no shorter segment's score passes `Int4`)
+    if length > 65_536 && sum_leaves_int4(length, matrix) {
         score = exact_score(q_seq, s_seq_packed, q_start, s_start, length, matrix, score);
     }
 
@@ -253,7 +254,7 @@ fn walk(
 /// No NCBI counterpart: whether the score of `length` letter pairs under `matrix`, whose largest
 /// score is that of a match (`matrix[0]`), could pass `Int4`, in which the walks form it.
 #[inline(always)]
-pub(crate) fn sum_leaves_int4(length: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> bool {
+fn sum_leaves_int4(length: usize, matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE]) -> bool {
     length as u64 * u64::from(matrix[0].unsigned_abs()) > i32::MAX as u64
 }
 

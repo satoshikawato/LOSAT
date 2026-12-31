@@ -609,7 +609,7 @@ fn affine_first_mismatch_equals_find_first_mismatch_greedy() {
 #[test]
 fn affine_greedy_reverse_equals_forward_on_reversed_pair() {
     type Out = (
-        i32,
+        i64,
         i32,
         i32,
         bool,
@@ -929,17 +929,14 @@ fn affine_greedy_handles_gap_costs_above_32767_and_up_to_int_max() {
     // detect i32 overflow and fall back to sparse without panic.
     // For 1/-2 32767/32767: doubled gap_extend = 65535, so 30_000 * 65535 = 1.97e9 fits i32
     // while 33_000 * 65535 = 2.16e9 overflows i32::MAX.
+    assert!(!greedy_sparse::dense_affine_overflows(1000, 54, 1, 2, 5, 2));
     assert!(!greedy_sparse::dense_affine_overflows(
-        1000, 1000, 54, 1, 2, 5, 2
-    ));
-    assert!(!greedy_sparse::dense_affine_overflows(
-        1000, 30_000, 54, 1, 2, 32_767, 32_767
+        30_000, 54, 1, 2, 32_767, 32_767
     ));
     assert!(greedy_sparse::dense_affine_overflows(
-        1000, 33_000, 54, 1, 2, 32_767, 32_767
+        33_000, 54, 1, 2, 32_767, 32_767
     ));
     assert!(greedy_sparse::dense_affine_overflows(
-        1000,
         1000,
         i32::MAX / 2,
         1,
@@ -951,15 +948,14 @@ fn affine_greedy_handles_gap_costs_above_32767_and_up_to_int_max() {
     // gap_extend = 41, so smd = 4_294_955 fits i32 while smd * 500 crosses i32::MAX between
     // max_dist = 104_755 (2_147_477_500) and 104_756 (2_147_498_000).
     assert!(!greedy_sparse::dense_affine_overflows(
-        1000, 104_755, 54, 1000, 2000, 10_000, 20_000
+        104_755, 54, 1000, 2000, 10_000, 20_000
     ));
     assert!(greedy_sparse::dense_affine_overflows(
-        1000, 104_756, 54, 1000, 2000, 10_000, 20_000
+        104_756, 54, 1000, 2000, 10_000, 20_000
     ));
     // Odd-reward wrapping_mul(2) turns x_drop < -2^30 into a large positive xdrop_offset;
     // the entry pre-filter must not skip `dense_affine_overflows` for such values.
     assert!(greedy_sparse::dense_affine_overflows(
-        1000,
         1000,
         -1_100_000_000,
         1,
@@ -1099,7 +1095,7 @@ fn sparse_affine_greedy_matches_dense_across_ordinary_gap_costs() {
 
                 assert_eq!(
                     (score_s, q_s, s_s, fence_s, seed_s.start_q, seed_s.start_s, seed_s.match_length),
-                    (i64::from(score_d), q_d, s_d, fence_d, seed_d.start_q, seed_d.start_s, seed_d.match_length),
+                    (score_d, q_d, s_d, fence_d, seed_d.start_q, seed_d.start_s, seed_d.match_length),
                     "dense vs sparse mismatch case={case} rev={reverse} tb={traceback} scoring={:?}",
                     (reward, mismatch, gap_open, gap_extend, xdrop)
                 );
@@ -1319,10 +1315,10 @@ fn greedy_gapped_alignment_handover_from_doubling_loop_persists_max_dist() {
     let gap_extend = 30_000;
     let x_drop = 60_000;
     assert!(!greedy_sparse::dense_affine_overflows(
-        1000, 32_768, x_drop, reward, -penalty, gap_open, gap_extend
+        32_768, x_drop, reward, -penalty, gap_open, gap_extend
     ));
     assert!(greedy_sparse::dense_affine_overflows(
-        1000, 65_536, x_drop, reward, -penalty, gap_open, gap_extend
+        65_536, x_drop, reward, -penalty, gap_open, gap_extend
     ));
 
     // Every 2nd base mismatches so score oscillates without x-dropping (drop <= 30_000 < x_drop)
@@ -1538,32 +1534,4 @@ fn a_greedy_score_past_int4_is_the_mark_and_one_below_it_is_right() {
             }
         }
     }
-}
-
-// No NCBI counterpart: rewards 1 (doubled, as every odd one) and 2 stay in the 32-bit code for a
-// chunk of 5,000,000 letters and for a chromosome of 250,000,000 on both sides.
-#[test]
-fn ordinary_greedy_calls_stay_in_int4() {
-    for letters in [5_000_000, 250_000_000] {
-        for max_dist in [1_000, 1 << 20] {
-            for (reward, mismatch) in [(1, 1), (1, 2), (1, 5), (2, 3), (2, 7)] {
-                let odd = 1 + reward % 2;
-                let (matched, step) = (reward * odd, (reward + mismatch) * odd);
-                let what = format!("{letters} {max_dist} {reward}/-{mismatch}");
-                assert!(
-                    !greedy_scores_leave_int4(letters, max_dist, matched, step, 1_000),
-                    "{what}"
-                );
-                assert!(
-                    !greedy_sparse::dense_affine_overflows(
-                        letters, max_dist, 500, reward, mismatch, 5, 2
-                    ),
-                    "{what}"
-                );
-            }
-        }
-    }
-    // Reward 2 leaves it between these two lengths.
-    assert!(!greedy_scores_leave_int4(1_073_740_000, 1_000, 2, 5, 1_000));
-    assert!(greedy_scores_leave_int4(1_073_741_000, 1_000, 2, 5, 1_000));
 }

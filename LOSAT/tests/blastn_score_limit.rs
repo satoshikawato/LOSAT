@@ -145,6 +145,49 @@ fn a_score_that_only_the_traceback_takes_past_the_limit_is_an_error() {
     assert_eq!(output.stdout.iter().filter(|&&b| b == b'\n').count(), 2);
 }
 
+/// The outfmt 0 output and the messages of a search that ends with the error.
+fn error_output(dir: &Path, query: &str, subject: &str, threads: usize, chunk: &str) -> Output {
+    let line = format!(
+        "blastn -task megablast -query {query}.fa -subject {subject}.fa {SCORING} \
+         -num_threads {threads}"
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .current_dir(dir)
+        .env("CHUNK_SIZE", chunk)
+        .args(line.split_whitespace())
+        .output()
+        .expect("losat runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{threads}: {stderr}");
+    assert!(stderr.contains(ERROR), "{threads}: {stderr}");
+    output
+}
+
+/// 60,000 letters of the alignment lie in the subject's first chunk (5,000,000 letters) and 50,100
+/// in its second, so that the score passes the limit only where the lists of the chunks merge.
+#[test]
+fn a_score_that_two_subject_chunks_take_past_the_limit_is_the_error() {
+    let dir = temp_support::unique_dir("blastn_score_limit_subject_chunks");
+    let subject = sequence(5_050_000);
+    write_fasta(&dir.path().join("s.fa"), &[("s", &subject)]);
+    write_fasta(&dir.path().join("q.fa"), &[("q", &subject[4_940_000..])]);
+    for threads in [1, 4] {
+        error_output(dir.path(), "q", "s", threads, "");
+    }
+}
+
+/// The same for two chunks of the query (`CHUNK_SIZE`): what the search without them writes.
+#[test]
+fn a_score_that_two_query_chunks_take_past_the_limit_is_the_error() {
+    let dir = temp_support::unique_dir("blastn_score_limit_query_chunks");
+    write_fasta(&dir.path().join("q.fa"), &[("q", &sequence(110_000))]);
+    for threads in [1, 4] {
+        let split = error_output(dir.path(), "q", "q", threads, "60000");
+        let whole = error_output(dir.path(), "q", "q", threads, "");
+        assert_eq!((split.stdout, split.stderr), (whole.stdout, whole.stderr));
+    }
+}
+
 /// The library gives the error too, and the thread pool runs the next search.
 #[test]
 fn the_library_returns_the_error() {

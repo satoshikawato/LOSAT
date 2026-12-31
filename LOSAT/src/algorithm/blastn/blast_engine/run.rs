@@ -3832,13 +3832,15 @@ enum HspListSplit {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2857-2862
 // `hsp_num_max` is `INT4_MAX` for BLASTN (`BlastHspNumMax`), so every HSP is kept.
+// An HSP has a letter or more, so a merge that NCBI does not define (`ChunkMergeUndefined`) is one
+// whose score passes `Int4`: the error of `score_limit`.
 fn merge_prelim_hit_lists(
     combined: &mut Vec<PrelimHit>,
     mut incoming: Vec<PrelimHit>,
     split: HspListSplit,
     chunk_overlap_size: usize,
     allow_gap: bool,
-) -> std::result::Result<Vec<PrelimHit>, crate::core::blast_hits::ChunkMergeUndefined> {
+) -> Result<Vec<PrelimHit>> {
     if incoming.is_empty() {
         return Ok(incoming);
     }
@@ -3916,7 +3918,8 @@ fn merge_prelim_hit_lists(
                         &mut combined[index1],
                         &incoming[index2],
                         allow_gap,
-                    )?
+                    )
+                    .map_err(|_| score_limit_error())?
                 {
                     deleted[index2] = true;
                 }
@@ -9531,23 +9534,6 @@ impl<'a> SubjectSource<'a> {
             SubjectSource::Database(_) => None,
         }
     }
-
-    /// The database's ordinal-to-OID map (`SeqDb::oid_map`); `None` for a prepared `-subject` set.
-    fn oid_map(self) -> Option<crate::seqdb::OidMap<'a>> {
-        match self {
-            SubjectSource::Database(database) => Some(database.oid_map()),
-            SubjectSource::Prepared(_) => None,
-        }
-    }
-
-    /// The OID of subject ordinal `ordinal`: the database's OID for `-db`, or `ordinal` itself
-    /// for a prepared `-subject` set.
-    fn subject_oid(self, ordinal: u32) -> u32 {
-        match self {
-            SubjectSource::Database(database) => database.oid_map().oid(ordinal).get(),
-            SubjectSource::Prepared(_) => ordinal,
-        }
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:129-153
@@ -14865,9 +14851,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         subject_besthit,
         lcase_masking,
         db_mask,
-        db_oids: subjects.oid_map(),
         db_mask_error: &db_mask_error,
-        program: args.app().name(),
         mb_index: index_seeds.as_ref(),
         encoded_query_concat_nomask,
         search_karlin_ref,
@@ -15233,9 +15217,11 @@ fn search_query_chunks(
             chunk,
             context_offsets,
             batching.split.overlap as u32 as i32,
-            |ordinal| subjects.subject_oid(ordinal),
-            program,
-        )?;
+        )
+        .map_err(|error| {
+            let outputs = reborrow_outputs(&mut outputs);
+            database_search_error(error, first_batch, outputs, intro, shown)
+        })?;
     }
     // A batch with a valid context whose chunks have none (for instance valid letters only in a
     // negative-pair gap, or masks covering every chunk) meets `BLAST_GapAlignSetUp` first in the
@@ -15257,8 +15243,7 @@ fn search_query_chunks(
 /// the chunks before (`merge_prelim_hit_list`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:476-522
-/// The overlap is 100 and gaps are allowed (`CSplitQueryBlk` of a gapped search). `program`
-/// names the running application in LOSAT's refusal (`BlastnArgs::app`).
+/// The overlap is 100 and gaps are allowed (`CSplitQueryBlk` of a gapped search).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:527-534
 fn merge_query_chunk(
@@ -15267,8 +15252,6 @@ fn merge_query_chunk(
     chunk: &QueryChunk,
     context_offsets: &[i32],
     chunk_overlap_size: i32,
-    oid_of: impl Fn(u32) -> u32,
-    program: &str,
 ) -> Result<()> {
     for (local_query, hit_list) in chunk_lists.into_iter().enumerate() {
         let Some(mut hit_list) = hit_list else {
@@ -15321,8 +15304,6 @@ fn merge_query_chunk(
             &mut merged[part.query],
             split_points,
             chunk_overlap_size,
-            &oid_of,
-            program,
         )?;
     }
     for hit_list in merged.iter_mut().flatten() {
@@ -15337,8 +15318,7 @@ fn merge_query_chunk(
 /// hit list of the chunks before into a new hit list of the same size, subject by subject in
 /// subject order (`Blast_HitListUpdate` keeps the best `prelim_hitlist_size` subjects by
 /// their preliminary e-values). The HSP lists of a subject in both merge with
-/// `Blast_HSPListsMerge` when a split point is positive, else `Blast_HSPListAppend`. A merge
-/// that NCBI does not define is LOSAT's refusal in the name `program`.
+/// `Blast_HSPListsMerge` when a split point is positive, else `Blast_HSPListAppend`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2132-2217
 fn merge_prelim_hit_list(
@@ -15346,8 +15326,6 @@ fn merge_prelim_hit_list(
     combined: &mut Option<HitList<PrelimHspList>>,
     split_offsets: [i32; 2],
     chunk_overlap_size: i32,
-    oid_of: impl Fn(u32) -> u32,
-    program: &str,
 ) -> Result<()> {
     let Some(mut hitlist2) = combined.take() else {
         *combined = Some(hitlist1);
@@ -15381,14 +15359,7 @@ fn merge_prelim_hit_list(
                     },
                     chunk_overlap_size as usize,
                     true,
-                )
-                .map_err(|_| {
-                    crate::algorithm::common::hard_chunk_scan::chunk_merge_undefined_refusal(
-                        oid_of(list2.oid),
-                        None,
-                        program,
-                    )
-                })?;
+                )?;
             } else {
                 append_prelim_hit_list(&mut list2.hsps, list1.hsps);
             }

@@ -62,6 +62,26 @@ pub(crate) const X_MAPPED_ALLOCATOR: bool = cfg!(all(
     target_pointer_width = "64"
 ));
 
+/// No NCBI counterpart: raises glibc's mmap threshold from its first value, 128 KiB, to
+/// `X_MAPPED_FROM`, once in a process: glibc raises it to the size of a mapped block that is freed,
+/// so one untouched block of that size is made and freed. A program whose large buffers are all
+/// mapped above glibc's ceiling raises it nowhere else, and its buffers between the two sizes would
+/// be mapped, faulted and unmapped anew each time (TBLASTX with batches of short queries); with this
+/// they come from the heap, and those of `X_MAPPED_FROM` bytes or more are mapped, as this module
+/// takes it. Where the heap has room for the block already, or the threshold is higher or fixed,
+/// nothing changes.
+pub(crate) fn x_raise_threshold() {
+    static RAISED: std::sync::Once = std::sync::Once::new();
+    if X_MAPPED_ALLOCATOR {
+        // A page less than `X_MAPPED_FROM`: glibc adds its header and rounds up to pages.
+        RAISED.call_once(|| {
+            drop(std::hint::black_box(Vec::<u8>::with_capacity(
+                X_MAPPED_FROM - 4096,
+            )));
+        });
+    }
+}
+
 /// No NCBI counterpart: whether a buffer of `bytes` is mapped (`x_mapped_capacity`).
 pub(crate) fn x_is_mapped(bytes: usize) -> bool {
     X_MAPPED_ALLOCATOR && bytes >= X_MAPPED_FROM

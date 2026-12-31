@@ -4110,6 +4110,8 @@ fn run_in_pool(
         );
     }
     let stream = stream.is_ok();
+    // No NCBI counterpart: where the arrays of the batches are allocated.
+    crate::utils::x_mapped::x_raise_threshold();
     // The loop's result of the batch of queries `start..end`: the search above, or with
     // LOSAT_X_TBXPIPE the pipe's (`XPipe::take`).
     let batch_loop = |take: &mut dyn FnMut(std::ops::Range<usize>) -> Result<TblastxBatch>| {

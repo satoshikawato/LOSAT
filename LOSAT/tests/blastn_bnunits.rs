@@ -58,10 +58,8 @@
 //! and pieces of them, written per call.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::TempFile;
+use crate::support::{losat, TempFile};
 
 const OFF: (&str, &str) = ("LOSAT_X_BNUNITS", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
@@ -78,19 +76,6 @@ fn letters(name: &str) -> String {
         .lines()
         .filter(|line| !line.starts_with('>'))
         .collect()
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in
-/// CI) needs that file name as soon as a search has more than one thread, and it selects nothing.
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
 }
 
 /// A FASTA file of `records` (name, letters) in a directory of its own (tests of this binary run in

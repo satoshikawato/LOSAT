@@ -835,7 +835,7 @@ fn long_sequences_merged_at_their_hand_over_give_one_thread_decisions() {
                     let len = 1200 + rng.below(3000);
                     return (len, order_case(rng.below(DIAGHASH_NUM_BUCKETS as u64)));
                 }
-                // In most sequences one of the other chunks has all the hits.
+                // In many sequences one of the other chunks has all the hits.
                 if dense < CHUNKS && dense != chunk || rng.below(4) == 0 {
                     return quiet_chunk(&mut rng, false);
                 }

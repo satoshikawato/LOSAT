@@ -3597,6 +3597,8 @@ fn each_traceback_step_marks_a_sequence_whose_pieces_miss_its_letters() {
         x_ahead_window: None,
         num_threads: 1,
         parallel_pool: &pool,
+        x_idle: None,
+        x_units: None,
     };
     // The hit that the loop makes on the whole sequence, for the re-evaluation in both rounds.
     let mut traced: Vec<BlastnHsp> = Vec::new();

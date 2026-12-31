@@ -160,10 +160,10 @@ impl OrdinalOwner {
     /// or those of its search again or of its chunks' merge (`search_again`; `search`, the stage's
     /// kernel) on the sequence read again (`database::search_again`; of a long one that is its
     /// length, its last byte and its stored masks, a chunk's letters where the chunk is searched
-    /// again, and the whole sequence with LOSAT_X_BNREAD=0). Every
-    /// sequence handed over is one that NCBI's scan reads, so what is counted again goes to the
-    /// batch's count, to which the count of the sequence's block is added after the scan
-    /// (`ScanEnd::counted`).
+    /// again, all its letters with `-ungapped` when it has an HSP, and the whole sequence with
+    /// LOSAT_X_BNREAD=0). Every sequence handed over is one that NCBI's scan reads, so what is
+    /// counted again goes to the batch's count, to which the count of the sequence's block is added
+    /// after the scan (`ScanEnd::counted`).
     fn hand_over<F>(
         &mut self,
         ordinal: u32,

@@ -88,7 +88,7 @@ loader (`algo/blast/unit_tests/blastdb/bdbloader_unit_test.cpp`,
 | `partial` | a LOSAT test exercises the case but asserts less | a citation line, a `path::fn` test, or the evidence in `note` |
 | `e2e` | only fixtures, frozen hashes or oracle comparisons cover it | the fixture in `losat_test` or `note` |
 | `to-port` | LOSAT has ported the function, but no test checks this case | the LOSAT function in `note` |
-| `n-a` | LOSAT has no such feature (object manager, sequences fetched by id from GenBank or a BLAST database, a program LOSAT lacks such as deltablast or rpstblastn, an option LOSAT refuses such as `-phi_pattern`, ...) or NCBI compiles the case out | the reason in `note` (for a refused option, the `path:line` of the refusal) |
+| `n-a` | LOSAT has no such feature (object manager, sequences fetched by id from GenBank or a BLAST database, a program LOSAT lacks such as psitblastn, an option LOSAT refuses such as `-phi_pattern`, ...) or NCBI compiles the case out | the reason in `note` (for a refused option, the `path:line` of the refusal) |
 | `superseded` | another LOSAT test or fixture checks more than the NCBI case | the reason in `note` |
 
 ## Adding a row (porting a case)

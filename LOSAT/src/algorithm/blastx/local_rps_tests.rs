@@ -359,9 +359,9 @@ impl FormatObserver for TableRows {
     }
 }
 
-/// Over several volumes the tables leave out the lists past `-max_target_seqs` that the call's hit
-/// list holds: the index that the observer gets with a row is still that of the row's hit, in the
-/// queries after one with such lists too.
+/// Over several volumes the tables leave out the lists past `-max_target_seqs`, and so does their
+/// call's hit list, whose hits are the rows, also of the queries after one with such lists; the
+/// archive and its call's hit list hold every list.
 #[test]
 fn a_tables_rows_name_their_hits_after_cut_lists() {
     let dir = databases(None);
@@ -393,11 +393,13 @@ fn a_tables_rows_name_their_hits_after_cut_lists() {
         kept.lock().unwrap().extend_from_slice(&hits);
     };
     call(&dir, &row, "1", formats, Some((&mut on_hits, &mut table))).unwrap();
-    let hits = collected.lock().unwrap();
-    assert!(
-        hits.len() > table.rows.len() / 2,
-        "the hit list holds more hits than a table has rows"
-    );
+    let hits = std::mem::take(&mut *collected.lock().unwrap());
+    assert_eq!(hits.len(), table.rows.len() / 2, "the hits of a table");
+    let mut archive = Vec::new();
+    let formats = vec![(b"11".as_slice(), OutputSink::Writer(&mut archive))];
+    call(&dir, &row, "1", formats, Some((&mut on_hits, &mut table))).unwrap();
+    let uncut = collected.lock().unwrap().len();
+    assert!(uncut > hits.len(), "the archive's {uncut} hits");
     let mut queries: Vec<(u32, String)> = Vec::new();
     for (format, hsp, text) in &table.rows {
         let fields: Vec<&str> = text.trim_end().split('\t').collect();

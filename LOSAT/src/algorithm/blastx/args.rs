@@ -465,6 +465,12 @@ impl ResolvedOptions {
         }
     }
 
+    /// Whether the report takes every list of a query (`shown_lists`): the archive (11) and the
+    /// organism report (18).
+    pub(crate) fn takes_every_list(&self) -> bool {
+        matches!(self.outfmt, 11 | 18)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:184 (c++/src/app/blast/blastx_app.cpp:247-249
     // hands the sorts over too, cited at `formatting`)
     /// The sorts of the pairwise report (`-sorthits`, `-sorthsps`): BLASTX's; none for an

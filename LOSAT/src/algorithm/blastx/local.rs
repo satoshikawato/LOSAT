@@ -1383,7 +1383,7 @@ fn write_run(
         )?;
         first_hsp += match &hits {
             Some(hits) => hits.len(),
-            None => report::reported_hsps(results, search_options.gapped),
+            None => report::reported_hsps(results, search_options),
         };
         // The run's hit list numbers the queries of the run, and a database's sequences in the
         // order that it first names them. A pair whose sequence the scope finds as a query of the

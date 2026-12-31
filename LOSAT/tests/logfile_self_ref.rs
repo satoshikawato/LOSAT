@@ -1872,6 +1872,68 @@ fn a_logfile_that_only_the_argument_reader_finds_is_refused_where_it_is_an_input
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-871
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// makeblastdb's messages go where the application's `-logfile` says (the standard error where the
+// application finds none), its log to the file of the reader's. The messages below are NCBI
+// 2.17.0's for the same command lines.
+#[test]
+fn makeblastdb_sends_its_messages_to_the_logfile_of_the_application() {
+    let dir = fresh_dir("messages");
+    let input = dir.join("w.fa");
+    fs::write(&input, b">p1\nMKTLL1LLTL\n").unwrap();
+    let before = snapshot(&input);
+    const WARNINGS: &str = "Warning: [makeblastdb] \n\
+        Input file w.fa does NOT appear to be FASTA (processing anyway).\n\
+        Advise validating database with 'blastdbcheck -dbtype [prot|nucl] -db ${DBNAME}'\n\n\
+        FASTA-Reader: Ignoring invalid residues at position(s): On line 2: 6\n";
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let is_log = |text: &str| text.contains("New DB name:") && text.contains("added 1 sequences");
+
+    // The words after `makeblastdb -in w.fa -dbtype prot`, the file that gets the log and the one
+    // that gets the messages (`None`: the standard output, the standard error).
+    #[rustfmt::skip]
+    let rows: [(&[&str], Option<&str>, Option<&str>); 6] = [
+        (&["-out", "o", "-logfile-file", " w.fa"], Some(" w.fa"), None),
+        (&["-out", "o", "-logfile-file", "n.log"], Some("n.log"), None),
+        (&["-out", "o", "-title", "-logfile", "-logfile", "n.log"], Some("n.log"), Some("-logfile")),
+        (&["-title", "-logfile", "-out", "o"], None, Some("-out")),
+        (&["-out", "o", "-logfile", "n.log"], Some("n.log"), Some("n.log")),
+        (&["-out", "o", "-logfile", "-"], None, None),
+    ];
+    for (words, log, messages) in rows {
+        let label = format!("{words:?}");
+        let words = [&["makeblastdb", "-in", "w.fa", "-dbtype", "prot"], words].concat();
+        let out = run_in(&dir, &words, &[]);
+        assert_eq!(out.status.code(), Some(0), "{label}: {}", text(&out.stderr));
+        assert_eq!(snapshot(&input), before, "{label}: w.fa changed");
+        let file = |name: &str| text(&fs::read(dir.join(name)).unwrap());
+        let logged = log.map_or_else(|| text(&out.stdout), file);
+        assert!(is_log(&logged), "{label}: {logged}");
+        assert_eq!(
+            logged.contains(WARNINGS),
+            log.is_some() && log == messages,
+            "{label}"
+        );
+        if log.is_some() {
+            assert_eq!(text(&out.stdout), "", "{label}");
+        }
+        match messages {
+            None => assert_eq!(text(&out.stderr), WARNINGS, "{label}"),
+            Some(name) => {
+                assert_eq!(text(&out.stderr), "", "{label}");
+                if messages != log {
+                    assert_eq!(file(name), WARNINGS, "{label}");
+                }
+            }
+        }
+        for name in [log, messages].into_iter().flatten() {
+            let _ = fs::remove_file(dir.join(name));
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Copies NCBI's strategy exports of `tests/fixtures/strategy/import/ss/` and the databases that
 /// they name (`tests/db_search/<name>.*`) into `dir`, at the paths that the strategies name.
 fn strategy_inputs(dir: &Path, strategies: &[&str], databases: &[&str]) {

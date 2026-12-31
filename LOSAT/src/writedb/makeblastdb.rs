@@ -4,7 +4,7 @@
 //! or 4.
 
 use crate::wording::DATABASE_ERROR;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, Read, Write};
 
 use super::asn_source::AsnFormat;
@@ -925,8 +925,8 @@ fn database_names(
 /// platform whose makeblastdb the files follow, [`Platform::host`] for a build), or
 /// LOSAT Web's check, which ends after the log's opening.
 ///
-/// `cerr` is the standard error stream itself where it is not `err` (under `-logfile`): the lines
-/// of the reader's opens of `-input_type blastdb` go there.
+/// `cerr` is the standard error stream itself where it is not `err` (the diagnostics go to the
+/// file of `-logfile`): the lines of the reader's opens of `-input_type blastdb` go there.
 ///
 /// `logfile_error` is the error of a `-logfile` that could not be opened, raised where
 /// makeblastdb opens the file. `end_messages` gets the messages of `~CBuildDatabase` (no
@@ -961,7 +961,10 @@ fn build_database_with_log(
     }
     // LOSAT Web's check ends here, at the log's opening, before the writer makes the database's
     // folders and deletes an older database of its name (`BuildDatabase::new`).
-    let &Steps::Build { env, now, platform } = steps else {
+    let &Steps::Build {
+        env, now, platform, ..
+    } = steps
+    else {
         return Ok(());
     };
 
@@ -1686,8 +1689,9 @@ fn add_fasta(
 // process's standard output with no buffer of Rust's (`cli::standard_output`). The buffer
 // writes a line where NCBI's does, a write that fails loses what the buffer held, and the
 // stream writes nothing after it (`badbit`; line RG item KC-11b-2).
-/// Runs `losat makeblastdb` with the settings of its application start and returns the exit code.
-pub fn run(args: &MakedbArgs, settings: &ApplicationSettings) -> i32 {
+/// Runs `losat makeblastdb` with the settings of its application start and the application's name
+/// of `-logfile` (`Steps::Build`) and returns the exit code.
+pub fn run(args: &MakedbArgs, settings: &ApplicationSettings, log_name: Option<&OsStr>) -> i32 {
     let stdin = std::io::stdin();
     let stderr = std::io::stderr();
     let mut device = crate::cli::standard_output();
@@ -1697,14 +1701,17 @@ pub fn run(args: &MakedbArgs, settings: &ApplicationSettings) -> i32 {
     ));
     let mut err = stderr.lock();
     let now = LocalTime::now();
-    let status = run_with(
+    let status = run_in(
         args,
+        Steps::Build {
+            env: MakedbEnv::from_env(&|name| std::env::var_os(name)),
+            now: now.as_ref(),
+            platform: Platform::host(),
+            log_name,
+        },
         settings,
-        now.as_ref(),
-        Platform::host(),
-        &mut stdin.lock(),
-        &mut out,
-        &mut err,
+        (&mut stdin.lock(), &mut out, &mut err),
+        &OpenFiles::disk(),
     );
     // The exit's flush of `cout`; none after the end at a closed pipe, where NCBI's process,
     // ended by SIGPIPE, loses what the buffer holds (`CoutLog`).
@@ -1795,13 +1802,16 @@ pub(crate) fn registry_blastdb(settings: &ApplicationSettings) -> Option<&[u8]> 
 // name discard the diagnostics; the log then goes to the file `/dev/null`, and
 // the empty name is no file, so its build stops with the error above, which is a
 // diagnostic and so is not shown (makeblastdb 2.17.0: `-logfile ""` prints
-// nothing, exit status 1). LOSAT reads `-logfile` as an option of makeblastdb
-// only, not anywhere in the command line as NCBI's application does (for example
-// as the value of `-title`).
+// nothing, exit status 1). The diagnostics' name is the one that NCBI's application
+// finds anywhere in the command line (`ncbi_environment::log_file`, `Steps::Build`'s `log_name`),
+// the log's the one that the argument reader gives the option (`MakedbArgs::logfile`). They
+// differ for `-logfile-file F`, which the application does not see (the diagnostics go to the
+// standard error stream, the log to F), and where `-logfile` is the value of another option.
 /// One run with the application settings `settings` (the registry entry `[BLAST] BLASTDB`,
 /// `registry_blastdb`) and the given time, platform and streams: the build, then the error message
 /// and the exit code of a failed build. With `-logfile` the log and the messages go where
 /// makeblastdb sends them instead of `out` and `err`.
+#[cfg(test)]
 pub(crate) fn run_with(
     args: &MakedbArgs,
     settings: &ApplicationSettings,
@@ -1824,7 +1834,9 @@ pub(crate) fn run_with(
 }
 
 /// [`run_with`] with explicit [`MakedbEnv`] flags (so tests can cover both environment variables
-/// without mutating process environment).
+/// without mutating process environment), of a command line whose application finds the name that
+/// the argument reader gives `-logfile`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_with_env(
     args: &MakedbArgs,
@@ -1838,7 +1850,12 @@ pub(crate) fn run_with_env(
 ) -> i32 {
     run_in(
         args,
-        Steps::Build { env, now, platform },
+        Steps::Build {
+            env,
+            now,
+            platform,
+            log_name: args.logfile.as_deref(),
+        },
         settings,
         (stdin, out, err),
         &OpenFiles::disk(),
@@ -1853,17 +1870,20 @@ pub(crate) fn run_with_env(
 /// build takes before the log's opening is the check's too (line NP WW4f, review R0's N2).
 pub(crate) enum Steps<'a> {
     /// The build, with makeblastdb's own environment, the local time for the database's date
-    /// (`None` where the platform has no clock) and the platform whose makeblastdb the files follow.
+    /// (`None` where the platform has no clock), the platform whose makeblastdb the files follow
+    /// and the name of `-logfile` that NCBI's application finds (`ncbi_environment::log_file`),
+    /// where the diagnostics go.
     Build {
         env: MakedbEnv,
         now: Option<&'a LocalTime>,
         platform: Platform,
+        log_name: Option<&'a OsStr>,
     },
     /// LOSAT Web's check, with the diagnostics' target of its start.
     Check { target: &'a DiagTarget },
 }
 
-/// [`run_with_env`] whose file of `-logfile` is opened through `files` (`OpenFiles`): the file
+/// One run (cited above) whose file of `-logfile` is opened through `files` (`OpenFiles`): the file
 /// system on `Disk` (the command line, the library), and for LOSAT Web's run (a `Receiver` whose
 /// run writes its working directory; line NP WW4b1 R2, 2026-11-28) the file system for a file of
 /// the run's directory and the model of a user's Linux for a name outside it and a device
@@ -1890,33 +1910,12 @@ pub(crate) fn run_in(
     // (`OpenFiles::enter_run`).
     let _disk = files.enter_disk_guard();
     let mut end_messages = Vec::new();
-    let Some(name) = args
-        .logfile
-        .as_deref()
-        .filter(|name| crate::utils::os_bytes::os_str_bytes(name).as_ref() != b"-")
-    else {
-        let mut posts = Posts(&mut *err);
-        let result = build_database_with_log(
-            args,
-            &steps,
-            settings,
-            stdin,
-            &mut Noted(out, files),
-            None,
-            &mut posts,
-            None,
-            None,
-            &mut end_messages,
-            files,
-        );
-        let result = handed_back(files, result);
-        let end = finish(result, &end_messages, &mut posts, files);
-        return ended(end, err);
-    };
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-871
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
-    // The diagnostics go to the target of `-logfile` (`OpenFiles::log_target`: on `Disk`
-    // `ncbi_environment::diag_target`, which owns the special names), and the log to
-    // `AsOutputFile` of the same name (`OpenFiles::log_output`). The run's standard streams are
+    // The diagnostics go to the target of the application's `-logfile` (`OpenFiles::log_target`: on
+    // `Disk` `ncbi_environment::diag_target`, which owns the special names; the standard error
+    // without a name), and the log to `AsOutputFile` of the reader's (`OpenFiles::log_output`; the
+    // standard output without the option and for `-`). The run's standard streams are
     // shared: with `-logfile /dev/stdout` (or `/dev/stderr`) of LOSAT Web the diagnostics, the
     // log and the writer's own lines reach one stream in the order they are written, as the
     // command line's three openings of it.
@@ -1928,7 +1927,7 @@ pub(crate) fn run_in(
     let opened_target;
     let target = match steps {
         Steps::Check { target } => Some(target),
-        Steps::Build { .. } => match files.log_target(Some(name)) {
+        Steps::Build { log_name, .. } => match files.log_target(log_name) {
             Ok(ToolLog::Target(target)) => {
                 opened_target = target;
                 Some(&opened_target)
@@ -1954,16 +1953,25 @@ pub(crate) fn run_in(
         files,
     };
     let mut diag = Posts(&mut diagnostics);
-    let result = match log_opening(
-        files,
-        name,
-        &steps,
-        SharedStreams {
-            out: &out,
-            err: &err,
-        },
-    ) {
-        Ok(file) => {
+    // The standard error itself, where the diagnostics are not it already.
+    let mut shared_err = Shared(&err);
+    let cerr: Option<&mut dyn Write> = match target {
+        Some(DiagTarget::Stderr) => None,
+        _ => Some(&mut shared_err),
+    };
+    let log = args
+        .logfile
+        .as_deref()
+        .filter(|name| crate::utils::os_bytes::os_str_bytes(name).as_ref() != b"-")
+        .map(|name| {
+            let streams = SharedStreams {
+                out: &out,
+                err: &err,
+            };
+            log_opening(files, name, &steps, streams)
+        });
+    let result = match log {
+        Some(Ok(file)) => {
             let mut log = LogLines {
                 file,
                 line: Vec::new(),
@@ -1976,7 +1984,7 @@ pub(crate) fn run_in(
                 &mut log,
                 Some(&mut Shared(&out)),
                 &mut diag,
-                Some(&mut Shared(&err)),
+                cerr,
                 None,
                 &mut end_messages,
                 files,
@@ -1985,7 +1993,7 @@ pub(crate) fn run_in(
             let _ = log.flush();
             result
         }
-        Err(error) => {
+        opened => {
             let result = build_database_with_log(
                 args,
                 &steps,
@@ -1994,8 +2002,8 @@ pub(crate) fn run_in(
                 &mut Shared(&out),
                 None,
                 &mut diag,
-                Some(&mut Shared(&err)),
-                Some(error),
+                cerr,
+                opened.and_then(Result::err),
                 &mut end_messages,
                 files,
             );
@@ -2023,7 +2031,7 @@ struct SharedStreams<'a, 'w> {
 /// opens the log (`build_database_with_log`).
 fn log_opening<'a>(
     files: &'a OpenFiles,
-    name: &std::ffi::OsStr,
+    name: &OsStr,
     steps: &Steps<'_>,
     streams: SharedStreams<'a, '_>,
 ) -> Result<Box<dyn Write + 'a>, MakedbError> {
@@ -2044,7 +2052,7 @@ fn log_opening<'a>(
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:615-620
 /// NCBI's `CArgException` of the log of `-logfile` `name` that does not open (`AsOutputFile`).
-fn log_unopened(name: &std::ffi::OsStr) -> MakedbError {
+fn log_unopened(name: &OsStr) -> MakedbError {
     let mut msg = b"Argument \"logfile\". File is not accessible:  `".to_vec();
     msg.extend_from_slice(&crate::utils::os_bytes::os_str_bytes(name));
     msg.push(b'\'');

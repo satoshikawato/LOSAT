@@ -18,10 +18,12 @@
 //! positive pair whose evened chunk size falls below the overlap (a chunk without a query).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 mod short_btd_support;
 use short_btd_support::expected_short_btd;
+
+use crate::support::{crate_dir, losat, scratch, test_file, write_fasta, LosatCommand};
 
 /// The refusal of a query chunk without a query (NCBI's `CQuerySplitter::Split` dereferences its
 /// missing query vector, before any chunk is searched).
@@ -74,65 +76,16 @@ const STOPS: [(&str, &str, &str, &str, bool); 3] = [
 /// and the archive (one Blast4 archive per batch).
 const FORMATS: [&str; 5] = ["0", "5", "6", "7", "11"];
 
-/// A temporary directory of this test, removed when it is dropped (also when an assertion fails).
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-blastn-batch-refusal-{tag}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Writes the FASTA `records` (id, letters) to `dir/name`.
+/// Writes the FASTA `records` (id, letters), one line of letters each, to `dir/name`.
 fn fasta(dir: &Path, name: &str, records: &[(&str, &str)]) -> PathBuf {
-    let path = dir.join(name);
-    let text: String = records
-        .iter()
-        .map(|(id, letters)| format!(">{id}\n{letters}\n"))
-        .collect();
-    std::fs::write(&path, text).unwrap();
-    path
+    write_fasta(dir.join(name), records, usize::MAX)
 }
 
-/// `losat ARGS` in `dir` with no `LOSAT_*`, `NCBI*`, `BATCH_SIZE`, `CHUNK_SIZE`,
-/// `OVERLAP_CHUNK_SIZE` or `BLASTDB` variable but `LOSAT_BLASTX_WORKER_LOG` (a binary built with
-/// the `blastx-worker-probe` feature needs that file name once a search has more than one thread;
-/// it selects nothing), and the variables `env`.
-fn losat(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
-    losat_logging_in(dir, dir, env, args)
-}
-
-/// [`losat`] run in `dir` with its worker log `worker.log` in `log_dir`, a directory the test owns
-/// (`dir` is the package directory when the arguments name fixtures by their paths in it).
-fn losat_logging_in(dir: &Path, log_dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
+/// `losat ARGS` in `dir` with the variables `env`.
+fn run_in(dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
+    losat()
         .current_dir(dir)
-        .env("LOSAT_BLASTX_WORKER_LOG", log_dir.join("worker.log"))
-        .envs(env.iter().copied())
+        .vars(env)
         .args(args)
         .output()
         .expect("run LOSAT")
@@ -197,12 +150,11 @@ const PATHS: [&[(&str, &str)]; 2] = [&[], &[("LOSAT_X_RPTSTREAM", "0")]];
 /// report paths, 1 and 4 threads.
 #[test]
 fn the_query_chunk_stops_are_refused_after_the_reports_before() {
-    let temp = TempDir::new("chunk");
-    let dir = temp.0.as_path();
-    let subject_file = fasta(dir, "s.fna", &[("pa", NA), ("w11", "TGGTGGTGGTT")]);
-    let first = fasta(dir, "na.fna", &[("na", NA)]);
+    let dir = scratch("losat-blastn-batch-refusal-chunk");
+    let subject_file = fasta(&dir, "s.fna", &[("pa", NA), ("w11", "TGGTGGTGGTT")]);
+    let first = fasta(&dir, "na.fna", &[("na", NA)]);
     let long = NA.repeat(10);
-    let queries = fasta(dir, "nl.fna", &[("na", NA), ("nl", &long)]);
+    let queries = fasta(&dir, "nl.fna", &[("na", NA), ("nl", &long)]);
     let subject = ["-subject", subject_file.to_str().unwrap()];
     for outfmt in FORMATS {
         for threads in ["1", "4"] {
@@ -210,7 +162,7 @@ fn the_query_chunk_stops_are_refused_after_the_reports_before() {
                 let mut args = vec!["blastn", "-query", query.to_str().unwrap()];
                 args.extend(subject);
                 args.extend(["-outfmt", outfmt, "-num_threads", threads]);
-                losat(dir, env, &args)
+                run_in(&dir, env, &args)
             };
             let alone = search(&[], &first);
             assert!(
@@ -255,7 +207,7 @@ fn the_query_chunk_stops_are_refused_after_the_reports_before() {
 fn makeblastdb(dir: &Path, name: &str, records: &[(&str, &str)]) {
     let file = format!("{name}.fna");
     fasta(dir, &file, records);
-    let made = losat(
+    let made = run_in(
         dir,
         &[],
         &[
@@ -279,12 +231,11 @@ fn makeblastdb(dir: &Path, name: &str, records: &[(&str, &str)]) {
 /// The query chunk stops of a `-db` search (`pa w11`): the report of `na` before the refusal.
 #[test]
 fn a_database_search_writes_the_reports_before_the_chunk_stops() {
-    let temp = TempDir::new("db");
-    let dir = temp.0.as_path();
-    makeblastdb(dir, "s", &[("pa", NA), ("w11", "TGGTGGTGGTT")]);
-    let first = fasta(dir, "na.fna", &[("na", NA)]);
+    let dir = scratch("losat-blastn-batch-refusal-db");
+    makeblastdb(&dir, "s", &[("pa", NA), ("w11", "TGGTGGTGGTT")]);
+    let first = fasta(&dir, "na.fna", &[("na", NA)]);
     let long = NA.repeat(10);
-    let queries = fasta(dir, "nl.fna", &[("na", NA), ("nl", &long)]);
+    let queries = fasta(&dir, "nl.fna", &[("na", NA), ("nl", &long)]);
     for outfmt in ["0", "6", "7"] {
         for threads in ["1", "4"] {
             let search = |env: &[(&str, &str)], query: &Path| {
@@ -299,7 +250,7 @@ fn a_database_search_writes_the_reports_before_the_chunk_stops() {
                     "-num_threads",
                     threads,
                 ];
-                losat(dir, env, &args)
+                run_in(&dir, env, &args)
             };
             let alone = search(&[], &first);
             assert!(alone.status.success(), "outfmt {outfmt} threads {threads}");
@@ -366,11 +317,10 @@ fn assert_fetch_refused(output: &Output, case: &str) {
 /// the refusal comes after the prologs.
 #[test]
 fn a_header_the_fetch_cannot_read_fails_the_batch_after_the_batches_before() {
-    let temp = TempDir::new("header");
-    let dir = temp.0.as_path();
+    let dir = scratch("losat-blastn-batch-refusal-header");
     let (s1, s2, s3) = (random_bases(1), random_bases(2), random_bases(3));
-    makeblastdb(dir, "dbW", &[("s1", &s1)]);
-    makeblastdb(dir, "dbD", &[("s1", &s1), ("s2", &s2), ("s3", &s3)]);
+    makeblastdb(&dir, "dbW", &[("s1", &s1)]);
+    makeblastdb(&dir, "dbD", &[("s1", &s1), ("s2", &s2), ("s3", &s3)]);
     let first = std::fs::metadata(dir.join("dbW.nhr")).unwrap().len() as usize;
     let headers = dir.join("dbD.nhr");
     let mut bytes = std::fs::read(&headers).unwrap();
@@ -378,9 +328,9 @@ fn a_header_the_fetch_cannot_read_fails_the_batch_after_the_batches_before() {
     bytes[first..first + 8].fill(0xFF);
     std::fs::write(&headers, bytes).unwrap();
     std::fs::write(dir.join("neg_s3.txt"), "s3\n").unwrap();
-    let qa = fasta(dir, "qa.fna", &[("qa", &s1)]);
-    let qab = fasta(dir, "qab.fna", &[("qa", &s1), ("qb", &s2)]);
-    let qb = fasta(dir, "qb.fna", &[("qb", &s2)]);
+    let qa = fasta(&dir, "qa.fna", &[("qa", &s1)]);
+    let qab = fasta(&dir, "qab.fna", &[("qa", &s1), ("qb", &s2)]);
+    let qb = fasta(&dir, "qb.fna", &[("qb", &s2)]);
     for ungapped in [false, true] {
         for outfmt in FORMATS {
             for threads in ["1", "4"] {
@@ -391,7 +341,7 @@ fn a_header_the_fetch_cannot_read_fails_the_batch_after_the_batches_before() {
                         args.push("-ungapped");
                     }
                     args.extend(["-outfmt", outfmt, "-num_threads", threads]);
-                    losat(dir, env, &args)
+                    run_in(&dir, env, &args)
                 };
                 let alone = search(&[], &qa);
                 assert!(
@@ -432,9 +382,7 @@ fn a_header_the_fetch_cannot_read_fails_the_batch_after_the_batches_before() {
 /// holder C until line RG-ID item S1).
 #[test]
 fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    // The searches run in the package directory, the worker log in a directory of the test's own.
-    let log_dir = TempDir::new("prefetch");
+    let manifest_dir = crate_dir();
     let fixtures = manifest_dir.join("tests/fixtures/db_search");
     let taxdb = "tests/seqdb/taxdb/offset_last_past_end";
     for (row, db, query, options) in [
@@ -468,7 +416,7 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
                 let mut args = vec!["blastn", "-db", db, "-query", query];
                 args.extend(["-outfmt", "6 qseqid evalue", "-num_threads", threads]);
                 args.extend(options);
-                let out = losat_logging_in(manifest_dir, &log_dir.0, &env, &args);
+                let out = run_in(manifest_dir, &env, &args);
                 let case = format!("{row} t={threads} {path:?}");
                 assert_eq!(
                     out.status.code(),
@@ -495,8 +443,8 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
 fn a_later_batch_find_writes_no_sam_bytes_on_either_report_path() {
     const LATER_FIND: &str = "a query and a subject record have the Seq-id gb|KCW91004.1| under \
 -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by LOSAT's BLASTN";
-    let temp = TempDir::new("later-find");
-    let x76 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/x76");
+    let dir = scratch("losat-blastn-batch-refusal-later-find");
+    let x76 = test_file("db_search/x76");
     let query = x76.join("qnn_batch_later.fna");
     let subject = x76.join("kcn.fa");
     for outfmt in ["17", "17 SQ"] {
@@ -504,8 +452,8 @@ fn a_later_batch_find_writes_no_sam_bytes_on_either_report_path() {
             let case = format!("outfmt {outfmt}, {path:?}");
             let mut env = path.to_vec();
             env.push(("BATCH_SIZE", "1"));
-            let refused = losat(
-                temp.0.as_path(),
+            let refused = run_in(
+                &dir,
                 &env,
                 &[
                     "blastn",

@@ -8,6 +8,7 @@ import { shellWords } from '../../src/domain/argv';
 import type { ReplaceQuestion } from '../../src/application/search-settings';
 import type { RunSnapshot } from '../../src/domain/run';
 import { fasta, folderFile, settingsForm, type SettingsForm } from './support/settings-form';
+import { until } from './support/wait';
 
 const Q = '>q1\nACGTACGTACGTACGTACGTACGTACGT\n';
 const S = '>s1\nTTGGCCAATTGGCCAATTGGCCAATTGG\n';
@@ -1086,13 +1087,94 @@ describe('the question of Edit Search', () => {
     replace(form, 'query', fasta('two.fa', TWO));
     await form.draft.idle();
     await form.search();
-    const inputs = await form.draft.inputsFor(run, [run]);
+    const inputs = await form.draft.inputsFor(run, [run], new AbortController().signal);
     const before = form.draft.state.get();
     const settings = { program: 'blastp', options: [], threads: 1 } as const;
     form.engine.describe = () => Promise.reject(new Error('no answer'));
     await expect(form.draft.applySettings(settings, { maxThreads: 8, downloading: () => undefined, run, inputs })).rejects.toThrow('no answer');
     expect(form.draft.state.get()).toMatchObject({ program: 'tblastx', title: before.title });
     expect(names(form, 'query')).toEqual(['two.fa']);
+  });
+
+  /** The file, whose reading ends at `answer`. */
+  const held = <T extends File>(file: T): { readonly file: T; readonly answer: () => void } => {
+    const read = file.arrayBuffer.bind(file);
+    let answer!: () => void;
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    Object.defineProperty(file, 'arrayBuffer', { value: () => gate.then(read) });
+    return { file, answer };
+  };
+  const folder = (form: SettingsForm) => {
+    const { file, answer } = held(folderFile('dbs/all.nal', 'TITLE all\nDBLIST a\n'));
+    void form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin'), file]);
+    return answer;
+  };
+  const strategy = (form: SettingsForm) => {
+    const { file, answer } = held(new File(['x'], 's.ss'));
+    form.draft.setStrategy(file);
+    return answer;
+  };
+
+  it.each([
+    ['a database folder', folder],
+    ['a search strategy file whose option is not in the words', strategy],
+    [
+      'the search strategy file of another program',
+      (form: SettingsForm) => {
+        form.draft.setProgram('tblastx');
+        const answer = strategy(form);
+        form.draft.setProgram('blastn');
+        return answer;
+      },
+    ],
+  ] as const)('takes the run where %s, which the run does not replace, is read while the question is open', async (_name, choose) => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('two.fa', TWO));
+    await form.draft.idle();
+    const answer = choose(form);
+    form.draft.setSubjectSource('fasta');
+    const editing = form.files.edit(run);
+    await asked(form);
+    const before = form.draft.state.get();
+    answer();
+    await until(() => form.draft.state.get().database !== before.database || form.draft.state.get().strategies !== before.strategies);
+    form.files.answer(true);
+    expect([await editing, message(form)?.text]).toEqual([true, undefined]);
+    expect(names(form, 'query')).toEqual(['q.fasta']);
+  });
+
+  it('leaves the form as it is where the user selected another database while the question was open', async () => {
+    const form = settingsForm();
+    form.draft.setPaste('query', PASTED);
+    void form.draft.setSubjectDatabaseFiles(['a', 'b'].flatMap((db) => ['nin', 'nhr', 'nsq'].map((ending) => folderFile(`dbs/${db}.${ending}`))));
+    form.draft.setSubjectSource('database');
+    await form.draft.idle();
+    const [run] = await form.search();
+    form.draft.setPaste('query', `${PASTED}>new\nACGTTTTTACGT\n`);
+    await form.draft.idle();
+    const editing = form.files.edit(run!);
+    await asked(form);
+    form.draft.selectSubjectDatabase('dbs/b');
+    form.files.answer(true);
+    expect(await editing).toBe(false);
+    expect(form.draft.state.get().database.selected).toBe('dbs/b');
+  });
+
+  it.each([
+    ['another search strategy file', strategy, (form: SettingsForm) => (form.draft.setExtra('-import_search_strategy t.ss'), form.draft.setStrategy(new File(['y'], 't.ss')))],
+    ['another subject', () => () => undefined, (form: SettingsForm) => replace(form, 'subject', fasta('two.fa', TWO))],
+  ] as const)('leaves the form as it is where %s was chosen while the question was open', async (_name, choose, change) => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('two.fa', TWO));
+    await form.draft.idle();
+    choose(form)();
+    await form.draft.idle();
+    const editing = form.files.edit(run);
+    await asked(form);
+    change(form);
+    form.files.answer(true);
+    expect(await editing).toBe(false);
+    expect(message(form)!.text).toBe('Run 1 was not loaded: the query, the subject or the search strategy file in the form changed meanwhile');
   });
 
   it('leaves the form as it is where its inputs changed while the question was open', async () => {

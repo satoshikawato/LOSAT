@@ -2,7 +2,7 @@
 `TableRowText` and the exceptions show."""
 
 from collections.abc import Iterator
-from typing import overload
+from typing import Literal, overload
 
 from typing_extensions import TypeAlias
 
@@ -379,6 +379,11 @@ def run_into(
     output: object,
     phi_pattern: bytes | None = None,
 ) -> bytes: ...
+def resolve(
+    program: str, argv: list[str], database: str
+) -> tuple[
+    str, str, Literal["Nucleotide", "Protein"], list[str], list[str], list[str], bytes
+]: ...
 def makeblastdb(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def blastdbcmd(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def dustmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...

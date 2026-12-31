@@ -31,16 +31,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::SystemTime;
 
 use crate::makembindex_fixtures::fnv1a64;
-
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::temp::empty_home;
+use crate::support::{losat, test_file, LosatCommand, TestDir};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/gi_mask_read")
+    test_file("seqdb/gi_mask_read")
 }
 
 struct Case {
@@ -81,29 +79,6 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        #[allow(clippy::disallowed_methods)] // a Linux-only test
-        let base = std::env::temp_dir();
-        #[allow(clippy::disallowed_methods)]
-        let pid = std::process::id();
-        let dir = std::fs::canonicalize(base)
-            .unwrap()
-            .join(format!("losat-gimask-read-{label}-{pid}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 /// The text files of a database (alias and metadata), which hold the root as `<R>`.
 fn is_text(name: &str) -> bool {
     [".nal", ".pal", ".njs", ".pjs"]
@@ -135,12 +110,12 @@ fn put_database(root: &Path, db: &str) {
 }
 
 /// The root of the runs: the queries, and the databases are put there as the cases need them.
-fn root(label: &str) -> TempDir {
-    let root = TempDir::new(label);
+fn root(label: &str) -> TestDir {
+    let dir = TestDir::new(&format!("losat-gimask-read-{label}"));
     for query in ["q.fa", "pq.fa"] {
-        std::fs::copy(fixtures().join("in").join(query), root.0.join(query)).unwrap();
+        std::fs::copy(fixtures().join("in").join(query), dir.join(query)).unwrap();
     }
-    root
+    dir
 }
 
 /// Each file below `dir`: its `/`-separated path relative to it, its size and time of change.
@@ -209,22 +184,13 @@ fn is_makembindex(case: &Case) -> bool {
 /// error, the root as `<R>`, and the files it made (`Output`).
 fn run(root: &Path, case: &Case, extra: &[&str]) -> Output {
     let r = root.to_str().unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut command = losat();
     command.current_dir(root.join(&case.cwd));
     // `$HOME/.ncbirc` is read like the one of the current directory.
     empty_home(&mut command, root);
     command
         .args(case.words.iter().map(|word| word.replace("{R}", r)))
         .args(extra);
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy().into_owned();
-        // `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-        // (`cargo test --all-features`) writes its worker log there.
-        let losat = name.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG";
-        if losat || name.starts_with("NCBI_CONFIG") || name == "BLASTDB" {
-            command.env_remove(name);
-        }
-    }
     if let Some((key, value)) = &case.env {
         command.env(key, value.replace("{R}", r));
     }
@@ -350,15 +316,15 @@ fn readers_give_ncbi_s_output_on_ncbi_s_databases() {
     let mut problems = Vec::new();
     for case in cases() {
         for db in &case.dbs {
-            put_database(&root.0, db);
+            put_database(&root, db);
         }
         let want = comparable(&case, expected(&case));
-        let got = comparable(&case, run(&root.0, &case, &[]));
+        let got = comparable(&case, run(&root, &case, &[]));
         if got != want {
             problems.push(format!("{}: {}", case.name, describe(&got, &want)));
         }
         if is_search(&case) {
-            let got = comparable(&case, run(&root.0, &case, &["-num_threads", "4"]));
+            let got = comparable(&case, run(&root, &case, &["-num_threads", "4"]));
             if got != want {
                 problems.push(format!("{} n4: {}", case.name, describe(&got, &want)));
             }
@@ -372,28 +338,23 @@ fn readers_give_ncbi_s_output_on_ncbi_s_databases() {
 #[test]
 fn readers_give_ncbi_s_output_on_losat_s_databases() {
     let root = root("losat");
-    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/gi_mask/in");
+    let inputs = test_file("seqdb/gi_mask/in");
     let dbs = std::fs::read_to_string(fixtures().join("dbs.tsv")).unwrap();
     for line in dbs.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         if !["m01", "sv5"].contains(&fields[0]) {
             continue;
         }
-        let dir = root.0.join(fields[0]);
+        let dir = root.join(fields[0]);
         std::fs::create_dir_all(&dir).unwrap();
         for input in fields[2].split(' ') {
             std::fs::copy(inputs.join(input), dir.join(input)).unwrap();
         }
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        let mut command = losat();
         command.current_dir(&dir);
         empty_home(&mut command, &dir);
-        let output = command
-            .env_remove("BLASTDB")
-            .arg("makeblastdb")
-            .args(&fields[3..])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}: {output:?}", fields[0]);
+        let made = command.arg("makeblastdb").args(&fields[3..]).run();
+        assert_eq!(made.code, Some(0), "{}: {made:?}", fields[0]);
         for input in fields[2].split(' ') {
             std::fs::remove_file(dir.join(input)).unwrap();
         }
@@ -413,7 +374,7 @@ fn readers_give_ncbi_s_output_on_losat_s_databases() {
         ran += 1;
         let want = comparable(&case, expected(&case));
         let want = (want.0, without_dates(&want.1), want.2, want.3);
-        let got = comparable(&case, run(&root.0, &case, &[]));
+        let got = comparable(&case, run(&root, &case, &[]));
         let got = (got.0, without_dates(&got.1), got.2, got.3);
         if got != want {
             problems.push(format!("{}: {}", case.name, describe(&got, &want)));

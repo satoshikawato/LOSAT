@@ -647,6 +647,8 @@ export class SearchDraft {
   private validationTurn: Promise<UnavailableError | undefined> = Promise.resolve(undefined);
   /** The validations that run or wait for their turn. */
   private validationsOpen = 0;
+  /** What the last validation read the -conffile file for (`conffileNow`). */
+  private conffileRead: readonly unknown[] = [];
   private nextKey = 1;
   /**
    * The copies of search strategy files that searches of this form were started with, which "Edit Search" puts back (`filesOf`):
@@ -2118,8 +2120,8 @@ export class SearchDraft {
    * What `applySettings` with `run` does with the inputs of the form: which roles keep their FASTA and which options their files,
    * because they are what the run read, and what goes for good, which none of `runs`, the searches of the session, has read (a
    * run gives back what it read). An input that cannot be read (a file that changed on the disk) is neither. `counts` is what
-   * the engine says of the counts that the run read (`RunRecord.windowMasker`). Rejects where a part of LOSAT fails, and once
-   * `signal` is given: it ends the readings, and begins none after that.
+   * the engine says of the counts that the run read (`RunRecord.windowMasker`). Rejects where a part of LOSAT fails.
+   * `signal` ends the readings, and none begins after that: nobody waits for the answer then.
    */
   async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[], signal: AbortSignal, counts?: CountsUse): Promise<RunInputs> {
     // A run that printed the help or the version read no input, so the form keeps its own.
@@ -2163,7 +2165,6 @@ export class SearchDraft {
       if (gone.parts.length > 0 || gone.unread !== undefined) unsearched.push({ role, ...gone });
     }
     const files = await this.filesOf(run, counts, signal);
-    signal.throwIfAborted();
     unsearched.push(...this.unsearchedStrategy(run, files.files));
     const of = inputsOf(state);
     // What came into the form meanwhile has not been looked at.
@@ -3465,15 +3466,10 @@ export class SearchDraft {
     this.askStart();
     // A validation of an older argv that is still running is not shown.
     this.nextGeneration('validate');
+    if (!isSame(this.conffileRead, this.conffileNow())) this.nextGeneration('conffile');
     this.debounce('validate', () => this.track(this.validateInTurn()));
   }
 
-  /**
-   * One validation at a time, the latest winning: one that comes while another runs waits for it, and
-   * then validates only if no newer change came meanwhile. So a validation with the file of -conffile,
-   * which the Data worker reads on an instance of its own, never runs beside another one that reads the
-   * file again, and none starts for an argv that is already out of date.
-   */
   /** Settles once no validation waits or runs; one that waits runs now, as idle runs it (askAgain). */
   private async validationSettled(): Promise<void> {
     for (;;) {
@@ -3489,6 +3485,12 @@ export class SearchDraft {
   }
 
   /**
+   * One validation at a time, the latest winning: one that comes while another runs waits for it, and
+   * then validates only if no newer change came meanwhile. So a validation with the file of -conffile,
+   * which the Data worker reads on an instance of its own, never runs beside another one that reads the
+   * file again, and none starts for an argv that is already out of date. Once the form lets that file go,
+   * its reading is waited for no more (`scheduleValidation`): a disk that does not answer never ends it.
+   *
    * A validation that waited for one which a part of LOSAT was unavailable for ends as that one did, and asks nothing: the
    * part would be downloaded once more, up to 90 s, for a question that waited for the download that failed.
    */
@@ -3768,7 +3770,10 @@ export class SearchDraft {
       } else {
         start = started.start;
         registry = this.registryFile(program, start);
-        const result = await this.deps.engine.validate(argv, registry, strategy);
+        this.conffileRead = this.conffileNow();
+        const result = await this.untilNext('conffile', this.deps.engine.validate(argv, registry, strategy));
+        // The form has let the file go, and its next validation waits for this one.
+        if (result === undefined) return undefined;
         validation = result.ok ? { state: 'ok' } : { state: 'invalid', message: result.message };
         // Also from a refused argv whose registry the engine read (line WQA's D13 round 3, L1): the setting does not depend
         // on the option that it refuses.
@@ -3791,6 +3796,12 @@ export class SearchDraft {
     this.prepareEngine();
     if (answered) void this.askOptionsAgain();
     return unavailable;
+  }
+
+  /** What the reading of a -conffile file is for: the program and the words that name it, and the file. */
+  private conffileNow(): readonly unknown[] {
+    const { program, conffiles } = this.state.get();
+    return [this.extraKey(), conffiles[program]];
   }
 
   /** The registry file of the argv's `-conffile`: the chosen file under the argv's name (`registryName`); undefined without either. */
@@ -3896,15 +3907,16 @@ export class SearchDraft {
 
   /**
    * Settles with `work`, the reading of a file for `task`, or once the task begins anew (`nextGeneration`): a disk that does not
-   * answer never ends the reading, and nothing waits for a file that the form has let go.
+   * answer never ends the reading, and nothing waits for a file that the form has let go. Undefined then.
    */
-  private async untilNext(task: string, work: Promise<void>): Promise<void> {
+  private async untilNext<T>(task: string, work: Promise<T>): Promise<T | undefined> {
     const stop = new AbortController();
     this.reads.set(task, stop);
     try {
-      await untilAborted(work, stop.signal);
+      return await untilAborted(work, stop.signal);
     } catch (error) {
       if (!stop.signal.aborted) throw error;
+      return undefined;
     } finally {
       if (this.reads.get(task) === stop) this.reads.delete(task);
     }

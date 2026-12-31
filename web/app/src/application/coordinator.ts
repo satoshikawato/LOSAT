@@ -949,8 +949,6 @@ export class Coordinator {
     const checks: InputCheck[][] = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
     for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, strategy, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
-      // A stopped enqueue has let go of what it made (`enqueueInTurn`), and makes nothing more.
-      signal?.throwIfAborted();
       let query: InputSnapshot;
       let subject: InputSnapshot;
       const ofRun: InputCheck[] = [];
@@ -970,12 +968,11 @@ export class Coordinator {
         query =
           prints !== null || request.queryFile !== undefined
             ? await this.noInput(queryName)
-            : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made, ofRun);
-        signal?.throwIfAborted();
+            : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made, ofRun, signal);
         subject =
           prints !== null || request.database !== undefined
             ? await this.noInput(subjectName)
-            : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made, ofRun);
+            : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made, ofRun, signal);
       } catch (error) {
         return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: failureText(error).message };
       }
@@ -1751,8 +1748,11 @@ export class Coordinator {
     reader: FastaReader,
     made: Made,
     checks: InputCheck[],
+    signal: AbortSignal | undefined,
   ): Promise<InputSnapshot> {
     try {
+      // A stopped enqueue has let go of what it made (`enqueueInTurn`), and makes nothing more.
+      signal?.throwIfAborted();
       let taken: TakenInput;
       let revisionIds: readonly string[];
       let plainName: string | undefined;

@@ -9,8 +9,8 @@
   takes longer than 15 seconds and the time of a slow disk (50 MB/s) to tell, the form gets the text that the run searched, and
   says so: "The file q.fa could not be read in time, so the query is now the text that Run 1 searched. To use the file, remove
   that text and choose it again." A wait of more than a moment shows "Reading the files…" under the button, with Cancel, which
-  leaves the form as it is. A search strategy file goes by the same rule. Before it replaces a file that could not be read in time, it asks, and says that it is not known
-  whether a run searched it.
+  leaves the form as it is. A search strategy file goes by the same rule. Before it replaces a file that could not be read in
+  time, it asks, and says that it is not known whether a run searched it.
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it was read, also
   while its run waits or reads the file; the run is then a failed one in Results, with the same sentence. In Firefox the
   database was made without the sequences appended since, or of the edited text, without a word. A file over 2.1 GB, which is too
@@ -23,7 +23,8 @@
   searched as it was when it was chosen, as the form shows it, and is read again beside the search as a FASTA file is: where it
   is another one on the disk by then, the search ends without results.
 - LOSAT Web: "Starting…" beside "Run LOSAT" has a Cancel once it lasts more than a moment, as with a file on a network share that
-  does not answer. No later search waits for a file that was removed from the form.
+  does not answer. No later search waits for a file that was removed from the form, nor for a `-conffile` file once it is
+  changed or its option is taken out.
 - npm package `losat`: a run can be told what the page read of a file (`DirectoryFile.blocks`, made with `blockMark`). `run`,
   `runTool` and `validateTool` then reject with a `RunFileChangedError`, whose `cause` is the browser's error where it gave
   one, when the file has other bytes or cannot be read any more.

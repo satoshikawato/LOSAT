@@ -1,5 +1,6 @@
 // Cancel at "Starting…" (SearchDraft.cancelSubmit, ui/StartCancel.vue): a file on a share that does not answer keeps neither the
 // start of its search nor any later one waiting. tests/e2e/changed-file.spec.ts shows it on the page.
+import type { StartResult } from 'losat/ports';
 import { nextTick, shallowReactive } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import StartCancel from '../../src/ui/StartCancel.vue';
@@ -17,8 +18,17 @@ afterEach(() => {
 const Q = '>q\nMKVLAAGIVGLLLAAACSSQ\n';
 const S = '>s\nMKVLAAGIVGLLLAAACSSQ\n';
 
+const named = (conffile: string): StartResult => ({ ok: true, start: { conffile, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } });
+
 async function form(): Promise<SettingsForm> {
-  const form = settingsForm({ validate: () => ({ ok: true }) as never });
+  const form = settingsForm({
+    // The engine reads the -conffile file at each validation, and says its name at the start (the fake one does neither).
+    start: (argv) => (argv.includes('-conffile') ? named('share.ini') : undefined),
+    validate: async (_argv, file) => {
+      await file?.file.arrayBuffer();
+      return { ok: true, dataLoaders: true, parseDeflines: false };
+    },
+  });
   form.draft.setProgram('psiblast');
   form.draft.setPaste('query', Q);
   form.draft.setPaste('subject', S);
@@ -53,12 +63,21 @@ const strategy = (disk: DiskFile) => ({
     draft.setStrategy(undefined);
   },
 });
+const conffile = (disk: DiskFile) => ({
+  choose: ({ draft }: SettingsForm) => {
+    draft.setExtra('-conffile share.ini');
+    draft.setConffile(disk);
+  },
+  letGo: ({ draft }: SettingsForm) => draft.setExtra(''),
+});
 
 it.each([
   ['a FASTA file, dead at its first search', subject, false],
   ['a FASTA file, dead when it is chosen', subject, true],
   ['a PSSM, dead at the search', pssm, false],
   ['a search strategy file, dead when it is chosen', strategy, true],
+  ['a -conffile file, dead at the search', conffile, false],
+  ['a -conffile file, dead when it is chosen', conffile, true],
 ] as const)('Cancel ends the start of a search with %s, makes no run, and the next search starts', async (_name, input, atChoice) => {
   const it = await form();
   const { draft, coordinator } = it;
@@ -82,25 +101,67 @@ it.each([
   expect(await runEnd(coordinator, next.runIds![0]!)).toMatchObject({ status: 'completed', snapshot: { number: 1 } });
 });
 
-it('a disk that answers after the Cancel starts nothing, and the file is searched at the next press', async () => {
-  const { draft, data, coordinator } = await form();
+/** A start that is cancelled while an input, the query or then the subject, is still being read: `answer` ends that reading. */
+async function cancelledStart(read: 'query' | 'subject' = 'query') {
+  const it = await form();
+  const { draft, data } = it;
   draft.setPaste('subject', '');
   draft.addFiles('subject', [new File([S], 'share.fa')]);
   await draft.idle();
   const build = data.buildRunInput.bind(data);
-  let answer = (): void => undefined;
-  const reads = vi.spyOn(data, 'buildRunInput').mockImplementationOnce((ids) => new Promise((resolve) => (answer = () => resolve(build(ids)))));
+  let answer: (() => Promise<unknown>) | undefined;
+  const reads = vi.spyOn(data, 'buildRunInput');
+  if (read === 'subject') reads.mockImplementationOnce(build);
+  reads.mockImplementationOnce(
+    (ids) =>
+      new Promise((resolve) => {
+        answer = () => {
+          const built = build(ids);
+          resolve(built);
+          return built;
+        };
+      }),
+  );
   const started = draft.submit();
-  await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+  await vi.waitFor(() => expect(answer).toBeDefined());
   draft.cancelSubmit();
   await started;
-  answer();
+  return { ...it, reads, answer: answer! };
+}
+
+it.each([
+  ['query', 1],
+  ['subject', 2],
+] as const)('a disk that gives the %s after the Cancel starts nothing, and no other input is read', async (input, read) => {
+  const { coordinator, reads, answer } = await cancelledStart(input);
+  await answer();
   await settle();
+  expect(reads).toHaveBeenCalledTimes(read);
   expect(coordinator.state.get().runs).toEqual([]);
+});
+
+it('the next press reads the same files anew, while the reading of the first one never ends', async () => {
+  const { draft, coordinator, reads } = await cancelledStart();
   const next = await draft.submit();
   expect((await runEnd(coordinator, next.runIds![0]!)).status).toBe('completed');
-  // The query of the first start, then both of the second: nothing of the first went on.
   expect(reads).toHaveBeenCalledTimes(3);
+});
+
+it('a -conffile file is read once for changes of other options while its disk does not answer, and again for a file chosen anew', async () => {
+  const { draft } = await form();
+  const disk = new DiskFile('[BLAST]\n', 'share.ini');
+  const reads = vi.spyOn(disk, 'arrayBuffer');
+  disk.dead = true;
+  draft.setExtra('-conffile share.ini');
+  draft.setConffile(disk);
+  await settle();
+  draft.setField('-evalue', '1');
+  await settle();
+  expect(draft.state.get().validation).toEqual({ state: 'checking' });
+  expect(reads).toHaveBeenCalledTimes(1);
+  draft.setConffile(new DiskFile('[BLAST]\n', 'local.ini'));
+  await draft.idle();
+  expect(draft.state.get().validation).toEqual({ state: 'ok' });
 });
 
 it('Cancel comes once the start has lasted 0.4 s, and goes with it', async () => {

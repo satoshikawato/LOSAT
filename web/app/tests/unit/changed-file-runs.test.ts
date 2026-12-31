@@ -282,6 +282,24 @@ it('Cancel of an Edit Search ends its reading, and none begins again for a form 
   expect([share.streams, builds.mock.calls.length]).toEqual([before + 1, built]);
 });
 
+it('Cancel of an Edit Search that reads the query begins no reading of the subject', async () => {
+  const form = settingsForm();
+  const [query, subject] = [new DiskFile(gzipSync(Q), 'q.fa.gz'), new DiskFile(gzipSync(S), 's.fa.gz')];
+  form.draft.addFiles('query', [query]);
+  form.draft.addFiles('subject', [subject]);
+  await form.draft.idle();
+  const [run] = await form.search();
+  query.hold = new Promise(() => undefined);
+  const [queries, subjects] = [query.streams, subject.streams];
+  const builds = vi.spyOn(form.data, 'buildRunInput');
+  const editing = form.files.edit(run!);
+  await vi.waitFor(() => expect(query.streams).toBe(queries + 1));
+  form.files.cancelEdit();
+  expect(await editing).toBe(false);
+  await settle();
+  expect([subject.streams, builds.mock.calls.length]).toEqual([subjects, 1]);
+});
+
 /** A form that searches with the search strategy file `file`, whose words the fake engine takes. */
 async function strategyForm(file: File): Promise<SettingsForm> {
   const form = settingsForm({ validate: () => ({ ok: true }) as never });

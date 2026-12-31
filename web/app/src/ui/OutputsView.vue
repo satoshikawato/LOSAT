@@ -67,19 +67,22 @@ const choices = computed(() => (printed.value === undefined ? formatChoices(prop
 /** The key of the format chosen; the run's own value until one is chosen. */
 const chosenKey = ref<string>();
 const choice = computed(() => choices.value.find((option) => option.key === chosenKey.value) ?? choices.value[0]);
-/** The words chosen for the format (columns, delimiter, SAM's tags); undefined while they are the choice's own. */
-const edited = ref<OutfmtWords>();
+/** The -outfmt value of the words chosen for the format (columns, delimiter, SAM's tags); undefined while they are the choice's own. */
+const edited = ref<string>();
 /**
  * What is typed in the Delimiter box, until the box is left or its text is taken (`change`): the page is drawn again while it
  * is typed (an output made or read), and Vue then writes the box's `:value` into it, in place of a text that it was not told of.
  */
 const typedDelimiter = ref<string>();
+/** The text left in the Delimiter box that no -outfmt value holds (`outfmtValue`), which is said beside it until the box is typed in or the value changes. */
+const refusedDelimiter = ref<string>();
 watch([() => props.run.snapshot.runId, () => choice.value?.key], () => {
   edited.value = undefined;
   typedDelimiter.value = undefined;
+  refusedDelimiter.value = undefined;
 });
 /** The -outfmt value shown: the choice's own, or the one that the words chosen make. */
-const value = computed(() => (edited.value !== undefined ? outfmtValue(edited.value) : (choice.value?.value ?? '')));
+const value = computed(() => edited.value ?? choice.value?.value ?? '');
 /**
  * The words of the value shown as the engine reads them (`outfmtWords`, with the columns it knows once its describe is read),
  * which the Columns, Delimiter and Tags show: the words chosen read again, so that they show what the value makes (a
@@ -92,13 +95,24 @@ const words = computed(() => outfmtWords(value.value, fields.value));
  * offers its kept outputs as written.
  */
 const configure = computed(() => (archiveOf(props.run) === undefined ? outfmtChoices(-1) : outfmtChoices(words.value?.number ?? -1)));
-function change(next: Partial<OutfmtWords>): void {
-  if (words.value !== undefined) edited.value = { ...words.value, ...next };
+/** The words shown with `next` in place of theirs become the value; false where no value holds them (`outfmtValue`), and the value stays. */
+function change(next: Partial<OutfmtWords>): boolean {
+  const made = words.value === undefined ? undefined : outfmtValue({ ...words.value, ...next });
+  if (made !== undefined) edited.value = made;
+  refusedDelimiter.value = undefined;
+  return made !== undefined;
 }
-/** The text of the Delimiter box becomes the format's delimiter: the box then shows it as the value has it. */
+function typeDelimiter(text: string): void {
+  typedDelimiter.value = text;
+  refusedDelimiter.value = undefined;
+}
+/**
+ * The text of the Delimiter box, without the spaces around it (a tab or a no-break space is the user's), becomes the format's delimiter: the box then shows the value's.
+ * A text that cannot be one is said beside the box, which shows the value's delimiter again.
+ */
 function takeDelimiter(text: string): void {
   typedDelimiter.value = undefined;
-  change({ delimiter: text.trim() });
+  if (!change({ delimiter: text.replace(/^ +| +$/g, '') || text })) refusedDelimiter.value = text;
 }
 /** SAM's tags of the run's own -outfmt value (the `own` choice, `formatChoices`) as the engine reads them (`outfmtWords`), in its order. */
 const ownTags = computed(() => outfmtWords(choices.value.find((option) => option.own)?.value ?? '')?.tags ?? []);
@@ -271,10 +285,13 @@ watch(
           autocomplete="off"
           :value="typedDelimiter ?? words.delimiter"
           data-testid="output-delimiter"
-          @input="typedDelimiter = ($event.target as HTMLInputElement).value"
+          @input="typeDelimiter(($event.target as HTMLInputElement).value)"
           @change="takeDelimiter(($event.target as HTMLInputElement).value)"
           @blur="typedDelimiter = undefined"
         />
+        <span v-if="refusedDelimiter !== undefined" class="error small" role="alert" data-testid="output-delimiter-problem"
+          >"<span class="as-typed">{{ refusedDelimiter }}</span>" is not used: a delimiter cannot be a space or have one in it.</span
+        >
       </div>
       <div v-if="configure.tags && words" class="outputs-format" role="group" :aria-labelledby="`${ids}-tags`">
         <span :id="`${ids}-tags`" class="outputs-format-label">Tags</span>
@@ -294,7 +311,7 @@ watch(
         Command: <code data-testid="result-command"><template v-for="(step, i) in command" :key="i">{{ i === 0 ? '' : ' && ' }}<CommandText :words="step" /></template></code>
       </p>
       <!-- An input that the command reads under a name of its own, as Run details says it (REV-NCBICMD2 O1, O2). -->
-      <p v-if="inputsNote" class="muted small" data-testid="result-command-inputs">{{ inputsNote }}</p>
+      <p v-if="inputsNote" class="muted small as-typed" data-testid="result-command-inputs">{{ inputsNote }}</p>
       <!-- Where the command names a file that LOSAT made, the user needs it to run the command (line WQA's D22, 2026-11-23). -->
       <p v-for="made in madeInputs" :key="made.role" class="command" :data-testid="`outputs-${made.role}-file`">
         <OptionName :name="`-${made.role}`" /> {{ made.name }} is {{ made.from }}.

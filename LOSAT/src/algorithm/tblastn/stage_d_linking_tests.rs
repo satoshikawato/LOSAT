@@ -756,6 +756,7 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
         composition: read_aa_composition(&query_aa),
         eff_search_space: parameters.lengths[0].eff_searchsp as f64,
         words: Some(build_query_word_hashes(&query_aa)),
+        without_selenocysteine: std::sync::OnceLock::new(),
     }];
     let scaled = KarlinParams {
         lambda: gapped.lambda / 32.0,

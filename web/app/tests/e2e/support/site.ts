@@ -8,12 +8,12 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { basename, extname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { analyticsTag } from '../../../build/analytics';
 import { HEADERS_FILE, parseHeadersFile, pathHeaders } from '../../../build/headers';
 import { filesUnder, releaseErrors, writeRelease } from '../../../build/release-list';
-import { parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release } from '../../../src/domain/release';
+import { isNamedByContent, parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release } from '../../../src/domain/release';
 
 /** The site that playwright.config.ts builds before the tests. */
 export const DIST = fileURLToPath(new URL('../../../dist/', import.meta.url));
@@ -45,18 +45,15 @@ export function releaseIn(dist: string): Release {
  */
 export function buildNextRelease(from: string, to: string): Release {
   cpSync(from, to, { recursive: true });
-  const names = new Map(
-    filesUnder(join(to, 'assets'))
-      .filter((file) => file.rel.endsWith('.js'))
-      .map((file) => [file.rel, `next-${createHash('sha256').update(file.rel).digest('hex').slice(0, 8)}.js`]),
-  );
+  const scripts = filesUnder(to).filter((file) => file.rel.endsWith('.js') && isNamedByContent(`/${file.rel}`));
+  const names = new Map(scripts.map(({ rel }) => [basename(rel), `next-${createHash('sha256').update(basename(rel)).digest('hex').slice(0, 8)}.js`]));
   for (const { abs, rel } of filesUnder(to)) {
     if (!/\.(?:js|html)$/.test(rel)) continue;
     let text = readFileSync(abs, 'utf8');
     for (const [name, next] of names) text = text.replaceAll(name, next);
     writeFileSync(abs, rel.endsWith('.js') ? `${text}\n// next` : text);
   }
-  for (const [name, next] of names) renameSync(join(to, 'assets', name), join(to, 'assets', next));
+  for (const { abs } of scripts) renameSync(abs, join(dirname(abs), names.get(basename(abs))!));
   return listAgain(to);
 }
 
@@ -193,15 +190,17 @@ export class DeployedSite {
 
   private answer(path: string, etagHeld: string | undefined, range: string | undefined, response: ServerResponse): void {
     const rules = parseHeadersFile(readFileSync(join(this.dist, HEADERS), 'utf8'));
-    const headers: Record<string, string> = { 'Cache-Control': 'public, max-age=0, must-revalidate', ...pathHeaders(path, rules) };
+    const headers = pathHeaders(path, rules);
     if (this.noStore) headers['Cache-Control'] = 'no-store';
     if (!this.isolated) for (const name of Object.keys(headers)) if (/^cross-origin-(opener|embedder)-policy$/i.test(name)) delete headers[name];
     const file = join(this.dist, path === '/' ? 'index.html' : decodeURIComponent(path));
     const instead = this.instead.get(path);
     if (this.instead.has(path) ? instead === undefined : !existsSync(file) || !statSync(file).isFile()) {
+      // Cloudflare gives it the headers of its path, and no Cache-Control of its own.
       response.writeHead(404, { ...headers, 'Content-Type': 'text/plain' }).end('not found');
       return;
     }
+    headers['Cache-Control'] ??= 'public, max-age=0, must-revalidate';
     const before = this.before(path);
     let body = instead === undefined ? readFileSync(file) : Buffer.from(instead.body);
     if (before !== undefined) body = Buffer.concat([Buffer.from(before), body]);

@@ -21,7 +21,7 @@
 use std::path::Path;
 
 use crate::support::{
-    argument, losat, losat_with_home, test_file, unique_dir, LosatCommand, Run, TempPath,
+    argument, losat_with_home, test_file, unique_dir, LosatCommand, Run, TempPath,
 };
 
 /// The source root of NCBI BLAST+ 2.17.0's release build, in the place of a throw (as in

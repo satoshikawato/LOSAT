@@ -10,7 +10,7 @@ import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate } from './support/navigate';
 import { DOWNLOAD_STALL_MS } from '../../../packages/losat/src/infra/reactor/download';
-import { described, openFiles, openParameters, paste, program, settled, SOURCE_READ_TIMEOUT, waitStatus } from './support/search';
+import { described, openFiles, openParameters, paste, program, settled, SOURCE_READ_TIMEOUT, submit, waitStatus } from './support/search';
 import { DeployedSite, DIST } from './support/site';
 import { test as base, withStepTime } from './support/test';
 
@@ -233,6 +233,21 @@ test('inputs are checked after the site has gone, small and large ones', async (
   await oneOther(page, first);
   await paste(page, 'query', `${SMALL}ACGT\n`);
   await expect(check(page, 'query')).toHaveAttribute('data-check', 'ok');
+});
+
+test('a second search after the site has gone still looks whether its file changed', async ({ page, site }) => {
+  site.release();
+  await open(page, site.origin);
+  await paste(page, 'query', SMALL);
+  await openFiles(page, 'subject', [{ name: 's.fna', text: SMALL }]);
+  await settled(page, 'subject');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await site.stop();
+  await page.getByTestId('tab-search').click();
+  await submit(page);
+  await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '2');
+  await expect(page.getByTestId('results-unchecked-files')).toHaveCount(0);
 });
 
 /** Opens the page, whose first worker of checks is asked for and does not start, and pastes a query, whose check waits for it. */

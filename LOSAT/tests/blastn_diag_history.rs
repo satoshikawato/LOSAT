@@ -451,7 +451,7 @@ fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
                 MEGABLAST,
                 target,
                 4,
-                &[switches, &[("LOSAT_X_STATS", "1")]].concat(),
+                &[*switches, &[("LOSAT_X_STATS", "1")]].concat(),
             )
             .1;
             let (again, letters) = searched_again(&stderr);

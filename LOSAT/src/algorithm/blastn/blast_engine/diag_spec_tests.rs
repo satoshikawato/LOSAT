@@ -624,7 +624,10 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                         .iter()
                         .any(|b| b.reach == u32::MAX)
                 }
-                HandOver::Nothing | HandOver::Later | HandOver::Quiet { .. } => {
+                HandOver::Nothing
+                | HandOver::Later
+                | HandOver::Quiet { .. }
+                | HandOver::Apart(_) => {
                     panic!("a sequence has hits")
                 }
             };
@@ -823,7 +826,7 @@ fn long_sequences_merged_at_their_hand_over_give_one_thread_decisions() {
             assert!(matches!(found, Some(HandOver::Later)));
         }
         after_a_run += usize::from(waiting > 0);
-        let dense = rng.below(CHUNKS as i32 + 1) as usize;
+        let dense = rng.below(CHUNKS as u64 + 1) as usize;
         let chunks: Vec<Chunk> = (0..CHUNKS)
             .map(|chunk| {
                 // In most sequences one chunk has all the hits.

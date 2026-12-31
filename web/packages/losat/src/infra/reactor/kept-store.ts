@@ -7,26 +7,29 @@
 // for all threads, and no lock is taken: a thread that finds a page kept counts itself among the frame's readers (PINS),
 // looks at the page's word again, copies the bytes and counts itself off; a thread that takes a frame for another page
 // first sets PINS from 0 to -1, which it can only while nobody copies. So no copy sees a frame change, and threads wait
-// only for bytes that another thread is reading from the Blob at that time.
+// only for bytes that another thread is reading from the Blob at that time (and a few steps where a frame changes hands).
 //
 // The thread that finds a page not kept claims it (`claim`: its word becomes FILLING), reads it, and tells the threads
 // that wait for it. It never waits while it holds a claim, so the waits end; when its read fails, it gives the pages up
 // and each thread that needs them reads them itself, and reports its own error. Waits are in slices of WAIT_SLICE_MS:
 // WebKit ends a worker only once its wait returns (thread-host.ts).
 //
-// Reads in order are read ahead, as an OS does: a page that follows a kept one, or a file's first, is read with twice the
-// pages that the read before took, at most `ahead`. A page elsewhere is read alone. The threads of a search take a
-// database's blocks in turn, so the read-ahead belongs to the place in the file (AHEAD of the page before), not to a
-// thread. A thread that would wait for a page being read reads the pages after it meanwhile (`readOn`): the more
-// threads wait, the more reads of the Blobs run side by side, which is what makes them fast (Chromium: one worker reads
-// 0.3 GB/s in pieces of 1 MiB, 16 workers 2.2 GB/s in pieces of 8 MiB).
+// Reads in order are read ahead, as an OS does: a page that follows a kept one is read with twice the pages that the
+// read before took, at most MOST_AHEAD, and one that follows a page being read with the most at once. A page elsewhere is
+// read alone, and so is one that was read ahead before and went unused. The threads of a search take a database's blocks
+// in turn, so the read-ahead belongs to the place in the file (AHEAD of the page before), not to a thread. A thread that
+// would wait for a page of a read in order reads the pages after it meanwhile (`readOn`): the more threads wait, the more
+// reads of the Blobs run side by side, which is what makes them fast (Chromium: one worker reads 0.3 GB/s in pieces of
+// 1 MiB, 16 workers 2.2 GB/s in pieces of 8 MiB).
 //
 // Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
-// lately (`frame`, the clock algorithm). A page that is read again after it went shows that more memory would have
+// lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
 // saved the read, if the store had room for all that went since (as Linux decides from its refault distance,
 // mm/workingset.c): the store then keeps a frame more, up to STORE_BYTES. So a search that reads a database once keeps
 // what it kept at its start, and one that reads it for each batch of its queries keeps it all where it fits. A frame's
-// memory is taken when it is first written.
+// memory is taken when it is first written, and goes when the workers of the ended run next collect their garbage. The
+// arrays of the Blobs' reads are left to the collector too: a worker that gives them back at once (`transfer`) makes so
+// little garbage that Chromium kept the store of every run before.
 //
 // The module uses only syntax that Node can run by stripping its types (tests/support/kept-store-worker.ts).
 
@@ -60,17 +63,26 @@ const WAITING = 8;
 const HEAD_INTS = 10;
 // Then the first page of each file and the number of pages, then the pages' words, then the frames' words, then the bytes.
 
-/** A page's word: 0 never kept; this while a thread reads it; the frame plus 1; or -2 less GONE when it went. */
+/**
+ * A page's word: 0 never kept; FILLING while a thread reads it; the frame plus 1; -2 less GONE when it went; UNUSED when it
+ * was read ahead and went before a read used it.
+ */
 const FILLING = -1;
 const COUNT = 0x3fffffff;
+const UNUSED = -3 - COUNT;
 
-/** A frame's words: where its page's word is; the threads that copy from it, or -1 while one takes it; its uses; the pages of its read. */
+/**
+ * A frame's words: where its page's word is; the threads that copy from it, or -1 while one takes it; its uses, or
+ * AHEAD_ONLY for a page read ahead that no read used yet, LOOKED once the clock passed it; the pages of its read.
+ */
 const PAGE = 0;
 const PINS = 1;
 const USES = 2;
 const AHEAD = 3;
 const FRAME_INTS = 4;
 const MOST_USES = 3;
+const AHEAD_ONLY = -1;
+const LOOKED = -2;
 
 /** Reads the bytes `start` to `end` of a file from its Blob, into an array of its own. */
 export type PieceRead = (start: number, end: number) => Uint8Array;
@@ -87,7 +99,7 @@ function layoutOf(files: number, pages: number, frames: number) {
   return { pagesAt, framesAt, ints, bytesAt, bytes: bytesAt + frames * PAGE_BYTES };
 }
 
-/** The largest store of at most `frames` frames that the browser has memory for, at least KEEP_BYTES of them. */
+/** A store of `frames` frames or, where the browser refuses it, of the first half, quarter ... that it grants, KEEP_BYTES at least. */
 function allocate(files: number, pages: number, frames: number, shared: boolean): { buffer: ArrayBuffer | SharedArrayBuffer; frames: number } {
   for (let count = frames; ; count = Math.ceil(count / 2)) {
     const { bytes } = layoutOf(files, pages, count);
@@ -106,15 +118,17 @@ function allocate(files: number, pages: number, frames: number, shared: boolean)
 export function makeStore(sizes: readonly number[], threads: number, shared: boolean, most = STORE_BYTES): ArrayBuffer | SharedArrayBuffer {
   if (!Number.isInteger(threads) || threads < 1) throw new Error(`a run has 1 thread or more, not ${threads}`);
   const pages = sizes.reduce((sum, size) => sum + pagesOf(size), 0);
-  const start = (threads * KEEP_BYTES) / PAGE_BYTES;
-  const { buffer, frames } = allocate(sizes.length, pages, Math.min(pages, Math.max(start, most / PAGE_BYTES)), shared);
+  const own = (threads * KEEP_BYTES) / PAGE_BYTES;
+  const wanted = Math.min(pages, Math.max(own, most / PAGE_BYTES));
+  const { buffer, frames } = allocate(sizes.length, pages, wanted, shared);
+  const start = frames < wanted ? Math.min(own, frames) : own;
   const ints = new Int32Array(buffer, 0, HEAD_INTS + sizes.length + 1);
   ints[FILES] = sizes.length;
   ints[PAGES] = pages;
   ints[FRAMES] = frames;
   ints[LIMIT] = ints[START] = Math.min(frames, start);
   // Eight places of the files are read in order at once at most (LOSAT/src/seqdb/file.rs `IN_ORDER_WINDOWS`).
-  ints[MOST_AHEAD] = Math.min(AHEAD_BYTES, (threads * KEEP_BYTES) / 8) / PAGE_BYTES;
+  ints[MOST_AHEAD] = Math.min(AHEAD_BYTES / PAGE_BYTES, Math.floor(start / 8));
   let first = 0;
   sizes.forEach((size, file) => {
     ints[HEAD_INTS + file] = first;
@@ -164,6 +178,7 @@ export class KeptStore {
   read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
     if (end <= start) return;
     const { ints } = this;
+    if (pagesOf(size) > ints[HEAD_INTS + file + 1]! - ints[HEAD_INTS + file]!) throw new Error("a file is larger than the run's store was made for");
     const first = this.pagesAt + ints[HEAD_INTS + file]!;
     const lastPage = this.lastPages.get(file);
     for (let at = start; at < end; ) {
@@ -174,14 +189,15 @@ export class KeptStore {
         const length = Math.min(end - at, PAGE_BYTES - from);
         if (this.copy(first + page, word, from, length, page !== lastPage, put, at - start)) at += length;
       } else if (word === FILLING) {
-        if (!this.readOn(first, page + 1, size, read)) this.wait(first + page);
+        // A page elsewhere is read alone: nothing shows that the pages after it will be asked for.
+        const alone = page > 0 && this.aheadOf(first, page) === 1;
+        if (alone || !this.readOn(first, page + 1, size, read)) this.wait(first + page);
       } else if (this.claim(first + page)) {
-        const ahead = this.aheadOf(first, page);
+        const ahead = word === UNUSED ? 1 : this.aheadOf(first, page);
         const stop = this.claimTo(first, page + 1, Math.max(pagesOf(end), Math.min(pagesOf(size), page + ahead)));
-        const data = this.fill(first, page, stop, ahead, size, read);
+        const data = this.fill(first, page, stop, pagesOf(end), ahead, size, read);
         const length = Math.min(end - at, data.length - from);
         put(data.subarray(from, from + length), at - start);
-        release(data);
         at += length;
       }
     }
@@ -203,7 +219,7 @@ export class KeptStore {
       // The frame may have got another page before it was pinned.
       if (Atomics.load(ints, pageAt) !== word) return false;
       const uses = Atomics.load(ints, frame + USES);
-      if (used && uses < MOST_USES) Atomics.compareExchange(ints, frame + USES, uses, uses + 1);
+      if (uses < (used ? MOST_USES : 1)) Atomics.compareExchange(ints, frame + USES, uses, Math.max(uses, 0) + 1);
       const start = (word - 1) * PAGE_BYTES + from;
       put(this.bytes.subarray(start, start + length), at);
       return true;
@@ -217,8 +233,8 @@ export class KeptStore {
     const { ints } = this;
     const word = Atomics.load(ints, pageAt);
     if (word > 0 || word === FILLING || Atomics.compareExchange(ints, pageAt, word, FILLING) !== word) return false;
-    if (word !== 0) {
-      // The page was kept: would it still be, with all of the store's frames?
+    if (word !== 0 && word !== UNUSED) {
+      // The page was kept and used: would it still be, with all of the store's frames?
       const since = (Atomics.load(ints, GONE) - (-2 - word)) & COUNT;
       const limit = Atomics.load(ints, LIMIT);
       if (limit < this.frames && since <= this.frames - ints[START]!) Atomics.compareExchange(ints, LIMIT, limit, limit + 1);
@@ -256,15 +272,18 @@ export class KeptStore {
     if (page >= until) return false;
     const stop = this.claimTo(first, page + 1, Math.min(pages, page + this.mostAhead));
     try {
-      release(this.fill(first, page, stop, this.mostAhead, size, read));
+      this.fill(first, page, stop, page, this.mostAhead, size, read);
     } catch {
       return false;
     }
     return true;
   }
 
-  /** Reads the claimed pages `from` to `stop` and keeps them; a page that finds no frame is given up. Returns their bytes. */
-  private fill(first: number, from: number, stop: number, ahead: number, size: number, read: PieceRead): Uint8Array {
+  /**
+   * Reads the claimed pages `from` to `stop`, those before `asked` for the caller's read and the others ahead, and keeps
+   * them; a page that finds no frame is given up. Returns their bytes.
+   */
+  private fill(first: number, from: number, stop: number, asked: number, ahead: number, size: number, read: PieceRead): Uint8Array {
     const { ints } = this;
     let page = from;
     try {
@@ -279,7 +298,7 @@ export class KeptStore {
         this.bytes.set(data.subarray(at, at + PAGE_BYTES), index * PAGE_BYTES);
         const frame = this.framesAt + index * FRAME_INTS;
         Atomics.store(ints, frame + PAGE, first + page);
-        Atomics.store(ints, frame + USES, 1);
+        Atomics.store(ints, frame + USES, page < asked ? 1 : AHEAD_ONLY);
         Atomics.store(ints, frame + AHEAD, ahead);
         // The page's word first: a frame that others may take has its page's word to change.
         Atomics.store(ints, first + page, index + 1);
@@ -312,12 +331,13 @@ export class KeptStore {
       const index = (Atomics.add(ints, HAND, 1) >>> 0) % used;
       const frame = framesAt + index * FRAME_INTS;
       const uses = Atomics.load(ints, frame + USES);
-      if (uses > 0) {
-        Atomics.compareExchange(ints, frame + USES, uses, uses - 1);
+      if (uses !== 0 && uses !== LOOKED) {
+        Atomics.compareExchange(ints, frame + USES, uses, uses > 0 ? uses - 1 : LOOKED);
         continue;
       }
       if (Atomics.load(ints, frame + PAGE) === 0 || Atomics.compareExchange(ints, frame + PINS, 0, -1) !== 0) continue;
-      Atomics.store(ints, Atomics.load(ints, frame + PAGE), -2 - (Atomics.add(ints, GONE, 1) & COUNT));
+      const unused = Atomics.load(ints, frame + USES) < 0;
+      Atomics.store(ints, Atomics.load(ints, frame + PAGE), unused ? UNUSED : -2 - (Atomics.add(ints, GONE, 1) & COUNT));
       return index;
     }
     return -1;
@@ -336,9 +356,4 @@ export class KeptStore {
   private wake(pageAt: number): void {
     if (this.shared) Atomics.notify(this.ints, pageAt);
   }
-}
-
-/** Gives the memory of a Blob's read back now, not when the browser next looks for garbage. */
-function release(data: Uint8Array): void {
-  (data.buffer as { transfer?: (size: number) => ArrayBuffer }).transfer?.(0);
 }

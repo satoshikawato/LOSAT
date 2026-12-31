@@ -2,7 +2,7 @@
 // threads are KeptStores of one buffer on this thread, and worker threads (support/kept-store-worker.ts) where one must be
 // inside its read of the Blob while another reads.
 import { Worker } from 'node:worker_threads';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AHEAD_BYTES, KEEP_BYTES, KeptStore, makeStore, PAGE_BYTES, STORE_BYTES, WAIT_SLICE_MS } from '../src/infra/reactor/kept-store.ts';
 
 const P = PAGE_BYTES;
@@ -128,6 +128,69 @@ for (const shared of [false, true]) {
       expect(t.store.keptBytes).toBe(KEEP_BYTES);
     });
 
+    it('keeps no more than at its start of files read side by side once, one of them seldom, and reads that one no farther ahead than it uses', () => {
+      const sizes = [2400 * P, 200 * P];
+      const t = threadOf(makeStore(sizes, 1, shared), sizes);
+      for (let page = 0; page < 2400; page++) {
+        t.touch(0, page, page + 1);
+        t.touch(1, Math.floor(page / 12), Math.floor(page / 12) + 1);
+      }
+      expect(t.store.keptBytes).toBe(KEEP_BYTES);
+      expect(pagesRead(t.reads.filter(([file]) => file === 0))).toBe(2400);
+      expect(pagesRead(t.reads.filter(([file]) => file === 1))).toBeLessThan(300);
+    });
+
+    it('keeps a page that a thread reads all the time, however often the same thread reads it', () => {
+      const sizes = [2000 * P, P];
+      const t = threadOf(makeStore(sizes, 1, shared), sizes);
+      for (let page = 0; page < 2000; page++) {
+        t.touch(0, page, page + 1);
+        t.touch(1, 0, 1);
+      }
+      expect(pagesRead(t.reads.filter(([file]) => file === 1))).toBeLessThanOrEqual(10);
+    });
+
+    it('goes on where its counters of pages that went and of looks wrap', () => {
+      const sizes = [400 * P];
+      for (const [word, near] of [[6, 0x7fffff80], [6, -0x80], [7, 0x3fffff80], [7, 0x7fffff80], [7, -0x80]] as const) {
+        const buffer = makeStore(sizes, 1, shared, 2 * KEEP_BYTES);
+        new Int32Array(buffer)[word] = near;
+        const t = threadOf(buffer, sizes);
+        for (let pass = 0; pass < 2; pass++) for (let k = 0; k < 200; k++) t.touch(0, (k * 7) % 200, ((k * 7) % 200) + 1);
+        expect(t.store.keptBytes, `word ${word} from ${near}`).toBeGreaterThan(KEEP_BYTES);
+        expect(t.store.keptBytes).toBeLessThanOrEqual(2 * KEEP_BYTES);
+      }
+    });
+
+    it('is smaller where the browser has no memory for all of it, and then reads less far ahead', () => {
+      const name = shared ? 'SharedArrayBuffer' : 'ArrayBuffer';
+      const Real = shared ? SharedArrayBuffer : ArrayBuffer;
+      const sizes = [4000 * P];
+      const under = (limit: number) => {
+        vi.stubGlobal(name, function (length: number) {
+          if (length > limit) throw new RangeError('Array buffer allocation failed');
+          return new Real(length);
+        });
+        try {
+          return makeStore(sizes, 8, shared);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      };
+      const buffer = under(20 * MIB);
+      expect(buffer.byteLength).toBeLessThanOrEqual(20 * MIB);
+      const t = threadOf(buffer, sizes);
+      t.touch(0, 0, 1000);
+      expect(pagesRead(t.reads)).toBeLessThan(1100);
+      expect(Math.max(...t.reads.map(([, from, to]) => to - from))).toBeLessThanOrEqual(buffer.byteLength / P / 8);
+      expect(() => under(MIB)).toThrow('Array buffer allocation failed');
+    });
+
+    it('refuses a file larger than the one that it was made for, whose pages would be the next file\'s', () => {
+      const t = threadOf(makeStore([P, P], 1, shared), [2 * P, P]);
+      expect(() => t.get(0, P, 2 * P)).toThrow("a file is larger than the run's store was made for");
+    });
+
     it('keeps nothing of a read that fails or gives too few bytes, and reads it again', () => {
       const sizes = [10 * P];
       const t = threadOf(makeStore(sizes, 1, shared), sizes);
@@ -207,12 +270,69 @@ describe('the store of a run of several threads', () => {
   });
 });
 
+describe('a thread that another one overtakes', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /**
+   * One read of a thread, once for each of its steps (its calls of Atomics) with all that another thread can do there in
+   * between: it reads so much that every frame which it may take gets another page.
+   */
+  function atEachStep(prepare: (own: ReturnType<typeof threadOf>, other: ReturnType<typeof threadOf>) => void, most: number) {
+    const sizes = [P, 2000 * P];
+    const names = ['load', 'store', 'add', 'sub', 'compareExchange'] as const;
+    const real = Object.fromEntries(names.map((name) => [name, Atomics[name]])) as unknown as Record<string, (...args: unknown[]) => number>;
+    let steps = 0;
+    for (let at = 0; at <= steps; at++) {
+      const buffer = makeStore(sizes, 1, true, most);
+      const [own, other] = [threadOf(buffer, sizes), threadOf(buffer, sizes)];
+      prepare(own, other);
+      let step = 0;
+      let inside = false;
+      for (const name of names) {
+        vi.spyOn(Atomics, name).mockImplementation(((...args: unknown[]) => {
+          if (!inside && step++ === at) {
+            inside = true;
+            for (let page = 0; page < 1000; page += 2) other.touch(1, page, page + 1);
+            inside = false;
+          }
+          return real[name]!(...args);
+        }) as never);
+      }
+      own.get(0, 0, P);
+      steps = Math.max(steps, step);
+      vi.restoreAllMocks();
+      // What the store keeps now is right, on both threads, and it still has its frames.
+      for (const thread of [own, other]) {
+        thread.get(0, 0, P);
+        for (let page = 0; page < 1000; page += 2) thread.touch(1, page, page + 1);
+        thread.get(0, 0, P);
+      }
+      const frames = (buffer.byteLength - most) / P;
+      const words = new Int32Array(buffer, 0, (frames * P) / 4);
+      const pins = Array.from({ length: most / P }, (_, k) => words[10 + sizes.length + 1 + 2001 + 4 * k + 1]);
+      expect(pins.filter((pin) => pin !== 0), `step ${at}`).toEqual([]);
+      if (at > 200) throw new Error('the read does not end');
+    }
+    return steps;
+  }
+
+  it('gets its own bytes where the page goes at any step of its copy', () => {
+    expect(atEachStep((own) => own.get(0, 0, P), KEEP_BYTES)).toBeGreaterThan(5);
+  });
+
+  it('keeps its page right where others take frames at any step of its read, from a full store and from one with room', () => {
+    expect(atEachStep((_, other) => other.touch(1, 0, 400), KEEP_BYTES)).toBeGreaterThan(10);
+    expect(atEachStep((_, other) => other.touch(1, 0, 60), KEEP_BYTES)).toBeGreaterThan(10);
+  });
+});
+
 describe('threads that read at the same time', () => {
   interface Answer {
     readonly reads: Array<[number, number]>;
     readonly right?: boolean;
     readonly error?: string;
     readonly waits: Array<number | undefined>;
+    readonly ended: string[];
   }
   const workers: Worker[] = [];
   afterEach(async () => {
@@ -220,8 +340,7 @@ describe('threads that read at the same time', () => {
   });
 
   /** A run of `count` worker threads on one store, with a gate that a held read opens (0) and waits for (1). */
-  function run(sizes: readonly number[], count: number) {
-    const buffer = makeStore(sizes, count, true) as SharedArrayBuffer;
+  function run(sizes: readonly number[], count: number, buffer = makeStore(sizes, count, true) as SharedArrayBuffer) {
     const words = new Int32Array(new SharedArrayBuffer(8));
     const threads = Array.from({ length: count }, () => {
       const worker = new Worker(new URL('./support/kept-store-worker.ts', import.meta.url), { workerData: { buffer, gate: words.buffer } });
@@ -229,7 +348,8 @@ describe('threads that read at the same time', () => {
       const answers: Answer[] = [];
       worker.on('message', (answer: Answer) => answers.push(answer));
       const ask = (file: number, start: number, end: number, more: { hold?: boolean; fail?: boolean } = {}) => worker.postMessage({ file, size: sizes[file], start, end, ...more });
-      return { ask, answers };
+      const race = (more: { sizes: readonly number[]; count: number; seed: number }) => worker.postMessage({ race: more });
+      return { ask, race, answers };
     });
     return {
       threads,
@@ -267,6 +387,8 @@ describe('threads that read at the same time', () => {
     expect(b!.answers).toMatchObject([{ reads: [], right: true }]);
     expect(b!.answers[0]!.waits.length).toBeGreaterThanOrEqual(2);
     expect(b!.answers[0]!.waits.every((timeout) => timeout === WAIT_SLICE_MS || timeout === 1)).toBe(true);
+    // The reader woke it: it did not wait its slice out.
+    expect(b!.answers[0]!.ended.at(-1)).toBe('ok');
     expect(store.waiting).toBe(0);
   });
 
@@ -280,6 +402,7 @@ describe('threads that read at the same time', () => {
     await until(() => expect([a!.answers.length, b!.answers.length]).toEqual([1, 1]));
     expect(a!.answers).toMatchObject([{ reads: [[0, P]], error: 'Error: the file changed' }]);
     expect(b!.answers).toMatchObject([{ reads: [[0, P]], right: true }]);
+    expect(b!.answers[0]!.ended.at(-1)).toBe('ok');
   });
 
   it('a thread that would wait reads the pages after those being read, then waits', async () => {
@@ -310,4 +433,23 @@ describe('threads that read at the same time', () => {
     expect(c!.answers[0]).toMatchObject({ right: true });
     expect(c!.answers[0]!.reads[0]![0]).toBe(2 * P);
   });
+
+  it('a thread that waits for a page read alone reads nothing after it', async () => {
+    const { threads: [a, b], store, held, letGo } = run([100 * P], 2);
+    a!.ask(0, 50 * P, 50 * P + 10, { hold: true });
+    await held();
+    b!.ask(0, 50 * P + 5, 50 * P + 10);
+    await until(() => expect(store.waiting).toBe(1));
+    letGo();
+    await until(() => expect(b!.answers.length).toBe(1));
+    expect(b!.answers).toMatchObject([{ reads: [], right: true }]);
+  });
+
+  it('gives every thread its bytes, in turn and here and there, in a store with room for few of them', async () => {
+    const sizes = [90 * MIB + 12_345, 3 * MIB + 1, P, 0, 40 * MIB].filter((size) => size > 0);
+    const { threads, store } = run(sizes, 8, makeStore(sizes, 1, true, 2 * KEEP_BYTES) as SharedArrayBuffer);
+    threads.forEach((thread, k) => thread.race({ sizes, count: 1500, seed: 1000 + k }));
+    await expect.poll(() => threads.map(({ answers }) => answers[0]), { timeout: 60_000, interval: 20 }).toEqual(threads.map(() => ({ wrong: 0 })));
+    expect(store.waiting).toBe(0);
+  }, 90_000);
 });

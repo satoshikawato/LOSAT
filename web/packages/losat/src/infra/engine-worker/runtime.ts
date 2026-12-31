@@ -50,7 +50,7 @@ import { sha256Hex } from '../digest.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
 import { InputShare } from '../reactor/input-share.js';
 import { instantiateSerial, instantiateThreadedMain, type ReactorInstance } from '../reactor/instance.js';
-import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
+import { KEEP_BYTES, RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
 import { RunOutputWriter } from '../run-output/writer.js';
 import { PieceSource } from '../reactor/input-source.js';
@@ -290,7 +290,8 @@ export class EngineRuntime {
     const use = loaded.path === 'threaded' ? this.options.use : undefined;
     try {
       return inUse(use, () => {
-        loaded.directory.open(request.files ?? []);
+        // The check reads no more of the files than their registry files: no large store for them.
+        loaded.directory.open(request.files ?? [], { keep: KEEP_BYTES });
         loaded.instance.wasi.clear();
         return abi.validateTool(request.argv);
       });

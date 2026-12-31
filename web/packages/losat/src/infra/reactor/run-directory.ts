@@ -15,7 +15,7 @@
 // the reads took are kept for the run's next reads, and files read in order are read ahead, as an OS does both
 // (kept-store.ts): a read of a Blob costs about a millisecond up to 64 KiB, and a search reads the same places of a
 // database from all of its threads, and again for each batch of its queries. The store is made at `open`,
-// given to each thread with its start (`take`) and freed with the run; the bytes that it holds go straight into the
+// given to each thread with its start (`take`) and let go with the run; the bytes that it holds go straight into the
 // caller's destination (the guest's vectors, `readInto`), with no copy of a read in between. The Node hosts of LOSAT's
 // tests give the engine the same view from the OS (LOSAT/tests/wasi_thread_worker.js,
 // `preopens: { "/work": directory }`).
@@ -368,7 +368,7 @@ export class RunDirectory {
    * kept bytes that an earlier run left (the Engine worker, before a run's first call into the instance, while no thread
    * of the instance runs; `open([])` once the run has ended keeps nothing). Two files of one path are an error. `writable` makes it a tool run's directory, which only an instance of its own table (the
    * serial one) may have. `blastdb`: the `BLASTDB` of the run's command (`blastdb`), folders of `files`; none without it.
-   * `threads`: the run's threads (its `-num_threads` on the threaded instance), for which the store is made; 1 without it. `share`: the share of the run's input that it has read (input-share.ts), which the reads of this directory
+   * `threads`: the run's threads (its `-num_threads` on the threaded instance), for which the store is made; 1 without it. `keep`: the most bytes that the store may keep, for a run that reads little (at least KEEP_BYTES for each thread; STORE_BYTES without it). `share`: the share of the run's input that it has read (input-share.ts), which the reads of this directory
    * are told to (a tool's run: the reads of a search's other threads do not come here). `give`: takes the files that a
    * writable directory's run writes, each frame of bytes the receiver's own (it may move the buffer): those of a large file
    * while the run goes on, the rest with `giveWritten`.
@@ -380,6 +380,7 @@ export class RunDirectory {
       readonly blastdb?: string;
       readonly threads?: number;
       readonly share?: InputShare;
+      readonly keep?: number;
       readonly give?: (frame: DirectoryFrame) => void;
     } = {},
   ): void {
@@ -388,7 +389,7 @@ export class RunDirectory {
     if (writable && shared) {
       throw new Error("a directory whose descriptors the instance's threads share is read-only: a tool runs on the serial instance");
     }
-    this.take(files, files.length === 0 ? undefined : makeStore(files.map(({ file }) => file.size), options.threads ?? 1, shared));
+    this.take(files, files.length === 0 ? undefined : makeStore(files.map(({ file }) => file.size), options.threads ?? 1, shared, options.keep));
     this.searchFolders = options.blastdb;
     this.share = options.share;
     this.give = writable ? options.give : undefined;

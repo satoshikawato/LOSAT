@@ -422,7 +422,6 @@ pub(super) struct LiveBatch {
     pub(super) searched_end: usize,
     pub(super) input: Vec<FastaRecord>,
     pub(super) cut: Option<Vec<FastaRecord>>,
-    pub(super) input_lengths: Vec<usize>,
     /// Whether the `-query_loc` range skips each input record of the batch
     /// (`QueryInput::skipped`, as `query_input_of` sets it for a store read in parts).
     pub(super) skipped: Vec<bool>,
@@ -466,7 +465,6 @@ impl LiveState {
         let searched_start = self.read_searched;
         let mut input = Vec::new();
         let mut cut = self.range.is_some().then(Vec::new);
-        let mut input_lengths = Vec::new();
         let mut skipped = Vec::new();
         let mut searched_lengths = Vec::new();
         let mut placements = Vec::new();
@@ -499,7 +497,6 @@ impl LiveState {
             let ordinal = self.read_input;
             self.read_input += 1;
             let length = record.sequence.len();
-            input_lengths.push(length);
             // A record that `-query_loc` skips counts nothing (`cut_queries`).
             let searched = match &self.range {
                 Some(range) => match searched_letters(range, length) {
@@ -541,7 +538,6 @@ impl LiveState {
             searched_end: self.read_searched,
             input,
             cut,
-            input_lengths,
             skipped,
             searched_lengths,
             placements: Placements(placements),

@@ -237,7 +237,6 @@ fn check_live_batches(
     assert!(!queries.is_empty_input(false), "{path:?}");
     let mut all_input = Vec::new();
     let mut all_searched = Vec::new();
-    let mut all_input_lengths = Vec::new();
     let mut all_skipped = Vec::new();
     let mut all_searched_lengths = Vec::new();
     let mut all_ordinals = Vec::new();
@@ -256,7 +255,6 @@ fn check_live_batches(
             batch.searched_start + batch.searched_lengths.len()
         );
         assert_eq!(batch.skipped.len(), batch.input.len(), "{path:?}");
-        all_input_lengths.extend_from_slice(&batch.input_lengths);
         all_skipped.extend_from_slice(&batch.skipped);
         all_searched_lengths.extend_from_slice(&batch.searched_lengths);
         all_ordinals.extend_from_slice(&batch.ordinals);
@@ -271,7 +269,6 @@ fn check_live_batches(
     }
     assert_eq!(all_input, old.records, "{path:?}");
     assert_eq!(all_searched, searched_old, "{path:?}");
-    assert_eq!(all_input_lengths, expected_input.input_lengths, "{path:?}");
     assert_eq!(all_skipped, expected_input.skipped, "{path:?}");
     let expected_searched_lengths: Vec<usize> =
         searched_old.iter().map(|r| r.seq().len()).collect();

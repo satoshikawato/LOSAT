@@ -2853,6 +2853,17 @@ fn an_alias_file_that_names_its_own_volume_opens_in_its_folder_only() {
         recursive(read("x").unwrap_err());
         recursive(removed("x").unwrap_err());
     }
+    // A session's record holds the entry's own spelling: a link in it turned elsewhere is a change.
+    write("more.pal", "../link/more other");
+    let record = std::sync::Arc::new(crate::utils::files_read::FilesRead::default());
+    let run = crate::utils::files_read::enter(Some(record.clone()));
+    assert_eq!(read("x").unwrap(), plain);
+    drop(run);
+    assert!(!record.changed());
+    std::fs::remove_file(root.join("link")).unwrap();
+    std::os::unix::fs::symlink("away", root.join("link")).unwrap();
+    assert!(record.changed());
+
     write("more.pal", "b");
     write("b.pal", "./more other");
     recursive(read("x").unwrap_err());

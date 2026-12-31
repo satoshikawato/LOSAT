@@ -415,8 +415,8 @@ authoritative, current guidance for agent behavior in LOSAT.
   days and in two full-set platform-checks runs (push to `main`, weekly or dispatch) in which every
   `outputs (<id>)` job and the cross-platform compare passed and no `cargo test (<id>)` job failed.
   One that became `always` counts from that change: its always-on form has to reach `main`. Each
-  promotion to `main` is followed by one round, which no release waits for (Owner, 2026-12-31);
-  `python3 scripts/graduation_round.py` lists the switches that are due.
+  promotion to `main` is followed by one round (Owner, 2026-12-31); `python3
+  scripts/graduation_round.py` lists the switches that are due.
   Graduation removes the variable and the tests' `=0` arms; an always-on switch also loses its
   previous code; a conditional or platform switch keeps its rule and fallback and moves to
   `GRADUATED` (its `x_reach!` marks and TSV row stay).

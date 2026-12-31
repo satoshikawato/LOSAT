@@ -1991,7 +1991,7 @@ impl XUnitOrder {
             place[at] = groups;
             groups += 1;
         }
-        if units % groups != 0 {
+        if !units.is_multiple_of(groups) {
             return unit_order;
         }
         Self {

@@ -1,4 +1,4 @@
-<!-- description: See how LOSAT keeps NCBI BLAST+ output identical with SIMD, word-hit scanning, HSP indexing, and block DB reads instead of mmap, plus where it is not ahead. -->
+<!-- description: See why LOSAT is faster and uses less memory than NCBI BLAST+ with the same alignments. It explains SIMD, indexing, block reads, and where LOSAT is not ahead. -->
 
 # Why LOSAT is faster and uses less memory
 

@@ -1,4 +1,4 @@
-<!-- description: Scan nucleotide contigs or genomes in six reading frames against CDD profile databases with LOSAT rpstblastn, genetic code options, and -outfmt 11 output. -->
+<!-- description: Detect conserved domains in six-frame translated contigs or genomes against CDD profiles with LOSAT rpstblastn, -query_gencode, and -outfmt 11 archives. -->
 
 # rpstblastn
 

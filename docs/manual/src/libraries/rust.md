@@ -1,4 +1,4 @@
-<!-- description: Embed BLAST searches and tools in Rust with the LOSAT crate (losat::api): streaming reports, typed HSP records, sessions, and low-memory packed records. -->
+<!-- description: Run BLAST searches and tools directly in Rust with the LOSAT crate (losat::api): FASTA or BLAST databases, streaming reports, query batches, and typed HSPs. -->
 
 # Rust (`losat`)
 

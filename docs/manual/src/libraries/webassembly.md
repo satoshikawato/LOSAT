@@ -1,4 +1,4 @@
-<!-- description: Use LOSAT in WebAssembly via WASI losat.wasm modules in Node.js or the browser losat npm package, including cross-origin isolation for threaded BLAST runs. -->
+<!-- description: Run LOSAT BLAST in WebAssembly via WASI losat.wasm in Node.js or the repository-built browser package (not on npm), with cross-origin setup for threads. -->
 
 # WebAssembly and Browser
 

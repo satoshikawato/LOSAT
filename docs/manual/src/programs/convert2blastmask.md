@@ -1,4 +1,4 @@
-<!-- description: Turn lowercase-masked FASTA or interval lists into ASN.1 or XML mask files for makeblastdb -mask_data using LOSAT convert2blastmask. -->
+<!-- description: Convert lowercase-masked FASTA or interval records into ASN.1 masks for makeblastdb -mask_data with LOSAT convert2blastmask; also outputs XML or intervals. -->
 
 # convert2blastmask
 

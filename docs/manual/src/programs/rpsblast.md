@@ -1,4 +1,4 @@
-<!-- description: Search proteins against CDD or custom PSSM profile databases with LOSAT rpsblast, composition-based statistics, multi-volume threading, and rpsbproc archives. -->
+<!-- description: Find conserved domains in protein queries against CDD or custom PSSMs with LOSAT rpsblast (RPS-BLAST), composition stats, threading, and rpsbproc archives. -->
 
 # rpsblast
 

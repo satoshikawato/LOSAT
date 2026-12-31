@@ -1,4 +1,4 @@
-<!-- description: LOSAT deltablast searches cdd_delta (-rpsdb) domains to build a round-1 protein PSSM, then runs BLAST rounds with -show_domain_hits and iterative options. -->
+<!-- description: Find distant protein homologs with LOSAT deltablast (DELTA-BLAST) using cdd_delta (-rpsdb) domain PSSMs, -num_iterations rounds, and -show_domain_hits. -->
 
 # deltablast
 

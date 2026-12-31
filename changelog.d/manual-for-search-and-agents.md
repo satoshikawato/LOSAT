@@ -1,0 +1,1 @@
+- Manual: each page now has its own description in search results, and a new page [For AI agents](docs/manual/src/ai-agents.md) summarizes install commands, BLAST+ command-line usage, refused options, and a short `pylosat` example.

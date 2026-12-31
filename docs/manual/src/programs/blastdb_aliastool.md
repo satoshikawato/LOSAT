@@ -1,4 +1,4 @@
-<!-- description: Create BLAST database alias files to combine or subset volumes and convert GI or seqid text lists to binary format with LOSAT blastdb_aliastool. -->
+<!-- description: Combine BLAST databases or limit one to GI, seqid, or taxid lists using alias files, and convert GI or seqid lists to binary, with LOSAT blastdb_aliastool. -->
 
 # blastdb_aliastool
 

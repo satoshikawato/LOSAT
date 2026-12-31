@@ -1,4 +1,4 @@
-<!-- description: Compare LOSAT and NCBI BLAST+ speed, -num_threads scaling, and peak or private memory, including hard memory limits, core_nt, and out-of-memory advice. -->
+<!-- description: Compare LOSAT and NCBI BLAST+ speed, -num_threads scaling, and peak memory on core_nt and published tools, plus DIAMOND, MMseqs2, and out-of-memory advice. -->
 
 # Threads, speed and memory
 

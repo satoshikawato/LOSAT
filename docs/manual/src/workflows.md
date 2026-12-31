@@ -1,4 +1,4 @@
-<!-- description: Run practical LOSAT BLAST workflows for 16S megablast read search, Swiss-Prot annotation, PSI-BLAST, CDD domains, masking, and comparing pipelines. -->
+<!-- description: Run practical LOSAT BLAST workflows for 16S megablast search, Swiss-Prot annotation, tblastx, PSI-BLAST, CDD domains, database masking, and existing tools. -->
 
 # Common workflows
 

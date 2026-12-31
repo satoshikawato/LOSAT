@@ -1,4 +1,4 @@
-<!-- description: Fix LOSAT startup and runtime errors: Linux glibc, Windows DLLs, pylosat install, shim conflicts, missing BLAST databases, macOS blocks, WASI, and memory. -->
+<!-- description: Fix common LOSAT errors: unsupported options, missing BLAST databases, shim conflicts, compressed inputs, macOS blocks, Windows shims, and WASI host issues. -->
 
 # Troubleshooting
 

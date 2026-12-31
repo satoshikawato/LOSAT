@@ -1,4 +1,4 @@
-<!-- description: Use version 4 and 5 BLAST databases in LOSAT: NCBI downloads like swissprot, alias files, BLASTDB search paths, taxdb taxonomy filters, and database masks. -->
+<!-- description: Use version 4 and 5 BLAST databases in LOSAT: NCBI downloads like swissprot, aliases, BLASTDB paths, taxdb names, -taxids filters, and database masks. -->
 
 # BLAST databases
 

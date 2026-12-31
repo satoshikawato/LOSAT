@@ -1,4 +1,4 @@
-<!-- description: Upgrade from the first LOSAT release: switch to the losat binary and single-dash NCBI BLAST+ options, see which blastn runs to repeat, and review new tools. -->
+<!-- description: Upgrade from the first LOSAT release: call losat instead of LOSAT; single-dash options still work. See added programs, BLAST databases, speed, and memory. -->
 
 # Coming from LOSAT v0.1.0
 

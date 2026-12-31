@@ -1,4 +1,4 @@
-<!-- description: Run iterative protein BLAST searches with LOSAT psiblast across rounds, saved PSSM checkpoints (-in_pssm, -out_pssm), -in_msa alignments, and PHI-BLAST. -->
+<!-- description: LOSAT psiblast finds distant protein homologs with iterative PSI-BLAST searches, saved PSSM checkpoints (-in_pssm, -out_pssm), -in_msa input, and PHI-BLAST. -->
 
 # psiblast
 

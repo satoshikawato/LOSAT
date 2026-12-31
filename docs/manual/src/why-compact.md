@@ -1,4 +1,4 @@
-<!-- description: LOSAT fits all 22 BLAST programs into one executable instead of 20 separate binaries by storing shared code once. See code layouts and download sizes. -->
+<!-- description: See why LOSAT puts its 22 programs in one small executable while NCBI BLAST+ ships 20 of them separately. Compare shared code layouts and download sizes. -->
 
 # Why LOSAT is one small file
 

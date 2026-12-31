@@ -279,7 +279,7 @@ pub struct Batches<'a> {
     log_end_due: bool,
     /// The call's application start, which the batches share.
     start: CallStart<'a>,
-    /// The `-logfile` target of the batches' run messages (tblastx's).
+    /// The `-logfile` target of the batches' run messages (tblastx's, rpsblast's).
     log: RunLog,
     /// What the start wrote, which comes with the first batch.
     start_messages: Vec<u8>,
@@ -297,8 +297,8 @@ pub struct Batches<'a> {
 /// Searches the queries one of NCBI's query batches at a time and returns the batches as an
 /// iterator; the search happens in the iterator's `next`. The batches are those of the command
 /// line (by default 10,000 letters for BLASTP and RPSBLAST, 20,000 for TBLASTN, 10,002 for BLASTX
-/// and TBLASTX, and for BLASTN a size that follows the extensions of the batch before), so the records of the
-/// batches, one after the other, are those of `run_collect` with a tabular format: the same HSPs,
+/// and TBLASTX, and for BLASTN a size that follows the extensions of the batch before), so the
+/// records of the batches, one after the other, are those of `run_collect` with a tabular format: the same HSPs,
 /// statistics, search messages and diagnostics, except that a later call does not see the queries
 /// of the calls before, so it refuses a `-subject` record found as one of them (`-parse_deflines`,
 /// line RG-XT item X7-6).
@@ -813,8 +813,8 @@ impl Batches<'_> {
         let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
         let mut report = io::sink();
         // The batch's messages are gathered, so that a later batch's repeat of the run's own
-        // messages is cut before they go where the run's messages go (`RunLog::route`: tblastx's
-        // `-logfile` file), on the way of a failure too.
+        // messages is cut before they go where the run's messages go (`RunLog::route`: the
+        // `-logfile` file of tblastx and rpsblast), on the way of a failure too.
         let result = {
             let mut on_hits = |hits| collected.push(hits);
             let mut sink = self.log.sink(&mut diagnostics, false);

@@ -329,7 +329,10 @@ fn every_format_is_the_command_lines() {
             // No hits.
             ("w25.faa", &["-evalue", "1e-200"]),
         ] {
-            Case::new(query, databases.name(db), options).check_formats(FORMATS);
+            let case = Case::new(query, databases.name(db), options);
+            let hits = case.cli("6", &[]).stdout;
+            assert_eq!(hits.is_empty(), query == "w25.faa", "{}", case.context());
+            case.check_formats(FORMATS);
         }
     }
     Case::new(
@@ -553,6 +556,42 @@ fn the_batches_child() {
     // Every batch checks the database's frequency ratios: the warning comes once.
     databases.remove("rps_mini.freq");
     check_batches(&Case::new("mask.faa", databases.name("rps_mini"), &[]));
+
+    // The lines of an alias file's id list.
+    let listed = Case::new(
+        "../../db_search/delta/q_three.faa",
+        tests("db_search/idlist/dt_sqff"),
+        &["-evalue", "1e-10"],
+    );
+    check_batches(&listed);
+    let lines = String::from_utf8(listed.cli("6", &[]).stderr).unwrap();
+    assert!(lines.contains("is not a valid seqid string"), "{lines}");
+
+    // A sequence file that the search meets at its first hit there, in a later batch.
+    databases.remove("rps_mini3v.01.psq");
+    let case = Case::new("q40.faa", databases.name("rps_mini3v"), &[]);
+    let context = case.context();
+    let error = case.check_failure("6");
+    let (records, search) = case.read();
+    let query = case.query_path();
+    let inputs = records.database(&case.db).named(&query, "ignored");
+    let whole = run_collect_written(&search, inputs, &["6"]).err().unwrap();
+    let mut batches = run_batches(&search, inputs).unwrap();
+    let (mut searched, mut diagnostics) = (0, Vec::new());
+    let failed = loop {
+        match batches.next().expect("the batches end without the error") {
+            Ok(batch) => {
+                searched += 1;
+                diagnostics.extend(batch.diagnostics);
+            }
+            Err(failed) => break failed,
+        }
+    };
+    assert!(searched > 0, "{context}: the first batch fails");
+    assert_eq!(failed.to_string(), error.to_string(), "{context}");
+    diagnostics.extend(batches.failed_diagnostics());
+    assert_eq!(diagnostics, whole.diagnostics, "{context}");
+    assert!(batches.next().is_none(), "{context}");
 }
 
 /// The batches of `run_batches`, one after the other, are the whole search.
@@ -629,8 +668,8 @@ fn the_side_files_are_the_command_lines() {
 }
 
 /// A database without frequency ratios is searched without composition-based statistics, with the
-/// command line's warning, once also where a call searches twice; the damaged and missing
-/// databases are its errors.
+/// command line's warning, once also where a call searches twice; the cut and missing files are its
+/// errors.
 #[test]
 fn an_incomplete_database_is_the_command_lines() {
     let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
@@ -640,9 +679,58 @@ fn an_incomplete_database_is_the_command_lines() {
     assert!(warning.contains("no freq ratios"), "{warning}");
     case.check_formats(&["0", "6 qseqid nident", "8", "5", "6"]);
 
+    let case = Case::new("mask.faa", databases.name("rps_mini3v"), &[]);
+    for file in ["rps_mini3v.01.loo", "rps_mini3v.01.rps"] {
+        let path = databases.0.join(file);
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        case.check_failure("6");
+        std::fs::write(&path, whole).unwrap();
+    }
     databases.remove("rps_mini3v.01.rps");
-    Case::new("mask.faa", databases.name("rps_mini3v"), &[]).check_failure("6");
+    case.check_failure("6");
     Case::new("mask.faa", databases.name("nosuch"), &[]).check_failure("6");
+}
+
+/// `-logfile` takes the messages and the error of the run, as on the command line; the call's
+/// diagnostics have what is left for the standard error.
+#[test]
+fn the_messages_follow_the_logfile() {
+    let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
+    databases.remove("rps_mini.freq");
+    databases.remove("rps_mini3v.01.rps");
+    let log = databases.0.join("log.txt");
+    let options = ["-logfile", log.to_str().unwrap()];
+    let taken = || {
+        let text = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(&log).unwrap();
+        text
+    };
+    for (db, expected) in [("rps_mini", "no freq ratios"), ("rps_mini3v", "rps_mini3v")] {
+        let case = Case::new("mask.faa", databases.name(db), &options);
+        let cli = case.cli("6", &[]);
+        let cli_log = taken();
+        assert_eq!(cli.status.success(), db == "rps_mini");
+        assert!(cli_log.contains(expected), "{db}: {cli_log}");
+        let (records, search) = case.read();
+        let query = case.query_path();
+        let inputs = records.database(&case.db).named(&query, "ignored");
+        let (report, diagnostics) = match run_collect_written(&search, inputs, &["6"]) {
+            Ok(mut outcome) => (outcome.reports.remove(0).bytes, outcome.diagnostics),
+            Err(mut failed) => {
+                let error = failed.error.to_string();
+                assert!(cli_log.contains(&error), "{error} against {cli_log}");
+                (failed.reports.remove(0).bytes, failed.diagnostics)
+            }
+        };
+        assert_eq!(taken(), cli_log, "{db}");
+        assert!(report == cli.stdout, "{db}");
+        assert_eq!(
+            String::from_utf8_lossy(&diagnostics),
+            String::from_utf8_lossy(&cli.stderr),
+            "{db}"
+        );
+    }
 }
 
 /// The calls of a session (`open_session`) over the one open database are one-shot calls: the

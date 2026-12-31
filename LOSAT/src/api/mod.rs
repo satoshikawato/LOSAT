@@ -145,8 +145,8 @@
 //!   `ARCHIVE_FORMAT`, ...) as the command line does, of a database or of records.
 //! - The start's messages about the registry files go where the command line writes them (the
 //!   call's diagnostics stand for its standard error), `-logfile`'s file gets what the command line
-//!   writes there (with tblastx, the messages and the errors of its run too), and a start that ends
-//!   the command line's program is an [`Error::Search`] with its text. The registry and environment
+//!   writes there (with tblastx and rpsblast, the messages and the errors of its run too, which are
+//!   then not in the call's diagnostics), and a start that ends the command line's program is an [`Error::Search`] with its text. The registry and environment
 //!   settings that the command line refuses after its start (an entry or a variable that LOSAT does
 //!   not take) are the call's [`Error::Search`]
 //!   then, with the command line's text after `Error: `, whatever the call's inputs. With `-dryrun`

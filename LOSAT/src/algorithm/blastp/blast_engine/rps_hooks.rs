@@ -1,6 +1,5 @@
 //! The stages of an rpsblast search (series PR, item PS11a) that differ from blastp's, called
-//! once per run from `search_cli` and `run_call` when the search is RPS-BLAST's
-//! (`ResolvedBlastpArgs::rps_search`): the check of the database's frequency ratios, the queries'
+//! by its driver when the search is RPS-BLAST's (`ResolvedBlastpArgs::rps_search`): the check of the database's frequency ratios, the queries'
 //! contexts, and the whole RPS search (`algorithm::rps_search`) into the final hit lists, whose
 //! subjects are the profiles' consensus sequences of the database. blastp's driver does the rest
 //! (the query batches, the database's statistics, the reports). Every function is out of line

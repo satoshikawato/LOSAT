@@ -2486,9 +2486,10 @@ fn no_alignment_sets(
 /// Whether an RPS search of `app` counts the identities of its HSPs again for the report `outfmt`
 /// (a `-outfmt` value): not for a custom table, whose writer counts on the rows itself, nor for the
 /// Seq-aligns as they are (outfmt 8, 9, 11 and 12, `ReportFormat::writes_seqaligns`), whose
-/// `num_ident` is the traceback's count. A search counts once for all its reports
-/// (`PrelimRun::rps_recount_identities`), so the library searches the formats of the two answers
-/// apart (`api::run::searches`).
+/// `num_ident` is the traceback's count, nor for the organism report (outfmt 18), which shows none.
+/// A search counts once for all its reports (`PrelimRun::rps_recount_identities`), so the library
+/// searches the formats of the two answers apart (`api::run::call_groups`; 11 and 18 have a search
+/// of their own by `BlastpApp::list_cut`).
 pub(crate) fn rps_counts_again(app: BlastpApp, outfmt: impl AsRef<[u8]>) -> bool {
     use crate::blastinput::app::{parse_formatting_string, ReportFormat};
     let outfmt = outfmt.as_ref();

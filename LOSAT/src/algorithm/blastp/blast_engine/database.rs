@@ -208,9 +208,8 @@ impl SearchDatabase for BlastpDatabase {
         &mut self.taxdb
     }
 
-    /// `program` is the opening's, and so is `rps_units`: the options that it reads are those of the
-    /// run's one search, and the units come from the numbers of `db`, which later searches read
-    /// alike. `rps_state` is made again (a later search maps and checks the profile files again, so
+    /// `program` is the opening's. `rps_units` needs nothing here: each search puts in units of its
+    /// own options (`open_search_database`: `rps_hooks::with_units`). `rps_state` is made again (a later search maps and checks the profile files again, so
     /// nothing of them is held), and so are the records of the block search's calls before
     /// (`finds_before`, `shown_before`), which are one search's, also in a later query batch of the
     /// run, as the records of its loads are (`shared::TaxdbRun::begin_search`).

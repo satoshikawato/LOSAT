@@ -1461,8 +1461,9 @@ fn write_tabular_rows<const RPS: bool>(
             }
         }
     }
-    // rpsblast's formatter has no matrix (`RPS_FORMATTER_MATRIX`). deltablast's formatter, which also writes the domain sections of `-show_domain_hits`, has
-    // deltablast's `-matrix` (`formatter_app`).
+    // rpsblast's formatter has no matrix (`RPS_FORMATTER_MATRIX`). deltablast's formatter, which
+    // also writes the domain sections of `-show_domain_hits`, has deltablast's `-matrix`
+    // (`formatter_app`).
     //
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     let table = TabularWriter::new(

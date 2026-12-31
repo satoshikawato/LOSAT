@@ -83,8 +83,8 @@ pub(super) struct PrelimRun<'a> {
     /// where every searched batch is split into chunks without a valid context.
     pub(super) reads: bool,
     /// rpsblast: whether the engine counts each HSP's identities again for the reports
-    /// (`rps_hooks::RpsSearchRun::recount_identities`), decided from the reports that the call's
-    /// formats are (`call_setup::requested_reports`): none is a custom table.
+    /// (`rps_hooks::RpsSearchRun::recount_identities`): the answer of the search's formats
+    /// (`rps_counts_again`), which is one for all of them (`api::run::call_groups`).
     pub(super) rps_recount_identities: bool,
     // The subjects, the query blocks and the queries' contexts.
     pub(super) database: Option<&'a database::BlastpDatabase>,

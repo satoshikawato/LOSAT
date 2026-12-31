@@ -68,15 +68,37 @@ fn rpsblast_searches_its_two_identity_counts_apart() {
             .iter()
             .map(|format| format.split(' ').next().unwrap().parse().unwrap())
             .collect();
-        split_by_identities(&command, formats, search_groups(&command, &numbers, None))
+        call_groups(&command, formats, &numbers)
     };
     let again = [
-        "0", "1", "2", "3", "4", "5", "6", "7", "13", "14", "15", "16", "18",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        // A delimiter with the default fields: outfmt 7 (`TabularSpec::of_app`).
+        "7 delim=, std",
+        "13",
+        "14",
+        "15",
+        "16",
     ];
     let all = |formats: &[&str]| vec![(0..formats.len()).collect::<Vec<usize>>()];
     assert_eq!(groups(Program::Rpsblast, &[], &again), all(&again));
-    let kept = ["6 qseqid", "7 delim=, std", "8", "9", "10", "12", "20"];
+    let kept = ["6 qseqid", "7 std qseq", "8", "9", "10", "12", "20"];
     assert_eq!(groups(Program::Rpsblast, &[], &kept), all(&kept));
+    // The archive and the organism report keep the uncut hit lists (`BlastpApp::list_cut`).
+    assert_eq!(
+        groups(Program::Rpsblast, &[], &["18", "11"]),
+        vec![vec![0, 1]]
+    );
+    assert_eq!(
+        groups(Program::Rpsblast, &[], &["0", "8", "11", "18"]),
+        vec![vec![0], vec![1], vec![2, 3]]
+    );
     // The first format's search comes first, each in the call's order.
     let mixed = ["8", "0", "6 qseqid", "6"];
     assert_eq!(

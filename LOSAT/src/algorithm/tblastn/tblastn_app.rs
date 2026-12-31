@@ -341,8 +341,8 @@ impl TblastnArgs {
         use crate::blastinput::seq_range;
         let mut args = self;
         // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
-        // run. A query that the scope finds a `-subject` record by is resolved once the queries
-        // are read (`resolve_subject_finds`, line RG-XT item X7-6), not refused at its read.
+        // run. The ids of the `-subject` records and of the queries that the readers read, one
+        // scope's.
         args.id_scope = args
             .parse_deflines
             .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
@@ -1080,7 +1080,6 @@ fn search_cli(
             resolved,
             &psi,
             &[choice.number],
-            args.id_scope.as_deref(),
             subjects,
             subject_placements,
             x_subject_stores,
@@ -1173,18 +1172,15 @@ fn search_cli(
 /// subject without letters) and the XInclude formats without a file, as for a FASTA query
 /// (`before_prolog`, `ReportOutputs::xinclude_check`).
 ///
-/// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`); with
-/// `-parse_deflines` its ids join `scope`, the scope of the `-subject` records (`IdScope::
-/// add_record`; NCBI BLAST+ 2.17.0 fails on a subject with the query's id), and the database's
-/// sequences are checked as for a FASTA query (`QueryScopes`). The library's observer receives it
-/// (`FormatObserver::pssm_query`).
+/// The query is the PSSM's Bioseq as the reports show it (`PsiSearch::query_record`); a subject
+/// with its id is written as itself, where NCBI BLAST+ 2.17.0 fails (`PD-LOSAT-NCBI-DEFECTS`). The
+/// library's observer receives it (`FormatObserver::pssm_query`).
 #[allow(clippy::too_many_arguments)]
 fn search_pssm_query(
     args: &TblastnArgs,
     resolved: ResolvedTblastnArgs,
     psi: &crate::algorithm::pssm_search::PsiSearch,
     outfmts: &[i32],
-    scope: Option<&crate::seqid::id_scope::IdScope>,
     subjects: &[FastaRecord],
     subject_placements: &crate::blastinput::seq_range::Placements,
     // EXPERIMENT (LOSAT_X_TBNSTORE): the subjects' letters, packed (the records keep none).
@@ -1200,11 +1196,7 @@ fn search_pssm_query(
     if !outfmts.is_empty() && outputs.xinclude_check(args.out.as_deref()).is_ok() {
         super::in_pssm::check_limits(args, &resolved, psi, &mut outputs.formats)?;
     }
-    // The query record's refusal comes before any output, in a run that searches.
     let records = vec![psi.query_record(args.parse_deflines)];
-    if psi.searches(args.strategy.is_some(), database.is_some()) {
-        psi.join_subject_scope(&records[0], scope, "TBLASTN")?;
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:222-226, 241-270 (the query's
     // Bioseq joins the scope, cited at `PsiSearch::write_annot_posts`, before the formatter is
     // made and its prolog written)
@@ -1680,17 +1672,13 @@ fn run_local_formats(
         Some((cut, placements)) => (cut.as_slice(), placements),
         None => (subject_records, &whole_subjects),
     };
-    // `-in_pssm` (the library API's `Inputs::pssm`): the query is the PSSM's, whose ids join the
-    // scope of the subject records read (`pssm_search::scope_of_subjects`).
+    // `-in_pssm` (the library API's `Inputs::pssm`): the query is the PSSM's.
     if let Some(psi) = resolved.pssm.clone() {
-        let id_scope =
-            crate::algorithm::pssm_search::scope_of_subjects(args.parse_deflines, subject_records);
         return search_pssm_query(
             &args,
             resolved,
             &psi,
             &outfmts,
-            id_scope.as_ref(),
             searched_subjects,
             subject_placements,
             None,
@@ -2061,25 +2049,6 @@ fn tblastn_query_scopes(
                 has_pssm,
             ))
     })
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
-/// `-subject` (and `-in_pssm` with it): NCBI's stop of a query batch where the remap of its
-/// Seq-aligns throws (`serial::seqalign::subject_remap_stop`), in NCBI's search: after the reports
-/// of the batches before, before any byte of the batch's. A list gets a Seq-align where it has an
-/// HSP of a score other than 0 (`KappaResultHitList::aligned_subjects`).
-fn subject_remap_stop(
-    queries: &[FastaRecord],
-    subjects: &[FastaRecord],
-    first: usize,
-    batch_results: &[super::stage_d_results::KappaResultHitList],
-) -> Option<anyhow::Error> {
-    let aligned_by_query = batch_results
-        .iter()
-        .enumerate()
-        .filter(|(_, hitlist)| !hitlist.lists().is_empty())
-        .map(|(index, hitlist)| (first + index, hitlist.aligned_subjects()));
-    crate::report::serial::seqalign::subject_remap_stop(queries, subjects, aligned_by_query)
 }
 
 // No NCBI counterpart: LOSAT's own record of the prefetch posts (`search`).
@@ -2894,13 +2863,10 @@ fn search(
                 compo_adjust_mode,
                 subject_set.sorts_results(),
             )?;
-            // Where NCBI makes the batch's Seq-aligns, `-db` reads titles and `-subject` remaps.
-            if let Some(error) = match database {
-                Some(_) => {
-                    reads.titles(&mut batch_results, &range, (&mut titles, &mut own_records))
-                }
-                None => subject_remap_stop(queries, subjects, range.start, &batch_results),
-            } {
+            // Where NCBI makes the batch's Seq-aligns, `-db` reads titles.
+            if let Some(error) =
+                reads.titles(&mut batch_results, &range, (&mut titles, &mut own_records))
+            {
                 failed = Some((range, error));
                 break;
             }

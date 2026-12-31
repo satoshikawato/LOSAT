@@ -1185,7 +1185,7 @@ fn reported_ranks(hitlists: &[KappaResultHitList]) -> impl Iterator<Item = usize
 /// crashes in (`tblastn_app::search`'s `load_stop`; line DBID rf-1): it is not reported, nor are
 /// the batches after it. Only the batches before the query `before` are asked (a batch that ends
 /// the run earlier, `tblastn_app::search`'s `failed`); `pssm` for a PSSM search (`has_nullb` of
-/// `report_loads`). `Err`: an error that does not fail the batch.
+/// `batch_reads`). `Err`: an error that does not fail the batch.
 pub(super) fn title_stop(
     (database, titles, reading, pssm): (
         Option<&TblastnDatabase>,
@@ -1404,7 +1404,7 @@ pub(super) fn prefetch_format(
     )
 }
 
-/// The format of `formats` whose prefetch the walk of the reports' loads takes (`report_loads`,
+/// The format of `formats` whose prefetch the reports' reads take (`batch_reads`,
 /// `parsed_shown`): the first that reads the subjects (`shared::FormatBatches::loads_index`: not
 /// outfmt 8, 9, 11 or 12, which NCBI writes without the prefetch), as `prefetch_format` gives it.
 fn loads_format(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> shared::PrefetchFormat {
@@ -1426,12 +1426,9 @@ pub(super) fn format_prefetch(
 
 /// The prefetch of a TBLASTN run's query batches, made once by the run (review 3 of line RG-KB
 /// item 9b-2, R3-L2): the first format, whose prefetch each batch asks (`prefetch_format`), the
-/// one whose prefetch the walk of the reports' loads takes (`loads`, `loads_format`), the first
-/// that prefetches where the first format does not (`later`,
-/// `shared::FormatBatches::later_prefetch`), the run's `PRE_FETCH_SEQS_LIMIT`, read once
+/// one whose prefetch the reports' reads take (`loads`, `loads_format`), the run's `PRE_FETCH_SEQS_LIMIT`, read once
 /// (`shared::prefetch_seqs_limit`; the run's one reader of the limit: each batch asks `off`, the
-/// run `prefetches_subjects`, review 5, R5a-N1, and the record of the batches before a batch's
-/// prefetch takes it, `loaded_before`, review 6, R6-N1;
+/// run `prefetches_subjects`, review 5, R5a-N1;
 /// `app::check_prefetch_environment` reads the value only to refuse one that NCBI cannot
 /// convert), and what the reports show of the reported sequences at it (`parsed_shown`), for
 /// every batch and the reported sequences (`reported_subjects`).
@@ -1809,7 +1806,7 @@ fn x_list_parts(
 }
 
 /// What the reports of a TBLASTN `-db` run read of their subjects, for the model of their loads
-/// (`report_loads`) and LOSAT's checks of the reported sequences (`reported_subjects`,
+/// (`batch_reads`) and LOSAT's checks of the reported sequences (`reported_subjects`,
 /// `title_stop`).
 #[derive(Clone, Copy)]
 pub(super) struct ReportReading<'a, 'f> {

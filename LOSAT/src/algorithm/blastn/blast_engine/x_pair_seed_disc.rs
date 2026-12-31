@@ -2044,7 +2044,7 @@ fn stage_of_hash(
     // takes a scratch.
     let parts = part::partitions(threads);
     let mut taken = parts.map(|_| fold_scratch.take());
-    let parts = taken.as_mut().map(|scratch| &mut **scratch).zip(parts);
+    let parts = taken.as_deref_mut().zip(parts);
     let stats = match latest {
         Some(bound0) => seed_stage_latest(
             x,

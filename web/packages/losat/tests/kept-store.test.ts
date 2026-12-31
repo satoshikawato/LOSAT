@@ -294,4 +294,20 @@ describe('threads that read at the same time', () => {
     expect(b!.answers).toMatchObject([{ reads: [[P, 33 * P], [33 * P, 65 * P]], right: true }]);
     expect(a!.answers).toMatchObject([{ reads: [[0, P]], right: true }]);
   });
+
+  it('a thread whose read of the pages after those being read fails reports nothing, and a thread that needs them reads them', async () => {
+    const { threads: [a, b, c], store, held, letGo } = run([100 * P], 3);
+    a!.ask(0, 0, 10, { hold: true });
+    await held();
+    b!.ask(0, 5, 10, { fail: true });
+    await until(() => expect(store.waiting).toBe(1));
+    letGo();
+    await until(() => expect([a!.answers.length, b!.answers.length]).toEqual([1, 1]));
+    expect(b!.answers[0]!.right).toBe(true);
+    expect(b!.answers[0]!.reads[0]).toEqual([P, 49 * P]);
+    c!.ask(0, 2 * P, 2 * P + 10);
+    await until(() => expect(c!.answers.length).toBe(1));
+    expect(c!.answers[0]).toMatchObject({ right: true });
+    expect(c!.answers[0]!.reads[0]![0]).toBe(2 * P);
+  });
 });

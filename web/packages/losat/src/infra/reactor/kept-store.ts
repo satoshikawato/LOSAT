@@ -245,7 +245,8 @@ export class KeptStore {
 
   /**
    * In place of a wait: reads the next pages of the file from `from` on that are neither kept nor being read, where they
-   * begin within two reads ahead; false where there are none.
+   * begin within two reads ahead; false where there are none, or where the read fails: this thread did not ask for these
+   * bytes, and one that does reads them itself and reports the error.
    */
   private readOn(first: number, from: number, size: number, read: PieceRead): boolean {
     const pages = pagesOf(size);
@@ -253,7 +254,12 @@ export class KeptStore {
     let page = from;
     while (page < until && !this.claim(first + page)) page++;
     if (page >= until) return false;
-    release(this.fill(first, page, this.claimTo(first, page + 1, Math.min(pages, page + this.mostAhead)), this.mostAhead, size, read));
+    const stop = this.claimTo(first, page + 1, Math.min(pages, page + this.mostAhead));
+    try {
+      release(this.fill(first, page, stop, this.mostAhead, size, read));
+    } catch {
+      return false;
+    }
     return true;
   }
 

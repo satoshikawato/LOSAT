@@ -126,6 +126,9 @@ async function afterOpeningTime(page: Page): Promise<void> {
 
 const keptCaches = (page: Page) => page.evaluate(async () => (await caches.keys()).sort());
 
+/** The locks that the site's tabs hold: each tab holds the one of its release, which has the name of the release's cache. */
+const heldReleases = (page: Page) => page.evaluate(async () => (await navigator.locks.query()).held!.map((lock) => lock.name));
+
 /** What `kept` gives for the files of `release`, without its list. */
 const filesOf = (release: Release) => Object.fromEntries(release.files.map((file) => [file.path, file.sha256]));
 
@@ -659,6 +662,8 @@ test('two tabs of two releases both work, and the old release goes only when its
   expect(await keptCaches(visit)).toEqual(both);
 
   await old.close();
+  // The next page deletes the old release at its start, once, if no tab holds it: the browser may still hold the closed one.
+  await expect.poll(() => heldReleases(visit)).not.toContain(releaseCacheName(first.id));
   const last = await open(site, context);
   await withStepTime(KEEP_MS, () => expect.poll(() => keptCaches(last), { timeout: KEEP_MS }).toEqual([PIN_CACHE, releaseCacheName(second.id)]));
   await search(visit, 3);

@@ -15,116 +15,42 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1381-1385
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{TempFile, TempPath};
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// What one run printed: the report and standard error.
-struct Run {
-    stdout: Vec<u8>,
-    stderr: String,
-    /// The run's worker log, when the test made one: kept until the caller has done with the run,
-    /// and kept on disk when a test panics.
-    _log: Option<TempFile>,
-}
-
-/// A directory of the test `test` (the tests of this file run in parallel), removed with what is
-/// in it when the value is dropped.
-fn work_dir(test: &str) -> TempPath {
-    let dir =
-        std::env::temp_dir().join(format!("losat-bpredodbsubj-{}-{test}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    TempPath::new(dir)
-}
-
-/// A protein database of the fixture's subject proteome (`MejoMJNV.faa`, 124 sequences), made with
-/// `LOSAT makeblastdb` in `dir`; returns the database name.
-fn subject_database(dir: &Path) -> PathBuf {
-    protein_database(&fixture("MejoMJNV.faa"), &dir.join("MejoMJNV"))
-}
-
-/// A protein database of the records of `fasta`, made with `LOSAT makeblastdb` as `name`; returns
-/// `name`.
-fn protein_database(fasta: &Path, name: &Path) -> PathBuf {
-    let name = name.to_path_buf();
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fasta)
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    name
-}
+use crate::support::{
+    fasta, losat, makeblastdb, mejo_database, record_texts, scratch, LosatCommand, Run,
+};
 
 /// `count` records of the fixture's query proteome (`MeenMJNV.faa`) from BDT62584.1 on (more
 /// subjects of the database than any other: 12 in its preliminary list), written to `dir`. One is a
 /// search with one query, whose matches the redo of `LOSAT_X_BPREDOPAR=0` parallelizes; two (with
 /// BDT62585.1, which has subjects too) take its query-parallel redo.
 fn queries(dir: &Path, count: usize) -> PathBuf {
-    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
-    let start = text
-        .find(">BDT62584.1 ")
+    let texts = record_texts(&fasta("MeenMJNV.faa"));
+    let start = texts
+        .iter()
+        .position(|record| record.starts_with(">BDT62584.1 "))
         .expect("the record is in the fixture");
-    let mut end = start;
-    for _ in 0..count {
-        end = text[end + 1..]
-            .find("\n>")
-            .map_or(text.len(), |at| end + 1 + at + 1);
-    }
     let path = dir.join(format!("queries_{count}.faa"));
-    std::fs::write(&path, &text[start..end]).unwrap();
+    std::fs::write(&path, texts[start..start + count].concat()).unwrap();
     path
 }
 
 /// One blastp run of `query` against the database `db`, with `vars` as its only `LOSAT_*` variables
 /// that choose a code path, at most 5 subjects per query (so that subjects of the preliminary lists
-/// leave the final ones) and `-outfmt outfmt`; it must exit with 0. `LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in
-/// CI) needs that file name as soon as a search has more than one thread, and it selects nothing.
-fn blastp(query: &Path, db: &Path, threads: u32, vars: &[(&str, &str)], outfmt: &str) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    // A worker log of this run when the environment names none: it goes with the `Run`, is removed
-    // when the `Run` is dropped, and is kept when the test panics.
-    let log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .is_none()
-        .then(|| {
-            let log = TempFile::keep_on_failure("losat-bpredodbsubj-worker", "worker.log");
-            command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-            log
-        });
-    let output = command
+/// leave the final ones) and `-outfmt outfmt`; it must exit with 0.
+fn blastp(
+    query: &Path,
+    db: impl AsRef<OsStr>,
+    threads: u32,
+    vars: &[(&str, &str)],
+    outfmt: &str,
+) -> Run {
+    losat()
         .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-db")
-        .arg(db)
+        .query(query)
+        .db(db)
         .args([
             "-evalue",
             "0.001",
@@ -133,28 +59,14 @@ fn blastp(query: &Path, db: &Path, threads: u32, vars: &[(&str, &str)], outfmt: 
             "-outfmt",
             outfmt,
         ])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let run = Run {
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        _log: log,
-    };
-    assert!(
-        output.status.success(),
-        "{vars:?} threads {threads} outfmt {outfmt}: {:?} {}",
-        output.status.code(),
-        run.stderr
-    );
-    run
+        .threads(threads)
+        .vars(vars)
+        .ok()
 }
 
 #[test]
 fn reports_with_reads_per_match_are_the_one_thread_reports() {
-    let dir = work_dir("reports");
-    let db = subject_database(&dir);
+    let (dir, db) = mejo_database("losat-bpredodbsubj-reports", &[]);
     let one = queries(&dir, 1);
     let two = queries(&dir, 2);
     // Each redo path and each set of residues that the reports keep once. With
@@ -198,14 +110,19 @@ const SUFFIX: &str = "GLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVVHSLAKWKRQTLGQHD
 // formats) at one thread and at the thread counts of the cases.
 #[test]
 fn pyrrolysine_recounts_do_not_depend_on_the_threads() {
-    let dir = work_dir("pyrrolysine");
+    let dir = scratch("losat-bpredodbsubj-pyrrolysine");
     let with_o_at_128 = format!("{}O{}", &SUFFIX[..100], &SUFFIX[101..]);
     let subjects = format!(
         ">sx X at 27\n{PREFIX}X{SUFFIX}\n>so O at 128\n{PREFIX}G{with_o_at_128}\n\
          >s2 other\nMSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSERSQPRGRRQPIPKARRPEGRTWAQPGYPWPLYGNEGCGWAGWLLSPRGSRPSWGPTDPRRRSRNLGKVIDTLTCGFADLMGYIPLVGAPLGGAARALAHGVRVLEDGVNYATGNLPGCSFSIFLLALLSCLTVPASA\n"
     );
     std::fs::write(dir.join("subjects.faa"), subjects).unwrap();
-    let db = protein_database(&dir.join("subjects.faa"), &dir.join("subjects"));
+    let db = makeblastdb(
+        &dir.join("subjects.faa"),
+        "prot",
+        &dir.join("subjects"),
+        &[],
+    );
     // qx holds an X where so holds its O: the recount of qx x so reads so's letters, which only a
     // read of the redo that found the O keeps.
     let with_x_at_128 = format!("{}X{}", &SUFFIX[..100], &SUFFIX[101..]);
@@ -226,7 +143,8 @@ fn pyrrolysine_recounts_do_not_depend_on_the_threads() {
         if outfmt == "6" {
             // The recount ran: qo's O against sx's X and qx's X against so's O are mismatches.
             for pair in ["qo\tsx\t", "qx\tso\t"] {
-                let row = String::from_utf8_lossy(&off.stdout)
+                let row = off
+                    .text()
                     .lines()
                     .find(|row| row.starts_with(pair))
                     .map(str::to_string)
@@ -238,8 +156,8 @@ fn pyrrolysine_recounts_do_not_depend_on_the_threads() {
         assert!(
             on.stdout == off.stdout,
             "{what}: report\n{}\n{}",
-            String::from_utf8_lossy(&on.stdout),
-            String::from_utf8_lossy(&off.stdout)
+            on.text(),
+            off.text()
         );
         assert_eq!(on.stderr, off.stderr, "{what}: standard error");
     }

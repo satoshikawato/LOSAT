@@ -18,7 +18,9 @@ push, pull_request(_target), merge_group or schedule, or one such a workflow
 calls (`uses: ./.github/workflows/<file>`). A name only in a `paths:` filter, in
 a comment, or in a workflow that runs only when dispatched (release readiness,
 platform certification) does not count. A file name shared by two directories
-counts as named for both.
+counts as named for both. The files that `LOSAT/tests/run_checks.py --tests` runs by pattern
+(`LOSAT/tests/test_*.py` and `tests/test_*.py`, less its table TESTS_ELSEWHERE) need no such name:
+they count as run while a workflow of that kind runs `run_checks.py --tests`.
 
 Only files named `test_*.py` and `test_*.js` are test files here. web/app's vitest and
 Playwright files (`*.test.ts`, `*.spec.ts`) are run by web.yml as suites and are out of
@@ -46,14 +48,14 @@ Usage: python3 LOSAT/tests/check_tests_in_ci.py --root .
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
-SKIPPED_DIRS = frozenset({".git", ".worktrees", "target", "node_modules", ".venv", "__pycache__"})
-TEST_FILE_RE = re.compile(r"^test_.*\.(py|js)$")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run_checks  # noqa: E402  (the table of the test files it does not run)
+
 # A YAML comment: `#` at the start of a line or after a space (`'#'` inside a value is not one).
 YAML_COMMENT_RE = re.compile(r"(^|\s)#.*$")
 # Events that start a workflow without a person.
@@ -61,17 +63,9 @@ AUTOMATIC_EVENTS = frozenset({"push", "pull_request", "pull_request_target", "me
 ON_RE = re.compile(r"""^(?:on|"on"|'on'|true):\s*(.*)$""")
 RUN_RE = re.compile(r"^(\s*(?:-\s+)?)run:\s*(.*)$")
 CALL_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*\./\.github/workflows/([^\s@]+)\s*$")
-# Directories whose test files a workflow runs as a whole: directory -> (workflow file, command).
-DIRECTORY_SUITES = {"python/tests": ("python.yml", re.compile(r"\bpytest tests(?:\s|$)"))}
-
-
-def test_files(root: Path) -> Iterable[str]:
-    """The repository-relative paths (with `/`) of the `test_*.py` and `test_*.js` files under `root`."""
-    for directory, subdirs, files in os.walk(root):
-        subdirs[:] = sorted(d for d in subdirs if d not in SKIPPED_DIRS)
-        for name in sorted(files):
-            if TEST_FILE_RE.match(name):
-                yield (Path(directory) / name).relative_to(root).as_posix()
+# Directories whose test files a workflow runs as a whole: directory -> the command. The workflow is
+# that of the directory's row in run_checks.TESTS_ELSEWHERE.
+DIRECTORY_SUITES = {"python/tests/": re.compile(r"\bpytest tests(?:\s|$)")}
 
 
 def indent(line: str) -> int:
@@ -142,20 +136,28 @@ def automatic_run_texts(root: Path) -> dict[str, str]:
     return {name: run_text(lines[name]) for name in sorted(seen)}
 
 
+# `run_checks.py --tests`, which runs the test files of run_checks.TEST_PATTERNS by pattern.
+RUN_CHECKS_TESTS_RE = re.compile(r"\brun_checks\.py\b[^\n]*--tests\b")
+
+
 def is_run(path: str, workflows: dict[str, str]) -> bool:
-    """Whether a running workflow names the file, or runs the directory suite that holds it."""
-    for directory, (workflow, command) in DIRECTORY_SUITES.items():
-        if path.startswith(directory + "/") and command.search(workflows.get(workflow, "")):
+    """Whether a running workflow runs the file by `run_checks.py --tests`, names it, or runs the directory suite that holds it."""
+    if run_checks.run_by_pattern(path) and any(RUN_CHECKS_TESTS_RE.search(text) for text in workflows.values()):
+        return True
+    for directory, command in DIRECTORY_SUITES.items():
+        if path.startswith(directory) and command.search(workflows.get(run_checks.TESTS_ELSEWHERE[directory][1], "")):
             return True
     name = path.rsplit("/", 1)[-1]
     token = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w.])")
+    if path in run_checks.TESTS_ELSEWHERE:  # its row says which workflow runs it: that one has to name it
+        return bool(token.search(workflows.get(run_checks.TESTS_ELSEWHERE[path][1], "")))
     return any(token.search(text) for text in workflows.values())
 
 
 def not_run(root: Path) -> tuple[list[str], list[str]]:
     """(files, the files no running workflow runs)."""
     workflows = automatic_run_texts(root)
-    files = list(test_files(root))
+    files = run_checks.all_test_files(root)
     return files, [path for path in files if not is_run(path, workflows)]
 
 
@@ -175,8 +177,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     for path in missing:
         print(
             f"NOT RUN\t{path}\tno workflow that runs on push, pull request or schedule runs it: add a "
-            "step (ci.yml `rust lint` for a quick test of a tool, wasm-threading.yml for one that needs the Wasm artifacts), or delete the test with the tool "
-            "it tests",
+            "step naming it, and its row in TESTS_ELSEWHERE of LOSAT/tests/run_checks.py (wasm-threading.yml for a test that needs the "
+            "Wasm artifacts); a `test_*.py` file of LOSAT/tests/ or tests/ needs neither (`run_checks.py --tests` runs it). Or delete the "
+            "test with the tool it tests",
         )
     print(f"tests in CI\tfiles={len(files)}\tnot_run={len(missing)}")
     return 0 if not missing else 1

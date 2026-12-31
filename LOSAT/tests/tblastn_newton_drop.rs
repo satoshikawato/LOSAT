@@ -15,7 +15,7 @@
 //! `tests/fixtures/tblastn_newton_drop.outfmt6` is the standard output of NCBI BLAST+ 2.17.0
 //! `tblastn -query PemoMJNVA.faa -subject MelaMJNV.fasta -outfmt 6`.
 
-use crate::support::{counted_search, counts, fasta, fixture};
+use crate::support::{counted_search, expect_counts, fasta, fixture};
 
 /// The report is NCBI's at one, four, eight and sixteen threads, with the same results computed
 /// ahead and taken; some of the results not taken are dropped. On a pool a thread counts the results
@@ -32,15 +32,14 @@ fn dropping_results_not_taken_keeps_ncbis_report() {
             "{threads} threads: the report is not NCBI's"
         );
         let names = ["prefetched", "hits", "misses", "unused"];
-        let lanes = counts(&stderr, "[X_STATS] NEWTONLANES ", names).expect("the lanes' line");
+        let lanes = expect_counts(&stderr, "[X_STATS] NEWTONLANES ", names);
         assert_eq!(
             lanes,
             *one_thread.get_or_insert(lanes),
             "{threads} threads: the results computed ahead and taken differ"
         );
         let unused = lanes[3];
-        let [dropped] =
-            counts(&stderr, "[X_STATS] NEWTONDROP ", ["dropped"]).expect("the drop's line");
+        let [dropped] = expect_counts(&stderr, "[X_STATS] NEWTONDROP ", ["dropped"]);
         assert!(
             dropped > 0 && dropped <= unused,
             "{threads} threads: {dropped} dropped of {unused}"

@@ -58,8 +58,8 @@
 //! partition's map): the maps (`PartState::latest`) carry their entries from stage to stage,
 //! all dead at the next stage's start (module comment (vii) of `x_dc_latest.rs`), and are emptied
 //! where they may not be (after the offset's clear, or on another thread's table). A stage from a
-//! later point of its chunk gives each map the live cells of its buckets (module comment (viii)
-//! there).
+//! later point of its chunk gives each map the live entries of its buckets in the map of the thread
+//! that scanned the chunk before the point (module comment (viii) there).
 //!
 //! Why the output is the same:
 //! - A seed's fold reads and writes the table only through its own diagonal's bucket: the
@@ -1748,8 +1748,8 @@ fn run_participants(
 /// On a one-hit table searched without the one-thread history the copies have its state too
 /// (`DiagHashTable::x_begin_part`).
 /// EXPERIMENT (LOSAT_X_DCLATEST): with `latest` the partitions fold into their maps instead, which
-/// start the stage (`DiagLatest::begin`; from a later point of the chunk with the live inserts of
-/// their buckets, `DiagLatest::take_over`), and the tables are not copied.
+/// start the stage (`DiagLatest::begin`; from a later point of the chunk with the live entries of
+/// their buckets in the thread's map, `DiagLatest::take_over`), and the tables are not copied.
 fn rebuild(
     scratch: &mut PartScratch,
     hash: &DiagHashTable,

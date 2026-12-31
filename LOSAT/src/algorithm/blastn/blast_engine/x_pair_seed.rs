@@ -146,8 +146,9 @@ pub(super) struct Inputs<'a> {
     pub(super) timing: Option<&'a BlastnTiming>,
     /// The point of the chunk's scan where the stage starts: `ScanPoint::START`, the whole
     /// chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
-    /// whose reference scan (`scan_two_stage_lookup` with a hook) stopped there, on the table and
-    /// hits that scan left (`plan_strips` cuts only what remains).
+    /// whose scan on its thread alone (`scan_two_stage_lookup` with a hook, or a discontiguous
+    /// table's stage, `disc::run_stages`) stopped there, on the table, the map of LOSAT_X_DCLATEST
+    /// and the hits that scan left (`plan_strips` cuts only what remains).
     pub(super) from: ScanPoint,
 }
 
@@ -543,8 +544,8 @@ fn chunk_free_scope(
 ///
 /// The rest (`scan_left` from `from`: the scan's ranges and grid points) is a stage of `strips`
 /// strips or more, `threads` of them at most counted here: a stage takes at most as many helpers
-/// as it has strips less one, so a scan of one strip, which has nothing to share, takes the
-/// reference whatever threads are idle (unless a split already gave it a token, as the tests do).
+/// as it has strips less one, so a scan of one strip, which has nothing to share, stays on its
+/// thread (as above) whatever threads are idle (unless a split already gave it a token, as the tests do).
 fn has_helpers(
     helpers: Option<&crate::utils::threading::XHelpers<'_>>,
     threads: usize,

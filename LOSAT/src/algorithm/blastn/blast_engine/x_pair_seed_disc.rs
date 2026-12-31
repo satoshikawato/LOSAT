@@ -2023,7 +2023,7 @@ fn stage_of_hash(
             "LOSAT_X_DCLATEST: scan ranges step back in a search whose ranges ascend"
         );
         latest_bound(x).filter(|_| {
-            latest::count_stage(!x.ranges_can_step_back);
+            latest::count_stage(!x.ranges_can_step_back, went_on);
             !x.ranges_can_step_back
         })
     } else {
@@ -2088,7 +2088,8 @@ fn stage_of_hash(
     }
     // (only LOSAT_TIMING's summary reads them, and the tasks of a pool would write the same line)
     if timed {
-        X_CHUNKS.fetch_add(1, Ordering::Relaxed);
+        // (a chunk's second stage is the same chunk)
+        X_CHUNKS.fetch_add(u64::from(!went_on), Ordering::Relaxed);
         X_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);
         X_SEEDS.fetch_add(stats.counts.seeds, Ordering::Relaxed);
         X_SKIPPED.fetch_add(stats.counts.skipped, Ordering::Relaxed);
@@ -2481,8 +2482,8 @@ fn run_array(
 ) -> Option<ChunkStage> {
     let disc = x.two_stage.disc().filter(|_| arr_on())?;
     let ran = if in_scope_array(x) {
-        run_stages(x, |x, threads, _| {
-            stage_of_array(x, disc, threads, &mut diag_array, ungapped_hits)
+        run_stages(x, |x, threads, went_on| {
+            stage_of_array(x, disc, threads, went_on, &mut diag_array, ungapped_hits)
         })
     } else {
         None
@@ -2494,11 +2495,12 @@ fn run_array(
     ran
 }
 
-/// One stage of `run_array` on `threads` threads from `x.from`.
+/// One stage of `run_array` on `threads` threads from `x.from` (`went_on`: as in `stage_of_hash`).
 fn stage_of_array(
     x: &Inputs<'_>,
     disc: &DiscTemplates,
     threads: usize,
+    went_on: bool,
     diag_array: &mut DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
 ) -> StageStats {
@@ -2518,7 +2520,7 @@ fn stage_of_array(
     }
     // (only LOSAT_TIMING's summary reads them, and the tasks of a pool would write the same line)
     if timed {
-        ARR_CHUNKS.fetch_add(1, Ordering::Relaxed);
+        ARR_CHUNKS.fetch_add(u64::from(!went_on), Ordering::Relaxed);
         ARR_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);
         ARR_SEEDS.fetch_add(stats.counts.seeds, Ordering::Relaxed);
         ARR_SKIPPED.fetch_add(stats.counts.skipped, Ordering::Relaxed);

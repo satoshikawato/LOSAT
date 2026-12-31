@@ -94,8 +94,9 @@
 //!   owner's fold, the partitions', one thread or many), as it does a chunk without the bounds of
 //!   (ii). With masks in order every range ascends, and the maps stay. `put` asserts the order in
 //!   debug builds.
-//! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage in the fold's
-//!   scratch (`x_pair_seed_part.rs` `PartScratch`, `PartState`). A stage's levels are at most its
+//! - (vii) Stages, chunks and the offset clear. A map lives from stage to stage: a thread's in its
+//!   subject scratch (`run.rs` `SubjectScratch::x_dc_latest`), a partition's in the fold's scratch
+//!   (`x_pair_seed_part.rs` `PartScratch`, `PartState`). A stage's levels are at most its
 //!   offset plus its chunk's length, and NCBI moves the offset past that plus w after every chunk,
 //!   so at the next stage every entry lies below the bound of its first position: dead for the
 //!   whole stage, like every cell NCBI's chains carry over from earlier chunks (also those that
@@ -176,7 +177,8 @@ pub(super) const STASHED: u32 = 8;
 
 // No NCBI counterpart: counters of LOSAT_TIMING (the stages folded on the maps, the chunks sent to
 // the chains because the search's scan ranges can step back, the map's growths, its largest size,
-// the calls of the fold in registers of LOSAT_X_DCFOLDREG and the cells taken over from the chains).
+// the calls of the fold in registers of LOSAT_X_DCFOLDREG and the entries taken over from a thread's
+// map).
 static STAGES: AtomicU64 = AtomicU64::new(0);
 static BACK: AtomicU64 = AtomicU64::new(0);
 static GROWS: AtomicU64 = AtomicU64::new(0);
@@ -993,12 +995,15 @@ impl Drop for Hot<'_> {
 
 /// No NCBI counterpart: counts a chunk of the strips stage that has the level bounds
 /// (`x_pair_seed_disc.rs` `latest_bound`): folded on the maps when the search's scan ranges always
-/// `ascend`, else sent to the chains (`PrelimBatch::ranges_can_step_back`). Nothing without
-/// LOSAT_TIMING.
-pub(super) fn count_stage(ascend: bool) {
+/// `ascend`, else its chunk sent to the chains (`PrelimBatch::ranges_can_step_back`), which counts
+/// once (`went_on`: the chunk's second stage). Nothing without LOSAT_TIMING.
+pub(super) fn count_stage(ascend: bool, went_on: bool) {
     if timing_env() {
-        let counter = if ascend { &STAGES } else { &BACK };
-        counter.fetch_add(1, Ordering::Relaxed);
+        if ascend {
+            STAGES.fetch_add(1, Ordering::Relaxed);
+        } else if !went_on {
+            BACK.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -1013,8 +1018,8 @@ pub(super) fn count_reg_call() {
 /// No NCBI counterpart: the fields of the `[TIMING] x_dc_latest:` line (after the stage's
 /// `x_pairpardisc_seed:` line while the switch is on): the stages folded on the maps, the chunks
 /// of a search whose scan ranges can step back (sent to the chains), the maps' growths, the most
-/// buckets a map had, the calls of the fold in registers (`LOSAT_X_DCFOLDREG`), and the cells that
-/// stages from a later point took over from the chains.
+/// buckets a map had, the calls of the fold in registers (`LOSAT_X_DCFOLDREG`), and the live entries
+/// that partitions' maps took over from a thread's map (module comment (viii)).
 pub(super) fn timing_fields() -> String {
     format!(
         " stages={} back={} grows={} buckets={} reg_calls={} taken={}",

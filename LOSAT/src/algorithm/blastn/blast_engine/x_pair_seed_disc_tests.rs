@@ -2964,11 +2964,13 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
 // tables, whose walk is the kernel's: template length for both lengths, step 1, on the CSR of
 // LOSAT_X_DCCSR). Points: the checks of walks in segments of 64 and 16,384 grid points
 // (`stop_checks`); unmasked and masked subjects, ranges out of order (their walk steps back).
-// Entries: `run` on 2 and 4 threads (after the reference scan: on the table); `seed_stage_latest`
+// Entries: `run` on 2 and 4 threads (from a later point as after the reference scan: on the table;
+// from the chunk's start on the maps where the ranges ascend: the hits); `seed_stage_latest`
 // after the prefix on a thread's map (`run_stages`), on 2 threads on that map and partitioned, whose
 // maps take over its live entries (the hits), with
 // a control: the same fold on a map that took nothing misses or adds a hit at some points;
-// `stage_of` (the instance `seed_stage` picks, its memo made again) on 2 threads and partitioned,
+// `stage_of` (the instance `seed_stage` picks, its memo made again, and after a prefix folded with
+// the memo, as the stage on this thread alone leaves it on the chains) on 2 threads and partitioned,
 // with and without LOSAT_X_FOLDLEAN and LOSAT_X_DCSEEDLEAN's lists; the diagonal array's
 // `seed_stage_array` and `run` (LOSAT_X_PAIRPARDISCARR). A plan that dropped the point's own
 // words, or kept a range before the point, changes the seeds the stage counts.
@@ -2984,6 +2986,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
     let mut taken = 0usize;
     let mut untaken_differs = 0usize;
     let mut stops = 0usize;
+    let mut memo_prefixes = 0usize;
     for (case_no, (word_size, word_type, template_length)) in [
         (11usize, DiscWordType::Coding, 16usize),
         (12, DiscWordType::Optimal, 18),
@@ -3171,6 +3174,17 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         &[],
                     );
                     prefix_hash.x_memo_left = true;
+                    // as the stage on this thread alone on the chains: with the memo, and no mark
+                    let mut memo_hash = new_hash();
+                    let mut memo_hits = Vec::new();
+                    fold_hash(&prefix, &mut memo_hash, &mut memo_hits);
+                    assert!(!memo_hash.x_memo_left);
+                    assert_eq!(
+                        memo_hits.iter().map(key).collect::<Vec<_>>(),
+                        prefix_hits.iter().map(key).collect::<Vec<_>>()
+                    );
+                    memo_prefixes +=
+                        usize::from(!memo_hash.x_last.is_empty() && !prefix.is_empty());
                     let xp = Inputs { from: p, ..x };
                     let rest = (seeds.len() - prefix.len()) as u64;
                     let at = format!(
@@ -3192,6 +3206,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             .unwrap();
                         let mut hash = super::super::copy_hash(&prefix_hash);
                         let mut hits = prefix_hits.clone();
+                        let on_maps = p == ScanPoint::START && ascend && latest_on();
                         let (mut arr_levels, mut arr_lens) = (Vec::new(), Vec::new());
                         let ran = pool.install(|| {
                             let ran = run(
@@ -3217,7 +3232,17 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         if !ran {
                             continue;
                         }
-                        check(&hash, &hits, &format!("run threads {threads}"));
+                        if on_maps {
+                            // a stage of the whole chunk: on the maps, which leave the table alone
+                            assert_eq!(
+                                hits.iter().map(key).collect::<Vec<_>>(),
+                                want.0,
+                                "{at}: hits"
+                            );
+                            assert_eq!(hash_state(&hash), hash_state(&prefix_hash), "{at}: table");
+                        } else {
+                            check(&hash, &hits, &format!("run threads {threads}"));
+                        }
                     }
                     if ascend {
                         let bound0 = latest_bound(&xp).expect("a chunk with bounds");
@@ -3307,17 +3332,19 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         untaken_differs +=
                             usize::from(hits.iter().map(key).collect::<Vec<_>>() != want.0);
                     }
-                    for (lean, lists, threads, parts) in [
-                        (false, false, 2usize, 0usize),
-                        (true, false, 2, 2),
-                        (false, true, 3, 3),
-                        (true, true, 3, 5),
+                    for (lean, lists, threads, parts, left) in [
+                        (false, false, 2usize, 0usize, &prefix_hash),
+                        (true, false, 2, 2, &prefix_hash),
+                        (false, true, 3, 3, &prefix_hash),
+                        (true, true, 3, 5, &prefix_hash),
+                        (true, true, 2, 0, &memo_hash),
+                        (true, true, 3, 3, &memo_hash),
                     ] {
                         let pool = rayon::ThreadPoolBuilder::new()
                             .num_threads(threads)
                             .build()
                             .unwrap();
-                        let mut hash = super::super::copy_hash(&prefix_hash);
+                        let mut hash = super::super::copy_hash(left);
                         let mut hits = prefix_hits.clone();
                         let mut scratch = PartScratch::default();
                         let stats = pool.install(|| {
@@ -3337,8 +3364,10 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                 }),
                             )
                         });
-                        let what =
-                            format!("lean {lean} lists {lists} threads {threads} parts {parts}");
+                        let what = format!(
+                            "lean {lean} lists {lists} threads {threads} parts {parts} memo kept {}",
+                            !left.x_memo_left
+                        );
                         assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
                         check(&hash, &hits, &what);
                     }
@@ -3406,6 +3435,10 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         }
     }
     assert!(stops > 50, "{stops} stops");
+    assert!(
+        memo_prefixes > 0 || !super::super::super::x_diag_lv::lv2_on(),
+        "no prefix with the memo of LOSAT_X_DIAGLV2"
+    );
     assert!(
         taken > 0 && untaken_differs > 0,
         "{taken} live cells at the stops, {untaken_differs} stops where they decide a hit"

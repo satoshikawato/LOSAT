@@ -2258,22 +2258,23 @@ Rebuilding less:
   (`blastn/blast_engine/x_bnunits.rs`): claimants of the chunk's own subject that offer themselves
   (`utils::threading::XOffers`, stage D2c, below) first, then idle threads (the idle count `utils::threading::XIdle`).
   The stage (its helpers: `utils::threading::XHelpers`) runs from the chunk's start with the helpers there then, or,
-  when none was, from the grid point of the chunk's reference scan where one came (the scan looks before each segment
-  of 16,384 grid points, and the stage takes the rest of the chunk on the diagonal table and initial hits the scan
-  left). While it has strips to hand out and a seat free (one per thread of the pool; without the partitioned fold, one
+  when none was, from the grid point where one came to the scan on the chunk's thread alone (the reference scan, or a
+  dc-megablast chunk's one-thread stage, `LOSAT_X_BNDCONE`; it looks before each segment of 16,384 grid points, and the
+  stage takes the rest of the chunk on the diagonal table, or the live entries of the map of `LOSAT_X_DCLATEST`, and
+  the initial hits the scan left). While it has strips to hand out and a seat free (one per thread of the pool; without the partitioned fold, one
   per helper job of the strips), a running stage looks again after each unit of a participant and starts one more
   participant job per helper that came. It takes at most as many helpers at its start as it has strips less one, so a
-  scan of a single strip has no stage, whatever is idle.
+  scan of a single strip stays on its thread, whatever is idle.
   Any chunk in a stage's scope can take it: a subject task of the pool, a chunk task of a long subject, a chunk of a database search. The reports do not change: a stage from the
-  start is the strips' own exactness, and a reference scan stopped before a segment has passed the same words to the
+  start is the strips' own exactness, and a scan on one thread stopped before a segment has passed the same words to the
   same closures and drained its pipelines and last batch (a batch's boundary does not change the steps of a pair), so
   the stage from that point leaves the table and initial hits of the stage from the start (a one-hit table without the
   one-thread history gets no chain back, only what the chunk hands over: `diag_spec.rs`). With `=0` the stages take
   only a chunk that one subject's owner searches by itself, with every other thread of the pool and no split, and
   `LOSAT_X_BNFEWSUBJ` gives a `-subject` search its serial shapes (the previous path; that switch acts only then); a
   search on one thread runs this arm in both settings. `x_reach!` marks the switch's side where a chunk is in the
-  scope of a strips or partitioned stage on a pool (it took the stage at its start, or its reference scan ran with
-  helpers that looked for other threads) and where a subject's chunks go to the ordered claim (stage D1, below), the
+  scope of a strips or partitioned stage on a pool (it took the stage at its start, or the scan on its thread alone ran
+  with helpers that looked for other threads) and where a subject's chunks go to the ordered claim (stage D1, below), the
   reference side where a dc-megablast chunk in the scope of PAIRPARDISC / PAIRPARDISCARR has no pool
   (`LOSAT_X_BNDCONE`'s one-thread stage; the other stages have none without a pool).
   While the pass over the subjects has one to claim (`XUnits::pass_source`, `XIdle::claimable`), no thread counts as
@@ -2326,7 +2327,8 @@ Rebuilding less:
   65,536 (the per-query tasks of `LOSAT_X_QGROUPPAR` read the list where it is, and it is freed after them), so a chunk that waits for its merge holds its hit list alone.
   With `LOSAT_X_STATS`, `[X_STATS] BNUNITS chunks= at_start= splits= none= live_max=
   ahead_scratch_max= joined= offers=` gives those chunks on a pool (the switch's side), how many of their stages ran
-  from the start, from a later point or not at all, the most chunk hit lists alive at once (from a chunk's claim to its list's merge) across
+  with helpers from the start, from a later point or not at all (`none=`: the chunk's thread scanned it alone, a
+  dc-megablast chunk in its one-thread stage), the most chunk hit lists alive at once (from a chunk's claim to its list's merge) across
   one query batch's subjects, the largest over the run, the most look-ahead scratches of one query batch's
   board alive at once, the largest over the run (fewer than the threads), the late participants over the run (`joined=`: the helpers,
   claimants or idle threads, that a stage took after its start, `XHelpers::late`) and the claimants' offers that a
@@ -5638,13 +5640,15 @@ Scheduling (each value computed by one thread with the original function; order 
   the home bucket of the seed 8 places ahead (x86_64 and aarch64, `utils/x_hint.rs`). Each partition folds into its own map,
   so the partitioned stage no longer copies the stage's table into every partition at its start nor writes
   the partitions' chains back at its merge (the hits only); without partitions the owner keeps one map.
-  The maps live in the subject scratch from chunk to chunk: NCBI moves the hash offset past every level of
+  The owner's map lives in the subject scratch from chunk to chunk, the partitions' in the batch's free list
+  (`LOSAT_X_BNUNITS`) or the subject scratch: NCBI moves the hash offset past every level of
   a chunk after it, so every entry is dead at the next chunk, and a map whose largest level is not below
-  the next stage's first bound (only after the offset's clear at `INT4_MAX / 4`, where NCBI empties its
-  table) is emptied. The stage does not change the chunk's diagonal hash, and only a stage from a
-  later grid point of its chunk (`LOSAT_X_BNUNITS`'s split) reads it: after `begin` its map takes over each diagonal's
-  latest insert that is live at that point (`take_over_live`, argument (viii) in the header), since the reference
-  scan folded the chunk's seeds before the point on the chains. So
+  the next stage's first bound (after the offset's clear at `INT4_MAX / 4`, where NCBI empties its
+  table, or after a stage on another thread's table) is emptied. A stage on the maps neither reads nor changes the
+  chunk's diagonal hash. A stage from a later grid point of its chunk (`LOSAT_X_BNUNITS`'s split) goes on after the
+  stage on the chunk's thread alone: on that thread's map, or with partitions on theirs, which take over that map's
+  entries live at the point (`DiagLatest::each_live`, `take_over`, argument (viii) in the header); with
+  `LOSAT_X_BNDCONE=0` the general loop folded the seeds before the point on the chains, and the stage goes on there. So
   `LOSAT_X_DIAGLV2`'s memo is not made there (its strips path runs with `-db_soft_mask` on masks out of order,
   whose chunks go to the chains, and with `LOSAT_X_DCLATEST=0`); the
   reference fold outside the stage keeps the chains. The strips stage's chains take their window once per chunk
@@ -5663,7 +5667,7 @@ Scheduling (each value computed by one thread with the original function; order 
   path that folds on the maps (the owner's map, the partitions', one thread or many). `[TIMING] x_dc_latest:
   stages= back= grows= buckets= reg_calls= taken=` counts the stages folded on the maps, the chunks sent to the chains
   because the search's ranges can step back, the maps' growths, their largest size, the calls of the fold with the map
-  in registers (`LOSAT_X_DCFOLDREG`, above) and the inserts taken over from the chains by stages from a later point. The unit tests of `x_dc_latest.rs`
+  in registers (`LOSAT_X_DCFOLDREG`, above) and the live entries that partitions' maps took over from a thread's map in stages from a later point. The unit tests of `x_dc_latest.rs`
   check the map against a model of the latest inserts over stages, clears, crowded buckets and growths,
   and against the chains with NCBI's window (every window) and LOSAT's (outside the band);
   `the_fold_on_the_map_makes_the_decisions_of_the_chains` compares the folds' decisions and inserts seed

@@ -624,7 +624,7 @@ fn x_stage_gate(pool: bool, use_parallel: bool, reuse_prelim_hits: bool) -> bool
 /// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): whether the seed stage of a
 /// chunk gets its inputs: `x_stage_gate` on the batch's idle count, then the stage's own tests
 /// (`wants`: `x_pair_seed::wants` or `x_pair_seed::wants_na`, which record their switches' sides;
-/// a discontiguous table's stage decides in `disc::run`). Without the idle count the stage that
+/// a discontiguous table's stage is not asked here and decides in `disc::run`). Without the idle count the stage that
 /// runs has every other thread of the pool to help (`chunk_helpers` `None`) and the scan no split
 /// hook: the scans and stages before the switch. The switch's sides are recorded where the stage
 /// decides (`x_count_stage`, and `disc::run` without a pool), not here.
@@ -640,8 +640,8 @@ fn x_stage_wanted(
 /// No NCBI counterpart (scheduling only, EXPERIMENT LOSAT_X_BNUNITS): counts where the stage of a
 /// chunk of subject `s_id` ran (`stage`) and records the switch's own side, once per chunk
 /// (`x_bnunits::count_chunk`), where the chunk is in a stage's scope on a pool: `helpers` are the
-/// chunk's helpers (`chunk_helpers`) where its stage ran from the start, and after the reference
-/// scan only those that asked for idle threads and found none (`XHelpers::wanted`, set by
+/// chunk's helpers (`chunk_helpers`) where its stage ran from the start, and after the scan on the
+/// chunk's thread alone (the reference scan, or a discontiguous table's stage) only those that asked for idle threads and found none (`XHelpers::wanted`, set by
 /// `XHelpers::top_up`, which every stage in its scope on a pool calls before it runs or sends the
 /// chunk back: `x_pair_seed::has_helpers`). `None`: no idle count, or a chunk out of every
 /// stage's scope.

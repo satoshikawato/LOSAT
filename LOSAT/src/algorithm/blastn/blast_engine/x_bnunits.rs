@@ -151,8 +151,9 @@ static CHUNK_STAGES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// Records the switch's own side and counts, once per chunk, where the stage of a chunk of subject
 /// `s_id` in the scope of a strips or partitioned stage on a pool ran (`x_count_stage` in
-/// `prelim_subject.rs`: the chunk took its stage at the start, or its reference scan ran with
-/// helpers that asked for idle threads, `XHelpers::wanted`): with LOSAT_X_STATS
+/// `prelim_subject.rs`: the chunk took its stage at the start, or the scan on its thread alone, the
+/// reference scan or a discontiguous table's stage, ran with helpers that asked for idle threads,
+/// `XHelpers::wanted`): with LOSAT_X_STATS
 /// (`crate::utils::xstats::on`), and in the tests' record of the subject when a test follows it
 /// (`TestRecord::stages`).
 pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
@@ -174,7 +175,8 @@ pub(super) fn count_chunk(s_id: &str, stage: ChunkStage) {
 /// The `[X_STATS] BNUNITS` line (printed by `main` at exit) with LOSAT_X_STATS, when a chunk was
 /// counted, a subject's chunks were claimed in order or a look-ahead board made a scratch: the
 /// chunks in the scope of a strips or partitioned stage on a pool (`count_chunk`), those whose stage
-/// ran from their start (`at_start`), from a later point (`splits`) or not at all (`none`), the most
+/// ran with helpers from their start (`at_start`), from a later point (`splits`) or not at all
+/// (`none`: the chunk's thread scanned it alone, `ChunkStage::Alone`), the most
 /// chunk hit lists alive at once across one query batch's subjects, the largest over the run
 /// (`live_max`, `XUnits`), and the most look-ahead scratches of one query batch's board alive at
 /// once, the largest over the run (`ahead_scratch_max`, `XBoardScratch`: fewer than the batch's
@@ -368,8 +370,8 @@ pub(super) fn x_scan_segments<H: ScanHook, G: FnMut(usize, usize, usize)>(
 /// that comes waits at most one segment for its part of the chunk.
 pub(super) const SPLIT_SEG: usize = 1 << 14;
 
-/// The hook of the reference scan of a chunk whose stage found no idle thread at its start
-/// (`XHelpers::wanted`): before each segment of `SPLIT_SEG` grid points it asks the stage's
+/// The hook of the scan of a chunk on its thread alone (the reference scan, or a discontiguous
+/// table's stage) whose stage found no idle thread at its start (`XHelpers::wanted`): before each segment of `SPLIT_SEG` grid points it asks the stage's
 /// helpers for one more (`XHelpers::split`: a claimant of the chunk's subject or an idle thread),
 /// unless one strip is left, which has nothing to share; with one, the scan stops there and the
 /// stage takes the rest of the chunk from that point (`Inputs::from`, `NaInputs::from`) with it
@@ -444,7 +446,7 @@ impl ScanHook for Split<'_, '_> {
 }
 
 /// The tests' split of the chunks of one subject (by its id, `test_splits`): the stage takes no
-/// token at the chunk's start (`XHelpers::held`), the reference scan walks segments of `seg` grid
+/// token at the chunk's start (`XHelpers::held`), the scan on the chunk's thread walks segments of `seg` grid
 /// points and stops at the check numbered `at` (from 0; `usize::MAX`: never) with a token taken
 /// without the idle test. `checks` counts the checks of the chunk being scanned.
 #[cfg(test)]

@@ -332,6 +332,60 @@ pub(crate) fn restrict_database(
     Ok(())
 }
 
+/// How a search program opens the database of its `-db` ([`open_restricted`]).
+pub(crate) struct SearchOpening<'a> {
+    /// The `-db` value as NCBI keeps it (`seqdb::db_argument_name`).
+    pub(crate) name: &'a [u8],
+    pub(crate) seqtype: SeqType,
+    pub(crate) settings: &'a ApplicationSettings,
+    /// The taxid or seqid list of the command line (`DbFilterArgs::resolve`).
+    pub(crate) list: Option<&'a crate::seqdb::DbList>,
+    /// `-db_soft_mask` or `-db_hard_mask`.
+    pub(crate) mask: Option<&'a crate::blastinput::db_mask::DbMaskOption>,
+    /// What else the search opens (`SeqDb::on_demand_files`).
+    pub(crate) profiles: crate::seqdb::SearchProfiles,
+    /// The program that LOSAT's refusals name (`BLASTN`).
+    pub(crate) program: &'a str,
+    /// The running application, the prefix of NCBI's posts (in any case).
+    pub(crate) app: &'a str,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:242-298
+/// Opens a search's database as `opening` says: the one opening of every search program
+/// (`BlastnDatabase::open_restricted` and its siblings) and of `api::resolve_database`, which
+/// opens as they do and does not search. `opened` is the database's opening made before
+/// (`open_database_or`). The list and the mask come after it (`restrict_database`, which owns the
+/// order of the errors and writes to `diagnostics`).
+pub(crate) fn open_restricted(
+    opening: &SearchOpening<'_>,
+    opened: Option<OpenedDatabase>,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+) -> Result<SeqDb> {
+    let &SearchOpening {
+        name,
+        seqtype,
+        settings,
+        list,
+        mask,
+        profiles,
+        program,
+        app,
+    } = opening;
+    let mut db = open_database_or(opened, name, seqtype, settings, program)?;
+    restrict_database(
+        &mut db,
+        name,
+        list,
+        mask,
+        profiles,
+        diagnostics,
+        program,
+        app,
+    )?;
+    Ok(db)
+}
+
 /// The room that `restrict_database` makes for the files of the search, on Linux, each test in a
 /// child process of its own.
 #[cfg(all(test, target_os = "linux"))]

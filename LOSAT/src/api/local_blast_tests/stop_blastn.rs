@@ -555,3 +555,27 @@ fn a_stop_in_the_tasks_of_a_hard_masked_sequence_leaves_no_trace() {
         },
     );
 }
+
+/// The hit lists of a batch's queries, finished after its last subject: a stop at the first query's
+/// leaves the others.
+#[test]
+fn a_stop_at_the_hit_list_of_a_query_leaves_the_others() {
+    watched("blastn a_stop_at_the_hit_list_of_a_query", || {
+        let a = fixture_sequence("LC738884.fasta");
+        let queries = [part(&a, 0, 2_000), part(&a, 4_000, 2_000)];
+        let make = || case(&queries, &[part(&a, 0, 9_000), part(&a, 1_000, 6_000)]);
+        let folder = temp_path("blastn_stop_hit_lists");
+        for (name, case) in [("-subject", make()), ("-db", make().of_database(&folder))] {
+            for threads in [1, 2] {
+                let search = search(threads, &[]);
+                let [[all, finished]] =
+                    times_from_a_stop_at(&search, &case, "hit lists", ["hit lists"]);
+                assert!(
+                    all > 1 && finished == 1,
+                    "{name}, {threads} threads: {finished} of {all} lists"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    });
+}

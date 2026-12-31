@@ -92,7 +92,12 @@ pub(super) fn spawn_writer(
     std::thread::spawn(move || -> Vec<TblastxHsp> {
         let stop = Stop::of(&signal);
         while let Ok((s_idx, hits)) = rx.recv() {
-            stop.unit(|| (), || collector.push(s_idx, hits));
+            if stop.asked() {
+                continue;
+            }
+            #[cfg(test)]
+            stop.note("messages");
+            collector.push(s_idx, hits);
         }
         collector.finish(stop)
     })

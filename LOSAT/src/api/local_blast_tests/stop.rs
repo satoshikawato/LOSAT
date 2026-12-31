@@ -116,6 +116,15 @@ fn a_stop_in_the_order_of_the_hit_lists_leaves_the_others() {
                     all > 1 && ordered == 1,
                     "{options:?}, {threads} threads: {ordered} of {all} lists"
                 );
+                // Behind the threads that search, it drops what they still send.
+                if threads == 2 {
+                    let [[all, taken]] =
+                        times_from_a_stop_at(&search, &case, "messages", ["messages"]);
+                    assert!(
+                        all > 1 && taken == 1,
+                        "{options:?}: {taken} of {all} messages"
+                    );
+                }
             }
         }
     });

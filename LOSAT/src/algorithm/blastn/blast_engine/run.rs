@@ -6092,11 +6092,12 @@ fn finish_record_hit_lists(
     hit_lists: &mut [Option<BlastnHitList>],
     query_lengths: &[usize],
     args: &BlastnArgs,
-) {
+) -> Result<()> {
     for (q_idx, hit_list) in hit_lists.iter_mut().enumerate() {
         let Some(hit_list) = hit_list else {
             continue;
         };
+        look_before_a_hit_list()?;
         finish_query_hit_list(
             hit_list,
             query_lengths.get(q_idx).copied().unwrap_or_default(),
@@ -6113,6 +6114,16 @@ fn finish_record_hit_lists(
         );
         drop_hsps_of_score_zero(hit_list);
     }
+    Ok(())
+}
+
+/// The look at the signal of a library call before the hit list of a query is finished
+/// (`finish_query_hit_list`).
+fn look_before_a_hit_list() -> Result<()> {
+    crate::utils::stop::check()?;
+    #[cfg(test)]
+    crate::utils::stop::note("hit lists");
+    Ok(())
 }
 
 fn post_process_hits_and_write(
@@ -12055,6 +12066,7 @@ fn run_in_pool(
             let sorts_results = database.sorts_results();
             for (q_idx, hit_list) in batch_hit_lists.iter_mut().enumerate() {
                 if let Some(hit_list) = hit_list {
+                    look_before_a_hit_list()?;
                     finish_query_hit_list(
                         hit_list,
                         batch_lengths[q_idx],
@@ -13107,7 +13119,7 @@ fn write_reports_untimed(
     let mut hit_lists = results.hit_lists;
     // `-subject`'s lists are finished before anything reads them (`finish_record_hit_lists`).
     if matches!(subjects.source, SubjectSource::Prepared(_)) {
-        finish_record_hit_lists(&mut hit_lists, results.lengths, args);
+        finish_record_hit_lists(&mut hit_lists, results.lengths, args)?;
     }
     // The SAM documents (outfmt 17), one per SAM format: the stream's, which only its last call
     // writes (the stream acts for one format), else documents of this call's own, which it

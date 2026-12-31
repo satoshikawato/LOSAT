@@ -7,7 +7,8 @@
 use std::path::Path;
 
 use super::stop_support::{
-    part, search, stop_everywhere, stop_in_the_second_batch, stop_while_written, watched, Case,
+    part, search, stop_everywhere, stop_in_the_second_batch, stop_while_written,
+    times_from_a_stop_at, watched, Case,
 };
 use super::support::{fixture_sequence, read_records, temp_path};
 use crate::api::Program;
@@ -166,4 +167,25 @@ fn a_stopped_blastx_report_is_a_prefix_of_the_whole_one() {
             let _ = std::fs::remove_file(&path);
         },
     );
+}
+
+/// `stop_blastn.rs`'s test of the same name: the lists put into the reports' order.
+#[test]
+fn a_stop_at_the_hit_lists_of_a_blastx_query_leaves_the_others() {
+    watched("blastx a_stop_at_the_hit_lists_of_a_query", || {
+        let folder = temp_path("blastx_stop_hit_lists");
+        let database = subjects().of_database(&folder);
+        for (name, case) in [("-subject", subjects()), ("-db", database)] {
+            for threads in [1, 2] {
+                let search = search(Program::Blastx, &[], threads);
+                let [[all, sorted]] =
+                    times_from_a_stop_at(&search, &case, "hit lists", ["hit lists"]);
+                assert!(
+                    all > 1 && sorted == 1,
+                    "{name}, {threads} threads: {sorted} of {all} queries"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    });
 }

@@ -152,7 +152,9 @@ impl<'a> Stop<'a> {
         Stop(signal.as_ref())
     }
 
-    /// The signal, for a thread that the search starts and that outlives the borrow.
+    /// The signal, for a thread that the search starts and that outlives the borrow (tblastx's
+    /// writer thread, under the same `cfg`).
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     pub(crate) fn owned(self) -> Option<StopSignal> {
         self.0.cloned()
     }

@@ -1370,6 +1370,7 @@ struct XGroup {
     scan_bf: bool,
     /// The presence-vector rank of a compacted table, empty for a table of the full backbone.
     rank: Vec<u32>,
+    probe: Option<crate::algorithm::tblastx::x_scan_bf::XProbe>,
     /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table of the full backbone that
     /// NCBI's loop scanned and the scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`),
     /// `None` for the others. `XPairPar::prepare` makes them (`x_make_presence`) when every table of
@@ -1404,10 +1405,11 @@ impl XGroup {
             crate::algorithm::tblastx::x_scan_bf::x_reach_scan_byte_not_taken();
         }
         Self {
-            lookup,
             q_min,
             q_max,
             scan_bf,
+            probe: crate::algorithm::tblastx::x_scan_bf::XProbe::new(&lookup, &rank),
+            lookup,
             rank,
             presence: None,
         }
@@ -1427,6 +1429,7 @@ impl XGroup {
             crate::algorithm::tblastx::x_scan_bf::x_reach_scan_byte_not_taken();
         }
         Self {
+            probe: crate::algorithm::tblastx::x_scan_bf::XProbe::new(&g.table, &g.rank),
             lookup: g.table,
             q_min: g.q_min,
             q_max: g.q_max,
@@ -1487,6 +1490,8 @@ impl XGroup {
                 scan_range,
                 base,
             )
+        } else if let Some(probe) = &self.probe {
+            probe.scan(&self.lookup, subject, seq_ranges, offset_pairs, array_size, scan_range, base)
         } else {
             crate::algorithm::tblastx::x_scan_bf::x_scan_subject_compact(
                 &self.lookup,

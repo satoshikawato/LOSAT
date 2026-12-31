@@ -544,6 +544,173 @@ fn x_scan_one_range_compact(
     totalhits
 }
 
+/// PROBE (not for merge): a compacted table scanned through a map from the word to its cell.
+pub(crate) struct XProbe { form: u8, map: Vec<u16>, cells: Vec<BackboneCell> }
+
+impl XProbe {
+    pub(crate) fn new(lookup: &BlastAaLookupTable, rank: &[u32]) -> Option<Self> {
+        static FORM: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        let form = *FORM.get_or_init(|| std::env::var("LOSAT_PROBE_COMPACT").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+        if form == 0 || rank.is_empty() { return None; }
+        let mut map = vec![0u16; lookup.pv.len() * 32];
+        let mut next = 0u16; // cell number plus 1; 0 = no cell
+        for (w, &word) in lookup.pv.iter().enumerate() {
+            for bit in 0..32 {
+                if (word >> bit) & 1 != 0 { next = next.checked_add(1).expect("probe: 65,535 cells"); map[w * 32 + bit] = next; }
+            }
+        }
+        assert_eq!(usize::from(next), lookup.backbone.len());
+        let mut cells: Vec<BackboneCell> = lookup.backbone.iter().copied().collect();
+        cells.push(BackboneCell::default());
+        Some(Self { form, map, cells })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn scan(&self, lookup: &BlastAaLookupTable, subject: &[u8], seq_ranges: &[(i32, i32)], out: &mut [BlastOffsetPair], array_size: i32, s_range: &mut [i32; 3], base: u32) -> i32 {
+        match self.form {
+            1 => self.ranges::<1>(lookup, subject, seq_ranges, out, array_size, s_range, base),
+            2 => self.ranges::<2>(lookup, subject, seq_ranges, out, array_size, s_range, base),
+            3 => self.ranges::<3>(lookup, subject, seq_ranges, out, array_size, s_range, base),
+            _ => self.ranges::<4>(lookup, subject, seq_ranges, out, array_size, s_range, base),
+        }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn ranges<const F: u8>(&self, lookup: &BlastAaLookupTable, subject: &[u8], seq_ranges: &[(i32, i32)], out: &mut [BlastOffsetPair], array_size: i32, s_range: &mut [i32; 3], base: u32) -> i32 {
+        let word_length = lookup.word_length;
+        let mut total = 0i32;
+        while determine_scanning_offsets(seq_ranges, word_length, word_length, s_range) {
+            let s_last = s_range[2];
+            total += self.range::<F>(lookup, subject, &mut out[total as usize..], array_size - total, s_range, base);
+            if s_range[1] <= s_last { return total; }
+        }
+        total
+    }
+
+    #[inline(always)]
+    fn range<const F: u8>(&self, lookup: &BlastAaLookupTable, subject: &[u8], out: &mut [BlastOffsetPair], array_size: i32, s_range: &mut [i32; 3], base: u32) -> i32 {
+        if s_range[1] > s_range[2] { return 0; }
+        assert!(array_size >= 0 && out.len() >= array_size as usize + 4);
+        let table = XScanCells::new(lookup);
+        let word_length = table.word_length();
+        let charsize = table.charsize();
+        let mask = table.mask();
+        assert!(mask < self.map.len());
+        let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
+        let map = self.map.as_ptr();
+        let cells = self.cells.as_ptr();
+        let overflow = lookup.overflow.as_ptr();
+        let dest = out.as_mut_ptr();
+        let mut index = 0usize;
+        for &ch in &subject[s_first..s_first + word_length - 1] { index = (index << charsize) | ch as usize; }
+        let mut cand = [MaybeUninit::<u64>::uninit(); X_BLOCK];
+        let mut total = 0i32;
+        let mut first = s_first;
+        while first <= s_last {
+            let last = s_last.min(first + X_BLOCK - 1);
+            // SAFETY: as in `x_scan_one_range_compact`.
+            let n = unsafe {
+                if F == 1 {
+                    x_block_candidates(subject, table, (first, last), &mut index, &mut cand, base)
+                } else {
+                    self.block(subject, (word_length, charsize, mask), (first, last), &mut index, &mut cand, base)
+                }
+            };
+            for c in &cand[..n] {
+                // SAFETY: as in `x_scan_one_range_compact`; the cells have one more after the last.
+                unsafe {
+                    let c = c.assume_init();
+                    let s_off = (c >> 32) as u32;
+                    let ix = (c & 0xffff_ffff) as usize;
+                    let at = if F == 1 { usize::from(*map.add(ix)) - 1 } else { ix - 1 };
+                    let cell = &*cells.add(at);
+                    let numhits = cell.num_used;
+                    if numhits > array_size - total {
+                        s_range[1] = (s_off - base) as i32;
+                        return total;
+                    }
+                    let d = dest.add(total as usize);
+                    if F == 4 {
+                        // the first four entries from either place without a branch
+                        let inline = cell.entries.as_ptr();
+                        let far = overflow.wrapping_add(cell.cursor());
+                        let src = core::hint::select_unpredictable(numhits as usize <= AA_HITS_PER_CELL, inline, far);
+                        put4(d, src, s_off);
+                        let mut i = 4;
+                        while i < numhits as usize {
+                            *d.add(i) = BlastOffsetPair { q_off: *src.add(i) as u32, s_off };
+                            i += 1;
+                        }
+                    } else if numhits as usize <= AA_HITS_PER_CELL {
+                        if F == 3 {
+                            put4(d, cell.entries.as_ptr(), s_off);
+                        } else {
+                            for i in 0..AA_HITS_PER_CELL {
+                                *d.add(i) = BlastOffsetPair { q_off: cell.entries[i] as u32, s_off };
+                            }
+                        }
+                    } else {
+                        let src = overflow.add(cell.cursor());
+                        for i in 0..numhits as usize {
+                            *d.add(i) = BlastOffsetPair { q_off: *src.add(i) as u32, s_off };
+                        }
+                    }
+                    total += numhits;
+                }
+            }
+            first = last + 1;
+        }
+        s_range[1] = (s_last + 1) as i32;
+        total
+    }
+
+    /// The candidates of a block, each with its cell number plus 1 (one load a word).
+    ///
+    /// # Safety
+    /// As `x_block_candidates`; `mask` is below the map's length.
+    #[inline(never)]
+    unsafe fn block(&self, subject: &[u8], shape: (usize, usize, usize), block: (usize, usize), index: &mut usize, cand: &mut [MaybeUninit<u64>; X_BLOCK], base: u32) -> usize {
+        let (word_length, charsize, mask) = shape;
+        let map = self.map.as_ptr();
+        let out = cand.as_mut_ptr().cast::<u64>();
+        let mut ix = *index;
+        let mut n = 0usize;
+        let mut position = (block.0 as u64 + u64::from(base)) << 32;
+        unsafe {
+            let letters = subject.as_ptr().add(block.0 + word_length - 1);
+            for k in 0..block.1 - block.0 + 1 {
+                ix = ((ix << charsize) | usize::from(*letters.add(k))) & mask;
+                let cell = *map.add(ix);
+                out.add(n).write(position | u64::from(cell));
+                n += usize::from(cell != 0);
+                position += 1 << 32;
+            }
+        }
+        *index = ix;
+        n
+    }
+}
+
+/// Four pairs of the entries at `src` and `s_off`.
+#[inline(always)]
+unsafe fn put4(d: *mut BlastOffsetPair, src: *const i32, s_off: u32) {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        use core::arch::aarch64::*;
+        let q = vld1q_s32(src);
+        let s = vdupq_n_s32(s_off as i32);
+        vst1q_s32(d.cast(), vzip1q_s32(q, s));
+        vst1q_s32(d.cast::<i32>().add(4), vzip2q_s32(q, s));
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    unsafe {
+        for i in 0..4 {
+            *d.add(i) = BlastOffsetPair { q_off: *src.add(i) as u32, s_off };
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "x_scan_bf_tests.rs"]
 mod tests;

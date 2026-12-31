@@ -139,7 +139,7 @@ pub(crate) const NO_TAXONOMY_WARNING: &str =
 pub(crate) const TAXONOMY_FILE: &str = "taxonomy4blast.sqlite3";
 
 /// The end of a run whose taxonomy file at `path` is damaged or not of NCBI's form, for `reason`
-/// (`tax_sqlite::REFUSAL`; `PD-LOSAT-NCBI-DEFECTS #@PR@`).
+/// (`tax_sqlite::REFUSAL`; `PD-LOSAT-NCBI-DEFECTS #2645`).
 pub(crate) fn taxonomy_refusal(path: &[u8], reason: &str) -> anyhow::Error {
     anyhow::anyhow!("{}: {reason}", String::from_utf8_lossy(path))
 }

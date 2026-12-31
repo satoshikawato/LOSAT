@@ -13,7 +13,7 @@
 //! byte for byte ([`TABLE_SQL`], [`INDEX_SQL`]). An index entry is the record `(parent, taxid,
 //! rowid)`, whose `rowid` equals `taxid`. Every distributed file that could be reached (2024-04-26
 //! to 2026-12-30) has it. Any other file, and a damaged one, is refused with [`REFUSAL`], an
-//! approved difference: `PD-LOSAT-NCBI-DEFECTS #@PR@` (Owner 2026-12-31).
+//! approved difference: `PD-LOSAT-NCBI-DEFECTS #2645` (Owner 2026-12-31).
 //!
 //! Damage is found where it is read: each index page that a query reads must hold integer entries
 //! in ascending order, between the entries of its parent page that enclose it.

@@ -1,6 +1,6 @@
 //! `-taxids` with a `taxonomy4blast.sqlite3` that is damaged or not in the form in which NCBI
 //! distributes it: `blastdbcmd` and a search end in one error that names the file, exit status 1 and
-//! no output (`PD-LOSAT-NCBI-DEFECTS #@PR@`, Owner 2026-12-31). A missing file keeps NCBI's warning,
+//! no output (`PD-LOSAT-NCBI-DEFECTS #2645`, Owner 2026-12-31). A missing file keeps NCBI's warning,
 //! and `-no_taxid_expansion` does not read the file. The forms and the damage one by one are unit
 //! tests of `seqdb::tax_sqlite`.
 

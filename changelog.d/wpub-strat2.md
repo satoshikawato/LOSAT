@@ -2,7 +2,7 @@
   and no Query or Subject in the form, the search takes them from the file, as on the command line. Before the search the form
   shows the file's sequences and the range of the query that is searched, or the name of the database that the file needs. A
   query, a subject or a database chosen in the form is searched instead, and the form says so. "Edit Search" puts the file
-  back.
+  back, and asks before it replaces a strategy file that no search has used.
 - LOSAT Web reads the sequences of the form as the program of the search strategy file does, which is the one that searches: with
   a BLASTX file in the TBLASTX form, a subject is shown and counted as protein.
 - `losat` (npm) and the engine's interface for LOSAT Web (version 25): `EngineGateway.strategyInputs` gives what the file

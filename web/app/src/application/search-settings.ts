@@ -127,7 +127,7 @@ export class SearchSettingsFiles {
 
   /**
    * "Edit Search": the run's program, options, threads, Job Title and FASTA into the form, which `show` brings into view. Where
-   * they would replace a query or a subject that no run has searched it asks first (`question`), and "Cancel" leaves all as it
+   * they would replace a query, a subject or a search strategy file that no run has searched it asks first (`question`), and "Cancel" leaves all as it
    * is. The message names what a run does not keep and the form does not hold: a PSSM, an alignment, a database. Resolves to
    * whether the form has the search.
    */
@@ -286,9 +286,12 @@ function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): 
 
 function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[]): ReplaceQuestion {
   const several = unsearched.length > 1;
+  const listed = (parts: readonly string[]) => (parts.length < 3 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}`);
+  // A run of a search with a strategy file has the file's inputs, and one without has its own in their place.
+  const by = unsearched.some(({ role }) => role === 'search strategy file') ? 'the search' : several ? 'those' : 'that';
   return {
-    title: `Replace ${unsearched.map(({ role }) => `the ${role}`).join(' and ')} with ${several ? 'those' : 'that'} of Run ${run.number}?`,
-    text: `The ${unsearched.map(({ role, parts }) => `${role} (${leftOutIds(parts)})`).join(' and the ')} in the form ${several ? 'have' : 'has'} not been searched. This cannot be undone.`,
+    title: `Replace ${listed(unsearched.map(({ role }) => `the ${role}`))} with ${by} of Run ${run.number}?`,
+    text: `The ${listed(unsearched.map(({ role, parts }, at) => `${at === 0 ? '' : 'the '}${role} (${leftOutIds(parts)})`))} in the form ${several ? 'have' : 'has'} not been searched. This cannot be undone.`,
   };
 }
 

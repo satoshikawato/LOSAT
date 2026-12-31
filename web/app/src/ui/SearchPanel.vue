@@ -134,7 +134,11 @@ const summaryParts = computed(() => {
       : undefined;
   // The search takes its program and its task from the search strategy file.
   const strategy = props.draft.supply();
-  if (strategy !== undefined && Object.keys(strategy.refused).length < 2) return strategySummaryParts(programById(strategy.program), database, queryFile);
+  if (strategy?.program !== undefined) {
+    // No database that the form has can be searched by a program that searches the other kind.
+    const searched = database !== undefined && props.draft.otherKindOfDatabase() !== undefined ? {} : database;
+    return strategySummaryParts(programById(strategy.program), searched, queryFile);
+  }
   return searchSummaryParts(program.value, effectiveValue('-task', values.value, options.value), database, queryFile);
 });
 /**

@@ -16,7 +16,9 @@ export interface SuppliedInput {
  * What a search strategy file supplies in the form of a program, whatever else the form holds. Which of it the next search takes
  * is `SearchDraft.giver`.
  */
-export interface StrategySupply extends Pick<StrategyInputs, 'program' | 'queryRange'> {
+export interface StrategySupply extends Pick<StrategyInputs, 'queryRange'> {
+  /** The program that searches, whatever the form's; undefined where the engine does not import the file. */
+  readonly program?: ProgramId;
   /** The page's copy of the file (`SearchDraft.setStrategy`), and the reader settings that the answer is for. */
   readonly file: File;
   readonly key: string;
@@ -83,6 +85,11 @@ export function chooseDatabaseText(supply: StrategySupply): string {
   if (normalizeRunPath(name) !== name) return `${names}, a path that a web page cannot open. Choose the folder or files of the database. ${LISTS_NOT_USED}`;
   const [folder, ...rest] = name.split('/');
   return `${names}. ${rest.length === 0 ? 'Choose its files.' : `Choose the folder ${folder!}, which holds it.`}`;
+}
+
+/** The same while the Subject is not on Database, where the folder and the files are chosen. */
+export function turnToDatabaseText(supply: StrategySupply): string {
+  return `The search strategy file names ${databasesText(supply)}. To search ${supply.databases.length === 1 ? 'it' : 'one of them'}, choose Database, or add the subject sequences.`;
 }
 
 const MOST_TITLES = 3;

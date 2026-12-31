@@ -3,7 +3,7 @@
 // saved strategy", "Overriding database/subject in saved strategy", which the results' warnings say).
 import type { InputRole } from 'losat/domain';
 import type { SearchDraft } from '../application/draft';
-import { chooseDatabaseText, databaseOf, databasesText, LISTS_NOT_USED, type StrategySupply, type SuppliedInput } from '../application/strategy-supply';
+import { chooseDatabaseText, databaseOf, databasesText, LISTS_NOT_USED, turnToDatabaseText, type StrategySupply, type SuppliedInput } from '../application/strategy-supply';
 import type { SuppliedInputs } from '../domain/run';
 import { cutText } from '../domain/settings-file';
 import { formatCount } from './format';
@@ -30,7 +30,8 @@ export function strategyInputText(draft: Draft, role: InputRole): string | undef
 }
 
 function databaseText(draft: Draft, supply: StrategySupply): string {
-  const { selected, remembered, discovery } = draft.state.get().database;
+  const { subjectSource, database } = draft.state.get();
+  const { selected, remembered, discovery } = database;
   const named = databaseOf(supply);
   const ofFile = `${databasesText(supply)} that the search strategy file names`;
   const giver = draft.giver('subject');
@@ -41,6 +42,7 @@ function databaseText(draft: Draft, supply: StrategySupply): string {
     const there = supply.databases.length > 1 || discovery?.databases.some(({ name }) => name === named) === true;
     return `The database ${selected!} is searched, not ${ofFile}${there ? '' : ', which is not in the files chosen'}. ${LISTS_NOT_USED}`;
   }
+  if (subjectSource === 'fasta') return turnToDatabaseText(supply);
   // The form asks for a database of the user's or of a run again.
   if (remembered !== undefined && remembered.name !== named) return `The database ${remembered.name} is searched once it is chosen again, not ${ofFile}. ${LISTS_NOT_USED}`;
   return chooseDatabaseText(supply);

@@ -509,9 +509,10 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     const [again] = await form.search();
     expect(again!.argv).toEqual(run!.argv);
     expect(again!.strategy).toEqual(run!.strategy);
+    // Another one, which no search has used, goes only after a question.
     form.draft.setStrategy(new File(['another strategy'], 'chosen.asn'));
     await form.draft.idle();
-    await form.files.edit(run!);
+    expect(await editAndReplace(form, run!)).toBe('The search strategy file (chosen.asn) in the form has not been searched. This cannot be undone.');
     expect(message(form)).toBeUndefined();
     expect(form.draft.state.get().strategies.blastn?.name).toBe('chosen.asn');
     await searchesAs(form, run!);
@@ -1104,7 +1105,7 @@ describe('the question of Edit Search', () => {
     form.draft.setPaste('query', PASTED);
     form.files.answer(true);
     expect(await editing).toBe(false);
-    expect(message(form)!.text).toBe('Run 1 was not loaded: the query or the subject in the form changed meanwhile');
+    expect(message(form)!.text).toBe('Run 1 was not loaded: the query, the subject or the search strategy file in the form changed meanwhile');
     await form.draft.idle();
     expect(names(form, 'query')).toEqual(['query.fa', 'two.fa']);
     expect(form.draft.state.get().values.blastn['-evalue']).toBe('3');

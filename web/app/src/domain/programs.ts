@@ -836,9 +836,9 @@ export function searchSummaryParts(
   return [...summaryStart(program, task, database, queryFile), { text: '.' }];
 }
 
-/** The same line for a search with a search strategy file, whose `program` searches with the file's options, the task among them. */
+/** The same line for a search with a search strategy file, whose `program` it is, with the file's options, the task among them. */
 export function strategySummaryParts(program: ProgramDescriptor, database?: SummaryDatabase, queryFile?: SummaryQueryFile): SummaryParts {
-  return [...summaryStart(program, undefined, database, queryFile), { text: ', as the search strategy file says.' }];
+  return [...summaryStart(program, undefined, database, queryFile), { text: ', the program of the search strategy file.' }];
 }
 
 type SummaryDatabase = { readonly name?: string };

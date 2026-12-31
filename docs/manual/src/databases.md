@@ -1,3 +1,5 @@
+<!-- description: Use version 4 and 5 BLAST databases in LOSAT: NCBI downloads like swissprot, aliases, BLASTDB paths, taxdb names, -taxids filters, and database masks. -->
+
 # BLAST databases
 
 LOSAT shares NCBI BLAST+'s database format: NCBI tools read `losat makeblastdb` outputs, and LOSAT reads NCBI `makeblastdb` outputs and prebuilt downloads.

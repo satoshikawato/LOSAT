@@ -1,3 +1,5 @@
+<!-- description: Review intentional differences between LOSAT and NCBI BLAST+: local -subject genetic codes, compressed FASTA, thread consistency, wording, and NCBI defects. -->
+
 # Differences from NCBI BLAST+
 
 LOSAT v0.2.0 writes the output of NCBI BLAST+ 2.17.0 except in the cases below. Refused inputs and options are on [What LOSAT refuses](refusals.md).

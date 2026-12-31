@@ -1,3 +1,5 @@
+<!-- description: LOSAT tblastn aligns protein queries or -in_pssm profiles against six-frame translated nucleotide genomes, with tblastn-fast and -db_gencode options. -->
+
 # tblastn
 
 `tblastn` aligns protein queries (or PSSM profiles via `-in_pssm`) against nucleotide subjects translated in all six reading frames.

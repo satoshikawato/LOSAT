@@ -1,0 +1,32 @@
+name: SPD-ARM pf tests
+on:
+  push:
+    branches: ['bench/spd-arm-pf-tests*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - '--lib -- algorithm::blastn::lookup algorithm::blastn::blast_engine dbindex'
+          - '--lib -- algorithm::tblastx'
+          - '--lib -- algorithm::blastp algorithm::blastx::seed'
+          - '--test blastn'
+          - '--test tblastx'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 3bee20f3c8410783a40c65104ed232e24f1750d2
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - run: |
+          set -o pipefail
+          (cd LOSAT && cargo test --locked ${{ matrix.what }}) 2>&1 | tee t.log
+          grep -E 'test result: ok[.] [1-9]' t.log

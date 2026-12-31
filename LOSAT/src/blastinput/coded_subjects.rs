@@ -6,7 +6,7 @@
 //! reports; the residues and the runs beside them give the letters of both.
 
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use super::fasta_reader::{read_subjects_held, FastaInputSource, FastaRecord};
 use super::seq_range::{cut_subject_in_place, Placements, SequenceRange};
@@ -14,6 +14,7 @@ use crate::algorithm::blastp::encoding::{
     encode_protein_marked, ncbistdaa_to_ascii, EncodedProtein,
 };
 use crate::algorithm::common::masks::lowercase_runs;
+use crate::report::db_subject::ParsedSubject;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 
 /// The letters `from..to` of a subject whose residue does not give the letter back: a pyrrolysine
@@ -247,6 +248,38 @@ pub(crate) struct CodedOnce {
     coded: OnceLock<CodedSubjects>,
     /// Whether the lower-case runs are kept (`-lcase_masking`).
     keep_case: bool,
+    /// The tabular ids of the records, made at the first use (`FastaSubjects::tabular_ids`).
+    ids: OnceLock<Vec<crate::algorithm::common::tabular::SubjectId>>,
+    /// The records as `-parse_deflines` reads them, by `-show_gis` (`FastaSubjects::parsed`).
+    parsed: [ParsedOnce; 2],
+}
+
+/// The records of a set parsed as `-parse_deflines` reads them (`db_subject::parsed_records`), and
+/// the tabular ids of the parsed records, each made once at its first use.
+#[derive(Debug, Default)]
+struct ParsedOnce {
+    records: OnceLock<Vec<Option<Arc<ParsedSubject>>>>,
+    ids: OnceLock<ParsedIds>,
+}
+
+/// The tabular ids of a set's parsed records (`FastaSubjects::parsed_ids`), by subject index:
+/// `sseqid` where the record has one, `sacc` and `saccver` where it has parsed Seq-ids.
+#[derive(Debug, Default)]
+pub(crate) struct ParsedIds {
+    pub(crate) ids: Vec<crate::algorithm::common::tabular::SubjectId>,
+    pub(crate) accessions: Vec<Option<[Arc<[u8]>; 2]>>,
+    /// The records whose ids LOSAT refuses (`ParsedSubject::tabular_ids`) with the reason, by
+    /// index: a call that has one refuses (`ParsedIdsOf::problem`).
+    pub(crate) problems: Vec<(usize, &'static str)>,
+}
+
+/// The `ParsedIds` of the subjects of one `FastaSubjects`: its slice of the set's table.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ParsedIdsOf<'a> {
+    pub(crate) ids: &'a [crate::algorithm::common::tabular::SubjectId],
+    pub(crate) accessions: &'a [Option<[Arc<[u8]>; 2]>],
+    /// The first of the subjects whose ids LOSAT refuses: its index among them, and the reason.
+    pub(crate) problem: Option<(usize, &'static str)>,
 }
 
 impl CodedOnce {
@@ -255,6 +288,8 @@ impl CodedOnce {
         Self {
             coded: OnceLock::new(),
             keep_case,
+            ids: OnceLock::new(),
+            parsed: Default::default(),
         }
     }
 
@@ -263,6 +298,8 @@ impl CodedOnce {
         Self {
             coded: OnceLock::from(coded),
             keep_case,
+            ids: OnceLock::new(),
+            parsed: Default::default(),
         }
     }
 }
@@ -367,6 +404,60 @@ impl<'a> FastaSubjects<'a> {
 
     fn coded(self) -> &'a CodedSubjects {
         (self.coded.coded).get_or_init(|| CodedSubjects::of_records(self.set, self.coded.keep_case))
+    }
+
+    /// The tabular ids of the subjects (`make` of the whole set's records, made once for all that
+    /// read them: an id is a function of its record only).
+    pub(crate) fn tabular_ids(
+        self,
+        make: impl FnOnce(&'a [FastaRecord]) -> Vec<crate::algorithm::common::tabular::SubjectId>,
+    ) -> &'a [crate::algorithm::common::tabular::SubjectId] {
+        let ids = self.coded.ids.get_or_init(|| make(self.set));
+        &ids[self.first..self.first + self.count]
+    }
+
+    /// The subjects' records as `-parse_deflines` reads them (`db_subject::parsed_records`), made
+    /// for the whole set once for all that read them: a parsed record is a function of its record
+    /// and of `show_gis` only.
+    pub(crate) fn parsed(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
+        let all = self.parsed_set(show_gis);
+        &all[self.first..self.first + self.count]
+    }
+
+    fn parsed_set(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
+        self.coded.parsed[usize::from(show_gis)]
+            .records
+            .get_or_init(|| {
+                crate::report::db_subject::parsed_records(
+                    self.set
+                        .iter()
+                        .map(|record| (record.believed(), record.title.as_slice())),
+                    show_gis,
+                )
+            })
+    }
+
+    /// The tabular ids of the `parsed` subjects (`make` of the whole set's records and parsed
+    /// records, made once for all that read them: an id is a function of its record only, and
+    /// a refusal is noted for its record, whose call refuses).
+    pub(crate) fn parsed_ids(
+        self,
+        show_gis: bool,
+        make: impl FnOnce(&'a [FastaRecord], &'a [Option<Arc<ParsedSubject>>]) -> ParsedIds,
+    ) -> ParsedIdsOf<'a> {
+        let table = self.coded.parsed[usize::from(show_gis)]
+            .ids
+            .get_or_init(|| make(self.set, self.parsed_set(show_gis)));
+        let range = self.first..self.first + self.count;
+        ParsedIdsOf {
+            ids: &table.ids[range.clone()],
+            accessions: &table.accessions[range.clone()],
+            problem: table
+                .problems
+                .iter()
+                .find(|(subject, _)| range.contains(subject))
+                .map(|&(subject, problem)| (subject - self.first, problem)),
+        }
     }
 
     /// The residues that the search reads, by subject index.

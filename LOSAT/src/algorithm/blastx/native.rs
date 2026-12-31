@@ -1,14 +1,9 @@
 //! Native serial caller, tested through the internal probe before public dispatch.
-#[cfg(feature = "parallel")]
-use super::reader_batch::{
-    attach, prepare_lone_unit, prepare_reader_batch, prepare_unit, ReaderBatchShape, UnitPrep,
-};
 use super::{
     archive,
     args::BlastxArgs,
     // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:100-104
     input_source::QueryStreamSettings,
-    query_setup::BATCH_SIZE,
     report,
     runtime::search_internal,
 };
@@ -18,6 +13,13 @@ use super::{
     report::ShownSubjects,
     runtime::BatchResults,
     subjects::{Subjects, UnreadableSubjects},
+};
+#[cfg(feature = "parallel")]
+use super::{
+    query_setup::BATCH_SIZE,
+    reader_batch::{
+        attach, prepare_lone_unit, prepare_reader_batch, prepare_unit, ReaderBatchShape, UnitPrep,
+    },
 };
 use crate::algorithm::common::database::{batch_read_error, prefetches_subjects};
 use crate::blastinput::app::ErrorAfterBatchReports;

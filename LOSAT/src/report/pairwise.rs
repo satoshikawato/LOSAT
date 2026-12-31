@@ -678,8 +678,7 @@ pub struct PairwiseHit {
     /// `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot hold `-`
     /// (`RowSequence::gap_letters` unset), else from the scan of its letters (`stored_gap_columns`
     /// there, `row_letters::shown_gap_columns`). BLASTX's search marks them column by column as it
-    /// builds the row (`row_letters::shown_subject_letter` past a shorter holder's end,
-    /// `blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
+    /// builds the row (`blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
     /// only its rows' masks read such columns, which it scans for as it places them
     /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's, a
     /// `-` of the subject's own letters in the HSP's range). NCBI counts the coordinates of the rows

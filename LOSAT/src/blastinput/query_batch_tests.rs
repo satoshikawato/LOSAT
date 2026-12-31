@@ -2650,8 +2650,8 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
     let skipping = scopes_of(QueryScopeSpan::Run, true);
     assert_eq!(found(&skipping, 0), ([true, false, false], true));
     assert_eq!(found(&skipping, 1), ([true, true, false], true));
-    // The call's queries from 2 on (`numbered_from`).
-    let from_2 = run.numbered_from(2).at_prefetch().unwrap();
+    // The batch of query 2.
+    let from_2 = run.at_prefetch(2).unwrap();
     assert!(from_2.surely_finds(&local_keys("c")));
     assert!(!from_2.finds(&local_keys("d")));
     // No batch added, and a library call whose records hold the views of repeats already: the

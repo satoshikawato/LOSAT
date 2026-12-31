@@ -606,7 +606,8 @@ impl FoundShown {
     /// Whether the scope of some query of the run finds a query for the database sequence
     /// `ordinal` (a noted pair of any query, by either kind of id): NCBI's data loader may then
     /// not load it, so the lines of its record may not hold ids for others
-    /// (`common::database::ShownHolders::shown`).
+    /// (`common::database::ShownHolders::shown`; the tests' view).
+    #[cfg(test)]
     pub fn finds(&self, ordinal: u32) -> bool {
         self.finds_in(0..usize::MAX, ordinal)
     }
@@ -614,8 +615,8 @@ impl FoundShown {
     /// Whether the scope of some searched query of the run in `queries` finds a query for the
     /// database sequence `ordinal` (a noted pair, by either kind of id): for a batch's searched
     /// queries, whether the batch's scope finds one before NCBI's BLAST database data loader is
-    /// asked (`common::database::PrefetchQueries::finds`, the run's record of a batch's loads).
-    #[inline(never)]
+    /// asked (the tests' view).
+    #[cfg(test)]
     pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
         self.notes.finds_in(queries, ordinal)
     }
@@ -1847,9 +1848,6 @@ fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
 pub(crate) enum WrittenFinds {
     /// Finds by the query's own, weak and generated ids.
     All,
-    /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
-    /// RPSTBLASTN's (`blastx::report`).
-    GeneratedOnly,
     /// Only reports that read no letters of the found query (`tabular_shows`, the organism report
     /// and Seq-annots) write an own or weak find; letter-reading tables and generated-id finds
     /// keep LOSAT's refusal (`writes_found` is false): psiblast's `-phi_pattern`, whose
@@ -2226,11 +2224,10 @@ impl FoundWriters<'_> {
         self.writes_here() && Self::in_written_family(writer)
     }
 
-    /// The program's side of [`Self::writes_found`]: it writes the finds by generated (and, with
-    /// [`WrittenFinds::All`], own) ids and its rows read the found query's letters.
+    /// The program's side of [`Self::writes_found`]: it writes every find
+    /// ([`WrittenFinds::All`]) and its rows read the found query's letters.
     fn writes_here(&self) -> bool {
-        matches!(self.finds, WrittenFinds::All | WrittenFinds::GeneratedOnly)
-            && rows_read_found(self.program)
+        self.finds == WrittenFinds::All && rows_read_found(self.program)
     }
 
     /// The reports whose rows write the found query's Bioseq where the program's rows read it
@@ -3502,32 +3499,6 @@ impl SeenRun<'_, '_> {
             .shown
             .get_or_init(|| self.can_show && self.writers.is_none_or(FoundWriters::shows_shown))
     }
-}
-
-impl SeenRun<'static, 'static> {
-    /// A run whose reports keep LOSAT's refusal of every such sequence (a function, not a
-    /// `const`: [`SeenRun::shown`] is a cell).
-    pub(crate) fn refused() -> Self {
-        SeenRun {
-            can_show: false,
-            known: 0..0,
-            record: &no_record,
-            skipped: &no_skipped,
-            protein: false,
-            writers: None,
-            shown: Default::default(),
-            taxdb: false,
-            loads_found: true,
-            load_texts: true,
-            found: NOT_COMPARED,
-            other_batches: None,
-        }
-    }
-}
-
-/// No query record (`SeenRun::refused`).
-fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
-    None
 }
 
 /// The sequence that `check` names in LOSAT's refusals.

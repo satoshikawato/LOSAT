@@ -1129,38 +1129,18 @@ pub(crate) fn repeated_earlier(records: &[FastaRecord], _program: &'static str) 
 /// made where a refusal first asks for it (`of_query`): a report whose sequences no query can
 /// match asks for none.
 pub(crate) struct AnchoredBatchScopes<'r> {
-    ids: AnchoredIds<'r>,
+    records: &'r [FastaRecord],
     spans: Vec<std::ops::Range<usize>>,
     scopes: Vec<std::cell::OnceCell<crate::seqid::relation::QueryIndex>>,
     none: crate::seqid::relation::QueryIndex,
-}
-
-/// The local ids of the query records of `AnchoredBatchScopes`: the records, or the local ids
-/// (BLASTX's records, which have their own type).
-enum AnchoredIds<'r> {
-    Records(&'r [FastaRecord]),
-    LocalIds(&'r [&'r str]),
 }
 
 impl<'r> AnchoredBatchScopes<'r> {
     /// The scopes of the batches `spans` of the query records `records`: a span past the records
     /// is cut to them.
     pub(crate) fn new(records: &'r [FastaRecord], spans: Vec<std::ops::Range<usize>>) -> Self {
-        Self::of(AnchoredIds::Records(records), spans)
-    }
-
-    /// `new` of the query records whose local ids are `local_ids` (BLASTX's records, which have
-    /// their own type).
-    pub(crate) fn of_local_ids(
-        local_ids: &'r [&'r str],
-        spans: Vec<std::ops::Range<usize>>,
-    ) -> Self {
-        Self::of(AnchoredIds::LocalIds(local_ids), spans)
-    }
-
-    fn of(ids: AnchoredIds<'r>, spans: Vec<std::ops::Range<usize>>) -> Self {
         Self {
-            ids,
+            records,
             scopes: spans.iter().map(|_| std::cell::OnceCell::new()).collect(),
             spans,
             none: crate::seqid::relation::QueryIndex::default(),
@@ -1191,18 +1171,12 @@ impl<'r> AnchoredBatchScopes<'r> {
         };
         self.scopes[batch].get_or_init(|| {
             let span = &self.spans[batch];
-            match self.ids {
-                AnchoredIds::Records(records) => index_of_generated_ids(
-                    records[span.start.min(records.len())..span.end.min(records.len())]
-                        .iter()
-                        .map(|record| record.local_id.as_str()),
-                ),
-                AnchoredIds::LocalIds(ids) => index_of_generated_ids(
-                    ids[span.start.min(ids.len())..span.end.min(ids.len())]
-                        .iter()
-                        .copied(),
-                ),
-            }
+            let records = self.records;
+            index_of_generated_ids(
+                records[span.start.min(records.len())..span.end.min(records.len())]
+                    .iter()
+                    .map(|record| record.local_id.as_str()),
+            )
         })
     }
 }
@@ -3930,11 +3904,6 @@ impl<'a> QueryScopesFrom<'a> {
         query: usize,
     ) -> Option<crate::seqid::relation::QueryFinds<'a>> {
         self.scopes.batch_keys_of(self.first + query)
-    }
-
-    /// `QueryScopes::at_prefetch` of the batch of the call's first query.
-    pub(crate) fn at_prefetch(&self) -> Option<crate::seqid::relation::FindsAtPrefetch<'a>> {
-        self.scopes.at_prefetch(self.first)
     }
 
     /// `QueryScopes::batch_of_display_find` of the call's query `query`.

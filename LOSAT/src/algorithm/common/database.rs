@@ -7039,14 +7039,6 @@ impl JoinedHits {
     pub(crate) fn any(self) -> bool {
         self.by_previous || self.by_first
     }
-
-    /// Of the formats of either of two calls.
-    pub(crate) fn or(self, other: Self) -> Self {
-        Self {
-            by_previous: self.by_previous || other.by_previous,
-            by_first: self.by_first || other.by_first,
-        }
-    }
 }
 
 /// What the reports of a run show of their reported database sequences, for LOSAT's refusals of
@@ -7121,15 +7113,6 @@ pub(crate) struct HolderTables {
 }
 
 impl HolderTables {
-    /// What two formats' tables read of a holder.
-    pub(crate) fn or(self, other: Self) -> Self {
-        Self {
-            light_length: self.light_length || other.light_length,
-            search_identities: self.search_identities || other.search_identities,
-            places: self.places || other.places,
-        }
-    }
-
     /// What the tables `tables` of `program` read of a holder (each table's fields; `None`, the
     /// default fields).
     pub(crate) fn of<'t>(
@@ -7164,7 +7147,7 @@ impl HolderTables {
 enum HolderLength {
     /// Any: the rows read the holder's letters to its end and NCBI's gaps past it
     /// (`report::row_letters::shown_subject_row`: BLASTN's `pairwise::context_rows_into`,
-    /// BLASTP's `report_prep::HeldLetters`, BLASTX's rows by `shown_subject_letter`).
+    /// BLASTP's `report_prep::HeldLetters`).
     Any,
     /// Any where the rows read the holder within its end: NCBI translates the holder's letters
     /// at the Seq-align's coordinates (the subject's) and numbers the minus frames by the
@@ -12407,16 +12390,6 @@ impl PrefetchWarning {
     }
 }
 
-/// The queries that NCBI's scope holds at a batch's prefetch ([`PrefetchQueries`]).
-#[derive(Clone, Copy)]
-enum PrefetchScope<'a> {
-    /// An index of them, made where a subject asks ([`PrefetchQueries::new`]).
-    Made(&'a dyn Fn() -> crate::seqid::relation::QueryIndex),
-    /// What the run's scopes of `-parse_deflines` ids hold of them
-    /// ([`PrefetchQueries::shown_by`]).
-    Shown(crate::seqid::relation::FindsAtPrefetch<'a>),
-}
-
 /// What the stop of a query batch's prefetch ([`prefetch_stop`]) asks of the batch's queries, made
 /// by each program where it prefetches a batch ([`batch_prefetch`]).
 #[derive(Clone, Copy)]
@@ -12438,7 +12411,8 @@ pub(crate) struct PrefetchQueries<'a> {
     /// query of a PSSM), and in outfmt 5, whose scope the formatter does not reset
     /// (`CBlastFormat::ResetScopeHistory`, cited at [`stop_lookup_unsure`]), those of the batches
     /// before too; never those of the batches after.
-    scope: PrefetchScope<'a>,
+    /// An index of them, made where a subject asks ([`PrefetchQueries::new`]).
+    scope: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
     /// The outfmt 5 reports of the queries before the batch, where outfmt 5 is the first format
     /// of a program that writes them after the stop ([`PrefetchQueries::after_xml_reports`]).
     xml_before: Option<&'a XmlReportsBefore<'a>>,
@@ -12467,7 +12441,7 @@ impl<'a> PrefetchQueries<'a> {
         Self {
             error_query,
             batch,
-            scope: PrefetchScope::Made(scope),
+            scope,
             xml_before: None,
             reports_unchanged_by_load_throws: false,
             found: Default::default(),
@@ -12503,19 +12477,6 @@ impl<'a> PrefetchQueries<'a> {
         Self { warning, ..self }
     }
 
-    /// The same batch, whose scope the run's scopes of `-parse_deflines` ids hold already
-    /// (`finds`, `query_batch::QueryScopes::at_prefetch`), so that no index is made of it; `None`:
-    /// unchanged, the scope that [`PrefetchQueries::new`]'s maker gives.
-    pub(crate) fn shown_by(
-        self,
-        finds: Option<crate::seqid::relation::FindsAtPrefetch<'a>>,
-    ) -> Self {
-        Self {
-            scope: finds.map_or(self.scope, PrefetchScope::Shown),
-            ..self
-        }
-    }
-
     /// Whether the batch's scope surely finds a query for a reported sequence with the keys `keys`
     /// (`seqid::relation::QueryIndex::surely_finds`). `made` keeps the index of a scope that is
     /// made where asked.
@@ -12524,19 +12485,13 @@ impl<'a> PrefetchQueries<'a> {
         keys: &crate::seqid::relation::ReportedKeys,
         made: &std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
     ) -> bool {
-        match self.scope {
-            PrefetchScope::Made(make) => made.get_or_init(make).surely_finds(keys),
-            PrefetchScope::Shown(finds) => finds.surely_finds(keys),
-        }
+        made.get_or_init(self.scope).surely_finds(keys)
     }
 
     /// Whether the batch's scope finds a query for a reported sequence with the keys `keys`, by
     /// the id itself or weakly (`seqid::relation::QueryIndex::found`).
     fn holds_query_of(&self, keys: &crate::seqid::relation::ReportedKeys) -> bool {
-        match self.scope {
-            PrefetchScope::Made(make) => make().found(keys).is_some(),
-            PrefetchScope::Shown(finds) => finds.finds(keys),
-        }
+        (self.scope)().found(keys).is_some()
     }
 
     /// The same batch of a run whose formats write the same where every load of a subject with a

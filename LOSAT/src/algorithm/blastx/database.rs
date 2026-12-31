@@ -279,13 +279,6 @@ impl BlastxDatabase {
         self.formatter_reads.parsed_seqids()
     }
 
-    /// Whether a batch's prefetch can stop at a lookup that fails on a file with NCBI's exception
-    /// (`shared::TaxdbRun::prefetch_can_stop`, decided once for the run): a database with parsed
-    /// Seq-ids whose lookups can fail so.
-    pub(crate) fn prefetch_can_stop(&self) -> bool {
-        self.parsed_seqids() && self.taxdb.prefetch_can_stop(&self.db)
-    }
-
     /// The `-db` value as NCBI keeps it.
     pub(crate) fn name(&self) -> &[u8] {
         &self.name
@@ -601,9 +594,6 @@ pub(crate) struct ReportedSubjects {
     tabular_ids: Vec<Option<String>>,
     /// The ordinal id of each rank, ascending.
     ordinals: Vec<u32>,
-    /// The ranks, ascending, whose record and letters (`records`) are a holder's, another
-    /// database sequence's.
-    held: Vec<usize>,
     /// The OID of each rank, which names a sequence without parsed Seq-ids (the Seq-ids of the
     /// Seq-annots, `general { db "BL_ORD_ID", tag id <oid> }`).
     oids: Vec<crate::seqdb::Oid>,
@@ -776,20 +766,14 @@ fn cut_to_shown(
 }
 
 impl ReportedSubjects {
-    /// One reported sequence, `sseqid` `s1`, whose letters are a holder's where `held`: the unit
-    /// tests of the table (`mapped_row_range_tests`).
+    /// One reported sequence, `sseqid` `s1`: the unit tests of the table
+    /// (`mapped_row_range_tests`).
     #[cfg(test)]
-    pub(crate) fn of_one(held: bool) -> Self {
+    pub(crate) fn of_one() -> Self {
         Self {
             tabular_ids: vec![Some("s1".to_string())],
-            held: if held { vec![0] } else { Vec::new() },
             ..Self::default()
         }
-    }
-
-    /// Whether the letters of the subject of rank `rank` are a holder's (`held`).
-    pub(crate) fn reads_holder(&self, rank: usize) -> bool {
-        self.held.binary_search(&rank).is_ok()
     }
 
     /// The hit lists of the query batch `batches` (subjects named by ordinal) without the

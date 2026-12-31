@@ -300,6 +300,13 @@ pub(super) struct StageBlock<'db> {
 }
 
 impl StageBlock<'_> {
+    /// The name by which a test finds the sequence `ordinal` (`x_bnunits::test_split`): the title of
+    /// its database and its number.
+    #[cfg(test)]
+    pub(super) fn test_id(&self, ordinal: usize) -> String {
+        format!("{}_{ordinal}", String::from_utf8_lossy(self.db.title()))
+    }
+
     /// The number of sequences.
     fn len(&self) -> usize {
         self.read.len()

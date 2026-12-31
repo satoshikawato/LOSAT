@@ -303,26 +303,37 @@ fn every_option_keeps_its_rows() {
 
 /// A database of one record, whose scan the threads share in strips (`x_pair_seed.rs`): the strips fold
 /// the hits of several batches, each batch's into its own diagonal hash.
+///
+/// The ordinary table (`x_pairparna_seed`) is of batches of 23 queries, 20,700 letters: a batch's table
+/// has more entries than NCBI's small one, and two batches fit the letters that a pass takes for a word
+/// of 8 (`db_pass.rs` `table_letters`: 20,000 + 30,720). For a word of 7 those are the largest batch
+/// and 7,680 letters, so no pass has two batches above the small table.
 #[test]
 fn the_strips_of_one_sequence_hold_several_batches() {
     let input = Input::with("db-pass-strips", true, 6 + 2 * 44, |_| true);
     input.write_queries();
-    let env = [("CHUNK_SIZE", CHUNK)];
-    for (options, stage) in [
-        (&["-outfmt", "6"][..], "x_pairpar_seed"),
-        (&["-outfmt", "6", "-ungapped"], "x_pairpar_seed"),
+    let mixed = ("CHUNK_SIZE", CHUNK);
+    for (options, size, stage) in [
+        (&["-outfmt", "6"][..], mixed, "x_pairpar_seed"),
+        (&["-outfmt", "6", "-ungapped"], mixed, "x_pairpar_seed"),
         (
-            &["-outfmt", "6", "-task", "blastn", "-word_size", "7"],
+            &["-outfmt", "6", "-task", "blastn", "-word_size", "8"],
+            ("BATCH_SIZE", "20000"),
             "x_pairparna_seed",
         ),
         (
             &["-outfmt", "6", "-task", "dc-megablast"],
+            mixed,
             "x_pairpardisc_seed",
         ),
     ] {
+        let env = [size];
         let (run, passes) = same(&input, options, &env);
         assert_eq!(run.code, Some(0), "{options:?} {}", run.messages);
-        assert!(passes.taken > 0, "{options:?} {passes:?}");
+        assert!(
+            passes.passes > 0 && passes.taken > 0,
+            "{options:?} {passes:?}"
+        );
         assert!(run.stdout.len() > 1_000, "{options:?}");
         let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
         command

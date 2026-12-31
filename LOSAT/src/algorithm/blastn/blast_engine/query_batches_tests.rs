@@ -211,7 +211,8 @@ fn fasta(records: &[(String, &[u8])]) -> Vec<u8> {
         .collect()
 }
 
-/// Subjects `<name>_0`, `<name>_1`, ..., as FASTA and as a database.
+/// Subjects `<name>_0`, `<name>_1`, ..., as FASTA and as a database titled `name` (the tests' splits
+/// find a subject of either by that id: `StageBlock::test_id`).
 struct Subjects {
     fasta: Vec<u8>,
     dir: std::path::PathBuf,
@@ -244,6 +245,8 @@ impl Subjects {
             "nucl",
             "-out",
             db.to_str().unwrap(),
+            "-title",
+            name,
         ];
         if !masks.is_empty() {
             let intervals: Vec<String> = masks

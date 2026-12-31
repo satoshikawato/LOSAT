@@ -3437,6 +3437,19 @@ fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// The identities (`nident`) of the rendered rows `qrow` and `srow` of the edit script `ops`, as
+/// a row of a field list counts them.
+pub(crate) fn row_identities(qrow: &[u8], srow: &[u8], ops: &[GapEditOp]) -> usize {
+    let (ident, _) = if has_any_end_gaps(ops) {
+        count_row_ident_and_positives_end_gaps(qrow, srow, ops, None)
+    } else {
+        count_row_ident_and_positives(qrow, srow, None)
+    };
+    ident
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
 /// Identities and positives of tabular rows without end gaps: the letters that are equal, and
 /// those with a positive score in `matrix`. Its own function, not inline in `found_row` (which is
 /// inline in `row`), so that the counters stay in registers whatever the caller's register

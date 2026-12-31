@@ -2483,17 +2483,20 @@ fn no_alignment_sets(
     }
 }
 
-/// Whether rpsblast recounts the identities of its HSPs for the reports of the call: none of them is
-/// a custom table, whose spec reads them its own way, or the BLAST archive or a Seq-annot (outfmt 8,
-/// 9, 12), whose Seq-aligns show the traceback's count (`PrelimRun::rps_recount_identities`;
-/// `ReportFormat::writes_seqaligns`, item PS15a-2).
-fn recounts_rps_identities(reports: &[BlastpReport]) -> bool {
-    reports.iter().all(|report| {
-        !matches!(
-            report,
-            BlastpReport::CustomTabular(_) | BlastpReport::Archive | BlastpReport::Seqalign(_)
-        )
-    })
+/// Whether an RPS search of `app` counts the identities of its HSPs again for the report `outfmt`
+/// (a `-outfmt` value): not for a custom table, whose writer counts on the rows itself, nor for the
+/// Seq-aligns as they are (outfmt 8, 9, 11 and 12, `ReportFormat::writes_seqaligns`), whose
+/// `num_ident` is the traceback's count. A search counts once for all its reports
+/// (`PrelimRun::rps_recount_identities`), so the library searches the formats of the two answers
+/// apart (`api::run::searches`).
+pub(crate) fn rps_counts_again(app: BlastpApp, outfmt: impl AsRef<[u8]>) -> bool {
+    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
+    let outfmt = outfmt.as_ref();
+    tabular::custom_tabular_spec(outfmt, app).is_none()
+        && !parse_formatting_string(outfmt)
+            .ok()
+            .and_then(|choice| ReportFormat::from_number(choice.number))
+            .is_some_and(ReportFormat::writes_seqaligns)
 }
 
 /// The pairwise view (`PairwiseView::of`) of the format number `number`: outfmt 0 and the
@@ -5482,6 +5485,42 @@ fn looks_tax_names_up(
         .of_formats(outputs.formats.iter().map(|format| format.outfmt))
 }
 
+/// What the RPS programs of blastp's driver do between their options and the opening of the
+/// database (`open_search_database`), on the command line (`search_cli`) and in a search of the
+/// library (`search_database`) alike: deltablast gets the application's settings, with which it
+/// opens its domain database where its first domain search needs it, and rpsblast checks the
+/// database's frequency ratios (`rps_hooks::check_freq_ratio_file`).
+fn before_database(
+    args: &BlastpArgs,
+    resolved: &mut ResolvedBlastpArgs,
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    if let Some(delta) = resolved.delta.as_deref() {
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(args, resolved, outputs),
+        );
+    }
+    if resolved.rps_search.is_some() {
+        rps_hooks::check_freq_ratio_file(resolved, settings, outputs.diagnostics)?;
+    }
+    Ok(())
+}
+
+/// What follows the opening of the database, for the callers of `before_database`: rpsblast's
+/// `-num_threads 0` is one thread for each volume of the database.
+fn after_database(
+    resolved: &mut ResolvedBlastpArgs,
+    database: Option<&database::BlastpDatabase>,
+) {
+    if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database) {
+        if rps.auto_threads {
+            resolved.num_threads = rps_hooks::volume_count(database);
+        }
+    }
+}
+
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
 /// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
@@ -5715,18 +5754,7 @@ fn search_cli(
     // query batch reads it (`ungapped_setup_failure`), and a run without a batch reads no file.
     args.matrix_search = Some(settings.matrix_search.clone());
     let mut resolved = args.check_options(outputs.diagnostics)?;
-    // deltablast opens its domain database where its first domain search needs it.
-    if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(
-            settings.clone(),
-            looks_tax_names_up(&args, &resolved, outputs),
-        );
-    }
-    // rpsblast: NCBI's check of the database's frequency ratios comes between the options and
-    // the database (`rps_hooks::check_freq_ratio_file`).
-    if resolved.rps_search.is_some() {
-        rps_hooks::check_freq_ratio_file(&mut resolved, &settings, outputs.diagnostics)?;
-    }
+    before_database(&args, &mut resolved, &settings, outputs)?;
     // The command line's run opens its database once (its own `HeldBlastp`).
     let database = open_search_database(
         &args,
@@ -5737,12 +5765,7 @@ fn search_cli(
         args.archive.as_ref(),
         &mut HeldBlastp::default(),
     )?;
-    // rpsblast `-num_threads 0`: one thread for each volume of the database.
-    if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database.as_ref()) {
-        if rps.auto_threads {
-            resolved.num_threads = rps_hooks::volume_count(database);
-        }
-    }
+    after_database(&mut resolved, database.as_ref());
     // psiblast sets its subjects up here, before the query (`psiblast_check_subject_letters`);
     // deltablast's subjects are searched together in its round 1 (`CPsiBl2Seq`'s one search of the
     // set), which warns of each subject without letters and runs (NCBI 2.17.0 probes `se1`,
@@ -6414,6 +6437,7 @@ fn search_database(
     args.matrix_search = Some(settings.matrix_search.clone());
     let args: &BlastpArgs = args;
     let mut resolved = resolve_for_formats(args, outputs)?;
+    before_database(args, &mut resolved, settings, outputs)?;
     let database = open_search_database(
         args,
         &mut resolved,
@@ -6424,6 +6448,7 @@ fn search_database(
         &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    after_database(&mut resolved, Some(&database));
     let searched =
         search_opened_database(args, resolved, &database, query_records, query_end, outputs);
     // The call's later searches read the database (`api::held`), after an error too: what the
@@ -14818,7 +14843,11 @@ fn search_head<'a>(
         query_batch_skipped: &query_batch_skipped,
         query_chunk,
         reads,
-        rps_recount_identities: recounts_rps_identities(&requested_formats),
+        rps_recount_identities: args.rps_search.is_some()
+            && outputs
+                .formats
+                .iter()
+                .all(|format| rps_counts_again(args.app, format.outfmt)),
         database,
         subjects,
         x_soft_subjects,

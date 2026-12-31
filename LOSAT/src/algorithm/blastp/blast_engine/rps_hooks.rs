@@ -242,9 +242,8 @@ pub(super) struct RpsSearchRun<'a> {
     /// (`rps_search::traceback::formatter_identities`). LOSAT's outfmt 0 and default tabular
     /// writers print the HSP's count, so the engine counts again for them; the tabular writer of
     /// a field list or outfmt 10 counts on the rows itself and reads the traceback's count for
-    /// the block's gate (`tabular::needs_rows`). Decided once from the reports that the call
-    /// writes (`call_setup::requested_reports`: no `BlastpReport::CustomTabular`), so that the
-    /// count and the report read one decision.
+    /// the block's gate (`tabular::needs_rows`). Decided once from the formats that the search
+    /// writes (`rps_counts_again`).
     pub(super) recount_identities: bool,
 }
 

@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRenderer, defineComponent, h, nextTick } from 'vue';
 import { Store } from '../../src/application/store';
-import { holdHeight, jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
+import { holdHeight, jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, pointedPlace, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
 import { useStore } from '../../src/ui/useStore';
 
 // vi.mock and vi.hoisted run before the imports.
@@ -967,6 +967,59 @@ describe('holdHeight', () => {
     act('pointermove', { clientX: 300, clientY: 20 });
     await keepInPlace(NOWHERE, () => (text.words = 38));
     expect(height()).toBe(38);
+  });
+});
+
+describe('pointedPlace: a row of buttons', () => {
+  /** A notice at `y` in the page whose words are 60 px high, the row of buttons under it (30 px high), and a place read further down. */
+  function noticeAndRow(y: number) {
+    const text = { words: 60, style: { minHeight: '' } };
+    const height = () => Math.max(text.words, parseFloat(text.style.minHeight) || 0);
+    const notice = Object.assign(
+      element(() => ({ top: y - win.scrollY, bottom: y - win.scrollY + height(), height: height() })),
+      { style: text.style },
+    ) as unknown as HTMLElement;
+    const button = { name: 'button' };
+    const row = element(() => ({ top: y - win.scrollY + height(), bottom: y - win.scrollY + height() + 30 }), [button]);
+    stops.push(holdHeight(() => notice), preferPlace(pointedPlace(() => row)));
+    return { text, height, row, button, read: () => y - win.scrollY + height() + 200 };
+  }
+
+  it('stays under the pointer as the notice above it grows, before the caller’s place, which is not measured', async () => {
+    const { text, row } = noticeAndRow(1100);
+    act('pointermove', { clientX: 300, clientY: 170 });
+    expect(readerAnchor()).toBe(row);
+    const place = vi.fn(() => 50);
+    await keepInPlace(place, () => (text.words = 82));
+    expect(place).not.toHaveBeenCalled();
+    expect([topOf(row), scrolls()]).toEqual([160, [1022]]);
+  });
+
+  it('stays under the pointer at the page’s top as the notice gets shorter; the notice does so once the pointer leaves, with the focus still in the row', async () => {
+    win.scrollY = 0;
+    const { text, height, row, button } = noticeAndRow(100);
+    act('pointermove', { clientX: 300, clientY: 170 });
+    page.activeElement = button;
+    act('pointerdown', { clientX: 300, clientY: 170 });
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    expect([height(), topOf(row)]).toEqual([60, 160]);
+    act('pointermove', { clientX: 310, clientY: 175 });
+    expect(height()).toBe(60);
+    act('pointermove', { clientX: 310, clientY: 400 });
+    expect([height(), topOf(row)]).toEqual([38, 138]);
+  });
+
+  it('leaves the caller’s place kept with the focus in the row and the pointer elsewhere, once a key scrolled the page', async () => {
+    const { text, row, button, read } = noticeAndRow(1100);
+    act('pointermove', { clientX: 300, clientY: 700 });
+    page.activeElement = button;
+    act('keydown', { key: 'PageDown' });
+    win.scrollY += 40;
+    expect(readerAnchor()).toBeUndefined();
+    const place = vi.fn(read);
+    await keepInPlace(place, () => (text.words = 82));
+    expect(place).toHaveBeenCalled();
+    expect(row.isConnected).toBe(true);
   });
 });
 

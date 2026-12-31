@@ -181,6 +181,19 @@ export function usePreferredPlace(place: PreferredPlace): void {
 }
 
 /**
+ * The place of a row of buttons (the tabs of the results, the Alignments' Previous and Next), which keeps where it is only
+ * while the pointer is over it: a click takes the button that the pointer rests on. With the focus alone in the row, the
+ * place is as without this: the button that the last key was pressed on, else the caller's (readerAnchor).
+ */
+export function pointedPlace(row: () => Element | undefined): PreferredPlace {
+  const region = () => {
+    const element = row();
+    return element !== undefined && pointer !== undefined && isIn(element, pointer.x, pointer.y) ? element : undefined;
+  };
+  return { region, anchor: row };
+}
+
+/**
  * Whether the reader is at `region`: the pointer was over it at its last act and is over it now (its box as it is now:
  * a scroll moves it from under the pointer; a region that a change brought under a pointer left elsewhere is not read),
  * and no key scrolled the page since, unless the focus moved since that act; else the focus is in it. The box is read

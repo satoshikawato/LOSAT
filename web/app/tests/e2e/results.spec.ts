@@ -3213,10 +3213,11 @@ test('the dot plot stays where it is as a subject chosen in it brings its headin
   expect(await drawnTop(canvas)).toBe(before);
 });
 
-test("the table of the HSPs stays under the pointer as its subject's heading comes above it from the run's archive", async ({ page }) => {
-  test.skip(!BUILD_HAS_ENGINE, "the FakeEngine's blast_formatter writes no outfmt 0");
-  // The run of "-num_alignments 3" above: the third subject's text is blast_formatter's. Its job is held until the pointer
-  // is on the table.
+/**
+ * The run of "-num_alignments 3" above, its last subject chosen: the third subject's text is blast_formatter's. Its job is
+ * held until the returned function lets it go.
+ */
+async function openHeldText(page: Page): Promise<() => Promise<void>> {
   await page.evaluate(() => {
     const w = window as unknown as { __jobs: (() => void)[] | null };
     w.__jobs = [];
@@ -3239,6 +3240,47 @@ test("the table of the HSPs stays under the pointer as its subject's heading com
   await expect(page.getByTestId('alignments-making')).toBeVisible();
   await expect(page.getByTestId('detail-heading')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __jobs: unknown[] }).__jobs.length)).toBeGreaterThan(0);
+  return () =>
+    page.evaluate(() => {
+      const w = window as unknown as { __jobs: (() => void)[] | null };
+      const jobs = w.__jobs!;
+      w.__jobs = null;
+      for (const send of jobs) send();
+    });
+}
+
+// The notice says that the alignments are being made, with a Cancel, which goes as they are there.
+for (const [what, testid] of [
+  ['the tabs of the results stay', 'results-view-details'],
+  ["the Alignments' Next stays", 'alignments-next-subject'],
+] as const) {
+  test(`${what} under the pointer as the notice above changes`, async ({ page }) => {
+    test.skip(!BUILD_HAS_ENGINE, "the FakeEngine's blast_formatter writes no outfmt 0");
+    const release = await openHeldText(page);
+    // The notice's Cancel on a line of its own, as it is at some widths of the window: that line goes with it.
+    await page.getByTestId('made-cancel').evaluate((cancel) => (cancel.style.display = 'block'));
+    const button = page.getByTestId(testid);
+    await scrollTopTo(button, 300);
+    await button.hover();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const before = await drawnBoxTop(button);
+    const notices = () => page.getByTestId('results-notice').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().height));
+    const heights = await notices();
+    await release();
+    await expect(page.getByTestId('detail-heading')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const after = await drawnBoxTop(button);
+    expect(Math.abs(after - before), `the button drawn at ${before} px, then at ${after} px`).toBeLessThanOrEqual(0.5);
+    // A notice that got shorter keeps its height until the pointer leaves the buttons.
+    await page.mouse.move(1, 1);
+    await expect.poll(notices, 'the notice has another height').not.toEqual(heights);
+  });
+}
+
+test("the table of the HSPs stays under the pointer as its subject's heading comes above it from the run's archive", async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, "the FakeEngine's blast_formatter writes no outfmt 0");
+  const release = await openHeldText(page);
   const rows = page.getByTestId('hsp-list');
   // The table with its heading is what is kept (HspTable.vue). Its rows are at another fraction of a px: a scroll that
   // keeps the table leaves the rows less than a px from where they were.
@@ -3251,12 +3293,7 @@ test("the table of the HSPs stays under the pointer as its subject's heading com
   const rowsBefore = await topIn(rows);
   const above = async () => (await rows.boundingBox())!.y - (await page.getByTestId('section-alignments').boundingBox())!.y;
   const height = await above();
-  await page.evaluate(() => {
-    const w = window as unknown as { __jobs: (() => void)[] | null };
-    const jobs = w.__jobs!;
-    w.__jobs = null;
-    for (const send of jobs) send();
-  });
+  await release();
   await expect(page.getByTestId('detail-heading')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));

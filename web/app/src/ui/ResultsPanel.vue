@@ -37,7 +37,7 @@ import { runProgramText } from './run-phase';
 import FileWait from './FileWait.vue';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
-import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, NOWHERE, pointedPlace, usePreferredPlace } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -96,7 +96,9 @@ const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const filterForm = ref<InstanceType<typeof ResultFilters>>();
 /** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
-const viewTabs = ref<{ focus: (options?: FocusOptions) => void }>();
+const viewTabs = ref<{ focus: (options?: FocusOptions) => void; $el: Element }>();
+// The notices above them come, go and change by themselves.
+usePreferredPlace(pointedPlace(() => viewTabs.value?.$el));
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),

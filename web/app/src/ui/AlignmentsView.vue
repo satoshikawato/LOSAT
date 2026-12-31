@@ -20,7 +20,7 @@ import FastaFileStatus from './FastaFileStatus.vue';
 import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
-import { endOf, jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, topOf, type Place } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, listenToReader, NOWHERE, placeKept, pointedPlace, topOf, usePreferredPlace, type Place } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -57,6 +57,7 @@ const download = ref<{ focus(): void }>();
  * once it left the page (Vue's template ref).
  */
 const band = ref<HTMLElement | null>();
+usePreferredPlace(pointedPlace(() => band.value ?? undefined));
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);

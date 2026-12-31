@@ -153,6 +153,7 @@ bl2_0d_o1c_nbs_sh1_def_line	gb|U12345| and gb|U12345.2| (and .1) are records of 
 pigl_row_1_qseqid	The first query is gb|AAB00011| in the archive; NCBI writes gb|AAB00011.1|, the id of the database record that matches it.	in/pig_row.asn
 pigl_rowac_fmt0	The archive counts 26 and 18 identical letters; NCBI takes the database record gb|AAB00011.1| for the query gb|AAB00011| and shows 0 of 26 alike.	in/pig_rowac.asn
 pigl_rowac_fmt5	The archive counts 26 and 18 identical letters; NCBI takes the database record gb|AAB00011.1| for the query gb|AAB00011| and shows 0 of 26 alike.	in/pig_rowac.asn
+pigl_rowac_sseqid	The query is gb|AAB00011|; NCBI takes the database record gb|AAB00011.1| for it and writes that id. LOSAT writes the first line with the query's own id, then refuses: the database has no sequence of the second hit's id, and NCBI writes the ids of the hit before in its place.	in/pig_rowac.asn
 scope_Pa_6p0	Hit 2 is of gb|AB000001.1|, which is the id of "s1 subject one" and the second id of "s2 subject two"; NCBI writes the record found before, gb|AB000004.1|.	in/scope_Pa.asn
 scope_dated_6	The archive counts 99 identical letters. The query and the -subject record are both pdb|1ABC|A, one with a release date, and end in other letters; NCBI shows the query twice.	in/scope_dated.asn
 subjsetup_short_0	The hit's own record gb|AB800001.1| is in the archive (99 identical letters of 105); NCBI ends with an engine error (status 3) when it reads another -subject record, gb|AB000021.1|, of which there are two.	in/subjsetup_short.asn

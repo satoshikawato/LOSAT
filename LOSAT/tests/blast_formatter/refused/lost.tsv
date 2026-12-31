@@ -1112,7 +1112,6 @@ pigf_aaa_qm_lens	NotCovered	the database has no sequence of the hit's id; NCBI w
 pigf_aaa_qm_10	NotCovered	the database has no sequence of the hit's id; NCBI writes the ids of the hit before in its place
 pigt_m_sframe	NotCovered	the database has no sequence of the hit's id; NCBI writes the ids of the hit before in its place
 pigt_m_10	NotCovered	the database has no sequence of the hit's id; NCBI writes the ids of the hit before in its place
-pigl_rowac_sseqid	NotCovered	the database has no sequence of the hit's id; NCBI writes the ids of the hit before in its place
 scope_first_6	LostSequence	hit 1: no record has exactly the subject id dbj|AB000007.1|; ref|AB000007.1| is only like it
 scope_before_6	LostSequence	hit 1 (gi|12, gb|AB000007|NMX): the archive counts 99 identical letters, the records of these ids give 103
 scope_location_10	LostSequence	hit 1 (lcl|ab, emb|P12345|): the archive counts 99 identical letters, the records of these ids give 103

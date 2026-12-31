@@ -7180,6 +7180,7 @@ impl<'p> PrePass<'p, '_, '_> {
             QuerySequence::Database(ordinal) => Some(ordinal),
             _ => None,
         };
+        let is_query = |at: u32| matches!(sources[at as usize], SubjectSource::Query(_));
         let blocks = self.lookups.blocks.iter().filter_map(|&at| query(at));
         let mut loaded: FxHashSet<u32> = loaded.iter().filter_map(subject).chain(blocks).collect();
         let mut unread: FxHashSet<u32> = found.iter().filter_map(subject).collect();
@@ -7187,7 +7188,7 @@ impl<'p> PrePass<'p, '_, '_> {
             for (row, align) in plan.rows.iter().zip(&plan.aligns) {
                 match query(row.query as usize) {
                     Some(ordinal) if loaded.contains(&ordinal) => {}
-                    Some(ordinal) if self.loads_query(row.caught, align) => {
+                    Some(ordinal) if self.loads_query(row.caught, align, is_query(row.subject)) => {
                         loaded.insert(ordinal);
                     }
                     Some(ordinal) => {
@@ -7207,8 +7208,8 @@ impl<'p> PrePass<'p, '_, '_> {
     /// Whether the row of `align` loads its query's Bioseq: in the query block, or where the row
     /// reaches the counts' block (not one that ended at the subject block's `catch`, `caught`) for
     /// the letters of both rows or a translated row's query frame. `qlen` alone reads the length
-    /// without a load, as `slen`.
-    fn loads_query(&self, caught: bool, align: &ReadAlign<'_>) -> bool {
+    /// without a load, as `slen`. `subject_is_query`: `RowContext::subject_is_query`.
+    fn loads_query(&self, caught: bool, align: &ReadAlign<'_>, subject_is_query: bool) -> bool {
         let spec = self.spec;
         if spec.has_any(&QUERY_FIELDS) {
             return true;
@@ -7218,7 +7219,7 @@ impl<'p> PrePass<'p, '_, '_> {
         !caught
             && (frame || reads_letters(spec, self.blastn))
             && row_scores(align, spec)
-                .is_ok_and(|scores| scores.opens_block(align, spec, self.blastn))
+                .is_ok_and(|scores| scores.opens_block(align, spec, self.blastn, subject_is_query))
     }
 
     /// Whether the row `row` of `align` loads its subject's Bioseq: the rule of the rows as they
@@ -7263,10 +7264,11 @@ impl<'p> PrePass<'p, '_, '_> {
         align: &ReadAlign<'_>,
         subjects: &Subjects<'_>,
     ) {
-        if self.loads_query(row.caught, align) {
+        let at = row.subject as usize;
+        let subject_is_query = matches!(subjects.sources[at], SubjectSource::Query(_));
+        if self.loads_query(row.caught, align, subject_is_query) {
             self.add_query(loads, row.query as usize);
         }
-        let at = row.subject as usize;
         if let SubjectSource::Database {
             ordinal,
             header: ReportedHeader::Parsed(subject),
@@ -7316,7 +7318,9 @@ impl<'p> PrePass<'p, '_, '_> {
             loads.rows = 0;
         }
         (loads.plans, loads.rows) = (plans.len(), block.rows.len());
-        if (self.spec.has_any(&QUERY_FIELDS) || !subject_block) && self.loads_query(false, align) {
+        if (self.spec.has_any(&QUERY_FIELDS) || !subject_block)
+            && self.loads_query(false, align, false)
+        {
             self.add_query(loads, query);
         }
         let Some(key) = FoundKey::of(thrown.alignment_id()) else {
@@ -7683,6 +7687,7 @@ fn row_context<'s>(
         codes,
         query_found: query.found(),
         subject_found: !matches!(subject, SubjectSource::NoBioseq(_)),
+        subject_is_query: matches!(subject, SubjectSource::Query(_)),
     }
 }
 

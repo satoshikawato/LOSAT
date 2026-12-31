@@ -58,6 +58,9 @@ pub(crate) struct RowContext<'s> {
     /// subject that no Bioseq holds (an empty Bioseq handle), whose minus-strand frame NCBI
     /// cannot read (`row_hsp`).
     pub(crate) subject_found: bool,
+    /// Whether that Bioseq is a query's, which the scope finds before the subject's own record:
+    /// `nident` alone counts none of its letters (`TabularSpec::keeps_engine_count`).
+    pub(crate) subject_is_query: bool,
 }
 
 /// Resolved display translation tables for a row's query (`[0]`) and subject (`[1]`), passed by
@@ -207,16 +210,20 @@ impl RowScores {
     /// opens it (`TabularSpec::opens_counts`), and for `nident` alone also where the Seq-align's
     /// count is 0, which may leave out masked letters or be no count at all
     /// (`TabularSpec::shows_counts`). Not in BLASTN's report (`no_fetch`), which prints the
-    /// Seq-align's count, nor in a row without letters, which has no identity.
+    /// Seq-align's count, nor in a row without letters, which has no identity, nor where the
+    /// letters of the subject row would be a query's (`subject_is_query`,
+    /// `TabularSpec::keeps_engine_count`).
     pub(crate) fn opens_block(
         &self,
         align: &ReadAlign<'_>,
         spec: &TabularSpec,
         no_fetch: bool,
+        subject_is_query: bool,
     ) -> bool {
         spec.opens_counts(&self.identities())
             || (!no_fetch
                 && spec.shows_counts()
+                && !spec.keeps_engine_count(self.identities(), || subject_is_query)
                 && align
                     .dense_seg(false)
                     .is_ok_and(|ds| ds.rows_with_letters() == [true, true]))
@@ -305,7 +312,9 @@ pub(crate) fn row_plan(
 ) -> Result<RowPlan, ReadStop> {
     let spec = ctx.spec;
     let counts = spec.opens_counts(&scores.identities())
-        || (ctx.query_found && ctx.subject_found && scores.opens_block(align, spec, ctx.no_fetch));
+        || (ctx.query_found
+            && ctx.subject_found
+            && scores.opens_block(align, spec, ctx.no_fetch, ctx.subject_is_query));
     let query_block = spec.has_any(&QUERY_FIELDS);
     let plan = |qcovhsp, ds, leaves| RowPlan {
         scores,

@@ -225,13 +225,14 @@ impl RowLookups<'_> {
         }
         // Only `nident` alone asks the count of identities, and only it opens the block where NCBI
         // leaves it closed (`counted_again`). (A throw at the scores ends the object where the row
-        // is made.)
+        // is made.) Whether the subject's id finds a query, whose letters `nident` alone does not
+        // count, is known only after its lookup below, which comes last for that field list.
         let mut counted_again = false;
         if !spec.opens_counts(&0) {
             let opens = spec.shows_counts()
                 && row_scores(align, spec).is_ok_and(|row| {
                     counted_again = row.identities() == 0;
-                    row.opens_block(align, spec, self.blastn)
+                    row.opens_block(align, spec, self.blastn, false)
                 });
             if !opens {
                 return true;

@@ -21,7 +21,6 @@ use super::pairwise::{QueryRecords, Rows};
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
-use crate::report::pairwise::FoundRecords;
 use crate::report::query_anchored::{
     database_label, query_record_letters, record_label, subject_is_query_record, Mask,
     ReportSequences,
@@ -64,22 +63,7 @@ pub(crate) fn shown_masks(
         .map(|mask| (mask.start as u32, mask.end as u32 - 1, 0))
 }
 
-impl AnchoredSequences<'_> {
-    /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
-    /// sequence `s_idx` (`pairwise::Rows::found_at`), asked only where it finds one for some
-    /// sequence: every such find has its record in `found`, so a run that finds none asks nothing
-    /// per row.
-    fn found_at(
-        &self,
-        q_idx: usize,
-        s_idx: u32,
-    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
-        if self.found.is_empty() {
-            return None;
-        }
-        self.rows.found_at(q_idx, s_idx)
-    }
-}
+impl AnchoredSequences<'_> {}
 
 impl ReportSequences for AnchoredSequences<'_> {
     /// A `-subject` record read with `-parse_deflines` that is the query's record, or for which
@@ -92,13 +76,13 @@ impl ReportSequences for AnchoredSequences<'_> {
                 let records = self.names.records();
                 match (self.queries.get(q_idx), records.get(s_idx as usize)) {
                     (Some(query), Some(subject)) => {
-                        subject_is_query_record(query, subject, self.found_at(q_idx, s_idx))
+                        subject_is_query_record(query, subject, self.rows.found_at(q_idx, s_idx))
                     }
                     _ => false,
                 }
             }
             SubjectNames::Database { .. } => {
-                self.found_at(q_idx, s_idx).is_some_and(|(_, own)| own)
+                self.rows.found_at(q_idx, s_idx).is_some_and(|(_, own)| own)
             }
         }
     }
@@ -147,7 +131,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// holder's vector (outfmt 0's `row_letters::shown_subject_row`); a found query's Bioseq
     /// likewise (line RG item X7-3). A subject's own letters hold every row.
     fn subject_size(&self, q_idx: usize, s_idx: u32) -> Option<u64> {
-        if let Some((found, _)) = self.found_at(q_idx, s_idx) {
+        if let Some((found, _)) = self.rows.found_at(q_idx, s_idx) {
             return Some(found.letters().len() as u64);
         }
         let s_idx = s_idx as usize;

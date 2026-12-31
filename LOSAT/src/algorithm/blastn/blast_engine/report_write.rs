@@ -22,7 +22,6 @@ use crate::report::record::{QueryNames, SubjectNames};
 use crate::report::sam::SamFinds;
 use crate::report::subject_titles::SubjectTitles;
 use anyhow::Result;
-use std::sync::Arc;
 
 /// The refusals of the pairwise formats of the call (outfmt 0 to 4), before any format of it is
 /// written, each format's (`FormatRefusal`, `query_bioseq::refuse_pairwise_formats`; line RG item
@@ -94,7 +93,7 @@ pub(super) fn refuse_pairwise_reports(
     // scope finds as the query is in the section. The formats 1 to 4 merge one section (their
     // views differ in the letters they show, and sort the hits alike), so the first query whose
     // section aborts is found once, for the first query-anchored format that asks.
-    let own_found = rows.filter(|_| !found.is_empty());
+    let own_found = rows;
     let aborting_query = |view: crate::report::pairwise::PairwiseView| -> Result<Option<usize>> {
         for (q_idx, record) in report.queries.iter().enumerate() {
             let is_query = |s_idx: u32| match (report.database_ordinals, own_found) {
@@ -149,7 +148,7 @@ pub(super) fn refuse_pairwise_reports(
                     crate::report::pairwise::blastn_section_hsps(
                         report.num_alignments,
                         group,
-                        (report.database_parsed, found, None),
+                        (report.database_parsed, Default::default(), None),
                         is_query,
                         |_| crate::report::query_anchored::SeqKey::Query,
                     )
@@ -472,7 +471,7 @@ pub(super) fn write_structured_xml(
                 length: &database_length,
                 parsed: report.database_parsed,
                 parsed_taxonomy: &xml_parsed_taxonomy,
-                loads: &every_loaded,
+                loads: &crate::report::db_subject::HitLoads::default(),
                 found: Default::default(),
             }
         }

@@ -23,6 +23,11 @@
 //! each search reads it as a fresh opening, except a later query batch of `api::run_batches`,
 //! which keeps what the batches before it posted and read, as NCBI's one `CSeqDB` does
 //! (`SeqDb::begin_search`).
+//!
+//! The calls of a session (`api::open_session`) share them as the searches of one run do: the
+//! session's opening fills the slot of its program ([`HeldDatabases::set_only_opens`]), and a call
+//! that finds the database's files changed on disk empties the slots first
+//! (`HeldStart::begin_call`).
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:173-220
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-170
@@ -43,4 +48,43 @@ pub struct HeldDatabases {
     /// TBLASTX's, and that of a TBLASTX strategy run by another application, with the total that
     /// BLASTN's mixer reads there (`tblastx::blast_engine::HeldTblastx`).
     pub(crate) tblastx: crate::algorithm::tblastx::blast_engine::HeldTblastx,
+}
+
+impl HeldDatabases {
+    /// Whether the next searches end once their database is open
+    /// (`common::held_database::HeldDatabase::set_only_opens`): the opening of a session
+    /// (`api::open_session`) sets it for its one search. Whichever slot the search's program reads
+    /// has it.
+    pub(super) fn set_only_opens(&mut self, only: bool) {
+        let HeldDatabases {
+            blastp,
+            blastn,
+            blastx,
+            tblastn,
+            tblastx,
+        } = self;
+        blastp.set_only_opens(only);
+        blastn.set_only_opens(only);
+        blastx.set_only_opens(only);
+        tblastn.set_only_opens(only);
+        tblastx.set_only_opens(only);
+    }
+
+    /// Drops the error of an opening that no search of the call before took
+    /// (`common::held_database::HeldDatabase::drop_failed_opening`): a session's call starts
+    /// without it.
+    pub(super) fn drop_failed_openings(&mut self) {
+        let HeldDatabases {
+            blastp,
+            blastn,
+            blastx,
+            tblastn,
+            tblastx,
+        } = self;
+        blastp.drop_failed_opening();
+        blastn.drop_failed_opening();
+        blastx.drop_failed_opening();
+        tblastn.drop_failed_opening();
+        tblastx.drop_failed_opening();
+    }
 }

@@ -25,7 +25,7 @@ use super::run::{
     Failed, HspRecord, QueryMessage, QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
-use super::start::{CallStart, RunLog};
+use super::start::{CallStart, Opening, RunLog};
 use super::view::{self, QueryHits, SubjectHits, SubjectRow};
 use crate::algorithm::blastn::blast_engine::QueryBatchSizes;
 use crate::blastinput::app::query_batch_size;
@@ -125,7 +125,9 @@ type BatchSizes = LoopBatchSizes;
 /// `Program::fixed_query_batch_size`), also where it runs another program's strategy; BLASTN's
 /// application's over a database reads the call's settings and its database (`start`,
 /// `api::held`: the opening that the first batch's search takes).
-fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<BatchSizes> {
+fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart<'_>) -> anyhow::Result<BatchSizes> {
+    // The size's reading opens the database as the call's searches do.
+    let _run = start.enter();
     let settings = start.settings();
     let (command, databases) = start.command_and_databases();
     Ok(match command {
@@ -276,7 +278,7 @@ pub struct Batches<'a> {
     /// failed post ends the batches with LOSAT's error of a failed write (line RG-T item W2i).
     log_end_due: bool,
     /// The call's application start, which the batches share.
-    start: CallStart,
+    start: CallStart<'a>,
     /// The `-logfile` target of the batches' run messages (tblastx's).
     log: RunLog,
     /// What the start wrote, which comes with the first batch.
@@ -338,6 +340,15 @@ pub fn run_batches_written<'a>(
     search: &'a Search,
     inputs: Inputs<'a>,
 ) -> Result<Batches<'a>, Failed> {
+    run_batches_written_in(search, inputs, None)
+}
+
+/// [`run_batches_written`] over `opening`, which the batches hold.
+pub(super) fn run_batches_written_in<'a>(
+    search: &'a Search,
+    inputs: Inputs<'a>,
+    opening: Opening<'a>,
+) -> Result<Batches<'a>, Failed> {
     let mut start_messages = Vec::new();
     let failed = |error: Error, start_messages: Vec<u8>| Failed {
         error,
@@ -348,7 +359,7 @@ pub fn run_batches_written<'a>(
     if let Err(error) = super::packed::check_call(search, inputs) {
         return Err(failed(error, start_messages));
     }
-    let mut start = match CallStart::new(search, inputs, &[], &mut start_messages) {
+    let mut start = match CallStart::new(search, inputs, &[], opening, &mut start_messages) {
         Ok(start) => start,
         Err(error) => return Err(failed(error, start_messages)),
     };
@@ -961,8 +972,8 @@ impl Iterator for Batches<'_> {
         // A run that ends with an error keeps it (`RunLog::end`).
         self.log_end_due &= batch.is_ok();
         self.finished = !matches!(batch, Ok((_, false)));
-        // The caller can hold the iterator after its last batch: the database closes now. The end
-        // of the run (`end_run`, `log_end`) does not read it.
+        // The caller can hold the iterator after its last batch: the call's database closes now
+        // (`CallStart::end_searches`). The end of the run (`end_run`, `log_end`) does not read it.
         if self.finished || self.read_all() {
             self.start.end_searches();
         }

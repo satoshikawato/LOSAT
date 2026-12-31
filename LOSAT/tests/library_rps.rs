@@ -10,8 +10,8 @@ use std::process::Output;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use losat::api::{
-    read_input_records, run, run_batches, run_collect, run_collect_written, run_to_file, validate,
-    Error, HspRecord, InputRecords, Inputs, Program, Search,
+    open_session, read_input_records, run, run_batches, run_collect, run_collect_written,
+    run_to_file, validate, Error, HspRecord, InputRecords, Inputs, Program, Search, Session,
 };
 
 use crate::library_api::{check_columns, check_statistics, command, failure_rule, rows, COLUMNS};
@@ -231,6 +231,66 @@ impl<'a> Case<'a> {
                 "{context} {together:?}"
             );
             passed.reverse();
+        }
+    }
+
+    fn session(&self) -> Session {
+        let mut diagnostics = Vec::new();
+        let session = open_session(&self.read().1, &self.db, &mut diagnostics)
+            .unwrap_or_else(|error| panic!("{}: {error}", self.context()));
+        assert_eq!(
+            String::from_utf8_lossy(&diagnostics),
+            "",
+            "{}",
+            self.context()
+        );
+        session
+    }
+
+    /// The call of `formats` of `session` is the one-shot call; its diagnostics.
+    fn check_session(&self, session: &mut Session, formats: &[&str]) -> String {
+        let context = format!("{} {formats:?}", self.context());
+        let (records, search) = self.read();
+        let name = self.query_path();
+        let inputs = records.database(&self.db).named(&name, "ignored");
+        let alone = run_collect(&search, inputs, formats).unwrap();
+        let called = session
+            .run_collect(records.queries().named(&name), formats)
+            .unwrap_or_else(|error| panic!("{context}: {error}"));
+        for (ours, theirs) in called.reports.iter().zip(&alone.reports) {
+            assert!(ours.bytes == theirs.bytes, "{context}: {}", ours.outfmt);
+        }
+        assert_eq!(called.reports.len(), formats.len());
+        assert!(!called.hsps.is_empty(), "{context}");
+        assert_eq!(called.hsps, alone.hsps, "{context}");
+        assert_eq!(called.query_stats, alone.query_stats, "{context}");
+        assert_eq!(called.query_messages, alone.query_messages, "{context}");
+        let diagnostics = String::from_utf8(called.diagnostics).unwrap();
+        assert_eq!(
+            diagnostics,
+            String::from_utf8_lossy(&alone.diagnostics),
+            "{context}"
+        );
+        diagnostics
+    }
+
+    /// The batches of `session` are those of `run_batches`.
+    fn check_session_batches(&self, session: &mut Session) {
+        let (records, search) = self.read();
+        let alone: Vec<_> = run_batches(&search, records.database(&self.db))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let called: Vec<_> = session
+            .batches(records.queries())
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(called.len(), alone.len(), "{}", self.context());
+        for (ours, theirs) in called.iter().zip(&alone) {
+            assert_eq!(ours.hsps, theirs.hsps, "{}", self.context());
+            assert_eq!(ours.query_stats, theirs.query_stats, "{}", self.context());
+            assert_eq!(ours.diagnostics, theirs.diagnostics, "{}", self.context());
         }
     }
 
@@ -583,6 +643,74 @@ fn an_incomplete_database_is_the_command_lines() {
     databases.remove("rps_mini3v.01.rps");
     Case::new("mask.faa", databases.name("rps_mini3v"), &[]).check_failure("6");
     Case::new("mask.faa", databases.name("nosuch"), &[]).check_failure("6");
+}
+
+/// The calls of a session (`open_session`) over the one open database are one-shot calls: the
+/// reports, the records, the statistics and the messages, those of the id lists of an alias file
+/// and the warning of missing frequency ratios with each call; the batches; a database whose
+/// profile files change between two calls; and the errors.
+#[test]
+fn the_calls_of_a_session_are_one_shot_calls() {
+    let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
+    let masked = &["-lcase_masking"][..];
+    let mini = Case::new("mask.faa", databases.name("rps_mini"), masked);
+    let volumes = Case::new("mask.faa", databases.name("rps_mini3v"), masked);
+    let listed = Case::new(
+        "../../db_search/delta/q_serpin.faa",
+        tests("db_search/idlist/dt_sqff"),
+        &["-evalue", "1e-10"],
+    );
+    for case in [&mini, &volumes, &listed] {
+        let mut session = case.session();
+        for formats in [
+            &["0", COLUMNS, "5", "11"][..],
+            &["6"],
+            &["0", COLUMNS, "5", "11"],
+        ] {
+            case.check_session(&mut session, formats);
+        }
+        case.check_session_batches(&mut session);
+        case.check_session(&mut session, &["7"]);
+    }
+
+    // The profile files are read by each call.
+    let mut session = mini.session();
+    mini.check_session(&mut session, &["6", "8"]);
+    databases.remove("rps_mini.freq");
+    for _ in 0..2 {
+        let warning = mini.check_session(&mut session, &["6", "8"]);
+        assert_eq!(warning.matches("no freq ratios").count(), 1, "{warning}");
+    }
+    let mut session = mini.session();
+    for _ in 0..2 {
+        let warning = mini.check_session(&mut session, &["6"]);
+        assert_eq!(warning.matches("no freq ratios").count(), 1, "{warning}");
+    }
+
+    // An error leaves the session usable.
+    let mut session = volumes.session();
+    let file = databases.0.join("rps_mini3v.01.rps");
+    let bytes = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    for _ in 0..2 {
+        let (records, search) = volumes.read();
+        let inputs = records.database(&volumes.db);
+        let alone = run_collect_written(&search, inputs, &["6"]).err().unwrap();
+        let failed = session.run_collect_written(records.queries(), &["6"]);
+        let failed = failed.err().unwrap();
+        assert_eq!(failed.error.to_string(), alone.error.to_string());
+        assert_eq!(failed.diagnostics, alone.diagnostics);
+        assert!(failed.reports[0].bytes == alone.reports[0].bytes);
+    }
+    std::fs::write(&file, bytes).unwrap();
+    volumes.check_session(&mut session, &["6"]);
+
+    let missing = Case::new("mask.faa", databases.name("nosuch"), &[]);
+    let search = missing.read().1;
+    let mut diagnostics = Vec::new();
+    let error = open_session(&search, &missing.db, &mut diagnostics).unwrap_err();
+    let alone = missing.check_failure("6");
+    assert_eq!(error.to_string(), alone.to_string());
 }
 
 /// What the program does not take fails with the command line's words, or the library's own where

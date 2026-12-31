@@ -19,74 +19,39 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::library_examples::example_binary;
+use crate::support::reports::in_losat_words;
+use crate::support::temp::empty_home;
+use crate::support::{clean, crate_dir, losat, scratch, LosatCommand};
 
-mod temp_support;
-use temp_support::empty_home;
-
-fn engine() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+/// A temporary directory of one test, with the empty directory `home` in it.
+fn test_dir(tag: &str) -> crate::support::TempPath {
+    let dir = scratch(&format!("blastx-library-db-hold-{tag}"));
+    std::fs::create_dir_all(dir.join("home")).expect("create the temporary directory");
+    dir
 }
 
-/// Without the caller's experiment switches (`LOSAT_X_*`) and NCBI's variables that change a
-/// search (`tests/search_environment.rs`); `LOSAT_BLASTX_WORKER_LOG` stays, which a build with
-/// every feature needs once it starts a pool. `HOME` is an empty directory: no `.ncbirc` names a
-/// taxonomy database.
-fn clear_environment(command: &mut Command, home: &Path) {
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || name.starts_with("NCBI")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT"
-                    | "BATCH_SIZE"
-                    | "BL2SEQ_LEGACY"
-                    | "BLASTDB"
-                    | "CHUNK_SIZE"
-                    | "OLD_FSC"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    empty_home(command, home);
-}
-
-/// A temporary directory of this test, removed at its end.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-blastx-library-db-hold-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("home")).expect("create the temporary directory");
-        TempDir(dir)
-    }
-
-    fn write(&self, name: &str, text: &str) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::write(&path, text).expect("write an input");
-        path
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// Without the caller's variables; `HOME` is an empty directory: no `.ncbirc` names a taxonomy
+/// database.
+fn example_command(home: &Path) -> Command {
+    let mut command = Command::new(example_binary("library_command_line"));
+    clean(&mut command);
+    empty_home(&mut command, home);
+    command
 }
 
 struct Run {
-    status: Option<i32>,
-    stdout: Vec<u8>,
-    stderr: String,
+    run: crate::support::Run,
     /// The files that the run left in its directory, by name, with their bytes: the master file
     /// of outfmt 13 and 14 (`o.json`, `o.xml`) and their side files (`o_<n>.json`, `o_<n>.xml`).
     files: Vec<(String, Vec<u8>)>,
+}
+
+impl std::ops::Deref for Run {
+    type Target = crate::support::Run;
+
+    fn deref(&self) -> &Self::Target {
+        &self.run
+    }
 }
 
 impl Run {
@@ -112,7 +77,7 @@ impl Run {
 /// (`library` false) or the library example, with `-outfmt outfmt` (13 and 14 write to `o.json`
 /// and `o.xml` in a directory of the run's own) at one thread.
 fn search(
-    dir: &TempDir,
+    dir: &Path,
     library: bool,
     db: &str,
     query: &Path,
@@ -120,17 +85,19 @@ fn search(
     env: &[(&str, &str)],
     more: &[&str],
 ) -> Run {
+    let home = dir.join("home");
     let mut command = if library {
-        Command::new(example_binary("library_command_line"))
+        example_command(&home)
     } else {
-        Command::new(env!("CARGO_BIN_EXE_losat"))
+        let mut command = losat();
+        empty_home(&mut command, &home);
+        command
     };
-    clear_environment(&mut command, &dir.0.join("home"));
-    let out = dir.0.join(if library { "library" } else { "cli" });
+    let out = dir.join(if library { "library" } else { "cli" });
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).expect("the run's directory");
     command
-        .current_dir(engine())
+        .current_dir(crate_dir())
         .arg("blastx")
         .arg("-query")
         .arg(query)
@@ -144,7 +111,7 @@ fn search(
     for (name, value) in env {
         command.env(name, value);
     }
-    let output = command.output().expect("the search runs");
+    let run = command.run();
     let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(&out)
         .expect("list the directory")
         .map(|entry| {
@@ -156,12 +123,7 @@ fn search(
         })
         .collect();
     files.sort();
-    Run {
-        status: output.status.code(),
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        files,
-    }
+    Run { run, files }
 }
 
 /// The message that starts NCBI's exception of a taxonomy name with a byte >= 0x80 in an XML2 or
@@ -175,11 +137,11 @@ const NCBI_EXCEPTION_MESSAGE: &str = "Failed to convert symbol to requested enco
 /// every failure with status 1).
 fn same_as_command_line(what: &str, library: &Run, cli: &Run) {
     assert_eq!(
-        library.status == Some(0),
-        cli.status == Some(0),
+        library.code == Some(0),
+        cli.code == Some(0),
         "{what}: status {:?}, the command line's {:?}; stderr {}",
-        library.status,
-        cli.status,
+        library.code,
+        cli.code,
         library.stderr
     );
     assert_eq!(
@@ -229,7 +191,7 @@ fn same_as_command_line(what: &str, library: &Run, cli: &Run) {
 
 /// LOSAT's refusal, after no byte and no side file.
 fn refused(what: &str, run: &Run, text: &str) {
-    assert_eq!(run.status, Some(1), "{what}: status, stderr {}", run.stderr);
+    assert_eq!(run.code, Some(1), "{what}: status, stderr {}", run.stderr);
     assert!(run.stderr.contains(text), "{what}: stderr {}", run.stderr);
     assert!(
         run.wrote_nothing(),
@@ -252,13 +214,16 @@ AGGCTTACAGTCGGATACCTAGGATTCAGGCATACTGGATCAGGCTAACCGTTAGCATCGG";
 
 /// `>blhfill0 no hit` (`NO_HIT`) before the records of the query file `name` (from `LOSAT/`),
 /// and `last` after them.
-fn after_no_hit(dir: &TempDir, name: &str, last: &str) -> PathBuf {
-    let records = std::fs::read_to_string(engine().join(name)).expect("the query fixture");
+fn after_no_hit(dir: &Path, name: &str, last: &str) -> PathBuf {
+    let records = std::fs::read_to_string(crate_dir().join(name)).expect("the query fixture");
     let stem = Path::new(name).file_name().unwrap().to_string_lossy();
-    dir.write(
-        &format!("f.{stem}"),
-        &format!(">blhfill0 no hit\n{NO_HIT}\n{}\n{last}", records.trim_end()),
+    let path = dir.join(format!("f.{stem}"));
+    std::fs::write(
+        &path,
+        format!(">blhfill0 no hit\n{NO_HIT}\n{}\n{last}", records.trim_end()),
     )
+    .expect("write an input");
+    path
 }
 
 const PARSED_REFUSAL: &str = "by which NCBI BLAST+'s formatters do not find the sequence";
@@ -273,11 +238,11 @@ const EACH: (&str, &str) = ("BATCH_SIZE", "1");
 /// writes the command line's bytes and the command line's message. Outfmt 5 asks no scientific name and writes both batches.
 #[test]
 fn a_taxonomy_name_of_a_later_batch_is_written_by_the_library_as_by_the_command_line() {
-    let dir = TempDir::new("taxdb");
-    let taxdb = engine().join("tests/seqdb/taxdb/high_bytes_utf8");
+    let dir = test_dir("taxdb");
+    let taxdb = crate_dir().join("tests/seqdb/taxdb/high_bytes_utf8");
     let env = [("BLASTDB", taxdb.to_str().unwrap())];
     let db = "tests/fixtures/outfmt16/db/sprot_tax";
-    let query = engine().join("tests/fixtures/outfmt16/qnx_late.fna");
+    let query = crate_dir().join("tests/fixtures/outfmt16/qnx_late.fna");
     for outfmt in ["13", "14", "15", "16"] {
         let what = format!("outfmt {outfmt}");
         let library = search(&dir, true, db, &query, outfmt, &env, &[]);
@@ -285,7 +250,7 @@ fn a_taxonomy_name_of_a_later_batch_is_written_by_the_library_as_by_the_command_
         same_as_command_line(&what, &library, &cli);
     }
     let library = search(&dir, true, db, &query, "5", &env, &[]);
-    assert_eq!(library.status, Some(0), "outfmt 5: {}", library.stderr);
+    assert_eq!(library.code, Some(0), "outfmt 5: {}", library.stderr);
     assert_eq!(
         String::from_utf8_lossy(&library.stdout)
             .matches("<Iteration>")
@@ -301,33 +266,21 @@ fn a_taxonomy_name_of_a_later_batch_is_written_by_the_library_as_by_the_command_
 /// up), through the library too.
 #[test]
 fn a_library_run_with_an_unreported_taxonomy_name_writes_ncbis_bytes() {
-    let dir = TempDir::new("mixtax");
-    let taxdb = engine().join("tests/seqdb/taxdb/high_bytes_utf8");
+    let dir = test_dir("mixtax");
+    let taxdb = crate_dir().join("tests/seqdb/taxdb/high_bytes_utf8");
     let env = [("BLASTDB", taxdb.to_str().unwrap())];
-    let fixtures = engine().join("tests/fixtures/outfmt16");
+    let fixtures = crate_dir().join("tests/fixtures/outfmt16");
     for outfmt in ["15", "16"] {
         // NCBI's bytes in LOSAT's words (`losat::wording`).
-        let frozen = losat::wording::losat_output_bytes(
-            &std::fs::read(fixtures.join(format!("mixtax_blastx_badname_{outfmt}.out")))
-                .expect("NCBI's bytes"),
-        )
-        .into_owned();
+        let frozen = in_losat_words(&fixtures.join(format!("mixtax_blastx_badname_{outfmt}.out")));
         // The frozen run names the database as it was given from the fixtures' directory.
-        let mut command = Command::new(example_binary("library_command_line"));
-        clear_environment(&mut command, &dir.0.join("home"));
-        let output = command
+        let output = example_command(&dir.join("home"))
             .current_dir(&fixtures)
             .args(["blastx", "-query", "qnx_late.fna", "-db", "db/sprot_mixtax"])
             .args(["-num_threads", "1", "-outfmt", outfmt])
             .env(env[0].0, env[0].1)
-            .output()
-            .expect("the search runs");
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "outfmt {outfmt}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .run();
+        assert_eq!(output.code, Some(0), "outfmt {outfmt}: {}", output.stderr);
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&frozen),
@@ -340,7 +293,7 @@ fn a_library_run_with_an_unreported_taxonomy_name_writes_ncbis_bytes() {
     for outfmt in ["13", "14"] {
         let what = format!("outfmt {outfmt}");
         let library = search(&dir, true, db, &query, outfmt, &env, &[]);
-        assert_eq!(library.status, Some(0), "{what}: {}", library.stderr);
+        assert_eq!(library.code, Some(0), "{what}: {}", library.stderr);
         assert_eq!(library.side_files().len(), 2, "{what}: a file per query");
         let cli = search(&dir, false, db, &query, outfmt, &env, &[]);
         same_as_command_line(&what, &library, &cli);
@@ -352,7 +305,7 @@ fn a_library_run_with_an_unreported_taxonomy_name_writes_ncbis_bytes() {
 /// first batch's reports and its side file, and writes nothing, as the command line.
 #[test]
 fn a_parsed_seqid_refusal_of_a_later_batch_follows_no_byte_of_the_library() {
-    let dir = TempDir::new("parsed");
+    let dir = test_dir("parsed");
     let db = "tests/db_search/ids/refuse_v5";
     let query = after_no_hit(&dir, "tests/db_search/ids/refuse_disp.fna", "");
     for outfmt in ["5", "13", "14", "15", "16"] {
@@ -372,7 +325,7 @@ fn a_parsed_seqid_refusal_of_a_later_batch_follows_no_byte_of_the_library() {
 /// parsed Seq-ids (`ids/prot_v5`), so every such run is held.
 #[test]
 fn a_held_library_run_that_ncbis_error_stops_writes_the_batches_before() {
-    let dir = TempDir::new("ncbi-error");
+    let dir = test_dir("ncbi-error");
     let db = "tests/db_search/ids/prot_v5";
     let query = after_no_hit(
         &dir,
@@ -392,7 +345,7 @@ fn a_held_library_run_that_ncbis_error_stops_writes_the_batches_before() {
             assert!(!library.side_files().is_empty(), "{what}: side files");
         }
         let cli = search(&dir, false, db, &query, outfmt, &[EACH], &[]);
-        assert_eq!(cli.status, Some(3), "{what}: {}", cli.stderr);
+        assert_eq!(cli.code, Some(3), "{what}: {}", cli.stderr);
         same_as_command_line(&what, &library, &cli);
 
         let what = format!("BATCH_SIZE=0, outfmt {outfmt}");
@@ -404,7 +357,7 @@ fn a_held_library_run_that_ncbis_error_stops_writes_the_batches_before() {
             library.stderr
         );
         let cli = search(&dir, false, db, &query, outfmt, &zero, &[]);
-        assert_eq!(cli.status, Some(3), "{what}: {}", cli.stderr);
+        assert_eq!(cli.code, Some(3), "{what}: {}", cli.stderr);
         same_as_command_line(&what, &library, &cli);
         // NCBI writes the start of an XML2 or JSON document in its prolog, and that of BLAST XML
         // with the first query's report, which this run never reaches.
@@ -454,10 +407,10 @@ fn a_library_call_with_several_formats_holds_them_all() {
         filler.push_str(NO_HIT);
     }
     let refused_record =
-        std::fs::read_to_string(engine().join("tests/db_search/ids/refuse_disp.fna"))
+        std::fs::read_to_string(crate_dir().join("tests/db_search/ids/refuse_disp.fna"))
             .expect("the query fixture");
     let query = format!(">blhfill0 no hit\n{filler}\n{refused_record}");
-    let db = engine().join("tests/db_search/ids/refuse_v5");
+    let db = crate_dir().join("tests/db_search/ids/refuse_v5");
     let search = validate(Program::Blastx, &["-evalue", "1e-20"]).expect("blastx");
     let (queries, _) = read_inputs(&search, query.as_bytes(), b"").expect("the records");
     for formats in [["6", "16"], ["16", "6"], ["5", "7"]] {

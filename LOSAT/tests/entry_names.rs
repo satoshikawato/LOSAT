@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use crate::support::{clean, crate_dir};
+
 fn losat() -> &'static str {
     env!("CARGO_BIN_EXE_losat")
 }
@@ -22,15 +24,11 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// One run's command with no `LOSAT_*` variable that chooses a code path, in LOSAT/.
+/// One run's command, in LOSAT/.
 fn command(program: impl AsRef<std::ffi::OsStr>, words: &[&str]) -> Command {
     let mut command = Command::new(program);
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.current_dir(env!("CARGO_MANIFEST_DIR")).args(words);
+    clean(&mut command);
+    command.current_dir(crate_dir()).args(words);
     command
 }
 
@@ -243,7 +241,7 @@ fn installing_twice_is_fine_and_another_file_is_left_alone() {
         let usage = run(losat(), words);
         assert_eq!(usage.status.code(), Some(1), "{words:?} {usage:?}");
     }
-    assert!(!Path::new(env!("CARGO_MANIFEST_DIR")).join("-h").exists());
+    assert!(!crate_dir().join("-h").exists());
 
     // A link left by a `losat` that moved is replaced; the single-dash form of `-help` works.
     let moved = temp_dir("moved");
@@ -681,13 +679,10 @@ fn blastx_refuses_a_subject_over_5_000_000_residues_in_one_form() {
 // crate built from its package, which has no recipe.
 #[test]
 fn the_bioconda_recipe_tests_every_program() {
-    let recipe =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/bioconda/meta.yaml.template");
+    let recipe = crate_dir().join("../packaging/bioconda/meta.yaml.template");
     let Ok(recipe) = fs::read_to_string(&recipe) else {
         assert!(
-            !Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../.git")
-                .exists(),
+            !crate_dir().join("../.git").exists(),
             "{} is missing",
             recipe.display()
         );

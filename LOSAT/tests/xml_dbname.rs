@@ -20,11 +20,12 @@
 //! the string goes through `CUtf8::SymbolToChar` into US-ASCII), c++/src/serial/objostrjson.cpp:756-769.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::{home_and_worker_log, unique_dir};
+use crate::support::dbfiles::names_with;
+use crate::support::reports::in_losat_words;
+use crate::support::temp::empty_home;
+use crate::support::{fixture, losat, test_file, unique_dir};
 
 /// The program, the query file of `tests/db_search/xb`, and the database (`p` or `n`) it searches.
 const PROGRAMS: [(&str, &str, &str); 5] = [
@@ -35,28 +36,16 @@ const PROGRAMS: [(&str, &str, &str); 5] = [
     ("tblastx", "xb_qn_clean.fna", "n"),
 ];
 
-fn engine() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
-}
-
 /// NCBI's frozen file `name`, in LOSAT's words (NCBI's bytes through `losat::wording`, AGENTS.md
 /// rule 8).
 fn frozen(name: &str) -> Vec<u8> {
-    let path = engine().join("tests/fixtures/xml_dbname").join(name);
-    let bytes = fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    losat::wording::losat_output_bytes(&bytes).into_owned()
+    in_losat_words(&fixture("xml_dbname").join(name))
 }
 
 /// The frozen files of `case` that a run of outfmt 13 or 14 leaves beside its master file: the master
 /// `<case>.out` and `<case>.out_<n>.<ext>`, sorted.
 fn frozen_files(case: &str) -> Vec<String> {
-    let mut found: Vec<String> = fs::read_dir(engine().join("tests/fixtures/xml_dbname"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name.starts_with(&format!("{case}.out")))
-        .collect();
-    found.sort();
-    found
+    names_with(&fixture("xml_dbname"), &format!("{case}.out"))
 }
 
 fn names(dir: &Path) -> Vec<String> {
@@ -80,26 +69,18 @@ fn a_database_name_outside_us_ascii_is_written_as_ncbi_writes_it() {
             let case = format!("{program}_{format}");
             for threads in ["1", "4"] {
                 let dir = unique_dir("losat_xml_dbname");
-                fs::copy(
-                    engine().join("tests/db_search/xb").join(query),
-                    dir.join("q.fa"),
-                )
-                .expect("copy the query");
+                fs::copy(test_file("db_search/xb").join(query), dir.join("q.fa"))
+                    .expect("copy the query");
                 for extension in extensions {
                     fs::copy(
-                        engine().join(format!("tests/db_search/xb_{database}.{extension}")),
+                        test_file(&format!("db_search/xb_{database}.{extension}")),
                         dir.join(format!("xb_caf\u{e9}.{extension}")),
                     )
                     .expect("copy the database");
                 }
-                let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-                for (name, _) in std::env::vars_os() {
-                    let name = name.to_string_lossy().into_owned();
-                    if name.starts_with("LOSAT_") || name.starts_with("NCBI") || name == "BLASTDB" {
-                        command.env_remove(name);
-                    }
-                }
-                let files = home_and_worker_log(&mut command, "losat_xml_dbname");
+                let mut command = losat();
+                let home = unique_dir("losat_xml_dbname_home");
+                empty_home(&mut command, &home);
                 command
                     .current_dir(&*dir)
                     .args([program, "-query", "q.fa", "-db", "xb_caf\u{e9}"])
@@ -108,7 +89,6 @@ fn a_database_name_outside_us_ascii_is_written_as_ncbi_writes_it() {
                     command.arg("-out").arg(format!("{case}.out"));
                 }
                 let output = command.output().expect("run LOSAT");
-                drop(files);
                 let label = format!("{case} threads {threads}");
                 let rc = String::from_utf8(frozen(&format!("{case}.rc"))).unwrap();
                 assert_eq!(

@@ -52,16 +52,12 @@
 //!   `-export_search_strategy -` with `-out F` on a standard output on `/dev/full` or a closed
 //!   pipe ends the same way in every program, `F` the written run's report or its start.
 
+use crate::support::{crate_dir, losat, scratch, TempPath};
 #[cfg(target_os = "linux")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-mod temp_support;
 #[cfg(target_os = "linux")]
-use temp_support::empty_home;
-use temp_support::NULL_DEVICE;
-
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 const BATCHES: [(&str, &str, &str, &str); 5] = [
@@ -97,42 +93,17 @@ const BATCHES: [(&str, &str, &str, &str); 5] = [
     ),
 ];
 
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn clean_env(cmd: &mut Command) {
-    cmd.env("BLAST_USAGE_REPORT", "false")
-        .env("LOSAT_BLASTX_WORKER_LOG", NULL_DEVICE);
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || name.starts_with("NCBI")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT" | "BATCH_SIZE" | "CHUNK_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            cmd.env_remove(name);
-        }
-    }
-}
-
 fn clean_command(program: &str) -> Command {
-    let mut cmd = Command::new(BIN);
-    cmd.current_dir(engine()).arg(program).stdin(Stdio::null());
-    clean_env(&mut cmd);
+    let mut cmd = losat();
+    cmd.current_dir(crate_dir())
+        .arg(program)
+        .stdin(Stdio::null())
+        .env("BLAST_USAGE_REPORT", "false");
     cmd
 }
 
-fn temp_run_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat_f1c1_{tag}_{}_{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_run_dir(tag: &str) -> TempPath {
+    scratch(&format!("losat_f1c1_{tag}"))
 }
 
 /// Shared file sinks (`-out F -export_search_strategy F` and `./F`) produce identical bytes at
@@ -196,7 +167,6 @@ fn same_file_and_dot_alias_match_across_threads() {
             "{prog} ./ alias differed"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `-export_search_strategy -` writes the requests into the report's own standard output (NCBI's
@@ -244,6 +214,7 @@ fn a_strategy_on_a_failing_standard_output_ends_with_an_error() {
     for (prog, q, s, bsz) in BATCHES {
         let run = |stdout: Stdio, out: &Path| {
             clean_command(prog)
+                .env_remove("LOSAT_BLASTX_WORKER_LOG")
                 .env("BATCH_SIZE", bsz)
                 .args(["-query", q, "-subject", s, "-outfmt", "6"])
                 .arg("-out")
@@ -289,12 +260,14 @@ fn a_strategy_on_a_failing_standard_output_ends_with_an_error() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(target_os = "linux")]
 mod ncbi_frozen {
     use super::*;
+    use crate::support::reports::without_sam_cl;
+    use crate::support::temp::empty_home;
+    use crate::support::{clean, rps};
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
     use std::os::unix::process::ExitStatusExt;
@@ -541,7 +514,7 @@ mod ncbi_frozen {
     }
 
     fn fixtures_dir() -> PathBuf {
-        engine().join("tests/fixtures/strategy")
+        crate_dir().join("tests/fixtures/strategy")
     }
 
     fn parse_cases(table: Table) -> Vec<Case> {
@@ -588,7 +561,7 @@ mod ncbi_frozen {
         };
         let target = dir.join("rpsdb");
         std::fs::create_dir_all(&target).unwrap();
-        let src = engine().join("tests/db_search/rps");
+        let src = crate_dir().join("tests/db_search/rps");
         for entry in std::fs::read_dir(&src).unwrap() {
             let file = entry.unwrap().file_name().to_string_lossy().into_owned();
             let Some(stem) = file.strip_suffix(".gz") else {
@@ -603,11 +576,7 @@ mod ncbi_frozen {
             {
                 continue;
             }
-            let mut bytes = Vec::new();
-            flate2::read::GzDecoder::new(std::fs::File::open(src.join(&file)).unwrap())
-                .read_to_end(&mut bytes)
-                .unwrap();
-            std::fs::write(target.join(stem), bytes).unwrap();
+            std::fs::write(target.join(stem), rps::inflated(stem)).unwrap();
         }
         target
     }
@@ -622,29 +591,6 @@ mod ncbi_frozen {
             .read_to_end(&mut bytes)
             .expect("inflate frozen fixture");
         Some(bytes)
-    }
-
-    /// The bytes without SAM's `@PG` CL tag (the program's path and arguments): from the `\tCL:`
-    /// after `\n@PG\tID:0\tVN:` up to the line's `\tPN:` (`import_search_strategy.rs`'s rule).
-    fn without_sam_cl(document: &[u8]) -> Vec<u8> {
-        let find = |needle: &[u8], from: usize| {
-            document
-                .get(from..)?
-                .windows(needle.len())
-                .position(|window| window == needle)
-                .map(|at| at + from)
-        };
-        let Some(pg) = find(b"\n@PG\tID:0\tVN:", 0) else {
-            return document.to_vec();
-        };
-        let line_end = find(b"\n", pg + 1).unwrap_or(document.len());
-        let Some(cl) = find(b"\tCL:", pg + 1).filter(|&at| at < line_end) else {
-            return document.to_vec();
-        };
-        let Some(pn) = find(b"\tPN:", cl).filter(|&at| at < line_end) else {
-            return document.to_vec();
-        };
-        [&document[..cl], &document[pn..]].concat()
     }
 
     fn map_ncbi(bytes: Vec<u8>) -> Vec<u8> {
@@ -681,9 +627,9 @@ mod ncbi_frozen {
         let e9 = case.setup == "e9";
         if e9 {
             use std::os::unix::ffi::OsStrExt;
-            std::os::unix::fs::symlink(engine().join("tests"), dir.join("tests")).unwrap();
+            std::os::unix::fs::symlink(crate_dir().join("tests"), dir.join("tests")).unwrap();
             std::os::unix::fs::symlink(
-                engine().join("tests/db_search"),
+                crate_dir().join("tests/db_search"),
                 dir.join(std::ffi::OsStr::from_bytes(E9_FOLDER)),
             )
             .unwrap();
@@ -742,9 +688,11 @@ mod ncbi_frozen {
             }
             (other, Some(limit)) => panic!("unsupported stdout={other} with fsize={limit}"),
         };
-        cmd.current_dir(if e9 { dir.clone() } else { engine() })
+        cmd.current_dir(if e9 { dir.as_path() } else { crate_dir() })
             .stdin(Stdio::null());
-        clean_env(&mut cmd);
+        clean(&mut cmd);
+        cmd.env("BLAST_USAGE_REPORT", "false")
+            .env_remove("LOSAT_BLASTX_WORKER_LOG");
         empty_home(&mut cmd, &dir);
         for (k, v) in &case.env {
             let val = if let Some(spec) = v.strip_prefix("{rps:").and_then(|s| s.strip_suffix('}'))
@@ -940,7 +888,6 @@ mod ncbi_frozen {
                 });
             }
         });
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

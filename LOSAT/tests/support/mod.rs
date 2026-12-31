@@ -580,6 +580,11 @@ pub fn fasta(name: &str) -> PathBuf {
     test_file("fasta").join(name)
 }
 
+/// `LOSAT/tests/db_search/<name>` as an argument of a command line kept as text.
+pub fn db_search(name: &str) -> String {
+    argument(&test_file("db_search").join(name))
+}
+
 /// `LOSAT/tests/fixtures/<name>`.
 pub fn fixture(name: &str) -> PathBuf {
     test_file("fixtures").join(name)

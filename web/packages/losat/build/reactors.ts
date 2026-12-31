@@ -19,7 +19,9 @@
 // in a module that imports sched_yield, so a threaded module without that import is refused here.
 //
 // Both modules are served without their name section (withoutNames): the names of the functions, which no
-// engine reads to run a module and which are 5 % of the download. The artifact keeps them, for a profiler.
+// engine reads to run a module and which are 5 % of the download. The artifact keeps them: a stack trace of the served
+// module gives a function's number, wasm-function[N], which is the number of the same function in the artifact of that
+// `artifactSha256` (the guard adds its functions after the others).
 //
 // Both builds serve each module as the file that engineFile makes of it: the module compressed with
 // gzip (`.wasm.gzip`), which the loader decompresses (src/infra/reactor/instance.ts, loadReactor). A
@@ -87,25 +89,27 @@ const NAMES_LEFT_OUT = 'function names left out';
 
 /**
  * The module without its name section (the custom section `name`: the names of its functions, which a WebAssembly
- * engine shows in a stack trace only); every other section keeps its bytes. A module without one is returned as it is.
+ * engine shows in a stack trace); every other section keeps its bytes. A module without one is returned as it is.
  */
 function withoutNames(module: Buffer): Buffer {
   const kept = [module.subarray(0, 8)];
   let at = 8;
   const length = (): number => {
     let value = 0;
-    for (let scale = 1; ; scale *= 128) {
+    // An unsigned number of 32 bits: at most 5 bytes.
+    for (let scale = 1; scale <= 128 ** 4 && at < module.length; scale *= 128) {
       const byte = module.readUInt8(at++);
       value += (byte & 127) * scale;
       if (byte < 128) return value;
     }
+    throw new Error('the length of a section cannot be read');
   };
   while (at < module.length) {
     const start = at;
     const id = module.readUInt8(at++);
     const size = length();
     const end = at + size;
-    if (end > module.length) throw new Error('a section of the module is longer than the module');
+    if (end > module.length) throw new Error('a section is longer than the module');
     let named = false;
     if (id === 0) {
       const letters = length();
@@ -132,7 +136,12 @@ export function readReactors(dir: string): ReactorBuild {
     if (artifactSha256 !== recorded) {
       throw new Error(`${path}: its SHA-256 ${artifactSha256} is not the one in artifacts.json (${String(recorded)})`);
     }
-    const module = withoutNames(artifact);
+    let module: Buffer;
+    try {
+      module = withoutNames(artifact);
+    } catch (error) {
+      throw new Error(`${path}: ${(error as Error).message}`, { cause: error });
+    }
     const leftOut = module === artifact ? [] : [NAMES_LEFT_OUT];
     if (kind === 'serial') {
       return { bytes: module, sha256: sha256Hex(module), artifactSha256, ...(leftOut.length === 0 ? {} : { transform: NAMES_LEFT_OUT }) };

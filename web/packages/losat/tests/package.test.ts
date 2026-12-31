@@ -198,6 +198,7 @@ describe.skipIf(!built)('the built package', () => {
       expect(asset.sha256).toBe(sha256(bytes));
       expect(asset.size).toBe(bytes.length);
       expect(asset.artifactSha256).toBe(record.artifacts[kind]!.sha256);
+      expect(WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'name')).toEqual([]);
     }
     // Both served modules are the artifacts without their function names, the threaded one with the guard.
     expect(ENGINE_ASSETS.serial.transform).toBe('function names left out');

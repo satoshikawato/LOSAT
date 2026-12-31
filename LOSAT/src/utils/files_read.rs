@@ -15,6 +15,8 @@
 //!   holds none too, so that a file that appears there is a change;
 //! - `seqdb::file::DbFile::open_existing`, the one opening of a file of a database, from the open
 //!   handle and before its first read;
+//! - `seqdb::rps`'s opening of a volume's `.aux`, which NCBI reads as a text stream and not as a file
+//!   of a database ([`note_file`]);
 //! - the symbolic links that `seqdb::alias` follows in a directory's name: it goes on with the
 //!   target, so no later name holds the link.
 //!
@@ -62,7 +64,7 @@ use std::time::SystemTime;
 /// and of the last write and the size (`std` has no stable form of the file's number). Elsewhere
 /// (WASI): the size and the modification time, where the host gives one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     #[cfg(unix)]
     file: (u64, u64),
     #[cfg(unix)]
@@ -93,7 +95,7 @@ impl Stamp {
     }
 
     /// The stamp of the file that `path` names now, `None` where it names no regular file.
-    fn at(path: &Path) -> Option<Self> {
+    pub(crate) fn at(path: &Path) -> Option<Self> {
         std::fs::metadata(path).ok().as_ref().and_then(Self::of)
     }
 }
@@ -231,6 +233,15 @@ fn recorded_metadata(
         seen.changed |= differs(&mut seen.files, path, stamp);
     });
     metadata
+}
+
+/// Records what the file `path` is now, for a reader that opens it without asking for its metadata
+/// ([`metadata_of`]): called before the opening.
+#[inline]
+pub(crate) fn note_file(path: &Path) {
+    if RECORDS.get() {
+        let _ = recorded_metadata(path, || std::fs::metadata(path));
+    }
 }
 
 /// Records `answer`, what the system gave for the target of the symbolic link `link`; nothing for a

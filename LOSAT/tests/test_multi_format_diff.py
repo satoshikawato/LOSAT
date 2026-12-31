@@ -1030,13 +1030,20 @@ class NotRunTests(unittest.TestCase):
 
     def test_a_cwd_row_is_not_run_and_counted(self):
         self.assertEqual(diff.not_run(self.ROW), diff.NOT_RUN_PROCESS)
-        rps = {**self.ROW, "row_id": "db.x76.rps.f0", "program": "rpsblast", "extra_args": ""}
+        rps = {**self.ROW, "row_id": "db.x76.rpstbn.f0", "program": "rpstblastn", "extra_args": ""}
         with mock.patch.object(diff.fixtures, "read_manifest", return_value=({}, [self.ROW, rps])):
             cases, skipped = diff.manifest_cases({}, set(diff.PROGRAMS))
         self.assertEqual(cases, [])
         self.assertEqual(skipped, {f"blastp ({diff.NOT_RUN_PROCESS})": 1,
-                                   f"rpsblast ({diff.NOT_RUN_PROGRAM})": 1})
+                                   f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
         self.assertIn(f"blastp ({diff.NOT_RUN_PROCESS}): 1", diff.summary([], skipped, 0))
+
+    def test_the_rpsblast_cells_mix_the_two_identity_counts(self):
+        cases, skipped = diff.manifest_cases({}, {"rpsblast"}, None)
+        self.assertTrue(cases)
+        self.assertNotIn(f"rpsblast ({diff.NOT_RUN_PROGRAM})", skipped)
+        for case in cases:
+            self.assertEqual([one for one in diff.RPS_COUNT_LISTS if one not in case.lists], [], case.stem)
 
     def test_the_split_record_cells_run_the_record_set_lists(self):
         # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells run the lists whose throw answers give two record sets,

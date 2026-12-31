@@ -395,8 +395,8 @@ fn leave_to_the_calls(commands: &mut Commands) {
                 args.xdrop_ungap = None;
             }
         }
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Rpsblast(args) => args.html = false,
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
@@ -436,9 +436,14 @@ fn parse_for_some_inputs(program: Program, argv: &[String]) -> Result<Commands, 
         (Program::Psiblast, false) => vec![records, alignment],
         _ => vec![records],
     };
+    // rpsblast's parser knows no `-subject`: its error would hide the argv's own.
+    let subject_flags: &[&str] = match program {
+        Program::Rpsblast => &[DATABASE],
+        _ => &[SUBJECT, DATABASE],
+    };
     let mut first_error = None;
     for query in queries {
-        for subject_flag in [SUBJECT, DATABASE] {
+        for &subject_flag in subject_flags {
             let words = call_words(query, Some([subject_flag, "subject"]), None, argv, &[]);
             match parse(program, argv, words, &DiagTarget::Stderr, None) {
                 Ok(commands) => return Ok(commands),

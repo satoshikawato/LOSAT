@@ -31,7 +31,8 @@ The same engine is reached three ways. Each of the five programs blastn, blastp,
 and tblastx has three entry functions: `run` for the command line (`BlastxArgs::run` and
 `TblastnArgs::run` in blastx and tblastn), `run_local` for records in memory against records, and
 `run_local_database` for records against a BLAST database. psiblast and rpsblast have only `run`,
-which runs blastp's; the library runs psiblast through blastp's `run_local*`.
+which runs blastp's; the library runs psiblast through blastp's `run_local*`, and rpsblast through
+its `run_local_database`.
 
 ```mermaid
 flowchart LR
@@ -154,7 +155,7 @@ the diagram leaves out also close the cycle: `core` → `common` (`GapEditOp`), 
 | `tblastn` | `TblastnArgs::run` | `run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | |
 | `tblastx` | `blast_engine::run` | `run_local`, `run_local_database` | `lookup/` is the protein word lookup that the other protein programs also use |
 | `psiblast` | `psiblast::run` → `blastp::run` | through `api` as `Program::Psiblast` | PSSM build and files, rounds, `-in_pssm` |
-| `rpsblast` | `rpsblast::run` → `blastp::run` | none | arguments only |
+| `rpsblast` | `rpsblast::run` → `blastp::run` | the library: through `api` as `Program::Rpsblast`, databases only; LOSAT Web: none | arguments only |
 | `pssm_search` | none | none | the search of a query given as a PSSM, reached from blastp's hooks |
 | `rps_search` | none | none | the search of a profile database, reached from blastp's hooks |
 | `common` | none | none | `-db` glue (`database.rs`), masks, tabular helpers, chaining |

@@ -9,12 +9,12 @@ formats one call each (`-outfmt A`, standard output). It reads and writes nothin
 Cells. The rows of the families x7, x72, x72c, x73, x76 and hlb of `db_search_manifest` (`db_search_fixtures.
 read_manifest`; `--families`: these by default, `all` or others by name; the completion matrix's `--matrix-prepare`
 takes every family by default, `families_for`), kind `ncbi`, are cells by (program, db, query, extra_args): the cell
-stem is a row's id without its `.f<N>` suffix. A row the library cannot run (rpsblast, rpstblastn, deltablast, a PSSM or
+stem is a row's id without its `.f<N>` suffix. A row the library cannot run (rpstblastn, deltablast, a PSSM or
 alignment query with `-query`, strategy files, standard input, a run directory `cwd=` or other process
 settings, devices, side files) is not run (`not_run`) and counted by reason in the summary; the deltablast cells
 are not run at all (`api::Program` refuses it). Each cell runs the lists of `LISTS` whose formats all apply to
 it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11; the cells
-of the family hlb also run `RECORD_SET_LISTS` and `NO_PREFETCH_FIRST_LISTS`. Three
+of the family hlb also run `RECORD_SET_LISTS` and `NO_PREFETCH_FIRST_LISTS`, those of rpsblast `RPS_COUNT_LISTS`. Three
 scope cases are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
 (both orders, lists with outfmt 5 beside another format), queries that repeat an id across batches, with
 and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx (both of the line's item (a)), and the
@@ -151,7 +151,9 @@ import db_search_fixtures as fixtures  # noqa: E402
 ENGINE = fixtures.ENGINE
 FAMILIES = ("x7", "x72", "x72c", "x73", "x76", "hlb")
 # The programs of the library call (deltablast is refused by `api::Program`).
-PROGRAMS = ("blastp", "blastn", "tblastx", "tblastn", "blastx", "psiblast")
+PROGRAMS = ("blastp", "blastn", "tblastx", "tblastn", "blastx", "psiblast", "rpsblast")
+# Those of them that LOSAT Web searches (its adapter's `Program`): its calls and the completion matrix take no other.
+WEB_PROGRAMS = tuple(program for program in PROGRAMS if program != "rpsblast")
 LISTS = [("0", "6", "7"), ("0", "6", "7", "11"), ("5", "6"), ("0", "5"), ("6", "7", "18"), ("0", "17")]
 # The formats every program of PROGRAMS has a report for.
 COMMON_FORMATS = frozenset({"0", "5", "6", "7", "18"})
@@ -181,6 +183,9 @@ RECORD_SET_LISTS = [
     ("0", TAXIDS_TABLE),
     ("15", "7", TAXIDS_TABLE),
 ]
+# The lists of rpsblast's cells that mix formats whose search counts the identities again with those whose search does
+# not (`api::run::call_groups`: two searches), each class first.
+RPS_COUNT_LISTS = [("8", "0"), ("0", "6 qseqid sseqid nident mismatch"), ("9", "6", "12", "5")]
 # The lists of the cells of the family hlb and of `SPLIT_DATABASES` whose first format prefetches no sequence and reads
 # none (`blastdb::PrefetchFormat`), before one that does both (line DBID hlb-mix5-scope): the later format reads the
 # records of its own run's loads, with the prefetch.
@@ -310,6 +315,8 @@ def manifest_cases(env: dict[str, str], programs: set[str],
         lists = lists_of(program, cell["formats"])
         if fixtures.row_family(row["row_id"]) == "hlb":
             lists += [one for one in (*RECORD_SET_LISTS, *NO_PREFETCH_FIRST_LISTS) if one not in lists]
+        if program == "rpsblast":
+            lists += RPS_COUNT_LISTS
         if lists:
             argv = fixtures.search_argv(row)[:-2]
             cases.append(Case(stem, program, argv, fixtures.row_env(row, env), lists,
@@ -1250,7 +1257,9 @@ def main() -> int:
     parser.add_argument("--table", type=Path, help="the table (TSV) of one row per stem, list and format")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--jobs", type=int, default=4, help="searches at once (each runs on one thread)")
-    parser.add_argument("--programs", default=",".join(PROGRAMS))
+    parser.add_argument("--programs",
+                        help="names joined by commas; without it every program of the library call, or with LOSAT Web's "
+                        "calls (--dump-web-argvs, --calls, the matrix) every one that it searches (WEB_PROGRAMS)")
     parser.add_argument("--only", default="", help="only the cells whose stem contains this text")
     parser.add_argument("--limit", type=int, default=0, help="only the first N cells (a smoke run)")
     parser.add_argument("--dump-web-argvs", type=Path, help="write the argv lines of web_calls and end")
@@ -1272,9 +1281,10 @@ def main() -> int:
     if args.library_example is None and args.dump_web_argvs is None:
         parser.error("--library-example is required (but with --dump-web-argvs)")
     example = args.library_example.resolve() if args.library_example else Path()
-    programs = set(args.programs.split(","))
-    if not programs <= set(PROGRAMS):
-        raise SystemExit(f"--programs: {sorted(programs - set(PROGRAMS))} are not among {PROGRAMS}")
+    known = WEB_PROGRAMS if args.dump_web_argvs or args.calls or args.matrix_prepare or args.matrix else PROGRAMS
+    programs = set(args.programs.split(",") if args.programs else known)
+    if not programs <= set(known):
+        raise SystemExit(f"--programs: {sorted(programs - set(known))} are not among {known}")
     fixtures.refuse_engine_ncbirc()
     base = Path(os.environ.get("TMPDIR", tempfile.gettempdir()))
     work = Path(tempfile.mkdtemp(prefix="multi_format_diff_", dir=base))

@@ -6756,9 +6756,31 @@ fn makeprofiledb_runs_twice_at_the_same_time() {
 
 /// An output that fails, or whose pipe is closed, in a call of the database tools: the call
 /// returns the error of a failed write and ends no process, and the next call of the same words
-/// gives what the call before it gave (nothing of the failed call is left).
+/// gives what the call before it gave (nothing of the failed call is left). In a child process
+/// (`FAILED_OUTPUT_CHILD`): no database passes blastdbcheck where no taxonomy database is found.
 #[test]
 fn a_database_tools_failed_output_is_an_error_of_that_call_alone() {
+    let taxonomy =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdbcheck/files/tax/good");
+    run_in_child(
+        "a_database_tools_failed_output_child",
+        &[
+            ("BLASTDB", taxonomy.to_str().unwrap()),
+            (FAILED_OUTPUT_CHILD, "1"),
+        ],
+    );
+}
+
+/// Marks the child process of the test above.
+const FAILED_OUTPUT_CHILD: &str = "LOSAT_TEST_FAILED_OUTPUT_CHILD";
+
+/// The run of the test above in its child process; without [`FAILED_OUTPUT_CHILD`] it does
+/// nothing.
+#[test]
+fn a_database_tools_failed_output_child() {
+    if std::env::var_os(FAILED_OUTPUT_CHILD).is_none() {
+        return;
+    }
     struct Failing(std::io::ErrorKind);
     impl std::io::Write for Failing {
         fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
@@ -6798,15 +6820,8 @@ fn a_database_tools_failed_output_is_an_error_of_that_call_alone() {
         let run = || {
             let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
             let result = tool(&words, &mut std::io::empty(), &mut output, &mut diagnostics);
-            // Where no taxonomy database is found, no database passes blastdbcheck: its result is only
-            // compared from call to call.
-            if name != "blastdbcheck" {
-                assert_eq!(result, Ok(()), "{name}");
-            }
-            (
-                output,
-                (result, diagnostics, profile_database_files(&folder)),
-            )
+            assert_eq!(result, Ok(()), "{name}");
+            (output, diagnostics, profile_database_files(&folder))
         };
         if name == "makeprofiledb" {
             run();
@@ -6834,8 +6849,8 @@ fn a_database_tools_failed_output_is_an_error_of_that_call_alone() {
             );
             let after = run();
             assert!(
-                after.1 == before.1,
-                "{name}: the result, diagnostics and files of the call after {kind:?}"
+                (&after.1, &after.2) == (&before.1, &before.2),
+                "{name}: the diagnostics and files of the call after {kind:?}"
             );
             // makeprofiledb stops at the closed pipe with the old database deleted, as the
             // command line does, so the call after it finds none to delete.

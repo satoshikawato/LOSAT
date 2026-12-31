@@ -13,8 +13,8 @@
 //! (`tests/db_search_fixtures.py check --library`). `makeblastdb`, `blastdbcmd`, `dustmasker`,
 //! `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`,
 //! `blastdb_aliastool`, `blastdbcheck` and `blast_formatter` go to their functions, with the
-//! standard streams of this process (`tests/masker_fixtures.rs`). A failure ends with status 1, whatever the command line's
-//! status for it.
+//! standard streams of this process (the tools' fixture tests, `tests/masker_fixtures.rs` among
+//! them). A failure ends with status 1, whatever the command line's status for it.
 //!
 //! A test-only use of the example (`tests/multi_format_diff.py`): `-outfmt` may be given several
 //! times, each value one `(outfmt, writer)` of one `run` call, so that the formats of a call can be

@@ -447,9 +447,8 @@ PROFILES = ENGINE_TESTS / "fixtures/makeprofiledb"
 
 
 def database_files(folder: Path) -> dict[str, bytes]:
-    """The database's files that hold no date (`.pin` and the LMDB file do)."""
-    dated = {".pin", ".pdb"}
-    return {file.name: file.read_bytes() for file in folder.iterdir() if file.suffix not in dated}
+    """The database's files but the index, which holds the date."""
+    return {file.name: file.read_bytes() for file in folder.iterdir() if file.suffix != ".pin"}
 
 
 def test_makeprofiledb_writes_the_database_of_the_command_line(tmp_path, losat, monkeypatch):

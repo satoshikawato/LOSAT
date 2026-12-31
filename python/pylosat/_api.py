@@ -873,9 +873,10 @@ def makeprofiledb(*words: str, input: bytes | str = b"") -> ToolOutput:
     (for `rpsblast`, `rpstblastn` and DELTA-BLAST) from the PSSM files that the list of `-in`
     names.
 
-    `input` is what the command line reads as standard input (`-in -`, the list). The database's
-    files are written where the command line writes them. A failure raises `SearchError` with what
-    the command line writes to its standard error. The GIL is released.
+    `input` is what the command line reads as standard input (`-in -`, the list, or
+    `-taxid_map -`). The database's files are written where the command line writes them. A failure
+    raises `SearchError` with what the command line writes to its standard error. The GIL is
+    released.
     """
     data = input.encode() if isinstance(input, str) else bytes(input)
     return ToolOutput(*_pylosat.makeprofiledb(list(words), data))
@@ -886,9 +887,10 @@ def blastdb_aliastool(*words: str, input: bytes | str = b"") -> ToolOutput:
     databases (several as one, or one limited to a list of sequences) or converts a list of ids to
     its binary form.
 
-    `input` is what the command line reads as standard input. The files are written where the
-    command line writes them. A failure raises `SearchError` with what the command line writes to
-    its standard error. The GIL is released.
+    `input` is what the command line reads as standard input (`-` for `-gi_file_in`,
+    `-seqid_file_in`, `-dblist_file` or `-vdblist_file`). The files are written where the command
+    line writes them. A failure raises `SearchError` with what the command line writes to its
+    standard error. The GIL is released.
     """
     data = input.encode() if isinstance(input, str) else bytes(input)
     return ToolOutput(*_pylosat.blastdb_aliastool(list(words), data))
@@ -897,9 +899,12 @@ def blastdb_aliastool(*words: str, input: bytes | str = b"") -> ToolOutput:
 def blastdbcheck(*words: str, input: bytes | str = b"") -> ToolOutput:
     """Runs `blastdbcheck` with the command line's words, which checks BLAST databases for damage.
 
-    Without `-full`, `-stride`, `-random` or `-ends` it checks a random sample of 200 sequences,
-    drawn anew in each call, as the command line does. A database that fails the check raises
-    `SearchError`; its `output_bytes` holds the check's report. The GIL is released.
+    With `-random N`, and without `-full`, `-stride`, `-random` and `-ends` (then 200), it checks a
+    random sample of each volume's sequences, drawn anew in each call, as the command line does. A
+    database that fails the check raises `SearchError`: its `output_bytes` holds the report (with
+    the reasons from `-verbosity 3` on), and its message may be empty. As on the command line, no
+    database passes where no taxonomy database (`taxdb.bti` and `taxdb.btd`, in the working
+    directory or along `BLASTDB`) is found. The tool reads no `input`. The GIL is released.
     """
     data = input.encode() if isinstance(input, str) else bytes(input)
     return ToolOutput(*_pylosat.blastdbcheck(list(words), data))

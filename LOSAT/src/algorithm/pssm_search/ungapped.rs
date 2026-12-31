@@ -23,6 +23,9 @@ pub(crate) trait Sum: Copy + Ord {
     /// The sum `sum`, or `INT4_MAX` for one that `i32` does not hold.
     fn of(sum: i64) -> Self;
     fn wide(self) -> i64;
+    /// `self > other`, by value: with `PartialOrd::gt`, which takes references, LLVM keeps a walk's
+    /// best sum twice, two instructions a letter.
+    fn above(self, other: Self) -> bool;
     fn below(self, best: Self) -> Self::Fall;
     /// NCBI's test of the X-drop, for sums that stay in `Int4`.
     fn dropped(self, best: Self, dropoff: i32) -> bool;
@@ -55,6 +58,10 @@ impl Sum for i32 {
     #[inline(always)]
     fn wide(self) -> i64 {
         i64::from(self)
+    }
+    #[inline(always)]
+    fn above(self, other: i32) -> bool {
+        self > other
     }
     #[inline(always)]
     fn below(self, best: i32) -> u32 {
@@ -90,6 +97,10 @@ impl Sum for i64 {
         self
     }
     #[inline(always)]
+    fn above(self, other: i64) -> bool {
+        self > other
+    }
+    #[inline(always)]
     fn below(self, best: i64) -> i64 {
         best - self
     }
@@ -108,8 +119,7 @@ impl Sum for i64 {
 }
 
 /// Whether a walk over `R` ends at the sum `score` by the X-drop `dropoff`, whose `Sum::limit` is
-/// `limit`: rows of ordinary scores need no more than NCBI's test (the one on `Sum::Fall` compiles
-/// to two instructions a letter more there).
+/// `limit`: rows of ordinary scores need no more than NCBI's test.
 #[inline(always)]
 fn ends<S: Sum, R: PssmRows>(score: S, best: S, dropoff: i32, limit: S::Fall) -> bool {
     if R::ANY_SCORE {
@@ -139,11 +149,11 @@ pub(crate) fn pssm_extend_right<S: Sum, R: PssmRows>(
     let mut i = 0i32;
     while i < n {
         score = score.plus(rows.row((q_off + i) as usize)[subject[(s_off + i) as usize] as usize]);
-        if score > maxscore {
+        if score.above(maxscore) {
             maxscore = score;
             best_i = i;
         }
-        if score <= S::ZERO || ends::<S, R>(score, maxscore, dropoff, limit) {
+        if !score.above(S::ZERO) || ends::<S, R>(score, maxscore, dropoff, limit) {
             break;
         }
         i += 1;
@@ -156,14 +166,14 @@ pub(crate) fn pssm_extend_right<S: Sum, R: PssmRows>(
     if i == n {
         if let Some(past) = rows.past_end(q_off + i, subject.get((s_off + i) as usize).copied()) {
             score = score.plus(past);
-            if score > maxscore {
+            if score.above(maxscore) {
                 maxscore = score;
                 best_i = i;
             }
             if R::ANY_SCORE && !S::held(maxscore, score.below(maxscore), limit) {
                 return None;
             }
-            if !(score <= S::ZERO || ends::<S, R>(score, maxscore, dropoff, limit)) {
+            if score.above(S::ZERO) && !ends::<S, R>(score, maxscore, dropoff, limit) {
                 i += 1;
                 rows.past_end_continues(q_off + i, s_off + i < subject.len() as i32);
             }
@@ -193,7 +203,7 @@ fn pssm_extend_left<S: Sum, R: PssmRows>(
     while i >= 0 {
         score = score
             .plus(rows.row((q_off - n + i) as usize)[subject[(s_off - n + i) as usize] as usize]);
-        if score > maxscore {
+        if score.above(maxscore) {
             maxscore = score;
             best_i = i;
         }
@@ -260,11 +270,11 @@ fn one_hit_on<W: Sum, S: Sum, R: PssmRows>(
     let mut q_best_left_off = q_off;
     for i in 0..word_size {
         sum = sum.plus(rows.row((q_off + i) as usize)[subject[(s_off + i) as usize] as usize]);
-        if sum > score {
+        if sum.above(score) {
             score = sum;
             q_best_left_off = q_left_off;
             q_right_off = q_off + i;
-        } else if sum <= W::ZERO {
+        } else if !sum.above(W::ZERO) {
             sum = W::ZERO;
             q_left_off = q_off + i + 1;
         }
@@ -389,7 +399,7 @@ fn two_hit_on<W: Sum, S: Sum, R: PssmRows>(
         score = score.plus(
             rows.row((q_right_off + i) as usize)[subject[(s_right_off + i) as usize] as usize],
         );
-        if score > left_score {
+        if score.above(left_score) {
             left_score = score;
             right_d = i + 1;
         }

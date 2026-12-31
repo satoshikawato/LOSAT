@@ -801,6 +801,15 @@ impl QueryScope {
             && version_key(id, false).is_some_and(|other| self.index.holds(other))
     }
 
+    /// Whether a record numbered below `record`, whose id `id` the scope holds, may have an id of
+    /// another handle that `CSeq_id::Match` takes for `id` (`HeldRule::NcbiMatch`), but for those of
+    /// `add_version_form`: one with its own key, or for a name alone, which any type may have, any.
+    fn may_match_before(&self, id: &crate::seqid::ParsedSeqId, record: usize) -> bool {
+        id.textseq().is_some_and(|text| text.accession.is_none())
+            || (crate::seqid::relation::OwnKeys::of(id).keys().iter())
+                .any(|&key| (self.index.first_holder(key)).is_some_and(|first| first < record))
+    }
+
     /// Adds the ids `ids` of a record (its number in the scope and its letters) whatever the scope
     /// holds (a record after LOSAT's refusal in its batch, `QueryScopes::add_batch_records`).
     /// Whether an earlier id of the scope may be one of `ids` in another form (`add_version_form`).
@@ -3686,10 +3695,11 @@ impl QueryScopes {
             }
             if is_searched {
                 let id = believed.map(|believed| &believed.best);
-                // By NCBI's rule an earlier query of another handle can match too.
                 let rule = self.held.rule;
                 let candidate = other_form
-                    || (id.is_some() && (meets != Some(Meets::New) || rule == HeldRule::NcbiMatch));
+                    || (id.is_some() && meets != Some(Meets::New))
+                    || (rule == HeldRule::NcbiMatch
+                        && id.is_some_and(|id| scope.may_match_before(id, before + place)));
                 let query = first_searched + searched;
                 one_id &= believed.is_none_or(|believed| believed.ids.len() == 1);
                 // The first record of the scope with the handle of the query's Seq-id is the first

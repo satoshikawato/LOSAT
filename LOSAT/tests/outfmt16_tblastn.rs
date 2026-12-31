@@ -142,10 +142,10 @@ fn an_empty_query_pipe_writes_the_prolog_and_the_epilog() {
     xml2_json::empty_query_pipe(&TBLASTN, "empty.faa");
 }
 
-/// A protein and a nucleotide sequence that it matches (`sn1` of `snucl.fna` translates to the
-/// first part of `qp1`), and a nucleotide sequence that it does not match.
+/// A protein that `sn1` of `snucl.fna` matches (it translates to the first part of `qp1`).
 const PROTEIN: &[u8] =
     b"MWMEHSVLEAIFAVLRKVMDDPKIRDGPMAAMKGWENYCWPANISWKVLMKFEFSSDIHPCNLCICCLRIWQTQDCRRRIRCIGQQ";
+
 /// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone: `x_CleanAndCompress` reads past
 /// the end of it and NCBI crashes) is refused for 15 and 16 as for 5, before the first byte, at one,
 /// four, eight and sixteen threads, as a query's title (first or second) or the title of a subject

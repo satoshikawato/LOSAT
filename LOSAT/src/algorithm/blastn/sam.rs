@@ -21,10 +21,9 @@ use crate::report::record::{
     HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord, NO_USE_THIS_SEQID,
 };
 use crate::report::sam::{
-    database_reference, fasta_sam_id, record_reference, FoundLetters, SamDocument, SamFinds, SamId,
-    SamKey, SamLetters, SamRow, SamSequence,
+    database_reference, fasta_sam_id, record_reference, SamDocument, SamId, SamKey, SamLetters,
+    SamRow, SamSequence,
 };
-use crate::report::shown_bioseq::FoundBioseq;
 
 /// The lengths of the subjects the hit lists name, by index (rank for a database).
 pub(crate) struct SubjectLengths<'a> {
@@ -39,24 +38,20 @@ pub(crate) struct SubjectLengths<'a> {
 /// `query_scopes`: the run's query scopes from the call's first query (`-parse_deflines`), by
 /// which a repeat's `@SQ` length is that of its earlier record (`RepeatQuery::first_length`:
 /// NCBI's `GetBioseqLength` of the Bioseq the scope finds for the id); `ungapped`: an `-ungapped`
-/// search, whose Seq-align of a subject holds all its HSPs (one record per subject). A subject
-/// whose Bioseq the scope of the query finds as a query (`found`, line RG item X7-2b) is that
-/// query's Bioseq: its length (`@SQ LN:` and the clips), with `SQ` its letters, and the SAM id
-/// that `GetAccVer` gives from the sequence's Seq-align id and the query's ids
-/// (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10), listed in `@SQ` by that Bioseq and
-/// the Seq-id's handle (`report::sam::database_reference`, decision XT-X7-2b-15; a `-subject`
-/// record's, `report::sam::record_reference`, line RG-XT item X7-6).
+/// search, whose Seq-align of a subject holds all its HSPs (one record per subject). A subject is
+/// its own sequence, whatever its Seq-ids match (`PD-LOSAT-NCBI-DEFECTS`): its length (`@SQ LN:` and
+/// the clips), with `SQ` its letters, and its SAM id.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn add_blastn_sam<'s>(
+pub(crate) fn add_blastn_sam(
     document: &mut SamDocument,
     ungapped: bool,
     hit_lists: &[Option<BlastnHitList>],
     queries: &QueryNames<'_>,
     queries_before: usize,
     query_scopes: Option<QueryScopesFrom<'_>>,
-    subjects: SubjectNames<'s>,
+    subjects: SubjectNames<'_>,
     subject_placements: &Placements,
-    (lengths, finds): (&SubjectLengths<'_>, SamFinds<'_, 's>),
+    lengths: &SubjectLengths<'_>,
     letters: &mut dyn SamLetters,
 ) -> Result<()> {
     let run = RunRecord {
@@ -67,28 +62,25 @@ pub(crate) fn add_blastn_sam<'s>(
     };
     let mut sam_subjects: Vec<SamSequence<'_>> = Vec::new();
     let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
-    let mut found_subjects: Vec<(usize, &FoundBioseq)> = Vec::new();
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         let Some(hit_list) = hit_list else {
             continue;
         };
         sam_subjects.clear();
         hsp_records.clear();
-        found_subjects.clear();
         for hsp_list in &hit_list.hsplist_array {
             if hsp_list.hsps.is_empty() {
                 continue;
             }
             let s_idx = hsp_list.hsps[0].s_idx as usize;
             let subject = sam_subjects.len() as u32;
-            let seen = (finds.of)(q_idx, s_idx);
             let ((id, key), offset) = match subjects {
                 SubjectNames::Records(_) | SubjectNames::Coded(_) => (
-                    record_reference(&subjects.records()[s_idx], seen, s_idx),
+                    record_reference(&subjects.records()[s_idx], None, s_idx),
                     subject_placements.offset(s_idx) as i32,
                 ),
                 // A sequence with parsed Seq-ids is named by an id of its Bioseq
-                // (`ParsedSubject::sam_id`), or of the query's that the scope finds for it.
+                // (`ParsedSubject::sam_id`).
                 SubjectNames::Database {
                     ordinals,
                     oids,
@@ -97,30 +89,23 @@ pub(crate) fn add_blastn_sam<'s>(
                 } => (
                     database_reference(
                         parsed.get(s_idx).and_then(Option::as_deref),
-                        seen,
+                        None,
                         oids,
                         ordinals[s_idx],
                     ),
                     0,
                 ),
             };
-            let (searched_length, length) = match seen {
-                Some(bioseq) => {
-                    found_subjects.push((s_idx, bioseq));
-                    (bioseq.length(), bioseq.length())
-                }
-                None => ((lengths.searched)(s_idx), (lengths.whole)(s_idx)),
-            };
             sam_subjects.push(SamSequence {
                 record: SamId::Subject(SubjectRecord {
                     id,
-                    searched_length: searched_length as SubjectPos,
+                    searched_length: (lengths.searched)(s_idx) as SubjectPos,
                     offset: SubjectPos::from(offset),
                     use_this_seqid: &NO_USE_THIS_SEQID,
                 }),
                 key,
                 index: s_idx,
-                length: length as SubjectPos,
+                length: (lengths.whole)(s_idx) as SubjectPos,
             });
             for hsp in &hsp_list.hsps {
                 debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
@@ -161,15 +146,7 @@ pub(crate) fn add_blastn_sam<'s>(
             index: q_idx,
             length: length as SubjectPos,
         };
-        if found_subjects.is_empty() {
-            document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;
-        } else {
-            let mut letters = FoundLetters {
-                letters: &mut *letters,
-                found: &found_subjects,
-            };
-            document.query(&run, &query, &sam_subjects, &hsp_records, &mut letters)?;
-        }
+        document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;
     }
     Ok(())
 }

@@ -6149,13 +6149,18 @@ fn post_process_hits_and_write(
                     (hsp.q_idx, hsp.s_idx, range)
                 });
             Some(db_mask::DbRowMasks::new(stored, hsps, |rank| {
-                db_mask::subject_id_keys(
+                let (mut first, mut alignment) = db_mask::subject_id_keys(
                     report
                         .database_parsed
                         .get(rank as usize)
                         .and_then(Option::as_deref),
                     reader.oid_map().oid(ordinals[rank as usize]),
-                )
+                );
+                // A sequence's rows show no other sequence's masks: its Seq-ids are its alone.
+                for key in first.iter_mut().chain([&mut alignment]) {
+                    key.extend_from_slice(&rank.to_be_bytes());
+                }
+                (first, alignment)
             }))
         }
         _ => None,
@@ -6171,7 +6176,6 @@ fn post_process_hits_and_write(
                 subject: subject_masks.as_deref(),
                 database: database_masks.as_ref(),
             },
-            report_write::subject_names_of(report),
             report.ungapped,
         )
     });
@@ -6191,13 +6195,11 @@ fn post_process_hits_and_write(
         )?;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2479
         // The length of the subject's record, also where `-subject_loc` searches part
-        // of it; of a record that the scope finds as a query, that query's (its row's,
-        // `pairwise::Rows::found_at`; line WUX item D-59-1, 2026-12-18).
+        // of it.
         let placements = report.ranges.subjects.placements;
         if placements.ranged() {
             for hit in &mut hits {
-                let (q_idx, s_idx) = (hit.hit.q_idx as usize, hit.hit.s_idx);
-                if let Some(placement) = rows.subject_placement(q_idx, s_idx, placements) {
+                if let Some(placement) = placements.get(hit.hit.s_idx as usize) {
                     hit.subject_length = hit.subject_length.map(|_| placement.length);
                 }
             }
@@ -6275,10 +6277,8 @@ fn post_process_hits_and_write(
         report,
         &hit_lists,
         pairwise_hits.as_deref().map(Vec::as_slice),
-        subject_titles,
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
-        rows.as_ref(),
     )?;
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
@@ -6743,7 +6743,7 @@ fn write_custom_tabular(
     // with `-query_loc` (as outfmt 0's, `QueryNames`), and of a query read past its earlier record
     // the earlier record's (`RepeatQuery::first_length`, line RG-KB item 7d).
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
-        let queries: Vec<crate::report::tax_report::TaxQuery<'_>> = hit_lists
+        let mut queries: Vec<crate::report::tax_report::TaxQuery<'_>> = hit_lists
             .iter()
             .enumerate()
             .map(|(q_idx, hit_list)| crate::report::tax_report::TaxQuery {
@@ -6775,6 +6775,20 @@ fn write_custom_tabular(
                 }),
             })
             .collect();
+        // The copies of a record that follow each other are one hit, with the names of the one
+        // that NCBI's lookup gives first.
+        if report.database_ordinals.is_some() {
+            let parsed = report.database_parsed;
+            for hsps in queries.iter_mut().filter_map(|query| query.hsps.as_mut()) {
+                let hits = hsps.chunk_by_mut(|a, b| {
+                    crate::report::db_subject::rank_joins_in_hit(parsed, a.subject, b.subject)
+                });
+                for hit in hits {
+                    let named = hit.iter().map(|hsp| hsp.subject).min().unwrap_or(0);
+                    hit.iter_mut().for_each(|hsp| hsp.subject = named);
+                }
+            }
+        }
         return crate::algorithm::common::tabular::write_tax_report(
             &subjects,
             report.subjects.records(),

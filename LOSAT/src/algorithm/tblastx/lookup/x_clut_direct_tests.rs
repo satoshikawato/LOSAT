@@ -1542,7 +1542,7 @@ fn flat_scans_give_the_reference_scans_hits() {
 // reciprocal multiply is `x / 15` there (the indices of word lengths up to 6), and the multiply
 // by the inverse of 15 is `x / 15` on its multiples. NCBI's reciprocal multiply of word length 7
 // (10 letters, `compressed_lookup_parameters`) is `x / 10` below 10^7, the indices of that word
-// length (the block lister of LOSAT_X_CLUTBLOCK, `x_clut_scan.rs`, reads them as sums of digits).
+// length (the block lister of LOSAT_X_CLUTBLOCK, `x_clut_blocks.rs`, reads them as sums of digits).
 #[test]
 fn the_scan_divisions_are_exact_below_the_indexes_of_each_word_length() {
     assert_eq!(compressed_lookup_parameters(7), Some((10, 429_496_730)));

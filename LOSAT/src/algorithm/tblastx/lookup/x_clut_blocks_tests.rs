@@ -38,11 +38,12 @@ fn random_letters(rng: &mut Rng, length: usize, other_one_in: usize) -> Vec<u8> 
         .collect()
 }
 
-// The CPU runs the listing (the tests of the listing need it; CI's x86-64 runners have it).
-fn avx2() -> bool {
+// The CPU runs the listing (the tests of the listing need it; CI's x86-64 runners and wasm32 with
+// simd128 have it).
+fn listing_runs() -> bool {
     let has = x_block_scan_cpu();
     if !has {
-        eprintln!("x_clut_scan: this CPU has no AVX2 and POPCNT: the listing is not run");
+        eprintln!("x_clut_blocks: this CPU has no AVX2 and POPCNT: the listing is not run");
     }
     has
 }
@@ -153,9 +154,9 @@ fn listed<const W: usize>(
 ) -> Vec<(u32, u32)> {
     let mut index = vec![u32::MAX; X_SCAN_ROOM];
     let mut s_off = vec![u32::MAX; X_SCAN_ROOM];
-    // SAFETY: the callers run it where the CPU has AVX2 and POPCNT (`avx2`); `digits` is the
+    // SAFETY: the callers run it where the CPU has the listing (`listing_runs`); `digits` is the
     // table's.
-    let n = unsafe { x_list_avx2::<W>(table, digits, letters, b0, &mut index, &mut s_off) };
+    let n = unsafe { x_list::<W>(table, digits, letters, b0, &mut index, &mut s_off) };
     index[..n]
         .iter()
         .copied()
@@ -207,11 +208,11 @@ fn presence_shifts(word: usize, alphabet: usize) -> [u32; 2] {
 // outside the alphabet at every density, block lengths around the step's and the block's edges and
 // tails.
 #[test]
-fn the_listing_equals_the_starts_ncbi_tests() {
+pub(crate) fn the_listing_equals_the_starts_ncbi_tests() {
     for (word, alphabet, shifts) in [(5, 15, [5, 5]), (6, 15, [5, 7]), (7, 10, [5, 7])] {
         assert_eq!(presence_shifts(word, alphabet), shifts, "word size {word}");
     }
-    if !avx2() {
+    if !listing_runs() {
         return;
     }
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
@@ -335,7 +336,7 @@ fn check_scan<H: XQueryOffset>(rng: &mut Rng, query: &[u8], table: &XFlatCompres
                     table.scan_subject::<X_TBLASTN>(subject, r, p, size, s)
                 });
                 let got = calls(&ranges, start, array_size, |r, p, size, s| {
-                    // SAFETY: the caller checked the CPU (`avx2`).
+                    // SAFETY: the caller checked the CPU (`listing_runs`).
                     unsafe { table.x_scan_blocks(subject, r, p, size, s) }
                         .expect("the block scan runs on the table")
                 });
@@ -366,8 +367,8 @@ fn check_scan<H: XQueryOffset>(rng: &mut Rng, query: &[u8], table: &XFlatCompres
 // longest cell up (a call stopping in a block, the next listing it again from there), `i32` and
 // `u16` tables of word sizes 5 to 7.
 #[test]
-fn the_block_scan_equals_scan_subject_on_every_call() {
-    if !avx2() {
+pub(crate) fn the_block_scan_equals_scan_subject_on_every_call() {
+    if !listing_runs() {
         return;
     }
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);

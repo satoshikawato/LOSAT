@@ -4,7 +4,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:264-409
 //! The switch is in the strict set (on unless it is `0`) and acts on x86-64 CPUs with AVX2 and
-//! POPCNT. The block scan gives `scan_subject`'s pairs in the same order, return value and
+//! POPCNT, and on wasm32 (the lib tests there; this file runs natively). The block scan gives `scan_subject`'s pairs in the same order, return value and
 //! `s_range` on every call (the lib tests `the_listing_equals_the_starts_ncbi_tests` and
 //! `the_block_scan_equals_scan_subject_on_every_call`), so the property under test is that the
 //! report and the messages do not depend on it: tblastn `-task tblastn-fast` (word size 5, the
@@ -315,7 +315,7 @@ fn compressed_table_reports_do_not_depend_on_the_block_scan() {
     }
 }
 
-/// Whether the CPU has AVX2 and POPCNT, which the block scan takes (`x_clut_scan.rs`
+/// Whether the CPU has AVX2 and POPCNT, which the block scan takes (`x_clut_blocks.rs`
 /// `x_block_scan_cpu`).
 fn avx2() -> bool {
     #[cfg(target_arch = "x86_64")]

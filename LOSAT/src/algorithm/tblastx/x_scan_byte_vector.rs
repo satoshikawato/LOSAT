@@ -207,7 +207,7 @@ pub(super) unsafe fn candidates_vector<T: XCand, const MASK: bool>(
 
 // No NCBI counterpart: how many words `list_mask` takes at a time; NCBI tests one word at a time.
 /// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_mask` (the bits of a step's mask, the
-/// bytes of a row of `X_MASK_POS`; the block lister of `lookup::x_clut_scan` asserts it is 8).
+/// bytes of a row of `X_MASK_POS`; the block lister of `x_clut_blocks.rs` asserts it is 8).
 pub(crate) const X_LIST_STEP: usize = 8;
 
 // No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
@@ -256,7 +256,7 @@ fn opaque_bits(mut bits: usize) -> usize {
 // No NCBI counterpart: a table of bit positions; the candidates and their order are NCBI's.
 /// EXPERIMENT (LOSAT_X_LISTSTEP, LOSAT_X_CLUTBLOCK): for each mask of a step's presence bytes
 /// (bit `j` = word `j` of the step), the positions of its set bits in ascending order, then zeros
-/// (`list_mask`; the block lister of the compressed tables, `lookup::x_clut_scan`); 2 KiB, on
+/// (`list_mask`; the block lister of the compressed tables, `x_clut_blocks.rs`, on x86-64); 2 KiB, on
 /// cache-line boundaries.
 #[repr(C, align(64))]
 pub(crate) struct MaskPositions(pub(crate) [[u8; X_LIST_STEP]; 1 << X_LIST_STEP]);

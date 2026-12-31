@@ -805,8 +805,8 @@ What runs per target:
 - wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels),
   the megablast lookup fill in batches (`LOSAT_X_MBFILL`) instead of the prefetch, the Dekker product in
   the ErfC emulation (`DEKKER`, graduated), the vector forms of the scan on presence bytes for every table, as with
-  AVX2 (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`); everything else is the same Rust as on
-  x86_64 without AVX2.
+  AVX2 (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`), and the scan of the compressed tables of word
+  sizes 5 to 7 by blocks (`LOSAT_X_CLUTBLOCK`); everything else is the same Rust as on x86_64 without AVX2.
 - aarch64: the NEON X-drop DP (blastn's score-only kernel `DPNTSO`, the two-register `DPNEON2` kernels, the
   `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the megablast lookup fill with the prefetch
   instruction (`LOSAT_X_MBFILL`) and every other cache hint of x86_64 (`utils/x_hint.rs`), but not the hint of blastp's
@@ -2904,8 +2904,9 @@ Rebuilding less:
   environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
   KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
 - `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
-  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT;
-  `tblastx/lookup/x_clut_scan.rs` `XFlatCompressedLookup::x_scan_by_blocks`, `x_list_avx2`) scans the flat compressed
+  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, and
+  wasm32 with simd128 since perf/spd-tbn-kwasm2; `tblastx/lookup/x_clut_scan.rs` `XFlatCompressedLookup::x_scan_by_blocks`,
+  `x_clut_blocks.rs` `x_list`) scans the flat compressed
   tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and `-word_size` 5 to 7 of
   tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks of 4,096 word starts
   instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
@@ -2928,7 +2929,7 @@ Rebuilding less:
   (`calls`: the calls of `x_scan_by_blocks`, the scans of those tables; `by_blocks`: the calls that ran by blocks, all
   of them on such CPUs by default, none with `=0` or on other CPUs; counted once per call);
   `the_default_scans_by_blocks_and_zero_does_not` reads it for `-task tblastn-fast` and `-task blastx-fast`. It holds
-  for every input of these tables on such CPUs. Other CPUs, aarch64 and WebAssembly run `scan_subject`: the portable
+  for every input of these tables on such CPUs. Other CPUs and aarch64 run `scan_subject`: the portable
   form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
   the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
   Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
@@ -2939,6 +2940,14 @@ Rebuilding less:
   `-window_size 0` (max RSS x1.026, 24,148 -> 24,780 KiB), x0.810 with `-matrix BLOSUM45`, x0.777 on BLASTX `-task
   blastx-fast` of a 50 kb genomic query x dmel proteins; the default tasks (word size 3, not reached) within the
   spread of the two dev builds (at most 0.71 %).
+  WebAssembly (2026-12-31; the prototype build of 112c4f83a6 with this form, the threaded WASI command under Node 26
+  with one search thread, one booked core of the workstation, wall against 0cd87804a5, a warm-up and 5 rounds, medians
+  of the per-round ratios, reports equal): the same steps with 128-bit lanes, but each of the eight starts is written
+  at the list's end, which its presence bit moves on, instead of the shuffle through a table (compacting by byte
+  shuffles was as fast: the paired medians of the two forms lie within 1.3 points). tblastn `-task tblastn-fast` with
+  one protein x 69 Mb of the fly genome x0.852, 20 proteins x0.748, 20 proteins x zebrafish cDNAs x0.810, 300 E. coli
+  proteins x E. coli x0.822, `-word_size 6 -threshold 21` x0.691, `-word_size 7 -threshold 23` x0.754; blastx `-task
+  blastx-fast` of 400 genes x E. coli proteins x0.989 `-db`, x0.983 `-subject`; with `=0` x0.987-1.004.
 - `LOSAT_X_BPFFILL=1` (BLASTP `-task blastp-fast`, speed; in the strict set from the pull request that added it,
   2026-10-25, line v4-BPF K2-2; `=0` turns it off; acts where the serial builder makes the flat compressed table of
   `LOSAT_X_BPCLUT`: one thread, natively and in WebAssembly, and any thread count in builds without threads, such as

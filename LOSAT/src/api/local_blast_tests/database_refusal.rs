@@ -11,8 +11,8 @@
 use super::blastp::drawn_protein;
 use super::support::{
     assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
-    assert_rows_show_their_records, fasta_own_records, search_refusing, temp_path, OwnRecord,
-    TempFasta,
+    assert_rows_show_their_records, fasta_own_records, search_refusing, shows_own_records,
+    temp_path, OwnRecord, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -235,7 +235,8 @@ impl DisplayIdSearch {
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
 // - of a later batch's query: each format as its command line alone;
 // - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
-//   say so, not those of a query of the batch that reports it (TBLASTX writes it as alone);
+//   say so, not those of a query of the batch that reports it (BLASTX and TBLASTX write it as
+//   alone);
 // - of several queries of one earlier batch, whose batches the run's scope does not tell: each
 //   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
 //   do: they ask the scope of the reporting batch, which holds none of them (LOSAT looks the id
@@ -260,8 +261,8 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             &[("lcl|qz earlier", false, true), ("lcl|qh", true, false)],
             PARSE,
             |argv| {
-                // TBLASTX looks no display id up among the queries: the title is the hit's own.
-                if search.program == "tblastx" {
+                // No display id is looked up among the queries: the title is the hit's own.
+                if shows_own_records(search.program) {
                     for formats in [["0", "5"], ["5", "0"]] {
                         assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
                     }
@@ -428,12 +429,14 @@ const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
     pad: (b'X', 0),
 };
 
-/// TBLASTX's rows and outfmt 5 of the search `argv` of two queries, a hit of the one database
+/// The rows and outfmt 5 of the search `argv`, BLASTX's or TBLASTX's, of two queries, a hit of the one database
 /// sequence `id` (`DisplayIdSearch::judged_with`) and a later batch's query `later` that has its id,
 /// show that sequence with its own title and letters, and the later query with its own name and
 /// length.
 fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
-    let own = OwnRecord::new(&format!("{id} database sequence"), &drawn(true, 11));
+    let letters = drawn(argv[1] != "blastx", 11);
+    let length = letters.len().to_string();
+    let own = OwnRecord::new(&format!("{id} database sequence"), &letters);
     assert_rows_show_their_records(argv, &[own], &[id]);
     let (result, sinks, _) = search_refusing(argv, &[("5", false)]);
     assert_eq!(result, Ok(()), "outfmt 5 alone");
@@ -445,7 +448,7 @@ fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
             .collect()
     };
     assert_eq!(values("Hit_def"), ["database sequence"], "{id}");
-    assert_eq!(values("Hit_len"), ["360"], "{id}");
+    assert_eq!(values("Hit_len"), [length], "{id}");
     assert_eq!(values("Iteration_query-def")[1..], ["later"], "{id}");
     assert_eq!(values("Iteration_query-len")[1..], ["360"], "{id}");
 }
@@ -463,8 +466,8 @@ fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
 // format as its run alone (line RG item X7-2h, review RV2H-1 B2-1, F3i). Psiblast reads one query
 // a batch, and searches outfmt 0 and 6 apart from outfmt 5 (`api::run::search_groups`): its other
 // formats here are 15 and 16, whose reports keep one batch's scope; where its reporting query is
-// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well. TBLASTX looks no
-// sequence up by its id: every format writes the database sequence itself, and the later query is
+// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well. BLASTX and TBLASTX look
+// no sequence up by its id: every format writes the database sequence itself, and the later query is
 // searched and written as itself (`assert_seq_align_id_shown_as_itself`).
 #[test]
 fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
@@ -479,13 +482,13 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
             &[("lcl|qh", true, true), ("lcl|qz later", false, false)],
             &["-parse_deflines"],
             |argv| {
-                let xml = ("5", search.program != "tblastx");
+                let xml = ("5", !shows_own_records(search.program));
                 for other in others {
                     for formats in [[(other, false), xml], [xml, (other, false)]] {
                         assert_formats_as_alone(argv, &formats);
                     }
                 }
-                if search.program == "tblastx" {
+                if shows_own_records(search.program) {
                     assert_seq_align_id_shown_as_itself(argv, "lcl|qz");
                 }
             },
@@ -499,7 +502,7 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
             &["-parse_deflines"],
             |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
-                let xml = ("5", search.program != "tblastx");
+                let xml = ("5", !shows_own_records(search.program));
                 assert_eq!(refuses("5"), xml.1, "{}: outfmt 5 alone", search.program);
                 for other in others {
                     let other = (other, refuses(other));
@@ -507,7 +510,7 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
                         assert_formats_as_alone(argv, &formats);
                     }
                 }
-                if search.program == "tblastx" {
+                if shows_own_records(search.program) {
                     assert_seq_align_id_shown_as_itself(argv, "pir|KCPIR7|");
                 }
             },

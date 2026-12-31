@@ -109,6 +109,7 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// themselves (line WUX item D-59-1, as `pairwise::found_rows_into`).
     fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let found = self
+            .rows
             .found_at(q_idx, s_idx)
             .map(|(found, _)| found.letters());
         let shift = self

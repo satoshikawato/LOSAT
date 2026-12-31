@@ -81,7 +81,6 @@ pub(super) fn refuse_pairwise_reports(
     };
     let database = report.database_ordinals.zip(report.database_reader);
     let oids = database.map(|(_, reader)| reader.oid_map());
-    let mut pairwise_batches = None;
     // Outfmt 1 to 4 of a database search likewise, for a query whose scope finds its own Bioseq
     // for a reported sequence (line RG item X7-3, `pairwise::Rows::found_at`, which the rows of
     // outfmt 0 to 4 read: that sequence's rows in the query's section are the query's,

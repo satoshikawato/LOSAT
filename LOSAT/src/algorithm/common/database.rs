@@ -165,12 +165,26 @@ pub(crate) fn open_search_database(
     seqtype: SeqType,
     settings: &ApplicationSettings,
 ) -> Result<SeqDb, SeqDbError> {
+    open_search_database_naming(name, seqtype, settings, None)
+}
+
+/// [`open_search_database`], which gives `paths`, where there is one, the volumes and the alias
+/// files that the opening found (`SeqDb::open_search_naming`): `api::resolve_database`'s.
+pub(crate) fn open_search_database_naming(
+    name: &[u8],
+    seqtype: SeqType,
+    settings: &ApplicationSettings,
+    paths: Option<&mut crate::seqdb::VolumePaths>,
+) -> Result<SeqDb, SeqDbError> {
     #[cfg(test)]
     SEARCH_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = SearchPath::from_environment(settings.blastdb.as_deref());
     // The errors of the alias files' counts depend on the list, and those of the headers come
     // after them (`restrict_database`).
-    let mut db = SeqDb::open_search_in(name, seqtype, &path)?;
+    let mut db = match paths {
+        Some(paths) => SeqDb::open_search_naming(name, seqtype, &path, paths)?,
+        None => SeqDb::open_search_in(name, seqtype, &path)?,
+    };
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:80-82
     // A search builds the OID bitset on its first chunk request even when the signed OID count
     // is negative, where allocating the bitset either runs out of memory or crashes.

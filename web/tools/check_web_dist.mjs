@@ -13,7 +13,8 @@
 //      is on the file as stored and served: an engine file is the compressed module.
 //   4. `dist/_headers` matches `web/app/public/_headers` byte for byte and stays within
 //      Cloudflare's `_headers` rule and line-length limits; it lets browsers keep `/assets/*` and
-//      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content.
+//      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content, and it
+//      has Cloudflare send the page as it was built (`no-transform`).
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm (the decompressed engine
 //      modules), or manifest files.
 //   6. `index.html` holds one measurement ID of Google Analytics, as a build that counts visits writes it

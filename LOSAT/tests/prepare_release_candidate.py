@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Assemble and verify exact-SHA LOSAT v0.2.0 release-candidate artifacts.
+"""Assemble and verify the artifacts of a LOSAT release candidate (v0.3.0 on), each for one exact commit.
 
-The v0.2.0 release candidate reuses no LOSAT-side result of v0.1.0.  The contract
-(`docs/release/v0.2.0_rc_contract.json`, schema 2) names the candidate commit C that every
-certification run used; the release-candidate commit R built here may differ from C only
-outside the runtime inputs.  Archive assembly, extraction and the source-crate checks are the
-v0.1.0 helpers (`prepare_release_candidate_v010.py`, unchanged); the contract, lineage,
-version and smoke rules below are the v0.2.0 ones.
+The release is the version in `LOSAT/Cargo.toml`; its contract is `docs/release/v<version>_rc_contract.json`
+(schema 3).  Three commits matter (RELEASE.md, "Release source"; docs/release/v0.3.0_certification_plan.md):
+
+- C, the tested commit of `dev` that the contract names;
+- R, the head of `main` to release: C plus commits that change no runtime input;
+- the release source of R, its child without the development comments, made by
+  `scripts/release_source.py`.  It is the commit built here, and the tag goes on it.
+
+A set of tests may have run on an earlier commit than C when nothing that the set reads changed from
+there to C (`unread` in the contract: the paths that a set does not read; it reads every other runtime input).
+
+Archive assembly, extraction and the source-crate checks are the v0.1.0 helpers
+(`prepare_release_candidate_v010.py`, unchanged).  v0.2.0's contract has schema 2; the tools that read it
+are at the tag v0.2.0.
 """
 
 from __future__ import annotations
@@ -20,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 
 def _load(name: str, path: Path):
@@ -79,11 +87,8 @@ def archive_entries(
     ]
 
 
-CONTRACT_PATH = Path("docs/release/v0.2.0_rc_contract.json")
-RELEASE = "v0.2.0"
-PACKAGE_VERSION = "0.2.0"
-SCHEMA_VERSION = 2
-SIDECAR_SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+SIDECAR_SCHEMA_VERSION = 3
 EXPECTED_ARTIFACTS = (
     ("native", "x86_64-unknown-linux-gnu"),
     ("native", "aarch64-unknown-linux-gnu"),
@@ -101,8 +106,9 @@ WASM_KIND_BY_TARGET = {
     "wasm32-wasip1-threads": "threaded-command",
 }
 EXPECTED_RUN_KEYS = ("B", "C", "F", "G", "H", "I")
-GATED_RUN_KEYS = ("B", "C", "F", "H")
+TESTED_RUN_KEYS = ("B", "C", "F", "G", "H")
 LOCAL_EVIDENCE_KEYS = ("A", "D", "E")
+SET_KEYS = (*LOCAL_EVIDENCE_KEYS, *TESTED_RUN_KEYS, "J")
 HEX = "0123456789abcdef"
 
 
@@ -114,8 +120,14 @@ def is_hex(value: object, length: int) -> bool:
     )
 
 
-def load_contract(repo_root: Path) -> dict[str, object]:
-    path = repo_root / CONTRACT_PATH
+def contract_path(version: str) -> Path:
+    return Path(f"docs/release/v{version}_rc_contract.json")
+
+
+def load_contract(repo_root: Path, version: str | None = None) -> dict[str, object]:
+    """The contract of `version`, by default the version of the checkout's LOSAT/Cargo.toml."""
+    version = version or package_version(repo_root)
+    path = repo_root / contract_path(version)
     try:
         contract = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -124,11 +136,11 @@ def load_contract(repo_root: Path) -> dict[str, object]:
         raise ReleaseFailure("RC contract is not an object")
     if contract.get("schema_version") != SCHEMA_VERSION:
         raise ReleaseFailure("unsupported RC contract schema")
-    if contract.get("release") != RELEASE or contract.get("package_version") != PACKAGE_VERSION:
-        raise ReleaseFailure("RC contract release/version changed")
+    if contract.get("release") != f"v{version}" or contract.get("package_version") != version:
+        raise ReleaseFailure(f"RC contract {path.name} is not of version {version}")
     artifacts = contract.get("artifacts")
     if not isinstance(artifacts, list) or len(artifacts) != len(EXPECTED_ARTIFACTS):
-        raise ReleaseFailure("RC contract must declare exactly eight artifacts")
+        raise ReleaseFailure(f"RC contract must declare exactly {len(EXPECTED_ARTIFACTS)} artifacts")
     if not all(isinstance(item, dict) for item in artifacts):
         raise ReleaseFailure("RC contract artifacts must be objects")
     filenames = [item.get("filename") for item in artifacts]
@@ -137,6 +149,8 @@ def load_contract(repo_root: Path) -> dict[str, object]:
         or any(not isinstance(name, str) or not name for name in filenames)
     ):
         raise ReleaseFailure("RC artifact filenames must be unique and non-empty")
+    if any(f"-{version}" not in name for name in filenames):
+        raise ReleaseFailure(f"RC artifact filenames must name version {version}")
     observed = sorted((str(item.get("kind")), str(item.get("target"))) for item in artifacts)
     if observed != sorted(EXPECTED_ARTIFACTS):
         raise ReleaseFailure("RC contract artifacts must be one per release target")
@@ -147,11 +161,6 @@ def load_contract(repo_root: Path) -> dict[str, object]:
     ):
         raise ReleaseFailure("RC binary hash policy must reject cross-runner equality claims")
     for item in artifacts:
-        historical_hash = item.get("historical_certification_binary_sha256")
-        if historical_hash is not None and not is_hex(historical_hash, 64):
-            raise ReleaseFailure(
-                "historical certification hash must be 64 lowercase hex digits or null"
-            )
         if item["kind"] == "wasm":
             runner = item.get("runner_script")
             if not isinstance(runner, str) or not runner:
@@ -220,29 +229,37 @@ def validate_lineage_shape(lineage: object) -> None:
         or not all(isinstance(item, str) and item for item in excludes)
     ):
         raise ReleaseFailure("RC lineage runtime input paths are malformed")
-    ancestors = lineage.get("v010_ancestors")
-    if not isinstance(ancestors, dict):
-        raise ReleaseFailure("RC lineage has no v010_ancestors")
+    documents = lineage.get("runtime_input_documents")
+    if not isinstance(documents, list) or not all(isinstance(item, str) and item for item in documents):
+        raise ReleaseFailure("RC lineage runtime input documents are malformed")
+    unread = lineage.get("unread")
+    if not isinstance(unread, list) or not all(
+        isinstance(item, dict)
+        and isinstance(item.get("paths"), list)
+        and item["paths"]
+        and all(isinstance(path, str) and path for path in item["paths"])
+        and isinstance(item.get("sets"), list)
+        and item["sets"]
+        and set(item["sets"]) <= set(SET_KEYS)
+        for item in unread
+    ):
+        raise ReleaseFailure("RC lineage unread paths are malformed")
     runs = lineage.get("runs")
     if not isinstance(runs, dict) or sorted(runs) != list(EXPECTED_RUN_KEYS):
         raise ReleaseFailure("RC lineage runs must be B, C, F, G, H, I")
-    group = runs["G"]
-    group_runs = group.get("runs") if isinstance(group, dict) else None
-    required = group.get("required_consecutive_green") if isinstance(group, dict) else None
-    if (
-        not isinstance(group_runs, list)
-        or not isinstance(required, int)
-        or isinstance(required, bool)
-        or required != 3
-        or len(group_runs) != required
-    ):
-        raise ReleaseFailure("RC lineage run G needs three consecutive green runs")
+    if not all(isinstance(runs[label].get("jobs"), list) and runs[label]["jobs"] for label in TESTED_RUN_KEYS):
+        raise ReleaseFailure("RC lineage runs must name the jobs that decide")
     local = lineage.get("local_evidence")
     if not isinstance(local, dict) or sorted(local) != list(LOCAL_EVIDENCE_KEYS):
         raise ReleaseFailure("RC lineage local_evidence must be A, D, E")
     ws = lineage.get("ws_evidence")
-    if not isinstance(ws, dict) or not isinstance(ws.get("J"), dict) or not ws["J"]:
-        raise ReleaseFailure("RC lineage ws_evidence needs J")
+    if (
+        not isinstance(ws, dict)
+        or not isinstance(ws.get("J"), dict)
+        or not isinstance(ws["J"].get("records"), dict)
+        or not ws["J"]["records"]
+    ):
+        raise ReleaseFailure("RC lineage ws_evidence needs the records of J")
 
 
 def artifact_spec(
@@ -259,6 +276,10 @@ def require_run(label: str, run: object) -> None:
         raise ReleaseFailure(f"run {label} ({run_id}) did not conclude with success")
 
 
+def git_has_commit(repo_root: Path, commit: str) -> bool:
+    return run_capture(["git", "cat-file", "-e", f"{commit}^{{commit}}"], repo_root).returncode == 0
+
+
 def git_is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
     result = run_capture(
         ["git", "merge-base", "--is-ancestor", ancestor, descendant], repo_root
@@ -268,6 +289,159 @@ def git_is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
             f"git cannot compare {ancestor} with {descendant}: {result.stderr.strip()}"
         )
     return result.returncode == 0
+
+
+def require_unchanged(
+    repo_root: Path, old: str, new: str, lineage: dict[str, object], unread: Sequence[str], failure: str,
+    also: Sequence[str] = (),
+) -> None:
+    """Fail with `failure` and the files when a runtime input outside `unread`, or a file of `also`, differs from
+    `old` to `new`."""
+    def changed(paths: Sequence[str], left_out: Sequence[str] = ()) -> list[str]:
+        if not paths:
+            return []
+        command = ["git", "diff", "--name-only", "--no-renames", old, new, "--", *paths, *left_out]
+        result = run_capture(command, repo_root)
+        require_success(result, "runtime input diff")
+        return result.stdout.splitlines()
+
+    not_read = [f":(exclude,glob){item}" for item in unread]
+    excludes = [f":(exclude){item}" for item in lineage["runtime_input_excludes"]]
+    names = sorted(
+        {
+            *changed(lineage["runtime_input_paths"], [*excludes, *not_read]),
+            *changed(lineage["runtime_input_documents"], not_read),
+            *changed(also),
+        }
+    )
+    if names:
+        more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+        raise ReleaseFailure(f"{failure}: {', '.join(names[:5])}{more}")
+
+
+def tested_commits(lineage: dict[str, object]) -> dict[str, object]:
+    """The commit that each set of tests ran on."""
+    sets = {**lineage["local_evidence"], **lineage["runs"], "J": lineage["ws_evidence"]["J"]}
+    return {
+        label: sets[label].get("commit") if isinstance(sets[label], dict) else None for label in SET_KEYS
+    }
+
+
+def rules_of(contract: dict[str, object]) -> dict[str, object]:
+    """The contract without the values that are filled in after the tests."""
+    rules = json.loads(json.dumps(contract))
+    lineage = rules["certification_lineage"]
+    lineage["candidate_sha"] = None
+    for run in lineage["runs"].values():
+        run.update(commit=None, run_id=None, conclusion=None)
+    for item in lineage["local_evidence"].values():
+        item.update(commit=None, evidence_sha256=None)
+    records = lineage["ws_evidence"]["J"]
+    records.update(commit=None, records=dict.fromkeys(records["records"]))
+    return rules
+
+
+def require_rules_of_the_tested_commit(repo_root: Path, tested: str, contract: dict[str, object]) -> None:
+    """The commit that fills the contract changes none of its rules (what a set reads, commands, smoke cases)."""
+    path = contract_path(str(contract["package_version"])).as_posix()
+    result = run_capture(["git", "show", f"{tested}:{path}"], repo_root)
+    require_success(result, f"read {path} at the tested commit")
+    old, new = rules_of(json.loads(result.stdout)), rules_of(contract)
+    if old != new:
+        lineages = old.pop("certification_lineage"), new.pop("certification_lineage")
+        names = [key for a, b in ((old, new), lineages) for key in sorted({*a, *b}) if a.get(key) != b.get(key)]
+        raise ReleaseFailure(f"the contract's rules changed after the tested commit {tested}: {', '.join(names)}")
+
+
+def evidence_file(repo_root: Path, name: object, label: str) -> Path:
+    """The file `name` of the repository."""
+    path = (repo_root / name).resolve() if isinstance(name, str) and name else None
+    if path is None or not path.is_relative_to(repo_root.resolve()) or not path.is_file():
+        raise ReleaseFailure(f"{label} is no file of the repository: {name}")
+    return path
+
+
+def require_evidence(repo_root: Path, label: str, item: dict[str, object]) -> None:
+    """The manifest has the contract's hash, and every file it lists (path, bytes, sha256) is there as listed."""
+    if not is_hex(item.get("evidence_sha256"), 64):
+        raise ReleaseFailure(f"contract not filled: local evidence {label} has no 64-hex evidence_sha256")
+    manifest = evidence_file(repo_root, item.get("evidence_manifest"), f"local evidence {label}: the manifest")
+    if sha256_path(manifest) != item["evidence_sha256"]:
+        raise ReleaseFailure(f"local evidence {label}: {item['evidence_manifest']} is not the file of evidence_sha256")
+    header, *rows = manifest.read_text(encoding="utf-8").splitlines() or [""]
+    if header.split("\t") != ["path", "bytes", "sha256"] or not rows:
+        raise ReleaseFailure(f"local evidence {label}: {item['evidence_manifest']} lists no file")
+    for row in rows:
+        name, _, digest = (row.split("\t") + ["", ""])[:3]
+        if sha256_path(evidence_file(repo_root, name, f"local evidence {label}: a listed file")) != digest:
+            raise ReleaseFailure(f"local evidence {label}: {name} differs from its manifest")
+    if item.get("commit_file") not in [row.split("\t")[0] for row in rows]:
+        raise ReleaseFailure(f"local evidence {label}: the manifest does not list {item.get('commit_file')}")
+    require_commit_named(repo_root, item["commit_file"], item["commit"], f"local evidence {label}")
+
+
+def require_commit_named(repo_root: Path, name: str, commit: str, label: str) -> None:
+    """The evidence names the commit that the contract gives its set: it is not that of an earlier commit."""
+    if commit not in evidence_file(repo_root, name, label).read_text(encoding="utf-8"):
+        raise ReleaseFailure(f"{label}: {name} does not name the set's commit {commit}")
+
+
+def check_runs(contract: dict[str, object], repository: str, fetch: Callable[[str], object]) -> list[str]:
+    """Compare every run of the contract with GitHub: its workflow, its commit, its result (unless other jobs than the
+    named ones may fail), and the jobs and steps that decide: a run that skipped them ends with success too.
+    `fetch` reads a path of GitHub's API."""
+    lines = []
+    for label in TESTED_RUN_KEYS:
+        run = contract["certification_lineage"]["runs"][label]
+        require_run(label, run)
+        where = f"repos/{repository}/actions/runs/{run['run_id']}"
+        found = fetch(where)
+        workflow = str(found.get("path", "")).partition("@")[0]
+        if workflow != f".github/workflows/{run['workflow']}":
+            raise ReleaseFailure(f"run {label} ({run['run_id']}) is a run of {workflow}, not of {run['workflow']}")
+        if found.get("head_sha") != run["commit"]:
+            raise ReleaseFailure(
+                f"run {label} ({run['run_id']}) ran on {found.get('head_sha')}, not on {run['commit']}"
+            )
+        jobs = fetch(f"{where}/jobs?per_page=100")["jobs"]
+        results = [] if run.get("other_jobs_may_fail") else [("the run", [found.get("conclusion")])]
+        results += [(f"job {name}", [job["conclusion"] for job in jobs if job["name"] == name]) for name in run["jobs"]]
+        steps = [step for job in jobs if job["name"] in run["jobs"] for step in job.get("steps", [])]
+        results += [
+            (f"step {name}", [step["conclusion"] for step in steps if step["name"] == name])
+            for name in run.get("steps", [])
+        ]
+        for what, ends in results:
+            if ends != ["success"]:
+                ended = ", ".join(map(str, ends)) or "nothing: it is not there"
+                raise ReleaseFailure(f"run {label} ({run['run_id']}): {what} ended with {ended} on GitHub")
+        lines.append(f"{label}: {run['workflow']} {run['run_id']} on {run['commit']}, {', '.join(run['jobs'])}")
+    return lines
+
+
+def github_api(path: str) -> object:
+    result = subprocess.run(["gh", "api", path], capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ReleaseFailure(f"GitHub does not answer for {path}: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def same_tree(repo_root: Path, one: str, other: str) -> bool:
+    result = run_capture(["git", "rev-parse", f"{one}^{{tree}}", f"{other}^{{tree}}"], repo_root)
+    require_success(result, "compare two trees")
+    return len(set(result.stdout.split())) == 1
+
+
+def released_commit(repo_root: Path, candidate_sha: str) -> str:
+    """The commit whose release source the candidate is (scripts/release_source.py)."""
+    result = run_capture(
+        [sys.executable, "-I", str(repo_root / "scripts/release_source.py"), "verify", candidate_sha], repo_root
+    )
+    if result.returncode:
+        raise ReleaseFailure(f"the candidate is not a release source: {result.stderr.strip()}")
+    parent = run_capture(["git", "rev-parse", "--verify", f"{candidate_sha}^"], repo_root)
+    require_success(parent, "resolve the released commit")
+    return parent.stdout.strip()
 
 
 def validate_candidate(
@@ -300,60 +474,45 @@ def validate_candidate(
         )
         return False
 
+    released = released_commit(repo_root, candidate_sha)
     lineage = contract["certification_lineage"]
-    lineage_sha = lineage.get("candidate_sha")
-    if not is_hex(lineage_sha, 40):
+    tested = lineage.get("candidate_sha")
+    if not is_hex(tested, 40):
         raise ReleaseFailure(
             "contract not filled: certification_lineage.candidate_sha must be 40 lowercase hex digits"
         )
-    if not git_is_ancestor(repo_root, str(lineage_sha), candidate_sha):
-        raise ReleaseFailure(
-            f"candidate does not descend from the certified candidate {lineage_sha}"
-        )
-    excludes = [f":(exclude){item}" for item in lineage["runtime_input_excludes"]]
-    runtime_diff = run_capture(
-        [
-            "git",
-            "diff",
-            "--ignore-cr-at-eol",
-            "--quiet",
-            str(lineage_sha),
-            candidate_sha,
-            "--",
-            *lineage["runtime_input_paths"],
-            *excludes,
-        ],
-        repo_root,
+    if not git_is_ancestor(repo_root, tested, released):
+        raise ReleaseFailure(f"{released} does not descend from the tested commit {tested}")
+    require_unchanged(
+        repo_root, tested, released, lineage, (), f"{released} changes runtime inputs after the tested commit"
     )
-    if runtime_diff.returncode == 1:
-        raise ReleaseFailure(
-            "candidate changes a runtime/build/contract input after the certified candidate; "
-            "certification reuse is invalid"
-        )
-    require_success(runtime_diff, "runtime input diff")
+    require_rules_of_the_tested_commit(repo_root, tested, contract)
 
-    for name, ancestor in sorted(lineage["v010_ancestors"].items()):
-        if name == "note":
+    for label, commit in tested_commits(lineage).items():
+        if not is_hex(commit, 40):
+            raise ReleaseFailure(f"contract not filled: set {label} names no commit")
+        # A run of the promotion's pull request may stand on a merge commit that holds C's files.
+        if commit == tested or (git_has_commit(repo_root, commit) and same_tree(repo_root, commit, tested)):
             continue
-        require_sha(str(ancestor), f"v0.1.0 ancestor {name}")
-        if not git_is_ancestor(repo_root, str(ancestor), candidate_sha):
-            raise ReleaseFailure(
-                f"candidate does not descend from v0.1.0 provenance ancestor {name} {ancestor}"
-            )
+        if not git_is_ancestor(repo_root, commit, tested):
+            raise ReleaseFailure(f"set {label} ran on {commit}, which is no ancestor of {tested}")
+        unread = [path for item in lineage["unread"] if label in item["sets"] for path in item["paths"]]
+        run = lineage["runs"].get(label)
+        require_unchanged(
+            repo_root, commit, tested, lineage, unread,
+            f"set {label} must run again: what it reads changed after its commit {commit}",
+            [f".github/workflows/{run['workflow']}"] if run else [],
+        )
 
-    runs = lineage["runs"]
-    for label in GATED_RUN_KEYS:
-        require_run(label, runs[label])
-    for index, run in enumerate(runs["G"]["runs"], 1):
-        require_run(f"G{index}", run)
+    for label in TESTED_RUN_KEYS:
+        require_run(label, lineage["runs"][label])
     for label, item in sorted(lineage["local_evidence"].items()):
-        if not isinstance(item, dict) or not is_hex(item.get("evidence_sha256"), 64):
-            raise ReleaseFailure(
-                f"contract not filled: local evidence {label} has no 64-hex evidence_sha256"
-            )
-    for label, item in sorted(lineage["ws_evidence"]["J"].items()):
-        if not isinstance(item, dict) or not item.get("record"):
+        require_evidence(repo_root, label, item)
+    for label, record in sorted(lineage["ws_evidence"]["J"]["records"].items()):
+        if not isinstance(record, str) or not record:
             raise ReleaseFailure(f"contract not filled: ws evidence J {label} has no record")
+        evidence_file(repo_root, record, f"ws evidence J {label}: the record")
+        require_commit_named(repo_root, record, lineage["ws_evidence"]["J"]["commit"], f"ws evidence J {label}")
     return True
 
 
@@ -511,6 +670,22 @@ def without_names(built: Path, binary: Path) -> dict[str, object]:
         raise ReleaseFailure(f"cannot take the function names out of {built}: {error}") from error
 
 
+def installed_build_tools(spec: dict[str, object], python: str | None) -> dict[str, str]:
+    """The versions of the target's build tools in the environment that built it, which must be the contract's."""
+    wanted = spec.get("build_tools") or {}
+    if not wanted:
+        return {}
+    if python is None:
+        raise ReleaseFailure(f"{spec['target']} needs --build-tools-python: the contract names {', '.join(wanted)}")
+    read = "import importlib.metadata as m, sys; print(*map(m.version, sys.argv[1:]), sep='\\n')"
+    result = subprocess.run([python, "-I", "-c", read, *wanted], capture_output=True, text=True, check=False)
+    require_success(result, "versions of the build tools")
+    found = dict(zip(wanted, result.stdout.split(), strict=True))
+    if found != wanted:
+        raise ReleaseFailure(f"build tools differ from the contract: {found}, not {wanted}")
+    return found
+
+
 def assemble_binary(args: argparse.Namespace, kind: str) -> None:
     with tempfile.TemporaryDirectory(prefix="losat-rc-binary-") as folder:
         assemble_binary_in(args, kind, Path(folder))
@@ -532,6 +707,7 @@ def assemble_binary_in(args: argparse.Namespace, kind: str, folder: Path) -> Non
     # Everything below reads the file that is shipped: the built one without its function names.
     binary = folder / str(spec["binary_name"])
     names_removed = without_names(built, binary)
+    build_tools = installed_build_tools(spec, getattr(args, "build_tools_python", None))
     toolchain = capture_toolchain(
         repo_root,
         args.target,
@@ -592,7 +768,6 @@ def assemble_binary_in(args: argparse.Namespace, kind: str, folder: Path) -> Non
     observed_version = version_output(command_prefix, repo_root, contract)
     smoke = run_smoke(command_prefix, repo_root, contract)
     binary_sha256 = sha256_path(binary)
-    historical_binary_sha256 = spec["historical_certification_binary_sha256"]
 
     filename = str(spec["filename"])
     archive = output_dir / filename
@@ -609,6 +784,7 @@ def assemble_binary_in(args: argparse.Namespace, kind: str, folder: Path) -> Non
             "archive_format": spec["archive_format"],
             "features": spec["features"],
             "build_command": spec["build_command"],
+            "build_tools": build_tools,
         },
         "binary": {
             "filename": spec["binary_name"],
@@ -617,11 +793,6 @@ def assemble_binary_in(args: argparse.Namespace, kind: str, folder: Path) -> Non
             "architecture": observed_architecture,
             "version": observed_version,
             "names_removed": names_removed,
-        },
-        "certification_binary_reference": {
-            "sha256": historical_binary_sha256,
-            "same_bytes_in_this_build": names_removed["input_sha256"] == historical_binary_sha256,
-            "role": "historical certification provenance; not a cross-runner equality gate",
         },
         "binary_hash_policy": contract["binary_hash_policy"],
         "toolchain": toolchain,
@@ -764,19 +935,18 @@ def handoff_markdown(
     runs = lineage["runs"]
     toolchain = contract["cert_toolchain"]
     lines = [
-        "# LOSAT v0.2.0 release-candidate handoff",
+        f"# LOSAT {contract['release']} release-candidate handoff",
         "",
         "`RC_HANDOFF_READY`",
         "",
-        f"- Release-candidate SHA (R): `{candidate_sha}`",
-        f"- Candidate SHA tested (C): `{lineage['candidate_sha']}`",
-        f"- Release-readiness workflow run (I): `{workflow_run_id}`",
-        "- Test runs on C:",
+        f"- Release source, built here and to be tagged: `{candidate_sha}`",
+        f"- Tested commit (C): `{lineage['candidate_sha']}`",
+        f"- Release-candidate workflow run (I): `{workflow_run_id}`",
+        "- Test runs:",
     ]
-    for label in GATED_RUN_KEYS:
-        lines.append(f"  - {label} `{runs[label]['workflow']}`: `{run_id_text(runs[label])}`")
-    group_ids = ", ".join(run_id_text(run) for run in runs["G"]["runs"])
-    lines.append(f"  - G `{runs['G']['workflow']}`: `{group_ids}`")
+    for label in TESTED_RUN_KEYS:
+        run = runs[label]
+        lines.append(f"  - {label} `{run['workflow']}` on `{run['commit']}`: `{run_id_text(run)}`")
     lines += [
         f"- Toolchain: Rust `{toolchain['rust']}`, Cargo `{toolchain['cargo']}`, "
         f"Node `{toolchain['node']}`, profile `{toolchain['profile']}`, `--locked`",
@@ -796,7 +966,7 @@ def handoff_markdown(
     lines += [
         "",
         "Artifact hashes are in `SHA256SUMS`; the machine-readable record of this handoff is in `RC-HANDOFF.json`.",
-        "The workflow's job `handoff` then adds `LOSAT-0.2.0.cdx.json` (CycloneDX SBOM) and two GitHub artifact "
+        f"The workflow's job `handoff` then adds `LOSAT-{contract['package_version']}.cdx.json` (CycloneDX SBOM) and two GitHub artifact "
         "attestations: the build provenance, checked with `gh attestation verify <file> --repo satoshikawato/LOSAT`, "
         "and the SBOM, checked with the same command and `--predicate-type https://cyclonedx.org/bom`.",
         "",
@@ -824,7 +994,7 @@ def aggregate(args: argparse.Namespace) -> None:
     )
     if observed_names != expected_names:
         raise ReleaseFailure(
-            f"downloaded artifact set differs from the eight contract files: {observed_names}"
+            f"downloaded artifact set differs from the contract's files: {observed_names}"
         )
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -930,6 +1100,11 @@ def aggregate(args: argparse.Namespace) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+    version = subparsers.add_parser("version", help="print the version of the release, LOSAT/Cargo.toml's")
+    version.add_argument("--repo-root", type=Path, required=True)
+    runs = subparsers.add_parser("runs", help="compare the contract's runs with GitHub (needs gh and a token)")
+    runs.add_argument("--repo-root", type=Path, required=True)
+    runs.add_argument("--repository", required=True, help="OWNER/NAME")
 
     def common(subparser: argparse.ArgumentParser, *, dry_run_flag: bool = True) -> None:
         subparser.add_argument("--repo-root", type=Path, required=True)
@@ -946,6 +1121,11 @@ def build_parser() -> argparse.ArgumentParser:
     common(native)
     native.add_argument("--target", required=True)
     native.add_argument("--binary", type=Path, required=True)
+    native.add_argument(
+        "--build-tools-python",
+        default=None,
+        help="the Python that holds the contract's build_tools of the target (Linux: ziglang, cargo-zigbuild)",
+    )
 
     wasm = subparsers.add_parser("wasm", help="assemble and smoke a command-Wasm artifact")
     common(wasm)
@@ -970,7 +1150,7 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--crate", type=Path, required=True)
 
     aggregate_parser = subparsers.add_parser(
-        "aggregate", help="verify and aggregate the exact eight-artifact handoff"
+        "aggregate", help="verify and aggregate the exact artifact handoff"
     )
     common(aggregate_parser, dry_run_flag=False)
     aggregate_parser.add_argument("--input-root", type=Path, required=True)
@@ -981,7 +1161,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        if args.command == "native":
+        if args.command == "version":
+            print(package_version(args.repo_root))
+        elif args.command == "runs":
+            print("\n".join(check_runs(load_contract(args.repo_root), args.repository, github_api)))
+        elif args.command == "native":
             assemble_binary(args, "native")
         elif args.command == "wasm":
             if args.target not in WASM_KIND_BY_TARGET:

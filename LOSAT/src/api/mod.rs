@@ -52,6 +52,22 @@
 //! # Ok(()) }
 //! ```
 //!
+//! Many searches of one database, which is opened once:
+//!
+//! ```no_run
+//! # use losat::api::{open_session, read_input_records, validate, Error, Program};
+//! # fn use_it(fastas: &[&[u8]]) -> Result<(), Error> {
+//! let search = validate(Program::Blastp, &["-evalue", "1e-5"])?;
+//! let mut session = open_session(&search, "swissprot", &mut std::io::stderr())?;
+//! for fasta in fastas {
+//!     let records = read_input_records(&search, fasta, b"")?;
+//!     let outcome = session.run_collect(records.queries(), &["6"])?;
+//!     println!("{} HSPs", outcome.hsps.len());
+//! }
+//! // Dropping the session closes the database.
+//! # Ok(()) }
+//! ```
+//!
 //! # Contract
 //!
 //! - The options are one argv, parsed by the command line's parser ([`validate`]). The inputs
@@ -100,6 +116,22 @@
 //!   command line's run reads one opening for all its query batches. A search that is refused right
 //!   after its opening, before it starts, can close the database; the call's next search then opens
 //!   it again.
+//! - A [`Session`] ([`open_session`]) keeps the database open between calls. The opening makes the
+//!   application start, checks the options and opens the database, and fails there with the
+//!   message of [`run`](run()). Each call searches its [`Queries`] and gives what the function of its
+//!   name gives for the same search, database and queries: [`Session::run`],
+//!   [`Session::run_collect`], [`Session::run_to_file`] and [`Session::batches`], with the `_written`
+//!   forms. The messages about the registry files come once, with the opening; those of the options
+//!   and of the database come with every call, and `-logfile`'s file is appended to by the opening
+//!   and by each call. The registry files and the environment settings that the start reads
+//!   (`BLASTDB`) are those of the opening, as is the working directory of a relative database
+//!   name; a relative directory in `BLASTDB` follows the process's working directory where its
+//!   files are asked for. The variables that a search reads (`BATCH_SIZE`) are read by each
+//!   call; of the `LOSAT_X_*` switches some are, others once in a process. An option that only some
+//!   queries or formats refuse fails in the calls that refuse it, not in the opening. A call that
+//!   finds a file of the database changed on disk, or that follows one in which the system refused
+//!   a file, opens the database again. With `-dryrun` no database is opened. The calls run one at a
+//!   time, each with its own thread pool.
 //! - The environment variables that the command line reads (`LOSAT_X_*` performance switches,
 //!   which change no output; the diagnostic variables of `docs/agents/diagnostics.md`) are read
 //!   here too. Each search call runs NCBI's application start at its beginning, as the command
@@ -200,6 +232,7 @@
 //! - The options: [`validate`], [`Search`], [`API_OWNED`], [`Strategy`]
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
 //!   [`run_batches`], [`run_batches_written`]
+//! - The session: [`open_session`], [`Session`], [`Queries`]
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
 //!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],
 //!   [`QueryHits`], [`SubjectHits`], [`TableRow`], [`TableRowText`]
@@ -229,6 +262,7 @@ pub(crate) mod local_blast;
 mod program;
 mod run;
 mod search;
+mod session;
 pub(crate) mod start;
 pub(crate) mod strategy;
 pub(crate) mod tools;
@@ -255,6 +289,7 @@ pub use run::{
     QueryRounds, QueryStats, Report, Strand,
 };
 pub use search::{validate, Search, API_OWNED};
+pub use session::{open_session, Queries, Session};
 pub use strategy::Strategy;
 pub use tools::{
     run_blast_formatter, run_blastdbcmd, run_convert2blastmask, run_dustmasker, run_makeblastdb,

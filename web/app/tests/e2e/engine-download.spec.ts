@@ -7,11 +7,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { DOWNLOAD_STALL_MS, RETRY_MS } from '../../../packages/losat/src/infra/reactor/download';
+import { ENTRY_FOLDER } from '../../src/domain/release';
 import { DATA_START_LIMIT_MS } from '../../src/infra/data-worker/gateway';
 import { formatBytes } from '../../src/ui/format';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { described, openToolTab, paste, runMessage, submit, waitStatus, type DescribedPanel, type ToolTabName } from './support/search';
-import { DeployedSite, DIST } from './support/site';
+import { DeployedSite, DIST, releaseIn } from './support/site';
 import { test as base } from './support/test';
 
 const QUERY = '>q1\nACGTACGTACGTAGCTAGCTAGCATCGATCGACTAGCTAGCATCGACTAGC\n';
@@ -128,6 +129,28 @@ test('an engine file that was missing for a moment is asked again at the next pr
   await waitStatus(page, 1, 'completed');
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
 });
+
+// Before, a browser kept the "not found" of these two as it keeps the files themselves (public/_headers), and the page stayed
+// empty or without its styles at every later visit (Chromium): no code of LOSAT runs then that could ask past it.
+for (const [name, extension] of [['script', '.js'], ['style sheet', '.css']] as const) {
+  test(`a page whose ${name} was missing for a moment is whole at the next visit`, async ({ page, site }) => {
+    const [path, ...others] = releaseIn(DIST).files.map((file) => file.path).filter((path) => path.startsWith(ENTRY_FOLDER) && path.endsWith(extension));
+    expect(others).toEqual([]);
+    const whole = (on: Page) =>
+      on.evaluate(() => ({ app: document.querySelector('#app')!.childElementCount > 0, styles: getComputedStyle(document.body).fontFamily.includes('Inter') }));
+    site.instead.set(path!, undefined);
+    await page.goto(`${site.origin}/`);
+    expect(await whole(page)).toEqual({ app: extension !== '.js', styles: extension !== '.css' });
+    site.instead.delete(path!);
+    const other = await page.context().newPage();
+    await other.goto(`${site.origin}/`);
+    await page.reload();
+    for (const on of [other, page]) {
+      await expect(on.getByTestId('run-losat')).toBeVisible();
+      expect(await whole(on)).toEqual({ app: true, styles: true });
+    }
+  });
+}
 
 test('a search whose module loader gets no script fails at the limit', async ({ page, site }) => {
   // The page itself starts this worker.

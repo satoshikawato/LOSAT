@@ -29,7 +29,7 @@ use super::local_blast::{
 use super::parts::Parts;
 use super::program::Program;
 use super::search::Search;
-use super::start::{CallStart, RunLog, RunSink};
+use super::start::{CallStart, Opening, RunLog, RunSink};
 use super::view::SubjectRow;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -919,7 +919,7 @@ pub(super) fn run_local(
     command: Commands,
     inputs: Inputs<'_>,
     outputs: &mut ReportOutputs<'_>,
-    start: &mut CallStart,
+    start: &mut CallStart<'_>,
 ) -> anyhow::Result<RunEnd> {
     // The call's code runs on this thread with the call's own diagnostic stream (one batch of
     // `run_batches` after another's of another call, too), and its searches' workers with it
@@ -1035,7 +1035,7 @@ fn run_local_entry(
     mut command: Commands,
     inputs: Inputs<'_>,
     outputs: &mut ReportOutputs<'_>,
-    start: &mut CallStart,
+    start: &mut CallStart<'_>,
 ) -> anyhow::Result<()> {
     let (query, subject) = (inputs.query, inputs.subject);
     // How the reading of the query records ended, which the search meets in its batch
@@ -1508,7 +1508,7 @@ fn searches(
     search: &Search,
     inputs: Inputs<'_>,
     formats: &[&str],
-    start: &CallStart,
+    start: &CallStart<'_>,
     log: &mut RunLog,
     diagnostics: &mut (dyn Write + Send),
     open: impl FnOnce() -> anyhow::Result<()>,
@@ -1591,9 +1591,20 @@ pub fn run(
     reports: &mut [(&str, &mut (dyn Write + Send))],
     diagnostics: &mut (dyn Write + Send),
 ) -> Result<(), Error> {
+    run_in(search, inputs, reports, diagnostics, None)
+}
+
+/// [`run`] over `opening`.
+pub(super) fn run_in(
+    search: &Search,
+    inputs: Inputs<'_>,
+    reports: &mut [(&str, &mut (dyn Write + Send))],
+    diagnostics: &mut (dyn Write + Send),
+    opening: Opening<'_>,
+) -> Result<(), Error> {
     super::packed::check_call(search, inputs)?;
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
-    let mut start = CallStart::new(search, inputs, &formats, &mut *diagnostics)?;
+    let mut start = CallStart::new(search, inputs, &formats, opening, &mut *diagnostics)?;
     if start.dry_run() {
         return start.take_log().end();
     }
@@ -1828,6 +1839,18 @@ pub fn run_to_file(
     path: &Path,
     diagnostics: &mut (dyn Write + Send),
 ) -> Result<(), Error> {
+    run_to_file_in(search, inputs, outfmt, path, diagnostics, None)
+}
+
+/// [`run_to_file`] over `opening`.
+pub(super) fn run_to_file_in(
+    search: &Search,
+    inputs: Inputs<'_>,
+    outfmt: &str,
+    path: &Path,
+    diagnostics: &mut (dyn Write + Send),
+    opening: Opening<'_>,
+) -> Result<(), Error> {
     // `-` is the command line's standard output, which the library does not write.
     if path.as_os_str() == "-" {
         return Err(Error::Argv(
@@ -1836,7 +1859,7 @@ pub fn run_to_file(
     }
     super::packed::check_call(search, inputs)?;
     let search = &search.writing_to(path);
-    let mut start = CallStart::new(search, inputs, &[outfmt], &mut *diagnostics)?;
+    let mut start = CallStart::new(search, inputs, &[outfmt], opening, &mut *diagnostics)?;
     // The command line's dry run does not make the `-out` file (line RG item E1b).
     if start.dry_run() {
         return start.take_log().end();
@@ -1916,7 +1939,7 @@ fn collect_one(
     command: Commands,
     inputs: Inputs<'_>,
     (formats, positions, others): (&[&str], &[usize], &[&str]),
-    start: &mut CallStart,
+    start: &mut CallStart<'_>,
     mut sink: RunSink<'_>,
     html_posts: Option<&mut Vec<u8>>,
     (joined, calls): (&[usize], Option<&SpanCalls>),
@@ -2247,6 +2270,16 @@ pub fn run_collect_written(
     inputs: Inputs<'_>,
     formats: &[&str],
 ) -> Result<Outcome, Failed> {
+    run_collect_written_in(search, inputs, formats, None)
+}
+
+/// [`run_collect_written`] over `opening`.
+pub(super) fn run_collect_written_in(
+    search: &Search,
+    inputs: Inputs<'_>,
+    formats: &[&str],
+    opening: Opening<'_>,
+) -> Result<Outcome, Failed> {
     let mut diagnostics = Vec::new();
     let mut groups = Vec::new();
     let mut searched = Vec::new();
@@ -2255,6 +2288,7 @@ pub fn run_collect_written(
         inputs,
         formats,
         (&mut diagnostics, &mut groups, &mut searched),
+        opening,
     )
     .map_err(|error| {
         let mut reports: Vec<Report> = formats
@@ -2284,17 +2318,18 @@ pub fn run_collect_written(
     })
 }
 
-/// `run_collect`, writing to `diagnostics`, `groups` (the call's searches, `search_groups`) and
-/// `searched` (what each search that started gathered, its writers too) as it goes, which hold
-/// what the call wrote where it fails (`run_collect_written`).
+/// `run_collect` over `opening`, writing to `diagnostics`, `groups` (the call's searches,
+/// `search_groups`) and `searched` (what each search that started gathered, its writers too) as it
+/// goes, which hold what the call wrote where it fails (`run_collect_written`).
 fn collect(
     search: &Search,
     inputs: Inputs<'_>,
     formats: &[&str],
     (diagnostics, groups, searched): (&mut Vec<u8>, &mut Vec<Vec<usize>>, &mut Vec<Searched>),
+    opening: Opening<'_>,
 ) -> Result<Outcome, Error> {
     super::packed::check_call(search, inputs)?;
-    let mut start = CallStart::new(search, inputs, formats, &mut *diagnostics)?;
+    let mut start = CallStart::new(search, inputs, formats, opening, &mut *diagnostics)?;
     if start.dry_run() {
         start.take_log().end()?;
         return Ok(Outcome {

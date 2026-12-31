@@ -2645,12 +2645,11 @@ Rebuilding less:
   cells after its backbone and eight zero hits after its overflow array so that the load stays inside the allocation
   (the padding is in no count, `longest_chain` or presence bit). The spares of the block search keep the vectors of one
   width (`XAaSpares::give16`, `x_make_room` with the width); a spare of the other width is dropped, not reused.
-  Lib tests, which compare the two tables cell by cell (same `num_used`, same hit list, same pv, `longest_chain` and
-  fields; the padding is zero):
-  `table_of_u16_hits_equals_the_table_of_i32_hits` (short queries, a low-complexity query, the block at 65,535 and
-  65,536 letters), `spares_serve_the_builds_of_both_widths` and
-  `scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits` (every cell test and scan of the fused
-  loop). The tables and loops of 32-bit hits are the generic instances for `BackboneCell`/`i32`, whose reads are the
+  Lib tests: `table_of_u16_hits_equals_the_table_of_i32_hits` (short queries, a low-complexity query, the block at
+  65,535 and 65,536 letters) and `spares_serve_the_builds_of_both_widths` compare the two tables cell by cell (same
+  `num_used`, same hit list, same pv, `longest_chain` and fields; the padding is zero);
+  `scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits` compares every cell test and scan of the
+  fused loop. The tables and loops of 32-bit hits are the generic instances for `BackboneCell`/`i32`, whose reads are the
   expressions the code had before; with the switch off, every program runs the instructions of the code before
   (`perf stat` instructions:u of the dev base and of `=0` x1.0000 on three blastp cases and a blastx one).
   Evidence (ws, binary 4bcbaf70 on dev 03528945 against `=0` and the dev base, reports identical; v4-D12 s20): peak

@@ -3209,12 +3209,12 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
         for part in whole[..before].chunks(1300) {
             stream.write_all(part).unwrap();
         }
-        handle.ncbi_flush().unwrap();
+        handle.flush().unwrap();
         handle.restart(mark);
         for (at, piece) in pieces.iter().enumerate() {
             stream.write_all(piece).unwrap();
             if at % 2 == 0 {
-                handle.ncbi_flush().unwrap();
+                handle.flush().unwrap();
             }
         }
         assert_eq!(handle.end_mark().unwrap(), 0, "{before} bytes before");
@@ -3222,7 +3222,7 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
         // A report that ends before what was written.
         let mark = handle.written_mark();
         stream.write_all(b"twelve bytes").unwrap();
-        handle.ncbi_flush().unwrap();
+        handle.flush().unwrap();
         stream.write_all(b" held").unwrap();
         handle.restart(mark);
         stream.write_all(b"twelve").unwrap();
@@ -3262,7 +3262,7 @@ fn a_report_written_again_with_another_byte_writes_nothing_after_it() {
             for part in whole[..before].chunks(1300) {
                 stream.write_all(part).unwrap();
             }
-            handle.ncbi_flush().unwrap();
+            handle.flush().unwrap();
             handle.restart(mark);
             let mut again = whole.clone();
             again[other] ^= 1;
@@ -3325,7 +3325,7 @@ fn a_failed_write_of_the_held_bytes_at_a_restart_is_made_again() {
     assert_eq!(*lock(&taken), b"hel");
     assert!(!stream.failed());
     stream.write_all(b"held and more").unwrap();
-    let _ = handle.ncbi_flush();
+    let _ = handle.flush();
     assert!(stream.failed());
     let _ = handle.end_mark();
     drop((stream, handle));

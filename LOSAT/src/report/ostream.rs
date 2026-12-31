@@ -3712,8 +3712,9 @@ impl<W: std::io::Write + ?Sized> Insertion<'_, W> {
 /// (`ReportStream`, which counts each write as one insertion). A format's sink (`sink`: the
 /// command line's `ReportStream`, `OutputSink::Report`, the same stream of the library's
 /// `run_to_file`, or the library's and LOSAT Web's writers), blastx's command line (`report`), and
-/// blast_formatter's stream of one archive object (`formatter`). Only the command line's `-out` and standard output streams
-/// and the `-out` stream of `run_to_file` take NCBI's regions and flushes (`ReportWrite`).
+/// blast_formatter's stream of one archive object (`formatter`). Only the command line's `-out` and
+/// standard output streams and the `-out` stream of `run_to_file` take NCBI's regions and flushes
+/// (`ReportWrite`).
 pub struct NcbiOstream<'a> {
     out: Box<dyn std::io::Write + 'a>,
     /// The report stream that `out` is, written without `out`.
@@ -3724,14 +3725,6 @@ pub struct NcbiOstream<'a> {
 }
 
 impl<'a> NcbiOstream<'a> {
-    fn new(out: Box<dyn std::io::Write + 'a>) -> Self {
-        NcbiOstream {
-            out,
-            report: None,
-            hold: None,
-        }
-    }
-
     /// A format's sink opened as its report's stream (`OutputSink::open`): the command line's
     /// `ReportStream` (`OutputSink::Report`) and the same stream of the library's `run_to_file`
     /// (`OutputSink::Out`, `ReportStream::of_library_file`); or the caller's writer as it is,

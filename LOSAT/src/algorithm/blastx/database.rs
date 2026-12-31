@@ -601,6 +601,9 @@ pub(crate) struct ReportedSubjects {
     tabular_ids: Vec<Option<String>>,
     /// The ordinal id of each rank, ascending.
     ordinals: Vec<u32>,
+    /// The ranks, ascending, whose record and letters (`records`) are a holder's, another
+    /// database sequence's.
+    held: Vec<usize>,
     /// The OID of each rank, which names a sequence without parsed Seq-ids (the Seq-ids of the
     /// Seq-annots, `general { db "BL_ORD_ID", tag id <oid> }`).
     oids: Vec<crate::seqdb::Oid>,
@@ -773,6 +776,22 @@ fn cut_to_shown(
 }
 
 impl ReportedSubjects {
+    /// One reported sequence, `sseqid` `s1`, whose letters are a holder's where `held`: the unit
+    /// tests of the table (`mapped_row_range_tests`).
+    #[cfg(test)]
+    pub(crate) fn of_one(held: bool) -> Self {
+        Self {
+            tabular_ids: vec![Some("s1".to_string())],
+            held: if held { vec![0] } else { Vec::new() },
+            ..Self::default()
+        }
+    }
+
+    /// Whether the letters of the subject of rank `rank` are a holder's (`held`).
+    pub(crate) fn reads_holder(&self, rank: usize) -> bool {
+        self.held.binary_search(&rank).is_ok()
+    }
+
     /// The hit lists of the query batch `batches` (subjects named by ordinal) without the
     /// subjects that NCBI makes no Seq-align of (`shared::SeqAligned`), where its traceback
     /// makes the batch's Seq-aligns: after the cut to the hit list size (`Runtime::batch_end`),

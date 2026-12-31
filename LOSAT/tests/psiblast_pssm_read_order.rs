@@ -11,29 +11,21 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-309 and 562
 
-use std::process::{Command, Stdio};
-
-mod temp_support;
-use temp_support::empty_home;
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, losat, scratch};
+use std::process::Stdio;
 
 /// `losat psiblast -db tests/db_search/ids/prd_mb -query tests/db_search/ids/prd_q3.faa` with one
 /// round, its ASCII PSSM, `-max_target_seqs 1` and `-outfmt outfmt`, standard output and standard
 /// error into one file
-/// (`name` in a fresh directory of the target's temporary space); returns that file's bytes.
+/// (`name` in a fresh temporary directory); returns that file's bytes.
 fn merged(name: &str, outfmt: &str) -> String {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-pssm-read-order-{}-{name}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch(&format!("losat-pssm-read-order-{name}"));
     let path = dir.join("merged");
     let file = std::fs::File::create(&path).unwrap();
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(crate_dir())
         .arg("psiblast")
         .args(["-db", "tests/db_search/ids/prd_mb"])
         .args(["-query", "tests/db_search/ids/prd_q3.faa"])
@@ -50,22 +42,9 @@ fn merged(name: &str, outfmt: &str) -> String {
         ])
         .stdout(Stdio::from(file.try_clone().unwrap()))
         .stderr(Stdio::from(file));
-    for (variable, _) in std::env::vars() {
-        // `LOSAT_BLASTX_WORKER_LOG` stays: an `--all-features` binary writes its probe there.
-        if variable.starts_with("LOSAT_X_")
-            || variable.starts_with("NCBI")
-            || matches!(
-                variable.as_str(),
-                "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(variable);
-        }
-    }
     empty_home(&mut command, &dir);
     let status = command.status().expect("run LOSAT CLI");
     let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(status.success(), "{text}");
     text
 }

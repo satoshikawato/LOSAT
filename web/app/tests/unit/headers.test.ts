@@ -51,15 +51,20 @@ describe('_headers', () => {
 
     // /release.json and /sw.js show a new release: a browser must ask again for them at every use, as Cloudflare says
     // of a file that no rule names. So must it for the script and the style sheet of index.html (ENTRY_FOLDER says why).
-    for (const path of ['/', `${ENTRY_FOLDER}index-01234567.js`, `${ENTRY_FOLDER}index-01234567.css`, '/index.html', '/manifest.webmanifest', '/THIRD_PARTY_LICENSES_FONTS.txt', '/release.json', '/sw.js']) {
+    for (const path of [`${ENTRY_FOLDER}index-01234567.js`, `${ENTRY_FOLDER}index-01234567.css`, '/index.html', '/manifest.webmanifest', '/THIRD_PARTY_LICENSES_FONTS.txt', '/release.json', '/sw.js']) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBeUndefined();
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
   });
 
+  it('makes a browser ask again for the page at every use, and has Cloudflare send it as it was built', () => {
+    expect(pathHeaders('/')['Cache-Control']).toBe('public, max-age=0, must-revalidate, no-transform');
+    expect(pathHeaders('/')['Cross-Origin-Embedder-Policy']).toBe('require-corp');
+  });
+
   it('lets browsers keep exactly the folders whose files the page takes as named by their content (a kept release), but that of the files that index.html names', () => {
-    const kept = [...parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))].filter(([, values]) => values['Cache-Control'] !== undefined).map(([pattern]) => pattern);
+    const kept = [...parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'))].filter(([, values]) => values['Cache-Control'] !== undefined && keptSeconds(values['Cache-Control']) !== 0).map(([pattern]) => pattern);
     expect(kept).toEqual(CONTENT_NAMED_FOLDERS.filter((folder) => folder !== ENTRY_FOLDER).map((folder) => `${folder}*`));
   });
 

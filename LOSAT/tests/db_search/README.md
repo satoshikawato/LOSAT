@@ -3253,6 +3253,19 @@ the other rows are NCBI's own, which equal its run of the near input there. Mask
 start order (`overlap`, `th1.15`) are searched with NCBI's rows (M4b-3c part 2); masks stored out of
 the order of their start (`unsorted`, `th2.11`) stay refused.
 
+The rows `db.tmask.tx.hard.{nib,nia_nib}.nident.6` (PR #2579) read inputs written by `../make_dbmaskt_nident.py`: `ni_b.fna`,
+aligned to `ni_q.fna` in frames 1/-3 with one identical residue, whose codon has the masked base (61); and
+`ni_a.fna`, another sequence of the same id (`nid1`). The frame's masked part starts one residue past that codon, so the
+HSP holds the residue, and the engine leaves it out of its count: NCBI's `nident` is 0 alone and 1 beside `pident`.
+
+```
+python3 ../make_dbmaskt_nident.py .
+makeblastdb -in ni_a.fna -dbtype nucl -parse_seqids -out nia -title "another sequence of the same id" -blastdb_version 4 \
+  -mask_data ni.asnt
+makeblastdb -in ni_b.fna -dbtype nucl -parse_seqids -out nib -title "one base masked" -blastdb_version 4 -mask_data ni.asnt
+rm -f *.njs
+```
+
 The review rows of PR 2 (2026-11-21; `db.tmask.*.te.*`, `*.tl.*`, `*.th1.*`, `*.tm5.*.w0.*`, `*.3f`, `*.1a`) read
 inputs written by `ncbi-parity-20261019/M/m4b/scripts3/gen_fix3.py` (seed 20261124): `edge.fna` (`e1`, 1,200 bases whose
 bases 901-1020 are 40 sense codons of frame +2; `e2`, 1,202 bases, 400 sense codons and `AT`; `e3`, 1,200 bases, and

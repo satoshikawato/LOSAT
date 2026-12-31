@@ -452,8 +452,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:108-126
-    /// All proper descendants of `taxid`, breadth first, as SQLite's recursive query gives them;
-    /// none for `taxid <= 0` and for a taxid that the file does not hold.
+    /// All proper descendants of `taxid`, one level of the tree after the other, each level
+    /// ascending (SQLite's recursive query gives the same taxids in another order, which no caller
+    /// reads); none for `taxid <= 0` and for a taxid that the file does not hold.
     ///
     /// Taxid 1 is its own parent in NCBI's file, and NCBI's query for it never ends (`UNION ALL`).
     /// LOSAT visits each taxid once (DI-8 DECISIONS 10, an approved difference of the

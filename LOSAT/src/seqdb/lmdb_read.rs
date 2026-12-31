@@ -34,9 +34,10 @@
 //!
 //! Scope: what NCBI's BLAST database reader does with the `.ndb/.pdb` and `.ntf/.ptf` files
 //! (`MDB_NOSUBDIR|MDB_NOLOCK|MDB_RDONLY`): pick the newest meta page, find a named database in
-//! the main database, look a key up (`MDB_SET`, first duplicate or all duplicates) and walk a
-//! database in tree order (`MDB_FIRST`/`MDB_NEXT`). No transaction, free list, lock file or
-//! writer. Pages are read one at a time through [`ReadAt`] (a small page cache keeps the last
+//! the main database, look a key up (`MDB_SET`, first duplicate or all duplicates), look many keys
+//! up in one walk ([`Env::values_of_keys`], LOSAT's own form of that) and walk a database in tree
+//! order (`MDB_FIRST`/`MDB_NEXT`). No transaction, free list, lock file or writer. Pages are read
+//! one at a time through [`ReadAt`] (a small page cache keeps the last
 //! few hundred); the file is never held in memory. Every offset is bounds checked, a corrupt
 //! file gives `Err` and never a panic or an endless walk.
 //!
@@ -670,7 +671,9 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         Page::new(buf)
     }
 
-    /// A page of the tree of a named database: a branch with a node, or a leaf with keys and data.
+    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5484-5562
+    /// A page of the tree of a database (the main one or a named one): a branch with a node, or a
+    /// leaf with keys and data.
     fn tree_page(&self, pgno: u64, budget: &mut usize) -> Result<Page, ReadError> {
         let page = self.page(pgno, budget)?;
         if page.flags & P_BRANCH != 0 {
@@ -779,25 +782,16 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
             if i + 1 >= branch.n {
                 continue;
             }
-            let mut page = self.page(branch.node(i + 1)?.child, &mut budget)?;
+            let mut page = self.tree_page(branch.node(i + 1)?.child, &mut budget)?;
             for _ in path.len()..=MAX_DEPTH {
                 if page.flags & P_BRANCH != 0 {
-                    if page.n == 0 {
-                        return Err("LMDB: empty branch page (MDB_CORRUPTED)".to_string().into());
-                    }
-                    page = self.page(page.node(0)?.child, &mut budget)?;
-                } else if page.flags & P_LEAF != 0 && page.flags & P_LEAF2 == 0 {
-                    if page.n == 0 {
-                        return Err("LMDB: empty leaf page past the root (MDB_CORRUPTED)"
-                            .to_string()
-                            .into());
-                    }
-                    return Ok(Some(page.key(&page.node(0)?).to_vec()));
+                    page = self.tree_page(page.node(0)?.child, &mut budget)?;
+                } else if page.n == 0 {
+                    return Err("LMDB: empty leaf page past the root (MDB_CORRUPTED)"
+                        .to_string()
+                        .into());
                 } else {
-                    return Err(format!(
-                        "LMDB: index points to a page with flags {:#x}, expected branch or leaf (MDB_CORRUPTED)",
-                        page.flags
-                    ).into());
+                    return Ok(Some(page.key(&page.node(0)?).to_vec()));
                 }
             }
             return Err("LMDB: tree is deeper than 32 levels (MDB_CORRUPTED)"
@@ -1044,27 +1038,46 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
     /// LMDB order (for `MDB_DUPFIXED` without `MDB_INTEGERDUP`: `memcmp` of the value bytes).
     /// Empty when the key is absent.
     pub fn values(&self, db: &Db, key: &[u8]) -> Result<Vec<Vec<u8>>, ReadError> {
-        let mut budget = self.page_budget();
-        let Some((page, node)) = self.find(db, key, &mut budget)? else {
-            return Ok(Vec::new());
-        };
-        let dups = self.node_dups(db, &page, &node, &mut budget)?;
         let mut out = Vec::new();
-        self.each_dup(&dups, &mut budget, &mut |v| {
-            out.push(v.to_vec());
+        self.each_value(db, key, self.page_budget(), &mut |value| {
+            out.push(value.to_vec());
             Ok(())
         })?;
         Ok(out)
     }
 
-    // No NCBI counterpart: NCBI calls `mdb_cursor_get` with `MDB_SET` for one key after the other.
+    /// Call `f` for every value of `key` (`values`), with `budget` pages left to read.
+    fn each_value(
+        &self,
+        db: &Db,
+        key: &[u8],
+        mut budget: usize,
+        f: &mut dyn FnMut(&[u8]) -> Result<(), ReadError>,
+    ) -> Result<(), ReadError> {
+        let Some((page, node)) = self.find(db, key, &mut budget)? else {
+            return Ok(());
+        };
+        let dups = self.node_dups(db, &page, &node, &mut budget)?;
+        self.each_dup(&dups, &mut budget, f)
+    }
+
+    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5276-5365
+    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:7846-8065
+    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:8075-8211
+    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:8241-8422
+    // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:8594-9006
+    // No NCBI counterpart of the walk: NCBI calls `mdb_cursor_get` with `MDB_SET` for one key after
+    // the other.
     /// `values` of many keys in one walk of the tree: `f` gets each value of each of `keys` (no
     /// key twice) that `db` has, the keys in the order of `db`, which `keys` are put in. A page on
     /// the way to several keys is read once, so the time follows the pages and the keys of the
     /// file that are met, not a descent for each key asked for.
     ///
-    /// The walk trusts the order of the keys in the tree, so a page whose keys are not in order or
-    /// not between those of the branches above it is an error.
+    /// The walk trusts the order of the keys in the tree: a page met by two or more of `keys` whose
+    /// own keys are not in order, or not between those of the branches above it, is an error. In
+    /// every tree that LMDB writes they are, also after deletions: `mdb_node_search` places a new
+    /// key, and a split, move, merge or rebalance of pages keeps the branch keys between the
+    /// subtrees.
     pub fn values_of_keys<K: AsRef<[u8]> + Copy>(
         &self,
         db: &Db,
@@ -1098,6 +1111,11 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
             return Err("LMDB: tree is deeper than 32 levels (MDB_CORRUPTED)"
                 .to_string()
                 .into());
+        }
+        if let &[key] = keys {
+            // The rest of one key's way is LMDB's own search, which reads a few nodes of a page.
+            let under = Db { root: pgno, ..*db };
+            return self.each_value(&under, key.as_ref(), budget, &mut |value| f(key, value));
         }
         let page = self.tree_page(pgno, &mut budget)?;
         let branch = page.flags & P_BRANCH != 0;

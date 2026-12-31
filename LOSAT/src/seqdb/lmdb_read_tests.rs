@@ -126,7 +126,8 @@ fn check_values_of_keys<R: ReadAt + ?Sized>(
     asked.extend([vec![0u8; 4], vec![0xff; 4]]);
     asked.sort();
     asked.dedup();
-    let absent = |key: &&Vec<u8>| !expected.iter().any(|(has, _)| has == *key);
+    let present: std::collections::BTreeSet<&Vec<u8>> = expected.iter().map(|e| &e.0).collect();
+    let absent = |key: &&Vec<u8>| !present.contains(*key);
     let mut requests: Vec<Vec<&[u8]>> = [1, 2, 7, 97]
         .map(|step| asked.iter().step_by(step).map(Vec::as_slice).collect())
         .to_vec();
@@ -574,14 +575,34 @@ fn exercise(bytes: &[u8]) {
             }
             Ok(())
         });
-        for k in keys.iter().step_by(keys.len().div_ceil(64).max(1)) {
-            let _ = env.values(&db, k);
+        let mut sample: Vec<&[u8]> = keys
+            .iter()
+            .step_by(keys.len().div_ceil(64).max(1))
+            .map(Vec::as_slice)
+            .collect();
+        sample.retain(|key| !key.is_empty());
+        sample.sort_unstable();
+        sample.dedup();
+        let single: Vec<_> = sample.iter().map(|key| env.values(&db, key)).collect();
+        // One walk for all of them is an error, or gives what the single lookups give.
+        let mut together = std::collections::BTreeMap::<Vec<u8>, Vec<Vec<u8>>>::new();
+        let walk = env.values_of_keys(&db, &mut sample.clone(), &mut |key, value| {
+            together
+                .entry(key.to_vec())
+                .or_default()
+                .push(value.to_vec());
+            Ok(())
+        });
+        if walk.is_ok() {
+            for (key, values) in sample.iter().zip(single) {
+                assert_eq!(
+                    values.unwrap(),
+                    together.remove(*key).unwrap_or_default(),
+                    "{}",
+                    hex(key)
+                );
+            }
         }
-        let mut together: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
-        together.retain(|key| !key.is_empty());
-        together.sort_unstable();
-        together.dedup();
-        let _ = env.values_of_keys(&db, &mut together, &mut |_, _| Ok(()));
         let _ = env.first_value(&db, b"DUP00001");
         let _ = env.values(&db, b"AAA00001");
         let _ = env.values(&db, &7u32.to_le_bytes());
@@ -704,10 +725,57 @@ fn values_of_keys_reads_a_page_once_and_refuses_keys_out_of_order() {
     };
     let mut swapped = sorted.clone();
     swapped.swap(4, 5);
-    assert_eq!(ask(&file(&swapped, b"K10"), &[1]), refused(4));
+    assert_eq!(ask(&file(&swapped, b"K10"), &[1, 2]), refused(4));
     // A leaf that begins before its branch's key, and one that ends after the next one.
-    assert_eq!(ask(&file(&sorted, b"K11"), &[15]), refused(5));
-    assert_eq!(ask(&file(&sorted, b"K09"), &[1]), refused(4));
+    assert_eq!(ask(&file(&sorted, b"K11"), &[15, 16]), refused(5));
+    assert_eq!(ask(&file(&sorted, b"K09"), &[1, 2]), refused(4));
+    // One key alone is found as `values` finds it.
+    assert_eq!(ask(&file(&swapped, b"K10"), &[1]), Ok((vec![1], 2)));
+}
+
+/// The taxid table of a database of many organisms, such as `nt`: 60,000 taxids written by
+/// LOSAT's writer make a tree of three levels, whose lower branch pages have keys of the root on
+/// both sides.
+#[test]
+fn values_of_keys_equals_values_in_a_tree_of_three_levels() {
+    use crate::writedb::lmdb::{lmdb_file_name, LmdbEnvSettings, WriteDbTaxId};
+    use crate::writedb::platform::{LmdbPlatform, Platform};
+
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-three-levels-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ptf = lmdb_file_name(&dir.join("db.pdb"), "tf");
+    let mut writer = WriteDbTaxId::new(
+        &ptf,
+        Platform::LINUX_X86_64.default_taxid_map_size,
+        &LmdbPlatform::LINUX_X86_64,
+        &LmdbEnvSettings::default(),
+    )
+    .unwrap();
+    let taxids: Vec<i32> = (0..60_000).map(|i| 3 * i + 1).collect();
+    for (oid, taxid) in taxids.iter().enumerate() {
+        writer.insert_entries(&[*taxid], oid as u32);
+    }
+    writer.close().unwrap();
+    let file = File::open(&ptf).unwrap();
+    let env = Env::open(&file).unwrap();
+    let db = env.open_db(b"taxid2offset").unwrap().unwrap();
+    assert_eq!((db.depth, db.entries), (3, 60_000));
+    let expected: Vec<(Vec<u8>, Vec<Vec<u8>>)> = taxids
+        .iter()
+        .map(|taxid| {
+            let key = taxid.to_le_bytes().to_vec();
+            let values = env.values(&db, &key).unwrap();
+            assert_eq!(values.len(), 1, "{taxid}");
+            (key, values)
+        })
+        .collect();
+    check_values_of_keys(&env, &db, &expected);
+    drop(file);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 struct CountingSource {

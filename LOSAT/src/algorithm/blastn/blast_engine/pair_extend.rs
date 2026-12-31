@@ -136,10 +136,12 @@ pub(super) struct PairExtendState<'s, N> {
 /// No `#[inline]`: as a closure of `collect_prelim_hits_for_chunk` (now
 /// `prelim_subject::prelim_chunk_hits`) the steps were an out-of-line function already (the scan
 /// calls them from 11 places).
-/// EXPERIMENT (LOSAT_X_BNEXTFIRST): the steps in one of two forms, chosen here once per batch
-/// (`extend_pairs_in`'s `EXT_FIRST`): a lookup hit's word extension before its context, for a
-/// megablast table whose lookup width is below the word size (a word to extend) and none of the
-/// diagnostics that print or count a hit before its extension; else the order before the switch.
+/// EXPERIMENT (LOSAT_X_BNEXTFIRST): the steps in NCBI's order, a hit's context looked up only once
+/// the hit needs it, for every table but the small-query one and with none of the diagnostics that
+/// print or count a hit before its extension; else the order before the switch. The form is chosen
+/// here once per batch by the table's widths (`extend_pairs_in`): `EXT_FIRST` where the lookup width
+/// is below the word size (a word to extend, then the context), `FULL_WORD` where they are equal
+/// (no word to extend, and the context only for the ungapped extension).
 pub(super) fn extend_offset_pairs<N: NegSteps>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
@@ -163,9 +165,8 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
         );
         return;
     }
-    let ext_first = x_bn_ext_first() && {
+    let late_context = x_bn_ext_first() && {
         let form = x.small_na_word.is_none()
-            && scan.word_length > scan.lut_word_length
             && !(scan.debug_enabled || scan.blastn_trace_enabled || scan.debug_window.is_some());
         if crate::utils::xreach::recording() {
             crate::utils::xreach::x_reach!("LOSAT_X_BNEXTFIRST", form);
@@ -174,11 +175,15 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     };
     // No NCBI counterpart: whether the table has the one-thread history (`diag_spec.rs`), asked once
     // per batch: with it no hit asks.
-    let extend = match (ext_first, !state.diag_hash.is_spec()) {
-        (true, true) => extend_pairs_in::<true, true, N>,
-        (true, false) => extend_pairs_in::<true, false, N>,
-        (false, true) => extend_pairs_in::<false, true, N>,
-        (false, false) => extend_pairs_in::<false, false, N>,
+    let full_word = late_context && scan.word_length == scan.lut_word_length;
+    let ext_first = late_context && !full_word;
+    let extend = match (ext_first, full_word, !state.diag_hash.is_spec()) {
+        (true, _, true) => extend_pairs_in::<true, false, true, N>,
+        (true, _, false) => extend_pairs_in::<true, false, false, N>,
+        (false, true, true) => extend_pairs_in::<false, true, true, N>,
+        (false, true, false) => extend_pairs_in::<false, true, false, N>,
+        (false, false, true) => extend_pairs_in::<false, false, true, N>,
+        (false, false, false) => extend_pairs_in::<false, false, false, N>,
     };
     extend(
         scan,
@@ -191,13 +196,13 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     );
 }
 
-/// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
-/// `#[inline(never)]`: in one function the two forms shared one register allocation, and a change
+/// `extend_offset_pairs` in the form `EXT_FIRST`, `FULL_WORD` or neither (LOSAT_X_BNEXTFIRST, there).
+/// `#[inline(never)]`: in one function two forms shared one register allocation, and a change
 /// of one form's loop put values of the other's on the stack (callgrind, `-task blastn`: +1.1 %
 /// of the loop from a change of the trace's block alone); the call is one per batch.
 /// `HISTORY`: the table has the one-thread history, as every table at one thread (`diag_spec.rs`).
 #[inline(never)]
-fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
+fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     state: &mut PairExtendState<'_, N>,
@@ -254,13 +259,16 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         small_na_aligned_one_byte,
         ..
     } = scan;
-    // What the caller tested for `EXT_FIRST`, stated here for the compiler: that form's loop has no
-    // test of the small-query table, of the diagnostics or of the two word lengths per pair.
+    // What the caller tested for `EXT_FIRST` and `FULL_WORD`, stated here for the compiler: the
+    // loops of these forms have no test of the small-query table, of the diagnostics or of the two
+    // word lengths per pair.
     assert!(!EXT_FIRST || word_length > lut_word_length);
-    let small_na_word = if EXT_FIRST { &None } else { small_na_word };
-    let debug_enabled = !EXT_FIRST && debug_enabled;
-    let blastn_trace_enabled = !EXT_FIRST && blastn_trace_enabled;
-    let debug_window = if EXT_FIRST { None } else { debug_window };
+    assert!(!FULL_WORD || word_length == lut_word_length);
+    let late_context = EXT_FIRST || FULL_WORD;
+    let small_na_word = if late_context { &None } else { small_na_word };
+    let debug_enabled = !late_context && debug_enabled;
+    let blastn_trace_enabled = !late_context && blastn_trace_enabled;
+    let debug_window = if late_context { None } else { debug_window };
     // What the word extension of each pair reads (`word_extend_pair`, inline: its fields stay the
     // locals above).
     let word = WordExtend {
@@ -314,6 +322,10 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
     // (`word_extend_pair`: the query's sentinels stop it), so it gives the same words. The
     // small-query table's extension takes the context's bounds and keeps the order before the
     // switch, and so do the diagnostics that print or count a hit before its extension.
+    // With `FULL_WORD` the lookup hit is the word: no step before the ungapped extension reads the
+    // context (`type_of_word` returns at once, na_ungapped.c:531; the diagonal's steps read the
+    // offsets only), so a hit that its diagonal rejects or that waits for a second one does not
+    // look it up.
     //
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1139
     // (`s_BlastNaExtend`; the context is looked up later, in `s_BlastnDiagHashExtendInitialHit`
@@ -355,9 +367,14 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
             None
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
-        let context_idx = query_context_index.context_for_offset(q_off0);
-        let ctx = &query_contexts[context_idx];
-        let q_idx = context_idx as u32;
+        // (`FULL_WORD`: the first context stands in until the ungapped extension; nothing reads it.)
+        let mut context_idx = if FULL_WORD {
+            0
+        } else {
+            query_context_index.context_for_offset(q_off0)
+        };
+        let mut ctx = &query_contexts[context_idx];
+        let mut q_idx = context_idx as u32;
         let q_context_start = ctx.query_offset as usize;
         let q_context_end = q_context_start + ctx.len;
         let q_pos_usize = q_off0 - q_context_start;
@@ -378,7 +395,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
 
         // Skip only if sequences are too short for lut_word_length match
         // (word_length check happens in extension phase)
-        if q_off0 + lut_word_length > q_context_end {
+        if !FULL_WORD && q_off0 + lut_word_length > q_context_end {
             continue;
         }
 
@@ -741,6 +758,19 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
                 );
             }
             continue;
+        }
+
+        // EXPERIMENT (LOSAT_X_BNEXTFIRST): the context of a word that is extended. The test above
+        // of the word's end cannot fail: the table holds words of one context only.
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:728-730,897-899
+        if FULL_WORD {
+            context_idx = query_context_index.context_for_offset(q_off0);
+            ctx = &query_contexts[context_idx];
+            q_idx = context_idx as u32;
+            debug_assert!(
+                q_off0 + lut_word_length <= ctx.query_offset as usize + ctx.len
+                    && q_off0 >= ctx.query_offset as usize
+            );
         }
 
         // Now do ungapped extension from the adjusted position

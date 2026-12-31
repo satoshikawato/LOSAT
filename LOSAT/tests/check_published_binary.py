@@ -300,10 +300,12 @@ def run_fixtures(tree: Path, binary: Path, out: Path, jobs: int) -> tuple[str, l
     return ", ".join(f"{count} {key}" for key, count in sorted(totals.items())), failures
 
 
-def run_ci_regressions(tree: Path, binary: Path, out: Path, jobs: int) -> tuple[str, list[str]]:
-    """The gate of ci.yml for all programs (ci_fast_regressions.py): its last line and its failures."""
+def run_ci_regressions(tree: Path, binary: Path, out: Path, jobs: int, all_cases: bool = False) -> tuple[str, list[str]]:
+    """The gate of ci.yml for all programs (ci_fast_regressions.py), with `all_cases` the one of nightly.yml: its last line
+    and its failures."""
     run = subprocess.run([sys.executable, str(tree / "LOSAT/tests/ci_fast_regressions.py"), "--losat", str(binary),
-                          "--out", str(out), "--programs", "all", "--jobs", str(jobs)],
+                          "--out", str(out), "--programs", "all", "--jobs", str(jobs),
+                          *(["--all-cases"] if all_cases else [])],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = run.stdout.decode(errors="replace")
     (out / "ci_fast_regressions.log").write_text(text, encoding="utf-8")

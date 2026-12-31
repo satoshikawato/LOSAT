@@ -2,7 +2,7 @@ name: Python wheels
 
 # The wheels of pylosat (python/, the Python binding of the library API; plan
 # docs/losat_library_surface_plan.md §4.3, LIB-5): one abi3 wheel per platform, for CPython 3.10
-# and later, built as the native release binaries are (release-readiness-v020.yml, job
+# and later, built as the native release binaries are (release-candidate.yml, job
 # native-artifacts): on the same runner images, for their host targets, with Rust 1.92.0 and, by
 # python/Cargo.toml and python/.cargo/config.toml, LOSAT's release profile (panic = "unwind" aside)
 # and x86-64 rustflags. `maturin build` runs on the runner itself; `--auditwheel check` fails a wheel

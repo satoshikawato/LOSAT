@@ -17,6 +17,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use super::SeqDbError;
+use crate::utils::files_read::failed;
 
 /// The memory page of NCBI's mapping of a database file: 4 KiB, the page of the oracle platform
 /// (Linux x86-64) and the smallest of the systems NCBI BLAST+ runs on. NCBI maps a file whole
@@ -230,19 +231,21 @@ impl DbFile {
     /// Opens `path`, a file whose caller found it a regular file (`alias::exists`, as
     /// `isam::index_exists` does for both files of an ISAM), for reading: [`DbFile::open`] after
     /// its test, which the file then needs no second time. A file that cannot be opened is
-    /// [`SeqDbError::Open`], one whose first byte cannot be read [`SeqDbError::Map`].
+    /// [`SeqDbError::Open`], one whose first byte cannot be read [`SeqDbError::Map`]. The one
+    /// opening of a database's file, which records it for a session's call before its first read,
+    /// and marks the record where the system refuses the file, there or in a later read
+    /// (`utils::files_read`).
     pub(super) fn open_existing(path: &Path) -> Result<Self, SeqDbError> {
         let file = File::open(path).map_err(|source| SeqDbError::Open {
             path: path.to_path_buf(),
-            source,
+            source: failed(source),
         })?;
-        let len = file
-            .metadata()
-            .map_err(|source| SeqDbError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?
-            .len();
+        let len =
+            crate::utils::files_read::metadata_of(path, || file.metadata(), std::fs::Metadata::len)
+                .map_err(|source| SeqDbError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
         #[cfg(all(test, target_os = "linux"))]
         let file = refused_reads::handle(path, file);
         Self::opened(path, file, len)
@@ -267,7 +270,7 @@ impl DbFile {
                 .map_err(|source| SeqDbError::Map {
                     path: path.to_path_buf(),
                     len,
-                    source,
+                    source: failed(source),
                 })?;
         }
         Ok(opened)
@@ -358,7 +361,7 @@ impl DbFile {
         self.read_exact_at_impl(buf, offset)
             .map_err(|source| SeqDbError::Read {
                 path: self.path.clone(),
-                source,
+                source: failed(source),
             })
     }
 
@@ -373,7 +376,7 @@ impl DbFile {
             self.read_exact_at_impl(&mut buf[..held], offset)
                 .map_err(|source| SeqDbError::Read {
                     path: self.path.clone(),
-                    source,
+                    source: failed(source),
                 })?;
         }
         buf[held..].fill(0);

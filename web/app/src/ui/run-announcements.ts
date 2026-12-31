@@ -53,7 +53,8 @@ export function useRunAnnouncements(app: Readonly<Ref<AppState>>, results: Reado
       for (const runId of seen.keys()) if (!now.has(runId)) seen.delete(runId);
       for (const run of runs) {
         const { runId, number } = run.snapshot;
-        const before = seen.get(runId) ?? (started ? 'queued' : run.status);
+        // Those of a session file ended before they came: the message of the file tells them.
+        const before = seen.get(runId) ?? (started && !('opened' in run) ? 'queued' : run.status);
         seen.set(runId, run.status);
         if (before === run.status || isTerminal(before) || !isTerminal(run.status)) continue;
         if (run.status === 'failed') announce(unavailableMessage(run), 'alert');

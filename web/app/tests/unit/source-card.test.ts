@@ -25,7 +25,7 @@ async function card(program: 'blastn' | 'blastp', kinds: readonly SequenceKind[]
     check: { state: 'ok', records: kinds.length - excluded.length },
   } as unknown as DraftSource;
   const role = { mode: 'combined', paste: '', sources: [source] };
-  const html = await renderHtml(SourceCard, { draft: {}, state: { program, query: role, subject: role }, role: 'query', source, index: 0, subjectDatabase: {} });
+  const html = await renderHtml(SourceCard, { draft: {}, state: { program, query: role, subject: role, extra: { [program]: '' } }, role: 'query', source, index: 0, subjectDatabase: {} });
   return htmlShownText(html).replace(/\s+/g, ' ');
 }
 

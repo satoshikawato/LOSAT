@@ -2116,8 +2116,8 @@ fn the_prefetch_looks_up_the_sequences_with_hsps_once_per_run() {
     let mut none = hit_list(vec![(0, 1e-9), (1, 1e-8)], 1);
     none.as_mut().unwrap().hsplist_array[0].hsps.clear();
     assert_eq!(text(&database, &[None, none]), "");
-    let offset = "Error: [blastn] Error: Offset error at end of taxdb file.\n";
-    assert_eq!(text(&database, &[hit_list(vec![(1, 1e-9)], 1)]), offset);
+    let warned = crate::seqdb::taxdb::tests::short_btd_fixture("blastn");
+    assert_eq!(text(&database, &[hit_list(vec![(1, 1e-9)], 1)]), warned);
     // The same volume and taxid in a later batch.
     assert_eq!(
         text(&database, &[hit_list(vec![(0, 1e-9), (1, 1e-8)], 2)]),

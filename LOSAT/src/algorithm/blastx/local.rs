@@ -1715,8 +1715,8 @@ pub(super) fn open_search_database<'o>(
     outfmts: impl Iterator<Item = &'o [u8]> + Clone,
 ) -> Result<BlastxDatabase> {
     let program = args.program();
-    let (keeps_scope, separate_xml2) =
-        crate::report::db_subject::FormatThrow::scope_flags(outfmts.clone().next());
+    let keeps_scope =
+        crate::report::db_subject::FormatThrow::first_keeps_scope(outfmts.clone().next());
     let database = BlastxDatabase::open_held(
         held,
         name,
@@ -1733,7 +1733,6 @@ pub(super) fn open_search_database<'o>(
     .showing_gis(args.show_gis)
     .keeping_scope(
         keeps_scope,
-        separate_xml2,
         crate::report::db_subject::FormatThrow::record_keeps_scope(outfmts),
     );
     // RPSTBLASTN: each batch's `EffectiveSearchSpace` option is its last search unit's own
@@ -1817,17 +1816,17 @@ fn search_database(
             .map_or(args.num_threads, |options| options.num_threads),
         outputs.formats.iter().map(|format| format.outfmt),
     )?;
-    let searched = search_opened_database(
-        args,
-        queries,
-        &database,
-        (&choices, resolved),
-        query_range,
-        archive,
-        outputs,
-    );
-    held.give_back(database);
-    searched
+    held.search_opened(database, |database| {
+        search_opened_database(
+            args,
+            queries,
+            database,
+            (&choices, resolved),
+            query_range,
+            archive,
+            outputs,
+        )
+    })
 }
 
 /// `search_database` from the opened database `database` on.

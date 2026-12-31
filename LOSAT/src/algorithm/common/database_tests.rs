@@ -2451,16 +2451,6 @@ fn taxonomy_texts_need_a_tax_id_that_a_load_looks_up() {
     };
     assert!(!unknown.differ(&plain, &holder));
     assert!(unknown.differ(&taxed, &taxed_holder));
-    let error = |taxid| LookupTexts {
-        offset_error_taxid: Some(taxid),
-        ..LookupTexts::default()
-    };
-    assert!(error(100_003).differ(&plain, &taxed_holder));
-    assert!(error(100_001).differ(&taxed, &holder));
-    // Another tax id of the error's slot (`100_001 + 256`) differs only under a taxonomy cache
-    // collision (`PrefetchLookups::differ`).
-    assert!(!error(100_001 + 256).differ(&taxed, &holder));
-    assert!(!error(100_004).differ(&taxed, &taxed_holder));
     assert!(!LookupTexts::default().differ(&taxed, &taxed_holder));
 }
 

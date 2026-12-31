@@ -7,12 +7,13 @@ import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordIds, recordKeys, type MessagePlace
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
+import { SessionFile } from '../../src/application/session-file';
 import { archiveOf, formatProblem, formatSourceOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../../src/application/sequence-files';
 import { Store } from '../../src/application/store';
 import type { ExtractionRegion } from '../../src/domain/extraction';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
-import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
+import { commandWords, ncbiCommandWords, shellWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
 import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
@@ -665,15 +666,15 @@ describe('commandInputsNote', () => {
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBeUndefined();
     // REV-NCBICMD3 N4: names that are one where case is ignored (Unicode's caseless match: ß is ss) are said as they are.
     expect(ncbiInputsNote(argv('X.fa', 'x.fa'), two)).toBe('The query X.fa and the subject x.fa are two files of one name where case is ignored: copy the subject x.fa to x_1.fa first.');
-    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe('The query ß.fa and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.');
+    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe("The query 'ß.fa' and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.");
     // REV-NCBICMD6 F1: names that are one because the dots and spaces at a name's end are dropped are said with that reason,
     // and with both reasons where they also differ in case; not "where case is ignored", which is false for them.
     expect(ncbiInputsNote(argv('x.fa', 'x.fa.'), two)).toBe(`The query x.fa and the subject x.fa. are two files of one name ${atEnd}: copy the subject x.fa. to x.fa_1. first.`);
-    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject x.fa  are two files of one name ${atEnd}: copy the subject x.fa  to x_1.fa  first.`);
-    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query x.fa. . and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject 'x.fa ' are two files of one name ${atEnd}: copy the subject 'x.fa ' to 'x_1.fa ' first.`);
+    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query 'x.fa. .' and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
     expect(ncbiInputsNote(argv('X.fa', 'x.fa.'), two)).toBe(`The query X.fa and the subject x.fa. are two files of one name ${inBoth}: copy the subject x.fa. to x.fa_1. first.`);
     // One name in two Unicode forms (é composed, and e with its accent) looks the same: the sentence of one name.
-    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject cafe\u0301.fa to cafe\u0301_1.fa first.');
+    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe("The query and the subject are two files of one name: copy the subject 'cafe\u0301.fa' to 'cafe\u0301_1.fa' first.");
     // Two compressed files of one name: the role says which goes to which name.
     // Two compressed files of one name: LOSAT reads them as they are and needs the copy alone.
     expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toBe(
@@ -686,9 +687,9 @@ describe('commandInputsNote', () => {
   // one character to one (`ß` is not `SS` there) and keeps Unicode's two forms of a letter apart (`é`, and `e` with its
   // accent U+0301): each pair below is two files on Windows, though the page copies them as one name.
   it.each([
-    ['ß.fa ', 'SS.fa', `The query ß.fa  and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
-    ['ß.fa', 'ss.fa.', `The query ß.fa and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
-    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query caf\u00e9.fa and the subject cafe\u0301.fa. are two files of one name ${atEnd}: copy the subject cafe\u0301.fa. to cafe\u0301.fa_1. first.`],
+    ['ß.fa ', 'SS.fa', `The query 'ß.fa ' and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
+    ['ß.fa', 'ss.fa.', `The query 'ß.fa' and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
+    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query 'caf\u00e9.fa' and the subject 'cafe\u0301.fa.' are two files of one name ${atEnd}: copy the subject 'cafe\u0301.fa.' to 'cafe\u0301.fa_1.' first.`],
   ])('does not say that Windows takes %j and %j for one name', (query, subject, said) => {
     expect(ncbiInputsNote(argv(query, subject), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } })).toBe(said);
   });
@@ -714,6 +715,22 @@ describe('commandInputsNote', () => {
     // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
     const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];
     expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes a file named results: copy the -in_pssm file results to results_1 first.');
+  });
+
+  // A name with a space, a quote or a letter that a shell needs quoted is in quotes in every sentence, as the commands write
+  // it: a space at a name's end was not seen in "copy the subject x.fa  to x_1.fa  first.".
+  it('writes each file name as the commands write it', () => {
+    const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    const spaced = argv('x.fa', 'x.fa ');
+    expect(shellWords(commandWords(spaced, 0, undefined, two))).toContain("-subject 'x_1.fa '");
+    expect(ncbiInputsNote(spaced, two)).toContain("copy the subject 'x.fa ' to 'x_1.fa ' first.");
+    expect(ncbiInputsNote(argv('my q.fa.gz', "5'.fa.zst"), { query: { plainName: 'my q.fa' }, subject: { plainName: "5'.fa" } })).toBe(
+      "NCBI BLAST+ does not read compressed files: decompress 'my q.fa.gz' to 'my q.fa' and '5'\\''.fa.zst' to '5'\\''.fa' first.",
+    );
+    expect(ncbiInputsNote(files('results ', 's.fa'), {}, CUSTOM_OUTPUT)).toBe(
+      "Both commands write a file named 'results ': copy the query file 'results ' to 'results _1' first.",
+    );
   });
 
   // REV-NCBICMD3 SF2: the steps of one line, made in one folder in their order, leave each command its own files.
@@ -991,7 +1008,7 @@ describe('archiveOf', () => {
 
   // blast_formatter refuses a PHI-BLAST search's -outfmt 11 (WUX-WEB-PHI), which stays an output of the run as written.
   it("says that blast_formatter cannot read a PHI-BLAST search's archive, stored or lost; its file is served as 11", () => {
-    const unreadable = { unreadable: PHI_WHY.slice(0, -1) };
+    const unreadable = { unreadable: PHI_WHY.slice(0, -1), remedy: 'run the search again with that -outfmt in Additional options (psiblast writes no 8, 9 or 12 for a PHI-BLAST search)' };
     for (const argv of [PHI_ARGV, ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern=p.pat']]) {
       const phi = view({ argv });
       expect(archiveOf(phi)).toEqual(unreadable);
@@ -1010,6 +1027,21 @@ describe('archiveOf', () => {
     const psi = view({ argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-num_iterations', '2'] });
     expect(archiveOf(psi)).toEqual({ output: ARCHIVE_STREAM });
     expect(formatProblem(psi, '5')).toBeUndefined();
+  });
+
+  // A session file only names the database of a run (domain/saved-session-runs.ts), and the archive has no letters of it.
+  it('says that a run opened from a session file is without its database; its file is served as 11', () => {
+    const searched = view();
+    const database = { name: 'mydb/nr', kind: 'protein', fileCount: 1, totalBytes: 9, files: [], taxdb: false, sqlite: false } as const;
+    const inSession: RunView = { ...searched, snapshot: { ...searched.snapshot, number: 3, database } };
+    const opened: RunView = { ...searched, snapshot: { ...searched.snapshot, number: 3, database: { ...database, notHeld: true } } };
+    expect(formatProblem(inSession, '5')).toBeUndefined();
+    expect(['0', '6', '7', '11'].map((value) => formatProblem(opened, value))).toEqual([undefined, undefined, undefined, undefined]);
+    expect(formatSourceOf(opened, '11')).toEqual({ output: ARCHIVE_STREAM });
+    expect(archiveProblemParts(formatProblem(opened, '5')!, opened).map((part) => part.text).join('')).toBe(
+      'Other formats cannot be made from this run: blast_formatter needs the files of the database, and run 3 was opened from a session file, which does not have those of mydb/nr. ' +
+        'To get another format, run the search again (Edit Search asks for the database).',
+    );
   });
 
   it('gives none for a run that is not a completed search with a result', () => {
@@ -1724,6 +1756,9 @@ describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECIS
   });
 });
 
+/** "Save session" and "Open session…" of the panel, which these tests do not use. */
+const noSession = () => new SessionFile(() => Promise.reject(new Error('not used')));
+
 describe('what a run read otherwise than its record tables (ResultsPanel)', () => {
   // Review 2 of WPUB-DB-READ (2026-12-26): each draw of the panel compared all records of a role up to four times.
   it('is told for each role from one pass over its records', async () => {
@@ -1754,7 +1789,7 @@ describe('what a run read otherwise than its record tables (ResultsPanel)', () =
     await results.open('r1');
     // The chosen HSP's alignment is read by now: a panel measures the page at each change of the results.
     await settle();
-    const props = { coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), marks: NO_MARKS, runs: [view] };
+    const props = { session: noSession(), coordinator: { state: runs } as unknown as Coordinator, results, files: pageFiles(), marks: NO_MARKS, runs: [view] };
     // Its setup listens to the document.
     vi.stubGlobal('document', new EventTarget());
     const { state, stop } = runSetup<{ readonly readDiffs: typeof said; view: string }>(ResultsPanel, () => props);
@@ -1786,7 +1821,7 @@ describe("the Run select's options (ResultsPanel)", () => {
     const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
     // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
     const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
-    const html = await renderHtml(ResultsPanel, { coordinator, results, files: pageFiles(), runs, marks: NO_MARKS });
+    const html = await renderHtml(ResultsPanel, { coordinator, results, files: pageFiles(), session: noSession(), runs, marks: NO_MARKS });
     expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');

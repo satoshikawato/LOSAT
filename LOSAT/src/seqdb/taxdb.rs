@@ -316,13 +316,14 @@ impl TaxDb {
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:154-161
         // NCBI takes the index's length from the file system before it maps the index: a short
         // index is missing even where it does not open.
-        let index_len = std::fs::metadata(&index_path)
-            .map_err(|source| SeqDbError::Io {
-                path: index_path.clone(),
-                source,
-            })?
-            .len();
-        if index_len < HEADER_LEN + ENTRY_LEN {
+        let index_len =
+            crate::utils::mapped_file::regular_file_len(&index_path).map_err(|source| {
+                SeqDbError::Io {
+                    path: index_path.clone(),
+                    source,
+                }
+            })?;
+        if index_len.is_none_or(|len| len < HEADER_LEN + ENTRY_LEN) {
             return missing(Vec::new());
         }
         let index = DbFile::open(&index_path).map_err(throws_at_every_lookup)?;

@@ -1249,8 +1249,7 @@ export class SearchDraft {
     this.cancelFetch(role);
     this.updateRole(role, (draft) => ({ ...draft, paste: text }));
     this.set({ message: undefined });
-    // A box of spaces and line ends has no input, as an empty one: it would take the place of a search strategy file's.
-    if (text.trim() === '' || accessionLines(text) !== undefined) {
+    if (text === '' || accessionLines(text) !== undefined) {
       this.dropSource(role, PASTE_KEY);
       return;
     }
@@ -2445,6 +2444,8 @@ export class SearchDraft {
     if (result.ok && strategy !== undefined) {
       this.searchedStrategies.add(strategy);
       this.set({ editedStrategies: Object.freeze({ ...this.state.get().editedStrategies, [program]: undefined }) });
+      // The file can have been removed while the search was being started: then the form's own program reads from now on.
+      this.readAsInForce();
     }
     return result;
   }
@@ -2723,7 +2724,7 @@ export class SearchDraft {
     const label = role === 'query' ? 'Query' : 'Subject';
     const accessions = this.accessionProblem(role);
     if (accessions !== undefined) return { message: accessions, short: accessions };
-    if (draft.sources.length === 0) {
+    if (this.ownSources(role).length === 0) {
       if (this.giver(role) === 'strategy') return undefined;
       const strategy = this.strategyProblem();
       if (strategy !== undefined) return { ...strategy, short: strategy.message };
@@ -3119,7 +3120,8 @@ export class SearchDraft {
    * Reads the input of a source again when the reader that an index of it used (`reader`) is no longer the reader in
    * force: the program or the data loaders changed while it was read, and what that reader found (its records or its
    * refusal) is not what the run's reader finds. The name, the first lines and the lead of the first read stay with the
-   * source; the data layer's source (`sourceId`) is read again, or added again if the first read could not add it.
+   * source; the data layer's source (`sourceId`) is read again, or added again if the first read could not add it. Where the source
+   * has kept its table for the reader in force, that one comes back (`reindex`), with the region that was chosen on it.
    */
   private readAgain(
     role: InputRole,
@@ -3136,8 +3138,10 @@ export class SearchDraft {
       ...(head === undefined ? {} : { head }),
       ...(lead === undefined ? {} : { lead }),
     }));
+    const parser = this.parserOf(role);
+    if (this.role(role).sources.find((source) => source.key === key)?.tables?.[parser] !== undefined) this.reindex(role, key, parser);
     // The new index holds the data layer's source before this one lets it go (its holder is set synchronously).
-    this.track(this.index(role, key, file, sourceId));
+    else this.track(this.index(role, key, file, sourceId));
     return true;
   }
 
@@ -3343,6 +3347,17 @@ export class SearchDraft {
   }
 
   /**
+   * The sources of the form that the next search can take. A box of spaces and line ends alone is an input without records, as on
+   * the command line, but it does not take the place of what a search strategy file supplies for the role.
+   */
+  ownSources(role: InputRole): readonly DraftSource[] {
+    const { paste, sources } = this.role(role);
+    const supply = this.supply();
+    const supplies = supply?.[role] !== undefined || (role === 'subject' && supply !== undefined && supply.databases.length > 0);
+    return supplies && paste.trim() === '' && sources.every(({ key }) => key === PASTE_KEY) ? [] : sources;
+  }
+
+  /**
    * Who gives the next search the input of a role; undefined while nothing does. The one statement of it: what the form says of
    * the search strategy file, the argv (`supplied`) and the run (`RunSnapshot.supplied`) follow it. An input of the form comes
    * before the file's. A database of the file is the one of exactly that name in the files chosen; with a list or a mask of the
@@ -3357,7 +3372,7 @@ export class SearchDraft {
       const files = database.selected === databaseOf(supply) && !this.parameters().some(([flag]) => ALL_DB_FILTER_FLAGS.has(flag));
       return files ? 'strategy' : 'database';
     }
-    if (this.role(role).sources.length > 0 || this.role(role).paste.trim() !== '') return 'sequences';
+    if (this.ownSources(role).length > 0 || this.role(role).paste.trim() !== '') return 'sequences';
     return supply?.[role] === undefined ? undefined : 'strategy';
   }
 

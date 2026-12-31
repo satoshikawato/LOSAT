@@ -461,6 +461,29 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       asked.mockRestore();
     }, 60_000);
 
+    it('keeps the range of a run whose subject is still being read as the program of a wrong file', async () => {
+      await form('blastx.sub', 'tblastx');
+      draft.setPaste('subject', PROTEIN);
+      await draft.idle();
+      draft.setRegion('subject', { start: '10', stop: '55' });
+      const { snapshot } = await run();
+      await edit(snapshot);
+      const real = session.data.indexSource;
+      let go = () => {};
+      const slow = new Promise<void>((resolve) => (go = resolve));
+      const index = vi.spyOn(session.data, 'indexSource').mockImplementation(async (...args) => {
+        if (args[1].role === 'subject' && args[1].program === 'tblastx') await slow;
+        return real.apply(session.data, args);
+      });
+      draft.setStrategy(new DiskFile('gone.ss', undefined));
+      await until(() => index.mock.calls.length > 0, 5_000);
+      draft.setStrategy(another());
+      go();
+      await draft.idle();
+      expect([subjects(), draft.region('subject')]).toEqual([[['ready', [60], 'ok']], { start: '10', stop: '55' }]);
+      index.mockRestore();
+    }, 60_000);
+
     it('checks an input again whose check ends then', async () => {
       await form('blastx.sub', 'tblastx');
       const real = session.data.checkInput;
@@ -536,6 +559,26 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       await draft.idle();
       expect(subject()).toEqual([[40], undefined]);
     }
+  }, 60_000);
+
+  it('reads the sequences as its own program does once the file is removed while a search is being started', async () => {
+    await form('blastx.sub', 'tblastx');
+    draft.setPaste('subject', PROTEIN);
+    const { snapshot } = await run();
+    await edit(snapshot);
+    const real = session.coordinator.enqueueAll.bind(session.coordinator);
+    let go = () => {};
+    const slow = new Promise<void>((resolve) => (go = resolve));
+    const queue = vi.spyOn(session.coordinator, 'enqueueAll').mockImplementation(async (...args) => slow.then(() => real(...args)));
+    const press = draft.submit();
+    await until(() => queue.mock.calls.length > 0, 5_000);
+    draft.setStrategy(undefined);
+    await draft.idle();
+    go();
+    expect(await press).toMatchObject({ ok: true });
+    await draft.idle();
+    expect(Array.from(draft.state.get().subject.sources[0]!.base!.records.lengths)).toEqual([40]);
+    queue.mockRestore();
   }, 60_000);
 
   it('asks for the subject that a run searched, not for the database that its strategy file names', async () => {
@@ -796,12 +839,32 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     expect(Array.from(draft.state.get().subject.sources[0]!.base!.records.lengths)).toEqual([40]);
   });
 
-  it('takes a box of spaces and line ends as an empty one', async () => {
+  it('searches what the file supplies beside a box of spaces and line ends, which is an input without records where it supplies nothing', async () => {
+    const card = async (role: 'query' | 'subject') =>
+      (await renderHtml(InputPanel, { draft, state: draft.state.get(), role, subjectDatabase: { state: new Store({ status: 'idle' }), runs: session.coordinator.state } })).includes(`${role}-source-0`);
     await form('blastn.sub');
     draft.setPaste('query', ' \n');
+    draft.setPaste('subject', '\n\n');
     await draft.idle();
-    expect([draft.state.get().query.sources, draft.giver('query'), draft.readiness()]).toEqual([[], 'strategy', undefined]);
-  });
+    expect([draft.supplied(), draft.readiness(), draft.runCount(), await card('query'), await card('subject')]).toEqual([['query', 'subject'], undefined, 1, false, false]);
+    const { snapshot, rows } = await run();
+    expect([snapshot.argv, snapshot.query.records.count]).toEqual([['blastn', '-outfmt', '6', '-import_search_strategy', 's.ss'], 2]);
+    expect(rows[0]).toMatch(/^lcl\|Query_1\tsn1\t/);
+    // A file that names a database supplies the subject too.
+    draft.setStrategy(strategyFile('blastn.db'));
+    await draft.idle();
+    expect([draft.state.get().subjectSource, draft.giver('subject')]).toEqual(['database', undefined]);
+    draft.setSubjectSource('fasta');
+    await draft.idle();
+    expect([draft.readiness(), await card('subject')]).toEqual([`${NAMES}. To search it, choose Database, or add the subject sequences.`, false]);
+    // Without the file the box is what it is on the command line.
+    draft.setExtra('');
+    draft.setPaste('subject', OWN);
+    await draft.idle();
+    expect([draft.giver('query'), draft.readiness(), await card('query')]).toEqual(['sequences', undefined, true]);
+    const own = await run();
+    expect([own.snapshot.query.records.count, own.rows]).toEqual([0, ['']]);
+  }, 60_000);
 
   /** The text of the part of a drawn component that has this test ID; undefined where it is not drawn. */
   function shownIn(html: string, testid: string): string | undefined {

@@ -208,6 +208,11 @@ const fetchHelp = computed(() => {
   );
 });
 
+/** The inputs that have a card: not a box of spaces, where the search strategy file's input is searched. */
+const shownSources = computed(() => {
+  void props.state;
+  return props.draft.ownSources(props.role);
+});
 const readySources = computed(() => roleState.value.sources.filter((source) => source.status === 'ready'));
 /** The Subject FASTA that `Make database` is offered for: on its card for one input, under the cards for several (Combined). */
 const databaseOffer = computed(() => (props.role === 'subject' ? subjectForDatabase(props.state) : undefined));
@@ -988,9 +993,9 @@ function onDrop(event: DragEvent): void {
       </div>
     </div>
 
-    <ul v-if="roleState.sources.length > 0" ref="sourceItems" class="sources">
+    <ul v-if="shownSources.length > 0" ref="sourceItems" class="sources">
       <SourceCard
-        v-for="source in roleState.sources"
+        v-for="source in shownSources"
         :key="source.key"
         :draft="draft"
         :state="state"

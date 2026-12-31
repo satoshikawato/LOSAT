@@ -144,7 +144,7 @@ export function createApp(options: AppOptions = {}): App {
     engine,
     answers,
     data,
-    enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    enqueueAll: (requests, signal) => coordinator.enqueueAll(requests, signal),
     runInput: (revisionIds) => coordinator.runInput(revisionIds),
     digest: sha256Hex,
     fetcher: new BrowserAccessionFetcher(),

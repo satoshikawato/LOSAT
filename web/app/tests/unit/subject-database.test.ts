@@ -241,7 +241,7 @@ describe('Make database: the makeblastdb request', () => {
       ctx.draft.addFiles('subject', [given]);
       await ctx.draft.idle();
       expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ status: 'failed', tooLarge: true, name: given.name });
-      expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
+      expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', excludedKeys: new Set() }] });
       expect(await ctx.service.make()).toBe(true);
       expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', given.name, '-dbtype', 'prot']);
       expect(ctx.requests[0]!.directory).toEqual([await chosen(given)]);
@@ -266,7 +266,7 @@ describe('Make database: the makeblastdb request', () => {
       ctx.draft.addFiles('subject', [given]);
       await ctx.draft.idle();
       expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ status: 'ready', check: { state: 'error', tooLarge: true } });
-      expect(offerOf(ctx)).toMatchObject({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
+      expect(offerOf(ctx)).toMatchObject({ kind: 'protein', sources: [{ key: 'file-1', excludedKeys: new Set() }] });
       expect(await ctx.service.make()).toBe(true);
       expect(ctx.requests[0]!.directory).toEqual([await chosen(given, blockMiB)]);
       expect(ctx.draft.state.get().subjectSource).toBe('database');
@@ -507,12 +507,14 @@ describe('Make database: the hand-over', () => {
       (ctx) => ctx.draft.setProgram('tblastn'),
       (ctx) => ctx.draft.addFiles('subject', [new File([PROTEIN], 'b.fa')]),
       (ctx) => ctx.draft.setSubjectSource('database'),
+      (ctx) => ctx.draft.setIncluded('subject', 'file-1', [0], false),
+      (ctx) => ctx.draft.setPaste('subject', '>new\nMKVL\n'),
     ];
     for (const change of changes) {
       // While the input is read, and while the coordinator checks the request.
       for (const requests of [0, 1]) {
         const ctx = setup();
-        await subjectOf(ctx, 'blastp', [new File([PROTEIN], 'a.fa')]);
+        await subjectOf(ctx, 'blastp', change === changes.at(-1) ? PROTEIN : [new File([`${PROTEIN}>b\nMKVL\n`], 'a.fa')]);
         if (requests === 1) ctx.hooks.onEnqueue = () => change(ctx);
         const making = ctx.service.make();
         if (requests === 0) change(ctx);

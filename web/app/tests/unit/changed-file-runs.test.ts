@@ -2,6 +2,7 @@
 import { gzipSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
 import { subjectForDatabase } from '../../src/application/draft';
+import { SubjectDatabase } from '../../src/application/subject-database';
 import { uncheckedFilesMessage } from '../../src/domain/chosen-file';
 import { InputMemoryError } from '../../src/ports/data';
 import type { SearchSettingsState } from '../../src/application/search-settings';
@@ -230,6 +231,203 @@ it('Edit Search keeps a file that was not read in time where the run only names 
   expect(await editing).toBe(true);
   expect(form.sources('subject').map(({ file }) => file)).toEqual([share]);
   expect(message(form)).toBeUndefined();
+});
+
+it('Edit Search tells a file that was not searched from one of the same name that was not read in time', async () => {
+  const limits = timeLimits();
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  form.draft.setPaste('subject', S);
+  await form.draft.idle();
+  const [first] = await form.search();
+  const text = `${S}>t\nACGTACGTAC\n`;
+  form.draft.setPaste('subject', text);
+  await form.draft.idle();
+  await form.search();
+  form.draft.setPaste('subject', '');
+  const share = new DiskFile(text, 's.fa');
+  form.draft.addFiles('subject', [share, new File(['>n\nACGTACG\n'], 's.fa')]);
+  await form.draft.idle();
+  share.hold = new Promise(() => undefined);
+  const editing = form.files.edit(first!);
+  await vi.waitFor(() => expect(share.streams).toBe(1));
+  limits[0]!.pass();
+  await vi.waitFor(() => expect(form.files.state.get().question).toBeDefined());
+  expect(form.files.state.get().question!.text).toBe(
+    'The subject (s.fa) in the form has not been searched. The file s.fa could not be read in time to know whether a run searched it. This cannot be undone.',
+  );
+  form.files.answer(false);
+  expect(await editing).toBe(false);
+});
+
+it('Cancel of an Edit Search ends its reading, and none begins again for a form that changed meanwhile', async () => {
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  const share = new DiskFile(gzipSync(S), 'share.fa.gz');
+  form.draft.addFiles('subject', [share]);
+  await form.draft.idle();
+  const [run] = await form.search();
+  const [before, stopped] = [share.streams, share.stopped];
+  share.hold = new Promise(() => undefined);
+  const builds = vi.spyOn(form.data, 'buildRunInput');
+  const editing = form.files.edit(run!);
+  await vi.waitFor(() => expect(share.streams).toBe(before + 1));
+  form.draft.setPaste('query', `${Q}>new\nACGTTTTT\n`);
+  form.files.cancelEdit();
+  expect(await editing).toBe(false);
+  await vi.waitFor(() => expect(share.stopped).toBe(stopped + 1));
+  const built = builds.mock.calls.length;
+  await form.draft.idle();
+  await settle();
+  expect([share.streams, builds.mock.calls.length]).toEqual([before + 1, built]);
+});
+
+/** A form that searches with the search strategy file `file`, whose words the fake engine takes. */
+async function strategyForm(file: File): Promise<SettingsForm> {
+  const form = settingsForm({ validate: () => ({ ok: true }) as never });
+  form.draft.setPaste('query', Q);
+  form.draft.setPaste('subject', S);
+  form.draft.setExtra('-import_search_strategy s.ss');
+  form.draft.setStrategy(file);
+  await form.draft.idle();
+  return form;
+}
+
+it.each([
+  [
+    'a FASTA file that was searched',
+    async (share: DiskFile) => {
+      const form = settingsForm();
+      form.draft.setPaste('query', Q);
+      form.draft.addFiles('subject', [share]);
+      await form.draft.idle();
+      await runEnd(form.coordinator, await press(form));
+      return form;
+    },
+    (form: SettingsForm) => {
+      form.draft.removeSource('subject', form.sources('subject')[0]!.key);
+      form.draft.setPaste('subject', S);
+    },
+  ],
+  [
+    'a search strategy file',
+    strategyForm,
+    (form: SettingsForm) => {
+      form.draft.setExtra('');
+      form.draft.setStrategy(undefined);
+    },
+  ],
+] as const)('on a share that does not answer, a search with %s starts at once and waits at its end, until Cancel', async (_name, open, letGo) => {
+  const share = new DiskFile(S, 'share');
+  const form = await open(share);
+  share.hold = new Promise(() => undefined);
+  const hung = await press(form);
+  await vi.waitFor(() => expect(form.coordinator.state.get().runs.at(-1)!.record).toMatchObject({ fileWait: { from: expect.any(Number) as number } }));
+  expect(share.streams).toBe(1);
+  form.coordinator.cancel(hung);
+  expect((await runEnd(form.coordinator, hung)).status).toBe('cancelled');
+  await vi.waitFor(() => expect(share.stopped).toBe(1));
+  letGo(form);
+  await form.draft.idle();
+  expect((await runEnd(form.coordinator, await press(form))).status).toBe('completed');
+});
+
+it('a search strategy file is compared with the disk beside its run: one failed reading says nothing, two are told, a changed file ends the run', async () => {
+  const disk = new DiskFile('strategy text', 's.ss');
+  const form = await strategyForm(disk);
+  disk.busy = 1;
+  const kept = await runEnd(form.coordinator, await press(form));
+  expect([kept.status, kept.record.uncheckedFiles, disk.streams]).toEqual(['completed', undefined, 2]);
+  disk.busy = 2;
+  const unread = await runEnd(form.coordinator, await press(form));
+  expect([unread.status, unread.record.uncheckedFiles]).toEqual(['completed', ['s.ss']]);
+  for (const change of [() => (disk.now = 'strategy texts'), () => ((disk.now = 'Strategy text'), undefined), () => (disk.refuse = true)]) {
+    change();
+    const ended = await runEnd(form.coordinator, await press(form));
+    expect([ended.status, ended.record.error]).toEqual(['failed', 'The file s.ss was changed, moved or deleted after it was chosen. Choose it again.']);
+  }
+  // The searches of one press share the reading.
+  Object.assign(disk, { refuse: false, now: 'strategy text' });
+  form.draft.addFiles('subject', [new File([S], 't.fa')]);
+  form.draft.setMode('subject', 'separate');
+  await form.draft.idle();
+  const before = disk.streams;
+  const group = await form.draft.submit();
+  expect(group.runIds).toHaveLength(2);
+  for (const runId of group.runIds!) expect((await runEnd(form.coordinator, runId)).status).toBe('completed');
+  expect(disk.streams).toBe(before + 1);
+});
+
+it('Edit Search gives back the copy of a search strategy file that was not read in time, and says so, and that of a changed one', async () => {
+  const limits = timeLimits();
+  const disk = new DiskFile('strategy text', 's.ss');
+  const form = await strategyForm(disk);
+  const [run] = await form.search();
+  const copy = form.draft.state.get().strategies.blastn;
+  // The one on the disk stays the user's.
+  expect(await form.files.edit(run!)).toBe(true);
+  expect(message(form)).toBeUndefined();
+  const before = disk.streams;
+  await form.search();
+  expect(disk.streams).toBe(before + 1);
+  disk.hold = new Promise(() => undefined);
+  const editing = form.files.edit(run!);
+  await vi.waitFor(() => expect(disk.streams).toBe(before + 2));
+  limits.at(-1)!.pass();
+  expect(await editing).toBe(true);
+  expect(message(form)).toEqual({
+    kind: 'info',
+    from: 'run',
+    text: 'Loaded Run 1. The file s.ss could not be read in time, so the search strategy file is now the copy that Run 1 searched. To use the file on the disk, choose it again.',
+    notApplied: [],
+  });
+  expect(form.draft.state.get().strategies.blastn).toBe(copy);
+  // No later search asks that disk.
+  await form.search();
+  expect(disk.streams).toBe(before + 2);
+  form.files.given([], []);
+  expect(message(form)).toBeDefined();
+  disk.hold = undefined;
+  form.draft.setStrategy(disk);
+  form.files.given([], []);
+  expect(message(form)).toBeUndefined();
+  await form.draft.idle();
+  disk.now = 'another text!';
+  expect(await form.files.edit(run!)).toBe(true);
+  expect(message(form)).toBeUndefined();
+  expect((await form.search()).at(-1)!.strategy).toEqual(run!.strategy);
+});
+
+it.each([0, 100])('"Make database" goes on when the program changes to another one of the same kind %i ms after the press', async (after) => {
+  const form = settingsForm();
+  form.draft.setProgram('blastp');
+  form.draft.addFiles('subject', [new File(['>p1\nMKVLAAGIVGLLLAAACSSQ\n>p2\nMKVLAAGIVGLLL\n'], 's.fa')]);
+  await form.draft.idle();
+  form.draft.setIncluded('subject', form.sources('subject')[0]!.key, [1], false);
+  await form.draft.idle();
+  const slow = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const validate = form.engine.validateTool!.bind(form.engine);
+  form.engine.validateTool = async (argv) => (await slow(200), validate(argv));
+  const check = form.data.checkInput.bind(form.data);
+  vi.spyOn(form.data, 'checkInput').mockImplementation(async (reader, ids) => (await slow(600), check(reader, ids)));
+  const { draft, coordinator, engine } = form;
+  const service = new SubjectDatabase({
+    draft,
+    runs: coordinator.state,
+    describeTool: (tool) => engine.describeTool(tool),
+    enqueueTool: (request, onQueued, wanted) => coordinator.enqueueTool(request, onQueued, wanted),
+    cancel: (runId) => coordinator.cancel(runId),
+    madeDatabase: (runId) => coordinator.madeDatabase(runId),
+    readToolOutputPreview: (runId, key, max) => coordinator.readToolOutputPreview(runId, key, max),
+  });
+  const making = service.make();
+  await slow(after);
+  draft.setProgram('psiblast');
+  // Offered to nobody while it is checked, and still there.
+  expect(subjectForDatabase(draft.state.get())).toBeUndefined();
+  expect(await making).toBe(true);
+  expect(coordinator.state.get().runs.map(({ status }) => status)).toEqual(['completed']);
+  expect(draft.state.get()).toMatchObject({ program: 'psiblast', subjectSource: 'database', database: { madeBy: 1 } });
 });
 
 it('an empty file after another one that got records after it was chosen', async () => {

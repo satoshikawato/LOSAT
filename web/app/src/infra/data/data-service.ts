@@ -131,6 +131,13 @@ export interface DataServiceDeps {
   readonly maxInputBytes?: number;
 }
 
+/** The marks of a copy of a file that the page holds; undefined where there was no memory for the reading. */
+async function marksOf(copy: Blob, blockBytes: number, signal: AbortSignal | undefined): Promise<FileBlocks | undefined> {
+  const source = new SourceFile(new File([copy], ''), blockBytes, true);
+  await source.compared(compareHere, signal);
+  return source.allBlocks;
+}
+
 /** What the scan of a compressed source found while it was inflated (addSource), until indexSource takes it. */
 interface FirstScan {
   readonly reader: FastaReader;
@@ -448,7 +455,10 @@ export class DataService implements DataGateway {
     return source.allBlocks;
   }
 
-  async compareFile(file: File, { blockBytes, marks }: FileBlocks, signal?: AbortSignal): Promise<readonly string[]> {
+  async compareFile(file: File, read: FileBlocks | Blob, signal?: AbortSignal): Promise<readonly string[]> {
+    const blocks = read instanceof Blob ? await marksOf(read, this.chunkBytes, signal) : read;
+    if (blocks === undefined) return [file.name];
+    const { blockBytes, marks } = blocks;
     return (await new SourceFile(file, blockBytes, true, marks).compared(this.compare, signal)) ? [] : [file.name];
   }
 

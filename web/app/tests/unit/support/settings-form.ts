@@ -75,7 +75,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
   const draft = new SearchDraft({
     engine,
     data,
-    enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    enqueueAll: (requests, signal) => coordinator.enqueueAll(requests, signal),
     runInput: (revisionIds) => coordinator.runInput(revisionIds),
     digest: sha256Hex,
     fetcher: new FakeAccessionFetcher(),

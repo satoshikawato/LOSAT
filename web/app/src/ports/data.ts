@@ -182,8 +182,8 @@ export interface DatasetStore {
    * that says nothing of it.
    */
   fileAsRead(file: File, sourceId?: string, signal?: AbortSignal): Promise<FileBlocks | undefined>;
-  /** `unchanged` of `file`, which a run reads itself and which was read as `blocks` (`fileAsRead`). */
-  compareFile(file: File, blocks: FileBlocks, signal?: AbortSignal): Promise<readonly string[]>;
+  /** `unchanged` of `file`, of which the page has the marks of its blocks (`fileAsRead`) or the copy that it read. */
+  compareFile(file: File, read: FileBlocks | Blob, signal?: AbortSignal): Promise<readonly string[]>;
   /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;

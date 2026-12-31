@@ -1105,7 +1105,7 @@ describe('the question of Edit Search', () => {
     replace(form, 'query', fasta('two.fa', TWO));
     await form.draft.idle();
     await form.search();
-    const inputs = await form.draft.inputsFor(run, [run]);
+    const inputs = await form.draft.inputsFor(run, [run], new AbortController().signal);
     const before = form.draft.state.get();
     const settings = { program: 'blastp', options: [], threads: 1 } as const;
     form.engine.describe = () => Promise.reject(new Error('no answer'));

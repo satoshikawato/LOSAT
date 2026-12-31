@@ -21,7 +21,7 @@ import { seqdbNameList } from '../domain/list-flags';
 import type { Downloader } from '../ports/download';
 import type { RunView } from './coordinator';
 import type { CountsLoader } from './counts';
-import type { AppliedSettings, LateInput, RunInputs, SearchDraft, UnsearchedInput } from './draft';
+import type { AppliedSettings, DraftState, LateInput, RunInputs, SearchDraft, UnsearchedInput } from './draft';
 import { stillLeftOut, type LeftOut } from './settings-plan';
 import { Store } from './store';
 
@@ -143,8 +143,8 @@ export class SearchSettingsFiles {
     try {
       const runs = this.deps.runs();
       const counts = runs.find(({ snapshot }) => snapshot.runId === run.runId)?.record.windowMasker;
-      // What still reads after "Cancel" changes nothing of the form, and no one waits for it.
-      inputs = await Promise.race([this.deps.draft.inputsFor(run, runs.map(({ snapshot }) => snapshot), counts), cancelled]);
+      // "Cancel" ends its readings; one that takes no signal (a list, a PSSM) changes nothing of the form, and no one waits for it.
+      inputs = await Promise.race([this.deps.draft.inputsFor(run, runs.map(({ snapshot }) => snapshot), reading.signal, counts), cancelled]);
       if (inputs === undefined) return false;
       if (inputs.unsearched.length > 0 && !(await this.ask(replaceQuestion(run, inputs.unsearched)))) return false;
     } catch (error) {
@@ -181,10 +181,19 @@ export class SearchSettingsFiles {
     return loaded;
   }
 
-  /** Those of `late` that the form has the run's text for now. */
+  /** `late`, each with whether the form still has what of the run came into it. */
   private lateInputs(late: readonly LateInput[]): LoadedSettings['late'] {
-    const draft = this.deps.draft.state.get();
-    return late.flatMap((input) => draft[input.role].sources.filter(({ inMemory }) => inMemory === true).map(({ key }) => ({ ...input, key })));
+    const now = this.deps.draft.state.get();
+    return late.flatMap((input) => {
+      const { role } = input;
+      if (role === 'search strategy file') {
+        const { program } = now;
+        const copy = now.strategies[program];
+        return [{ ...input, isIn: ({ strategies }: DraftState) => copy !== undefined && strategies[program] === copy }];
+      }
+      const texts = now[role].sources.filter(({ inMemory }) => inMemory === true);
+      return texts.map(({ key }) => ({ ...input, isIn: (draft: DraftState) => draft[role].sources.some((source) => source.key === key) }));
+    });
   }
 
   private applyOptions() {
@@ -245,7 +254,7 @@ export class SearchSettingsFiles {
     const { counts } = draft;
     const inputs = this.loaded.inputs.filter(({ role, fasta }) => !roles.includes(role) || (fasta && draft[role].sources.length === 0));
     const notApplied = this.loaded.notApplied.filter((item) => stillLeftOut(item, options, counts));
-    const late = this.loaded.late.filter(({ role, key }) => draft[role].sources.some((source) => source.key === key));
+    const late = this.loaded.late.filter(({ isIn }) => isIn(draft));
     if (inputs.length === this.loaded.inputs.length && notApplied.length === this.loaded.notApplied.length && late.length === this.loaded.late.length) return;
     this.loaded = { ...this.loaded, inputs, late, notApplied };
     this.update(busy, loadedMessage(this.loaded));
@@ -287,8 +296,8 @@ interface LoadedSettings {
   readonly name: string;
   /** The inputs of the run that the user has to choose again, as the message names them. */
   readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly fasta: boolean; readonly text: string }>;
-  /** The inputs for whose files the form has the text of the run, each with the key of that source. */
-  readonly late: ReadonlyArray<LateInput & { readonly key: string }>;
+  /** The inputs for whose files the form has what the run searched, each with whether a form still has that. */
+  readonly late: ReadonlyArray<LateInput & { readonly isIn: (draft: DraftState) => boolean }>;
   readonly notApplied: readonly LeftOut[];
   readonly stopped: string | undefined;
 }
@@ -301,6 +310,9 @@ function stoppedText(taxid: number | undefined): string | undefined {
 /** Why the form has the text of the run `name` for files that were in it, and how to have them again. */
 function lateText(name: string, { role, files }: LateInput): string {
   const [file, them] = files.length === 1 ? ['file', 'it'] : ['files', 'them'];
+  if (role === 'search strategy file') {
+    return `The file ${leftOutIds(files)} could not be read in time, so the search strategy file is now the copy that ${name} searched. To use the file on the disk, choose it again.`;
+  }
   return `The ${file} ${leftOutIds(files)} could not be read in time, so the ${role} is now the text that ${name} searched. To use the ${file}, remove that text and choose ${them} again.`;
 }
 
@@ -319,10 +331,7 @@ function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[
   // A run of a search with a strategy file has the file's inputs, and one without has its own in their place.
   const by = unsearched.some(({ role }) => role === 'search strategy file') ? 'the search' : several ? 'those' : 'that';
   const unread = unsearched.flatMap((input) => input.unread ?? []);
-  const known = unsearched.flatMap(({ role, parts, unread: late = [] }) => {
-    const rest = parts.filter((part) => !late.includes(part));
-    return rest.length === 0 ? [] : [{ role, parts: rest }];
-  });
+  const known = unsearched.filter(({ parts }) => parts.length > 0);
   return {
     title: `Replace ${listed(unsearched.map(({ role }) => `the ${role}`))} with ${by} of Run ${run.number}?`,
     text: [

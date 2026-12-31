@@ -2,8 +2,8 @@
 // makeblastdb, the engine of Tools > makeblastdb, and put into the form's Database field through the hand-over of "Use as Database
 // (-db)" (coordinator.madeDatabase, SearchDraft.setSubjectDatabaseFiles). Pressed only, never switched by itself: no size rule
 // among the inputs that can be searched as FASTA, and a suggestion only on one that is too large for it (DW-62). The database replaces the subject only when the run completes with the subject the press made it of
-// (sameSubject); otherwise it stays in Results ("Use as Database (-db)"). Removing an input of the subject cancels the run; any
-// other change lets it end. No run is queued of a subject that the form no longer offers by then: nothing on the page would tell of it.
+// (hasSubject); otherwise it stays in Results ("Use as Database (-db)"). Removing an input of the subject cancels the run; any
+// other change lets it end. No run is queued of a subject that the form no longer has by then: nothing on the page would tell of it.
 
 import type { ToolDescription } from 'losat/domain';
 import { buildMakeblastdbArgv } from '../domain/tool-argv';
@@ -12,7 +12,7 @@ import { isTerminal, type ToolRunRecord } from '../domain/run';
 import { failureSentence } from './availability';
 import type { AppState, EnqueueResult, MadeDatabase, ToolRequest } from './coordinator';
 import { isToolRun } from './run-kept';
-import { sameSubject, subjectForDatabase, type SearchDraft, type SubjectDatabaseInput, type SubjectForDatabase } from './draft';
+import { hasSubject, subjectForDatabase, type SearchDraft, type SubjectDatabaseInput, type SubjectForDatabase } from './draft';
 import { Store } from './store';
 
 /**
@@ -142,11 +142,9 @@ export class SubjectDatabase {
     if (!queued.ok) this.failIfWanted(job, queued.message);
   }
 
-  /** Whether the job is still the one of the page, and the form offers the subject that it is for. */
+  /** Whether the job is still the one of the page, and the form has the subject that it is for. */
   private wanted(job: Job): boolean {
-    if (this.job !== job) return false;
-    const now = subjectForDatabase(this.deps.draft.state.get());
-    return now !== undefined && sameSubject(now, job.subject);
+    return this.job === job && hasSubject(this.deps.draft.state.get(), job.subject);
   }
 
   /** Ends a job that is not wanted any more, with nothing on the page of it. */

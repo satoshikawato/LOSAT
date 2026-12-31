@@ -9,7 +9,7 @@
   takes longer than 15 seconds and the time of a slow disk (50 MB/s) to tell, the form gets the text that the run searched, and
   says so: "The file q.fa could not be read in time, so the query is now the text that Run 1 searched. To use the file, remove
   that text and choose it again." A wait of more than a moment shows "Reading the files…" under the button, with Cancel, which
-  leaves the form as it is. Before it replaces a file that could not be read in time, it asks, and says that it is not known
+  leaves the form as it is. A search strategy file goes by the same rule. Before it replaces a file that could not be read in time, it asks, and says that it is not known
   whether a run searched it.
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it was read, also
   while its run waits or reads the file; the run is then a failed one in Results, with the same sentence. In Firefox the
@@ -20,8 +20,10 @@
   pattern file (`-phi_pattern`) is read whole as it is at "Run LOSAT", also when the search waits for another one, or the
   search stops with "Choose it again." where the browser refuses to read it. Firefox cut a list that had become longer at
   its old size, so that IDs at its end were left out without a word. A search strategy file (`-import_search_strategy`) is
-  searched as it was when it was chosen, as the form shows it; where it is another one on the disk at "Run LOSAT", the search
-  stops in the same way.
+  searched as it was when it was chosen, as the form shows it, and is read again beside the search as a FASTA file is: where it
+  is another one on the disk by then, the search ends without results.
+- LOSAT Web: "Starting…" beside "Run LOSAT" has a Cancel once it lasts more than a moment, as with a file on a network share that
+  does not answer. No later search waits for a file that was removed from the form.
 - npm package `losat`: a run can be told what the page read of a file (`DirectoryFile.blocks`, made with `blockMark`). `run`,
   `runTool` and `validateTool` then reject with a `RunFileChangedError`, whose `cause` is the browser's error where it gave
   one, when the file has other bytes or cannot be read any more.

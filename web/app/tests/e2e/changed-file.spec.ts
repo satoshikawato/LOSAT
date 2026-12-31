@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { axeViolations } from './support/axe';
+import { tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
@@ -111,8 +112,8 @@ test('a search whose file could not be read again for changes keeps its results,
   await expect(page.getByTestId('announce-status')).toHaveText(new RegExp(`^Run 2 completed: .+ ${words.replaceAll('.', '\\.')}$`));
 });
 
-test('a list of -seqidlist that changed on the disk is read whole, or the search stops', async ({ page, browserName }, info) => {
-  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no database');
+/** A blastp search of a database with the list ids.txt of -seqidlist. */
+async function chooseList(page: Page, info: TestInfo): Promise<void> {
   const from = join(REPOSITORY, 'LOSAT/tests/db_search/taxfilter');
   mkdirSync(info.outputPath('files'), { recursive: true });
   const database = readdirSync(from)
@@ -129,6 +130,11 @@ test('a list of -seqidlist that changed on the disk is read whole, or the search
   await page.getByTestId('subject-db-filters-toggle').click();
   await page.getByTestId('db-filter-seqidlist-input').setInputFiles(write(info, 'ids.txt', 'P69905.2\nP01942.2\n', 0));
   await expect(page.getByTestId('db-filter-seqidlist-name')).toContainText('ids.txt');
+}
+
+test('a list of -seqidlist that changed on the disk is read whole, or the search stops', async ({ page, browserName }, info) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no database');
+  await chooseList(page, info);
   write(info, 'ids.txt', 'Q9TS35.2\nP63107.2\nP67818.1\n', 10);
   await submit(page);
   if (browserName === 'firefox') {
@@ -138,6 +144,44 @@ test('a list of -seqidlist that changed on the disk is read whole, or the search
   } else {
     await expect(message(page)).toHaveText(CHANGED('ids.txt', 'Choose it again.'));
   }
+});
+
+/** Has the page's readings of the file `name` wait, as those of a share that does not answer, until `answer`. */
+const holdReads = (page: Page, name: string) =>
+  page.evaluate((held) => {
+    const read = Blob.prototype.arrayBuffer;
+    const gate = new Promise<void>((resolve) => Object.assign(window, { answer: resolve }));
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      if (this instanceof File && this.name === held) await gate;
+      return read.call(this);
+    };
+  }, name);
+const answer = (page: Page) => page.evaluate(() => (window as unknown as { answer: () => void }).answer());
+
+test('Cancel beside "Starting…" ends the start of a search whose list lies on a share that does not answer', async ({ page }, info) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no database');
+  await chooseList(page, info);
+  await holdReads(page, 'ids.txt');
+  const run = page.getByTestId('run-losat');
+  const cancel = page.getByTestId('start-cancel');
+  await run.click();
+  await expect(cancel).toHaveText('Cancel');
+  await expect(run).toHaveText('Starting…');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `overflow at ${width}`).toBe(false);
+    expect(await axeViolations(page, ['main']), `axe at ${width}`).toEqual([]);
+  }
+  await tabForward(page);
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(cancel).toHaveCount(0);
+  await expect(run).toBeFocused();
+  await expect(run).toHaveText('Run LOSAT');
+  await expect(message(page)).toHaveCount(0);
+  await answer(page);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
 });
 
 const STRATEGIES = join(REPOSITORY, 'LOSAT/tests/fixtures/strategy/import/ss');
@@ -152,16 +196,17 @@ async function chooseStrategy(page: Page, info: TestInfo): Promise<void> {
   await expect(page.getByTestId('query-strategy')).toHaveText(/^2 sequences from the search strategy file: /);
 }
 
-test('a search strategy file that changed on the disk is not searched, and is searched once it is chosen again', async ({ page }, info) => {
+test('a search with a search strategy file that changed on the disk has no results, and has them once the file is chosen again', async ({ page }, info) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no search strategy file');
   await chooseStrategy(page, info);
   const path = write(info, 's.ss', readFileSync(join(STRATEGIES, 'blastn.sub_range.ss')), 10);
   await submit(page);
-  await expect(message(page)).toHaveText(CHANGED('s.ss', 'Choose it again.'));
+  await waitStatus(page, 1, 'failed');
+  expect(await runMessage(page, 1)).toContain(CHANGED('s.ss', 'Choose it again.'));
+  await page.getByTestId('tab-search').click();
   await page.getByTestId('param-strategy-file').setInputFiles(path);
-  await expect(message(page)).toHaveCount(0);
   await submit(page);
-  await waitStatus(page, 1, 'completed');
+  await waitStatus(page, 2, 'completed');
 });
 
 test('Edit Search says that it reads the files once that takes a moment, and Cancel leaves the form', async ({ page }, info) => {
@@ -170,15 +215,7 @@ test('Edit Search says that it reads the files once that takes a moment, and Can
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await pickRun(page, 1);
-  // The page's readings of the file wait, as those of a share that does not answer, until the test lets them go.
-  await page.evaluate(() => {
-    const read = Blob.prototype.arrayBuffer;
-    const gate = new Promise<void>((resolve) => Object.assign(window, { answer: resolve }));
-    Blob.prototype.arrayBuffer = async function (this: Blob) {
-      if (this instanceof File && this.name === 's.ss') await gate;
-      return read.call(this);
-    };
-  });
+  await holdReads(page, 's.ss');
   const edit = page.getByTestId('results-edit-search');
   const line = page.getByTestId('results-edit-wait');
   await edit.click();
@@ -198,7 +235,7 @@ test('Edit Search says that it reads the files once that takes a moment, and Can
   await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
   await edit.click();
   await expect(line).toBeVisible();
-  await page.evaluate(() => (window as unknown as { answer: () => void }).answer());
+  await answer(page);
   await expect(page.getByTestId('tab-search')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('query-strategy')).toHaveText(/^2 sequences from the search strategy file: /);
 });

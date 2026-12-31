@@ -57,6 +57,15 @@ class DiskFile extends File {
   constructor(name: string, public content: Uint8Array<ArrayBuffer> | undefined) {
     super(content === undefined ? [] : [content], name);
   }
+  private get now(): Blob {
+    return this.content === undefined ? new Blob() : new Blob([this.content]);
+  }
+  override slice(start?: number, end?: number): Blob {
+    return this.content === undefined ? Object.assign(new Blob(), { arrayBuffer: () => this.arrayBuffer() }) : this.now.slice(start, end);
+  }
+  override stream(): ReadableStream<Uint8Array<ArrayBuffer>> {
+    return this.content === undefined ? new ReadableStream({ start: (controller) => controller.error(new Error('The file is gone')) }) : this.now.stream();
+  }
   override arrayBuffer(): Promise<ArrayBuffer> {
     return this.content === undefined ? Promise.reject(new Error('The file is gone')) : new Blob([this.content]).arrayBuffer();
   }
@@ -798,17 +807,21 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     expect((await run()).snapshot.argv).not.toContain('-db');
   }, 60_000);
 
-  it('searches the file that was chosen, and starts no search once it is another one on the disk', async () => {
+  it('searches the file that was chosen, and has no results once it is another one on the disk', async () => {
     const [chosen, later] = ['blastn.sub', 'blastn.sub_range'].map((name) => new Uint8Array(readFileSync(join(STRATEGIES, `${name}.ss`))));
     const disk = new DiskFile('disk.ss', chosen);
     await form(disk);
-    const changed = { ok: false, message: 'The file disk.ss was changed, moved or deleted after it was chosen. Choose it again.' };
-    const before = runs().length;
+    /** A run that ends once its file was compared with the disk. */
+    const changed = async () => {
+      expect(await draft.submit()).toMatchObject({ ok: true });
+      await until(() => ['completed', 'failed'].includes(runs().at(-1)!.status), 60_000);
+      const { status, record } = runs().at(-1)!;
+      expect([status, record.error]).toEqual(['failed', 'The file disk.ss was changed, moved or deleted after it was chosen. Choose it again.']);
+    };
     disk.content = later;
-    expect(await draft.submit()).toEqual(changed);
+    await changed();
     disk.content = undefined;
-    expect(await draft.submit()).toEqual(changed);
-    expect(runs()).toHaveLength(before);
+    await changed();
     disk.content = chosen;
     const { snapshot } = await run();
     expect(snapshot.strategy).toMatchObject({ fileName: 'disk.ss', size: chosen!.length, sha256: await sha256Hex(chosen!) });
@@ -823,7 +836,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     await draft.idle();
     await edit(snapshot);
     disk.content = later;
-    expect(await draft.submit()).toEqual(changed);
+    await changed();
     await edit(snapshot);
     expect(draft.state.get().strategies.blastn).toBe(held);
     expect((await run()).snapshot.strategy).toEqual(snapshot.strategy);

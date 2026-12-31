@@ -133,6 +133,7 @@ import { archiveOf, formatSourceOf, isToolRun, keptOutputOf, type ArchiveProblem
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
+import { untilAborted } from './until-aborted';
 
 /** Files made for a blastdbcmd (`databaseFiles`, `volumeStartFiles`), as files of its directory. */
 const madeFiles = (made: readonly MadeFile[]): DirectoryFile[] => made.map(({ name, bytes }) => ({ name, file: new Blob([bytes]) }));
@@ -196,6 +197,8 @@ export interface SearchRequest {
   readonly conffile?: File;
   /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
   readonly strategy?: File;
+  /** The user's file that the page read `strategy` from: it is compared with it beside the run, as a FASTA file is. None for a copy without one. */
+  readonly strategyOnDisk?: File;
   /** What `strategy` supplies of `query`, `subject` or `database`, and the program that searches and reads them. */
   readonly supplied?: SuppliedInputs;
 }
@@ -630,13 +633,17 @@ export class Coordinator {
   /**
    * Validates every request and, if all are valid, freezes them as queued runs in order.
    * Two or more requests are one group of separate searches (plan §5.2): they share a
-   * group ID, and `cancelGroup` cancels them together.
+   * group ID, and `cancelGroup` cancels them together. Rejects with the reason of `signal` once that is given, and queues
+   * nothing then: a file on a disk that does not answer keeps no later enqueue waiting.
    */
-  async enqueueAll(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {
+  async enqueueAll(requests: readonly SearchRequest[], signal?: AbortSignal): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to search.' };
     // One at a time: a made input is named by its run's number and time, which are known before the argv is built (`inputName`) and
     // must stay the run's own until its snapshot is made.
-    const turn = this.enqueueTurn.then(() => this.enqueueInTurn(requests));
+    const turn = this.enqueueTurn.then(() => {
+      signal?.throwIfAborted();
+      return untilAborted(this.enqueueInTurn(requests, signal), signal);
+    });
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
@@ -813,7 +820,7 @@ export class Coordinator {
     return { ok: true, runIds };
   }
 
-  private async enqueueInTurn(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {
+  private async enqueueInTurn(requests: readonly SearchRequest[], signal?: AbortSignal): Promise<EnqueueAllResult> {
     const prepared: Prepared[] = [];
     const queuedAt = this.deps.now();
     // The engine's description of a program, asked once for the requests of this press (a group has one program).
@@ -925,10 +932,10 @@ export class Coordinator {
 
     // The snapshots hold what the runs need: the sources made here from text and files are
     // dropped once they are read (SURVEY #15), and a request that fails caches nothing.
-    const made: Made = { sources: [], runInputs: [], taken: new Map(), checks: [] };
+    const made: Made = { sources: [], runInputs: [], taken: new Map(), strategies: new Map(), checks: [] };
     let result: EnqueueAllResult | undefined;
     try {
-      result = await this.freeze(prepared, made);
+      result = await untilAborted(this.freeze(prepared, made, signal), signal);
       return result;
     } finally {
       for (const sourceId of made.sources) void this.deps.data.dropSource(sourceId).catch(() => undefined);
@@ -937,15 +944,18 @@ export class Coordinator {
     }
   }
 
-  private async freeze(prepared: readonly Prepared[], made: Made): Promise<EnqueueAllResult> {
+  private async freeze(prepared: readonly Prepared[], made: Made, signal?: AbortSignal): Promise<EnqueueAllResult> {
     const snapshots: RunSnapshot[] = [];
     const checks: InputCheck[][] = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
     for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, strategy, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
+      // A stopped enqueue has let go of what it made (`enqueueInTurn`), and makes nothing more.
+      signal?.throwIfAborted();
       let query: InputSnapshot;
       let subject: InputSnapshot;
       const ofRun: InputCheck[] = [];
       checks.push(ofRun);
+      if (strategy !== undefined && prints === null) ofRun.push(...this.strategyCheck(request, made));
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
       const reader = (role: InputRole): FastaReader => ({
         program: request.supplied?.program ?? request.program,
@@ -961,6 +971,7 @@ export class Coordinator {
           prints !== null || request.queryFile !== undefined
             ? await this.noInput(queryName)
             : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made, ofRun);
+        signal?.throwIfAborted();
         subject =
           prints !== null || request.database !== undefined
             ? await this.noInput(subjectName)
@@ -1005,6 +1016,10 @@ export class Coordinator {
       }),
     );
     if (refused !== undefined) return { ok: false, reason: 'counts', message: refused };
+    if (signal?.aborted === true) {
+      for (const { runId } of snapshots) this.releaseCounts(runId);
+      return { ok: false, reason: 'unwanted', message: 'The run is not wanted any more.' };
+    }
     // The numbers that the names were made with are taken only now, so that a request that fails leaves no gap.
     this.nextNumber += snapshots.length;
     const numbered = snapshots;
@@ -1639,6 +1654,25 @@ export class Coordinator {
     const input = this.runInput(revisionIds);
     const check = fileCheck(async (signal) => (kept || (await input).filesUnread === true ? this.deps.data.unchanged(revisionIds, signal) : []));
     return { input, check };
+  }
+
+  /**
+   * The reading of the user's search strategy file that tells whether it is still the one that the page read when it was chosen
+   * (`SearchRequest.strategy`): one for all requests of a press. The next choice of a file takes its place in the form.
+   */
+  private strategyCheck({ strategy: copy, strategyOnDisk: file }: SearchRequest, made: Made): readonly InputCheck[] {
+    if (copy === undefined || file === undefined) return [];
+    let check = made.strategies.get(file);
+    if (check === undefined) {
+      check = fileCheck((signal) =>
+        this.deps.data.compareFile(file, copy, signal).catch((error: unknown) => {
+          throw failureText(error).name === 'ChangedFileError' ? new ChangedFileError(file.name, 'field', { cause: error }) : error;
+        }),
+      );
+      made.strategies.set(file, check);
+      made.checks.push(check);
+    }
+    return [{ check }];
   }
 
   /** The reading of the user's files that the page made the bytes of a tool run's file of (`ToolDirectoryFile.madeOf`), of which the run has a copy. */
@@ -2584,6 +2618,8 @@ interface Made {
   readonly runInputs: string[];
   /** The run inputs of dataset revisions that its requests took, by their key. */
   readonly taken: Map<string, TakenInput>;
+  /** The readings of the search strategy files of its requests (`strategyCheck`), by the user's file. */
+  readonly strategies: Map<File, FileCheck>;
   /** The readings that its requests began: one that no run came to wait for is stopped. */
   readonly checks: FileCheck[];
 }

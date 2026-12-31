@@ -28,15 +28,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{expected_losat_bytes, home_and_worker_log, undated_seqid_list, unique_dir};
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::dbfiles::fnv1a64;
+use crate::support::temp::{empty_home, expected_losat_bytes, undated_seqid_list};
+use crate::support::{crate_dir, losat, test_file, unique_dir};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/non_utf8_names")
+    test_file("non_utf8_names")
 }
 
 /// The bytes of a word of the manifest: `\xHH`, `\n`, `\s` (a space), `\\`; `{D}` is `d`.
@@ -89,17 +87,16 @@ fn path_in(d: &Path, name: Vec<u8>) -> PathBuf {
 /// The setup steps of a case (`make_fixtures.py`'s text): `copy`, `copydb`, `mkdir`, `write`,
 /// `patch`, `symlink`, `cwd`; the directory where the program runs.
 fn set_up(setup: &str, d: &Path) -> PathBuf {
-    let losat = Path::new(env!("CARGO_MANIFEST_DIR"));
     let db = d.as_os_str().as_bytes();
     let mut cwd = d.to_path_buf();
     for step in setup.split(" ; ") {
         let parts: Vec<&str> = step.split(' ').collect();
         match parts[0] {
             "copy" => {
-                std::fs::copy(losat.join(parts[1]), path_in(d, words(parts[2], db))).unwrap();
+                std::fs::copy(crate_dir().join(parts[1]), path_in(d, words(parts[2], db))).unwrap();
             }
             "copydir" => {
-                let source = losat.join(parts[1]);
+                let source = crate_dir().join(parts[1]);
                 let target = path_in(d, words(parts[2], db));
                 std::fs::create_dir_all(&target).unwrap();
                 for entry in std::fs::read_dir(&source).unwrap() {
@@ -110,7 +107,7 @@ fn set_up(setup: &str, d: &Path) -> PathBuf {
                 }
             }
             "copydb" => {
-                let source = losat.join(parts[1]);
+                let source = crate_dir().join(parts[1]);
                 let prefix = format!("{}.", source.file_name().unwrap().to_str().unwrap());
                 let mut names: Vec<_> = std::fs::read_dir(source.parent().unwrap())
                     .unwrap()
@@ -151,12 +148,13 @@ fn set_up(setup: &str, d: &Path) -> PathBuf {
                 std::fs::create_dir(&cwd).unwrap();
             }
             "mkidx" => {
-                let mut cmd = Command::new(BIN);
+                let mut cmd = losat();
                 cmd.current_dir(&cwd).arg("makembindex");
                 for word in &parts[1..] {
                     cmd.arg(OsString::from_vec(words(word, db)));
                 }
-                let _files = home_and_worker_log(&mut cmd, "non_utf8_mkidx");
+                let home = unique_dir("non_utf8_mkidx_home");
+                empty_home(&mut cmd, &home);
                 let out = cmd.output().expect("run LOSAT makembindex");
                 assert!(
                     out.status.success(),
@@ -295,7 +293,7 @@ fn starts_with_date_text(data: &[u8]) -> bool {
 /// field of an index file (`index_date`) and every date text (`starts_with_date_text`); in a
 /// metadata file (`.njs`, `.pjs`) `bytes-total` counts the index files it lists without their
 /// date fields, whose length changes with the date; in a binary seqid list (`.bsl`) its date
-/// (`temp_support::undated_seqid_list`) (`make_fixtures.py`'s `undated`).
+/// (`temp::undated_seqid_list`) (`make_fixtures.py`'s `undated`).
 fn undated(d: &Path, path: &[u8], data: &[u8]) -> Vec<u8> {
     let mut data = data.to_vec();
     if path.ends_with(b".bsl") {
@@ -375,12 +373,6 @@ fn undated(d: &Path, path: &[u8], data: &[u8]) -> Vec<u8> {
         }
     }
     out
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
 }
 
 /// Each path below `d` that the run made, changed or removed (`before` and `after` are
@@ -467,25 +459,17 @@ fn names_that_are_not_utf8_keep_their_bytes_as_in_ncbi() {
         let mut words_of_argv = argv.split(' ');
         let program = words_of_argv.next().unwrap();
         let args: Vec<Vec<u8>> = words_of_argv.map(|word| words(word, &db)).collect();
-        let mut command = Command::new(BIN);
+        let mut command = losat();
         command.current_dir(&cwd).arg(program);
         for arg in &args {
             command.arg(OsString::from_vec(arg.clone()));
-        }
-        for name in [
-            "BLASTDB",
-            "NCBI_CONFIG_PATH",
-            "NCBI_DONT_USE_LOCAL_CONFIG",
-            "NCBI",
-            "WINDOW_MASKER_PATH",
-        ] {
-            command.env_remove(name);
         }
         if env != "-" {
             let (name, value) = env.split_once('=').unwrap();
             command.env(name, OsString::from_vec(words(value, &db)));
         }
-        let _files = home_and_worker_log(&mut command, &format!("non_utf8_{case}"));
+        let home = unique_dir(&format!("non_utf8_{case}_home"));
+        empty_home(&mut command, &home);
         let before = snapshot(&d);
         let output = command.output().expect("run LOSAT");
         let after = snapshot(&d);

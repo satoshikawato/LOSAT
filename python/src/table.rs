@@ -208,7 +208,7 @@ type PickledRow = (i64, f64, f64, Option<i64>, f64, f64);
 ///
 /// A part of a table (a slice, a query's, a subject's, a round's) shares the search's columns and
 /// copies nothing; Arrow, pickle and equality take out its rows alone.
-#[pyclass(frozen, module = "pylosat._pylosat")]
+#[pyclass(frozen, sequence, module = "pylosat._pylosat")]
 pub struct HspTable {
     // A table is rows `start..start + len` of the search's batch, which the tables of its
     // queries, subjects and rounds share: a part is made without slicing the batch's columns,

@@ -277,6 +277,11 @@ impl PsiblastPssmOptions {
         })
     }
 
+    /// Whether the run is PHI-BLAST's (`-phi_pattern`: a file, or the library's bytes).
+    pub(crate) fn is_phi(&self) -> bool {
+        self.phi_pattern.is_some() || self.phi_pattern_bytes.is_some()
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-321 (cited at
     // `TaxNameReads::of_format`)
     /// What decides whether the run looks its subjects' names up (`archive_after_prefetch`:
@@ -289,7 +294,7 @@ impl PsiblastPssmOptions {
             archive_after_prefetch,
             one_round: self.rounds.is_none_or(|rounds| rounds == 1),
             save_last: self.save_pssm_after_last_round,
-            phi: self.phi_pattern.is_some() || self.phi_pattern_bytes.is_some(),
+            phi: self.is_phi(),
         }
     }
 

@@ -21,8 +21,8 @@
 //! interior pages (0.4 % of NCBI's file): a wrong page number may lead to a sound page that holds a
 //! part of the index only. A value changed to another that fits its place does not show.
 
+use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::lmdb_read::{ReadAt, ReadError};
@@ -465,7 +465,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
         self.check_trees()?;
         let mut found = Vec::new();
-        let mut seen = HashSet::from([taxid]);
+        let mut seen = FxHashSet::from_iter([taxid]);
         // One level of the tree after the other: its taxids are looked up together.
         let mut level = vec![taxid];
         while !level.is_empty() {

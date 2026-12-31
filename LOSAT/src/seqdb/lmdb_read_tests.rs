@@ -106,6 +106,47 @@ fn check_against_dump<R: ReadAt + ?Sized>(env: &Env<R>, exp_name: &str) {
                 hex(k)
             );
         }
+        check_values_of_keys(env, &db, &ex.keys);
+    }
+}
+
+/// `values_of_keys` gives what `values` gives for each key: for every key and strings beside it
+/// that are no key, for the strings alone, and for every 1st, 2nd, 7th and 97th of all.
+fn check_values_of_keys<R: ReadAt + ?Sized>(
+    env: &Env<R>,
+    db: &Db,
+    expected: &[(Vec<u8>, Vec<Vec<u8>>)],
+) {
+    let mut asked: Vec<Vec<u8>> = Vec::new();
+    for (key, _) in expected {
+        let mut beside = key.clone();
+        *beside.last_mut().unwrap() ^= 0x40;
+        asked.extend([key.clone(), beside]);
+    }
+    asked.extend([vec![0u8; 4], vec![0xff; 4]]);
+    asked.sort();
+    asked.dedup();
+    let absent = |key: &&Vec<u8>| !expected.iter().any(|(has, _)| has == *key);
+    let mut requests: Vec<Vec<&[u8]>> = [1, 2, 7, 97]
+        .map(|step| asked.iter().step_by(step).map(Vec::as_slice).collect())
+        .to_vec();
+    requests.push(asked.iter().filter(absent).map(Vec::as_slice).collect());
+    for mut keys in requests {
+        let mut single: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        for key in &keys {
+            for value in env.values(db, key).unwrap() {
+                single.push((key.to_vec(), value));
+            }
+        }
+        // The keys come in the tree's order, the values of a key in LMDB's order of duplicates.
+        single.sort_by(|a, b| cmp_keys(db.flags, &a.0, &b.0));
+        let mut together: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        env.values_of_keys(db, &mut keys, &mut |key, value| {
+            together.push((key.to_vec(), value.to_vec()));
+            Ok(())
+        })
+        .unwrap();
+        assert!(together == single, "{} keys", keys.len());
     }
 }
 
@@ -536,6 +577,11 @@ fn exercise(bytes: &[u8]) {
         for k in keys.iter().step_by(keys.len().div_ceil(64).max(1)) {
             let _ = env.values(&db, k);
         }
+        let mut together: Vec<&[u8]> = keys.iter().map(Vec::as_slice).collect();
+        together.retain(|key| !key.is_empty());
+        together.sort_unstable();
+        together.dedup();
+        let _ = env.values_of_keys(&db, &mut together, &mut |_, _| Ok(()));
         let _ = env.first_value(&db, b"DUP00001");
         let _ = env.values(&db, b"AAA00001");
         let _ = env.values(&db, &7u32.to_le_bytes());
@@ -594,6 +640,74 @@ fn cyclic_tree_is_an_error_not_a_hang() {
     let env = Env::open(&b).unwrap();
     assert!(env.for_each_key(&vn, |_| Ok(())).is_err());
     assert!(env.first_value(&vn, &300u32.to_le_bytes()).is_err());
+    let mut keys = [300u32.to_le_bytes(), 1u32.to_le_bytes()];
+    assert!(env
+        .values_of_keys(&vn, &mut keys, &mut |_, _| Ok(()))
+        .is_err());
+}
+
+#[test]
+fn values_of_keys_reads_a_page_once_and_refuses_keys_out_of_order() {
+    // A branch root (page 3) over two leaves (pages 4 and 5) that begin at `K00` and `K10`.
+    let psize = 4096usize;
+    let names: Vec<Vec<u8>> = (0..20).map(|i| format!("K{i:02}").into_bytes()).collect();
+    let file = |order: &[usize], separator: &[u8]| {
+        let nodes: Vec<(u16, &[u8], Vec<u8>, usize)> = order
+            .iter()
+            .map(|&i| (0, names[i].as_slice(), vec![i as u8], 1))
+            .collect();
+        let main_nodes = vec![(
+            F_SUBDATA,
+            &b"acc2oid"[..],
+            db_record(0, 0, 2, order.len() as u64, 3),
+            48,
+        )];
+        let mut bytes = Vec::new();
+        bytes.extend(meta_page(psize, 0, 1, 2, 5));
+        bytes.extend(meta_page(psize, 1, 2, 2, 5));
+        bytes.extend(leaf_page(psize, 2, &main_nodes));
+        bytes.extend(branch_page(psize, 3, &[(b"", 4), (separator, 5)]));
+        bytes.extend(leaf_page(psize, 4, &nodes[..10]));
+        bytes.extend(leaf_page(psize, 5, &nodes[10..]));
+        CountingSource::new(bytes)
+    };
+    let ask = |src: &CountingSource, keys: &[usize]| {
+        let env = Env::open(src).unwrap();
+        let db = env.open_db(b"acc2oid").unwrap().unwrap();
+        src.reads.set(0);
+        let mut keys: Vec<&[u8]> = keys.iter().map(|&i| names[i].as_slice()).collect();
+        let mut got = Vec::new();
+        env.values_of_keys(&db, &mut keys, &mut |_, value| {
+            got.push(usize::from(value[0]));
+            Ok(())
+        })
+        .map(|()| (got, src.reads.get()))
+        .map_err(|error| error.to_string())
+    };
+    let sorted: Vec<usize> = (0..20).collect();
+    let good = file(&sorted, b"K10");
+    assert_eq!(
+        ask(&good, &[19, 3, 10, 9, 0]),
+        Ok((vec![0, 3, 9, 10, 19], 3))
+    );
+    assert_eq!(ask(&good, &[12]), Ok((vec![12], 2)));
+    assert_eq!(ask(&good, &[]), Ok((vec![], 0)));
+    let env = Env::open(&good).unwrap();
+    let db = env.open_db(b"acc2oid").unwrap().unwrap();
+    assert!(env
+        .values_of_keys(&db, &mut [&b""[..]], &mut |_, _| Ok(()))
+        .is_err());
+    let refused = |page: u64| {
+        Err(format!(
+            "LMDB: keys of page {page} are out of order (MDB_CORRUPTED)"
+        ))
+    };
+    let mut swapped = sorted.clone();
+    swapped.swap(4, 5);
+    assert_eq!(ask(&file(&swapped, b"K10"), &[1]), refused(4));
+    // A leaf that begins before its branch's key, and one that ends after the next one.
+    assert_eq!(ask(&file(&sorted, b"K11"), &[15]), refused(5));
+    assert_eq!(ask(&file(&sorted, b"K09"), &[1]), refused(4));
 }
 
 struct CountingSource {

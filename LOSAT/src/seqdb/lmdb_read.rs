@@ -670,6 +670,23 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         Page::new(buf)
     }
 
+    /// A page of the tree of a named database: a branch with a node, or a leaf with keys and data.
+    fn tree_page(&self, pgno: u64, budget: &mut usize) -> Result<Page, ReadError> {
+        let page = self.page(pgno, budget)?;
+        if page.flags & P_BRANCH != 0 {
+            if page.n == 0 {
+                return Err("LMDB: empty branch page (MDB_CORRUPTED)".to_string().into());
+            }
+        } else if page.flags & P_LEAF == 0 || page.flags & P_LEAF2 != 0 {
+            return Err(format!(
+                "LMDB: index points to a page with flags {:#x}, expected branch or leaf (MDB_CORRUPTED)",
+                page.flags
+            )
+            .into());
+        }
+        Ok(page)
+    }
+
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5484-5562
     /// Leaf page whose key range covers `key` (`None` for an empty tree).
     fn leaf_for(&self, db: &Db, key: &[u8], budget: &mut usize) -> Result<Option<Page>, ReadError> {
@@ -688,12 +705,9 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
         if db.root == P_INVALID {
             return Ok(None);
         }
-        let mut page = self.page(db.root, budget)?;
+        let mut page = self.tree_page(db.root, budget)?;
         for _ in 0..=MAX_DEPTH {
             if page.flags & P_BRANCH != 0 {
-                if page.n == 0 {
-                    return Err("LMDB: empty branch page (MDB_CORRUPTED)".to_string().into());
-                }
                 let (mut i, exact) = page.node_search(key, db.flags)?;
                 if i >= page.n {
                     i = page.n - 1;
@@ -709,14 +723,9 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
                 }
                 let child = page.node(i)?.child;
                 on_branch(page, i);
-                page = self.page(child, budget)?;
-            } else if page.flags & P_LEAF != 0 && page.flags & P_LEAF2 == 0 {
-                return Ok(Some(page));
+                page = self.tree_page(child, budget)?;
             } else {
-                return Err(format!(
-                    "LMDB: index points to a page with flags {:#x}, expected branch or leaf (MDB_CORRUPTED)",
-                    page.flags
-                ).into());
+                return Ok(Some(page));
             }
         }
         Err("LMDB: tree is deeper than 32 levels (MDB_CORRUPTED)"
@@ -1046,6 +1055,119 @@ impl<'r, R: ReadAt + ?Sized> Env<'r, R> {
             Ok(())
         })?;
         Ok(out)
+    }
+
+    // No NCBI counterpart: NCBI calls `mdb_cursor_get` with `MDB_SET` for one key after the other.
+    /// `values` of many keys in one walk of the tree: `f` gets each value of each of `keys` (no
+    /// key twice) that `db` has, the keys in the order of `db`, which `keys` are put in. A page on
+    /// the way to several keys is read once, so the time follows the pages and the keys of the
+    /// file that are met, not a descent for each key asked for.
+    ///
+    /// The walk trusts the order of the keys in the tree, so a page whose keys are not in order or
+    /// not between those of the branches above it is an error.
+    pub fn values_of_keys<K: AsRef<[u8]> + Copy>(
+        &self,
+        db: &Db,
+        keys: &mut [K],
+        f: &mut dyn FnMut(K, &[u8]) -> Result<(), ReadError>,
+    ) -> Result<(), ReadError> {
+        if keys.iter().any(|key| key.as_ref().is_empty()) {
+            return Err(bad_valsize().into());
+        }
+        if keys.is_empty() || db.root == P_INVALID {
+            return Ok(());
+        }
+        keys.sort_unstable_by(|a, b| cmp_keys(db.flags, a.as_ref(), b.as_ref()));
+        let root = (db.root, 0);
+        self.keys_below(db, root, (None, None), keys, self.page_budget(), f)
+    }
+
+    /// `values_of_keys` of the sorted `keys`, at least one, in the tree under page `pgno`,
+    /// `depth` pages below the root, whose keys are at least `low` and below `high`. `budget` is
+    /// what a descent to one key has left.
+    fn keys_below<K: AsRef<[u8]> + Copy>(
+        &self,
+        db: &Db,
+        (pgno, depth): (u64, usize),
+        (low, high): (Option<&[u8]>, Option<&[u8]>),
+        mut keys: &[K],
+        mut budget: usize,
+        f: &mut dyn FnMut(K, &[u8]) -> Result<(), ReadError>,
+    ) -> Result<(), ReadError> {
+        if depth > MAX_DEPTH {
+            return Err("LMDB: tree is deeper than 32 levels (MDB_CORRUPTED)"
+                .to_string()
+                .into());
+        }
+        let page = self.tree_page(pgno, &mut budget)?;
+        let branch = page.flags & P_BRANCH != 0;
+        let nodes = (0..page.n)
+            .map(|i| page.node(i))
+            .collect::<Result<Vec<Node>, ReadError>>()?;
+        let cmp = |a: &[u8], b: &[u8]| cmp_keys(db.flags, a, b);
+        // The key of a branch's first node is not used: its child begins at `low`.
+        let own = nodes.get(usize::from(branch)..).unwrap_or(&[]);
+        let in_order = own
+            .windows(2)
+            .all(|pair| cmp(page.key(&pair[0]), page.key(&pair[1])).is_lt());
+        let begins = match (low, own.first()) {
+            (Some(low), Some(first)) => match cmp(low, page.key(first)) {
+                Ordering::Less => true,
+                Ordering::Equal => !branch,
+                Ordering::Greater => false,
+            },
+            _ => true,
+        };
+        let ends = match (own.last(), high) {
+            (Some(last), Some(high)) => cmp(page.key(last), high).is_lt(),
+            _ => true,
+        };
+        if !(in_order && begins && ends) {
+            return Err(
+                format!("LMDB: keys of page {pgno} are out of order (MDB_CORRUPTED)").into(),
+            );
+        }
+        let mut at = 0;
+        while let Some(key) = keys.first() {
+            let key = key.as_ref();
+            if branch {
+                // The child is that of the last node whose key is not after `key`.
+                at += own[at..].partition_point(|node| cmp(page.key(node), key).is_le());
+                let next = own.get(at).map(|node| page.key(node));
+                let below = next.map_or(keys.len(), |next| {
+                    keys.partition_point(|key| cmp(key.as_ref(), next).is_lt())
+                });
+                let from = at
+                    .checked_sub(1)
+                    .map_or(low, |last| Some(page.key(&own[last])));
+                self.keys_below(
+                    db,
+                    (nodes[at].child, depth + 1),
+                    (from, next.or(high)),
+                    &keys[..below],
+                    budget,
+                    f,
+                )?;
+                keys = &keys[below..];
+            } else {
+                at += own[at..].partition_point(|node| cmp(page.key(node), key).is_lt());
+                let Some(node) = own.get(at) else {
+                    break;
+                };
+                let passed = keys.partition_point(|key| cmp(key.as_ref(), page.key(node)).is_lt());
+                keys = &keys[passed..];
+                if let Some(&key) = keys.first() {
+                    if cmp(key.as_ref(), page.key(node)).is_eq() {
+                        let mut budget = budget;
+                        let dups = self.node_dups(db, &page, node, &mut budget)?;
+                        self.each_dup(&dups, &mut budget, &mut |value| f(key, value))?;
+                        keys = &keys[1..];
+                    }
+                }
+                at += 1;
+            }
+        }
+        Ok(())
     }
 
     // LMDB 0.9.24 (NCBI 598d8ae6 copy): c++/src/util/lmdb/mdb.c:5859-5946

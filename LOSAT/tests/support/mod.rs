@@ -165,11 +165,23 @@ fn shown(command: &Command) -> String {
 /// What a run gave: its exit status (`None` when a signal ended it), its standard output, and its
 /// standard error as text, whose bytes that are not UTF-8 are escaped (`\xff`), so that two runs
 /// that wrote other bytes there have other texts.
-#[derive(Debug, PartialEq)]
+#[derive(PartialEq)]
 pub struct Run {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: String,
+}
+
+impl std::fmt::Debug for Run {
+    /// Standard output as text: a failed comparison prints it.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Run")
+            .field("code", &self.code)
+            .field("stdout", &self.text())
+            .field("stderr", &self.stderr)
+            .finish()
+    }
 }
 
 impl From<Output> for Run {

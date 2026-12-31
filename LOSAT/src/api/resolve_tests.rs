@@ -57,8 +57,8 @@ fn query(program: Program) -> Vec<FastaRecord> {
 struct Files(TempDir);
 
 impl Files {
-    /// The databases `one`, `two` (version 5, with parsed ids and taxid 9606) and `old` (version
-    /// 4, with GIs) of each molecule.
+    /// The databases `one`, `two`, `far` (version 5, with parsed ids and taxid 9606) and `old`
+    /// (version 4, with GIs) of each molecule.
     fn new() -> Self {
         let files = Self(TempDir::unique("resolve"));
         for protein in [false, true] {
@@ -68,6 +68,7 @@ impl Files {
             };
             files.make(protein, "one", &ids[..1], &["-taxid", "9606"]);
             files.make(protein, "two", &ids[1..], &["-taxid", "9606"]);
+            files.make(protein, "far", &["lcl|far"], &["-taxid", "9606"]);
             files.make(protein, "old", &ids, &["-blastdb_version", "4"]);
         }
         files
@@ -196,12 +197,12 @@ fn each_program_resolves_the_database_that_it_searches() {
         let outer = files.alias(
             protein,
             "outer",
-            &format!("DBLIST {kind}_inner {kind}_old\nFIRST_OID 1\nLAST_OID 2"),
+            &format!("DBLIST {kind}_inner {kind}_far\nFIRST_OID 1\nLAST_OID 2"),
         );
         let database = resolved(program, &[], &outer).0.unwrap();
         assert_eq!(
             names(&database.volumes),
-            ["old", "one", "two"].map(|name| format!("{kind}_{name}"))
+            ["far", "one", "two"].map(|name| format!("{kind}_{name}"))
         );
         assert_eq!(
             names(&database.alias_files),
@@ -236,8 +237,11 @@ fn the_errors_and_warnings_are_the_searchs() {
     let absent = files.path("absent.txt");
     let options: &[&[&str]] = &[
         &[],
+        // Without NCBI's taxonomy file a taxid list is a warning and no list; with
+        // `-no_taxid_expansion` it is a list.
         &["-taxids", "9606"],
-        &["-taxids", "1"],
+        &["-taxids", "9606", "-no_taxid_expansion"],
+        &["-taxids", "1", "-no_taxid_expansion"],
         &["-taxids", "x"],
         &["-taxidlist", &absent],
         &["-negative_taxids", "9606", "-no_taxid_expansion"],
@@ -288,8 +292,9 @@ fn the_errors_and_warnings_are_the_searchs() {
         ];
         for database in &databases {
             for options in options {
-                if program == Program::Psiblast && options.iter().any(|word| word.contains("mask"))
-                {
+                let has = |text: &str| options.iter().any(|word| word.contains(text));
+                // The options that the program does not have.
+                if program == Program::Psiblast && has("mask") || !protein && has("ipglist") {
                     continue;
                 }
                 let resolution = resolved(program, options, database);
@@ -322,8 +327,8 @@ fn the_errors_and_warnings_are_the_searchs() {
     assert!(warned > 0 && fine > 100, "{warned} {fine}");
     for text in [
         "No alias or index file found",
-        "Invalid algorithm ID",
-        "Taxonomy ID(s) not found",
+        "Masking algorithm ID 30 is not supported in",
+        "Taxonomy ID(s) not found in the",
     ] {
         assert!(
             errors.iter().any(|error| error.contains(text)),

@@ -282,11 +282,12 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
     for (names, protein) in [
         ("n4", false),
         ("n5", false),
-        ("n4 n5 n4", false),
+        // Two directories of the search path.
+        ("n5 n n5", false),
         ("p5", true),
         ("pal", true),
-        // Two directories of the search path.
-        ("am12 p5", true),
+        ("pal p5", true),
+        ("am12 p4", true),
         ("dv4 am12", true),
     ] {
         let programs = match protein {
@@ -300,7 +301,7 @@ fn the_values_of_names_on_the_search_path_are_blastdbcmds() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 21);
+    assert_eq!(checked, 24);
     // Every alias file of the id lists: `-metadata` reads no list, so it is compared where the
     // search opens the database.
     let mut resolutions = [0, 0];
@@ -381,36 +382,56 @@ enum Change {
     Absent,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2403-2459
 /// The cases: the change, the options, and a text of the error, or nothing where the database
-/// resolves. `{L}` stands for a list with the database's first id.
+/// resolves. `{L}` stands for a list with the database's first id, `{F}` for the name of the
+/// deleted file.
+///
+/// Without NCBI's taxonomy file, which these databases do not have, a taxid list is a warning
+/// and no list, so nothing reads the database's taxid files; with
+/// `-no_taxid_expansion` it is a list.
 const CASES: &[(Change, &[&str], Option<&str>)] = &[
     (Change::Absent, &[], Some("No alias or index file found")),
     (Change::Alias, &[], Some("Could not find volume or alias")),
     (Change::Without("db"), &[], Some("")),
-    (Change::Without("tf"), &["-taxids", "9606"], Some("")),
-    (Change::Without("to"), &["-taxids", "9606"], Some("")),
+    (
+        Change::Without("tf"),
+        &["-taxids", "9606", "-no_taxid_expansion"],
+        Some("{F}"),
+    ),
+    (
+        Change::Without("to"),
+        &["-taxids", "9606", "-no_taxid_expansion"],
+        Some("{F}"),
+    ),
     (
         Change::Without("ot"),
-        &["-negative_taxids", "9606"],
-        Some(""),
+        &["-negative_taxids", "9606", "-no_taxid_expansion"],
+        Some("{F}"),
     ),
+    (Change::Without("tf"), &["-taxids", "9606"], None),
     (
         Change::Without("os"),
         &["-negative_seqidlist", "{L}"],
-        Some(""),
+        Some("{F}"),
     ),
     (Change::Plain, &["-seqidlist", "{L}"], Some("")),
     (
         Change::None,
-        &["-taxids", "1"],
-        Some("Taxonomy ID(s) not found"),
+        &["-taxids", "1", "-no_taxid_expansion"],
+        Some("Taxonomy ID(s) not found in the"),
     ),
     (
         Change::None,
         &["-db_soft_mask", "30"],
-        Some("Invalid algorithm ID"),
+        Some("Masking algorithm ID 30 is not supported in"),
     ),
     (Change::None, &["-taxids", "9606"], None),
+    (
+        Change::None,
+        &["-taxids", "9606", "-no_taxid_expansion"],
+        None,
+    ),
     (Change::None, &["-seqidlist", "{L}"], None),
 ];
 
@@ -463,8 +484,10 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
                     assert!(losat(&make).status.success());
                 }
             }
+            let mut deleted = String::new();
             if let Change::Without(ending) = change {
-                std::fs::remove_file(format!("{database}.{letter}{ending}")).unwrap();
+                deleted = format!("{program}{at}.{letter}{ending}");
+                std::fs::remove_file(directory.path(&deleted)).unwrap();
             }
             let options: Vec<&str> = options
                 .iter()
@@ -481,7 +504,7 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
             let output = losat(&words);
             let expected = match (&result, text) {
                 (Err(error), Some(text)) => {
-                    error.to_string().contains(text)
+                    error.to_string().contains(&text.replace("{F}", &deleted))
                         && standard_error(&diagnostics, error).contains(&output.stderr)
                 }
                 (Ok(()), None) => {
@@ -506,8 +529,9 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
         failed.len(),
         failed.join("\n")
     );
-    // `-taxids` without `taxonomy4blast.sqlite3`: a warning, and the database resolves.
-    assert_eq!(warned, Program::ALL.len());
+    // The two cases of a taxid list without the taxonomy file: a warning, and the database
+    // resolves.
+    assert_eq!(warned, 2 * Program::ALL.len());
 }
 
 /// A search strategy's database resolves as the one of its name, with the running program's names

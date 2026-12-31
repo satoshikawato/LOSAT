@@ -126,6 +126,8 @@ export class DeployedSite {
   before: (path: string) => string | undefined = () => undefined;
   /** What the site answers instead of a file: undefined for "not found". */
   readonly instead = new Map<string, { readonly type: string; readonly body: string } | undefined>();
+  /** Whether its pages are cross-origin isolated, as LOSAT Web's are: without it the site leaves out COOP and COEP. */
+  isolated = true;
   /** Every answer says `no-store`, so that no file can come from the browser's HTTP cache. */
   noStore = false;
   private server: Server | undefined;
@@ -193,6 +195,7 @@ export class DeployedSite {
     const rules = parseHeadersFile(readFileSync(join(this.dist, HEADERS), 'utf8'));
     const headers: Record<string, string> = { 'Cache-Control': 'public, max-age=0, must-revalidate', ...pathHeaders(path, rules) };
     if (this.noStore) headers['Cache-Control'] = 'no-store';
+    if (!this.isolated) for (const name of Object.keys(headers)) if (/^cross-origin-(opener|embedder)-policy$/i.test(name)) delete headers[name];
     const file = join(this.dist, path === '/' ? 'index.html' : decodeURIComponent(path));
     const instead = this.instead.get(path);
     if (this.instead.has(path) ? instead === undefined : !existsSync(file) || !statSync(file).isFile()) {

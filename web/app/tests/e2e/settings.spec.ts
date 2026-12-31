@@ -8,6 +8,7 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { COUNTS, stubCountsSite } from './support/counts-site';
 import { REPOSITORY } from './support/harness-server';
+import { tabBack } from './support/keyboard';
 import { described, openFiles, openParameters, openSearch, paste, pickRun, program, result, settled, submit, task, waitStatus } from './support/search';
 import { test } from './support/test';
 
@@ -278,7 +279,9 @@ test('Edit Search asks before it replaces a query or a subject that was not sear
     'The query (1 pasted sequence) and the subject (my proteins.faa) in the form have not been searched. This cannot be undone.',
   ] as const;
   await pickRun(page, 1);
-  await edit.click();
+  // By the keyboard, so that the button has the focus to get back: WebKit on macOS gives it to no button that is clicked.
+  await edit.focus();
+  await page.keyboard.press('Enter');
   await asks(page, ...question);
   await look(page, 'question', 'replace-input-dialog', '[data-testid="replace-input-dialog"]');
   await page.getByTestId('replace-input-cancel').click();
@@ -338,7 +341,7 @@ test('Edit Search gives a FASTA run back to the form, with the inputs that the f
   await page.getByTestId('results-edit-search').click();
   await asks(page, 'Replace the query with that of Run 1?', 'The query (1 pasted sequence) in the form has not been searched. This cannot be undone.');
   // "Replace" is before "Cancel".
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(page.getByTestId('replace-input-confirm')).toBeFocused();
   await page.keyboard.press('Enter');
   await searchShown(page);
@@ -681,7 +684,7 @@ test('Edit Search says that the WindowMasker counts of the run are no longer kep
   await editSearch(page, 1);
   await expect(page.getByTestId('job-title')).toHaveValue('October');
   await expect(message(page)).toContainText('Loaded Run 1.');
-  await expect(page.getByTestId('settings-not-applied').getByRole('listitem')).toHaveText(['-window_masker_taxid 562 (the counts of Run 1 are no longer kept)']);
+  await expect(page.getByTestId('settings-not-applied').getByRole('listitem')).toHaveText(['-window_masker_taxid 562 (this browser does not have the counts of Run 1)']);
   await expect(page.getByTestId('param-window_masker_db')).toBeChecked();
   await expect(taxid).toHaveValue('');
   await look(page, 'counts-gone', 'settings-message');

@@ -75,6 +75,19 @@ describe('Places', () => {
     expect(taken).toEqual(['a', 'b']);
   });
 
+  it('gives a place without a wait only while one is free', async () => {
+    const places = new Places(1);
+    const leave = places.takeFree()!;
+    expect(places.takeFree()).toBeUndefined();
+    const next = places.take();
+    leave();
+    // It is handed to the one who waits, not free.
+    expect(places.takeFree()).toBeUndefined();
+    (await next)();
+    leave();
+    places.takeFree()!();
+  });
+
   it('lets one who waits leave the queue once its signal is given, so that the place goes to the next, also when handed over then', async () => {
     const places = new Places(1);
     const leave = await places.take();

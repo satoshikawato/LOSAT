@@ -11,6 +11,7 @@ import type { HspRecord, RunOutputSink, SubjectScores } from 'losat/ports';
 import type { Interval } from '../domain/coordinates';
 import { OVER_MAX_FASTA, type DatasetRevision, type RevisionSelection } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
+import type { SessionBlocks, SessionStream } from '../domain/saved-session';
 import type { SubjectTable } from '../domain/subject-values';
 import { withUnit } from '../domain/units';
 
@@ -158,8 +159,8 @@ export interface DatasetStore {
    * the revisions' record tables without rescanning `bytes`; when assembled from multiple
    * sources or a record selection, `assembled` is true so the engine's `register` may report
    * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError when the parts
-   * hold more than MAX_FASTA_BYTES together: before any byte is read, or once they are read when only the newlines added
-   * between them pass it. Rejects with InputMemoryError when the page has no memory for the bytes or the records.
+   * hold more than MAX_FASTA_BYTES together: before any byte is read, or, when only the newlines added between them pass it,
+   * once the bytes that decide those newlines are read. Rejects with InputMemoryError when the page has no memory for the bytes or the records.
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
@@ -317,6 +318,44 @@ export interface RunStore {
   checkStoredResults(): Promise<StoredResultsCheck>;
 }
 
+/** A run of a session file to load: its new ID in this session, and the lengths of its blocks, as the checked manifest gives them. */
+export interface SavedRunBlocks {
+  readonly runId: string;
+  readonly blocks: SessionBlocks;
+}
+
+/**
+ * The stored streams of runs for session files (docs/web/session_file.md), named as the file's blocks are. A run is
+ * saved with `savedStreams` and `readSavedStream`. The runs of a file are loaded all or none: `openSavedRuns`, then for
+ * each run its blocks (`appendSavedRun`), and `takeSavedRuns` once every run has passed;
+ * until then no other method reads one, and `discardSavedRuns` drops them. A call that fails drops the blocks of its run.
+ */
+export interface SavedRunStore {
+  /** The bytes of each stored stream of a committed run. */
+  savedStreams(runId: string): Promise<SessionBlocks>;
+  /** Bytes [start, end) of a stored stream of a committed run. */
+  readSavedStream(runId: string, stream: SessionStream, start: number, end: number): Promise<Uint8Array>;
+  /**
+   * Begins the loading of runs. Rejects with a StorageFullError, before anything is stored, where their blocks take more
+   * than the storage has free, as far as the browser tells. A run ID that is in use is refused.
+   */
+  openSavedRuns(runs: readonly SavedRunBlocks[]): Promise<void>;
+  /**
+   * Stores the next bytes of a run that is being loaded: the bytes of each block in order, and the blocks in the order of
+   * SESSION_STREAMS. Bytes of another block, and more bytes than the block has, are refused. The caller waits for each
+   * call, so that no more than its `bytes` is on the way. Every call is a message to the Data worker, and a view of a
+   * larger buffer is copied with all of it: give whole buffers of about 1 MiB (SESSION_READ_BYTES), which are moved.
+   */
+  appendSavedRun(runId: string, stream: SessionStream, bytes: Uint8Array): Promise<void>;
+  /**
+   * Commits the loaded runs `runIds`, all in one step; rejects, and commits none, unless every block of each is whole. Only
+   * after `openSession` (domain/saved-session-open.ts) has returned, which checks what the blocks say.
+   */
+  takeSavedRuns(runIds: readonly string[]): Promise<void>;
+  /** Drops the runs of `runIds` that are still being loaded. Others are left alone. */
+  discardSavedRuns(runIds: readonly string[]): Promise<void>;
+}
+
 export type StorageBackend = 'opfs' | 'memory';
 
 /**
@@ -429,6 +468,6 @@ export interface ToolRunStore {
   dropSessionFile(token: string): Promise<void>;
 }
 
-export interface DataGateway extends DatasetStore, RunStore, ToolRunStore {
+export interface DataGateway extends DatasetStore, RunStore, SavedRunStore, ToolRunStore {
   storageInfo(): Promise<StorageInfo>;
 }

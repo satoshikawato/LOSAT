@@ -3932,7 +3932,8 @@ fn run_preliminary_subjects_into(
         // A `-db` sequence's length (the linking's and the E-values' subject length below, and
         // the plan's): the one an earlier batch gave its kept plan (`XSubjectSide::length`, not
         // read again), else read where the sequence is read (`XDbStream::length`: a short one's
-        // block, which its plan then reads; a long one's index and last byte). A read that fails
+        // block, which its plan then reads, unless its units translate it; a long one's index and
+        // last byte). A read that fails
         // fails the subject as a read of its plan does.
         let subject = match subject {
             XSearchSubject::Nt(subject) => XPrelimSubject::Nt(subject),

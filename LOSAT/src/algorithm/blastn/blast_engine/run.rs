@@ -1000,9 +1000,10 @@ struct DiagHashTable {
     // (`diag_spec.rs`): its chains in the order their cells were made, and what the check in
     // ordinal order needs of the chunk. `None` for every other search (NCBI's table).
     spec: Option<Box<diag_spec::Spec>>,
-    // No NCBI counterpart: a worker's table, what the hand-over in ordinal order shares with it
-    // (`diag_spec.rs`, `take_over`). `None` on every other table.
-    handed_over: Option<std::sync::Arc<diag_spec::HandedOver>>,
+    // No NCBI counterpart: what the pool found in the chunks of a long sequence, not merged yet
+    // (`diag_spec.rs`): on a worker's table from their search to the sequence's hand-over, and on the
+    // hand-over's table until they are merged. Empty at every other time.
+    apart: Vec<diag_spec::ChunkFound>,
 }
 
 impl DiagHashTable {
@@ -1026,7 +1027,7 @@ impl DiagHashTable {
             #[cfg(debug_assertions)]
             x_last_fresh: true,
             spec: None,
-            handed_over: None,
+            apart: Vec::new(),
         }
     }
 

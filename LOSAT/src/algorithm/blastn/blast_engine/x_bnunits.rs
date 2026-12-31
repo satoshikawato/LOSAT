@@ -58,8 +58,9 @@
 //! thread and claimant jobs of the pool claim the jobs in chunk order, and the thread that stores
 //! the list the merge waits for merges the lists in chunk order (`XChunkClaims::store`) by the
 //! batches' statements, so the subject's list is the batches' (NCBI's one-thread loop merges the
-//! chunks' lists in that order). A list leaves at its merge; `live_max=` of the line above counts
-//! the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
+//! chunks' lists in that order; a worker's subject on a one-hit diagonal hash keeps them apart, in
+//! that order, for its hand-over, `diag_spec.rs`). A list leaves at its merge; `live_max=` of the line
+//! above counts the lists alive at once. The batch's registry (`XUnits`, attached to its pool) makes the
 //! threads of a pass over the subjects (`x_bnstream`) run a pending job of the pool (such a
 //! claimant, or another job queued with it) before a new subject while one is spawned and not yet
 //! started (`XUnits::claims_open`). Each claiming thread, the subject's own too, joins its own

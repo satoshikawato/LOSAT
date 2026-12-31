@@ -109,6 +109,7 @@ fn hard_seg_preliminary_hsp_redoes_to_ncbi_alignment() {
         composition: read_aa_composition(&query),
         eff_search_space: 15225.0,
         words: Some(build_query_word_hashes(&query)),
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
     let subject_fasta = std::fs::read_to_string(format!(
         "{}/../docs/evidence/tlosan_stage_c/seg_hard_query_20260924/subjects.fna",
@@ -519,6 +520,7 @@ fn code32_local_api_subject_translation_redo_and_scores_match_ncbi() {
         composition: read_aa_composition(&query),
         eff_search_space: parameters.lengths[0].eff_searchsp as f64,
         words: Some(build_query_word_hashes(&query)),
+        without_selenocysteine: std::sync::OnceLock::new(),
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2352-2390,2418-2479:
     // s_GetAlignParams reads the initial hit cutoffs and scaled score block.
@@ -742,6 +744,7 @@ fn multi_query_preliminary_hsps_redo_to_ncbi_alignment_order() {
             composition: read_aa_composition(query),
             eff_search_space: [182004.0, 88074.0, 182004.0][index],
             words: Some(build_query_word_hashes(query)),
+            without_selenocysteine: std::sync::OnceLock::new(),
         })
         .collect();
     let subject_fasta = std::fs::read_to_string(format!(
@@ -1684,6 +1687,7 @@ fn multi_subject_stage_c_lists_enter_kappa_in_ncbi_stream_order() {
         composition: read_aa_composition(&query_aa),
         eff_search_space: parameters.lengths[0].eff_searchsp as f64,
         words: Some(build_query_word_hashes(&query_aa)),
+        without_selenocysteine: std::sync::OnceLock::new(),
     }];
     let scaled = KarlinParams {
         lambda: gapped.lambda / 32.0,

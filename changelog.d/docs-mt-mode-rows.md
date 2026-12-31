@@ -1,0 +1,1 @@
+- Manual: [Differences from NCBI BLAST+](docs/manual/src/differences.md#-db-output-does-not-depend-on--num_threads) now explains why `blastn` rows from BLAST+ at several threads can differ from LOSAT's and how to compare them.

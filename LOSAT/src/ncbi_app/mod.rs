@@ -154,6 +154,9 @@ pub(crate) struct Diag<'a> {
     /// standard error (`write_stderr`), ends the run: in the programs of exception 10
     /// (`Tool::closed_pipe_ends_run`) until NCBI's process ignores SIGPIPE (`ignore_sigpipe`).
     sigpipe: bool,
+    /// The run is the command line's process, whose `cerr` takes no text of NCBI's after a failed
+    /// write (`write_stderr`); else a caller's (`in_a_callers_process`).
+    command_line: bool,
     /// The run reported an argument error (`report_arg_exception`, `post_arg_error`), whose exit
     /// status 1 stays where its text met a closed pipe (`argument_error`).
     argument_error: bool,
@@ -181,6 +184,7 @@ impl<'a> Diag<'a> {
             failed: false,
             closed: false,
             sigpipe: tool.closed_pipe_ends_run,
+            command_line: true,
             argument_error: false,
             log_failed: false,
         }
@@ -395,12 +399,19 @@ impl Diag<'_> {
     /// NCBI's process ignores SIGPIPE from here on (the connection library started: windowmasker's
     /// GenBank loader, `windowmasker::work::start_genbank_loader`): a later text to the file of
     /// `-logfile` or to the standard error that meets a closed pipe is dropped as any failed
-    /// write, and the run goes on. A run that is not the command line's process
-    /// (`OpenFiles::command_line`: a library run, a run of LOSAT Web) ignores it from the start
-    /// (`run_app_target`): no signal ends it, so its caller's writer that returns
-    /// [`std::io::ErrorKind::BrokenPipe`] drops the text and the run keeps its own result.
+    /// write, and the run goes on.
     pub(crate) fn ignore_sigpipe(&mut self) {
         self.sigpipe = false;
+    }
+
+    /// The run is not the command line's process (`OpenFiles::command_line`: a library run, a run
+    /// of LOSAT Web). No signal ends it (`ignore_sigpipe`): its caller's diagnostics writer that
+    /// returns [`std::io::ErrorKind::BrokenPipe`] drops the text and the run keeps its own result.
+    /// The writer gets each text, also after one that it did not take (`write_stderr`), so that
+    /// the call's error holds them.
+    pub(crate) fn in_a_callers_process(&mut self) {
+        self.command_line = false;
+        self.ignore_sigpipe();
     }
 
     /// Whether the run reported an argument error: a closed pipe that its text met keeps the run's
@@ -457,9 +468,8 @@ impl Diag<'_> {
     /// the standard error a pipe closed before the start and no `-logfile`, line RG item T8c
     /// round 3).
     fn write_stderr(&mut self, text: &[u8], ncbi: bool) {
-        // The command line's bad `cerr` takes no later text of NCBI's; a library run's writer gets
-        // each, so that the call's error holds them.
-        if self.failed && self.sigpipe && ncbi {
+        // The command line's bad `cerr` takes no later text of NCBI's.
+        if self.failed && self.command_line && ncbi {
             return;
         }
         let mut stderr = Noted {
@@ -1116,10 +1126,8 @@ fn run_app_target<'a>(
     ),
 ) -> i32 {
     let mut diag = Diag::new(&target, err, tool);
-    // A library run or a run of LOSAT Web is no process that SIGPIPE ends: a closed pipe at its
-    // caller's diagnostics writer drops the text, and the run keeps its own result.
     if !files.command_line() {
-        diag.ignore_sigpipe();
+        diag.in_a_callers_process();
     }
     diag.stdout = stdout;
     diag.tie_stdout = tie_stdout;
@@ -1209,7 +1217,8 @@ fn run_app_target<'a>(
     // read (exit status 0), a run that ended well ends with LOSAT's text of a failed write, exit
     // status 6 (`Diag::write_failure`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A); a closed
     // pipe ends so too, the status of the run after it aside, as the search programs end
-    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A).
+    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A), also where
+    // a text met it after a failed write of the output (`StreamEnd::and` keeps the first).
     let mut end = if diag.closed() {
         files.end_streams_at_closed_pipe()
     } else {
@@ -1223,6 +1232,7 @@ fn run_app_target<'a>(
         });
     }
     match end.and(diag.log_end()) {
+        _ if diag.closed() && !diag.argument_error() => diag.write_failure(),
         StreamEnd::Failed if status == 0 => diag.write_failure(),
         StreamEnd::Closed if !diag.argument_error() => diag.write_failure(),
         _ => status,

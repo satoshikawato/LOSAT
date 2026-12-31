@@ -170,11 +170,7 @@ fn run_main_entry() -> Result<()> {
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:1870
     // `losat rpsbproc` too.
     if let Some(start) = started("rpsbproc") {
-        let status = crate::rpsbproc::run(&argv[2..], start);
-        if status == 0 {
-            crate::utils::xexit::write();
-        }
-        std::process::exit(status);
+        std::process::exit(crate::rpsbproc::run(&argv[2..], start));
     }
     // No NCBI counterpart: makes those names (`cli::install_shims`). Read before the top level
     // (`cli::top_level`), which has no options of its own.

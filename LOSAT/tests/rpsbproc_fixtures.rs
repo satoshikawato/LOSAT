@@ -277,9 +277,9 @@ fn keep_the_sessions(ncbi: &[u8], mut words: Vec<u8>) -> Vec<u8> {
 }
 
 /// Compares the stdout, stderr and exit status of `runner`'s run with `<dir>/<case>.{out,err,rc}`
-/// by bytes (the text is only shown). The frozen bytes of NCBI's are compared in LOSAT's words (NCBI's
-/// bytes through `losat::wording`, AGENTS.md rule 8; LOSAT's own files are left as they are; the
-/// SESSION lines keep the version of NCBI's input).
+/// by bytes (the text is only shown). The frozen bytes of NCBI's are compared in LOSAT's words
+/// (NCBI's bytes through `losat::wording`, AGENTS.md rule 8; LOSAT's own files are left as they
+/// are; the SESSION lines keep the version of NCBI's input).
 fn assert_same(runner: Runner, dir: &Path, case: &str, out: &[u8], err: &[u8], status: i32) {
     assert_same_streams(runner, dir, case, out, err);
     assert_eq!(
@@ -1167,6 +1167,8 @@ impl std::io::Write for Failing<'_> {
 /// A caller's reader that gives a few bytes at a time and counts the reads after `failed`.
 struct Slow<'a> {
     left: &'a [u8],
+    /// Whether the read after the last byte fails (it sets `failed`); else the input ends there.
+    breaks: bool,
     failed: &'a std::cell::Cell<bool>,
     late: usize,
 }
@@ -1174,6 +1176,11 @@ struct Slow<'a> {
 impl std::io::Read for Slow<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         self.late += usize::from(self.failed.get());
+        if self.breaks && self.left.is_empty() {
+            self.failed.set(true);
+            let kind = std::io::ErrorKind::ConnectionReset;
+            return Err(std::io::Error::new(kind, "the peer has gone"));
+        }
         let size = self.left.len().min(buffer.len()).min(16);
         buffer[..size].copy_from_slice(&self.left[..size]);
         self.left = &self.left[size..];
@@ -1184,7 +1191,8 @@ impl std::io::Read for Slow<'_> {
 // A caller's writer that fails after any number of the report's bytes: the call returns the error
 // of a failed write, never `Ok`, and the writer has the report's first bytes and gets no write
 // after the failed one. After a closed pipe nothing more is read, where the command line ends at
-// once; after another failure the run goes on to its end without the report, as NCBI's rpsbproc
+// once (on Windows a closed pipe is a failed write like any other,
+// `report::ostream::ends_like_sigpipe`); after another failure the run goes on to its end without the report, as NCBI's rpsbproc
 // does, so that its diagnostics are whole.
 #[test]
 fn a_callers_writer_that_fails_is_an_error_of_the_call() {
@@ -1209,6 +1217,7 @@ fn a_callers_writer_that_fails_is_an_error_of_the_call() {
                 };
                 let mut reader = Slow {
                     left: &input,
+                    breaks: false,
                     failed: &failed,
                     late: 0,
                 };
@@ -1223,7 +1232,7 @@ fn a_callers_writer_that_fails_is_an_error_of_the_call() {
                 let run = texts
                     .strip_suffix(end)
                     .unwrap_or_else(|| panic!("{case}: no text of a failed write"));
-                if kind == std::io::ErrorKind::BrokenPipe {
+                if kind == std::io::ErrorKind::BrokenPipe && !cfg!(windows) {
                     assert!(diagnostics.starts_with(run), "{case}: the diagnostics");
                     assert_eq!(reader.late, 0, "{case}: reads after the closed pipe");
                 } else {
@@ -1241,6 +1250,73 @@ fn a_callers_writer_that_fails_is_an_error_of_the_call() {
                 );
             }
         }
+    }
+}
+
+// A caller's reader that fails after any part of the input, an archive or an XML document in the
+// middle or the first byte: the call returns an error that names the reader's, never `Ok` with a
+// report that ends there, and the output has the sessions read before it. (The command line ends
+// the input there, as NCBI's rpsbproc does: rpsbproc_main.cpp:751-754,789-792.) A dry run reads the
+// first byte only.
+#[test]
+fn a_callers_reader_that_fails_is_an_error_of_the_call() {
+    let run_dir = RunDir::new("reader");
+    let dir = &run_dir.0;
+    let sessions = |report: &[u8]| {
+        let report = String::from_utf8_lossy(report);
+        report.matches("\nENDSESSION\t").count()
+    };
+    for name in ["arch/one.asn", "arch/one.xml"] {
+        let one = fs::read(dir.join(name)).unwrap();
+        let input = one.repeat(3);
+        let words = call_words(dir, None, &[]);
+        let (result, report, _) = call(&words, &input);
+        assert_eq!((result, sessions(&report)), (Ok(()), 3), "{name}");
+        let dry = call_words(dir, None, &["-dryrun"]);
+        let run = |words: &[String], given: usize| {
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let failed = std::cell::Cell::new(false);
+            let mut reader = Slow {
+                left: &input[..given],
+                breaks: true,
+                failed: &failed,
+                late: 0,
+            };
+            let (mut output, mut texts) = (Vec::new(), Vec::new());
+            let result = losat::api::run_rpsbproc(&words, &mut reader, &mut output, &mut texts);
+            assert_eq!(
+                reader.late, 0,
+                "{name}: reads after the failed one ({given})"
+            );
+            (result, output, texts)
+        };
+        let half = one.len() / 2;
+        for at in 0..3 {
+            for given in [0, 1, half].map(|more| at * one.len() + more) {
+                let case = format!("{name}: a failed read after {given} bytes");
+                let (result, output, texts) = run(&words, given);
+                let error = result.expect_err(&case);
+                assert!(
+                    matches!(error, losat::api::Error::Search(_)),
+                    "{case}: {error:?}"
+                );
+                assert_eq!(
+                    [error.message(), b"\n".as_slice()].concat(),
+                    texts,
+                    "{case}"
+                );
+                assert!(
+                    texts.ends_with(b"\nError: reading the input failed: the peer has gone\n"),
+                    "{case}: {}",
+                    String::from_utf8_lossy(&texts)
+                );
+                assert!(report.starts_with(&output), "{case}: the output");
+                assert_eq!(sessions(&output), at, "{case}: the output");
+                assert_eq!(output.is_empty(), given == 0, "{case}: the output");
+            }
+        }
+        assert!(run(&dry, 0).0.is_err(), "{name}: a dry run");
+        assert_eq!(run(&dry, 1).0, Ok(()), "{name}: a dry run");
     }
 }
 
@@ -1419,6 +1495,45 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
         compared += 1;
     }
     assert_eq!(compared, 26);
+}
+
+// A post that meets the closed pipe of `-logfile` after a failed write of the report: NCBI's
+// process ends there by SIGPIPE, so LOSAT's run ends as at every closed pipe
+// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10), whatever had failed before; with the post
+// written, the run keeps the exit status of its exception, 3.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closed_pipe_after_a_failed_report_ends_the_run() {
+    let run_dir = RunDir::new("closed_after_failed");
+    let dir = &run_dir.0;
+    let run = |log: &str, out: Stdio| {
+        let archive = "arch/bad/matrix_integer.asn";
+        let output = command(dir)
+            .args(["-i", archive, "-d", "data", "-o", "/dev/full"])
+            .args(["-logfile", log])
+            .stdin(Stdio::null())
+            .stdout(out)
+            .output()
+            .unwrap();
+        (output.stderr, output.status.code())
+    };
+    let (texts, status) = run("log.txt", Stdio::null());
+    assert_eq!(status, Some(3));
+    let (closed, status) = run(
+        "/dev/stdout",
+        Stdio::from(crate::closed_pipe::closed_pipe()),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&closed),
+        String::from_utf8_lossy(
+            &[
+                texts.as_slice(),
+                b"BLAST failed to write output\n".as_slice()
+            ]
+            .concat()
+        )
+    );
+    assert_eq!(status, Some(6));
 }
 
 // An error of the command line on a standard error whose reader has closed it: NCBI's rpsbproc

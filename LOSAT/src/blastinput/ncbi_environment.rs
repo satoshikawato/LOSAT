@@ -2098,8 +2098,8 @@ pub enum Preparsed<S> {
 /// Whether `program` with `-dryrun` reads inputs after its argument reader: rpsbproc and
 /// makeprofiledb run their own `DryRun` after their `Init`, which opens the files of a run's
 /// `Init` (their `ncbi_app::Tool::dry_run`: rpsbproc's `Tool` is its own, `rpsbproc::TOOL`,
-/// makeprofiledb's is of `ncbi_app`'s table); every other program keeps NCBI's default `DryRun`, which reads
-/// nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
+/// makeprofiledb's is of `ncbi_app`'s table); every other program keeps NCBI's default `DryRun`,
+/// which reads nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
 /// (`report::log_inputs`; one owner).
 pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
     program == "rpsbproc"

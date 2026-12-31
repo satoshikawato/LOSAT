@@ -6677,6 +6677,50 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
     }
 }
 
+// A post of the configuration load (NCBI's warning on a malformed `-conffile`) that the file of
+// `-logfile` does not take: a help or a dry run after it ends as a failed write, on the command
+// line and in the library, a tool of `ncbi_app` and makeblastdb alike (line RG's RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A: a failed run never ends well).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_after_a_post_that_the_logfile_does_not_take_is_a_failed_write() {
+    let malformed =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rpsbproc/conf/bom2.ini");
+    let start = ["-conffile", malformed.to_str().unwrap(), "-logfile"];
+    let runs: [(&str, ToolCall, &[&str]); 4] = [
+        ("dustmasker", run_dustmasker, &["-help"]),
+        ("dustmasker", run_dustmasker, &["-dryrun"]),
+        ("makeblastdb", run_makeblastdb, &["-help"]),
+        (
+            "makeblastdb",
+            run_makeblastdb,
+            &["-dryrun", "-in", "x.fa", "-dbtype", "nucl"],
+        ),
+    ];
+    let failure = "BLAST failed to write output";
+    for (name, tool, words) in runs {
+        for (log, status) in [("/dev/null", 0), ("/dev/full", 6)] {
+            let case = format!("{name} {words:?} -logfile {log}");
+            let words = [words, &start, &[log]].concat();
+            let cli = cli_output(name, &words);
+            assert_eq!(cli.status.code(), Some(status), "{case}");
+            let text = match status {
+                0 => String::new(),
+                _ => format!("{failure}\n"),
+            };
+            assert_eq!(String::from_utf8_lossy(&cli.stderr), text, "{case}");
+            let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = tool(&words, &mut std::io::empty(), &mut output, &mut diagnostics);
+            let expected = match status {
+                0 => Ok(()),
+                _ => Err(Error::Search(failure.into())),
+            };
+            assert_eq!(result, expected, "{case}");
+            assert_eq!((output, diagnostics), (cli.stdout, cli.stderr), "{case}");
+        }
+    }
+}
+
 /// The files of `dir` by name, the build's date in them replaced
 /// (`makeprofiledb_fixtures::masked`).
 fn profile_database_files(dir: &Path) -> Vec<(String, Vec<u8>)> {

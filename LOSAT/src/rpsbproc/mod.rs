@@ -30,9 +30,10 @@ mod sites;
 
 pub use args::RpsbprocArgs;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufReader, Read, Write};
+use std::rc::Rc;
 
 use crate::blastinput::ncbi_environment::{ApplicationSettings, ApplicationStart};
 use crate::ncbi_app::args::Args;
@@ -181,6 +182,8 @@ struct Report<'r, 'd> {
     /// Set where a post of the input's reader met a closed pipe: the input ends there
     /// (`UntilClosed`).
     closed: &'r Cell<bool>,
+    /// The input's failed read (`NotedRead`).
+    read_error: &'r ReadError,
 }
 
 impl Report<'_, '_> {
@@ -248,6 +251,12 @@ impl Report<'_, '_> {
         self.go_on()
     }
 
+    /// Where the input gives no further session: how the run ends where a failed read ended the
+    /// input (`read_failure`), after the reader's posts.
+    fn input_ended(&self) -> Result<(), Outcome> {
+        read_failure(self.read_error)
+    }
+
     /// Writes what the stream's buffer holds before LOSAT's refusal, which ends the run; the other
     /// ends leave it to the end of the run's streams (`OpenFiles::finish_streams`).
     fn finish(&self) {
@@ -293,6 +302,41 @@ impl<R: Read> Read for UntilClosed<'_, R> {
             return Ok(0);
         }
         self.input.read(buf)
+    }
+}
+
+/// The error of the input's failed read, if one failed (`NotedRead`).
+type ReadError = RefCell<Option<std::io::Error>>;
+
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:751-754,789-792
+/// The input of a library run, which keeps the error of a failed read. NCBI's loop ends at an
+/// object that does not read, whatever the reason, and so does the command line; a caller whose
+/// reader failed gets its error and not a report that ends there as if it were whole.
+struct NotedRead<R> {
+    input: R,
+    error: Rc<ReadError>,
+}
+
+impl<R: Read> Read for NotedRead<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.input.read(buf).map_err(|error| {
+            // An interrupted read is made again.
+            let kind = error.kind();
+            if kind != std::io::ErrorKind::Interrupted {
+                *self.error.borrow_mut() = Some(error);
+            }
+            kind.into()
+        })
+    }
+}
+
+/// `Err` with LOSAT's refusal that names the input's failed read (`NotedRead`), if one failed.
+fn read_failure(error: &ReadError) -> Result<(), Outcome> {
+    match error.borrow_mut().take() {
+        Some(error) => Err(Outcome::refused(format!(
+            "reading the input failed: {error}"
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -578,6 +622,7 @@ struct Ready<'i> {
     /// Whether the input is XML (`first` is `<`): `Run` reads BlastOutput documents.
     xml: bool,
     seq_id_rank_variable: Option<&'static str>,
+    read_error: Rc<ReadError>,
 }
 
 /// rpsbproc's options of the arguments that NCBI's reader read, or LOSAT's refusal of one.
@@ -615,8 +660,8 @@ fn run_body(
 }
 
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:924-932
-/// `losat rpsbproc -dryrun` (`Tool::dry_run`): rpsbproc's own `DryRun`, which NCBI's application runs
-/// in place of `Run` after `Init` (ncbiapp.cpp:705-707, cited at `cli::main_entry`). `Init`
+/// `losat rpsbproc -dryrun` (`Tool::dry_run`): rpsbproc's own `DryRun`, which NCBI's application
+/// runs in place of `Run` after `Init` (ncbiapp.cpp:705-707, cited at `cli::main_entry`). `Init`
 /// runs as for a run (the program information, its messages, the `-i` file opened and read up
 /// to its first byte that is not white space, the `-o` file made empty, the data files loaded),
 /// then `DryRun`'s line on standard error, and its status is the exit status. An exception that
@@ -694,6 +739,14 @@ fn init<'i>(
             Box::new(stdin)
         }
     };
+    let read_error = Rc::new(ReadError::default());
+    let input: Box<dyn Read + 'i> = match files.command_line() {
+        true => input,
+        false => Box::new(NotedRead {
+            input,
+            error: read_error.clone(),
+        }),
+    };
     header.extend_from_slice(b"\n#Output data file:");
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:484-498
     // (`m_ostream` is `cout` until the `-o` file opens.)
@@ -733,6 +786,7 @@ fn init<'i>(
         }
     };
     let Some(first) = first else {
+        read_failure(&read_error)?;
         return Ok(Init::Failed(E_INPUT_DATA_ERROR));
     };
     // The warning comes from `Init`: after a failed `-i`, `-o` or data load NCBI posts it and
@@ -816,6 +870,7 @@ fn init<'i>(
         data,
         xml,
         seq_id_rank_variable: settings.seq_id_rank_variable,
+        read_error,
     })))
 }
 
@@ -839,6 +894,7 @@ fn run_ready(
         data,
         xml,
         seq_id_rank_variable,
+        read_error,
     } = ready;
     if let Some(reason) = reader_variable(std::env::vars_os(), xml) {
         return Err(Outcome::refused(reason));
@@ -853,6 +909,7 @@ fn run_ready(
         quiet: args.quiet,
         diag,
         closed: &closed,
+        read_error: &read_error,
     };
     let ended = if xml {
         run_xml_sessions(
@@ -927,7 +984,10 @@ fn run_sessions<R: Read>(
         report.go_on()?;
         let mut archive = match archive {
             Ok(Some(archive)) => archive,
-            Ok(None) => break,
+            Ok(None) => {
+                report.input_ended()?;
+                break;
+            }
             Err(refusal) => return Err(Outcome::refused(refusal.message)),
         };
         if let RequestBody::QueueSearch(search) = &archive.body {
@@ -1117,7 +1177,10 @@ fn run_xml_sessions<R: Read>(
         report.go_on()?;
         let document = match stream.next_document(evcut, data) {
             Ok(Some(document)) => document,
-            Ok(None) => break,
+            Ok(None) => {
+                report.input_ended()?;
+                break;
+            }
             Err(refusal) => return Err(Outcome::refused(refusal)),
         };
         report.progress(&format!("RPSBlast session {session} start..."))?;

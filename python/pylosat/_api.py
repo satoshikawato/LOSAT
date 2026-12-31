@@ -1048,8 +1048,8 @@ def rpsbproc(*words: str, input: bytes | str = b"") -> ToolOutput:
     a table of domains, superfamilies and sites.
 
     `input` is what the command line reads as standard input (the archive, without `-i`). The
-    domain data files are read from the folder of `-d`. A failure raises `SearchError` with what
-    the command line writes to its standard error. The GIL is released.
+    domain data files are read from `data` in the folder of `-d`, or that folder. A failure raises
+    `SearchError` with what the command line writes to its standard error. The GIL is released.
     """
     data = input.encode() if isinstance(input, str) else bytes(input)
     return ToolOutput(*_pylosat.rpsbproc(list(words), data))

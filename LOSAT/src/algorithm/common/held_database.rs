@@ -36,7 +36,10 @@
 //!   of their names; a session drops the held databases before a call where a file has changed
 //!   (`utils::files_read`);
 //! - the opening's writes (the list's and the alias files' warnings) are written again where the
-//!   later search would open the database (`report::archive::DiagnosticWrites::write_again`).
+//!   later search would open the database (`report::archive::DiagnosticWrites::write_again`);
+//! - the list of the command line (`-seqidlist`, `-taxids` and their siblings) is in the opened
+//!   database, which was restricted to it, so a later search reads no list; the writes of its read
+//!   come again where the later search would read it ([`HeldDatabase::list`]).
 
 use anyhow::Result;
 
@@ -44,7 +47,7 @@ use super::database::{names_total_length, open_for_total, OpenedDatabase, TaxdbR
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::archive::{ArchiveHandle, DiagnosticWrites, RunDiagnostics};
 use crate::seqdb::held::SearchState;
-use crate::seqdb::{SeqDb, SeqType};
+use crate::seqdb::{DbList, SeqDb, SeqType};
 
 /// The database type of a program (`BlastpDatabase` and its siblings), as [`HeldDatabase`] holds
 /// it from search to search.
@@ -87,6 +90,11 @@ pub(crate) struct HeldDatabase<D> {
     /// name records' sum (`names_total_length`: each name opened alone, without the list), the
     /// same for every search of the run. The 0 of an opening that failed is not kept.
     total: Option<i64>,
+    /// The writes of the last read of the run's list ([`HeldDatabase::list`]); `None` before it.
+    list_writes: Option<DiagnosticWrites>,
+    /// Whether the search has no list of its own because the held database is restricted to it
+    /// ([`HeldDatabase::list`]), so that it must not open the database itself.
+    list_in_held: bool,
     /// Whether the search only opens the database ([`HeldDatabase::set_only_opens`]).
     only_opens: bool,
 }
@@ -111,6 +119,8 @@ impl<D> Default for HeldDatabase<D> {
             opened: None,
             sized: None,
             total: None,
+            list_writes: None,
+            list_in_held: false,
             only_opens: false,
         }
     }
@@ -127,6 +137,39 @@ impl<D: SearchDatabase> HeldDatabase<D> {
                 ..Self::default()
             };
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2478-2511
+    /// The list of the command line for the database `name` (`None`: no `-db`), which `read` reads
+    /// (`DbFilterArgs::resolve`), where the handler of the database arguments reads it. Where an
+    /// earlier search of the run opened the database, it is restricted to the list already: nothing
+    /// is read, the writes of the read are written again to `stream` (as messages of the archive
+    /// `archive`), and the answer is `None`, which [`HeldDatabase::open`] does not look at. NCBI's
+    /// application reads its list once, before it makes the run's one `CSeqDB`.
+    pub(crate) fn list(
+        &mut self,
+        name: Option<&[u8]>,
+        stream: &mut dyn std::io::Write,
+        archive: Option<&ArchiveHandle>,
+        read: impl FnOnce(&mut RunDiagnostics<'_>) -> Result<Option<DbList>>,
+    ) -> Result<Option<DbList>> {
+        if let Some(name) = name {
+            self.hold_for(name);
+        }
+        self.list_in_held = self.holds_database() && self.list_writes.is_some();
+        if let (true, Some(writes)) = (self.list_in_held, &self.list_writes) {
+            writes.write_again(&mut RunDiagnostics::new(stream, archive))?;
+            return Ok(None);
+        }
+        let mut writes = DiagnosticWrites::default();
+        let list = read(&mut RunDiagnostics::keeping(stream, archive, &mut writes))?;
+        self.list_writes = Some(writes);
+        Ok(list)
+    }
+
+    /// The writes of the read of the run's list ([`HeldDatabase::list`]).
+    pub(crate) fn list_writes(&self) -> DiagnosticWrites {
+        self.list_writes.clone().unwrap_or_default()
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
@@ -169,6 +212,10 @@ impl<D: SearchDatabase> HeldDatabase<D> {
                 return Ok(database);
             }
         }
+        anyhow::ensure!(
+            !self.list_in_held,
+            "LOSAT internal error: a search whose list is in the held database opens its own"
+        );
         let mut writes = DiagnosticWrites::default();
         let mut database = fresh(
             &mut RunDiagnostics::keeping(stream, archive, &mut writes),

@@ -1434,6 +1434,9 @@ fn assert_batches_as_one_search(
     let inputs = Inputs::database(queries, db);
     let (mut hsps, mut stats, mut rounds) = (Vec::new(), Vec::new(), Vec::new());
     let (mut diagnostics, mut batches) = (Vec::new(), 0);
+    let list_reads =
+        || crate::blastinput::db_filter::LIST_READS.load(std::sync::atomic::Ordering::Relaxed);
+    let lists_before = list_reads();
     let opened = openings(|| {
         for batch in run_batches(&search, inputs).unwrap() {
             let batch = batch.unwrap();
@@ -1447,6 +1450,14 @@ fn assert_batches_as_one_search(
     assert_eq!(batches, queries.len(), "{context}: one batch per query");
     assert!(batches > 1, "{context}: several batches");
     assert_eq!(opened, [1, 0], "{context}: one opening for the batches");
+    let listed = ["-seqidlist", "-taxids"]
+        .iter()
+        .any(|list| options.contains(list));
+    assert_eq!(
+        list_reads() - lists_before,
+        usize::from(listed),
+        "{context}: one read of the list for the batches"
+    );
     let call = run_collect(&search, inputs, &["6"]).unwrap();
     assert_eq!(
         String::from_utf8_lossy(&diagnostics),

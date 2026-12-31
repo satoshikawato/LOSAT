@@ -504,6 +504,15 @@ pub struct DeltaOptions {
 }
 
 impl BlastpArgs {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2472-2476
+    /// The `-db` value as NCBI keeps it (white space at its ends removed), `None` for a
+    /// search of `-subject`.
+    pub fn database_name(&self) -> Option<Vec<u8>> {
+        self.db.as_deref().map(|db| {
+            crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
+        })
+    }
+
     // No NCBI counterpart: NCBI's command line runs one search of one format.
     /// These arguments for a later search of their call, which reads its queries apart from the
     /// call's first (`api::local_blast::ReportOutputs::search_spans_apart`): its search strategy
@@ -1474,9 +1483,7 @@ impl BlastpArgs {
             &choice,
             crate::blastinput::app::Program::Blastp,
         )?;
-        let db_name_bytes = self.db.as_deref().map(|db| {
-            crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
-        });
+        let db_name_bytes = self.database_name();
         let request_kind = self.app.request_kind();
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1589

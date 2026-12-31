@@ -81,10 +81,13 @@ class FailsAt(Sink):
         super().__init__()
         self.error = error
         self.at = at
+        # The length of what the failing write got.
+        self.refused = 0
 
     def write(self, data: bytes, /) -> int | None:
         if self.at == len(self.parts):
             self.calls.append("write")
+            self.refused = len(data)
             raise self.error
         return super().write(data)
 
@@ -102,8 +105,19 @@ def inputs(query: str, subject: str) -> tuple[Sequences, Sequences]:
 PROTEIN = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSG"
 
 
-def copies(count: int) -> str:
-    return "".join(f">r{number} t\n{PROTEIN}\n" for number in range(count))
+# One codon for each of its residues.
+CODONS = dict(
+    zip(
+        "ADEFGHIKLMNPQRSTVY",
+        "GCT GAT GAA TTT GGT CAT ATT AAA CTG ATG AAT CCT CAG CGT TCT ACT GTT TAT".split(),
+        strict=True,
+    )
+)
+NUCLEOTIDE = "".join(CODONS[residue] for residue in PROTEIN)
+
+
+def copies(count: int, sequence: str = PROTEIN) -> str:
+    return "".join(f">r{number} t\n{sequence}\n" for number in range(count))
 
 
 # Queries of three query batches (blastp's hold 10,000 letters).
@@ -392,11 +406,24 @@ def test_an_output_that_takes_no_bytes_is_refused_before_the_inputs_are_read(tmp
         refused(text, TypeError, binary)
     with codecs.open(str(path), "a", "utf-8") as text:
         refused(text, TypeError, binary)
+    refused(codecs.getwriter("utf-8")(io.BytesIO()), TypeError, binary)
     with open(path, "rb") as file:
         refused(file, io.UnsupportedOperation, "writable")
     with open(path, "rb", buffering=0) as file:
         refused(file, io.UnsupportedOperation, "writable")
     assert path.read_bytes() == b"old"
+
+
+def test_a_binary_output_may_have_an_encoding(small):
+    class Stream(Sink):
+        # As Werkzeug's `ResponseStream`.
+        mode = "wb+"
+        encoding = "utf-8"
+
+    search, records, report = small
+    output = Stream()
+    search.run_into(*records, outfmt="6", output=output)
+    assert output.bytes == report
 
 
 @dataclasses.dataclass(frozen=True)
@@ -435,17 +462,27 @@ def test_an_exception_of_the_output_comes_back_as_it_is(error, at, large):
 @by_program
 @pytest.mark.parametrize("threads", [1, 4])
 def test_no_search_hides_the_output_s_exception(case, threads):
-    program, query, subject, options, _ = case
-    search = Search(program, **{**options, "num_threads": threads})
-    records = inputs(fasta(query), fasta(subject))
-    formats = ("0", "5", "6", "7", "8", "9", "10", "11", "12", "15", "16", "18")
-    for outfmt in (*formats, "17") if program == "blastn" else formats:
+    """The engine meets a write that fails: the report goes on after the first chunk."""
+    program = case[0]
+    query, subject = {
+        "blastn": (NUCLEOTIDE, NUCLEOTIDE),
+        "blastx": (NUCLEOTIDE, PROTEIN),
+        "tblastn": (PROTEIN, NUCLEOTIDE),
+        "tblastx": (NUCLEOTIDE, NUCLEOTIDE),
+    }.get(program, (PROTEIN, PROTEIN))
+    search = Search(program, evalue=1e-3, num_threads=threads)
+    subjects = Sequences.from_text(copies(100, subject))
+    for outfmt, count in (("0", 70), ("5", 70), ("6", 300), ("11", 70)):
         sink = FailsAt(ZeroDivisionError(outfmt))
         with pytest.raises(ZeroDivisionError) as raised:
-            search.run_into(*records, outfmt=outfmt, output=sink)
+            search.run_into(
+                Sequences.from_text(copies(count, query)), subjects, outfmt=outfmt, output=sink
+            )
         assert raised.value is sink.error
         assert raised.value.bytes_written == 0
         assert sink.calls == ["write"]
+        # A whole chunk: the search gave it while it wrote, not at its end (`Chunks::end`).
+        assert sink.refused == MIB
 
 
 def test_an_exception_of_the_output_stops_the_search(tmp_path):

@@ -269,8 +269,10 @@ pub(crate) fn run_into<'py, K: Send>(
         let (ran, kept) = search(&mut chunks);
         (ran, kept, chunks.end())
     };
-    let ((ran, _kept, stopped), taken) = beside(py, work, |chunk| output.take(chunk))?;
+    let ((ran, kept, stopped), taken) = beside(py, work, |chunk| output.take(chunk))?;
     let ended = taken.and_then(|()| output.flush());
+    // The inputs, which can be large.
+    py.detach(move || drop(kept));
     let ran = ran.map_err(|mut failure| {
         failure.written.bytes_written = Some(output.written);
         exception(failure)

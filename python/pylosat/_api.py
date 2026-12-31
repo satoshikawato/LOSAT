@@ -8,6 +8,7 @@ words, and results are what the engine returned.
 from __future__ import annotations
 
 import builtins
+import codecs
 import functools
 import io
 import numbers
@@ -245,9 +246,11 @@ def _check_output(output: object) -> None:
             "run_into writes to a file-like object opened in binary mode, "
             f"not to {output!r}; run_to_file writes to a path"
         )
-    # Every text object of the standard library has it, the wrappers of tempfile and codecs
-    # included, and no binary one.
-    if hasattr(output, "encoding"):
+    # Text that is no `TextIOBase`: the writers of `codecs`, and wrappers (`tempfile`'s) by their
+    # `encoding`, which a binary object can have too (Werkzeug's `ResponseStream`, "wb+").
+    if isinstance(output, (io.TextIOBase, codecs.StreamWriter, codecs.StreamReaderWriter)) or (
+        hasattr(output, "encoding") and "b" not in str(getattr(output, "mode", ""))
+    ):
         raise TypeError("run_into writes bytes: open the output in binary mode")
     writable = getattr(output, "writable", None)
     if callable(writable) and not writable():
@@ -776,11 +779,12 @@ class Search:
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
     ) -> FileOutcome:
         """Runs the search and writes the report of `outfmt` to `output`, a file-like object opened
-        in binary mode, as the search makes it: the bytes of `-out`, in chunks of up to 1 MiB, so a
-        large report is never whole in memory here. A gzip file, a socket's file, a pipe or an object
-        of your own with a `write` method serves as well as a file; `io.BytesIO()` keeps the report
-        in memory. The first bytes can come late: the engine may search every query before it writes
-        its report.
+        in binary mode, as the search makes it: the bytes of `-out`, in chunks of up to 1 MiB, so
+        pylosat never holds a large report whole; the engine holds what it holds for `run_to_file`
+        (blastx the whole report of outfmt 5, 15 or 16 against a database made with `-parse_seqids`).
+        A gzip file, a socket's file, a pipe or an object of your own with a `write` method serves as
+        well as a file; `io.BytesIO()` keeps the report in memory. The first bytes can come late: the
+        engine may search every query before it writes its report.
 
         `output.write(data)` gets a `bytes` object and returns how many bytes it took, from 1 to
         `len(data)`; the rest is written again. `None` means that it took them all, except from an
@@ -792,7 +796,8 @@ class Search:
         Returns what the command line writes to its standard error (`FileOutcome`). `phi_pattern` as
         `run`'s. Outfmt 13 and 14 write side files and need `run_to_file`.
 
-        An exception of `output` stops the search and comes back as it is, with the attribute
+        An exception of `output` stops the search at its next write of the report (the queries that
+        it is searching come to their end first) and comes back as it is, with the attribute
         `bytes_written`: how many bytes `output` had taken by the calls that returned (a class that
         refuses the attribute goes without). Nothing is written or flushed after it. Where the search
         had already failed by itself, that `LosatError` is its `__context__`. A failure of the search
@@ -801,9 +806,9 @@ class Search:
         not writable or has no `write` is refused before any input is read.
 
         The GIL is released but for the calls of `output`. Ctrl-C does not stop the search: its
-        `KeyboardInterrupt` comes in a call of `output` that lets Python's signal handlers run (a
-        `write` written in Python), and is then an exception of `output`, or else when the search
-        has ended.
+        `KeyboardInterrupt` comes in a call of `output` that lets Python's signal handlers run (one
+        written in Python, or that of a buffered file), and is then an exception of `output`, or else
+        when the search has ended.
         """
         _check_output(output)
         return FileOutcome(
@@ -941,7 +946,8 @@ class Session:
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
     ) -> FileOutcome:
         """`Search.run_into` against the session's database. `output` may use pylosat, but not this
-        session."""
+        session: such a call raises `RuntimeError`. Nor may it wait for another thread that calls the
+        session: that thread waits until this call ends."""
         _check_output(output)
         return FileOutcome(
             self._session.run_into(_query(query), outfmt, output, _pattern(phi_pattern))

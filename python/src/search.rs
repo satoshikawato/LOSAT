@@ -2,7 +2,8 @@
 //!
 //! Python cannot stop a thread inside its process, so a search stops where `losat::api` lets a
 //! caller stop: between two of NCBI's query batches. `Batches` returns to Python after each
-//! batch, and `run` without reports looks for a signal between them (Ctrl-C).
+//! batch, and `run` without reports looks for a signal between them (Ctrl-C). A report that
+//! cannot be written ends a search too: `run_into`'s object can fail (`sink`).
 
 use std::borrow::Cow;
 use std::io::{Read, Write};

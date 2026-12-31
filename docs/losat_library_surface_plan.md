@@ -721,7 +721,7 @@ LOSAT Web には足さない。
 最終的な名前と、開く時に固定する物（B で決めた。2026-12-30、委任による判断）：
 
 - Rust：`losat::api::open_session(&Search, database, diagnostics)` が `Session` を返す。`Session` の `run`、`run_collect`、`run_to_file`、`batches`（と、失敗の前に書いた物も返す `run_collect_written`、`batches_written`）は、同じ名前の関数と同じ結果を返す。query は `Queries`（`new`、`packed`、`pssm`、`msa`、または `InputRecords::queries`）で渡すので、呼び出しが別の DB を名指すことはできない。`Session` を落とすと DB を閉じる。
-- Python：`Search.open_session(Database(...))` が `Session` を返す。`run`、`run_to_file`、`batches` は `Search` の同じ名前の method から subject を除いた引数を取る。`close` か `with` で閉じる。1 つのセッションの呼び出しは 1 つずつ走り、別の thread の呼び出しは待つ。終わっていない `Batches` がある間の呼び出しは `RuntimeError`。
+- Python：`Search.open_session(Database(...))` が `Session` を返す。`run`、`run_to_file`、`run_into`、`batches` は `Search` の同じ名前の method から subject を除いた引数を取る。`close` か `with` で閉じる。1 つのセッションの呼び出しは 1 つずつ走り、別の thread の呼び出しは待つ。終わっていない `Batches` がある間の呼び出しは `RuntimeError`。
 - 開く時に固定する物：`Search`（program と全部の option）、DB の名前、設定ファイル、`BLASTDB` と作業 directory。検索が必要な時に読む環境変数（`BATCH_SIZE` など）は、これまでどおり呼び出しごとに読む。
 - 開く時の検査は、どの呼び出しも拒む物だけを拒む。query や format で決まる検査は呼び出しがする。
 - 設定ファイルについてのメッセージは、開く時に 1 度だけ出る。option と DB についてのメッセージは、`run` と同じく呼び出しごとに出る。

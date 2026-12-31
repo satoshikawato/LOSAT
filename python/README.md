@@ -87,14 +87,14 @@ psiblast's rounds of each query follow one another in the table, round 1 first: 
 
 `search.run_to_file(query, subject, outfmt="14", path="report.xml")` is the command line's `-out`, and the way to outfmt 13 and 14: their side files lie next to `path`. It returns a `FileOutcome`: what the command line writes to its standard error, as `diagnostics_bytes` and as the text `diagnostics`.
 
-`search.run_into(query, subject, outfmt="0", output=file)` writes the same bytes to an object of yours that takes bytes, as the search makes them, so that a large report is never whole in memory. It returns a `FileOutcome` too:
+`search.run_into(query, subject, outfmt="0", output=file)` writes the same bytes to an object of yours that takes bytes, as the search makes them, so that pylosat never holds a large report whole. It returns a `FileOutcome` too:
 
 ```python
 with gzip.open("report.txt.gz", "wb") as file:
     search.run_into(query, subject, outfmt="0", output=file)
 ```
 
-`output` is a file opened in binary mode, or any object with a `write` method that takes bytes: a pipe, a socket's file, an `io.BytesIO`. You close it. An exception that it raises stops the search and comes back as it is, with `bytes_written`, the count of the bytes that it had taken. Outfmt 13 and 14 need `run_to_file`.
+`output` is a file opened in binary mode, or any object with a `write` method that takes bytes: a pipe, a socket's file, an `io.BytesIO`. You close it. An exception that it raises stops the search at its next write of the report and comes back as it is, with `bytes_written`, the count of the bytes that it had taken. Outfmt 13 and 14 need `run_to_file`.
 
 ## Long searches
 
@@ -107,11 +107,11 @@ for batch in batches:
 
 `batches` searches one of NCBI's query batches at a time, so a run holds the results of one batch. Their rows and statistics, one batch after the other, are those of the whole search. Leaving the loop stops the search.
 
-The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports, a `run_to_file` and a `run_into` are one call of the engine, and Ctrl-C takes effect when it returns (in `run_into` also where Python code of your `output` runs).
+The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports, a `run_to_file` and a `run_into` are one call of the engine, and Ctrl-C takes effect when it returns (in `run_into` also in a call of your `output` that lets Python handle signals: Python code, or a buffered file).
 
 ## Searching one database many times
 
-Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
+Open a database once with `search.open_session(pylosat.Database("db"))` to search other queries across calls without opening it again (a session takes a `Database`, not subject records). Its `run`, `run_to_file`, `run_into` and `batches` take the arguments of `Search` without the subject and give the same results and errors; `close()` or the end of the `with` block closes the database. A session helps when the next query depends on the last result; when all queries are known at the start, one call with all of them is faster, and much faster for short queries.
 
 ```python
 seen = set()

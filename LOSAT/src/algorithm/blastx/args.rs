@@ -1113,6 +1113,17 @@ impl BlastxArgs {
         ProgramName::running(&self.rpstblastn, self.app())
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:85-139
+    /// The letters of a reader batch of the run (`GetQueryBatchSize`): `BATCH_SIZE` when it is
+    /// set, else the program's default (BLASTX's, or RPSTBLASTN's for an RPSTBLASTN run).
+    pub(crate) fn query_batch_size(&self) -> Result<u32> {
+        let default = match self.rpstblastn {
+            Some(_) => super::query_setup::RPSTBLASTN_BATCH_SIZE,
+            None => super::query_setup::BATCH_SIZE,
+        };
+        crate::blastinput::app::query_batch_size(default as u32)
+    }
+
     /// `-seg` as NCBI's filtering handler reads it (`app::read_seg_option`).
     pub(crate) fn seg_spec(&self) -> std::result::Result<SegSpec, &'static str> {
         crate::blastinput::app::read_seg_option(os_str_bytes(&self.seg))

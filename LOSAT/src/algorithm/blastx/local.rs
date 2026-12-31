@@ -15,7 +15,6 @@ use super::{
         archive_error, database_search_error, engine, options_error, report_error, reported_batch,
         run_query_batches, write_empty_subject_warnings, ReportedAsks,
     },
-    query_setup::BATCH_SIZE,
     report::{self, LocalReport, RecordsParsed, ShownSubjects},
     runtime::BatchResults,
     subjects::Subjects,
@@ -173,7 +172,7 @@ fn search_records(
         return Ok(());
     }
     // The letters of a reader batch (`native::run_inner`).
-    let batch_size = app::query_batch_size(BATCH_SIZE as u32)? as usize;
+    let batch_size = args.query_batch_size()? as usize;
     let xml_matrix = super::blast_xml::xml_matrix_failure(&resolved, true);
     // `-subject` under `-parse_deflines`: the records whose finds the read before the search and
     // the loop resolve (`SubjectFinding`), as the command line's (`native::run_inner`), for the
@@ -388,6 +387,13 @@ type SubjectFinding<'a> = Option<(
     &'a super::native::SubjectRecords<'a>,
 )>;
 
+/// The program of the run's texts (`ProgramName`), which is every format's.
+fn run_program(resolved: &[ResolvedOptions]) -> super::args::ProgramName {
+    resolved
+        .first()
+        .map_or(super::args::ProgramName::BLASTX, ResolvedOptions::program)
+}
+
 /// The strand of the queries that the call's set-up reads (`-strand` of its first options; the
 /// options of a call's formats share the search's), for its scopes (`QueryScopes::with_strand`).
 fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args::QueryStrand {
@@ -435,19 +441,17 @@ fn scan_xml_titles(
         .filter(|outfmt| matches!(outfmt, 5 | 13..=16))
         .collect();
     let strand = query_strand(resolved);
+    let program = run_program(resolved);
     let query_scopes = crate::blastinput::query_batch::QueryScopes::of_search(
         parse_deflines,
         subject_set,
         structured.contains(&5),
-        "BLASTX",
+        program.upper,
     )
     .map(|scopes| {
-        // The refusals name the running application (`ResolvedOptions::app`, every format's).
-        let scopes = match resolved.first() {
-            Some(options) => scopes.named(options.app.name()),
-            None => scopes,
-        };
+        // The refusals name the running application (`ProgramName::refusal`, every format's).
         scopes
+            .named(program.refusal)
             .with_batch_scope(batch_scope.cloned())
             .after_calls(after_calls)
             .with_query_range(query_range)
@@ -841,25 +845,24 @@ fn write_run(
     // batches before (line WQA D10 round 4, 2026-11-20), in the form of every program (round 5).
     let xml = choices.iter().any(|choice| choice.number == 5);
     let strand = query_strand(resolved);
+    let program = run_program(resolved);
     let query_scopes = std::cell::RefCell::new(read_ahead_scopes.or_else(|| {
         crate::blastinput::query_batch::QueryScopes::of_search(
             parse_deflines,
             database.is_none(),
             xml,
-            "BLASTX",
+            program.upper,
         )
         .map(|scopes| {
-            // The refusals name the running application (`ResolvedOptions::app`).
-            match resolved.first() {
-                Some(options) => scopes.named(options.app.name()),
-                None => scopes,
-            }
-            .with_batch_scope(batch_scope.cloned())
-            .after_calls(after_calls)
-            .with_query_range(query_range)
-            .with_strand(strand)
-            .with_batch_starts(batch_starts)
-            .with_batch_keys(batch_keys)
+            // The refusals name the running application (`ProgramName::refusal`).
+            scopes
+                .named(program.refusal)
+                .with_batch_scope(batch_scope.cloned())
+                .after_calls(after_calls)
+                .with_query_range(query_range)
+                .with_strand(strand)
+                .with_batch_starts(batch_starts)
+                .with_batch_keys(batch_keys)
         })
     }));
     // The first format that the search writes, as in its batches and epilogs.
@@ -965,7 +968,7 @@ fn write_run(
                 parse_deflines,
                 database.is_none(),
                 xml,
-                "BLASTX",
+                program.upper,
             ),
             &mut |queries| batch_take.deliver_views(queries, deliver),
             warn,
@@ -999,6 +1002,7 @@ fn write_run(
     // `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`).
     let batch_scopes =
         super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
+    let mut rps_scope = RpsScopePosts::default();
     let mut render = |diagnostics: &mut dyn Write,
                       queries: &[FastaRecord],
                       results: &mut Vec<BatchResults>,
@@ -1021,6 +1025,20 @@ fn write_run(
         // (`native::batch_titles`). Then the prefetch before the batch's reports reads
         // `PRE_FETCH_SEQS_LIMIT` (not with the archive alone): a value that NCBI cannot convert
         // stops the first batch here (`app::check_prefetch_environment`).
+        // rpstblastn: the lines of the batch's RPS search, which the run of every format writes, and
+        // those of the scope's first read, below (`native::rps_posts`).
+        let (rps_posts, scope_reads) = super::native::rps_posts(
+            database.as_ref().map(|run| run.database),
+            resolved,
+            |format| !refusals[format].refused(),
+            results,
+            queries,
+            query_scopes
+                .borrow()
+                .as_ref()
+                .map(|scopes| scopes.numbered_from(queries_before)),
+        );
+        rps_posts.read.write(&mut *diagnostics, archive)?;
         let titles = match database {
             Some(run) => super::native::batch_titles(
                 run.database,
@@ -1048,6 +1066,16 @@ fn write_run(
             }
         };
         app::check_prefetch_environment(only_archive)?;
+        if titles.is_some() {
+            let refused = refusals.iter().map(|refusal| refusal.refused());
+            rps_scope.write(
+                &rps_posts.scope,
+                &scope_reads,
+                &written_formats(resolved, refused),
+                (&mut *later, later_search),
+                (&mut *diagnostics, archive),
+            )?;
+        }
         // The formats mute the archive's handle in turn (as in the other programs); their end,
         // or an error that returns before it, unmutes it and drops the posts held for the archive
         // that it did not reach (`SearchFormats`).
@@ -1401,7 +1429,7 @@ fn write_run(
                                 ordinal,
                                 reported.parsed_subject(rank),
                                 true,
-                                search_options.app.name(),
+                                program.refusal,
                             )?);
                             *place.insert(run_subjects.len() - 1)
                         }
@@ -1434,20 +1462,32 @@ fn write_run(
                     queries: &[FastaRecord],
                     queries_before: usize|
      -> Result<()> { batch_take.take(diagnostics, queries, queries_before) };
-    let processed = run_query_batches(
-        search_options,
-        search_subjects,
-        serial_batches,
-        &mut read,
-        &mut **diagnostics,
-        search_error,
-        &mut render,
-        &mut take,
-        &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
-            batch_take.search_started(diagnostics, results)
-        },
-        archive,
-    )?;
+    // RPSTBLASTN's search of the query batches takes the place of BLASTX's (`native::run_inner`).
+    let processed = match &search_options.rpstblastn {
+        Some(search) => search.run_query_batches(
+            search_options,
+            database.as_ref().map(|run| run.database),
+            &mut read,
+            (&mut **diagnostics, archive),
+            search_error,
+            &mut render,
+            &mut take,
+        ),
+        None => run_query_batches(
+            search_options,
+            search_subjects,
+            serial_batches,
+            &mut read,
+            &mut **diagnostics,
+            search_error,
+            &mut render,
+            &mut take,
+            &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
+                batch_take.search_started(diagnostics, results)
+            },
+            archive,
+        ),
+    }?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // Each format's epilog writes its warnings where its prolog does (`run_part_stderr`; the first
     // format is the first one that is still written). They are not the archive's messages where
@@ -1563,6 +1603,52 @@ fn write_read_post(
     written
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// rpstblastn: the lines of the run's database where the scope's first read of a subject builds
+/// its OID list (`common::database::RpsBatchPosts::scope`), which `SeqDb` gives once, and the
+/// formats that have written them: the run alone of each format writes them at the first batch
+/// whose subjects it reads (`native::rps_posts`).
+#[derive(Default)]
+struct RpsScopePosts {
+    lines: crate::report::diag_log::Posts,
+    written: Vec<usize>,
+}
+
+impl RpsScopePosts {
+    /// Writes the lines, `taken` of the database for this batch or kept from a batch before, to
+    /// the standard error (`run_part_stderr`) of each of the formats that the batch still writes,
+    /// `formats` ([`written_formats`]), whose run alone reads a subject first in this batch
+    /// (`reads`, by format). No message of the BLAST archive (`Posts::cerr`).
+    fn write(
+        &mut self,
+        taken: &crate::report::diag_log::Posts,
+        reads: &[bool],
+        formats: &[(usize, Option<usize>)],
+        (later, later_search): (
+            &mut Option<&mut [crate::api::local_blast::LaterPosts]>,
+            bool,
+        ),
+        (diagnostics, archive): (
+            &mut dyn Write,
+            Option<&crate::report::archive::ArchiveHandle>,
+        ),
+    ) -> io::Result<()> {
+        self.lines.append(taken);
+        if self.lines.is_empty() {
+            return Ok(());
+        }
+        for (place, &(index, _)) in formats.iter().enumerate() {
+            if reads[index] && !self.written.contains(&index) {
+                self.written.push(index);
+                let of = (&mut *later, index, later_search);
+                let mut stderr = run_part_stderr(of, place == 0, &mut *diagnostics);
+                self.lines.write(&mut stderr, archive)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 /// Writes `posts`, the texts of a batch's prefetch (`native::reported_batch`, which prefetches for
 /// the call's first format), to the standard error of each of the formats that the batch still
@@ -1617,7 +1703,7 @@ pub(crate) fn run_local_database(
         (args, settings),
         |(args, _)| {
             crate::blastinput::query_batch::BatchCount::later_batch_meets_earlier(
-                "BLASTX",
+                args.program().upper,
                 args.parse_deflines,
                 query_records,
                 crate::report::archive::read::import::ImportRun::query_range_of(
@@ -1625,7 +1711,7 @@ pub(crate) fn run_local_database(
                     args.query_loc.as_deref(),
                 ),
                 || {
-                    app::query_batch_size(BATCH_SIZE as u32)
+                    args.query_batch_size()
                         .map(crate::blastinput::query_batch::LoopBatchSizes::Fixed)
                 },
             )
@@ -1840,9 +1926,12 @@ fn search_opened_database(
     archive: Option<&crate::report::archive::ArchiveHandle>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    let runs = outputs.xinclude_choice(args.out.as_deref())?.is_none();
+    let default_search = Default::default();
+    let matrix_search = args.matrix_search.as_ref().unwrap_or(&default_search);
     for options in &mut resolved {
         options.query_range = query_range;
-        options.filtered_empty = database.filtered_empty();
+        options.take_database(Some(database), runs, matrix_search);
         if options
             .tabular
             .is_some_and(|spec| spec.looks_up_every_taxid())
@@ -1870,7 +1959,7 @@ fn search_opened_database(
         return Ok(());
     }
     // The letters of a reader batch (`native::run_inner`).
-    let batch_size = app::query_batch_size(BATCH_SIZE as u32)? as usize;
+    let batch_size = args.query_batch_size()? as usize;
     // The formatter resolves the database masking and opens each name of the database again
     // before its other work (`native::run_inner`; line D35-E1 step 3b).
     let option = args.db_mask.option();
@@ -1892,7 +1981,7 @@ fn search_opened_database(
             .formats
             .iter_mut()
             .map(|format| (format.outfmt, &mut format.refusal)),
-        args.app().name(),
+        args.program().refusal,
     )?;
     outputs.end_if_all_failed()?;
     if option.is_some() {
@@ -1917,7 +2006,14 @@ fn search_opened_database(
     // Where NCBI makes the formatter, LOSAT reads the first headers of the database
     // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
     database.read_at_formatter()?;
-    app::check_search_environment(args.app().name(), false)?;
+    app::check_search_environment(args.program().refusal, false)?;
+    // RPSTBLASTN's search for the database, before the first byte of the reports.
+    super::native::set_up_rps(
+        &mut resolved,
+        Some(database),
+        archive,
+        args.strategy.as_ref(),
+    )?;
     let pairwise = database.pairwise_database_masked(
         resolved
             .first()

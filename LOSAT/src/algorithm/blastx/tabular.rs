@@ -456,6 +456,9 @@ pub(super) fn write_blastx_tabular(
     let loc = SubjectLoc::of(shown);
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
     let mut next_hsp = first_hsp;
+    // The first HSP of the query in the run's hit list, which holds the merged lists past the
+    // formatter's cut too (`BatchResults::shown_lists`).
+    let mut query_hsp = first_hsp;
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
     let mut buf: Vec<u8> = Vec::new();
@@ -463,6 +466,14 @@ pub(super) fn write_blastx_tabular(
     for batch in batches {
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let query = &queries[batch.query_ordinal + qidx];
+            if probe.is_some() && options.merged_volumes() {
+                next_hsp = query_hsp;
+                let shows = |list: &super::results::HspList| {
+                    let hsps = list.hsps.iter();
+                    hsps.filter(|hsp| has_seqalign(hsp, options.gapped)).count()
+                };
+                query_hsp += lists.iter().map(shows).sum::<usize>();
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
             if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
                 let warning = query_warning_cold(

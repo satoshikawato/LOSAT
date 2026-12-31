@@ -507,7 +507,7 @@ fn web_step_number_makes_psiblast_and_its_iterations() {
 }
 
 /// `E.blastn.qrange_out`, `E.blastn.required_start_only`: `RequiredEnd` is the last letter's
-/// position (`PD-LOSAT-NCBI-DEFECTS` exception #99999), the range's end one after it.
+/// position (`PD-LOSAT-NCBI-DEFECTS` exception #2626), the range's end one after it.
 #[test]
 fn the_query_range_ends_after_its_last_letter() {
     let built = Request::blastn(blastn_options(Vec::new()))

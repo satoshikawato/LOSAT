@@ -936,7 +936,7 @@ impl Builder {
             // last letter's position (`GetStop`: search_strategy.cpp:591-606 and
             // remote_blast.cpp:1333-1347 write it, 0-based), so the end is set as `SetTo`
             // (range.hpp:180-183) sets one. NCBI's `SetToOpen` here leaves the last letter of the
-            // saved range out of the search (`PD-LOSAT-NCBI-DEFECTS` exception #99999).
+            // saved range out of the search (`PD-LOSAT-NCBI-DEFECTS` exception #2626).
             b'R' => {
                 if p.is(fields::REPEAT_FILTERING) {
                     self.set(Setter::RepeatFiltering(v.boolean()?));

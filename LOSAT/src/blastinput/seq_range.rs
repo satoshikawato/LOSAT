@@ -149,7 +149,7 @@ pub enum RecordInterval {
 /// (`-import_search_strategy`) may lack its start or its end (`kEmptyRange`'s), and one whose end
 /// comes before its start is refused at the import. An end of 0 is the first letter, which only a
 /// strategy's range can have; NCBI takes it for a missing end, and so reads a saved range of 1-2 as
-/// the whole record (`PD-LOSAT-NCBI-DEFECTS` exception #99999). A start equal
+/// the whole record (`PD-LOSAT-NCBI-DEFECTS` exception #2626). A start equal
 /// to the record's length passes the check and gives the interval `[seqlen, seqlen-1]`.
 pub fn record_interval(range: &SequenceRange, length: usize) -> RecordInterval {
     let from = if range.from == SequenceRange::EMPTY_FROM {

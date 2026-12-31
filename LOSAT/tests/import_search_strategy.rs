@@ -15,6 +15,8 @@
 //! audit of the setters of F2's fix 3). The SAM documents (`-outfmt 17`) of a TBLASTX strategy that
 //! blastn runs are compared without the CL tag of their `@PG` line, which holds the program's
 //! own command line (NCBI's is removed from the frozen bytes, `F/f2/tools/freeze_b3.py`).
+//! The rows of a strategy with a query range (`I.*.qloc.alone`, `.f5`, `.f11`) hold NCBI's run with
+//! that range as `-query_loc` beside the strategy (the table's header says why).
 //! A row with `{out}` (`O.*.out*`) writes its report to a file of `-out` and compares that file:
 //! whether an error leaves it, and what it holds. A row with `{log}` (`E.*.log`) writes the run's
 //! messages to a file of `-logfile` and compares that file in place of the standard error, which
@@ -662,7 +664,7 @@ fn with_query_range(file: &str, start: Option<i32>, end: Option<i32>) -> String 
 }
 
 /// A saved query range is searched as it was saved, from its first letter to its last
-/// (`PD-LOSAT-NCBI-DEFECTS` exception #99999; NCBI leaves the last letter out, and searches the
+/// (`PD-LOSAT-NCBI-DEFECTS` exception #2626; NCBI leaves the last letter out, and searches the
 /// whole query for a range of 1-2): the reports of a strategy with a range are those of the same
 /// strategy with that range as `-query_loc`, whose bytes the rows `I.*.qloc.*` hold as NCBI's.
 #[test]
@@ -701,7 +703,9 @@ fn a_saved_query_range_is_searched_to_its_last_letter() {
             (None, Some(99), "1-100"),
         ] {
             write(file, start, end);
-            for outfmt in ["0", "5"] {
+            // `qlen`, the range's length, where the range has both ends.
+            let table = (start.is_some() && end.is_some()).then_some("6 std qlen");
+            for outfmt in ["0", "5"].into_iter().chain(table) {
                 let own = import(file, &["-outfmt", outfmt]);
                 let given = import(file, &["-outfmt", outfmt, "-query_loc", query_loc]);
                 let context = format!("{file} {start:?} {end:?} -outfmt {outfmt}");

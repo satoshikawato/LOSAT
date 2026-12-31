@@ -72,7 +72,7 @@ pub(super) struct TableBatches {
     /// (`BlastSeqBlkSetSequence`: the length has neither sentinel) and
     /// c++/src/algo/blast/core/blast_util.c:147-161 (`sequence` is the buffer after the first one)
     letters: Vec<Range<usize>>,
-    /// The batch of each context.
+    /// The batch of each context; empty with one batch, which nothing looks up.
     of_context: Vec<u32>,
     /// The test that asked for a batch per query: what the hand-over did.
     #[cfg(test)]
@@ -89,7 +89,8 @@ impl TableBatches {
     ) -> Self {
         assert!((1..=PASS_BATCHES).contains(&context_ends.len()));
         let mut letters = Vec::with_capacity(context_ends.len());
-        let mut of_context = Vec::with_capacity(contexts.len());
+        assert_eq!(context_ends.last(), Some(&contexts.len()));
+        let mut of_context = Vec::new();
         let mut start = 0;
         for (batch, &context_end) in context_ends.iter().enumerate() {
             // One sentinel lies between two contexts, so also between two batches.
@@ -98,10 +99,11 @@ impl TableBatches {
                 None => (query_length, query_length),
             };
             letters.push(start..end);
-            of_context.resize(context_end, batch as u32);
+            if context_ends.len() > 1 {
+                of_context.resize(context_end, batch as u32);
+            }
             start = next;
         }
-        assert_eq!(of_context.len(), contexts.len());
         Self {
             letters,
             of_context,
@@ -140,7 +142,7 @@ impl TableBatches {
         })
     }
 
-    /// The batch of `context`.
+    /// The batch of `context` in a table of several.
     #[inline(always)]
     pub(super) fn of(&self, context: usize) -> usize {
         self.of_context[context] as usize
@@ -478,7 +480,8 @@ pub(super) fn of_batch<'t, T>(first: &'t mut T, rest: &'t mut [T], batch: usize)
 pub(super) struct BatchHashes {
     pub(super) first: DiagHashTable,
     pub(super) rest: Vec<DiagHashTable>,
-    /// The batches searched now; not read with one batch.
+    /// The batches searched now. With one batch it always has that one: `ALL`, or the batch alone in a
+    /// search again (`begin_alone`).
     pub(super) searched: BatchSet,
     /// Whether the one batch searched is in its second scan (`diag_spec.rs`).
     second_scan: bool,

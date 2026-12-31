@@ -4,9 +4,10 @@
 // Reads `web/app/public/_headers` as the single source of truth for expected response headers and checks:
 //   0. With `--dist` (web-deploy.yml always passes it), the checks wait until the live `/` is the build of that
 //      dist: until it loads the module script(s) of the dist's `index.html` (Vite's `/assets/index-<hash>.js`,
-//      which the host never rewrites). For a few seconds after a deploy the host may still serve the previous
+//      which the host never rewrites) and has the headers that `_headers` gives it (a deploy that changes only
+//      those keeps the scripts' names). For a few seconds after a deploy the host may still serve the previous
 //      version, whose engine files have other names; a site that still serves it after every attempt fails with
-//      a message that names the expected script.
+//      a message that names the expected script, and one whose headers stay other ones with the errors of point 1.
 //   1. `GET /` returns 200 with every `/*` security/isolation header and `<div id="app">`.
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
 //   3. The main `/assets/*.js` bundle returns 200 with every header `_headers` gives it (immutable
@@ -247,9 +248,11 @@ class OtherBuildError extends Error {}
 /**
  * Waits until `GET /` returns 200 and, when `build` (`{ indexPath, scripts }`) is given, until the page loads
  * every module script of the dist's `index.html`, so that the checks see the build being deployed, not the version
- * the host served before it. Returns the answer (as `getUnderDeadline` gives it) and its HTML.
+ * the host served before it. A deploy that changes only `_headers` keeps the names of the scripts, so with `build` it
+ * also asks again while the page has not the headers `expected`, but takes the last answer as it is: the caller names
+ * the headers that are wrong. Returns the answer (as `getUnderDeadline` gives it) and its HTML.
  */
-async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, build) {
+async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, build, expected) {
   const started = Date.now();
   let lastError;
   let otherBuild;
@@ -261,8 +264,13 @@ async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs,
         const html = new TextDecoder().decode(response.body);
         const live = discoverScriptPathsFromHtml(html);
         const missing = (build?.scripts ?? []).filter((path) => !live.includes(path));
-        if (missing.length === 0) return { response, html };
-        otherBuild = { missing, live };
+        if (missing.length > 0) {
+          otherBuild = { missing, live };
+        } else {
+          const wrong = [];
+          if (build !== undefined) assertHeadersMatch('/', response.headers, expected, wrong);
+          if (wrong.length === 0 || attempt === retries) return { response, html };
+        }
       } else {
         lastError = new Error(`GET / returned HTTP ${response.status}`);
       }
@@ -396,7 +404,7 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   // 1. Root document `/` of that build (200 + headers + optional noindex + 304).
   let root;
   try {
-    root = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs, build);
+    root = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs, build, pathHeaders('/', rules));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {

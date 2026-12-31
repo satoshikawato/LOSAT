@@ -354,6 +354,14 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.equal(missing.ok, false);
     assert.ok(missing.errors.some((e) => e.includes('immutable Cache-Control rule on /assets/*')));
 
+    // Without no-transform Cloudflare may put a script into the page.
+    const withoutPageRule = source.replace(/^\/\n {2}Cache-Control: [^\n]*\n/m, '');
+    for (const headers of [source.replace(', no-transform', ''), withoutPageRule]) {
+      assert.notEqual(headers, source);
+      writeFileSync(join(distDir, '_headers'), headers);
+      assert.deepEqual(checkWebDist(distDir).errors, ['dist/_headers must give / a Cache-Control with no-transform: Cloudflare may otherwise put a script into the page']);
+    }
+
     // A file of public/ keeps its name when it changes: a browser that was told it is immutable
     // would keep the old one.
     writeFileSync(join(distDir, '_headers'), `${source}/fonts/*\n${immutable}\n`);
@@ -380,7 +388,7 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     assert.ok(twoExtensions.errors.some((e) => e.includes('marks assets/notes-handbook.tar.gz immutable')));
     rmSync(join(distDir, 'assets', 'notes-handbook.tar.gz'));
 
-    writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
+    writeFileSync(join(distDir, '_headers'), withoutPageRule.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
     const everything = checkWebDist(distDir);
     assert.equal(everything.ok, false);
     assert.ok(everything.errors.includes('dist/_headers must not mark / immutable'));
@@ -541,6 +549,8 @@ async function withMockSite(options, fn) {
   ]);
   // As a host serves for a few seconds after a deploy: the previous version, whose root loads another bundle and
   // which has none of the new engine files, for the first `options.olderRoots` requests of `/` (Infinity: always).
+  // `options.olderHeaders` has the headers (`headers`) that the first `requests` requests of `/` get, those of the version
+  // before a deploy that changes only `_headers`.
   // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
   // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
   // `options.plainStatuses` the same for the requests without `If-None-Match`.
@@ -597,6 +607,7 @@ async function withMockSite(options, fn) {
     }
 
     const headers = { ...pathHeaders(reqPath, rules), 'Content-Type': entry.contentType, ETag: entry.etag };
+    if (reqPath === '/' && site.rootRequests <= (options.olderHeaders?.requests ?? 0)) Object.assign(headers, options.olderHeaders.headers);
     if (options.sendNoindex) headers['X-Robots-Tag'] = 'noindex';
     if (options.dropEngineImmutable && reqPath.startsWith('/engine/')) delete headers['Cache-Control'];
     if (options.dropEngineEtag && reqPath.startsWith('/engine/')) delete headers.ETag;
@@ -790,6 +801,20 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
       );
       assert.deepEqual(result.checkedPaths, []);
       assert.deepEqual(site.requests, ['/', '/', '/']);
+    });
+
+    // A deploy that changes only `_headers`: the page of before loads the same scripts, with other headers.
+    const headersOfBefore = { 'Cache-Control': 'public, max-age=0, must-revalidate' };
+    await withMockSite({ olderHeaders: { requests: 3, headers: headersOfBefore } }, async (url, site) => {
+      const result = await check(url, 5);
+      assert.equal(result.ok, true, result.errors.join('\n'));
+      assert.equal(site.rootRequests, 4);
+    });
+    // When they stay, the check ends after its attempts and names the header.
+    await withMockSite({ olderHeaders: { requests: Infinity, headers: headersOfBefore } }, async (url, site) => {
+      const result = await check(url, 3);
+      assert.deepEqual(result.errors, ['/: header Cache-Control expected "public, max-age=0, must-revalidate, no-transform", got "public, max-age=0, must-revalidate"']);
+      assert.equal(site.rootRequests, 3);
     });
 
     // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose

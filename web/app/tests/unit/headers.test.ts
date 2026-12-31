@@ -48,11 +48,16 @@ describe('_headers', () => {
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
 
-    for (const path of ['/', '/index.html', '/manifest.webmanifest', '/fonts/inter/inter-latin-400-normal.woff2']) {
+    for (const path of ['/index.html', '/manifest.webmanifest', '/fonts/inter/inter-latin-400-normal.woff2']) {
       const headers = pathHeaders(path);
       expect(headers['Cache-Control']).toBeUndefined();
       expect(headers['Cross-Origin-Embedder-Policy']).toBe('require-corp');
     }
+  });
+
+  it('makes a browser ask again for the page at every use, and has Cloudflare send it as it was built', () => {
+    expect(pathHeaders('/')['Cache-Control']).toBe('public, max-age=0, must-revalidate, no-transform');
+    expect(pathHeaders('/')['Cross-Origin-Embedder-Policy']).toBe('require-corp');
   });
 
   // Record DW-58 (docs/losat_web_gui_plan.md): an engine file is gzip data that the loader decompresses (instance.ts,

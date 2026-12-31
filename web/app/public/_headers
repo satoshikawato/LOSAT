@@ -12,6 +12,12 @@
 # (tests/unit/headers.test.ts; web/tools/check_web_dist.mjs checks the built site).
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+# The page: Cloudflare's own Cache-Control, and no-transform. Without it Cloudflare may put a script of its
+# own into the HTML (JavaScript Detections, which its Bot Fight Mode turns on:
+# https://developers.cloudflare.com/cache/concepts/cache-control/), and the page then has other bytes at
+# every request and no ETag. The price is that Cloudflare does not compress the page, about 6 kB.
+/
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
 # The engine modules, stored as gzip files (build/reactors.ts): their file names carry the
 # SHA-256 of the module, so a changed module gets a new URL and a browser may keep these for
 # good; a later visit reads them from the browser's HTTP cache. The page decompresses them itself

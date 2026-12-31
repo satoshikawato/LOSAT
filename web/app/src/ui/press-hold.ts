@@ -59,9 +59,10 @@
 // the page before it lays the page out for the press, and its scroll anchoring then scrolls the page, so the press went to
 // what was above the control and the release to the control. So while the pointer is on a control, each change of the
 // document is laid out at once, before a press can come. (A mouse's press where the pointer was not yet comes after a move,
-// which lays the page out itself; a tap's click was right without this.) Not from a press until its click has been handled:
-// the hold keeps the control there, and a layout between the hold's end and the click's own handlers would show, and scroll
-// to, a page that those handlers are about to fill again (the Search tab pressed as a run ended moved down 61 px).
+// which lays the page out itself; a tap's click was right without this.) Also during a press, whose release goes to the
+// wrong place in the same way where the hold keeps nothing (a button of a dialog, fixed to the window). Not from the hold's
+// end until the click has been handled: a layout before the click's own handlers would show, and scroll to, a page that
+// those handlers are about to fill again (the Search tab pressed as a run ended moved down 61 px).
 
 /**
  * The padding and border of an element with `style` across its height (`height`) or across its width: what its box has
@@ -447,10 +448,10 @@ export function holdWhilePressed(
   const settle = view?.MutationObserver === undefined ? undefined : new view.MutationObserver(layOut);
   /** Whether the pointer is on a control. */
   let onControl = false;
-  /** Set from the end of a press until its click has been handled: `settle` rests from the press until then. */
+  /** Set from the end of a press until its click has been handled: `settle` rests until then. */
   let resting: ReturnType<typeof setTimeout> | undefined;
   const settling = (): void => {
-    if (!onControl || pressing || resting !== undefined) settle?.disconnect();
+    if (!onControl || resting !== undefined) settle?.disconnect();
     else settle?.observe(target.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
   };
   const onOver = (event: PointerEvent): void => {
@@ -508,6 +509,7 @@ export function holdWhilePressed(
       if (onControl) layOut();
       settling();
     }, 0);
+    settling();
     pressed(false);
     for (const listener of pressEnds) listener();
   };
@@ -520,7 +522,6 @@ export function holdWhilePressed(
     unclicked = undefined;
     if (!pressing) {
       pressing = true;
-      settling();
       pressed(true);
     }
     const next = element();

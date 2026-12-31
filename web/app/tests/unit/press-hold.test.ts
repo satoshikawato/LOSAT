@@ -1179,15 +1179,16 @@ describe('a change before the press', () => {
   });
 
   // The Search tab pressed as a run ended moved down 61 px: the page was laid out short, before the click brought the form.
-  it('is not laid out from a press until its click has been handled, and then once', () => {
+  // In a press it is: a dialog's button is not kept by the hold, and its release went to another element.
+  it('is not laid out from the end of a press until its click has been handled, and then once', () => {
     vi.useFakeTimers();
     try {
       const p = changing();
       p.over(true);
       p.down();
-      const pressed = p.layouts();
-      expect(p.change()).toBe(0);
+      expect(p.change()).toBe(1);
       p.up();
+      const pressed = p.layouts();
       p.click();
       expect(p.change()).toBe(0);
       expect(p.layouts()).toBe(pressed);

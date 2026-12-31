@@ -5403,9 +5403,12 @@ Scheduling (each value computed by one thread with the original function; order 
   Those groups were worked out 16 at a time in buffers zeroed for every strip, which cost x1.05 to x1.36 of dev's cycles
   where the subjects have 24 to 150 letters. With four groups a step, and the buffers made at a strip's first word with a
   presence bit, instructions against dev (2026-12-31, 1 thread, outputs equal; the 16-group form's in brackets), one cDNA
-  against 200,000 subjects of 24 letters x0.82 (x1.38), 36 x0.86 (x1.21), 60 x0.77 (x1.00), 100 x0.82 (x0.98), 150 x0.79
-  (x0.94), 100,000 of 300 letters x0.78 (x0.84); against the zebrafish genome 1 and 3 cDNAs x0.76 (x0.75), 1 with both
-  templates x0.53 (x0.50); `-window_size 0`, which does not use the scan, x1.00.
+  against 200,000 subjects of 24 letters x0.83 (x1.38), 36 x0.87 (x1.21), 60 x0.78 (x1.00), 100 x0.83 (x0.98), 150 x0.80
+  (x0.94), 100,000 of 300 letters x0.79 (x0.84); against the zebrafish genome 1 and 3 cDNAs x0.77 (x0.75), 1 with both
+  templates x0.54 (x0.50); `-window_size 0`, which does not use the scan, x1.00.
+  The accumulators go into the cells' loop as values and are shifted there. A form that wrote the 16 shifted
+  accumulators to memory one by one, for the loop to load as vectors, ran as many instructions but had 467 M loads that
+  waited for those writes (`ld_blocks.store_forward`, 1 cDNA against the genome; 0.05 M now) and 1.2 times the cycles.
   The form before both, for the CSR alone (one loop per run of a word and per form of the context index):
   Evidence (2026-11-26, workstation node 1, 16 cores, memory bound to the node; dev `f4a7370af` including
   `LOSAT_X_DCFOLDREG`, its merge default ON, and `=0` in one lease, rotated, matched binary/output path lengths,

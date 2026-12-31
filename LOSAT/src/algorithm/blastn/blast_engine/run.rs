@@ -7291,7 +7291,7 @@ fn open_search_database(
     // open and the output file exists) and before the test for an empty query.
     let database = match args.database_name() {
         Some(name) => {
-            let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
+            let keeps_scope = crate::report::db_subject::FormatThrow::first_keeps_scope(
                 outputs.formats.first().map(|format| format.outfmt),
             );
             // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:276-298
@@ -7318,7 +7318,6 @@ fn open_search_database(
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,
-                separate_xml2,
                 crate::report::db_subject::FormatThrow::record_keeps_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
@@ -12231,9 +12230,7 @@ fn run_in_pool(
                 // formatter does not fetch for the identities, so every row reads them or none
                 // does). NCBI looks the taxonomy up only where it fetches a subject: in such a
                 // report, or in the prefetch of a batch with Seq-aligns (one without them loads
-                // no id, below). The run's refusal of NCBI's taxonomy cache
-                // (`shared::TaxdbRun::cache_collision`) is asked only there, so a run that fetches
-                // no subject is not refused. Where the report stream acts (`x_rpt_stream`), a
+                // no id, below). Where the report stream acts (`x_rpt_stream`), a
                 // later batch's refusal comes after the reports of the batches before, as the
                 // stream's other refusals of a batch's reported subjects; without it every
                 // report is written after the loop, so the refusal comes before any report.

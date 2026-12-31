@@ -1537,9 +1537,9 @@ fn call_reading(program: Program, inputs: Inputs<'_>, paired: bool) -> CallReadi
 }
 
 /// The searches of a call: `formats` grouped by hit list size, cut and identities (`call_groups`),
-/// the threads of the pool they share, the formats' `-outfmt` numbers, and the query records that the
-/// searches read (`CallQueries::of`). A `-outfmt` value that the command line rejects, and a call
-/// without formats (the engines refuse one), fail here, before any search; the command line's
+/// the threads of the pool they share, the formats' `-outfmt` numbers, and the query records that
+/// the searches read (`CallQueries::of`). A `-outfmt` value that the command line rejects, and a
+/// call without formats (the engines refuse one), fail here, before any search; the command line's
 /// error of a value goes to the `-logfile` file of a program whose run's messages go there
 /// (`run_messages_follow_log`), as there (`RunLog::post`). The records are
 /// checked for the formats after their values, as the command line reads its records after its

@@ -516,7 +516,7 @@ binding は API が持つものを Python の形にするだけで、engine の�
 - `makeblastdb(*words, input=b"")`、`blastdbcmd(*words)`：`ToolOutput`（`bytes`、`text`、`diagnostics`）を返す。失敗は `SearchError`、引数の誤りは `ArgumentError`。
 
 ### 13.7 残ること
-- ~~`-db` のバッチごとの再利用：`run_batches` はバッチごとにデータベースを開き直す（§11.3 の測定の続き）。taxonomy データベースについて NCBI が 1 回だけ書くメッセージも、読むバッチごとに出る。~~ 線 LIB-SESSION PR A（#2431）で解決した：1 回の呼び出しはデータベースを 1 度だけ開き、taxonomy データベースを開くときのメッセージも 1 回だけ出る。`Offset error at end of taxdb file.` は、最後の項目を引くバッチごとに出る。
+- ~~`-db` のバッチごとの再利用：`run_batches` はバッチごとにデータベースを開き直す（§11.3 の測定の続き）。taxonomy データベースについて NCBI が 1 回だけ書くメッセージも、読むバッチごとに出る。~~ 線 LIB-SESSION PR A（#2431）で解決した：1 回の呼び出しはデータベースを 1 度だけ開き、taxonomy データベースを開くときのメッセージも 1 回だけ出る。`taxdb.btd` が `taxdb.bti` より短いときの LOSAT の警告も 1 回だけ出る。
 
 ## 14. 公開の準備（2026-11-06）
 

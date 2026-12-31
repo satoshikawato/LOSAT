@@ -539,6 +539,17 @@ impl Diag<'_> {
         ));
     }
 
+    /// The post of `text`, a text of the taxonomy database's opening or lookups, of its severity
+    /// (`seqdb::taxdb::post_severity`).
+    pub(crate) fn taxdb_post(&mut self, text: &str) {
+        self.write_text(&crate::ncbi_exception::post_line(
+            crate::seqdb::taxdb::post_severity(text),
+            None,
+            self.tool.post_prefix,
+            text.as_bytes(),
+        ));
+    }
+
     /// `err_post` of a message that is not UTF-8.
     pub(crate) fn err_post_bytes(&mut self, message: &[u8]) {
         self.write_text(&crate::ncbi_exception::error_post_line(

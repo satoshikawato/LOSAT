@@ -514,3 +514,57 @@ fn the_generated_inputs_are_the_freeze_s() {
         (28_326_399, 0xfdd8_1e8e_25df_89ba)
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:261-268
+// A database sequence whose tax id is the last of a `taxdb.bti` past the end of its `taxdb.btd`:
+// LOSAT's one warning (AGENTS.md rule 3, damaged files) is a post of severity `Warning`, NCBI's
+// text of a wrong magic number one of severity `Error` (`Diag::taxdb_post`); makembindex sets no
+// application prefix. The index is made.
+#[test]
+fn a_damaged_taxonomy_databases_text_is_a_post() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("makembindex-damaged-taxdb-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    copy_tree(&fixtures().join("in"), &dir);
+    let index = dir.join("taxt5/taxdb.bti");
+    let sound = fs::read(&index).unwrap();
+    let mut short = sound.clone();
+    // The offset of the last entry (100010, the tax id of `lcl|t4`).
+    let offset = short.len() - 4;
+    short[offset..].copy_from_slice(&0x10_0000_u32.to_be_bytes());
+    let mut magic = sound;
+    magic[0] ^= 1;
+    for (bytes, start, end) in [
+        (
+            short,
+            "Warning: The taxonomy database is damaged or its two files are of different releases: ",
+            "both files in place together.",
+        ),
+        (
+            magic,
+            "Error: Error: Tax database file has wrong magic number.",
+            "",
+        ),
+    ] {
+        fs::write(&index, bytes).unwrap();
+        let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+            .env("BLASTDB", "taxt5")
+            .args(["makembindex", "-input", "ttdb/tt", "-idmap", "true"])
+            .args(["-nmer", "8"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        // On the line of the volume whose sequence is looked up, as NCBI's; nothing else is posted.
+        let (_, rest) = stderr.split_once("tt.00.idx...").expect("the first volume");
+        let post = rest.lines().next().unwrap();
+        assert!(post.starts_with(start) && post.ends_with(end), "{stderr}");
+        let others = stderr.replacen(post, "", 1);
+        assert!(
+            !others.contains("Warning: ") && !others.contains("Error: "),
+            "{stderr}"
+        );
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}

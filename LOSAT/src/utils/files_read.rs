@@ -62,7 +62,7 @@ use std::time::SystemTime;
 /// and of the last write and the size (`std` has no stable form of the file's number). Elsewhere
 /// (WASI): the size and the modification time, where the host gives one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     #[cfg(unix)]
     file: (u64, u64),
     #[cfg(unix)]
@@ -93,7 +93,7 @@ impl Stamp {
     }
 
     /// The stamp of the file that `path` names now, `None` where it names no regular file.
-    fn at(path: &Path) -> Option<Self> {
+    pub(crate) fn at(path: &Path) -> Option<Self> {
         std::fs::metadata(path).ok().as_ref().and_then(Self::of)
     }
 }

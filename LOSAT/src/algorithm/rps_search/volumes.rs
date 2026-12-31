@@ -30,6 +30,7 @@ use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
 use crate::blastinput::ncbi_environment::MatrixSearch;
 use crate::config::ProteinScoringSpec;
 use crate::seqdb::{DbStatistics, SeqDb, Volume};
+use crate::utils::files_read::Stamp;
 
 /// The volumes of a profile database in the order of their search.
 pub(crate) struct RpsVolumeSet<'a> {
@@ -1078,16 +1079,37 @@ pub(crate) struct RpsVolumeSetup {
     /// What NCBI's search opens, which names the volumes in its errors of their files
     /// (`with_database`).
     opens: SearchOpens,
-    /// The volumes (`recorded_volume_path`) whose files `check` or `open` has checked: `open`
-    /// opens them again as `reopen` does (series PR, item PS13a: deltablast's domain search opens
-    /// the volume for each query batch, with this set-up kept from search to search,
-    /// `engine::RpsRunState`).
-    checked: std::collections::BTreeSet<Vec<u8>>,
+    /// The volumes (`recorded_volume_path`) whose files `check` or `open` has checked, with what
+    /// the files were before the check: `open` opens those that did not change again as `reopen`
+    /// does (series PR, item PS13a: deltablast's domain search opens the volume for each query
+    /// batch, with this set-up kept from search to search, `engine::RpsRunState`).
+    checked: std::collections::BTreeMap<Vec<u8>, VolumeStamps>,
     /// Where NCBI looks for the file of a matrix name that its tables do not have.
     matrix_search: MatrixSearch,
     /// The scoring that the run searches with (`with_scoring`; BLOSUM62 11/1 without it):
     /// `check_files` refuses a volume of another.
     scoring: ProteinScoringSpec,
+}
+
+/// What the files that LOSAT's checks of a volume read are: its `.aux`, `.loo` and `.rps`. `None`
+/// where one is not a regular file, whose bytes no later look can know.
+type VolumeStamps = Option<[Stamp; 3]>;
+
+/// The [`VolumeStamps`] of the volume `base` now.
+fn volume_stamps(base: &std::path::Path) -> VolumeStamps {
+    let stamp = |extension: &str| {
+        let mut path = base.as_os_str().to_os_string();
+        path.push(extension);
+        Stamp::at(path.as_ref())
+    };
+    Some([stamp(".aux")?, stamp(".loo")?, stamp(".rps")?])
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread's searches have read a volume's `.rps` and `.loo` whole
+    /// (`RpsVolumeSetup::open_in_pool`).
+    pub(crate) static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
@@ -1116,10 +1138,15 @@ impl RpsVolumeSetup {
             first_costs: None,
             regrouped: std::collections::BTreeSet::new(),
             opens: SearchOpens::EachVolume,
-            checked: std::collections::BTreeSet::new(),
+            checked: std::collections::BTreeMap::new(),
             matrix_search: MatrixSearch::default(),
             scoring: ProteinScoringSpec::default(),
         }
+    }
+
+    /// Whether this set-up was made for a search of these values (`with_scoring`).
+    pub(crate) fn is_of(&self, search: &MatrixSearch, scoring: ProteinScoringSpec) -> bool {
+        self.matrix_search == *search && self.scoring == scoring
     }
 
     /// With the settings by which NCBI looks for the file of an unknown matrix name, and the
@@ -1163,8 +1190,9 @@ impl RpsVolumeSetup {
     /// statistics) after LOSAT's checks (`check`): `Ok(Err(error))` is NCBI's own error of the
     /// files, which the caller reports where NCBI's search raises it; `Err` is LOSAT's refusal.
     /// The profiles' letters come when the search needs them (`ProfileLetters`). A volume that this
-    /// set-up has checked opens as `reopen` opens it: its files are those it checked (the run's),
-    /// and NCBI's own errors of them come again where each search opens them.
+    /// set-up has checked opens as `reopen` opens it where its files are still those it checked
+    /// (asked after they are open), and NCBI's own errors of them come again where each search
+    /// opens them; a volume with a changed file is checked again.
     /// Uses `pool` for parallel `.loo` hit checking over the mapping, or reads the overflow array
     /// through a 1 MiB sliding buffer (`buffered_loo_check`) to keep unused `.loo` pages out of
     /// the resident set (`RpsVolumeFiles::open_for_in_pool`).
@@ -1176,15 +1204,23 @@ impl RpsVolumeSetup {
         buffered_loo_check: bool,
     ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
         let path = recorded_volume_path(volume.base());
-        if self.checked.contains(&path) {
-            return self.reopen(volume, cbs);
+        if let Some(&checked) = self.checked.get(&path) {
+            let reopened = self.reopen(volume, cbs);
+            if checked.is_some() && volume_stamps(volume.base()) == checked {
+                return reopened;
+            }
+            self.checked.remove(&path);
+            self.regrouped.remove(&path);
         }
+        #[cfg(test)]
+        WHOLE_READS.set(WHOLE_READS.get() + 1);
+        let stamps = volume_stamps(volume.base());
         let files = match self.files_in_pool(volume, cbs, true, pool, buffered_loo_check)? {
             Ok(files) => files,
             Err(error) => return Ok(Err(error)),
         };
         self.check_files(volume, &files)?;
-        self.checked.insert(path);
+        self.checked.insert(path, stamps);
         Ok(Ok(files))
     }
 
@@ -1208,12 +1244,14 @@ impl RpsVolumeSetup {
         volume: &Volume,
         cbs: bool,
     ) -> Result<std::result::Result<(), RpsVolumeError>> {
+        let stamps = volume_stamps(volume.base());
         let files = match self.files(volume, cbs, true)? {
             Ok(files) => files,
             Err(error) => return Ok(Err(error)),
         };
         self.check_files(volume, &files)?;
-        self.checked.insert(recorded_volume_path(volume.base()));
+        self.checked
+            .insert(recorded_volume_path(volume.base()), stamps);
         Ok(Ok(()))
     }
 

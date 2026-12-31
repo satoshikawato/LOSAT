@@ -209,10 +209,13 @@ impl SearchDatabase for BlastpDatabase {
     }
 
     /// `program` is the opening's. `rps_units` needs nothing here: each search puts in units of its
-    /// own options (`open_search_database`: `rps_hooks::with_units`). `rps_state` is made again (a later search maps and checks the profile files again, so
-    /// nothing of them is held), and so are the records of the block search's calls before
-    /// (`finds_before`, `shown_before`), which are one search's, also in a later query batch of the
-    /// run, as the records of its loads are (`shared::TaxdbRun::begin_search`).
+    /// own options (`open_search_database`: `rps_hooks::with_units`). `rps_state` stays: it holds
+    /// which profile files the searches before have checked, and what those files were, so that a
+    /// search checks a changed one again (`RpsVolumeSetup::open_in_pool`); each search opens the
+    /// files itself and gives their errors and warnings. The records of the block search's calls
+    /// before are made again (`finds_before`, `shown_before`), which are one search's, also in a
+    /// later query batch of the run, as the records of its loads are
+    /// (`shared::TaxdbRun::begin_search`).
     fn begin_own_fields(&mut self) {
         let Self {
             db: _,
@@ -221,11 +224,10 @@ impl SearchDatabase for BlastpDatabase {
             formatter_reads: _,
             program: _,
             rps_units: _,
-            rps_state,
+            rps_state: _,
             finds_before,
             shown_before,
         } = self;
-        *rps_state = Default::default();
         *finds_before = Default::default();
         *shown_before = Default::default();
     }

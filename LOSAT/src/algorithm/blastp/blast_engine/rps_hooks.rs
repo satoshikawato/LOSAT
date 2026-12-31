@@ -473,6 +473,10 @@ pub(super) fn rps_search(
     // or DELTABLAST's main `-db` rounds.
     let mut state = database.rps_state();
     let state = &mut *state;
+    // Another scoring: the `.aux` has changed since the search that made the set-up.
+    if (state.setup.as_ref()).is_some_and(|setup| !setup.is_of(&rps.matrix_search, args.scoring)) {
+        state.setup = None;
+    }
     let setup = state.setup.get_or_insert_with(|| {
         RpsVolumeSetup::new(program)
             .with_scoring(&rps.matrix_search, args.scoring)

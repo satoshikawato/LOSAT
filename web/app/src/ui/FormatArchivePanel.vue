@@ -342,6 +342,7 @@ function onSessionChange(event: Event): void {
 
     <ToolRunBar
       :submitting="state.submitting"
+      :starting="state.submitting && !messageBelow"
       :button-label="buttonLabel"
       button-test-id="bf-run-losat"
       :command-words="commandWords"
@@ -349,6 +350,7 @@ function onSessionChange(event: Event): void {
       command-test-id="bf-command"
       :engine-wait="messageBelow ? undefined : engineWait"
       @run="submit('top')"
+      @cancel="draft.cancelSubmit()"
     />
 
     <div class="blast-notes">
@@ -386,12 +388,14 @@ function onSessionChange(event: Event): void {
         <ParameterForm :model="formModel" test-id="bf-parameter-form" />
         <ToolRunBar
           :submitting="state.submitting"
+          :starting="state.submitting && messageBelow"
           :button-label="buttonLabel"
           button-test-id="bf-run-losat-bottom"
           :command-words="commandWords"
           :takes-value="takesValue"
           :engine-wait="messageBelow ? engineWait : undefined"
           @run="submit('bottom')"
+          @cancel="draft.cancelSubmit()"
         />
         <p v-if="state.message && messageBelow" class="error" data-testid="bf-message-bottom">{{ state.message.text }}</p>
       </div>

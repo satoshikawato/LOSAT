@@ -310,9 +310,9 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     return [...this.fastaCheckInputs(state), ...(state.stage === 'mask' ? counts(state.ustatSource) : [])];
   }
 
-  protected async buildRequests(state: ToolDraftState, extra: readonly string[]): Promise<readonly ToolRequest[]> {
+  protected async buildRequests(state: ToolDraftState, extra: readonly string[], signal: AbortSignal): Promise<readonly ToolRequest[]> {
     const prints = this.printsKindOf(state, extra);
-    return prints !== null ? [this.buildPrintRequest(state, extra, prints)] : this.buildStageRequests(state, extra);
+    return prints !== null ? [this.buildPrintRequest(state, extra, prints)] : this.buildStageRequests(state, extra, signal);
   }
 
   // --- internals --------------------------------------------------------------------------
@@ -344,7 +344,7 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     return [{ tool: 'windowmasker', stage, argv, directory }];
   }
 
-  private async buildStageRequests(state: ToolDraftState, extraWords: readonly string[]): Promise<ToolRequest[]> {
+  private async buildStageRequests(state: ToolDraftState, extraWords: readonly string[], signal: AbortSignal): Promise<ToolRequest[]> {
     const { stage } = state;
 
     if (stage === 'convert') {
@@ -356,7 +356,8 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
 
     const ustatFile =
       stage === 'mask' ? await this.resolveCountsChoice(state.ustatSource, 'Choose a counts file for -ustat.') : undefined;
-    const inputs = await this.runInputs(state);
+    signal.throwIfAborted();
+    const inputs = await this.runInputs(state, signal);
     return inputs.map((input): ToolRequest => {
       const directory = this.runDirectoryOf(state, [
         ...(input.file === undefined ? [] : [input.file]),

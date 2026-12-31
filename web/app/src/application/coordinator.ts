@@ -643,10 +643,18 @@ export class Coordinator {
    * Validates every tool request and queues them together in the single queue shared with searches. `onQueued` gets the runs'
    * ids in the step that puts them into the state, before the first can start, so that the caller follows its runs from their
    * first state (Make database, which must not take its own run for one that it waits for); the result comes later.
+   * `signal`: as in enqueueAll.
    */
-  async enqueueToolAll(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
+  async enqueueToolAll(
+    requests: readonly ToolRequest[],
+    onQueued?: (runIds: readonly string[]) => void,
+    signal?: AbortSignal,
+  ): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to run.' };
-    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests, onQueued));
+    const turn = this.enqueueTurn.then(() => {
+      signal?.throwIfAborted();
+      return untilAborted(this.enqueueToolInTurn(requests, onQueued, signal), signal);
+    });
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
@@ -725,7 +733,11 @@ export class Coordinator {
     return true;
   }
 
-  private async enqueueToolInTurn(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
+  private async enqueueToolInTurn(
+    requests: readonly ToolRequest[],
+    onQueued?: (runIds: readonly string[]) => void,
+    signal?: AbortSignal,
+  ): Promise<EnqueueAllResult> {
     if (this.deps.engine.validateTool === undefined || this.deps.engine.runTool === undefined) {
       return { ok: false, reason: 'argv', message: 'This engine does not support running tools.' };
     }
@@ -739,10 +751,11 @@ export class Coordinator {
       if (validateNow) {
         let verdict: ToolValidation;
         try {
-          verdict = await this.deps.engine.validateTool(request.argv, { directory });
+          verdict = await this.deps.engine.validateTool(request.argv, { directory, ...(signal === undefined ? {} : { signal }) });
         } catch (error) {
           return uncheckedOptions(error);
         }
+        signal?.throwIfAborted();
         if (!verdict.ok) return { ok: false, reason: 'argv', message: verdict.message };
       }
       directories.push(directory);
@@ -777,6 +790,7 @@ export class Coordinator {
       ),
     );
     if (refused !== undefined) return { ok: false, reason: 'counts', message: refused };
+    this.leaveCancelled(snapshots, signal);
     this.nextNumber += snapshots.length;
     this.setRuns([
       ...this.state.get().runs,
@@ -986,11 +1000,7 @@ export class Coordinator {
       }),
     );
     if (refused !== undefined) return { ok: false, reason: 'counts', message: refused };
-    // Cancelled while the counts were read.
-    if (signal?.aborted === true) {
-      for (const { runId } of snapshots) this.releaseCounts(runId);
-      signal.throwIfAborted();
-    }
+    this.leaveCancelled(snapshots, signal);
     // The numbers that the names were made with are taken only now, so that a request that fails leaves no gap.
     this.nextNumber += snapshots.length;
     const numbered = snapshots;
@@ -1677,6 +1687,13 @@ export class Coordinator {
       if (isUnavailable(error)) throw error;
       throw new Error(`${role} FASTA: ${failureText(error).message}`, { cause: error });
     }
+  }
+
+  /** Ends an enqueue that was cancelled while the counts of its runs were read: their locks are let go. */
+  private leaveCancelled(snapshots: ReadonlyArray<{ readonly runId: string }>, signal: AbortSignal | undefined): void {
+    if (signal?.aborted !== true) return;
+    for (const { runId } of snapshots) this.releaseCounts(runId);
+    signal.throwIfAborted();
   }
 
   /**

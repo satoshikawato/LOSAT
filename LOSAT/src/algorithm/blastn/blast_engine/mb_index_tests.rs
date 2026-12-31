@@ -47,24 +47,42 @@ fn old_style_names_are_ordered_by_base_name() {
     assert_eq!(texts(b"d0/b d1\\a"), host);
 }
 
-/// The databases of an old-style index's names stand in the order of their OIDs; a name whose
-/// sequences are there already is left out, and no order gives an index that leaves OIDs out,
-/// or whose databases' volumes lie between each other.
+/// The volumes of an old-style index stand in the order of the OIDs that they hold: those of one
+/// name's index in parts, too; a volume named twice is there once. No order gives an index that
+/// leaves OIDs out; NCBI's stays where a place is not known.
 #[test]
-fn old_style_names_stand_in_the_order_of_the_database() {
-    let order = |oids: &[&[Range<u32>]], end| {
-        let oids: Vec<Vec<Range<u32>>> = oids.iter().map(|volumes| volumes.to_vec()).collect();
-        names_in_oid_order(&oids, end)
+fn old_style_volumes_stand_in_the_order_of_the_database() {
+    let order = |places: &[Range<u32>], end| {
+        let places: Vec<Place> = places.iter().cloned().map(Place::At).collect();
+        index_order(&places, end)
     };
-    assert_eq!(order(&[&[0..3], &[3..5]], 5), Some(vec![0, 1]));
-    assert_eq!(order(&[&[3..5], &[0..3]], 5), Some(vec![1, 0]));
-    assert_eq!(order(&[&[4..4, 2..3, 3..5], &[0..2]], 5), Some(vec![1, 0]));
-    assert_eq!(order(&[&[0..3], &[0..3]], 3), Some(vec![0]));
-    assert_eq!(order(&[&[0..2], &[0..2, 2..5]], 5), Some(vec![1]));
-    assert_eq!(order(&[&[0..1, 2..3], &[1..2, 3..4]], 4), None);
-    assert_eq!(order(&[&[0..3]], 5), None);
-    assert_eq!(order(&[&[3..5]], 5), None);
-    assert_eq!(order(&[&[0..3], &[2..5]], 5), None);
+    assert_eq!(order(&[0..3, 3..5], 5), Some(vec![0, 1]));
+    assert_eq!(order(&[3..5, 0..3], 5), Some(vec![1, 0]));
+    assert_eq!(order(&[4..5, 0..2, 0..0, 2..4], 5), Some(vec![1, 3, 0]));
+    assert_eq!(order(&[0..2, 2..3, 0..2, 2..3], 3), Some(vec![0, 1]));
+    for (places, end) in [(vec![0..3], 5), (vec![3..5], 5), (vec![0..3, 2..5], 5)] {
+        assert_eq!(order(&places, end), None);
+    }
+    assert_eq!(index_order(&[Place::At(0..3), Place::Apart], 3), None);
+    let unknown = [Place::At(3..5), Place::Apart, Place::Unknown];
+    assert_eq!(index_order(&unknown, 5), Some(vec![0, 1, 2]));
+}
+
+/// The place of an index volume's sequences, which the index counts through the volumes of the
+/// database that it was made of.
+#[test]
+fn an_old_style_volume_has_the_place_of_its_sequences() {
+    let place = |oids: &[Option<Range<u32>>], held| Place::of(Some(oids), held);
+    let whole = [Some(4..6), Some(6..6), Some(6..9)];
+    assert_eq!(place(&whole, 0..5), Place::At(4..9));
+    assert_eq!(place(&whole, 1..3), Place::At(5..7));
+    assert_eq!(place(&whole, 3..3), Place::At(0..0));
+    assert_eq!(place(&whole, 0..6), Place::Unknown);
+    let apart = [Some(0..2), Some(4..6)];
+    assert_eq!(place(&apart, 0..4), Place::Apart);
+    assert_eq!(place(&apart, 2..4), Place::At(4..6));
+    assert_eq!(place(&[None, Some(0..2)], 2..4), Place::Apart);
+    assert_eq!(Place::of(None, 0..2), Place::Unknown);
 }
 
 /// A super header whose number of index volumes NCBI's text-mode read leaves partly unset (on

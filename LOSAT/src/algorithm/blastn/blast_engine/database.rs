@@ -1188,32 +1188,23 @@ impl BlastnDatabase {
 
     // No NCBI counterpart: `CIndexedDb_Old` never compares its index with the database
     // (PD-LOSAT-NCBI-DEFECTS #2679).
-    /// The OIDs in this database of the sequences of the database `name`, one range per volume in
-    /// that database's order; `None` where `name` opens no database, or one with a volume that is
-    /// not in this database.
-    pub(super) fn oids_of_name(&self, name: &[u8]) -> Option<Vec<std::ops::Range<u32>>> {
+    /// The OIDs in this database of each volume of the database `name`, in that database's order
+    /// (`None` for a volume that is not in this one); `None` where `name` opens no database, or
+    /// one of which this database holds no volume.
+    pub(super) fn oids_of_name(&self, name: &[u8]) -> Option<super::mb_index::NameOids> {
         let path = self.db.search_path()?;
         let (paths, _) =
             crate::seqdb::SeqDb::volume_and_alias_paths(name, SeqType::Nucleotide, path).ok()?;
-        let mut start = 0;
-        let held: Vec<_> = self
-            .db
-            .volumes()
-            .iter()
-            .map(|volume| {
-                let first = start;
-                start += volume.num_oids();
-                (volume.base(), first..start)
-            })
-            .collect();
-        paths
+        let oids: Vec<_> = paths
             .iter()
             .map(|vol_name| {
                 let vol_name = crate::utils::os_bytes::path_of_bytes(vol_name);
-                let (_, oids) = held.iter().find(|(base, _)| *base == &*vol_name)?;
-                Some(oids.clone())
+                let mut volumes = self.db.volumes().iter().zip(self.db.volume_ranges());
+                let (_, oids) = volumes.find(|(volume, _)| volume.base() == &*vol_name)?;
+                Some(oids.first()..oids.end())
             })
-            .collect()
+            .collect();
+        oids.iter().any(Option::is_some).then_some(oids)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:453-462

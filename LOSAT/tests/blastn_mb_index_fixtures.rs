@@ -607,13 +607,13 @@ fn made_sequences(
 /// index): the search with the index has the rows of the search without it, however the names are
 /// typed and whatever their volumes are named. NCBI numbers the index's sequences in the order of the
 /// names typed, takes them for the database's, and loses the hits where the two orders differ. Where
-/// the index's databases do not hold the sequences one after another, the index is not used.
+/// the index does not hold the database's sequences one after another, it is not used.
 #[test]
 fn an_old_style_index_stands_in_the_order_of_the_database() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("blastn-mb-index-order-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    for folder in ["x", "y"] {
+    for folder in ["x", "y", "z"] {
         fs::create_dir_all(dir.join(folder)).unwrap();
     }
     let run = |words: &[&str]| {
@@ -631,18 +631,11 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
     let database = |fasta: &str, out: &str| {
         run(&["makeblastdb", "-in", fasta, "-dbtype", "nucl", "-out", out]);
     };
-    let index = |name: &str| {
-        run(&[
-            "makembindex",
-            "-input",
-            name,
-            "-iformat",
-            "blastdb",
-            "-old_style_index",
-            "true",
-            "-output",
-            name,
-        ]);
+    let index = |input: &str, output: &str, more: &[&str]| {
+        let mut words = vec!["makembindex", "-input", input, "-iformat", "blastdb"];
+        words.extend(["-old_style_index", "true", "-output", output, "-nmer", "8"]);
+        words.extend(more);
+        run(&words);
     };
     let sets = [
         (
@@ -662,7 +655,7 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
     for (folder, volume, alias, records) in &sets {
         let at = |name: &str| format!("{folder}/{name}");
         fasta("all.fa", records);
-        for name in ["nt", volume, "noidx"] {
+        for name in ["nt", volume, "noidx", "pair"] {
             database("all.fa", &at(name));
         }
         // An alias file whose name stands before the other's, its volume after the other's.
@@ -679,7 +672,7 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
         }
         fs::write(dir.join(at("nt2.nal")), "TITLE t\nDBLIST nt2.00 nt2.01\n").unwrap();
         for name in ["nt", alias, "nt2"] {
-            index(&at(name));
+            index(&at(name), &at(name), &[]);
         }
         queries.extend(
             records
@@ -687,33 +680,71 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
                 .map(|(id, letters)| (format!("q{id}"), letters[200..600].to_string())),
         );
     }
+    // One index of two databases that has the name of the first.
+    index("x/pair y/pair", "x/pair", &[]);
+    // An index of three volumes, one for each sequence.
+    let long = made_sequences("c", 3, 1_200_000, 0x2545_f491_4f6c_dd1d);
+    fasta("all.fa", &long);
+    database("all.fa", "z/nt");
+    index("z/nt", "z/nt", &["-volsize", "1"]);
+    assert!(dir.join("z/nt.02.idx").is_file() && !dir.join("z/nt.03.idx").exists());
+    queries.extend(
+        long.iter()
+            .map(|(id, letters)| (format!("q{id}"), letters[200..600].to_string())),
+    );
     fasta("q.fa", &queries);
     let absolute = format!("{}/x/nt y/nt", dir.display());
     let relative_first = format!("x/nt {}/y/nt", dir.display());
-    let not_used = "The MegaBLAST database index does not list the sequences in the database's \
-                    order. Database index will not be used.";
+    let other = "The MegaBLAST database index does not hold every sequence of the database in its \
+                 place. Database index will not be used.";
+    let word_size = "MegaBLAST database index requires word size greater than 12. Database index \
+                     will not be used.";
     let blanks = dir.to_string_lossy().contains(' ');
-    // (the value of -db, that of -index_name, whether the index is used)
-    for (names, index_names, used) in [
-        ("x/nt y/nt", None, true),
-        ("y/nt x/nt", None, true),
-        (absolute.as_str(), None, true),
-        (relative_first.as_str(), None, true),
-        ("x/one y/two", None, true),
-        ("x/nt x/nt y/nt", None, true),
-        ("x/nt y/nt", Some("y/nt x/nt"), true),
-        ("x/nt2", None, true),
-        ("x/nt2 y/nt2", None, false),
-        ("x/nt y/noidx", None, false),
-        ("x/nt y/nt", Some("x/nt"), false),
-        ("x/nt y/nt", Some("y/nt"), false),
-    ] {
+    // (the value of -db, that of -index_name, more words, the hits, the warning)
+    type Row<'a> = (
+        &'a str,
+        Option<&'a str>,
+        &'a [&'a str],
+        usize,
+        Option<&'a str>,
+    );
+    let rows: [Row<'_>; 19] = [
+        ("x/nt y/nt", None, &[], 6, None),
+        ("y/nt x/nt", None, &[], 6, None),
+        (&absolute, None, &[], 6, None),
+        (&relative_first, None, &[], 6, None),
+        ("x/one y/two", None, &[], 6, None),
+        ("x/nt x/nt y/nt", None, &[], 6, None),
+        ("x/nt y/nt", Some("y/nt x/nt"), &[], 6, None),
+        ("x/pair y/pair", None, &[], 6, None),
+        ("x/nt2", None, &[], 4, None),
+        ("z/nt", None, &[], 3, None),
+        // One index named in parts, in any order; a part alone.
+        ("z/nt", Some("z/nt,,0,1 z/nt,,2,99"), &[], 3, None),
+        ("z/nt", Some("z/nt,,1,99 z/nt,,0,0"), &[], 3, None),
+        ("z/nt", Some("z/nt,,0,1"), &[], 3, Some(other)),
+        ("x/nt2 y/nt2", None, &[], 6, Some(other)),
+        ("x/nt y/noidx", None, &[], 6, Some(other)),
+        ("x/nt y/nt", Some("x/nt"), &[], 6, Some(other)),
+        ("x/nt y/nt", Some("y/nt"), &[], 6, Some(other)),
+        ("x/nt2.01", Some("x/nt2"), &[], 2, Some(other)),
+        // The word size comes first, as in NCBI.
+        (
+            "x/nt y/noidx",
+            None,
+            &["-word_size", "11"],
+            6,
+            Some(word_size),
+        ),
+    ];
+    for (names, index_names, more, hits, warning) in rows {
         if blanks && names.contains(&*dir.to_string_lossy()) {
             continue;
         }
-        let search = ["blastn", "-query", "q.fa", "-outfmt", "6", "-db", names];
-        let without = run(&search);
-        let mut words = search.to_vec();
+        let mut words = vec!["blastn", "-query", "q.fa", "-outfmt", "6", "-db", names];
+        words.extend(["-evalue", "1e-50"]);
+        words.extend(more);
+        let without = run(&words);
         words.extend(["-use_index", "true"]);
         if let Some(index_names) = index_names {
             words.extend(["-index_name", index_names]);
@@ -721,11 +752,12 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
         let with = run(&words);
         let rows = String::from_utf8_lossy(&with.stdout).into_owned();
         assert_eq!(rows, String::from_utf8_lossy(&without.stdout), "{words:?}");
-        let hits = if names == "x/nt2" { 4 } else { 6 };
         assert_eq!(rows.lines().count(), hits, "{words:?}: {rows}");
         let errors = String::from_utf8_lossy(&with.stderr);
-        assert_eq!(errors.contains(not_used), !used, "{words:?}: {errors}");
-        assert_eq!(errors.is_empty(), used, "{words:?}: {errors}");
+        match warning {
+            Some(warning) => assert!(errors.contains(warning), "{words:?}: {errors}"),
+            None => assert!(errors.is_empty(), "{words:?}: {errors}"),
+        }
     }
     let _ = fs::remove_dir_all(&dir);
 }

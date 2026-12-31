@@ -4394,6 +4394,11 @@ impl SeqDb {
         &self.volumes
     }
 
+    /// The OIDs of each of [`Self::volumes`].
+    pub(crate) fn volume_ranges(&self) -> &[VolumeRange] {
+        &self.volume_ranges
+    }
+
     // No NCBI counterpart: the process's room for the files that a search opens whatever its hits,
     // at their first use while its threads run (`SeqDb::on_demand_files`), made before the threads
     // start (`file::reserve_descriptors`); no file is opened.

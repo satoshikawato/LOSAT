@@ -15,33 +15,9 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::support::{
-    fasta, losat, makeblastdb, records_between, scratch, LosatCommand, Run, TempPath,
-};
-
-/// A protein database of the fixture's subject proteome (`MejoMJNV.faa`, 124 sequences), made with
-/// `losat makeblastdb` in a directory of this test; returns the directory, which is removed with
-/// what is in it when the value is dropped, and the database name.
-fn subject_database() -> (TempPath, PathBuf) {
-    let dir = scratch("losat-bplistedlean");
-    let name = dir.join("MejoMJNV");
-    makeblastdb(&fasta("MejoMJNV.faa"), "prot", &name, &[]);
-    (dir, name)
-}
-
-/// Three records of the fixture's query proteome (`MeenMJNV.faa`, a nimavirus related to the
-/// subjects') from BDT62583.1 on, written to `dir`: BDT62583.1 (629 letters), whose preliminary
-/// list's subjects all leave the final one, so that it reports no hits; BDT62584.1 (944) and
-/// BDT62585.1 (918), which report the same five subjects, read once by a search of both. A search
-/// of all three lists 53 subjects and reports 5.
-fn queries(dir: &Path) -> PathBuf {
-    let path = dir.join("queries.faa");
-    let records = records_between(&fasta("MeenMJNV.faa"), "BDT62583.1", "BDT62585.1");
-    std::fs::write(&path, records).unwrap();
-    path
-}
+use crate::support::{losat, meen_queries, mejo_database, LosatCommand, Run};
 
 /// One blastp run of `query` against the database `db`, with `vars` as its only `LOSAT_*`
 /// variables that choose a code path (and its `BATCH_SIZE`), at most 5 subjects per query (so that
@@ -85,8 +61,11 @@ const BLOCKS: &[(&str, &str)] = &[("BATCH_SIZE", "900"), ("LOSAT_X_BPQBLOCK", "1
 
 #[test]
 fn lean_reports_are_the_records_reports() {
-    let (dir, db) = subject_database();
-    let query = queries(&dir);
+    let (_db_dir, db) = mejo_database("losat-bplistedlean", &[]);
+    // BDT62583.1 (629 letters), whose preliminary list's subjects all leave the final one, so that it
+    // reports no hits; BDT62584.1 (944) and BDT62585.1 (918), which report the same five subjects,
+    // read once by a search of both. A search of all three lists 53 subjects and reports 5.
+    let (_dir, query) = meen_queries("losat-bplistedlean-q", "BDT62583.1", "BDT62585.1");
     // Each output format once, at one or two threads, in the search of all queries (`ALL`) or in
     // two blocks (`BLOCKS`).
     for (outfmt, threads, base) in [

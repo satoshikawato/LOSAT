@@ -17,33 +17,16 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413,1553-1554
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::support::{
-    fasta, losat, makeblastdb, scratch, LosatCommand, Reach, Run, TempPath, PREVIOUS_DEFAULT,
-};
-
-/// A protein database of the fixture's subject proteome (`MejoMJNV.faa`, 124 sequences, about 90 KB
-/// of sequence: one block of 1 MiB, about 4 x threads blocks of the cut: 9 at 2 threads, 19 at 4), made with
-/// `losat makeblastdb` in a directory of the test (`label`, which no other test uses); returns the
-/// directory (removed when the value drops) and the database name.
-fn subject_database(label: &str) -> (TempPath, PathBuf) {
-    subject_database_with(label, &[])
-}
-
-/// `subject_database` with `extra` arguments for `losat makeblastdb` (`-max_file_sz` for volumes).
-fn subject_database_with(label: &str, extra: &[&str]) -> (TempPath, PathBuf) {
-    let dir = scratch(&format!("losat-bpdbcut-{label}"));
-    let name = dir.join("MejoMJNV");
-    makeblastdb(&fasta("MejoMJNV.faa"), "prot", &name, extra);
-    (dir, name)
-}
+use crate::support::{fasta, losat, mejo_database, LosatCommand, Reach, Run, PREVIOUS_DEFAULT};
 
 /// One blastp run of the fixture pair (two related nimavirus proteomes) with `-task task` against
 /// the database `db`, with `vars` as its only `LOSAT_*` variables that choose a code path,
-/// `BATCH_SIZE` 3000 (several query batches), `extra` arguments and `-outfmt outfmt`.
-/// `LOSAT_X_BPQBLOCK` is 0 (one search of all queries) unless `vars` sets it, so that the counts do
-/// not depend on the strict set's default. The run is returned whatever its exit code.
+/// `BATCH_SIZE` 3000 (several query batches), `extra` arguments and `-outfmt outfmt`. The database
+/// (90 KB of sequence, one block of 1 MiB) is about 4 x threads blocks of the cut: 9 at 2 threads,
+/// 19 at 4. `LOSAT_X_BPQBLOCK` is 0 (one search of all queries) unless `vars` sets it, so that the
+/// counts do not depend on the strict set's default. The run is returned whatever its exit code.
 fn blastp_any_exit(
     task: &str,
     db: &Path,
@@ -145,7 +128,7 @@ const FIXTURE_PSQ_BYTES: u64 = 89_564;
 // blastp at 2 threads and blastp-fast at 4, one search of all queries.
 #[test]
 fn search_of_all_queries_reports_with_the_cut_are_the_reports_without_it() {
-    let (_dir, db) = subject_database("all");
+    let (_dir, db) = mejo_database("losat-bpdbcut-all", &[]);
     assert_eq!(
         std::fs::metadata(db.with_extension("psq")).unwrap().len(),
         FIXTURE_PSQ_BYTES,
@@ -166,7 +149,7 @@ fn search_of_all_queries_reports_with_the_cut_are_the_reports_without_it() {
 // in `pairwise_par.rs`.
 #[test]
 fn block_search_reports_with_the_cut_are_the_reports_without_it() {
-    let (_dir, db) = subject_database("blocks");
+    let (_dir, db) = mejo_database("losat-bpdbcut-blocks", &[]);
     let base = [("LOSAT_X_BPQBLOCK", "1")];
     let one_thread = blastp("blastp-fast", &db, 1, &base, &[], "6");
     let (cut, blocks) = same_reports("blastp-fast", &db, 4, &base, &[], "6", &one_thread);
@@ -181,7 +164,7 @@ fn block_search_reports_with_the_cut_are_the_reports_without_it() {
 // cut's rule does not hold) and writes the report of the run without it.
 #[test]
 fn the_cut_does_not_act_at_one_thread() {
-    let (_dir, db) = subject_database("one");
+    let (_dir, db) = mejo_database("losat-bpdbcut-one", &[]);
     let off = blastp("blastp", &db, 1, &[], &[], "6");
     assert!(!off.stdout.is_empty(), "the fixture pair has rows");
     let reach = Reach::new("dbcut-one");
@@ -202,7 +185,7 @@ fn the_cut_does_not_act_at_one_thread() {
 // maps to.
 #[test]
 fn a_damaged_database_fails_with_the_same_error_with_the_cut() {
-    let (_dir, db) = subject_database("damaged");
+    let (_dir, db) = mejo_database("losat-bpdbcut-damaged", &[]);
     let psq = db.with_extension("psq");
     let bytes = std::fs::read(&psq).unwrap();
     std::fs::write(&psq, &bytes[..bytes.len() - 5000]).unwrap();
@@ -229,7 +212,7 @@ fn a_damaged_database_fails_with_the_same_error_with_the_cut() {
 // volume ends, and 4 threads with the switch on give one thread's report.
 #[test]
 fn a_database_of_volumes_reports_with_the_cut_are_the_reports_without_it() {
-    let (_dir, db) = subject_database_with("volumes", &["-max_file_sz", "20000"]);
+    let (_dir, db) = mejo_database("losat-bpdbcut-volumes", &["-max_file_sz", "20000"]);
     let volumes = (0..100)
         .take_while(|volume| {
             db.with_file_name(format!("MejoMJNV.{volume:02}.psq"))

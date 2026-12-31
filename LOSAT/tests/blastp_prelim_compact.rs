@@ -54,11 +54,11 @@ const CHUNKS: [(&str, &str); 2] = [("CHUNK_SIZE", "450"), ("OVERLAP_CHUNK_SIZE",
 /// `blastp_redo_par.rs`; the default holds 64 jobs per thread).
 const SMALL_WINDOWS: (&str, &str) = ("LOSAT_X_BPREDOPARWINDOW", "1");
 
-/// The queries of the searches, in a directory of the test `tag` (the tests run at once; it is
-/// removed when the first value drops): four consecutive records of `MeenMJNV.faa`, BDT62581.1 (698 letters, one
-/// subject), BDT62582.1 (268, another), BDT62583.1 (629, no rows but a preliminary list) and
-/// BDT62584.1 (944, five subjects), then BDT62553.1 (174), which has no preliminary list. Each
-/// of the four has one; one search costs 0.1-0.2 CPU s (one of all 101 queries 3-9 s).
+/// The queries of the searches, in a directory of the test `tag` (the tests run at once): four
+/// consecutive records of `MeenMJNV.faa`, BDT62581.1 (698 letters, one subject), BDT62582.1 (268,
+/// another), BDT62583.1 (629, no rows but a preliminary list) and BDT62584.1 (944, five subjects),
+/// then BDT62553.1 (174), which has no preliminary list. Each of the four has one; one search costs
+/// 0.1-0.2 CPU s (one of all 101 queries 3-9 s).
 fn queries(tag: &str) -> (TempPath, PathBuf) {
     let all = fasta("MeenMJNV.faa");
     let four = records_between(&all, "BDT62581.1", "BDT62584.1");

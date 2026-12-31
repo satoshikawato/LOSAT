@@ -17,7 +17,7 @@ fn fixture(name: &str) -> PathBuf {
     fasta("outfmt0").join(name)
 }
 
-/// The subject database of the fixture, removed when dropped.
+/// The subject database of the fixture, in a directory of its own.
 struct Db {
     _dir: TempPath,
     name: String,

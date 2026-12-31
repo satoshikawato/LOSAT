@@ -249,6 +249,13 @@ impl Run {
             .filter(|line| line.starts_with(start))
             .count()
     }
+
+    /// The searches of query sets that ran to their reports, with `LOSAT_TIMING=1`: the blocks of
+    /// BLASTP's block search. A query chunk of a split batch ends after its preliminary stage and
+    /// prints no such line.
+    pub fn searches(&self) -> u64 {
+        self.lines("[TIMING] blastp_total:") as u64
+    }
 }
 
 /// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each `0`,
@@ -689,8 +696,68 @@ impl GenomePieces {
     }
 }
 
-/// Generated proteins, the query and the subjects, in a directory of their own ([`scratch`]) that is
-/// removed when the first value drops: random proteins, a protein with long repeats (lookup cells far
+/// Records of `MeenMJNV.faa`, from the one with the id `first` to the one with the id `last`, as the
+/// query file `queries.faa` in a directory of their own ([`scratch`], the first value). The
+/// nimavirus is related to MejoMJNV's ([`mejo_database`]).
+#[track_caller]
+pub fn meen_queries(label: &str, first: &str, last: &str) -> (TempPath, PathBuf) {
+    let dir = scratch(label);
+    let path = dir.join("queries.faa");
+    let records = records_between(&fasta("MeenMJNV.faa"), first, last);
+    std::fs::write(&path, records).expect("query file");
+    (dir, path)
+}
+
+/// The proteome `MejoMJNV.faa` (124 sequences, about 90 KB) as a database, made with `options` in a
+/// directory of its own ([`scratch`], the first value); the second value is the database's name.
+#[track_caller]
+pub fn mejo_database(label: &str, options: &[&str]) -> (TempPath, PathBuf) {
+    let dir = scratch(label);
+    let name = dir.join("MejoMJNV");
+    makeblastdb(&fasta("MejoMJNV.faa"), "prot", &name, options);
+    (dir, name)
+}
+
+/// Queries of BLASTP that fill much and little of the lookup table, and their subjects, in a
+/// directory of their own ([`scratch`]).
+pub struct DenseAndSparse {
+    /// The first 30 proteins of AP027131.
+    pub dense: PathBuf,
+    /// Its first protein.
+    pub sparse: PathBuf,
+    /// The first 150 proteins of the related AP027133, and the records that the test adds.
+    pub subject: PathBuf,
+    /// The database of the subjects.
+    pub db: String,
+    _dir: TempPath,
+}
+
+impl DenseAndSparse {
+    /// `more_subjects` is the text of the records after the 150 proteins.
+    pub fn new(label: &str, more_subjects: &str) -> DenseAndSparse {
+        let dir = scratch(label);
+        let write = |name: &str, text: String| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).expect("input file");
+            path
+        };
+        let dense = write("dense.faa", first_records(&fasta("AP027131.faa"), 30));
+        let sparse = write("sparse.faa", first_records(&fasta("AP027131.faa"), 1));
+        let subjects = first_records(&fasta("AP027133.faa"), 150) + more_subjects;
+        let subject = write("subject.faa", subjects);
+        let db = makeblastdb(&subject, "prot", &dir.join("db"), &[]);
+        DenseAndSparse {
+            dense,
+            sparse,
+            subject,
+            db,
+            _dir: dir,
+        }
+    }
+}
+
+/// Generated proteins, the query and the subjects, in a directory of their own ([`scratch`], the
+/// first value): random proteins, a protein with long repeats (lookup cells far
 /// above three hits, so batches of eight and the overflow array), and subjects that are copies of the
 /// queries with every sixth letter changed (two hits on a diagonal, extensions with and without a
 /// reset of the diagonal), plus unrelated proteins.

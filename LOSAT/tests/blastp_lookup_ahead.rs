@@ -31,7 +31,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::support::{
-    fasta, losat, makeblastdb, records_between, scratch, LosatCommand, Run, PREVIOUS_DEFAULT,
+    fasta, losat, mejo_database, records_between, scratch, LosatCommand, Run, PREVIOUS_DEFAULT,
 };
 
 /// The queries of a search (a file of records of `MeenMJNV.faa`) and its `BATCH_SIZE`.
@@ -88,12 +88,6 @@ fn stderr_compared(run: &Run) -> String {
         .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_STATS]"))
         .map(|line| format!("{line}\n"))
         .collect()
-}
-
-/// The searches of query sets that ran to their reports (`[TIMING] blastp_total` lines, with
-/// `LOSAT_TIMING`): the blocks of a block search.
-fn searches(run: &Run) -> u64 {
-    run.lines("[TIMING] blastp_total:") as u64
 }
 
 /// One blastp run (`task`) of `queries` against `subject` (`-subject FILE` or `-db NAME`; the
@@ -205,9 +199,9 @@ fn block_search_reports_with_the_switch_are_the_reports_without_it() {
             let (off, on) = same_runs(task, queries, &subject, 4, &base, &[]);
             assert!(!off.stdout.is_empty(), "the fixture pair has rows");
             let what = format!("{task}, threads 4, blocks of {letters}");
-            assert_eq!(searches(&off), blocks, "{what}");
+            assert_eq!(off.searches(), blocks, "{what}");
             let counts = on.printed("BPLKPAHEAD");
-            assert_built_ahead(&counts, searches(&off), &what);
+            assert_built_ahead(&counts, off.searches(), &what);
             // `room_queries`: the second block's table, larger than the first's by more than a half,
             // fits the room made ready for it (its block's words), as does the third's.
             assert_eq!(counts["dropped"], dropped, "{what}: {counts:?}");
@@ -216,10 +210,10 @@ fn block_search_reports_with_the_switch_are_the_reports_without_it() {
     // Exact blastp's pairwise report written in blocks: the build ahead beside the block's report.
     let base = [&EXACT_ACTS[..], &[("LOSAT_X_BPQBLOCK", "1")]].concat();
     let (off, on) = same_runs("blastp", &four, &subject, 4, &base, &["-outfmt", "0"]);
-    assert_eq!(searches(&off), 4, "blastp -outfmt 0");
+    assert_eq!(off.searches(), 4, "blastp -outfmt 0");
     assert_built_ahead(
         &on.printed("BPLKPAHEAD"),
-        searches(&off),
+        off.searches(),
         "blastp -outfmt 0, threads 4",
     );
 }
@@ -232,9 +226,7 @@ fn block_search_reports_with_the_switch_are_the_reports_without_it() {
 // task) and exact blastp at four.
 #[test]
 fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
-    let dir = scratch("losat-bplkpahead-db");
-    let name = dir.join("MejoMJNV");
-    makeblastdb(&fasta("MejoMJNV.faa"), "prot", &name, &[]);
+    let (dir, name) = mejo_database("losat-bplkpahead-db", &[]);
     let subject = [OsStr::new("-db"), name.as_os_str()];
     let queries = four_queries(&dir);
     for ((task, acts), threads) in TASKS.into_iter().zip([2, 4]) {
@@ -242,7 +234,7 @@ fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
         let (off, on) = same_runs(task, &queries, &subject, threads, &base, &[]);
         assert!(!off.stdout.is_empty(), "the fixture pair has rows");
         let what = format!("{task} -db, threads {threads}");
-        assert_eq!(searches(&off), 4, "{what}");
+        assert_eq!(off.searches(), 4, "{what}");
         let redone = off
             .stderr
             .lines()
@@ -250,10 +242,10 @@ fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
             .count() as u64;
         assert_eq!(
             redone,
-            searches(&off),
+            off.searches(),
             "{what}: every block's redo on the pool"
         );
-        assert_built_ahead(&on.printed("BPLKPAHEAD"), searches(&off), &what);
+        assert_built_ahead(&on.printed("BPLKPAHEAD"), off.searches(), &what);
     }
 }
 
@@ -289,7 +281,7 @@ fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
     ] {
         let base = [acts, blocks].concat();
         let (off, on) = same_runs(task, &queries, &subject, 4, &base, extra);
-        assert_eq!(searches(&off), 1, "{task} {blocks:?} {extra:?}");
+        assert_eq!(off.searches(), 1, "{task} {blocks:?} {extra:?}");
         let counts = on.stats("BPLKPAHEAD");
         assert!(
             counts.values().all(|&count| count == 0),
@@ -345,7 +337,7 @@ fn the_switch_does_not_act_without_the_pools_flat_table() {
         ("blastp-fast", 4, vec![block, clut_off, flat]),
     ] {
         let (off, on) = same_runs(task, &queries, &subject, threads, &base, &[]);
-        assert_eq!(searches(&off), 4, "{task} {base:?}");
+        assert_eq!(off.searches(), 4, "{task} {base:?}");
         let counts = on.stats("BPLKPAHEAD");
         assert!(
             counts.values().all(|&count| count == 0),
@@ -370,7 +362,7 @@ fn the_switch_does_not_act_for_exact_blastp_without_the_in_place_table() {
         (4, vec![block, ("LOSAT_DIAGNOSTICS", "1")]),
     ] {
         let (off, on) = same_runs("blastp", &queries, &subject, threads, &base, &[]);
-        assert_eq!(searches(&off), 4, "{base:?}");
+        assert_eq!(off.searches(), 4, "{base:?}");
         let counts = on.stats("BPLKPAHEAD");
         assert!(
             counts.values().all(|&count| count == 0),
@@ -382,7 +374,7 @@ fn the_switch_does_not_act_for_exact_blastp_without_the_in_place_table() {
     let (off, on) = same_runs("blastp", &queries, &subject, 4, &base, &[]);
     assert_built_ahead(
         &on.printed("BPLKPAHEAD"),
-        searches(&off),
+        off.searches(),
         "exact, BPCLUT=0 BPLKPFLAT=0",
     );
 }
@@ -415,13 +407,13 @@ fn query_chunks_of_split_batches_build_their_own_tables() {
         let (off, on) = same_runs(task, &queries, &subject, 4, &base, &[]);
         assert!(!off.stdout.is_empty(), "the fixture pair has rows");
         let what = format!("{task} split batches");
-        assert_eq!(searches(&off), 3, "{what}");
+        assert_eq!(off.searches(), 3, "{what}");
         let counts = on.printed("BPLKPAHEAD");
-        assert_built_ahead(&counts, searches(&off), &what);
+        assert_built_ahead(&counts, off.searches(), &what);
         if task == "blastp-fast" {
             let flat = on.printed("BPLKPFLAT");
             assert!(
-                flat["tables"] > searches(&off) + counts["prebuilt"],
+                flat["tables"] > off.searches() + counts["prebuilt"],
                 "{what}: {flat:?}"
             );
         }

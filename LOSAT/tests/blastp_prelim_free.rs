@@ -15,23 +15,19 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3734-3738
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::support::{fasta, losat, records_between, LosatCommand, TempFile};
+use crate::support::{fasta, losat, meen_queries, LosatCommand, TempPath};
 
 const BLOCKS_OFF: (&str, &str) = ("LOSAT_X_BPQBLOCK", "0");
 /// Each query its own batch: the three queries of `queries` have 629, 944 and 918 letters.
 const BATCH: (&str, &str) = ("BATCH_SIZE", "500");
 
-/// Three records of the fixture's query proteome (`MeenMJNV.faa`) from BDT62583.1 on, written to a
-/// directory of the test `tag` (removed with the file when the value is dropped): BDT62583.1 (629
+/// Three records of the fixture's query proteome, in a directory of the test `tag`: BDT62583.1 (629
 /// letters), which has preliminary matches but none within the E-value after the redo (no hits),
 /// then BDT62584.1 (944) and BDT62585.1 (918), which have hits.
-fn queries(tag: &str) -> TempFile {
-    let text = records_between(&fasta("MeenMJNV.faa"), "BDT62583.1", "BDT62585.1");
-    let path = TempFile::new(&format!("losat-bppfree-{tag}"), "queries.faa");
-    std::fs::write(&path, text).unwrap();
-    path
+fn queries(tag: &str) -> (TempPath, PathBuf) {
+    meen_queries(&format!("losat-bppfree-{tag}"), "BDT62583.1", "BDT62585.1")
 }
 
 /// One blastp run of `query` against the fixture's subject proteome (`MejoMJNV.faa`, a nimavirus
@@ -66,7 +62,7 @@ fn blastp(
 
 #[test]
 fn freed_lists_give_the_reports_of_the_one_thread_search() {
-    let query = queries("reports");
+    let (_dir, query) = queries("reports");
     for outfmt in ["6", "0"] {
         let (reference, _) = blastp(&query, 1, &[BATCH, BLOCKS_OFF], &["-outfmt", outfmt]);
         assert!(!reference.is_empty(), "the queries have a report");
@@ -94,7 +90,7 @@ fn freed_lists_give_the_reports_of_the_one_thread_search() {
 
 #[test]
 fn freed_lists_in_query_blocks_give_the_rows_of_the_search_of_all_queries() {
-    let query = queries("blocks");
+    let (_dir, query) = queries("blocks");
     let (reference, _) = blastp(&query, 1, &[BATCH, BLOCKS_OFF], &["-outfmt", "6"]);
     for threads in [1, 4, 8, 16] {
         // Blocks of 1,500 letters (BDT62583.1 and BDT62584.1, two batches, then BDT62585.1), as the

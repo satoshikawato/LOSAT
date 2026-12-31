@@ -816,13 +816,16 @@ What runs per target:
   blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and
   `LOSAT_X_COPYHOLD`; little-endian only), but not for tblastx's tables of
   the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
+  the block scan of tblastn's and blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`; little-endian only),
+  as with AVX2;
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
-- Any other target: no vector X-drop DP is compiled (the scalar port runs), the codons of packed subjects come eight at a
-  time from one word, the Newton lanes stay four wide, and the scan on presence bytes runs its plain loops, for sparse
-  tables only (big-endian aarch64 too); there is no cache hint, and the megablast lookup fill runs in batches as on
-  wasm32 (neither holds for big-endian aarch64, which has both as aarch64 does); otherwise as on aarch64.
+- Any other target: no vector X-drop DP is compiled (the scalar port runs), the codons of packed subjects come eight
+  at a time from one word, the Newton lanes stay four wide, the scan on presence bytes runs its plain loops, for
+  sparse tables only, and the compressed tables of word sizes 5 to 7 are scanned a word at a time (both on big-endian
+  aarch64 too); there is no cache hint, and the megablast lookup fill runs in batches as on wasm32 (neither holds for
+  big-endian aarch64, which has both as aarch64 does); otherwise as on aarch64.
 - One thread (`-num_threads 1`, a build without the `parallel` feature, wasm32 without
   `wasm-threads`): the scheduling switches (`AHEAD`, `GREEDYSPEC`, `PAIRPAR` for
   blastn/megablast, `BXPAR`,
@@ -2904,13 +2907,14 @@ Rebuilding less:
   environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
   KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
 - `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
-  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT;
-  `tblastx/lookup/x_clut_scan.rs` `XFlatCompressedLookup::x_scan_by_blocks`, `x_list_avx2`) scans the flat compressed
+  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, and since 2026-12-31
+  little-endian aarch64 (NEON); `tblastx/lookup/x_clut_scan.rs`
+  `XFlatCompressedLookup::x_scan_by_blocks`, `x_clut_scan_blocks.rs` `x_list_avx2`, `x_list_neon`) scans the flat compressed
   tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and `-word_size` 5 to 7 of
   tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks of 4,096 word starts
   instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
   table load of the next letter, a reciprocal multiply for the index, a presence-bit load and a branch on it, so every
-  start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step: the 16
+  start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step (AVX2): the 16
   letters from the first start mapped to digits by two `pshufb` halves, each start's index formed from the digits
   (`maddubs`, `mullo`), the eight presence bits read by eight scalar loads (no gather: the workstation's Ice Lake
   cores run `vpgatherdd` slowly under the GDS microcode), and the starts with their bit compacted in order through a
@@ -2928,9 +2932,20 @@ Rebuilding less:
   (`calls`: the calls of `x_scan_by_blocks`, the scans of those tables; `by_blocks`: the calls that ran by blocks, all
   of them on such CPUs by default, none with `=0` or on other CPUs; counted once per call);
   `the_default_scans_by_blocks_and_zero_does_not` reads it for `-task tblastn-fast` and `-task blastx-fast`. It holds
-  for every input of these tables on such CPUs. Other CPUs, aarch64 and WebAssembly run `scan_subject`: the portable
+  for every input of these tables on such CPUs. Other CPUs and WebAssembly run `scan_subject`: the portable
   form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
   the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
+  On aarch64 the lister takes sixteen starts a step: the block's letters are first mapped to digits and to marks of
+  the letters outside the alphabet (`tbx`), in two arrays; a step forms the indexes from unaligned loads of the digits
+  (the pairs of digits in 8 bits), stores them at their starts' places, reads the sixteen presence bits by scalar
+  loads and stores the offsets of the listed starts by the same table of positions per mask; the listed indexes are
+  moved together after the block. A form with eight starts a step, as with AVX2, gave no time on one protein x a fly
+  genome on Neoverse V3 (x1.01). Measured 2026-12-31 on GitHub's arm64 runners (Neoverse N2 and V3, one core, one
+  thread, every output the same bytes as dev's; a second dev arm took x0.980 to x1.009 of the first, at `-word_size 6`
+  x0.935 to x0.979), wall time of dev's: tblastn-fast one protein x the fly genome x0.655 to x0.697, 4 proteins x0.513
+  to x0.647, 40 proteins x0.408 to x0.594; tblastn 4 proteins x the fly genome `-threshold 21`, `-word_size 6` x0.406
+  to x0.436, `-word_size 7` x0.442 to x0.499; blastx-fast of 50 kb x0.606 to x0.714 and of 300 bases x0.855 to x0.876;
+  max RSS x0.988 to x0.997.
   Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
   the forms as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5 rounds, arms
   rotated; every output the same bytes as dev's, 66 rows): cycles of dev's x0.816 on one protein x the human genome

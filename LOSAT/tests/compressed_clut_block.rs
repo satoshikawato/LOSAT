@@ -4,7 +4,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:264-409
 //! The switch is in the strict set (on unless it is `0`) and acts on x86-64 CPUs with AVX2 and
-//! POPCNT. The block scan gives `scan_subject`'s pairs in the same order, return value and
+//! POPCNT and on little-endian aarch64 (NEON). The block scan gives `scan_subject`'s pairs in the same order, return value and
 //! `s_range` on every call (the lib tests `the_listing_equals_the_starts_ncbi_tests` and
 //! `the_block_scan_equals_scan_subject_on_every_call`), so the property under test is that the
 //! report and the messages do not depend on it: tblastn `-task tblastn-fast` (word size 5, the
@@ -15,7 +15,7 @@
 //! `scan_subject`. That reports equal NCBI's is the business of the programs' fixtures. A build
 //! without the `parallel` feature runs the one-thread cases only. That the default scans by blocks
 //! and `=0` does not is read from the
-//! `[X_STATS] CLUTBLOCK calls= by_blocks=` line (`LOSAT_X_STATS`): with AVX2 and POPCNT every call
+//! `[X_STATS] CLUTBLOCK calls= by_blocks=` line (`LOSAT_X_STATS`): on those CPUs every call
 //! of the default ran by blocks, with `=0` none, with the same calls
 //! (`the_default_scans_by_blocks_and_zero_does_not`).
 //!
@@ -315,16 +315,16 @@ fn compressed_table_reports_do_not_depend_on_the_block_scan() {
     }
 }
 
-/// Whether the CPU has AVX2 and POPCNT, which the block scan takes (`x_clut_scan.rs`
-/// `x_block_scan_cpu`).
-fn avx2() -> bool {
+/// Whether the CPU has what the block scan takes (`x_scan_byte.rs` `vector_detected`): AVX2 and
+/// POPCNT on x86-64, NEON on little-endian aarch64.
+fn vector_forms() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        false
+        cfg!(all(target_arch = "aarch64", target_endian = "little"))
     }
 }
 
@@ -349,7 +349,7 @@ fn block_calls(stderr: &str) -> Option<[u64; 2]> {
     }))
 }
 
-/// With AVX2 and POPCNT every scan call of the compressed tables of `-task blastx-fast` (the
+/// On CPUs with the vector forms every scan call of the compressed tables of `-task blastx-fast` (the
 /// `u16` tables and the wide batch's `i32` table) and `-task tblastn-fast` ran by blocks by
 /// default, and with `LOSAT_X_CLUTBLOCK=0` none did, with the same scan calls (one thread); on
 /// other CPUs none did.
@@ -383,10 +383,10 @@ fn the_default_scans_by_blocks_and_zero_does_not() {
         assert!(calls > 0, "{case}: no scan call of a compressed table");
         assert_eq!(calls_off, calls, "{case}: the same scan calls");
         assert_eq!(by_blocks_off, 0, "{case}: =0 scanned by blocks");
-        if avx2() {
+        if vector_forms() {
             assert_eq!(by_blocks, calls, "{case}: every call by blocks");
         } else {
-            assert_eq!(by_blocks, 0, "{case}: no AVX2 or POPCNT");
+            assert_eq!(by_blocks, 0, "{case}: no vector forms");
         }
     }
 }

@@ -835,6 +835,41 @@ pub(super) fn grouped(
         .collect()
 }
 
+/// Whether the search of the format `outfmt` with the options of `command` counts its identities
+/// again for its reports, where a search takes one answer for all its formats: rpsblast
+/// (`rps_counts_again`). `None` for the other programs.
+fn counts_identities_again(command: &Commands, outfmt: &str) -> Option<bool> {
+    use crate::algorithm::blastp::{args::BlastpApp, blast_engine::rps_counts_again};
+    match command {
+        Commands::Rpsblast(_) => Some(rps_counts_again(BlastpApp::Rpsblast, outfmt)),
+        _ => None,
+    }
+}
+
+// No NCBI counterpart: the command line writes one format per run.
+/// `groups` (`search_groups`), each group whose formats `counts_identities_again` answers in two
+/// ways as two searches, the first format's first: with a masked query the two count other
+/// identities, and each format shows those of its run alone.
+fn split_by_identities(
+    command: &Commands,
+    formats: &[&str],
+    groups: Vec<Vec<usize>>,
+) -> Vec<Vec<usize>> {
+    let answer = |position: usize| counts_identities_again(command, formats[position]);
+    let mut split = Vec::with_capacity(groups.len());
+    for group in groups {
+        let first = group.first().and_then(|&position| answer(position));
+        let (same, other): (Vec<usize>, Vec<usize>) = group
+            .into_iter()
+            .partition(|&position| answer(position) == first);
+        split.push(same);
+        if !other.is_empty() {
+            split.push(other);
+        }
+    }
+    split
+}
+
 /// The `-outfmt` values of `formats` that the search of the positions `group` (a group of
 /// `search_groups`) does not write, in the call's order: those of the call's other searches, over
 /// which, with its own, a search of the programs that decide them so decides the call's refusals
@@ -1014,8 +1049,11 @@ pub(crate) fn search_database(
             let args = psiblast_args(args, outputs)?;
             run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
         }
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Rpsblast(args) => {
+            let args = args.into_blastp_args()?;
+            run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
+        }
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
@@ -1090,7 +1128,7 @@ fn run_local_entry(
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
-            unreachable!("Program::parse admits the search programs only")
+            unreachable!("the parser of these programs has no -subject")
         }
     }
 }
@@ -1535,7 +1573,7 @@ fn searches(
         }
     };
     let queries = check_inputs(search, inputs, &numbers)?;
-    let groups = search_groups(command, &numbers, None);
+    let groups = split_by_identities(command, formats, search_groups(command, &numbers, None));
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
             return Err(Error::Argv(format!(
@@ -2090,6 +2128,20 @@ pub(super) fn records(
             // The counts of the table (`-outfmt 6`): a Smith-Waterman alignment's end gaps in the
             // query's row are left out; `mismatch` stays.
             let counts = record.query_range_lengths(0);
+            // rpsblast's search of a custom table, an archive or a Seq-annot keeps the identities
+            // of the searched letters in its hits, which are fewer where the query is masked
+            // (`rps_counts_again`): the record counts them on the rows, as the tables do.
+            let on_rows = match (program, &record.query_seq, &record.subject_seq) {
+                (Program::Rpsblast, Some(query), Some(subject)) => {
+                    Some(crate::report::tabular::row_identities(
+                        query.as_bytes(),
+                        subject.as_bytes(),
+                        hit.gap_info.as_deref().unwrap_or_default(),
+                    ))
+                }
+                _ => None,
+            };
+            let num_ident = on_rows.unwrap_or(hit.num_ident);
             HspRecord {
                 index,
                 q_idx,
@@ -2123,10 +2175,13 @@ pub(super) fn records(
                 },
                 subject_length,
                 length: counts.length,
-                num_ident: hit.num_ident,
+                num_ident,
                 // BLASTN's hits have no positives: its reports show the identities.
-                num_positives: record.positives.unwrap_or(hit.num_ident),
-                mismatch: hit.mismatch,
+                num_positives: record.positives.unwrap_or(num_ident),
+                mismatch: match on_rows {
+                    Some(ident) => counts.length as i64 - (ident + counts.gaps) as i64,
+                    None => hit.mismatch,
+                },
                 gap_open: counts.gap_opens,
                 gaps: counts.gaps,
                 sum_n: record.sum_n.map(SumN::value),
@@ -2148,7 +2203,9 @@ pub(super) fn records(
 /// Each report is what the command line writes to `-out` for that `-outfmt` alone: the formats
 /// are grouped by hit list size and by the cut of the hit lists (`search_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
-/// (rpsblast's 11) with other formats, may search twice. The HSP records, the statistics and the
+/// with other formats, may search twice, and so does rpsblast for a call that mixes the formats
+/// whose search counts the identities again (0 to 7 without a field list, 5, 13 to 16, 18) with
+/// the others (field lists, 8 to 12, 20). The HSP records, the statistics and the
 /// search messages are those of the first search (that of the first format above 4 where
 /// `-num_descriptions` or `-num_alignments` is given and the call has one, else the first requested
 /// format's), with their rows and sections in the reports of that search; the reports of another

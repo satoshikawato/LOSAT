@@ -1229,14 +1229,18 @@ fn frozen_logfile_case(program: &str, extension: &str) -> String {
 fn an_argument_error_posts_to_the_calls_logfile() {
     let dir = scratch("argv-logfile");
     let log = dir.join("log");
-    for program in Program::ALL {
+    for &program in Program::ALL {
         let name = program.name();
         let words = ["-logfile", path_text(&log), "-bogus", "1"];
         let _ = std::fs::remove_file(&log);
         let mut diagnostics = Vec::new();
         let error = match CallStart::new(
             &Search::unchecked(program, &words),
-            Inputs::new(&[], &[]),
+            match program {
+                // It searches a database only.
+                Program::Rpsblast => Inputs::database(&[], "db"),
+                _ => Inputs::new(&[], &[]),
+            },
             &[],
             &mut diagnostics,
         ) {

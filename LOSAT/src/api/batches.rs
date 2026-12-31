@@ -135,7 +135,9 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<Batc
             }
             None => QueryBatchSizes::of_subjects(args, inputs.lengths(Role::Subject))?,
         },
-        Commands::Blastp(_) => BatchSizes::Fixed(query_batch_size(10000)?),
+        Commands::Blastp(_) | Commands::Rpsblast(_) => {
+            BatchSizes::Fixed(query_batch_size(10000)?)
+        },
         Commands::Tblastn(_) => BatchSizes::Fixed(query_batch_size(20000)?),
         Commands::Tblastx(args) => crate::algorithm::tblastx::blast_engine::library_batch_sizes(
             args,
@@ -148,8 +150,7 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart) -> anyhow::Result<Batc
         )?),
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468-468
         Commands::Psiblast(_) => BatchSizes::Fixed(1),
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
@@ -295,7 +296,7 @@ pub struct Batches<'a> {
 
 /// Searches the queries one of NCBI's query batches at a time and returns the batches as an
 /// iterator; the search happens in the iterator's `next`. The batches are those of the command
-/// line (by default 10,000 letters for BLASTP, 20,000 for TBLASTN, 10,002 for BLASTX and TBLASTX,
+/// line (by default 10,000 letters for BLASTP and RPSBLAST, 20,000 for TBLASTN, 10,002 for BLASTX and TBLASTX,
 /// and for BLASTN a size that follows the extensions of the batch before), so the records of the
 /// batches, one after the other, are those of `run_collect` with a tabular format: the same HSPs,
 /// statistics, search messages and diagnostics, except that a later call does not see the queries
@@ -591,6 +592,7 @@ fn program_name(search: &Search) -> &'static str {
         Program::Tblastn => "TBLASTN",
         Program::Tblastx => "TBLASTX",
         Program::Psiblast => "PSIBLAST",
+        Program::Rpsblast => "RPSBLAST",
     }
 }
 
@@ -781,9 +783,12 @@ impl Batches<'_> {
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
-            // rpsblast and rpstblastn are refused by `Program::parse`.
-            Commands::Rpsblast(_)
-            | Commands::Deltablast(_)
+            // Its database search asks no scope of the run's queries (`batch_count`).
+            Commands::Rpsblast(args) => {
+                args.first_query_ordinal = range.start;
+            }
+            // rpstblastn and deltablast are refused by `Program::parse`.
+            Commands::Deltablast(_)
             | Commands::Rpstblastn(_)
             | Commands::Makedb(_)
             | Commands::Rpsbproc(_) => {}

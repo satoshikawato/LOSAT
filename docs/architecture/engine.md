@@ -31,7 +31,8 @@ The same engine is reached three ways. Each of the five programs blastn, blastp,
 and tblastx has three entry functions: `run` for the command line (`BlastxArgs::run` and
 `TblastnArgs::run` in blastx and tblastn), `run_local` for records in memory against records, and
 `run_local_database` for records against a BLAST database. psiblast and rpsblast have only `run`,
-which runs blastp's; the library runs psiblast through blastp's `run_local*`.
+which runs blastp's; the library runs psiblast through blastp's `run_local*`, and rpsblast through
+its `run_local_database`.
 
 ```mermaid
 flowchart LR

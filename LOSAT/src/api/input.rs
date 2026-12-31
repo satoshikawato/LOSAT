@@ -40,7 +40,7 @@ pub enum Role {
 pub(super) fn is_protein(program: Program, role: Role) -> bool {
     match (program, role) {
         (Program::Blastn, _) | (Program::Tblastx, _) => false,
-        (Program::Blastp | Program::Psiblast, _) => true,
+        (Program::Blastp | Program::Psiblast | Program::Rpsblast, _) => true,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
         (Program::Blastx, Role::Query) => false,
@@ -603,8 +603,8 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
         Commands::Tblastx(args) => args.parse_deflines,
         Commands::Blastx(args) => args.parse_deflines,
         Commands::Psiblast(args) => args.parse_deflines,
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Rpsblast(args) => args.parse_deflines,
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => false,

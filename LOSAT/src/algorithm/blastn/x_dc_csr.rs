@@ -158,6 +158,8 @@ pub struct Csr {
     /// is dropped (`x_kept`), and whether it is offered `qs` too (LOSAT_X_CSRQSKEEP,
     /// `x_kept_with_qs`).
     x_keep: Option<(std::sync::Arc<super::x_mb_lut_keep::Keep>, bool)>,
+    /// EXPERIMENT (LOSAT_X_MBFLANK): the marks of a packed head's words with their neighbours.
+    x_flanks: Option<super::x_mb_flank::XFlanks>,
 }
 
 // EXPERIMENT (LOSAT_X_MBLUTKEEP): `offsets` goes back to the batch loop's keep when the build
@@ -217,7 +219,17 @@ impl Csr {
             offsets: &self.offsets,
             qs: &self.qs,
             pop: XPop::get(),
+            flanks: self.x_flanks.as_ref(),
         })
+    }
+
+    /// EXPERIMENT (LOSAT_X_MBFLANK): the marks that the scans of this (packed) head test with.
+    pub(super) fn x_set_flanks(&mut self, flanks: Option<super::x_mb_flank::XFlanks>) {
+        self.x_flanks = flanks;
+    }
+
+    pub(super) fn x_has_flanks(&self) -> bool {
+        self.x_flanks.is_some()
     }
 
     /// EXPERIMENT (LOSAT_X_BNCSRPACK): `run` of a head of either form, for the readers outside
@@ -343,6 +355,8 @@ pub(crate) struct XPacked<'a> {
     qs: &'a [u32],
     /// EXPERIMENT (LOSAT_X_BNPOPCNT): the form of the counts of its ranks.
     pop: XPop,
+    /// EXPERIMENT (LOSAT_X_MBFLANK): the marks of its words with their neighbours.
+    flanks: Option<&'a super::x_mb_flank::XFlanks>,
 }
 
 impl<'a> XPacked<'a> {
@@ -358,6 +372,22 @@ impl<'a> XPacked<'a> {
     #[inline(always)]
     pub(crate) fn x_bits(self) -> &'a [u64] {
         self.bits
+    }
+
+    /// EXPERIMENT (LOSAT_X_MBFLANK): the test of a hit's neighbours, for the tile scan
+    /// (`two_stage_scan`'s `XTileHits`).
+    #[inline(always)]
+    pub(crate) fn x_flanks(self) -> Option<&'a super::x_mb_flank::XFlanks> {
+        self.flanks
+    }
+
+    /// No NCBI counterpart (tests only): the same head without that test.
+    #[cfg(test)]
+    pub(crate) fn x_untested(self) -> Self {
+        XPacked {
+            flanks: None,
+            ..self
+        }
     }
 
     /// Whether `cell` has a run: its presence bit, `x_rank`'s test without the count. For a scan
@@ -826,6 +856,7 @@ pub(super) unsafe fn assemble(
         x_bits: Vec::new(),
         qs,
         x_keep: None,
+        x_flanks: None,
     }
 }
 
@@ -852,6 +883,7 @@ pub(super) unsafe fn x_assemble_packed(
         x_bits: bits,
         qs,
         x_keep: None,
+        x_flanks: None,
     }
 }
 

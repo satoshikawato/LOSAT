@@ -19,6 +19,9 @@
 //! The serial scan of a packed head takes each word's bit into a mask with one branch per tile
 //! (`LOSAT_X_BNSCANTILE`, its side on one thread where the table is packed CSR, the reference side
 //! on chains); its `=0` gives the same report.
+//! That scan tests the letters beside a hit before it reads the hit's run (`LOSAT_X_MBFLANK`, in
+//! every packed table of words longer than its lookup words); its `=0` gives the same report, at
+//! other word sizes, with two hits and with masked subjects too.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,6 +35,9 @@ const HIT_PREFETCH_OFF: (&str, &str) = ("LOSAT_X_MBHITPF", "0");
 /// The serial scan of a packed head with one branch per tile of words (`LOSAT_X_BNSCANTILE`, strict set).
 const SCAN_TILE: &str = "LOSAT_X_BNSCANTILE";
 const SCAN_TILE_OFF: (&str, &str) = ("LOSAT_X_BNSCANTILE", "0");
+/// The test of the letters beside a hit (`LOSAT_X_MBFLANK`, strict set).
+const FLANK: &str = "LOSAT_X_MBFLANK";
+const FLANK_OFF: (&str, &str) = ("LOSAT_X_MBFLANK", "0");
 /// The bit counts of the packed heads with x86-64's popcnt (`LOSAT_X_BNPOPCNT`, strict set).
 const POPCNT_OFF: (&str, &str) = ("LOSAT_X_BNPOPCNT", "0");
 
@@ -109,6 +115,16 @@ fn search_task(
     threads: u32,
     vars: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
+    search_with(&["-task", task], query, subjects, threads, vars)
+}
+
+fn search_with(
+    options: &[&str],
+    query: &Path,
+    subjects: (&str, &Path),
+    threads: u32,
+    vars: &[(&str, &str)],
+) -> (Vec<u8>, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
@@ -121,7 +137,8 @@ fn search_task(
         .arg(query)
         .arg(subjects.0)
         .arg(subjects.1)
-        .args(["-task", task, "-outfmt", "6"])
+        .args(options)
+        .args(["-outfmt", "6"])
         .args(["-num_threads", &threads.to_string()])
         .envs(vars.iter().copied())
         .output()
@@ -129,7 +146,7 @@ fn search_task(
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
         output.status.success(),
-        "{} {vars:?} threads {threads}: {stderr}",
+        "{} {options:?} {vars:?} threads {threads}: {stderr}",
         subjects.0
     );
     (output.stdout, stderr)
@@ -180,6 +197,16 @@ fn check(dir: &TestDir, copies: usize, taken: bool) {
             assert!(
                 report == expected,
                 "{what} threads {threads}: the tile scan off differs"
+            );
+            let (report, _) = search(query, subjects, threads, &[FLANK_OFF]);
+            assert!(
+                report == expected,
+                "{what} threads {threads}: the neighbours' test off differs"
+            );
+            assert_eq!(
+                reach.sides(FLANK),
+                (taken, false),
+                "{what} threads {threads}: the neighbours' test's side"
             );
             if threads == 1 {
                 // one thread scans serially: the tile scan where the table is packed CSR, the
@@ -261,6 +288,48 @@ fn a_word_is_tested_once_on_a_packed_table_of_4_11_cells() {
                 (true, false),
                 "threads 1, tile scan off: the side"
             );
+        }
+    }
+}
+
+#[test]
+fn the_test_of_a_hits_neighbours_changes_no_report() {
+    let dir = TestDir::new("flank");
+    let query = dir.path("sakai_50k.fna");
+    let sakai = letters(&fasta("Sakai.fna"));
+    // (an ambiguous letter and a masked range between hits)
+    let mut piece = sakai[1_000_000..1_050_000].to_owned();
+    piece.replace_range(20_000..20_001, "N");
+    let masked = piece[30_000..31_000].to_lowercase();
+    piece.replace_range(30_000..31_000, &masked);
+    std::fs::write(&query, format!(">sakai_50k\n{piece}\n")).expect("write the query");
+    let subject = dir.path("mg1655_pieces.fna");
+    let genome = letters(&fasta("MG1655.fna"));
+    // subjects of many lengths, the first ones no longer than a few words
+    let mut records = String::new();
+    let (mut at, mut n) = (0, 0);
+    while at < 2_000_000 {
+        let len = 20 + n * 37;
+        records += &format!(">mg{n}\n{}\n", &genome[at..at + len]);
+        at += len;
+        n += 1;
+    }
+    std::fs::write(&subject, records).expect("write the subjects");
+    let subjects = ("-subject", subject.as_path());
+    for word in ["12", "13", "16", "20", "28", "64"] {
+        for more in [&[][..], &["-window_size", "40"], &["-lcase_masking"]] {
+            let options = [&["-task", "megablast", "-word_size", word], more].concat();
+            let (expected, _) = search_with(&options, &query, subjects, 1, &[FLANK_OFF]);
+            assert!(!expected.is_empty(), "{options:?}: no hits");
+            for threads in [1, 4] {
+                let reach = reach_support::Reach::new("flank");
+                let (report, _) = search_with(&options, &query, subjects, threads, &[reach.var()]);
+                assert!(report == expected, "{options:?} threads {threads}: differs");
+                assert!(
+                    reach.sides(FLANK).0,
+                    "{options:?} threads {threads}: the side"
+                );
+            }
         }
     }
 }

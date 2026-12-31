@@ -297,7 +297,7 @@ pub(super) fn build(
     helper_array: &mut [u32],
     x_offsets: Vec<u32>,
 ) -> (Csr, bool) {
-    let (csr, on_pool) = match super::x_mb_lookup_par::pool_threads() {
+    let (mut csr, on_pool) = match super::x_mb_lookup_par::pool_threads() {
         Some(parts) => super::x_mb_lookup_once::csr(
             parts,
             words,
@@ -319,6 +319,11 @@ pub(super) fn build(
             false,
         ),
     };
+    // EXPERIMENT (LOSAT_X_MBFLANK): the marks that a packed head's scan tests its hits with.
+    if x_will_pack(words.ascending_cells) && super::x_mb_flank::on() {
+        csr.x_set_flanks(super::x_mb_flank::XFlanks::build(words, positions(words)));
+    }
+    crate::utils::xreach::x_reach!("LOSAT_X_MBFLANK", csr.x_has_flanks());
     BUILDS.fetch_add(1, Ordering::Relaxed);
     BUILDS_ON_POOL.fetch_add(u64::from(on_pool), Ordering::Relaxed);
     BUILT_WORDS.fetch_add(csr.words() as u64, Ordering::Relaxed);

@@ -65,6 +65,11 @@ pub(crate) mod x_dc_csr;
 #[path = "x_bn_csr.rs"]
 mod x_bn_csr;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1140
+// EXPERIMENT (LOSAT_X_MBFLANK): the test of a lookup hit's neighbouring letters.
+#[path = "x_mb_flank.rs"]
+pub(crate) mod x_mb_flank;
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:37-43
 const BLAST2NA_MASK: u8 = 0xFC;
 

@@ -1,0 +1,214 @@
+//! EXPERIMENT (LOSAT_X_MBFLANK, in the strict set: on unless it is `0`): a test of a lookup hit's
+//! neighbouring letters before its run of query offsets is read.
+//!
+//! A pair of offsets goes on only where query and subject match over `word_length` letters around
+//! the lookup word (the word extension: to the left first, what is missing to the right). Those
+//! letters hold the lookup word and at least `half` = ceil((word_length - lut_word_length) / 2)
+//! letters on one of its sides (megablast: 12 and 8). So a subject word whose `half` letters to the
+//! left are beside no equal lookup word of the query, nor its `half` letters to the right, has only
+//! pairs that the extension drops without a trace, and its run need not be read. With a query of
+//! 5.5 Mb half the steps over a database hit a filled cell of the 4^12, and 1 in 350 of those hits
+//! has such a neighbour.
+//!
+//! NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1093-1140
+//! (`s_BlastNaExtend`: `continue` for a pair whose left and right matches do not reach
+//! `word_length`; nothing is written for it)
+//!
+//! The table (`XFlanks`) has one 64-bit element per 4 positions of the word loop (2 bytes a
+//! position). The lookup word chooses the element; the letters of each side choose three of its bits.
+//! A bit set by another word lets a hit through that the extension then drops, as it does without
+//! the test; no pair that the extension keeps is lost. A word whose neighbours the test cannot read
+//! (at an end of the scan range or in the last bytes of a subject) goes through untested.
+
+use super::x_mb_lookup_par::Words;
+use super::{build_unmasked_ranges, BLAST2NA_MASK};
+use crate::utils::x_hint::prefetch;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+
+/// No NCBI counterpart: reads LOSAT_X_MBFLANK once. It drops earlier the pairs that the word
+/// extension drops and changes no value NCBI computes.
+pub(super) fn on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_MBFLANK"))
+}
+
+/// No NCBI counterpart: bits of the table per position of the word loop.
+const BITS_PER_POSITION: usize = 16;
+/// No NCBI counterpart: the most letters of a side that are tested: with the longest lookup word
+/// (12) and the first letter's place in its byte, both sides are in one eight-byte read.
+const MAX_HALF: usize = 8;
+/// No NCBI counterpart: the word starts that one job of a build on the pool marks.
+const JOB: usize = 1 << 16;
+const MULTIPLIER: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// No NCBI counterpart: the marks of the query's lookup words with their neighbours (module
+/// comment).
+pub(crate) struct XFlanks {
+    marks: Vec<u64>,
+    half: u32,
+    lut: u32,
+}
+
+/// The three bits of one side's letters (`side`: 0 left, 1 right). At two bytes a position about
+/// 8 % of the hits beside other letters find all three set by other words (two bits: 11 %).
+#[inline(always)]
+fn side_bits(letters: u64, side: u64) -> u64 {
+    let h = (letters << 1 | side)
+        .wrapping_add(1)
+        .wrapping_mul(MULTIPLIER);
+    1u64 << (h >> 58) | 1u64 << (h >> 52 & 63) | 1u64 << (h >> 46 & 63)
+}
+
+/// The element of `len` that the lookup word `cell` chooses.
+#[inline(always)]
+fn element(cell: u64, len: usize) -> usize {
+    ((cell.wrapping_mul(MULTIPLIER) >> 32) * len as u64 >> 32) as usize
+}
+
+impl XFlanks {
+    /// The marks of the words of `each_word`'s loop (`x_bn_csr.rs`: the same ranges), or `None` when
+    /// the word is no longer than the lookup word. `positions`: the positions of that loop. On the
+    /// search pool when this thread runs in one.
+    pub(super) fn build(words: &Words<'_>, positions: usize) -> Option<Self> {
+        if words.word_length <= words.lut_word_length {
+            return None;
+        }
+        let half = (words.word_length - words.lut_word_length)
+            .div_ceil(2)
+            .min(MAX_HALF);
+        // (`element` takes a length below 2^32: 1.7e10 positions)
+        let len = (positions * BITS_PER_POSITION)
+            .div_ceil(64)
+            .clamp(1, u32::MAX as usize);
+        // (zeroed pages, as `vec![0u64; len]`; the marks of a build on the pool are set by all of
+        // its threads)
+        let mut marks = vec![0u64; len];
+        let shared = as_atomic(&mut marks);
+        // the runs of word starts of the word loop: (query, first start, end)
+        let mut jobs = Vec::new();
+        for (q, seq) in words.queries_blastna.iter().enumerate() {
+            let masks = words.query_masks.get(q).map_or(&[][..], |m| m.as_slice());
+            for (start, end) in build_unmasked_ranges(seq.len(), masks) {
+                if end.saturating_sub(start) < words.word_length {
+                    continue;
+                }
+                let starts_end = end + 1 - words.lut_word_length;
+                let firsts = (start..starts_end).step_by(JOB);
+                jobs.extend(firsts.map(|a| (q, a, (a + JOB).min(starts_end))));
+            }
+        }
+        let lut = words.lut_word_length;
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        if super::x_mb_lookup_par::pool_threads().is_some() {
+            use rayon::prelude::*;
+            jobs.par_iter().for_each(|&(q, a, b)| {
+                mark(words.queries_blastna[q], a, b, lut, half, |cell, m| {
+                    shared[element(cell, len)].fetch_or(m, Ordering::Relaxed);
+                });
+            });
+            return Some(Self::of(marks, half, lut));
+        }
+        for &(q, a, b) in &jobs {
+            mark(words.queries_blastna[q], a, b, lut, half, |cell, m| {
+                // (one thread: no locked instruction)
+                let e = &shared[element(cell, len)];
+                e.store(e.load(Ordering::Relaxed) | m, Ordering::Relaxed);
+            });
+        }
+        Some(Self::of(marks, half, lut))
+    }
+
+    fn of(marks: Vec<u64>, half: usize, lut: usize) -> Self {
+        Self {
+            marks,
+            half: half as u32,
+            lut: lut as u32,
+        }
+    }
+
+    /// The word at `pos` with the letters of both sides, for `has`, its element brought in; `None`
+    /// where a side leaves the range (`s_range`, the end of its words) or the read the subject.
+    #[inline(always)]
+    pub(crate) fn look(&self, packed: &[u8], pos: usize, s_range: usize) -> Option<XLook> {
+        let (half, lut) = (self.half as usize, self.lut as usize);
+        let first = pos.checked_sub(half)?;
+        if pos + lut + half > s_range {
+            return None;
+        }
+        let &eight = packed.get(first / 4..)?.first_chunk::<8>()?;
+        let wide = u64::from_be_bytes(eight) << (2 * (first % 4)) >> (64 - 2 * (lut + 2 * half));
+        let cell = wide >> (2 * half) & ((1 << (2 * lut)) - 1);
+        let at = element(cell, self.marks.len());
+        prefetch(self.marks.as_ptr().wrapping_add(at));
+        Some(XLook { at, wide })
+    }
+
+    /// Whether the query may have the word with the same letters on one of its sides.
+    #[inline(always)]
+    pub(crate) fn has(&self, look: XLook) -> bool {
+        let left = side_bits(look.wide >> (2 * (self.lut + self.half)), 0);
+        let right = side_bits(look.wide & ((1 << (2 * self.half)) - 1), 1);
+        let marks = self.marks[look.at];
+        (marks & left == left) | (marks & right == right)
+    }
+
+    /// No NCBI counterpart (tests only): the table's elements.
+    #[cfg(test)]
+    pub(super) fn marks(&self) -> &[u64] {
+        &self.marks
+    }
+}
+
+/// No NCBI counterpart: a subject word on its way through the test (`XFlanks::look`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct XLook {
+    at: usize,
+    wide: u64,
+}
+
+fn as_atomic(marks: &mut [u64]) -> &[AtomicU64] {
+    // SAFETY: `AtomicU64` has the size of `u64` and, on the targets that have it, an alignment that
+    // the vector's allocation is checked for here; the exclusive borrow lasts as long as the result.
+    let (head, all, tail) = unsafe { marks.align_to_mut::<AtomicU64>() };
+    assert!(head.is_empty() && tail.is_empty());
+    all
+}
+
+/// Calls `set(lookup word, bits)` for each side of the lookup words of `seq` that start in `a..b`,
+/// where the side's `half` letters are in the sequence and none of them is ambiguous (such a side
+/// matches no subject letters).
+#[inline(always)]
+fn mark(seq: &[u8], a: usize, b: usize, lut: usize, half: usize, mut set: impl FnMut(u64, u64)) {
+    let n = lut + half;
+    let (word, side) = ((1u64 << (2 * lut)) - 1, (1u64 << (2 * half)) - 1);
+    let from = a.saturating_sub(half);
+    let to = (b - 1 + n).min(seq.len());
+    let (mut code, mut run) = (0u64, 0usize);
+    for (i, &base) in seq[..to].iter().enumerate().skip(from) {
+        if base & BLAST2NA_MASK != 0 {
+            run = 0;
+            continue;
+        }
+        code = code << 2 | u64::from(base);
+        run += 1;
+        if run < n {
+            continue;
+        }
+        // the last `n` letters: a side and the word that starts at `i + 1 - lut`, and the word that
+        // starts at `i + 1 - n` and a side
+        if (a..b).contains(&(i + 1 - lut)) {
+            set(code & word, side_bits(code >> (2 * lut) & side, 0));
+        }
+        if (a..b).contains(&(i + 1 - n)) {
+            set(code >> (2 * half) & word, side_bits(code & side, 1));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "x_mb_flank_tests.rs"]
+mod tests;

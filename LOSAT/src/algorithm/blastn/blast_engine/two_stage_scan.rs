@@ -47,6 +47,7 @@ use super::{
     x_bn_pv_once, x_bn_scan_tile, x_dc_csr, DiagHashTable, DiagStruct, OffsetPair, SmallNaWord,
     SubjectChunk, UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
+use crate::algorithm::blastn::lookup::x_mb_flank::{XFlanks, XLook};
 use crate::algorithm::blastn::lookup::{TwoStageLookup, XHeadFifo};
 use std::mem::MaybeUninit;
 
@@ -870,6 +871,9 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
         scan_step,
         ring: &mut ring,
         emit: &mut *emit,
+        flanks: head.x_flanks(),
+        waiting: [[MaybeUninit::uninit(); X_TILE]; 2],
+        waits: 0,
     };
     for range in subject_seq_ranges {
         let range = std::slice::from_ref(range);
@@ -901,6 +905,7 @@ fn x_scan_tiled<E: FnMut((usize, usize, u64), usize)>(
             }
         }
     }
+    hits.finish();
     x_dc_csr::XRing::flush(&mut ring, |w| w.2 as usize, emit);
 }
 
@@ -1022,7 +1027,17 @@ struct XTileHits<'a, 'h, E: FnMut((usize, usize, u64), usize)> {
     scan_step: usize,
     ring: &'a mut x_dc_csr::XRingPacked<'h, (usize, usize, u64)>,
     emit: &'a mut E,
+    /// EXPERIMENT (LOSAT_X_MBFLANK): the head's test of a hit's neighbours, and the hits of the tile
+    /// before (the first `waits` of `waiting[0]`), whose elements come in while this tile's words are
+    /// read; `waiting[1]` takes this tile's.
+    flanks: Option<&'h XFlanks>,
+    waiting: [[MaybeUninit<XWaiting>; X_TILE]; 2],
+    waits: usize,
 }
+
+/// A hit that waits for its test: its start, its range's end, and what the test reads (`None`: no
+/// test).
+type XWaiting = (usize, usize, Option<XLook>);
 
 impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
     /// The words of the `tiles` full tiles from `pos`, in a range whose words end at `s_range`.
@@ -1044,20 +1059,73 @@ impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
     /// The words of the tile from `first` whose bits are set in `mask` (the first word's highest)
     /// to the ring, in the scan's order. Out of line: once per tile.
     #[inline(never)]
-    fn hand_on(&mut self, mut mask: u64, first: usize, s_range: usize) {
-        while mask != 0 {
-            let i = mask.leading_zeros();
-            mask &= !((1 << 63) >> i);
-            let kmer_start = first + i as usize * self.scan_step;
-            let kmer = x_word_at(self.packed, kmer_start, self.lut_word_length);
-            x_dc_csr::XRing::push(
-                &mut *self.ring,
-                (kmer_start, s_range, kmer),
-                |w| w.2 as usize,
-                &mut *self.emit,
-            );
+    fn hand_on(&mut self, mask: u64, first: usize, s_range: usize) {
+        if let Some(flanks) = self.flanks {
+            return self.hand_on_tested(flanks, mask, first, s_range);
+        }
+        for kmer_start in x_set_words(mask, first, self.scan_step) {
+            self.push(kmer_start, s_range);
         }
     }
+
+    #[inline(always)]
+    fn push(&mut self, kmer_start: usize, s_range: usize) {
+        let kmer = x_word_at(self.packed, kmer_start, self.lut_word_length);
+        x_dc_csr::XRing::push(
+            &mut *self.ring,
+            (kmer_start, s_range, kmer),
+            |w| w.2 as usize,
+            &mut *self.emit,
+        );
+    }
+
+    /// No NCBI counterpart (the pairs it drops are those `s_BlastNaExtend` drops, `x_mb_flank.rs`):
+    /// EXPERIMENT (LOSAT_X_MBFLANK) `hand_on` with the test: this tile's hits wait, and the waiting
+    /// ones that pass go to the ring, so the scan's order stays.
+    #[inline(always)]
+    fn hand_on_tested(&mut self, flanks: &XFlanks, mask: u64, first: usize, s_range: usize) {
+        let mut n = 0;
+        for at in x_set_words(mask, first, self.scan_step) {
+            self.waiting[1][n].write((at, s_range, flanks.look(self.packed, at, s_range)));
+            n += 1;
+        }
+        self.finish();
+        let [before, now] = &mut self.waiting;
+        before[..n].copy_from_slice(&now[..n]);
+        self.waits = n;
+    }
+
+    /// The waiting hits that pass the test, to the ring.
+    #[inline(always)]
+    fn finish(&mut self) {
+        let Some(flanks) = self.flanks else { return };
+        // two loops, the first without a branch on the test, which few hits pass
+        let mut kept = 0;
+        for i in 0..std::mem::take(&mut self.waits) {
+            // SAFETY: the first `waits` were written by `hand_on_tested`.
+            let hit = unsafe { self.waiting[0][i].assume_init() };
+            self.waiting[0][kept].write(hit);
+            kept += usize::from(hit.2.is_none_or(|look| flanks.has(look)));
+        }
+        for i in 0..kept {
+            // SAFETY: as above (`kept <= waits`).
+            let (at, s_range, _) = unsafe { self.waiting[0][i].assume_init() };
+            self.push(at, s_range);
+        }
+    }
+}
+
+/// The starts of a tile's words whose bits are set in `mask`, in the scan's order.
+#[inline(always)]
+fn x_set_words(mut mask: u64, first: usize, scan_step: usize) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let i = mask.leading_zeros();
+        mask &= !((1 << 63) >> i);
+        Some(first + i as usize * scan_step)
+    })
 }
 
 #[cfg(test)]

@@ -199,6 +199,9 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BNSCANTILE` (the serial scan of a packed CSR table tests each word in the head's bits
 /// with one branch per tile of words, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
+/// `LOSAT_X_MBFLANK` (the scan of a packed CSR table tests the letters beside a lookup hit before it
+/// reads the hit's query offsets, `blastn/x_mb_flank.rs`) joined the set in the pull request that
+/// added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject that its owner
 /// searches while the pool has nothing else run per query on the pool,
 /// `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the pull request that added it, after
@@ -450,6 +453,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_MB24",
     "LOSAT_X_MBCSR",
     "LOSAT_X_MBFILL",
+    "LOSAT_X_MBFLANK",
     "LOSAT_X_MBHITPF",
     "LOSAT_X_MBLUTKEEP",
     "LOSAT_X_MBLUTONCE",

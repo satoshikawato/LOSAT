@@ -174,7 +174,8 @@ const TILE: usize = X_TILE;
 /// them), subjects unmasked and masked (scan ranges of every length, some shorter than a word, one
 /// at the subject's end, one past it), subjects of no word, a few words (the ring never fills) and of word counts
 /// that end inside a tile, most of them with words of empty cells while the ring fills; every word
-/// scanned is counted once. Each random subject has
+/// scanned is counted once; with LOSAT_X_MBFLANK's marks it hands over those of them that pass the
+/// test. Each random subject has
 /// more words with hits than two tiles hold, so the two sides cannot agree by both finding nothing.
 #[test]
 fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
@@ -198,6 +199,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
     ];
     let mut checked = 0usize;
     let mut past_end = 0usize;
+    let mut dropped = 0usize;
     for &(lut, word_lengths, q_len) in &tables {
         let query = dna(q_len, &mut below);
         let blastna = encode_iupac_to_blastna(&query);
@@ -218,10 +220,12 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                 Some(u64::MAX),
             );
             assert_eq!(lookup.lut_word_length(), lut);
-            let head = lookup
+            let tested_head = lookup
                 .x_mb_csr()
                 .and_then(|c| c.x_packed())
                 .expect("a packed CSR head");
+            let flanks = tested_head.x_flanks().expect("LOSAT_X_MBFLANK's marks");
+            let head = tested_head.x_untested();
             let scan_step = word_length - lut + 1;
             // the random subjects end with a piece of the query of three tiles' words, so each of
             // them has more words with hits than two tiles hold (the pieces before it may all be
@@ -318,6 +322,27 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     );
                     assert_eq!(tiled, ring, "{what} pv_first {pv_first}");
                 }
+                // LOSAT_X_MBFLANK: with the test of a hit's neighbours the scan hands over, in the
+                // same order, the words that pass it
+                let (tested, tested_total) = x_tile_scan(
+                    &lookup,
+                    tested_head,
+                    &packed,
+                    s_len,
+                    word_length,
+                    scan_step,
+                    &ranges,
+                    masked,
+                );
+                let mut passing = tiled.clone();
+                passing.retain(|((at, s_range, _), ..)| {
+                    flanks
+                        .look(&packed, *at, *s_range)
+                        .is_none_or(|look| flanks.has(look))
+                });
+                assert_eq!(tested, passing, "{what}: the words that pass");
+                assert_eq!(tested_total, total, "{what}: words counted with the test");
+                dropped += tiled.len() - tested.len();
                 for (w, _, run) in &tiled {
                     assert_eq!(
                         run.as_slice(),
@@ -332,6 +357,10 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
             }
         }
     }
+    assert!(
+        dropped > 1_000,
+        "the neighbours' test dropped {dropped} words"
+    );
     assert!(checked > 10_000);
     assert!(past_end > 0);
 }
@@ -377,7 +406,9 @@ fn the_tile_scan_hands_over_every_place_of_a_tile() {
     let head = lookup
         .x_mb_csr()
         .and_then(|c| c.x_packed())
-        .expect("a packed CSR head");
+        .expect("a packed CSR head")
+        // (every word with a run is handed on, also one beside other letters)
+        .x_untested();
     let cell = |w: &[u8]| {
         w.iter().fold(0u64, |v, c| {
             (v << 2) | b"ACGT".iter().position(|b| b == c).unwrap() as u64

@@ -248,6 +248,7 @@ fn contains_finds_exactly_the_runs_offsets() {
         x_bits: Vec::new(),
         qs: vec![90, 40, 7, 12],
         x_keep: None,
+        x_flanks: None,
     };
     for (cell, q, want) in [
         (0, 7, false),
@@ -271,6 +272,7 @@ fn the_ring_emits_every_word_once_in_order() {
         x_bits: Vec::new(),
         qs: vec![9, 3, 30, 20, 10],
         x_keep: None,
+        x_flanks: None,
     };
     for n in [0usize, 1, 15, 16, 17, 31, 32, 33, 100] {
         let mut ring: Ring<'_, (u32, usize)> = Ring::new(&csr);
@@ -410,6 +412,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
         x_bits: bits,
         qs: vec![9, 3, 30, 20, 10, 77],
         x_keep: None,
+        x_flanks: None,
     };
     let packed = csr.x_packed().expect("a packed head");
     assert_eq!(packed.run(0), &[9, 3]);
@@ -441,6 +444,7 @@ fn a_packed_head_gives_the_same_runs_and_the_ring_skips_empty_cells() {
         x_bits: Vec::new(),
         qs: vec![9, 3, 30, 20, 10],
         x_keep: None,
+        x_flanks: None,
     };
     assert!(dense.x_packed().is_none());
     assert_eq!(dense.x_run_any(2), dense.run(2));

@@ -40,8 +40,8 @@ PROGRAMS = [
         "psiblast",
         "outfmt0/e2e_many_query.faa",
         "outfmt0/e2e_many_subject.faa",
-        {"evalue": 1e-5, "num_iterations": 2},
-        ["-evalue", "1e-5", "-num_iterations", "2"],
+        {"evalue": 1e-5},
+        ["-evalue", "1e-5"],
     ),
 ]
 by_program = pytest.mark.parametrize("case", PROGRAMS, ids=[case[0] for case in PROGRAMS])
@@ -124,7 +124,7 @@ def small() -> tuple[Search, tuple[Sequences, Sequences], bytes]:
 def large() -> tuple[Search, tuple[Sequences, Sequences], bytes]:
     """As `small`, with a report of several chunks from several query batches."""
     search = Search("blastp", evalue=1e-5)
-    records = Sequences.from_text(BATCHES), Sequences.from_text(copies(30))
+    records = Sequences.from_text(BATCHES), Sequences.from_text(copies(20))
     report = search.run(*records, outfmt="0").reports[0].bytes
     assert len(report) > 3 * MIB
     return search, records, report
@@ -158,6 +158,17 @@ def test_the_bytes_are_the_command_line_s(case, threads, command_line, tmp_path)
         assert written == FileOutcome(stderr), outfmt
         assert written.diagnostics_bytes == whole.diagnostics_bytes, outfmt
         assert sink.bytes and sink.calls[-1] == "flush", outfmt
+
+
+def test_the_rounds_of_psiblast(command_line):
+    names = fasta("outfmt0/e2e_many_query.faa"), fasta("outfmt0/e2e_many_subject.faa")
+    search = Search("psiblast", evalue=1e-5, num_iterations=2)
+    for outfmt in ("0", "7"):
+        words = ["-evalue", "1e-5", "-num_iterations", "2", "-outfmt", outfmt]
+        stdout, stderr = command_line("psiblast", *names, words)
+        sink = Sink()
+        assert search.run_into(*inputs(*names), outfmt=outfmt, output=sink) == FileOutcome(stderr)
+        assert sink.bytes == stdout
 
 
 @pytest.mark.parametrize(
@@ -437,16 +448,27 @@ def test_no_search_hides_the_output_s_exception(case, threads):
         assert sink.calls == ["write"]
 
 
-def test_an_exception_of_the_output_stops_the_search(large, tmp_path):
-    # The report ends where the output failed; the search that went on would write its ASCII PSSM.
-    search, records, _ = large
-    pssm = tmp_path / "pssm"
-    stopped = Search("psiblast", evalue=1e-5, out_ascii_pssm=str(pssm), save_each_pssm=True)
-    with pytest.raises(OSError):
-        stopped.run_into(*records, outfmt="0", output=FailsAt(OSError()))
-    made = len(list(tmp_path.iterdir()))
-    stopped.run_into(*records, outfmt="0", output=Sink())
-    assert made < len(list(tmp_path.iterdir()))
+def test_an_exception_of_the_output_stops_the_search(tmp_path):
+    # psiblast with rounds searches one query after the other, and saves the PSSM of each: the
+    # queries after the one whose report the output refused are not searched.
+    text = (FASTA / "outfmt0" / "e2e_many_query.faa").read_text()
+    records = (
+        Sequences.from_text(text * 8),
+        Sequences.from_fasta(fasta("outfmt0/e2e_many_subject.faa")),
+    )
+
+    def saved(name: str, output: Sink) -> int:
+        (tmp_path / name).mkdir()
+        options = {"num_iterations": 2, "save_each_pssm": True}
+        pssm = str(tmp_path / name / "pssm")
+        search = Search("psiblast", evalue=1e-5, out_ascii_pssm=pssm, **options)
+        try:
+            search.run_into(*records, outfmt="0", output=output)
+        except ZeroDivisionError:
+            assert output.calls == ["write"]
+        return len(list((tmp_path / name).iterdir()))
+
+    assert 0 < saved("stopped", FailsAt(ZeroDivisionError())) < saved("whole", Sink()) == 8
 
 
 @pytest.fixture

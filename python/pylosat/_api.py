@@ -768,7 +768,8 @@ class Search:
         in binary mode, as the search makes it: the bytes of `-out`, in chunks of up to 1 MiB, so a
         large report is never whole in memory here. A gzip file, a socket's file, a pipe or an object
         of your own with a `write` method serves as well as a file; `io.BytesIO()` keeps the report
-        in memory.
+        in memory. The first bytes can come late: the engine may search every query before it writes
+        its report.
 
         `output.write(data)` gets a `bytes` object and returns how many bytes it took, from 1 to
         `len(data)`; the rest is written again. `None` means that it took them all, except from an

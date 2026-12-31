@@ -902,7 +902,8 @@ def blastdbcheck(*words: str, input: bytes | str = b"") -> ToolOutput:
     With `-random N`, and without `-full`, `-stride`, `-random` and `-ends` (then 200), it checks a
     random sample of each volume's sequences, drawn anew in each call, as the command line does. A
     database that fails the check raises `SearchError`: its `output_bytes` holds the report (with
-    the reasons from `-verbosity 3` on), and its message may be empty. As on the command line, no
+    the reasons from `-verbosity 3` on; with `-logfile` the report is in that file), and its message
+    may be empty. As on the command line, no
     database passes where no taxonomy database (`taxdb.bti` and `taxdb.btd`, in the working
     directory or along `BLASTDB`) is found. The tool reads no `input`. The GIL is released.
     """

@@ -240,7 +240,7 @@ use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
 use crate::algorithm::tblastx::x_work_board::XTaker;
 use crate::utils::stop::Stop;
-use crate::utils::x_mapped::X_MAPPED_BYTES;
+use crate::utils::x_mapped::{self, X_MAPPED_BYTES};
 use crate::utils::x_regions::XRegions;
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -1306,6 +1306,8 @@ pub(super) struct XSubjectUnits {
     frame_chunks: XFrameChunks,
     units: Vec<XUnit>,
     outputs: XUnitOutputs,
+    /// The memory of the merge's list of one frame (x_kmerge.rs, "Memory").
+    frame_hits: Vec<UngappedHit>,
 }
 
 impl XSubjectUnits {
@@ -1323,22 +1325,22 @@ impl XSubjectUnits {
             SC_UNITS.fetch_add(units, AtomicOrdering::Relaxed);
             SC_RECORDS.fetch_add(records, AtomicOrdering::Relaxed);
         }
-        x_kmerge::count_subject(&self.frame_chunks, records);
+        x_kmerge::count_subject(&self.frame_chunks);
     }
 
-    // No NCBI counterpart: the lists of a subject without init HSPs, whose merge is empty, so that a
-    // worker's next subject lists its units without an allocation.
-    /// Leaves the lists in the scratch that `taker` keeps, if it keeps one, for its next subject.
-    /// The units saved no init HSP (`records`).
-    pub(super) fn keep_lists(self, taker: &mut XTaker) {
-        debug_assert_eq!(self.records(), 0);
-        if let Some(scratch) = XScratch::kept(taker) {
-            scratch.frame_chunks = self.frame_chunks;
-            scratch.units = self.units;
-            if let XUnitOutputs::Compact(outputs) = self.outputs {
-                scratch.outputs = outputs;
-            }
+    // No NCBI counterpart: a worker's next subject lists its units, writes their records and merges
+    // them in the memory of these lists, without an allocation.
+    /// Leaves the lists in the scratch of `taker` for its next subject, whose units write over them.
+    fn keep_lists(self, taker: &mut XTaker) {
+        let scratch = XScratch::of(taker, false);
+        scratch.frame_chunks = self.frame_chunks;
+        scratch.units = self.units;
+        scratch.frame_hits = self.frame_hits;
+        if let XUnitOutputs::Compact(outputs) = self.outputs {
+            scratch.outputs = outputs;
         }
+        x_mapped::x_keep_small(&mut scratch.frame_chunks.chunks, x_kmerge::X_KEPT_BELOW);
+        x_mapped::x_keep_small(&mut scratch.units, x_kmerge::X_KEPT_BELOW);
     }
 
     // EXPERIMENT (LOSAT_X_TBXBOARD): the records the units returned (a bound on the HSPs the
@@ -1646,7 +1648,7 @@ impl std::ops::DerefMut for XKeptPairs {
     }
 }
 
-/// The places of a subject's unit lists, each written by the thread that runs the unit
+/// The places of a subject's unit lists, each used by the thread that runs the unit
 /// (`XPairPar::run_units`).
 #[cfg(all(
     feature = "parallel",
@@ -1664,8 +1666,8 @@ impl<T> XSlots<T> {
     }
 }
 
-// SAFETY: a slot is written by one thread, with a value made there (`T: Send`), and read by the
-// owner of the lists when every unit has run.
+// SAFETY: a slot is read and written by one thread (`T: Send`), and by the owner of the lists before
+// the units run and when every unit has run.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1675,24 +1677,32 @@ unsafe impl<T: Send> Sync for XSlots<T> {}
 /// What a thread keeps between the units it runs: the offset pairs, the unit diagonal table (whose
 /// offset grows from unit to unit, `table`) and the lists of its last subject. A taker holds it
 /// (`XTaker`): a helper until it stops, a worker of the subject loop also from subject to subject
-/// while they save no init HSP (`blast_engine/subject_prep.rs` drops it before a subject's merge),
-/// and never while the thread waits for units that others took.
+/// (only the lists of the merge from a subject's merge on: `blast_engine/subject_prep.rs`), and
+/// never while the thread waits for units that others took. Units that run as
+/// jobs of the search pool find it with their thread (`XPoolScratch`).
 #[derive(Default)]
 struct XScratch {
     offset_pairs: XKeptPairs,
     diag: Vec<DiagStruct>,
     /// The `diag_offset` of the next unit on `diag` (`table`); 0 while no unit has used it.
     next_offset: i32,
+    /// The two-hit window of the units on `diag` (`table`).
+    window: i32,
     /// LOSAT_X_SEEDCOMPACT: the records of the unit that runs (`run_unit_compact`), cleared at
     /// the start of every unit and kept across units; empty while the switch is off.
     records: Vec<XUnitHsp>,
-    /// The lists of the worker's last subject, when its units saved no init HSP
-    /// (`XSubjectUnits::keep_lists`): `run_subject_units` and `run_units` fill them again.
+    /// The memory of the list that the unit that runs returns (`XUnitSort::x_reuse`): that of the
+    /// same unit of the worker's last subject.
+    list: Vec<XUnitHsp>,
+    /// The lists of the worker's last subject (`XSubjectUnits::keep_lists`): `run_subject_units`,
+    /// `run_units` and `merge_subject` fill them again.
     frame_chunks: XFrameChunks,
     units: Vec<XUnit>,
     outputs: Vec<Vec<XUnitHsp>>,
-    /// LOSAT_X_SEEDUNMAP as it acts in this process (`seed_unmap_active`) when the scratch was made
-    /// (`x_unit_mapped`); always false for the serial path of `run_units`.
+    frame_hits: Vec<UngappedHit>,
+    /// LOSAT_X_SEEDUNMAP as it acts in this process (`seed_unmap_active`) for the units that run
+    /// (`x_unit_mapped`; set by `of` and `XPoolScratch::get`); always false for the serial path of
+    /// `run_units`.
     unmap: bool,
     /// LOSAT_TIMING: the clocks of the unit that runs (x_unit_probe.rs).
     time_probe: XTimeProbe,
@@ -1724,6 +1734,9 @@ impl XScratch {
     // there as a fresh one does (0, flag 0): with flag 0 `s + D' - last_hit >= window` is too far,
     // with flag 1 `s + D' >= last_hit` resets it, and both leave s + D' with flag 0 and extend
     // nothing. Here the test for the limit counts the unit's own length, so no value reaches it.
+    // The window is one for all units on a table: a thread of the search pool keeps its table for
+    // its next search (`XPoolScratch`), which clears it when its window is another one. A cell with
+    // flag 1 then also keeps the lower bound that x_tbx_extbatch.rs needs (its module doc).
     /// The unit table with at least `width` cells for a unit of `chunk_len` letters: its
     /// `diag_offset`. `mapped`: a table that has to grow is made with the mapped capacity
     /// (LOSAT_X_SEEDUNMAP).
@@ -1736,7 +1749,11 @@ impl XScratch {
             }
             self.diag.resize(width, DiagStruct::default());
             self.next_offset = window;
+        } else if self.window != window {
+            self.diag.fill(DiagStruct::default());
+            self.next_offset = window;
         }
+        self.window = window;
         let grown = |offset: i32| i64::from(offset) + chunk_len as i64 + i64::from(window);
         // The diagonal statistics (LOSAT_X_STATS) tell a cell with the flag from one without, and
         // which of the two an earlier unit left depends on the thread's units: they count on a
@@ -1756,13 +1773,72 @@ impl XScratch {
         taker.scratch.as_mut()?.downcast_mut::<Self>()
     }
 
-    /// The scratch that `taker` keeps, made with `new(unmap)` when it has none.
+    /// The scratch that `taker` keeps, made when it has none, for units that run with `unmap`
+    /// (`new`).
     fn of(taker: &mut XTaker, unmap: bool) -> &mut Self {
-        taker
+        let scratch = taker
             .scratch
             .get_or_insert_with(|| Box::new(Self::new(unmap)))
             .downcast_mut::<Self>()
-            .expect("a taker's scratch is the unit path's")
+            .expect("a taker's scratch is the unit path's");
+        scratch.unmap = unmap;
+        scratch
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+thread_local! {
+    /// The scratch of this thread's last job of the pool (`XPoolScratch`).
+    static X_POOL_SCRATCH: Cell<Option<Box<XScratch>>> = const { Cell::new(None) };
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1002-1004
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1043
+// Each search thread of NCBI makes its diagonal table (`BlastExtendWordNew`), its offset pairs and
+// its init hit list once for all its subjects. Units that run as jobs of the search pool
+// (`run_units` without the board) have no taker, and a short subject's jobs each made a table;
+// they take it from their thread. A unit waits for nothing, so no other job runs on the thread
+// while one has the scratch.
+/// The scratch of a thread's jobs of the search pool, taken for one job and left for the next one
+/// without a diagonal table or records of 1 MiB or more. A job that panics leaves none: its table
+/// may hold pending marks (x_tbx_extbatch.rs).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct XPoolScratch(Option<Box<XScratch>>);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl XPoolScratch {
+    fn take() -> Self {
+        Self(X_POOL_SCRATCH.try_with(Cell::take).ok().flatten())
+    }
+
+    fn get(&mut self, unmap: bool) -> &mut XScratch {
+        let scratch = self.0.get_or_insert_default();
+        scratch.unmap = unmap;
+        scratch
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XPoolScratch {
+    fn drop(&mut self) {
+        if let Some(mut scratch) = self.0.take().filter(|_| !std::thread::panicking()) {
+            x_mapped::x_keep_small(&mut scratch.diag, x_mapped::X_MAPPED_FROM);
+            x_mapped::x_keep_small(&mut scratch.records, x_mapped::X_MAPPED_FROM);
+            // A thread that ends has no scratch left to keep.
+            let _ = X_POOL_SCRATCH.try_with(|kept| kept.set(Some(scratch)));
+        }
     }
 }
 
@@ -1821,9 +1897,9 @@ impl XScratch {
 //
 // Why no value changes: (1) `XScratch::table` still writes every cell of a table that it makes or
 // that grows, and reads no capacity but to choose the block; (2) the record vector is still cleared at the
-// start of the unit and filled by the same pushes; (3) the copy is the records in their order
-// (`extend_from_slice` instead of `to_vec`), and the merge (`merge_subject_compact`,
-// `x_expand_unit`) reads the lengths and the elements of the copies, never their capacity.
+// start of the unit and filled by the same pushes; (3) the copy is the records in their order,
+// and the merge (`x_kmerge.rs`; `merge_subject_compact`, `x_expand_unit`) reads the lengths and
+// the elements of the copies, never their capacity.
 // ---------------------------------------------------------------------------------------------
 
 // `X_MAPPED_BYTES` (glibc's largest dynamic mmap threshold and one page more; a block of at least
@@ -1853,17 +1929,19 @@ fn x_unit_mapped(on: bool, span: usize, chunk_len: usize) -> bool {
 }
 
 /// No NCBI counterpart (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): a unit's copy of its
-/// records, exact (`to_vec`), or, for a unit where `x_unit_mapped` holds (`mapped`) whose records
-/// have at least `X_MAPPED_MIN` bytes, the records in their order in a vector of the mapped capacity.
-fn x_unit_copy(records: &[XUnitHsp], mapped: bool) -> Vec<XUnitHsp> {
+/// records in their order, made in the memory of `copy` where that has the room (what it held is
+/// dropped), else in a block of their length, or, for a unit where `x_unit_mapped` holds
+/// (`mapped`) whose records have at least `X_MAPPED_MIN` bytes, of the mapped capacity.
+fn x_unit_copy(records: &[XUnitHsp], mapped: bool, mut copy: Vec<XUnitHsp>) -> Vec<XUnitHsp> {
+    copy.clear();
     if mapped && std::mem::size_of_val(records) >= X_MAPPED_MIN {
-        let mut copy = Vec::with_capacity(x_mapped_len::<XUnitHsp>(records.len()));
-        copy.extend_from_slice(records);
+        copy.reserve_exact(x_mapped_len::<XUnitHsp>(records.len()));
         SU_COPIES.fetch_add(1, AtomicOrdering::Relaxed);
-        copy
     } else {
-        records.to_vec()
+        copy.reserve_exact(records.len());
     }
+    copy.extend_from_slice(records);
+    copy
 }
 
 /// No NCBI counterpart (LOSAT_X_SEEDUNMAP, section above): `x_unit_mapped` for a unit whose query
@@ -2048,9 +2126,10 @@ enum XHit {
 //    `q_seed_absolute`, `s_seed`, `score` and `ctx_idx` of the `InitHSP` that `x_hit` built.
 // 2. The records of a unit go into its thread's scratch vector (`XScratch::records`, cleared at the
 //    start of every unit and kept across units, as NCBI keeps one init hit list per thread and
-//    resets it per chunk, blast_engine.c:491,1043), and the unit's output is an exact copy of the
-//    records (`to_vec`, `run_unit_compact`; with LOSAT_X_SEEDUNMAP a large copy has the mapped
-//    capacity, section above `X_MAPPED_BYTES`, and the same elements).
+//    resets it per chunk, blast_engine.c:491,1043), and the unit's output is a copy of the records
+//    (`x_unit_copy`, `run_unit_compact`), in the memory of the same unit of the worker's last
+//    subject where that has the room; with LOSAT_X_SEEDUNMAP a large copy has the mapped capacity
+//    (section above `X_MAPPED_BYTES`).
 // 3. `merge_subject_compact` fills each chunk's init list by expanding the records of the chunk's
 //    units (`x_expand_unit`), converts it with `get_ungapped_hsp_list_into` into a Vec reserved at
 //    the list's length, and a chunk list that meets an empty frame list becomes the frame list.
@@ -2072,7 +2151,7 @@ enum XHit {
 // b. The expansion maps a unit's records one to one, in their order, and the chunk loop takes the
 //    units of a chunk in unit order (today's loop), so each chunk's init list is today's element for
 //    element.
-// c. No element changes after that: the exact copy holds the scratch's records in their order; the
+// c. No element changes after that: the copy holds the scratch's records in their order; the
 //    conversion's body reads the length and the elements of the Vec it fills, never its capacity
 //    (the Vec starts empty: `get_ungapped_hsp_list_into` asserts it); and the move gives the empty
 //    frame list the chunk list's elements in their order, which is what the empty-list branch of
@@ -2449,10 +2528,11 @@ impl<M: TbxScore> XPairPar<M> {
     ) -> XSubjectUnits {
         let max_dbseq_len = tblastx_max_dbseq_len_for_run();
         let frames = inp.s_frames_preliminary.len();
-        let (mut frame_chunks, mut units) = match XScratch::kept(taker) {
+        let (mut frame_chunks, mut units, frame_hits) = match XScratch::kept(taker) {
             Some(kept) => (
                 std::mem::take(&mut kept.frame_chunks),
                 std::mem::take(&mut kept.units),
+                std::mem::take(&mut kept.frame_hits),
             ),
             None => Default::default(),
         };
@@ -2549,6 +2629,7 @@ impl<M: TbxScore> XPairPar<M> {
             frame_chunks,
             units,
             outputs,
+            frame_hits,
         };
         x_units.count();
         x_units
@@ -2594,7 +2675,7 @@ impl<M: TbxScore> XPairPar<M> {
                         chunk_units.iter().map(|_| Vec::new()).collect();
                     self.x_scan_in_order(chunk_units, inp, &mut scratch, &mut again);
                     for (slot, records) in lists[start..end].iter_mut().zip(again) {
-                        let mut list = x_unit_copy(&records, false);
+                        let mut list = x_unit_copy(&records, false, std::mem::take(slot));
                         if sort {
                             x_kmerge::XUnitSort::x_sort_in(&mut list, &mut scratch);
                         }
@@ -2731,12 +2812,19 @@ impl<M: TbxScore> XPairPar<M> {
     // LOSAT_X_TBXKMERGE (x_kmerge.rs) computes the same list without the full sorts. It has no
     // `self`: it reads the units' own lists and the subject's inputs, never a group table, so the
     // tables may already be freed when it runs.
-    /// `combined_ungapped_hits` of one subject, from its units.
-    pub(super) fn merge_subject(x_units: XSubjectUnits, inp: &XSubject<'_>) -> Vec<UngappedHit> {
+    /// `combined_ungapped_hits` of one subject, from its units, whose lists stay with `taker` for
+    /// its next subject (`XSubjectUnits::keep_lists`).
+    pub(super) fn merge_subject(
+        mut x_units: XSubjectUnits,
+        inp: &XSubject<'_>,
+        taker: &mut XTaker,
+    ) -> Vec<UngappedHit> {
         // EXPERIMENT (LOSAT_X_TBXKMERGE), dispatch: the same list without the full sorts
         // (x_kmerge.rs); with the switch off the body below runs.
         if x_kmerge::on() {
-            return x_kmerge::merge_subject(x_units, inp);
+            let combined = x_kmerge::merge_subject(&mut x_units, inp);
+            x_units.keep_lists(taker);
+            return combined;
         }
         Self::merge_subject_listed(x_units, inp)
     }
@@ -2749,6 +2837,7 @@ impl<M: TbxScore> XPairPar<M> {
             frame_chunks,
             units,
             outputs,
+            frame_hits: _,
         } = x_units;
         // EXPERIMENT (LOSAT_X_SEEDCOMPACT): the form `run_subject_units` chose, read once per
         // subject; today's lists continue into today's statements below.
@@ -2978,7 +3067,7 @@ impl<M: TbxScore> XPairPar<M> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-149
-    // Scheduling only: the units run on the search pool (an indexed map, results in unit order),
+    // Scheduling only: the units run on the search pool (each writes its own list, in unit order),
     // or in order on the calling thread when the search has one thread. `unit_fn` is
     // `Self::run_unit` (today's lists) or `Self::run_unit_compact` (LOSAT_X_SEEDCOMPACT), each
     // with or without LOSAT_X_TBXPREFETCH's hint (`PF`), a function item, so this function is
@@ -2987,6 +3076,8 @@ impl<M: TbxScore> XPairPar<M> {
     // above `X_MAPPED_BYTES`, rule 3: at one thread nothing is retained, mapping only costs).
     // EXPERIMENT (LOSAT_X_TBXKMERGE, x_kmerge.rs item 1): with `sort` each unit's list is sorted
     // in the unit's own task, after its scan, by the comparator of the chunk's init sort.
+    // Each unit gets the list that the same unit of the worker's last subject returned, for its
+    // memory (`XUnitSort::x_reuse`).
     fn run_units<T: Send + x_kmerge::XUnitSort>(
         &self,
         units: &[XUnit],
@@ -2997,16 +3088,19 @@ impl<M: TbxScore> XPairPar<M> {
         sort: bool,
     ) -> Vec<T> {
         let stop = inp.failure.stop();
-        let run = |unit: &XUnit, scratch: &mut XScratch| {
+        let run = |unit: &XUnit, scratch: &mut XScratch, list: &mut T| {
+            std::mem::take(list).x_reuse(scratch);
             // A unit after the caller stopped the search has the empty list, in its place.
-            stop.unit(T::default, || {
+            *list = stop.unit(T::default, || {
                 let mut list = unit_fn(self, unit, inp, scratch);
                 if sort {
                     list.x_sort_in(scratch);
                 }
                 list
-            })
+            });
         };
+        let mut lists = T::x_kept(taker);
+        lists.resize_with(units.len(), T::default);
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -3019,32 +3113,32 @@ impl<M: TbxScore> XPairPar<M> {
             if let Some((board, batch)) = crate::algorithm::tblastx::x_work_board::current() {
                 #[cfg(test)]
                 stop.note("board");
-                let mut lists = T::x_kept(taker);
-                lists.clear();
-                lists.resize_with(units.len(), T::default);
                 let slots = XSlots(lists.as_mut_ptr());
                 let item = |i: usize, taker: &mut XTaker| {
-                    let list = run(&units[i], XScratch::of(taker, unmap));
                     // SAFETY: the board takes each `i < units.len()` once and `board.run_units`
                     // returns, or unwinds, only when every unit taken has run, so `lists` lives, no
-                    // other reference to it is in use, and no other thread writes slot `i`.
-                    unsafe { *slots.slot(i) = list };
+                    // other reference to it is in use, and no other thread uses slot `i`.
+                    let list = unsafe { &mut *slots.slot(i) };
+                    run(&units[i], XScratch::of(taker, unmap), list);
                 };
                 board.run_units(batch, inp.s_idx, units.len(), &item, taker);
                 return lists;
             }
-            return pool.install(|| {
-                units
-                    .par_iter()
-                    .map_init(|| XScratch::new(unmap), |scratch, unit| run(unit, scratch))
-                    .collect()
+            pool.install(|| {
+                units.par_iter().zip(lists.par_iter_mut()).for_each_init(
+                    XPoolScratch::take,
+                    |scratch, (unit, list)| {
+                        run(unit, scratch.get(unmap), list);
+                    },
+                );
             });
+            return lists;
         }
         let _ = pool;
-        let mut lists = T::x_kept(taker);
-        lists.clear();
         let scratch = XScratch::of(taker, false);
-        lists.extend(units.iter().map(|unit| run(unit, scratch)));
+        for (unit, list) in units.iter().zip(&mut lists) {
+            run(unit, scratch, list);
+        }
         lists
     }
 
@@ -3129,8 +3223,9 @@ impl<M: TbxScore> XPairPar<M> {
     // EXPERIMENT (LOSAT_X_SEEDCOMPACT): the records of one unit (section above `XUnitHsp`, item
     // 2). NCBI keeps one init hit list per thread and empties it for every chunk, keeping its
     // array; the unit fills its thread's scratch vector, emptied here and kept for the thread's
-    // next unit, and returns an exact copy of it (`to_vec`: the records in their order, with
-    // no spare room), since the outputs of a subject's units live until its merge.
+    // next unit, and returns a copy of it (`x_unit_copy`: the records in their order, in the memory
+    // of the same unit of the worker's last subject), since the outputs of a subject's units live
+    // until its merge.
     // EXPERIMENT (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): for a unit where
     // `x_unit_mapped` holds, the scratch vector is replaced, before the scan, by an empty one of the
     // mapped capacity unless it has that much room, and a copy of at least `X_MAPPED_MIN` bytes is
@@ -3149,7 +3244,7 @@ impl<M: TbxScore> XPairPar<M> {
         let mapped = self.x_unit_records(unit, scratch, &mut records);
         // EXPERIMENT (LOSAT_X_TBXHITBF): `scan_unit` or its branch-free hit loop (x_tbx_hitbf.rs).
         self.scan_unit_or_bf::<_, PF>(unit, inp, scratch, &mut records);
-        let exact = x_unit_copy(&records, mapped);
+        let exact = x_unit_copy(&records, mapped, std::mem::take(&mut scratch.list));
         scratch.records = records;
         exact
     }
@@ -3170,7 +3265,7 @@ impl<M: TbxScore> XPairPar<M> {
         records.clear();
         let mapped = self.x_unit_records(unit, scratch, &mut records);
         self.scan_unit::<_, _, PF>(unit, inp, scratch, &mut records, &mut probe);
-        let exact = x_unit_copy(&records, mapped);
+        let exact = x_unit_copy(&records, mapped, std::mem::take(&mut scratch.list));
         scratch.records = records;
         *P::slot(scratch) = probe;
         exact

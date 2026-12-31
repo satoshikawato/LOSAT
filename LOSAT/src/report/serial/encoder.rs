@@ -583,16 +583,19 @@ pub trait Encoder {
     /// `'` then two upper-case hex digits per byte, an end of line without indentation before
     /// a digit pair whenever the line holds 78 bytes or more, then `'H`; in ASN.1 binary the
     /// tag 0x04, the length and the bytes; in the XML object stream of the archive two upper-case
-    /// hex digits per byte, unwrapped. The parts of `octets_part`, one after another.
-    fn octets(&mut self, value: &[u8]) {
-        write_octets(self, value, &mut |_| {});
-    }
-    /// The next part of the OCTET STRING `value`, whose bytes before `at` the calls before wrote:
-    /// at most `OCTETS_PART` of its bytes, with what opens the string at `at` 0 and what closes it
+    /// hex digits per byte, unwrapped.
+    ///
+    /// The next part of the string `value`, whose bytes before `at` the calls before wrote: at
+    /// most `OCTETS_PART` of its bytes, with what opens the string at `at` 0 and what closes it
     /// after its last byte (an empty string is one part). Returns the offset reached: `value`'s
     /// length after the last part, and in an encoder that does not write the string. The calls of
     /// one string follow each other with nothing but hand-ons (`flush_to`) between them.
     fn octets_part(&mut self, value: &[u8], at: usize) -> usize;
+    /// `write_octets` of a test that hands nothing on.
+    #[cfg(test)]
+    fn octets(&mut self, value: &[u8]) {
+        write_octets(self, value, &mut |_| {});
+    }
     /// `WriteStringStore` of a StringStore (`Seq-data` `ncbieaa`): a VisibleString in ASN.1
     /// text; the application tag 0x41, the length and the bytes in ASN.1 binary.
     fn string_store(&mut self, value: &[u8]) {

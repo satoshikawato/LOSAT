@@ -167,8 +167,9 @@ impl<'s, E: Encoder> ArchiveOut<'s, E> {
 
     /// Runs `write` with the encoder and a function that hands the encoder's final bytes to
     /// the sink once enough have gathered (`FLUSH_BYTES`; the writers call it after each element
-    /// of a long list and between the parts of a long OCTET STRING); after a failed hand-on it drops them (`Encoder::drop_final`: NCBI's
-    /// stream writes nothing more, and the rest of the document holds no more memory than before).
+    /// of a long list and between the parts of a long OCTET STRING); after a failed hand-on it
+    /// drops them (`Encoder::drop_final`: NCBI's stream writes nothing more, and the rest of the
+    /// document holds no more memory than before).
     pub fn write_with<R>(&mut self, write: impl FnOnce(&mut E, &mut dyn FnMut(&mut E)) -> R) -> R {
         let ArchiveOut {
             enc,

@@ -154,8 +154,8 @@ pub fn database_descr<'a>(
 /// Writes the Bioseq of the ids `ids`, the descriptors `descr` (in their order; no `descr` member
 /// when there is none) and the instance `inst`: as the element it is in a `SEQUENCE OF` / `SET OF`
 /// (the caller has called `element()`), the value of a member, or a document the caller began.
-/// `hand_on` is called between the parts of a long OCTET STRING (`encoder::write_octets`; a
-/// nucleotide `Seq-data`, not the letters of `ncbieaa`), where the encoder's final bytes may be
+/// `hand_on` is called between the parts of a long OCTET STRING (`encoder::write_octets`: a
+/// `Seq-data` but `ncbieaa`, whose letters are a string), where the encoder's final bytes may be
 /// handed on.
 pub fn write_bioseq<E: Encoder>(
     enc: &mut E,

@@ -6383,7 +6383,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the idle helpers then leave for good and the stage ends on fewer threads (the same output, more time;
   `helpers_left=` counts them). No `thread::sleep` on wasm32. With LOSAT_TIMING the partitions'
   ungapped-extension times are added to the shared counters once per stage; with the switch the
-  `[TIMING] x_pairpar_seed` / `x_pairpardisc_seed` lines end with `partitions= merges= batched= merge=
+  `[TIMING] x_pairpar_seed` / `x_pairpardisc_seed` / `x_pairparna_seed` lines end with `partitions= merges= batched= merge=
   helpers_left=` (without it they are as before; `batched=` counts the stages whose table held several query batches,
   which fold in partitions always), their `fold=` is the CPU time summed over the
   participants (not wall time), and `[TIMING] scan_lookup` takes off only the owner's extension time, so

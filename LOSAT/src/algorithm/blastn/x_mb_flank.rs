@@ -193,8 +193,8 @@ fn as_atomic(marks: &mut [u64]) -> &[AtomicU64] {
 }
 
 /// No NCBI counterpart: calls `set(lookup word, bits)` for each side of the lookup words of `seq`
-/// that start in `a..b`, where the side's `half` letters are in the sequence and none of them is ambiguous (such a side
-/// matches no subject letters).
+/// that start in `a..b`, where the side's `half` letters are in the sequence and none of them is
+/// ambiguous (such a side matches no subject letters).
 #[inline(always)]
 fn mark(seq: &[u8], a: usize, b: usize, lut: usize, half: usize, mut set: impl FnMut(u64, u64)) {
     let n = lut + half;

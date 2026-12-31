@@ -66,7 +66,8 @@
 //! would be (`x_mb_lookup_once::csr`), otherwise here (`serial`). Its `hashtable` and `next_pos`
 //! are then empty: the CSR replaces them (`offsets` has two elements more than `hashtable`, `qs`
 //! one element per word where `next_pos` has one per query position), so the table takes no more
-//! memory (the marks of LOSAT_X_MBFLANK beside it, 2 bytes a position: `x_mb_flank.rs`). In the batch loop a build takes the buffer of its `offsets` from the keep
+//! memory (the marks of LOSAT_X_MBFLANK beside it, 2 bytes a position: `x_mb_flank.rs`). In the
+//! batch loop a build takes the buffer of its `offsets` from the keep
 //! (LOSAT_X_MBLUTKEEP, `Keep::take_buffer`), which takes it back when the batch drops the table
 //! (BNLUTDROP, graduated, drops it before the traceback; `x_mb_lut_keep.rs`), so the loop never
 //! holds a kept table beside the build's. Its `qs` is allocated by each build and freed with the

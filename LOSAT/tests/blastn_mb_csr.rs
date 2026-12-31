@@ -338,4 +338,17 @@ fn the_test_of_a_hits_neighbours_changes_no_report() {
             }
         }
     }
+    // with the debug output on, the lookup hits that the extension drops are counted too
+    let seeds = |vars: &[(&str, &str)]| -> Vec<String> {
+        let (_, stderr) = search_with(&["-task", "megablast"], &query, subjects, 1, vars);
+        let tokens = stderr.split([' ', ',', '\n']);
+        tokens
+            .filter(|t| t.starts_with("seeds="))
+            .map(str::to_owned)
+            .collect()
+    };
+    const DEBUG: (&str, &str) = ("LOSAT_DEBUG_BLASTN", "1");
+    let expected = seeds(&[DEBUG, FLANK_OFF]);
+    assert!(expected.iter().any(|t| t != "seeds=0"), "no seed counts");
+    assert_eq!(seeds(&[DEBUG]), expected, "the counts of the debug output");
 }

@@ -47,8 +47,9 @@
 //!   another reads it waits for that read (`XDbStream::read_shared`). With more than one thread
 //!   it is read into a buffer that glibc maps (`utils::x_mapped`), taken from the pool
 //!   `utils::x_mapped::X_BYTES` when it holds one, and its store is that buffer cut to the 2-bit
-//!   data, not a copy; dropped, its pages go back instead of staying in the worker's arena. At one
-//!   thread it is read into the heap, where a dropped store's pages serve the next read.
+//!   data, not a copy; dropped, its pages go back instead of staying in the worker's arena. TBLASTX
+//!   reads it so at one thread too (`x_mapped_reads`); TBLASTN then reads it into the heap, where a
+//!   dropped store's pages serve the next read.
 //! - While a stream is open (`x_frames_pooled`), a search may give its idle large buffers to
 //!   `X_BYTES`. When the last stream of the process closes, the idle buffers are freed.
 //! - TBLASTX makes the frames of a short subject from the bytes of its block, with the ambiguity
@@ -212,7 +213,8 @@ pub(crate) struct XDbStream<'a> {
     /// Whether a sequence is read into a buffer that glibc maps (`x_read_nucleotide_store`): with
     /// more than one thread. The freed stores of the workers stayed resident in their arenas; at
     /// one thread the heap's freed store serves the next read without faults (TBLASTN, C. elegans
-    /// genome: 19 reads of its 7 sequences, against one read of the copy).
+    /// genome: 19 reads of its 7 sequences, against one read of the copy). At every thread count for
+    /// TBLASTX (`x_mapped_reads`).
     mapped: bool,
     /// The long sequences that something holds or a thread reads, by ordinal id (`read_shared`).
     stores: XSharedReads<PackedNucleotide>,
@@ -294,6 +296,14 @@ impl<'a> XDbStream<'a> {
             #[cfg(test)]
             x_failing: (Vec::new(), false),
         })
+    }
+
+    /// The stream with `mapped` at every thread count: TBLASTX's, whose large frames are mapped too
+    /// (`tblastx::translation::x_frames_on_pool`). In the heap nothing would use the room that a long
+    /// sequence's store leaves until the next one's read, and a longer one would not fit in it.
+    pub(crate) fn x_mapped_reads(mut self) -> Self {
+        self.mapped = true;
+        self
     }
 
     /// The stream of a search masked with `mask` (`-db_soft_mask`, `-db_hard_mask`; `None`: not

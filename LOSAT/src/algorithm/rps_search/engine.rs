@@ -3,8 +3,9 @@
 //! (`wordfinder.rs`), which the run's threads share: a thread takes whole contexts while there are
 //! any, then ranges of the contexts that others still search. The worker that searches a context's
 //! last range does the rest of its preliminary stage, the one that ends a query's last context the
-//! query's traceback, and the results are in query order. The outfmt 0 K of each query batch is
-//! computed from the queries' marks after (`batch_gapped_k`).
+//! query's traceback, both with the help of the threads that have no range to search: they take
+//! profiles of the query (`shares.rs`). The results are in query order. The outfmt 0 K of each query
+//! batch is computed from the queries' marks after (`batch_gapped_k`).
 //!
 //! NCBI searches the queries of a batch one after another on one diagonal table, then traces the
 //! lists of the whole batch; a query's results depend on the volume, the options, the query and its

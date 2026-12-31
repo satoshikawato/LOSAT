@@ -6,8 +6,9 @@
 //! ungapped kernels), aligns them on each profile's rows (`prelim.rs`, with PS4a's score-only
 //! gapped kernels), and its RPS traceback rescales each profile to the query's composition
 //! (`rescale.rs`) before aligning again and swapping the roles back (`traceback.rs`). The
-//! engine (`engine.rs`) runs every (query, volume) pair alone, the queries in parallel, and
-//! computes NCBI's per-batch Karlin-Altschul K of the outfmt 0 footers after.
+//! engine (`engine.rs`) runs every (query, volume) pair alone, the threads on ranges of the
+//! queries' diagonals and on profiles (`shares.rs`), and computes NCBI's per-batch Karlin-Altschul
+//! K of the outfmt 0 footers after.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1131-1158
 

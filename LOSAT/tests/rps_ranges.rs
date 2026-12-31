@@ -1,8 +1,8 @@
-//! The threads of an RPS search share a query's diagonals in ranges (`rps_search::wordfinder`):
-//! rpsblast, rpstblastn and deltablast write the same bytes at 1, 2 and 16 threads. `rps_wide` has
-//! 133,000 rows, three ranges for each of its queries' contexts, and its table in ascending lists or,
-//! with the other `.loo`, not (the frozen rows hold both to NCBI's bytes); deltablast's domain
-//! database has one range, its queries several contexts.
+//! The threads of an RPS search share a query's diagonals in ranges (`rps_search::wordfinder`) and
+//! then its profiles (`rps_search::shares`): rpsblast, rpstblastn and deltablast write the same
+//! bytes at 1, 2 and 16 threads. `rps_wide` has 133,000 rows, three ranges for each of its queries'
+//! contexts, and its table in ascending lists or, with the other `.loo`, not (the frozen rows hold
+//! both to NCBI's bytes); deltablast's domain database has one range, its queries several contexts.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -103,4 +103,32 @@ fn deltablasts_domain_search_is_reported_alike_at_every_thread_count() {
         "7",
     ];
     same_at_every_thread_count(&of_domains);
+}
+
+// The three domains align with each copy of the serpin in the query, so the gapped stage and every
+// form of the traceback have profiles to share out.
+#[test]
+fn a_query_with_alignments_of_several_profiles_is_reported_alike_at_every_thread_count() {
+    let dir = unique_dir("rps_ranges_profiles");
+    let serpin = std::fs::read_to_string(root().join("tests/db_search/delta/q_serpin.faa"));
+    let serpin = serpin.unwrap();
+    let letters: String = serpin.lines().skip(1).collect();
+    let query = dir.join("copies.faa");
+    std::fs::write(&query, format!(">copies\n{}\n", letters.repeat(4))).unwrap();
+    let forms = [
+        &["-comp_based_stats", "0"][..],
+        &["-comp_based_stats", "1"],
+        &["-comp_based_stats", "1", "-use_sw_tback"],
+    ];
+    for form in forms {
+        let mut args = vec!["rpsblast", "-db", "tests/db_search/delta/deltatest"];
+        args.extend(["-query", query.to_str().unwrap(), "-outfmt", "6"]);
+        args.extend(form);
+        let report = String::from_utf8(same_at_every_thread_count(&args)).unwrap();
+        let profiles: std::collections::BTreeSet<&str> = (report.lines())
+            .filter_map(|line| line.split('\t').nth(1))
+            .collect();
+        assert_eq!(profiles.len(), 3, "{form:?}");
+        assert!(report.lines().count() >= 12, "{form:?}");
+    }
 }

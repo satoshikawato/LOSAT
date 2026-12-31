@@ -185,7 +185,7 @@ it('Edit Search asks about an input that was not searched and a file that was no
 
 it.each([
   ['the reading of a .gz', gzipSync(S), 'share.fa.gz'],
-  ['the text of a file, which no time limit ends', S, 'share.fa'],
+  ['the text of a file', S, 'share.fa'],
 ] as const)('Cancel ends an Edit Search that waits for %s, and leaves the form as it is', async (_name, content, name) => {
   const form = settingsForm();
   form.draft.setPaste('query', Q);
@@ -213,6 +213,72 @@ it.each([
   expect(await form.files.edit(run!, show)).toBe(true);
   expect(show).toHaveBeenCalledOnce();
   expect(form.sources('subject').map(({ file }) => file)).toEqual([share]);
+});
+
+it.each([
+  ['the file of the run', false],
+  ['the same file, chosen again, of which nothing is known then', true],
+] as const)('Edit Search gives back the text of the run when the disk of one FASTA file does not answer: %s', async (_name, again) => {
+  const limits = timeLimits();
+  const form = settingsForm();
+  form.draft.setPaste('query', Q);
+  const share = new DiskFile(S, 'share.fa');
+  form.draft.addFiles('subject', [share]);
+  await form.draft.idle();
+  const [run] = await form.search();
+  if (again) {
+    form.draft.removeSource('subject', form.sources('subject')[0]!.key);
+    form.draft.addFiles('subject', [share]);
+    await form.draft.idle();
+  }
+  share.dead = true;
+  const editing = form.files.edit(run!);
+  await vi.waitFor(() => expect(limits).toHaveLength(1));
+  limits[0]!.pass();
+  if (again) {
+    await vi.waitFor(() => expect(form.files.state.get().question?.text).toBe('The file share.fa could not be read in time to know whether a run searched it. This cannot be undone.'));
+    form.files.answer(true);
+  }
+  expect(await editing).toBe(true);
+  const said = ' The file share.fa could not be read in time, so the subject is now the text that Run 1 searched. To use the file, remove that text and choose it again.';
+  expect(message(form)?.text).toBe(again ? undefined : `Loaded Run 1.${said}`);
+  await form.draft.idle();
+  expect(form.sources('subject').map(({ inMemory, status }) => [inMemory, status])).toEqual([[true, 'ready']]);
+  // The file has had its time once.
+  expect(limits.map(({ ms }) => ms)).toEqual([15_001]);
+});
+
+it('Edit Search asks for a PSSM and a -conffile file again, each in its time, when their disk does not answer', async () => {
+  const limits = timeLimits();
+  const form = settingsForm({
+    validate: () => ({ ok: true, dataLoaders: true, parseDeflines: false }),
+    start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'c.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
+  });
+  form.draft.setProgram('psiblast');
+  form.draft.addFiles('subject', [new File(['>s\nMKVLAAGIVG\n'], 's.fasta')]);
+  form.draft.setQuerySource('pssm');
+  const [pssm, conffile] = [new DiskFile('pssm', 'p.asn'), new DiskFile('[BLAST]\n', 'c.ini')];
+  form.draft.setQueryFile(pssm);
+  form.draft.setExtra('-conffile c.ini');
+  form.draft.setConffile(conffile);
+  await form.draft.idle();
+  const [run] = await form.search();
+  [pssm.dead, conffile.dead] = [true, true];
+  const editing = form.files.edit(run!);
+  await vi.waitFor(() => expect(limits).toHaveLength(1));
+  limits[0]!.pass();
+  // The second is that of the subject, which answers.
+  await vi.waitFor(() => expect(limits).toHaveLength(3));
+  limits[2]!.pass();
+  await vi.waitFor(() => expect(form.files.state.get().question).toBeDefined());
+  expect(form.files.state.get().question).toEqual({
+    title: 'Replace the query with that of Run 1?',
+    text: 'The file p.asn could not be read in time to know whether a run searched it. This cannot be undone.',
+  });
+  form.files.answer(true);
+  expect(await editing).toBe(true);
+  expect(message(form)).toMatchObject({ text: 'Loaded Run 1. Choose the query file p.asn again.', notApplied: ['-conffile c.ini (choose the file)'] });
+  expect(limits).toHaveLength(3);
 });
 
 it('Edit Search keeps a file that was not read in time where the run only names its input', async () => {

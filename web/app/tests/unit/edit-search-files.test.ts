@@ -626,6 +626,9 @@ describe(`Edit Search of a run with ${COUNTS_ID}`, () => {
       },
     });
     form.draft.setCounts(562, undefined);
+    // The form has the run's query to read.
+    form.draft.setPaste('query', '');
+    for (const { key } of form.sources('query')) form.draft.removeSource('query', key);
     downloading = 562;
     ends = () => {
       keeps(form, '1111', downloaded(OCTOBER));

@@ -102,7 +102,7 @@ test('a failed run is told as an alert, with its reason', async ({ page }) => {
   // output of the command line (outfmt 0: its prolog, or the FakeEngine's marked line; D15, 2026-11-20).
   await expect
     .poll(() => told(page, 'alert'))
-    .toContainEqual(expect.stringMatching(/^Run 1 failed: .+ It keeps the outputs written before the error\. It keeps the warnings written before the error\.$/));
+    .toContainEqual(expect.stringMatching(/^Run 1 failed: .+ The run keeps the outputs written before the error\. It keeps the warnings written before the error\.$/));
 });
 
 test('a cancelled run is told; Cancel leaves the focus on the Results heading, and Tab goes on from there', async ({ page }) => {

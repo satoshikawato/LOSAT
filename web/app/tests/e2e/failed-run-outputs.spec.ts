@@ -73,7 +73,7 @@ for (const [outfmt, key] of [
     const status = page.getByTestId('results-status');
     await expect(status).toHaveAttribute('data-run-status', 'failed');
     await expect(status).toContainText(`Run 1 failed: ${ERROR}.`);
-    await expect(status).toContainText('It keeps the outputs written before the error.');
+    await expect(status).toContainText('The run keeps the outputs written before the error.');
     await expect(status).not.toContainText('keeps no results');
     // Only the output that the CLI writes for the argv is offered, with its export.
     const outputs = page.getByTestId('results-failed-outputs');
@@ -122,8 +122,8 @@ test('a failed run that wrote no output keeps none, and says so', async ({ page 
   await pickRun(page, 1);
   const status = page.getByTestId('results-status');
   await expect(status).toContainText('Run 1 failed: LOSAT engine error: The average subject length is too short.');
-  await expect(status).toContainText('It keeps the warnings written before the error.');
-  await expect(status).not.toContainText('It keeps the outputs written before the error.');
+  await expect(status).toContainText('The run keeps the warnings written before the error.');
+  await expect(status).not.toContainText('The run keeps the outputs written before the error.');
   await expect(page.getByTestId('results-failed-outputs')).toHaveCount(0);
 });
 
@@ -136,7 +136,7 @@ test('a failed run of the FakeEngine keeps its marked output', fakeEngineOnly('t
   await submit(page);
   await waitStatus(page, 1, 'failed');
   await pickRun(page, 1);
-  await expect(page.getByTestId('results-status')).toContainText('It keeps the outputs written before the error.');
+  await expect(page.getByTestId('results-status')).toContainText('The run keeps the outputs written before the error.');
   const outputs = page.getByTestId('results-failed-outputs');
   await expect(outputs.getByTestId('output-format')).toHaveValue('0');
   await expect(outputs.getByTestId('output-format').locator('option')).toHaveCount(1);

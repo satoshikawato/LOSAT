@@ -156,7 +156,7 @@ test("a query whose reader fails in a later batch: the run fails with the reader
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
   const status = await failedRun(page, 1);
   await expect(status).toContainText(NOT_PLAUSIBLE(22));
-  await expect(status).toContainText('It keeps the outputs written before the error.');
+  await expect(status).toContainText('The run keeps the outputs written before the error.');
   const shown = page.getByTestId('results-failed-outputs').getByTestId('result-output');
   await expect(shown).toContainText('q1\ts1\t');
   await expect(shown).toContainText('q10\ts1\t');
@@ -188,7 +188,7 @@ test("a PSI-BLAST query whose reader fails on a later record: the run keeps the 
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
   const status = await failedRun(page, 1);
   await expect(status).toContainText(NOT_PLAUSIBLE(8));
-  await expect(status).toContainText('It keeps the outputs written before the error.');
+  await expect(status).toContainText('The run keeps the outputs written before the error.');
   const shown = page.getByTestId('results-failed-outputs').getByTestId('result-output');
   await expect(shown).toContainText('q1\ts1\t');
   await expect(shown).toContainText('q3\ts1\t');

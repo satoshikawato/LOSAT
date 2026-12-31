@@ -175,6 +175,21 @@ it('there is nothing to cancel once the form is filled, though a subrange still 
   expect(form.draft.settings().options).toEqual(['-evalue', '1', '-query_loc', '3-9']);
 });
 
+it('"Load settings" without a subrange ends beside a -conffile file on a share that does not answer', async () => {
+  form = settingsForm({
+    start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'c.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
+    validate: async (_argv, file) => (await file?.file.arrayBuffer(), { ok: true, dataLoaders: true, parseDeflines: false }),
+  });
+  form.draft.addFiles('query', [fasta('q.fa', DNA)]);
+  await form.draft.idle();
+  form.draft.setExtra('-conffile c.ini');
+  form.draft.setConffile(held(new File(['[BLAST]\n'], 'c.ini')).file);
+  await settle();
+  await form.files.load(settingsFile(['-evalue', '1', '-conffile', 'c.ini']));
+  expect(form.draft.state.get().values.blastn['-evalue']).toBe('1');
+  expect(files()).toMatchObject({ busy: false });
+});
+
 it('a settings file that is refused, or cannot be read, leaves nothing to cancel, and says why', async () => {
   await form.files.load(new File(['no settings'], 'mine.json'));
   expect(files()).toMatchObject({ busy: false, message: { kind: 'error' } });

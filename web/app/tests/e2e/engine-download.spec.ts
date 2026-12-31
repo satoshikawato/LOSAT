@@ -153,7 +153,7 @@ test('a search whose Engine worker gets no script fails at the limit; in WebKit 
   await paste(page, 'subject', SUBJECT);
   await submit(page);
   await waitStatus(page, 1, 'failed');
-  expect(await runMessage(page, 1)).toBe('Run 1 failed: LOSAT could not start the part that runs searches. Reload the page. It keeps no outputs.');
+  expect(await runMessage(page, 1)).toBe('Run 1 failed: LOSAT could not start the part that runs searches. Reload the page. The run keeps no outputs.');
   // Chromium and Firefox hold the next request for the script back for 20 s, longer than the limit here (worker-start.ts).
   if (browserName !== 'webkit') return;
   site.release(script);

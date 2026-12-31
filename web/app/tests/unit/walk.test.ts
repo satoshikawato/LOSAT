@@ -510,8 +510,8 @@ describe('walk oracle', () => {
 
   it("tells two of LOSAT's options errors apart by their reason, not by the manual's line that both end with (review r2 L2)", () => {
     const cli = 'LOSAT query/options error: expect value or cutoff score must be greater than zero\nPlease refer to the LOSAT user manual.\n';
-    const same = 'Run 3 failed: LOSAT query/options error: expect value or cutoff score must be greater than zero Please refer to the LOSAT user manual. It keeps no outputs.';
-    const other = 'Run 3 failed: LOSAT query/options error: a reason of the page Please refer to the LOSAT user manual. It keeps no outputs.';
+    const same = 'Run 3 failed: LOSAT query/options error: expect value or cutoff score must be greater than zero Please refer to the LOSAT user manual. The run keeps no outputs.';
+    const other = 'Run 3 failed: LOSAT query/options error: a reason of the page Please refer to the LOSAT user manual. The run keeps no outputs.';
     expect(failureWordsProblem(same, '', cli)).toBeUndefined();
     expect(failureWordsProblem(other, '', cli)).toContain("the CLI's error is \"LOSAT query/options error: expect value");
     // 3220bb7539 compared the last line only, which both messages carry.
@@ -527,10 +527,10 @@ describe('walk oracle', () => {
     // no warnings before its error (stream 3 is empty) and keeps the file.
     const reader = "LOSAT query error: FASTA input: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.";
     const logged = `Warning: [tblastx] Examining 5 or more matches is recommended\n${reader}\n`;
-    const page = `Run 4 failed: ${reader} It keeps the file of its -logfile, x.log.`;
+    const page = `Run 4 failed: ${reader} The run keeps the file of its -logfile, x.log.`;
     expect(failedRunMessages(logged, '')).toBe(`${reader}\n`);
     expect(failureWordsProblem(page, '', failedRunMessages(logged, ''))).toBeUndefined();
-    expect(failureWordsProblem('Run 4 failed: Could not mount the query. It keeps the file of its -logfile, x.log.', '', failedRunMessages(logged, ''))).toContain(
+    expect(failureWordsProblem('Run 4 failed: Could not mount the query. The run keeps the file of its -logfile, x.log.', '', failedRunMessages(logged, ''))).toContain(
       "the CLI's error is",
     );
     // Before this fix the standard error alone was read: no error after the warnings shown, on a correct page.
@@ -571,8 +571,8 @@ describe('walk oracle', () => {
     expect(failedRunInputs(['losat', 'blastn', '-query', 'q.fa', '-db', 'nt'], { query: bom, subject: undefined })).toEqual([{ name: 'q.fa', bytes: bom }]);
     // verifyRun's byte order mark branch then compares the page's message with the CLI's error (failedAsNative).
     const reader = "LOSAT query error: FASTA input: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.";
-    expect(failureWordsProblem(`Run 3 failed: ${reader} It keeps no outputs.`, '', `${reader}\n`)).toBeUndefined();
-    expect(failureWordsProblem('Run 3 failed: Could not mount the query. It keeps no outputs.', '', `${reader}\n`)).toContain("the CLI's error is");
+    expect(failureWordsProblem(`Run 3 failed: ${reader} The run keeps no outputs.`, '', `${reader}\n`)).toBeUndefined();
+    expect(failureWordsProblem('Run 3 failed: Could not mount the query. The run keeps no outputs.', '', `${reader}\n`)).toContain("the CLI's error is");
   });
 
   it("judges a refusal of a printed word by the CLI's error where inputs are given, and an empty form's ask for its inputs by judgeRefusal", () => {
@@ -620,11 +620,11 @@ describe('walk oracle', () => {
 
   it("knows a byte order mark run's reader error by the page's words, which are the CLI's: FASTA input, not CFastaReader (review r3 L4)", () => {
     // The engine writes NCBI's `CFastaReader: ` as `FASTA input: ` (LOSAT/src/wording.rs), on the page and on the CLI.
-    const page = "Run 3 failed: LOSAT query error: FASTA input: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment. It keeps no outputs.";
+    const page = "Run 3 failed: LOSAT query error: FASTA input: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment. The run keeps no outputs.";
     expect(isReaderLineError(page)).toBe(true);
     // 9f61cefe0b matched NCBI's words, which the page never shows, so a walk without the native CLI failed a correct page.
     expect(isReaderLineError(page.replace('FASTA input: ', 'CFastaReader: '))).toBe(false);
-    expect(isReaderLineError('Run 3 failed: LOSAT engine error: Warning: Sequence contains no data It keeps no outputs.')).toBe(false);
+    expect(isReaderLineError('Run 3 failed: LOSAT engine error: Warning: Sequence contains no data The run keeps no outputs.')).toBe(false);
   });
 
   it("writes a walk's record as a file of the test's output folder, which CI uploads", () => {

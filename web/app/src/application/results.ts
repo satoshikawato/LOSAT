@@ -1391,7 +1391,7 @@ export function unavailableMessage(run: AnyRunView): string {
         if (run.record.exitStatus !== undefined) {
           return `Run ${n} failed with exit status ${run.record.exitStatus}.`;
         }
-        return `Run ${n} failed: ${endSentence(run.record.error?.trim() ? run.record.error : 'no reason was recorded')} It keeps no outputs.`;
+        return `Run ${n} failed: ${endSentence(run.record.error?.trim() ? run.record.error : 'no reason was recorded')} The run keeps no outputs.`;
       case 'completed':
         return '';
       default:
@@ -1403,11 +1403,14 @@ export function unavailableMessage(run: AnyRunView): string {
       return `Run ${n} was cancelled. A cancelled run keeps no results.`;
     case 'failed': {
       const files = run.record.runFiles ?? [];
-      const written = keptOutputsWritten(run) ? ' It keeps the outputs written before the error.' : '';
-      const warned = run.record.diagnostics?.trim() ? ' It keeps the warnings written before the error.' : '';
-      const kept = files.map((file) => ` It keeps the file of its -${runFileOption(file)}, ${file.name}.`).join('');
-      const nothing = `${written}${warned}${kept}` === '' ? ' It keeps no outputs.' : '';
-      return `Run ${n} failed: ${endSentence(run.record.error?.trim() ? run.record.error : 'no reason was recorded')}${written}${warned}${kept}${nothing}`;
+      const kept = [
+        ...(keptOutputsWritten(run) ? ['the outputs written before the error'] : []),
+        ...(run.record.diagnostics?.trim() ? ['the warnings written before the error'] : []),
+        ...files.map((file) => `the file of its -${runFileOption(file)}, ${file.name}`),
+      ];
+      // After an error that names a file ("choose it again"), "It" would be that file.
+      const keeps = (kept.length === 0 ? ['no outputs'] : kept).map((what, at) => ` ${at === 0 ? 'The run' : 'It'} keeps ${what}.`).join('');
+      return `Run ${n} failed: ${endSentence(run.record.error?.trim() ? run.record.error : 'no reason was recorded')}${keeps}`;
     }
     case 'completed':
       return '';

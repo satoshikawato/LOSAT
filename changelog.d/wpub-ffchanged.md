@@ -8,12 +8,14 @@
 - LOSAT Web: "Edit Search" keeps a file in the form only when the file is still the one that the run searched. Where the disk
   takes longer than 15 seconds and the time of a slow disk (50 MB/s) to tell, the form gets the text that the run searched, and
   says so: "The file q.fa could not be read in time, so the query is now the text that Run 1 searched. To use the file, remove
-  that text and choose it again." A wait of more than a moment shows "Reading the files…" under the button, with Cancel, which
-  leaves the form as it is. Before "Edit Search" replaces a file that could not be read in time, it asks, and says that it is
-  not known whether a run searched it. All this holds for a search strategy file too.
+  that text and choose it again." The same holds for a search strategy file; a list, a PSSM or another file of an option is asked
+  for again. Before "Edit Search" replaces a query or a subject file of which it is not known in time whether a run searched it,
+  it asks. A wait of more than a moment shows "Reading the files…" under the button, with Cancel, which leaves the form as it is.
+  A file that the form still reads for the first time is waited for.
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it was read, also
   while its run waits or reads the file; the run is then a failed one in Results, with the same sentence. In Firefox the
-  database was made without the sequences appended since, or of the edited text, without a word. A file over 2.1 GB, which is too
+  database was made without the sequences appended since, or of the edited text, without a word. (Sequences appended there after
+  the run has read the file go unnoticed; the database is that of the file as it was chosen.) A file over 2.1 GB, which is too
   large to search, is read whole once when it is chosen, and "Make database" waits for the end of that reading. It starts no run
   when the form has another subject, or a program for the other kind of sequence, by then.
 - LOSAT Web: a list file of a database search (`-seqidlist`, `-taxidlist` and their like), a PSSM, an alignment or a PHI

@@ -248,25 +248,60 @@ test('Cancel beside "Load settings…" ends the wait for a settings file, or a f
   await expect(evalue).toHaveValue('2');
 });
 
-/** On a share that does not answer: no reading of a file whose name starts with "dead" ends, on the page or in a worker. */
+/**
+ * On a share that does not answer: no reading of a file whose name starts with "dead" ends, on the page or in a worker, nor of one
+ * whose name starts with "share" once the share is gone (`shareGoes`).
+ */
 const DEAD_FILES = `(() => {
-  const dead = new WeakSet();
-  const isDead = (blob) => (blob instanceof File && blob.name.startsWith('dead')) || dead.has(blob);
+  const [dead, share] = [new WeakSet(), new WeakSet()];
+  let gone = false;
+  new BroadcastChannel('share').onmessage = () => { gone = true; };
+  const isOf = (blob, name, parts) => (blob instanceof File && blob.name.startsWith(name)) || parts.has(blob);
+  const isDead = (blob) => isOf(blob, 'dead', dead) || (gone && isOf(blob, 'share', share));
   const { arrayBuffer, slice, stream } = Blob.prototype;
-  Blob.prototype.slice = function (...range) { const part = slice.apply(this, range); if (isDead(this)) dead.add(part); return part; };
+  Blob.prototype.slice = function (...range) { const part = slice.apply(this, range); if (isOf(this, 'dead', dead)) dead.add(part); if (isOf(this, 'share', share)) share.add(part); return part; };
   Blob.prototype.arrayBuffer = function () { return isDead(this) ? new Promise(() => {}) : arrayBuffer.call(this); };
   Blob.prototype.stream = function () { return isDead(this) ? new ReadableStream({}) : stream.call(this); };
 })();`;
+
+async function deadFiles(page: Page): Promise<void> {
+  await page.addInitScript(DEAD_FILES);
+  await page.context().route(/\/assets\/data-worker-[^/]*\.js/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: `${DEAD_FILES}\n${await response.text()}` });
+  });
+}
+const shareGoes = (page: Page) =>
+  page.evaluate(async () => {
+    new BroadcastChannel('share').postMessage('gone');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+
+test('Edit Search gives back the text of the run, and says so, when the disk of its one FASTA file does not answer any more', async ({ page }, info) => {
+  await deadFiles(page);
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', QUERY);
+  await page.getByTestId('subject-files').setInputFiles(write(info, 'share.fa', QUERY, 0));
+  await settled(page, 'subject');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await shareGoes(page);
+  await page.getByTestId('results-edit-search').click();
+  await expect(page.getByTestId('results-edit-wait')).toBeVisible();
+  await expect(page.getByTestId('settings-message')).toHaveText(
+    'Loaded Run 1. The file share.fa could not be read in time, so the subject is now the text that Run 1 searched. To use the file, remove that text and choose it again.',
+    { timeout: 30_000 },
+  );
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+});
 
 // As many as are read at once (MAX_SCANS, MAX_INFLATIONS): each kept its place, and no later file was read before a reload.
 for (const suffix of ['.fa', '.fa.gz']) {
   test(`eight ${suffix} files and a search strategy file on a share that does not answer hold nothing once the form lets them go`, async ({ page }, info) => {
     test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no search strategy file');
-    await page.addInitScript(DEAD_FILES);
-    await page.context().route(/\/assets\/data-worker-[^/]*\.js/, async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, body: `${DEAD_FILES}\n${await response.text()}` });
-    });
+    await deadFiles(page);
     const bytes = suffix === '.fa' ? QUERY : gzipSync(QUERY);
     await openSearch(page);
     await program(page, 'blastn');
@@ -342,6 +377,29 @@ test('Edit Search says that it reads the files once that takes a moment, and Can
   await answer(page);
   await expect(page.getByTestId('tab-search')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('query-strategy')).toHaveText(/^2 sequences from the search strategy file: /);
+});
+
+test('Edit Search takes the run where a database folder, which the run does not replace, answers while its question is open', async ({ page }, info) => {
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', QUERY);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await page.getByTestId('tab-search').click();
+  await paste(page, 'query', '>new\nCATGCATGGACCTTAAGGCCTAGCATCGATCG\n');
+  await holdReads(page, 'all.nal');
+  await page.getByTestId('subject-source-database').check();
+  await page.getByTestId('subject-db-files-input').setInputFiles([write(info, 'a.nin', 'data', 0), write(info, 'all.nal', 'TITLE all\nDBLIST a\n', 0)]);
+  await pickRun(page, 1);
+  await page.getByTestId('results-edit-search').click();
+  const dialog = page.locator('dialog[open]');
+  await expect(dialog).toContainText('Replace the query with that of Run 1?');
+  await answer(page);
+  await dialog.getByRole('button', { name: 'Replace' }).click();
+  await expect(page.getByTestId('tab-search')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('query-input')).toHaveValue(QUERY);
+  await expect(page.getByTestId('settings-message')).toHaveCount(0);
 });
 
 /** Starts a tblastx run that holds the queue until it is cancelled (`release`), and goes back to an empty Query on Search. */

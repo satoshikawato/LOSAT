@@ -158,7 +158,7 @@ export class SearchSettingsFiles {
     try {
       const runs = this.deps.runs();
       const counts = runs.find(({ snapshot }) => snapshot.runId === run.runId)?.record.windowMasker;
-      // "Cancel" ends its readings; one that takes no signal (a list, a PSSM) changes nothing of the form, and no one waits for it.
+      // "Cancel" ends its readings; one that takes no signal (a list, a PSSM, one FASTA) changes nothing of the form, and no one waits for it.
       inputs = await Promise.race([this.deps.draft.inputsFor(run, runs.map(({ snapshot }) => snapshot), reading.signal, counts), cancelled]);
       if (inputs === undefined) return false;
       if (inputs.unsearched.length > 0 && !(await this.ask(replaceQuestion(run, inputs.unsearched)))) return false;

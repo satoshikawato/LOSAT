@@ -1,3 +1,5 @@
+<!-- description: Fix LOSAT startup and runtime errors: Linux glibc, Windows DLLs, pylosat install, shim conflicts, missing BLAST databases, macOS blocks, WASI, and memory. -->
+
 # Troubleshooting
 
 Common issues in LOSAT v0.2.0. For unlisted problems, see [Where to report a problem](#where-to-report-a-problem).

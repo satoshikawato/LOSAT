@@ -1,3 +1,5 @@
+<!-- description: Search proteins against CDD or custom PSSM profile databases with LOSAT rpsblast, composition-based statistics, multi-volume threading, and rpsbproc archives. -->
+
 # rpsblast
 
 `losat rpsblast` searches protein queries against a profile (PSSM) database such as NCBI's Conserved Domain Database (CDD) to find conserved domains.

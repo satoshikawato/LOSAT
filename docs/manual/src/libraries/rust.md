@@ -1,3 +1,5 @@
+<!-- description: Embed BLAST searches and tools in Rust with the LOSAT crate (losat::api): streaming reports, typed HSP records, sessions, and low-memory packed records. -->
+
 # Rust (`losat`)
 
 The `losat` crate (Rust 1.92 or later, not 1.97.0) provides the `losat` CLI and the `losat::api` library (`losat::api` is the sole public compatibility surface; other modules are hidden internals). It searches in-memory FASTA records or BLAST databases with CLI options, returning byte-for-byte CLI reports, typed HSP records, and per-query statistics.

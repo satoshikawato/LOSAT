@@ -1,3 +1,5 @@
+<!-- description: Run practical LOSAT BLAST workflows for 16S megablast read search, Swiss-Prot annotation, PSI-BLAST, CDD domains, masking, and comparing pipelines. -->
+
 # Common workflows
 
 Recipes using NCBI BLAST+ 2.17.0 options. Output is identical at every `-num_threads`.

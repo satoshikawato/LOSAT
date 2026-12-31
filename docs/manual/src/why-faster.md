@@ -1,3 +1,5 @@
+<!-- description: See how LOSAT keeps NCBI BLAST+ output identical with SIMD, word-hit scanning, HSP indexing, and block DB reads instead of mmap, plus where it is not ahead. -->
+
 # Why LOSAT is faster and uses less memory
 
 LOSAT runs the same algorithm as NCBI BLAST+ and makes the same decisions, so it writes the same alignments. It usually finishes sooner and uses less memory, because it changes how the computer carries out the steps, not what the algorithm decides. The searches where it is not ahead are [listed below](#where-losat-is-not-ahead).

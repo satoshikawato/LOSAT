@@ -1,3 +1,5 @@
+<!-- description: Build RPS-BLAST and DELTA-BLAST profile databases from CDD or psiblast PSSMs with LOSAT makeprofiledb, supporting -dbtype rps, delta, and multiple volumes. -->
+
 # makeprofiledb
 
 `losat makeprofiledb` builds profile databases (`-dbtype rps` or `-dbtype delta`) for [rpsblast](rpsblast.md), [rpstblastn](rpstblastn.md), and [deltablast](deltablast.md) from a list of PSSM files, matching NCBI `makeprofiledb` 2.17.0 byte for byte, with the same messages and exit statuses, except as noted under Differences.

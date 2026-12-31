@@ -1,3 +1,5 @@
+<!-- description: Create BLAST database alias files to combine or subset volumes and convert GI or seqid text lists to binary format with LOSAT blastdb_aliastool. -->
+
 # blastdb_aliastool
 
 `losat blastdb_aliastool` (`blastdb_aliastool` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) creates BLAST database alias files over version 4 and 5 databases without copying data, converts GI and sequence-id text lists into binary lists, and inspects binary seqid lists. Output files, messages and exit statuses match NCBI `blastdb_aliastool` 2.17.0 byte for byte apart from embedded dates (for the inputs LOSAT runs, and except failed writes below); non-UTF-8 bytes in options or `-dblist_file`/`-vdblist_file` lines are preserved verbatim.

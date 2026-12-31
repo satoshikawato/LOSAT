@@ -1,3 +1,5 @@
+<!-- description: LOSAT deltablast searches cdd_delta (-rpsdb) domains to build a round-1 protein PSSM, then runs BLAST rounds with -show_domain_hits and iterative options. -->
+
 # deltablast
 
 `losat deltablast` searches a conserved-domain database with a protein query, builds a round-1 PSSM from matching domains, and searches a protein database or FASTA file with that PSSM. Later rounds run as in [psiblast](psiblast.md).

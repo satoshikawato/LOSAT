@@ -401,7 +401,9 @@ describe('outfmtWords and outfmtValue', () => {
       expect(read.delimiter).toBe(delimiter);
       expect(read.columns.filter((column) => column !== 'std')).toEqual(columns);
     }
-    // White space at the value's end is dropped, so a tab has the format's own columns named after it.
+  });
+
+  it("name the format's own columns after a delimiter that ends in a tab: at the value's end it would be dropped", () => {
     expect(outfmtValue({ number: 10, delimiter: '\t', columns: [], tags: [] })).toBe('10 delim=\t std');
   });
 });

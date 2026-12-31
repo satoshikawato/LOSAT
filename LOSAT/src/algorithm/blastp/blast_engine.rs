@@ -49,8 +49,8 @@ use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::row_letters::RowSide;
 use crate::report::subject_titles::SubjectTitles;
 use crate::report::{
-    write_blastp_pairwise_report, BlastpPairwiseReport, OutputConfig, OutputFormat, PairwiseConfig,
-    PairwiseHit, ReportContext,
+    write_blastp_pairwise_report, BlastpPairwiseReport, OutputFormat, PairwiseConfig, PairwiseHit,
+    ReportContext,
 };
 use crate::stats::compute_blosum62_ideal_karlin_params;
 use crate::stats::karlin::evalue_from_raw_score_with_log_k;
@@ -2952,7 +2952,6 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
         &str,
     ),
 ) -> Result<()> {
-    let config = OutputConfig::ncbi_compat();
     // Index of the next HSP in the final hit list (collect_hits_from_hit_lists order).
     let mut hsp_index = 0;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1264-1283,1322-1325
@@ -3120,7 +3119,6 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                         },
                         hsp.e_value,
                         hsp.bit_score,
-                        &config,
                     )?;
                     if let Some(probe) = probe.as_mut() {
                         writer.flush()?;
@@ -3156,12 +3154,11 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
                 let (q_end, s_end) = hsp.seqalign_ends();
                 let marks = probe.as_deref_mut().map(|probe| (probe, hsp_index));
-                crate::report::outfmt6::write_hit_row(writer, marks, &config, || {
+                crate::report::outfmt6::write_hit_row(writer, marks, || {
                     crate::report::outfmt6::HitFields {
                         query_id,
                         // The default fields' subject is `saccver`.
                         subject_id: subject_id.accession_version,
-                        identity: hsp.identity,
                         num_ident: hsp.num_ident,
                         length: counts.length,
                         mismatch: hsp.mismatch,

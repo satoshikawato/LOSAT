@@ -33,42 +33,6 @@ impl OutputFormat {
     }
 }
 
-/// Output format configuration
-#[derive(Debug, Clone)]
-pub struct OutputConfig {
-    /// Whether to use NCBI-compatible E-value formatting
-    pub ncbi_evalue_format: bool,
-    /// Delimiter between fields (default: tab)
-    pub delimiter: char,
-    /// Number of decimal places for identity
-    pub identity_decimals: usize,
-    /// Number of decimal places for bit score
-    pub bit_score_decimals: usize,
-}
-
-impl Default for OutputConfig {
-    fn default() -> Self {
-        Self {
-            ncbi_evalue_format: false,
-            delimiter: '\t',
-            identity_decimals: 3,
-            bit_score_decimals: 1,
-        }
-    }
-}
-
-impl OutputConfig {
-    /// Configuration for NCBI BLAST compatible output
-    pub fn ncbi_compat() -> Self {
-        Self {
-            ncbi_evalue_format: true,
-            delimiter: '\t',
-            identity_decimals: 3,
-            bit_score_decimals: 1,
-        }
-    }
-}
-
 /// Context for report generation
 #[derive(Debug, Clone)]
 pub struct ReportContext {
@@ -320,12 +284,12 @@ fn write_nan<W: Write + ?Sized>(writer: &mut W, value: f64, width: usize) -> io:
     write!(writer, "{text:>width$}")
 }
 
-/// The most writes that a row of `write_hit_fields_bytes` with `OutputConfig::ncbi_compat` makes,
+/// The most writes that a row of `write_hit_fields_bytes` makes,
 /// the bytes that the report pools reserve a row for the ends of their writes, one byte for a write
 /// of fewer than 128 bytes (`CutBuffer::of_writes`): blastn's pieces (`blastn/x_tab_par.rs`,
 /// `Piece::default_ends`) and tblastx's chunks (`tblastx/x_rpt_par.rs`, `format_chunk`). 1 for
 /// each of the two ids and 1 for the delimiter between them; 2 for each of the eight
-/// `write!("{}{}", delim, x)` of the identity, the length, the mismatches, the gap opens and the
+/// `write!("\t{}", x)` of the identity, the length, the mismatches, the gap opens and the
 /// four coordinates (the delimiter, and the number in one write whatever its digits: the identity's
 /// text, the others never negative: `usize`, and the mismatches an `i64` that both pools make of a
 /// `usize`, blastn's count and tblastx's length less its identities; a sign would be one more
@@ -355,7 +319,6 @@ pub fn write_hit_fields_bytes<W: Write + ?Sized>(
     writer: &mut W,
     query_id: &[u8],
     subject_id: &[u8],
-    identity: f64,
     num_ident: usize,
     length: usize,
     mismatch: i64,
@@ -366,47 +329,24 @@ pub fn write_hit_fields_bytes<W: Write + ?Sized>(
     s_end: usize,
     e_value: f64,
     bit_score: f64,
-    config: &OutputConfig,
 ) -> io::Result<()> {
-    let delim = config.delimiter;
     writer.write_all(query_id)?;
-    write!(writer, "{}", delim)?;
+    writer.write_all(b"\t")?;
     writer.write_all(subject_id)?;
     // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:437-441
-    let identity_fmt = if config.ncbi_evalue_format {
-        format_percent_identity_ncbi(num_ident, length, config.identity_decimals)
-    } else {
-        format!("{:.prec$}", identity, prec = config.identity_decimals)
-    };
-    write!(writer, "{}{}", delim, identity_fmt)?;
-    write!(writer, "{}{}", delim, length)?;
-    write!(writer, "{}{}", delim, mismatch)?;
-    write!(writer, "{}{}", delim, gapopen)?;
-    write!(writer, "{}{}", delim, q_start)?;
-    write!(writer, "{}{}", delim, q_end)?;
-    write!(writer, "{}{}", delim, s_start)?;
-    write!(writer, "{}{}", delim, s_end)?;
-    write!(writer, "{}", delim)?;
-    if config.ncbi_evalue_format {
-        write_evalue_ncbi_tabular(writer, e_value)?;
-    } else if e_value == 0.0 {
-        write!(writer, "0.0")?;
-    } else if e_value < 0.001 {
-        write!(writer, "{:.2e}", e_value)?;
-    } else {
-        write!(writer, "{:.6}", e_value)?;
-    }
-    write!(writer, "{}", delim)?;
-    if config.ncbi_evalue_format {
-        write_bitscore_ncbi(writer, bit_score)?;
-    } else {
-        write!(
-            writer,
-            "{:.prec$}",
-            bit_score,
-            prec = config.bit_score_decimals
-        )?;
-    }
+    let identity_fmt = format_percent_identity_ncbi(num_ident, length, 3);
+    write!(writer, "\t{}", identity_fmt)?;
+    write!(writer, "\t{}", length)?;
+    write!(writer, "\t{}", mismatch)?;
+    write!(writer, "\t{}", gapopen)?;
+    write!(writer, "\t{}", q_start)?;
+    write!(writer, "\t{}", q_end)?;
+    write!(writer, "\t{}", s_start)?;
+    write!(writer, "\t{}", s_end)?;
+    writer.write_all(b"\t")?;
+    write_evalue_ncbi_tabular(writer, e_value)?;
+    writer.write_all(b"\t")?;
+    write_bitscore_ncbi(writer, bit_score)?;
     writeln!(writer)
 }
 
@@ -423,12 +363,11 @@ pub(crate) fn write_hit_row<'a, W: Write + ?Sized>(
         &mut crate::api::local_blast::FormatProbe<'_>,
         crate::api::local_blast::HspIndex,
     )>,
-    config: &OutputConfig,
     fields: impl FnOnce() -> HitFields<'a>,
 ) -> io::Result<()> {
     match probe {
-        Some((probe, hsp)) => probe.whole_row(writer, hsp, |row| fields().write(row, config)),
-        None => fields().write(writer, config),
+        Some((probe, hsp)) => probe.whole_row(writer, hsp, |row| fields().write(row)),
+        None => fields().write(writer),
     }
 }
 
@@ -436,7 +375,6 @@ pub(crate) fn write_hit_row<'a, W: Write + ?Sized>(
 pub(crate) struct HitFields<'a> {
     pub query_id: &'a [u8],
     pub subject_id: &'a [u8],
-    pub identity: f64,
     pub num_ident: usize,
     pub length: usize,
     pub mismatch: i64,
@@ -451,12 +389,11 @@ pub(crate) struct HitFields<'a> {
 
 impl HitFields<'_> {
     #[inline(always)]
-    fn write<W: Write + ?Sized>(&self, writer: &mut W, config: &OutputConfig) -> io::Result<()> {
+    fn write<W: Write + ?Sized>(&self, writer: &mut W) -> io::Result<()> {
         write_hit_fields_bytes(
             writer,
             self.query_id,
             self.subject_id,
-            self.identity,
             self.num_ident,
             self.length,
             self.mismatch,
@@ -467,7 +404,6 @@ impl HitFields<'_> {
             self.s_end,
             self.e_value,
             self.bit_score,
-            config,
         )
     }
 }

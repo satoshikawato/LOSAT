@@ -1324,17 +1324,16 @@ fn a_load_that_throws_writes_the_kept_row() {
 // ends the reads and gives NCBI's exception (exit status 2).
 #[test]
 fn the_default_row_of_a_throw_keeps_the_last_loaded_subject() {
-    let config = crate::report::outfmt6::OutputConfig::ncbi_compat();
     let saccver = |index: usize| ["AAA00001.1", "BBB00002.1"][index];
     let mut rows = TabularRows::default();
     assert!(rows.kept_id().is_none());
     rows.found(1);
     assert_eq!(rows.kept_id(), Some(1));
     let mut out = Vec::new();
-    rows.write_thrown_default(&mut out, b"q1", saccver, 1e-30, 55.4, &config)
+    rows.write_thrown_default(&mut out, b"q1", saccver, 1e-30, 55.4)
         .unwrap();
     rows.found(0);
-    rows.write_thrown_default(&mut out, b"q1", saccver, 0.5, 120.7, &config)
+    rows.write_thrown_default(&mut out, b"q1", saccver, 0.5, 120.7)
         .unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),

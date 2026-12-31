@@ -2251,7 +2251,6 @@ impl TabularRows {
         saccver: impl FnOnce(usize) -> S,
         e_value: f64,
         bit_score: f64,
-        config: &crate::report::outfmt6::OutputConfig,
     ) -> io::Result<()> {
         let kept = self.kept_id().map(saccver);
         self.started = true;
@@ -2259,7 +2258,6 @@ impl TabularRows {
             writer,
             query_id,
             kept.as_ref().map_or(&[][..], AsRef::as_ref),
-            0.0,
             0,
             0,
             0,
@@ -2270,7 +2268,6 @@ impl TabularRows {
             0,
             e_value,
             bit_score,
-            config,
         )
     }
 }

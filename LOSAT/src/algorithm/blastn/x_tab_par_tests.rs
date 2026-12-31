@@ -1829,7 +1829,6 @@ fn a_default_rows_writes_are_in_its_reservation() {
         bit_score,
         ..hsp(rng, q_idx, s_idx)
     };
-    let config = OutputConfig::ncbi_compat();
     let query_ids = query_ids("query_", 2);
     let subject_ids: Vec<SubjectId> = ids("lcl|subject_", 2).into_iter().map(Some).collect();
     let mut hsp_index = 0;
@@ -1840,7 +1839,6 @@ fn a_default_rows_writes_are_in_its_reservation() {
             std::slice::from_ref(hsp),
             &query_ids,
             &subject_ids,
-            &config,
             &mut hsp_index,
             None,
             None,
@@ -1947,7 +1945,6 @@ fn a_default_rows_writes_are_in_its_reservation() {
                             std::slice::from_ref(&lists[list].hsps[hsp]),
                             &case.query_ids,
                             &case.subject_ids,
-                            &config,
                             &mut hsp_index,
                             None,
                             None,

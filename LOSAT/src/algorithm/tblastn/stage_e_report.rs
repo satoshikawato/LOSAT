@@ -1722,7 +1722,6 @@ fn write_tabular(
                         |kept| crate::algorithm::common::tabular::printed_id(subject_ids, kept),
                         linked.evalue,
                         payload.bit_score,
-                        &crate::report::outfmt6::OutputConfig::ncbi_compat(),
                     )?;
                     if let Some(probe) = probe.as_mut() {
                         writer.flush()?;

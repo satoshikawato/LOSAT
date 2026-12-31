@@ -18,7 +18,7 @@
 //! makeblastdb and blastn `-num_threads 1` on the same inputs (`DBMASK_HARD_LONG_DIR=<dir>` keeps
 //! them there; README.md of that fixture directory).
 //!
-//! The run writes about 14 MB into a temporary directory, which it removes also when it fails.
+//! The run writes about 14 MB into a temporary directory, which stays when it fails.
 
 use std::fmt::Write as _;
 use std::path::Path;

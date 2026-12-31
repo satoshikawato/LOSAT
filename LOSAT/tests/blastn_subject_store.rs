@@ -18,6 +18,7 @@
 //! letters (its warning comes from the length the packed form keeps). The queries are parts of the
 //! pieces with substitutions and gaps, on both strands.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -131,15 +132,15 @@ fn long_subjects(subjects: &Path) -> PathBuf {
 /// 2026-10-18 (perf/bn-memory-rules), each `0`, the default before, and then `variables`: every
 /// search here runs as it was written, with the switches off that it does not name (the default
 /// runs in `default_bundle.rs` and `the_subjects_are_held_packed_by_default`). Returns the report,
-/// the standard error without the `[X_STATS]` lines, and the `[X_STATS] BNSTORE` line.
+/// the standard error without the `[X_STATS]` lines, and the counts of the `[X_STATS] BNSTORE` line.
 fn blastn(
     query: &Path,
     subjects: &Path,
     options: &[&str],
     variables: &[(&str, &str)],
-) -> (Vec<u8>, String, String) {
+) -> (Vec<u8>, String, HashMap<String, u64>) {
     let previous = [PREVIOUS_DEFAULT, &[("LOSAT_X_BNSTORE", "0")]].concat();
-    let run = losat()
+    let mut run = losat()
         .arg("blastn")
         .query(query)
         .subject(subjects)
@@ -148,27 +149,9 @@ fn blastn(
         .vars(&previous)
         .vars(variables)
         .ok();
-    let stderr = run.stderr;
-    let messages: String = stderr
-        .lines()
-        .filter(|line| !line.starts_with("[X_STATS]"))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let stats: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] BNSTORE"))
-        .collect();
-    assert_eq!(stats.len(), 1, "one BNSTORE line:\n{stderr}");
-    (run.stdout, messages, stats[0].to_string())
-}
-
-/// The number after `field=` in a `[X_STATS]` line.
-fn counter(line: &str, field: &str) -> u64 {
-    line.split_whitespace()
-        .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-        .unwrap_or_else(|| panic!("no {field} in {line}"))
-        .parse()
-        .expect("a number")
+    let stats = run.printed("BNSTORE");
+    run.take_stats("BNSTORE");
+    (run.stdout, run.stderr, stats)
 }
 
 /// The subjects named in the second column of a tabular report.
@@ -232,8 +215,8 @@ fn the_report_and_the_messages_are_the_same_with_the_subjects_held_packed() {
     ];
     for (options, variables) in searches {
         let (expected, messages, stats) = blastn(queries, subjects, options, variables);
-        assert_eq!(counter(&stats, "subjects"), 0, "{options:?}");
-        assert_eq!(counter(&stats, "blastna_made"), 0, "{options:?}");
+        assert_eq!(stats["subjects"], 0, "{options:?}");
+        assert_eq!(stats["blastna_made"], 0, "{options:?}");
         assert!(
             messages.contains("no_letters piece of MelaMJNV: Subject sequence contains no data"),
             "{options:?}: {messages}"
@@ -253,14 +236,14 @@ fn the_report_and_the_messages_are_the_same_with_the_subjects_held_packed() {
             "{options:?}: the packed subjects change the report"
         );
         assert_eq!(store_messages, messages, "{options:?}");
-        assert_eq!(counter(&stats, "subjects"), 6, "{options:?}");
-        assert!(counter(&stats, "stored_bytes") > 0, "{options:?}");
+        assert_eq!(stats["subjects"], 6, "{options:?}");
+        assert!(stats["stored_bytes"] > 0, "{options:?}");
         // the traceback of the four subjects with hits, and the rows of the pairwise report
-        assert!(counter(&stats, "blastna_made") >= 4, "{options:?}: {stats}");
+        assert!(stats["blastna_made"] >= 4, "{options:?}: {stats:?}");
         if options[1] == "0" {
-            assert!(counter(&stats, "rows_made") >= 4, "{options:?}: {stats}");
+            assert!(stats["rows_made"] >= 4, "{options:?}: {stats:?}");
         } else {
-            assert_eq!(counter(&stats, "rows_made"), 0, "{options:?}: {stats}");
+            assert_eq!(stats["rows_made"], 0, "{options:?}: {stats:?}");
         }
     }
 }
@@ -274,10 +257,10 @@ fn the_subjects_are_held_packed_by_default() {
     let options = ["-outfmt", "6", "-num_threads", "3"];
     let default = ("LOSAT_X_BNSTORE", "");
     let (report, messages, stats) = blastn(queries, subjects, &options, &[default]);
-    assert_eq!(counter(&stats, "subjects"), 6, "{stats}");
+    assert_eq!(stats["subjects"], 6, "{stats:?}");
     let (old_report, old_messages, old_stats) =
         blastn(queries, subjects, &options, &[("LOSAT_X_BNSTORE", "0")]);
-    assert_eq!(counter(&old_stats, "subjects"), 0, "{old_stats}");
+    assert_eq!(old_stats["subjects"], 0, "{old_stats:?}");
     assert!(report == old_report, "the default changes the report");
     assert_eq!(messages, old_messages);
 }
@@ -295,16 +278,16 @@ fn a_subject_range_keeps_the_letters_and_a_search_without_a_range_holds_the_pack
     let (report, store_messages, stats) = blastn(queries, &long, &ranged, &[STORE]);
     assert!(report == expected);
     assert_eq!(store_messages, messages);
-    assert_eq!(counter(&stats, "subjects"), 0);
-    assert_eq!(counter(&stats, "blastna_made"), 0);
-    assert_eq!(counter(&stats, "rows_made"), 0);
+    assert_eq!(stats["subjects"], 0);
+    assert_eq!(stats["blastna_made"], 0);
+    assert_eq!(stats["rows_made"], 0);
 
     let options = ["-outfmt", "0", "-num_threads", "1"];
     let (expected, messages, _) = blastn(queries, subjects, &options, &[]);
     let (report, store_messages, stats) = blastn(queries, subjects, &options, &[STORE]);
     assert!(report == expected);
     assert_eq!(store_messages, messages);
-    assert_eq!(counter(&stats, "subjects"), 6);
-    assert!(counter(&stats, "blastna_made") >= 4);
-    assert!(counter(&stats, "rows_made") >= 4);
+    assert_eq!(stats["subjects"], 6);
+    assert!(stats["blastna_made"] >= 4);
+    assert!(stats["rows_made"] >= 4);
 }

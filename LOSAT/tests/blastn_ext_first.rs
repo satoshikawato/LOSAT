@@ -112,7 +112,7 @@ fn the_word_extension_first_gives_the_same_report() {
     let db = dir.join("subject_db");
     makeblastdb(&subject, "nucl", &db, &[]);
     for (n, &(length, options, what, extends)) in CASES.iter().enumerate() {
-        let query = dir.join(&format!("sakai_{n}.fna"));
+        let query = dir.join(format!("sakai_{n}.fna"));
         std::fs::write(
             &query,
             format!(">sakai_{n}\n{}\n", &sakai[1_000_000..1_000_000 + length]),

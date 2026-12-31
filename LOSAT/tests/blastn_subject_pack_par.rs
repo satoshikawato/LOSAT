@@ -16,6 +16,7 @@ use crate::support::run_local::Files;
 use crate::support::temp::expected_losat_bytes;
 use crate::support::{crate_dir, fixture, losat, LosatCommand};
 use losat::api::Program;
+use std::collections::HashMap;
 
 /// A row of `tests/outfmt0_manifest.tsv` whose subject set keeps its letters: its name, its
 /// options (paths from `LOSAT/`) and the variables that make the CLI keep the letters.
@@ -78,9 +79,13 @@ fn frozen(name: &str, ext: &str) -> Vec<u8> {
 
 /// One BLASTN run from `LOSAT/` with `args`, `-num_threads threads`, `LOSAT_X_STATS` and
 /// `variables`. Returns the report, the standard error without the `[X_STATS]` lines, and the
-/// `[X_STATS] BNPACKPAR` line.
-fn blastn(args: &[&str], threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>, String) {
-    let run = losat()
+/// counts of the `[X_STATS] BNPACKPAR` line.
+fn blastn(
+    args: &[&str],
+    threads: usize,
+    variables: &[(&str, &str)],
+) -> (Vec<u8>, String, HashMap<String, u64>) {
+    let mut run = losat()
         .current_dir(crate_dir())
         .arg("blastn")
         .args(args)
@@ -88,27 +93,9 @@ fn blastn(args: &[&str], threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>
         .env("LOSAT_X_STATS", "1")
         .vars(variables)
         .ok();
-    let stderr = run.stderr;
-    let messages: String = stderr
-        .lines()
-        .filter(|line| !line.starts_with("[X_STATS]"))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let stats: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] BNPACKPAR"))
-        .collect();
-    assert_eq!(stats.len(), 1, "one BNPACKPAR line:\n{stderr}");
-    (run.stdout, messages.into_bytes(), stats[0].to_string())
-}
-
-/// The number after `field=` in a `[X_STATS]` line.
-fn counter(line: &str, field: &str) -> u64 {
-    line.split_whitespace()
-        .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-        .unwrap_or_else(|| panic!("no {field} in {line}"))
-        .parse()
-        .expect("a number")
+    let stats = run.printed("BNPACKPAR");
+    run.take_stats("BNPACKPAR");
+    (run.stdout, run.stderr, stats)
 }
 
 const SERIAL: (&str, &str) = ("LOSAT_X_BNPACKPAR", "0");
@@ -135,27 +122,23 @@ fn records_packed_on_the_pool_give_ncbi_reports() {
                 serial_report == want,
                 "{label} =0: report differs from NCBI's"
             );
-            assert_eq!(
-                String::from_utf8_lossy(&messages),
-                String::from_utf8_lossy(&serial_messages),
-                "{label}: messages"
-            );
+            assert_eq!(messages, serial_messages, "{label}: messages");
             if threads == 1 {
                 assert_eq!(
-                    String::from_utf8_lossy(&messages),
+                    messages,
                     String::from_utf8_lossy(&frozen(case.name, "err")),
                     "{label}: messages differ from NCBI's"
                 );
             }
-            let packed = counter(&serial_stats, "serial_records");
-            assert!(packed > 0, "{label}: {serial_stats}");
-            assert_eq!(counter(&serial_stats, "pool_records"), 0, "{label}");
+            let packed = serial_stats["serial_records"];
+            assert!(packed > 0, "{label}: {serial_stats:?}");
+            assert_eq!(serial_stats["pool_records"], 0, "{label}");
             if threads == 1 {
-                assert_eq!(counter(&stats, "pool_records"), 0, "{label}: {stats}");
-                assert_eq!(counter(&stats, "serial_records"), packed, "{label}");
+                assert_eq!(stats["pool_records"], 0, "{label}: {stats:?}");
+                assert_eq!(stats["serial_records"], packed, "{label}");
             } else {
-                assert_eq!(counter(&stats, "pool_records"), packed, "{label}: {stats}");
-                assert_eq!(counter(&stats, "serial_records"), 0, "{label}");
+                assert_eq!(stats["pool_records"], packed, "{label}: {stats:?}");
+                assert_eq!(stats["serial_records"], 0, "{label}");
             }
         }
     }

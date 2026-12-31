@@ -59,7 +59,7 @@ fn queries() -> TempFile {
 }
 
 /// The database made by `losat makeblastdb` from LC738868, LC738869 and LC738870 (in a directory of
-/// this test, removed when dropped), and its name.
+/// this test), and its name.
 fn database() -> (TempPath, String) {
     let dir = scratch("losat_disclutpar_db");
     let set = dir.join("set.fna");

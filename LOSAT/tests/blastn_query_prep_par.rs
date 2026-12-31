@@ -15,60 +15,30 @@
 //! sides of the switch's decision (`LOSAT_X_REACH`) show that the pool path ran at 4 threads and
 //! not at one. That those bytes equal NCBI's is the business of the blastn fixtures.
 
-use std::path::Path;
-
-use crate::support::nucl::repeat_queries;
-use crate::support::{fasta, losat, LosatCommand, Reach, TempFile, PREVIOUS_DEFAULT};
+use crate::support::nucl::{repeat_queries, repeat_search};
+use crate::support::Reach;
 
 const SWITCH: (&str, &str) = ("LOSAT_X_QPREPPAR", "1");
-
-/// The file of `repeat_queries`, removed when dropped.
-fn queries() -> TempFile {
-    let path = TempFile::keep_on_failure("losat_qpreppar", "queries.fa");
-    std::fs::write(&path, repeat_queries()).expect("write the queries");
-    path
-}
-
-/// One search of the queries against LC738868, `-outfmt 6` on standard output, with the given
-/// variables. Returns the report and the standard error.
-fn blastn(
-    queries: &Path,
-    extra: &[&str],
-    threads: u32,
-    switches: &[(&str, &str)],
-) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("blastn")
-        .query(queries)
-        .subject(fasta("LC738868.fasta"))
-        .args(extra)
-        .args(["-outfmt", "6"])
-        .threads(threads)
-        .vars(PREVIOUS_DEFAULT)
-        .vars(switches)
-        .ok();
-    (run.stdout, run.stderr)
-}
 
 /// For one task: the search without the switch at one thread, then off at 4 threads and on at 1
 /// and 4 threads, all with the same bytes and no standard error; the switch's own path runs only at
 /// 4 threads (the sides of its decision).
 fn check_task(task: &str, extra: &[&str]) {
-    let queries = queries();
+    let queries = repeat_queries("losat_qpreppar");
     let mut args = vec!["-task", task];
     args.extend_from_slice(extra);
-    let (expected, expected_stderr) = blastn(&queries, &args, 1, &[]);
+    let (expected, expected_stderr) = repeat_search(&queries, &args, 1, &[]);
     assert!(!expected.is_empty(), "{task}: no hits");
     assert_eq!(expected_stderr, "", "{task}");
     for threads in [1, 4] {
         // At one thread the search without the switch is `expected` itself.
         if threads > 1 {
-            let (report, stderr) = blastn(&queries, &args, threads, &[]);
+            let (report, stderr) = repeat_search(&queries, &args, threads, &[]);
             assert!(report == expected, "{task} threads {threads}: off differs");
             assert_eq!(stderr, "", "{task} threads {threads}");
         }
         let reach = Reach::new("qpreppar");
-        let (report, stderr) = blastn(&queries, &args, threads, &[SWITCH, reach.var()]);
+        let (report, stderr) = repeat_search(&queries, &args, threads, &[SWITCH, reach.var()]);
         assert!(report == expected, "{task} threads {threads}: on differs");
         assert_eq!(stderr, "", "{task} threads {threads}");
         let sides = reach.sides("LOSAT_X_QPREPPAR");
@@ -82,19 +52,19 @@ type Var = (&'static str, &'static str);
 /// the switch at one thread, then off, and with the switch, at 4 threads, all the same bytes and no standard error. Returns whether the switch's own path ran (its decision's
 /// new side).
 fn check_env(env: &[Var]) -> bool {
-    let queries = queries();
+    let queries = repeat_queries("losat_qpreppar");
     let args = ["-task", "megablast"];
     let with = |extra: &[Var]| -> Vec<Var> { env.iter().chain(extra).copied().collect() };
-    let (expected, stderr) = blastn(&queries, &args, 1, &with(&[]));
+    let (expected, stderr) = repeat_search(&queries, &args, 1, &with(&[]));
     assert!(!expected.is_empty(), "{env:?}: no hits");
     assert_eq!(stderr, "", "{env:?}");
-    let (report, stderr) = blastn(&queries, &args, 4, &with(&[]));
+    let (report, stderr) = repeat_search(&queries, &args, 4, &with(&[]));
     assert!(report == expected, "{env:?}: off differs");
     assert_eq!(stderr, "", "{env:?}");
     let reach = Reach::new("qpreppar-env");
     let mut on: Vec<(&str, &str)> = with(&[SWITCH]);
     on.push(reach.var());
-    let (report, stderr) = blastn(&queries, &args, 4, &on);
+    let (report, stderr) = repeat_search(&queries, &args, 4, &on);
     assert!(report == expected, "{env:?}: on differs");
     assert_eq!(stderr, "", "{env:?}");
     reach.sides("LOSAT_X_QPREPPAR").0
@@ -155,7 +125,7 @@ fn lowercase_masking_and_dust_parameters() {
 // `tests/blastn_strand.rs`.)
 #[test]
 fn dust_no_and_other_scores() {
-    let queries = queries();
+    let queries = repeat_queries("losat_qpreppar");
     for args in [
         &["-task", "megablast", "-dust", "no"][..],
         &[
@@ -183,10 +153,10 @@ fn dust_no_and_other_scores() {
             "2",
         ][..],
     ] {
-        let (expected, _) = blastn(&queries, args, 1, &[]);
+        let (expected, _) = repeat_search(&queries, args, 1, &[]);
         for threads in [1, 4, 8, 16] {
             let reach = Reach::new("qpreppar-scores");
-            let (report, _) = blastn(&queries, args, threads, &[SWITCH, reach.var()]);
+            let (report, _) = repeat_search(&queries, args, threads, &[SWITCH, reach.var()]);
             assert!(report == expected, "{args:?} threads {threads}: on differs");
             let sides = reach.sides("LOSAT_X_QPREPPAR");
             assert_eq!(
@@ -202,14 +172,14 @@ fn dust_no_and_other_scores() {
 // exit (`encode_s= karlin_s= fallbacks=0`), with or without the switch, when a batch was prepared.
 #[test]
 fn stats_line_is_printed() {
-    let queries = queries();
+    let queries = repeat_queries("losat_qpreppar");
     let args = ["-task", "megablast"];
-    let (expected, _) = blastn(&queries, &args, 1, &[]);
+    let (expected, _) = repeat_search(&queries, &args, 1, &[]);
     for switches in [
         &[("LOSAT_X_STATS", "1")][..],
         &[("LOSAT_X_STATS", "1"), SWITCH][..],
     ] {
-        let (report, stderr) = blastn(&queries, &args, 4, switches);
+        let (report, stderr) = repeat_search(&queries, &args, 4, switches);
         assert!(report == expected, "{switches:?}: the report differs");
         let line = stderr
             .lines()

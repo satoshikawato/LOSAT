@@ -2,8 +2,11 @@
 //! the same way in every run, and the pseudorandom letters of made-up sequences.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-use super::{fasta, letters, makeblastdb, scratch, TempPath};
+use super::{
+    fasta, letters, losat, makeblastdb, scratch, LosatCommand, TempFile, TempPath, PREVIOUS_DEFAULT,
+};
 
 /// Pseudorandom numbers (xorshift64*); the value is the seed and must not be 0.
 pub struct Prng(pub u64);
@@ -116,7 +119,7 @@ pub fn mixed_queries() -> Vec<u8> {
 /// microsatellite, every fourth with a run of `N`s and lower case letters, then a poly-A query
 /// (`polyA`), a query of two letters (`two`), a short one of 20 letters (`short`) and one of
 /// 300 `N` followed by 400 letters (`mostlyN`).
-pub fn repeat_queries() -> Vec<u8> {
+pub fn repeat_queries(label: &str) -> TempFile {
     let genome = genome("LC738874.fasta");
     let mut text = Vec::new();
     let mut put = |title: String, seq: Vec<u8>| {
@@ -147,7 +150,30 @@ pub fn repeat_queries() -> Vec<u8> {
     let mut mostly_n = vec![b'N'; 300];
     mostly_n.extend_from_slice(&genome[5_000..5_400]);
     put("mostlyN".into(), mostly_n);
-    text
+    let path = TempFile::keep_on_failure(label, "queries.fa");
+    std::fs::write(&path, text).expect("write the queries");
+    path
+}
+
+/// One search of [`repeat_queries`] against LC738868, `-outfmt 6` on standard output, with the
+/// variables of [`PREVIOUS_DEFAULT`] and then `switches`. Returns the report and the standard error.
+pub fn repeat_search(
+    queries: &Path,
+    extra: &[&str],
+    threads: u32,
+    switches: &[(&str, &str)],
+) -> (Vec<u8>, String) {
+    let run = losat()
+        .arg("blastn")
+        .query(queries)
+        .subject(fasta("LC738868.fasta"))
+        .args(extra)
+        .args(["-outfmt", "6"])
+        .threads(threads)
+        .vars(PREVIOUS_DEFAULT)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// `count` pieces of LC738874 and Sakai in turn (200 to 2,599 letters, 50 to 80 letters per line,
@@ -177,8 +203,8 @@ pub fn many_queries(count: usize, after: impl Fn(usize) -> &'static [u8]) -> Vec
 }
 
 /// 300 short reads of LC738874, every third one with a changed letter in its middle, and
-/// overlapping windows of 4,000 letters of the same genome as subjects, whose diagonals each read
-/// hits many times.
+/// overlapping windows of 4,000 letters of the same genome, each a subject of its own: a read lies in
+/// many of them.
 pub struct ReadsAndWindows {
     pub reads: PathBuf,
     /// The windows as a FASTA file and as a database.
@@ -222,10 +248,23 @@ impl ReadsAndWindows {
     }
 }
 
+/// The file `name` with `text`, in the directory of this process. nextest runs each test in a
+/// process of its own, and a process that wrote a file again while another one's search read it
+/// would cut its input.
+pub fn process_file(name: &str, text: impl AsRef<[u8]>) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("blastn_inputs")
+        .join(std::process::id().to_string());
+    std::fs::create_dir_all(&dir).expect("work directory");
+    let file = dir.join(name);
+    std::fs::write(&file, text).expect("input file");
+    file
+}
+
 /// `count` queries cut at even steps from LC738868, `length(i)` letters each: every third one from
-/// the other strand, number 7 of each 40 with ten lower-case letters.
-pub fn cut_queries(name: &str, count: usize, length: impl Fn(usize) -> usize) -> Vec<u8> {
-    let subject = genome("LC738868.fasta").to_ascii_uppercase();
+/// the other strand, number 7 of each 40 with ten lower-case letters. Returns the file `<name>.fa`.
+pub fn cut_queries(name: &str, count: usize, length: impl Fn(usize) -> usize) -> PathBuf {
+    let subject = subject_letters();
     let step = (subject.len() - 40) / count;
     let mut text = Vec::new();
     for i in 0..count {
@@ -239,5 +278,29 @@ pub fn cut_queries(name: &str, count: usize, length: impl Fn(usize) -> usize) ->
         }
         push_record(&mut text, format!("{name}_{i}").as_bytes(), &letters, len);
     }
-    text
+    process_file(&format!("{name}.fa"), text)
+}
+
+/// The letters of the subject LC738868 (306,008 bases, no ambiguity).
+pub fn subject_letters() -> Vec<u8> {
+    genome("LC738868.fasta").to_ascii_uppercase()
+}
+
+/// A file made once in this process: 600 24-mers of LC738868, then 200 queries of 18 to 30 letters,
+/// then 20 more 24-mers (19,673 letters: a query block over 8000 letters takes the diagonal hash).
+pub fn seed_queries() -> &'static PathBuf {
+    static FILE: OnceLock<PathBuf> = OnceLock::new();
+    FILE.get_or_init(|| {
+        cut_queries("short", 820, |i| match i {
+            600..800 => 18 + (i * 7) % 13,
+            _ => 24,
+        })
+    })
+}
+
+/// As [`seed_queries`], 100 24-mers (2,400 letters: a query block under 8000 letters takes the
+/// diagonal array).
+pub fn few_seed_queries() -> &'static PathBuf {
+    static FILE: OnceLock<PathBuf> = OnceLock::new();
+    FILE.get_or_init(|| cut_queries("few", 100, |_| 24))
 }

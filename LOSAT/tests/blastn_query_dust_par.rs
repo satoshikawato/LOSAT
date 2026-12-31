@@ -19,56 +19,25 @@
 //! searches, so they cannot tell the masks apart). That those bytes equal NCBI's is the business of
 //! the blastn fixtures.
 
-use std::path::Path;
-
-use crate::support::nucl::repeat_queries;
-use crate::support::{fasta, losat, LosatCommand, TempFile, PREVIOUS_DEFAULT};
+use crate::support::nucl::{repeat_queries, repeat_search};
 
 const SWITCH: (&str, &str) = ("LOSAT_X_QPREPPAR", "1");
-
-/// The file of `repeat_queries`, removed when dropped.
-fn queries() -> TempFile {
-    let path = TempFile::keep_on_failure("losat_qdustpar", "queries.fa");
-    std::fs::write(&path, repeat_queries()).expect("write the queries");
-    path
-}
-
-/// One search of the queries against LC738868, `-outfmt 6` on standard output, with the given
-/// variables. Returns the report and the standard error.
-fn blastn(
-    queries: &Path,
-    extra: &[&str],
-    threads: u32,
-    switches: &[(&str, &str)],
-) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("blastn")
-        .query(queries)
-        .subject(fasta("LC738868.fasta"))
-        .args(extra)
-        .args(["-outfmt", "6"])
-        .threads(threads)
-        .vars(PREVIOUS_DEFAULT)
-        .vars(switches)
-        .ok();
-    (run.stdout, run.stderr)
-}
 
 /// For one task: the search without the switch at one thread, then off and on at 1, 4, 8 and 16
 /// threads, all with the same bytes and no standard error but the stats lines; the masks are made
 /// on the pool only above one thread (`pool=` of the stats line).
 fn check_task(task: &str, extra: &[&str]) {
-    let queries = queries();
+    let queries = repeat_queries("losat_qdustpar");
     let mut args = vec!["-task", task];
     args.extend_from_slice(extra);
-    let (expected, expected_stderr) = blastn(&queries, &args, 1, &[]);
+    let (expected, expected_stderr) = repeat_search(&queries, &args, 1, &[]);
     assert!(!expected.is_empty(), "{task}: no hits");
     assert_eq!(expected_stderr, "", "{task}");
     for threads in [1, 4, 8, 16] {
-        let (report, stderr) = blastn(&queries, &args, threads, &[]);
+        let (report, stderr) = repeat_search(&queries, &args, threads, &[]);
         assert!(report == expected, "{task} threads {threads}: off differs");
         assert_eq!(stderr, "", "{task} threads {threads}");
-        let (report, stderr) = blastn(&queries, &args, threads, &[SWITCH, STATS]);
+        let (report, stderr) = repeat_search(&queries, &args, threads, &[SWITCH, STATS]);
         assert!(report == expected, "{task} threads {threads}: on differs");
         assert_eq!(
             without_stats(&stderr),
@@ -86,16 +55,16 @@ type Var = (&'static str, &'static str);
 /// the switch at one thread, then off, and with the switch, at 4 threads, all the same bytes and no
 /// standard error but the stats lines. Returns whether the masks were made on the pool (`pool=`).
 fn check_env(env: &[Var]) -> bool {
-    let queries = queries();
+    let queries = repeat_queries("losat_qdustpar");
     let args = ["-task", "megablast"];
     let with = |extra: &[Var]| -> Vec<Var> { env.iter().chain(extra).copied().collect() };
-    let (expected, stderr) = blastn(&queries, &args, 1, &with(&[]));
+    let (expected, stderr) = repeat_search(&queries, &args, 1, &with(&[]));
     assert!(!expected.is_empty(), "{env:?}: no hits");
     assert_eq!(stderr, "", "{env:?}");
-    let (report, stderr) = blastn(&queries, &args, 4, &with(&[]));
+    let (report, stderr) = repeat_search(&queries, &args, 4, &with(&[]));
     assert!(report == expected, "{env:?}: off differs");
     assert_eq!(stderr, "", "{env:?}");
-    let (report, stderr) = blastn(&queries, &args, 4, &with(&[SWITCH, STATS]));
+    let (report, stderr) = repeat_search(&queries, &args, 4, &with(&[SWITCH, STATS]));
     assert!(report == expected, "{env:?}: on differs");
     assert_eq!(without_stats(&stderr), "", "{env:?}: {stderr}");
     dust_pool_calls(&stderr) > 0
@@ -169,16 +138,17 @@ fn dust_parameters_and_lowercase_masking() {
 // which a masked batch prints; the same search with DUST on prints it).
 #[test]
 fn dust_no_is_not_acted_on() {
-    let queries = queries();
+    let queries = repeat_queries("losat_qdustpar");
     let args = ["-task", "megablast", "-dust", "no"];
-    let (expected, _) = blastn(&queries, &args, 1, &[]);
+    let (expected, _) = repeat_search(&queries, &args, 1, &[]);
     assert!(!expected.is_empty());
     for threads in [1, 4, 8, 16] {
-        let (report, stderr) = blastn(&queries, &args, threads, &[SWITCH, ("LOSAT_X_STATS", "1")]);
+        let (report, stderr) =
+            repeat_search(&queries, &args, threads, &[SWITCH, ("LOSAT_X_STATS", "1")]);
         assert!(report == expected, "threads {threads}: on differs");
         assert!(!stderr.contains("QDUSTPAR"), "threads {threads}: {stderr}");
     }
-    let (_, stderr) = blastn(
+    let (_, stderr) = repeat_search(
         &queries,
         &["-task", "megablast"],
         4,
@@ -191,14 +161,14 @@ fn dust_no_is_not_acted_on() {
 // without the switch, when a batch was masked.
 #[test]
 fn timing_line_is_printed() {
-    let queries = queries();
+    let queries = repeat_queries("losat_qdustpar");
     let args = ["-task", "megablast"];
-    let (expected, _) = blastn(&queries, &args, 1, &[]);
+    let (expected, _) = repeat_search(&queries, &args, 1, &[]);
     for switches in [
         &[("LOSAT_TIMING", "1")][..],
         &[("LOSAT_TIMING", "1"), SWITCH][..],
     ] {
-        let (report, stderr) = blastn(&queries, &args, 4, switches);
+        let (report, stderr) = repeat_search(&queries, &args, 4, switches);
         assert!(report == expected, "{switches:?}: the report differs");
         let line = stderr
             .lines()
@@ -206,7 +176,7 @@ fn timing_line_is_printed() {
             .unwrap_or_else(|| panic!("{switches:?}: no timing line:\n{stderr}"));
         assert!(line.ends_with('s'), "{line}");
     }
-    let (report, stderr) = blastn(&queries, &args, 4, &[("LOSAT_X_STATS", "1"), SWITCH]);
+    let (report, stderr) = repeat_search(&queries, &args, 4, &[("LOSAT_X_STATS", "1"), SWITCH]);
     assert!(report == expected, "the report differs with LOSAT_X_STATS");
     let line = stderr
         .lines()
@@ -230,7 +200,7 @@ fn timing_line_is_printed() {
     assert!(!stderr.contains("[TIMING] query_dust"), "{stderr}");
     // `-dust no` masks no batch: neither line is printed.
     let args = ["-task", "megablast", "-dust", "no"];
-    let (_, stderr) = blastn(
+    let (_, stderr) = repeat_search(
         &queries,
         &args,
         4,

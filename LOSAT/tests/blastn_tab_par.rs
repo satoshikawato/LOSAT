@@ -48,9 +48,12 @@ use crate::support::{
 
 const OFF: (&str, &str) = ("LOSAT_X_BNTABPAR", "0");
 
-/// A query file removed when dropped: pieces of LC738874 of 300 to 2,700 letters, every fifth
+/// A query file and its directory: pieces of LC738874 of 300 to 2,700 letters, every fifth
 /// reverse-complemented.
-struct Queries(PathBuf, TempPath);
+struct Queries {
+    path: PathBuf,
+    _dir: TempPath,
+}
 
 impl Queries {
     /// 60 pieces.
@@ -75,7 +78,7 @@ impl Queries {
             .collect();
         let dir = scratch("losat_bntabpar");
         let path = write_fasta(dir.join("queries.fa"), &records, 70);
-        Queries(path, dir)
+        Queries { path, _dir: dir }
     }
 }
 
@@ -91,7 +94,7 @@ fn blastn(
     losat()
         .arg("blastn")
         .args(["-task", task])
-        .query(&queries.0)
+        .query(&queries.path)
         .subject(fasta("LC738874.fasta"))
         .args(["-outfmt", outfmt])
         .threads(threads)
@@ -335,7 +338,7 @@ fn field_lists_of_many_queries_do_not_depend_on_the_switch() {
     let queries = Queries::of(120);
     field_lists(
         "120 pieces against LC738874",
-        &queries.0,
+        &queries.path,
         &fasta("LC738874.fasta"),
         100..=120,
     );
@@ -347,7 +350,7 @@ fn field_lists_of_one_query_of_many_subjects_do_not_depend_on_the_switch() {
     field_lists(
         "LC738874 against 120 pieces",
         &fasta("LC738874.fasta"),
-        &pieces.0,
+        &pieces.path,
         1..=1,
     );
 }

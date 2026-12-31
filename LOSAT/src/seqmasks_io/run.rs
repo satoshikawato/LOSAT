@@ -54,17 +54,17 @@ pub(crate) fn read_failure<F: RunFailure>(error: std::io::Error, program: &str) 
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/seqmasks_io/mask_bdb_reader.cpp:44-49
-// `GetBioseq` posts the taxonomy database's texts (`ERR_POST`, severity Error, no prefix in
+// `GetBioseq` posts the taxonomy database's texts (`ERR_POST`, no prefix in
 // dustmasker and segmasker) while it reads a sequence, before the writer prints it; `cerr` is tied
 // to `cout`, so each text comes after NCBI's writes of the output so far, and on a closed pipe
 // SIGPIPE ends NCBI's process at that write, before the text.
 /// Posts `texts`, the taxonomy database's texts of reading a database sequence
-/// (`bdb_reader::BdbRecord::texts`), before the sequence is written: `Error: <text>` to the
+/// (`bdb_reader::BdbRecord::texts`), before the sequence is written, to the
 /// diagnostics (`-logfile`), NCBI's writes of the output made first (`Diag`'s tie); a closed pipe
 /// ends the run there, without the text.
 pub(crate) fn post_read_texts<F: RunFailure>(texts: &[String], diag: &mut Diag) -> Result<(), F> {
     for text in texts {
-        diag.err_post(text);
+        diag.taxdb_post(text);
         if diag.closed() {
             return Err(F::closed_pipe());
         }

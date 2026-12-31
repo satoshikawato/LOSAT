@@ -521,7 +521,12 @@ new file goes into its program's suite root (`common` for the command line, the 
 shared parts) with two lines, `#[path = "../<file>.rs"]` and `mod <file>;`; `tests/suite_layout.rs`
 checks that every file is in exactly one binary. Plain `cargo test` runs a suite's tests together, up to
 the CPU count at once; pass `-- --test-threads N` on a busy machine.
-A helper directory module (`run_local_support/`, `reach_support/`) is compiled once per file that
+What the tests share is in `tests/support/`: the binary in a cleaned environment (`losat()`), the ends
+of a run (`.run()`, `.ok()`, `.silent()`), `makeblastdb`, the paths of the test files, FASTA text and
+scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`) and
+its files write `use crate::support::{losat, LosatCommand};`. The `blastx` suite uses it; the others
+follow suite by suite. Until then their files declare the older helper directories (`temp_support/`,
+`reach_support/`, `run_local_support/`) themselves: such a module is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.
 
 The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`

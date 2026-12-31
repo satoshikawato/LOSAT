@@ -2152,7 +2152,7 @@ function checkStrategyInputs(reactor, native, scratch) {
     for (const more of [[], ["-parse_deflines"]]) {
       const { argv, given, texts } = read(program, fs.readFileSync(path.join(folder, `${name}.ss`)), more);
       assert.equal(given.status, 0, `${name}: ${given.error}`);
-      const range = name === "blastn.sub_qloc" ? [10, 99] : null;
+      const range = name === "blastn.sub_qloc" ? [10, 100] : null;
       assert.deepEqual(JSON.parse(given.streams.get(2).toString()), { program, query: true, query_range: range, subject: "sequences", database: null }, name);
       ["q.fa", "s.fa"].forEach((file, role) => fs.writeFileSync(path.join(directory, file), texts[role]));
       for (const format of ["0", "6", "7"]) {

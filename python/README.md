@@ -46,7 +46,7 @@ For development, `maturin develop` builds the extension into the active virtual 
 
 ## Programs
 
-`pylosat.PROGRAMS` names the search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` are functions of their own (below). `rpsblast`, `rpstblastn` and `rpsbproc` run only on the command line.
+`pylosat.PROGRAMS` names the search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` are functions of their own (below). `rpsblast`, `rpstblastn`, `deltablast` and `cleanup-blastdb-volumes.py` run only on the command line.
 
 ## Options
 
@@ -127,7 +127,7 @@ with search.open_session(pylosat.Database("db")) as session:
         query = pylosat.Sequences.from_pairs([(hit.subject_id, seq)])
 ```
 
-## Databases and masks
+## Tools
 
 ```python
 pylosat.makeblastdb("-dbtype", "prot", "-title", "proteins", "-out", "proteins", input=fasta_text)
@@ -139,7 +139,9 @@ print(pylosat.convert2blastmask("-masking_algorithm", "other", "-masking_options
 print(pylosat.blast_formatter("-archive", "results.asn", "-outfmt", "8").text)
 ```
 
-`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` take the command line's words and return a `ToolOutput`: what the tool writes to standard output (`bytes`, `text`) and to standard error (`diagnostics_bytes`, `diagnostics`). `input` is what the command line reads as standard input, so a database can be built from FASTA in memory (with `-title`, which makeblastdb needs for standard input), ids given to `blastdbcmd -entry_batch -`, sequences in memory masked, and the lower case letters of FASTA in memory turned into masking information, and the reports of a BLAST archive (`-outfmt 11`) written again.
+`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` take the command line's words and return a `ToolOutput`: what the tool writes to standard output (`bytes`, `text`) and to standard error (`diagnostics_bytes`, `diagnostics`), with the same results as `losat`, except that `-xmlhelp` is refused.
+
+`input` is what the command line reads as standard input, such as FASTA in memory for `makeblastdb` (with `-title`, which it needs there), ids for `blastdbcmd -entry_batch -`, sequences or lower-case masked FASTA for the masking tools, a list of profile files for `makeprofiledb -in - -out NAME`, a list of ids for `blastdb_aliastool -seqid_file_in - -seqid_file_out FILE`, or an `-outfmt 11` archive for `blast_formatter -archive -`. With `rpsbproc`, omit `-i` to process an `rpsblast` or `rpstblastn` `-outfmt 11` archive in memory; `-d` names the folder of its domain data files. By default `blastdbcheck` checks a random sample of up to 200 sequences in each volume, and `-full` checks every sequence. A database that fails the check raises `SearchError`, whose `output_bytes` holds the report.
 
 ## Errors
 

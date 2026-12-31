@@ -2499,6 +2499,17 @@ fn strip_ascii_suffix<'a>(bytes: &'a [u8], suffix: &[u8]) -> Option<&'a [u8]> {
     tail.eq_ignore_ascii_case(suffix).then_some(head)
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdb.hpp:1129-1154
+/// The names of a database's volumes and alias files (`FindVolumePaths`, recursive: each once, in
+/// NCBI's order, `SeqDb::compare_volume_paths`).
+#[derive(Debug, Default)]
+pub(crate) struct VolumePaths {
+    /// The volumes' paths, without extension.
+    pub(crate) volumes: Vec<Vec<u8>>,
+    /// The alias files' paths, those that an alias file names too.
+    pub(crate) alias_files: Vec<Vec<u8>>,
+}
+
 impl SeqDb {
     /// Opens the database `name`: a path without extension, absolute or
     /// relative to the current directory. `name.{p|n}al` is read when it
@@ -2539,7 +2550,7 @@ impl SeqDb {
         path: &SearchPath,
         uses: Option<index::HeaderField>,
     ) -> Result<Self, SeqDbError> {
-        let db = Self::open_search_using(name, seqtype, path, uses)?;
+        let db = Self::open_search_using(name, seqtype, path, uses, None)?;
         db.check_alias_values()?;
         Ok(db)
     }
@@ -2571,17 +2582,33 @@ impl SeqDb {
         seqtype: SeqType,
         path: &SearchPath,
     ) -> Result<Self, SeqDbError> {
-        Self::open_search_using(name, seqtype, path, OPEN_USES)
+        Self::open_search_using(name, seqtype, path, OPEN_USES, None)
     }
 
-    /// [`SeqDb::open_search_in`] with the fields `uses` of [`SeqDb::open_in_using`].
+    /// [`SeqDb::open_search_in`], which gives `paths` the volumes and the alias files that it
+    /// found, before it opens the volumes.
+    pub(crate) fn open_search_naming(
+        name: &[u8],
+        seqtype: SeqType,
+        path: &SearchPath,
+        paths: &mut VolumePaths,
+    ) -> Result<Self, SeqDbError> {
+        Self::open_search_using(name, seqtype, path, OPEN_USES, Some(paths))
+    }
+
+    /// [`SeqDb::open_search_in`] with the fields `uses` of [`SeqDb::open_in_using`] and the
+    /// `paths` of [`SeqDb::open_search_naming`].
     fn open_search_using(
         name: &[u8],
         seqtype: SeqType,
         path: &SearchPath,
         uses: Option<index::HeaderField>,
+        paths: Option<&mut VolumePaths>,
     ) -> Result<Self, SeqDbError> {
         let mut tree = alias::resolve_in(name, seqtype, path)?;
+        if let Some(paths) = paths {
+            *paths = Self::tree_paths(&tree);
+        }
         let trees = std::mem::take(&mut tree.names);
         // The volumes that the LMDB files list are kept only where the reports open names of
         // the list alone (`read_name_records`); a database of one name reads its files as NCBI.
@@ -3028,14 +3055,20 @@ impl SeqDb {
         seqtype: SeqType,
         path: &SearchPath,
     ) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), SeqDbError> {
-        let tree = alias::resolve_in(name, seqtype, path)?;
-        let volumes: std::collections::BTreeSet<Vec<u8>> = tree.volumes.into_iter().collect();
+        let paths = Self::tree_paths(&alias::resolve_in(name, seqtype, path)?);
+        Ok((paths.volumes, paths.alias_files))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:929-982
+    /// The names of the alias tree `tree`: the one owner of `volume_and_alias_paths` and of the
+    /// names that an opening gives ([`SeqDb::open_search_naming`]).
+    fn tree_paths(tree: &alias::AliasTree) -> VolumePaths {
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
-        Ok((
-            Self::sort_volume_set(volumes),
-            Self::sort_volume_set(alias_files),
-        ))
+        VolumePaths {
+            volumes: Self::sort_volume_set(tree.volumes.iter().cloned().collect()),
+            alias_files: Self::sort_volume_set(alias_files),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:929-966
@@ -3381,11 +3414,6 @@ impl SeqDb {
     /// The number of the volume that holds `ordinal` (`CSeqDBVolSet::FindVol`).
     pub fn volume_index(&self, ordinal: u32) -> Result<usize, SeqDbError> {
         self.find_volume(ordinal).map(|at| at.volume)
-    }
-
-    /// The number of the volume that holds NCBI's OID `oid` ([`SeqDb::locate_oid`]).
-    pub fn oid_volume(&self, oid: u32) -> Result<usize, SeqDbError> {
-        self.locate_oid(oid).map(|at| at.volume)
     }
 
     /// Opens the one database at the path `name` (without extension), taken
@@ -4969,7 +4997,7 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// Sets whether NCBI's formatter keeps its scope across the query batches (`keeps`: BLAST XML,
     /// outfmt 5, which does not call `ResetScopeHistory`; `report::db_subject::FormatThrow::
-    /// scope_flags`), for the model of the blobs that a batch's prefetch meets (`batch_blobs`).
+    /// first_keeps_scope`), for the model of the blobs that a batch's prefetch meets (`batch_blobs`).
     pub fn set_formatter_keeps_scope(&mut self, keeps: bool) {
         self.formatter_keeps_scope = keeps;
     }
@@ -6827,35 +6855,6 @@ impl SeqDb {
             return true;
         }
         vol.visit_defline_taxids(
-            range.first,
-            range.end,
-            header_piece_bytes(),
-            &mut |oid, taxids| match self.range_ordinal(range, oid) {
-                Some(ordinal) => visit(ordinal, taxids),
-                None => true,
-            },
-        )
-    }
-
-    /// [`SeqDb::visit_defline_taxids`] for a database of any Seq-ids: the taxid of every
-    /// definition line of each sequence of `range` (0 for none), decoded as [`SeqDb::defline_set`]
-    /// decodes the definition lines (parsed Seq-ids too), read as `visit_deflines` reads them.
-    pub fn visit_defline_set_taxids(
-        &self,
-        range: BlockRange,
-        mut visit: impl FnMut(u32, Result<Vec<i32>, SeqDbError>) -> bool,
-    ) -> bool {
-        let Some(vol) = self.volumes.get(range.volume) else {
-            return if range.is_empty() {
-                true
-            } else {
-                visit(range.first_ordinal, Err(volume_range_error(range, self)))
-            };
-        };
-        if self.excludes_all(range) {
-            return true;
-        }
-        vol.visit_defline_set_taxids(
             range.first,
             range.end,
             header_piece_bytes(),

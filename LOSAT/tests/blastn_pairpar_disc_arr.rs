@@ -20,106 +20,58 @@
 //! from LC738874 into files of this test: one query of 3900 bases (7801 letters with both
 //! strands and the sentinel), and two queries of 1900 bases (four contexts in one array).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod reach_support;
+use crate::support::{
+    expect_counts, fasta, letters, losat, write_fasta, LosatCommand, Reach, TempFile,
+};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_PAIRPARDISCARR", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A query file of this test, removed when dropped.
-struct QueryFile(PathBuf);
-
-impl Drop for QueryFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// A query file of this test (one per test and process: the tests of this file run in
-/// parallel) in Cargo's temporary directory for integration tests, with the pieces
-/// `(start, length)` of LC738874 as records `q<start>`.
-fn query_file(test: &str, pieces: &[(usize, usize)]) -> QueryFile {
-    let text = std::fs::read_to_string(fasta("LC738874.fasta")).expect("read LC738874");
-    let seq: String = text
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .map(str::trim)
+/// A query file of this test, in a directory of its own, with the pieces `(start, length)` of
+/// LC738874 as records `q<start>`.
+fn query_file(test: &str, pieces: &[(usize, usize)]) -> TempFile {
+    let label = format!("blastn_pairpar_disc_arr_{test}");
+    let file = TempFile::keep_on_failure(&label, "query.fa");
+    let seq = letters(&fasta("LC738874.fasta"));
+    let records: Vec<_> = pieces
+        .iter()
+        .map(|&(start, len)| (format!("q{start}"), &seq[start..start + len]))
         .collect();
-    let mut out = String::new();
-    for &(start, len) in pieces {
-        out.push_str(&format!(">q{start}\n"));
-        for line in seq.as_bytes()[start..start + len].chunks(70) {
-            out.push_str(std::str::from_utf8(line).expect("ascii"));
-            out.push('\n');
-        }
-    }
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "blastn_pairpar_disc_arr_{}_{test}.fa",
-        std::process::id()
-    ));
-    std::fs::write(&path, out).expect("write the query file");
-    QueryFile(path)
+    write_fasta(file.to_path_buf(), &records, 70);
+    file
 }
 
-/// One search of `query` against LC738868, `-outfmt 6` on standard output, with every `LOSAT_*`
-/// variable dropped but the given ones (the strict set at its defaults) and
-/// `LOSAT_BLASTX_WORKER_LOG`, which a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs as soon as a search has more than one thread
-/// and which selects nothing. Returns the report and the standard error.
+/// One search of `query` against LC738868, `-outfmt 6` on standard output, with the given
+/// variables (the strict set at its defaults). Returns the report and the standard error.
 fn blastn(
     query: &Path,
     task_args: &[&str],
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(fasta("LC738868.fasta"))
+        .query(query)
+        .subject(fasta("LC738868.fasta"))
         .args(["-task", "dc-megablast"])
         .args(task_args)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{task_args:?} {switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The `chunks=` and `seeds=` counts of the stage's `LOSAT_TIMING` line
 /// (`[TIMING] x_pairpardiscarr_seed: chunks=N strips=M seeds=S ...`) in `stderr`.
 fn stage_counts(stderr: &str) -> (u64, u64) {
-    let line = stderr
-        .lines()
-        .find(|line| line.starts_with("[TIMING] x_pairpardiscarr_seed: chunks="))
-        .unwrap_or_else(|| panic!("no x_pairpardiscarr_seed line:\n{stderr}"));
-    let field = |name: &str| -> u64 {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(name))
-            .and_then(|value| value.parse().ok())
-            .unwrap_or_else(|| panic!("no {name} in: {line}"))
-    };
-    (field("chunks="), field("seeds="))
+    let [chunks, seeds] = expect_counts(
+        stderr,
+        "[TIMING] x_pairpardiscarr_seed: ",
+        ["chunks", "seeds"],
+    );
+    (chunks, seeds)
 }
 
 /// For one template: the search with the switch at `0` at one thread, then by default at 1, 2,
@@ -129,7 +81,7 @@ fn check_template(query: &Path, template: &[&str]) {
     assert!(!expected.is_empty(), "{template:?}: no hits");
     assert_eq!(expected_stderr, "", "{template:?}");
     for threads in [1, 2, 4, 5] {
-        let reach = reach_support::Reach::new("pairpardiscarr");
+        let reach = Reach::new("pairpardiscarr");
         let (report, stderr) = blastn(query, template, threads, &[reach.var()]);
         assert!(
             report == expected,
@@ -149,14 +101,14 @@ fn check_template(query: &Path, template: &[&str]) {
 #[test]
 fn the_stage_runs_by_default_and_not_when_switched_off() {
     let query = query_file("runs", &[(180_000, 3900)]);
-    let (expected, _) = blastn(&query.0, &[], 1, &[SWITCH_OFF]);
+    let (expected, _) = blastn(&query, &[], 1, &[SWITCH_OFF]);
     assert!(!expected.is_empty());
-    let (report, stderr) = blastn(&query.0, &[], 4, &[("LOSAT_TIMING", "1")]);
+    let (report, stderr) = blastn(&query, &[], 4, &[("LOSAT_TIMING", "1")]);
     assert!(report == expected, "the report differs by default");
     let (chunks, seeds) = stage_counts(&stderr);
     assert!(chunks > 0 && seeds > 0, "the stage took nothing:\n{stderr}");
     let off = &[SWITCH_OFF, ("LOSAT_TIMING", "1")][..];
-    let (report, stderr) = blastn(&query.0, &[], 4, off);
+    let (report, stderr) = blastn(&query, &[], 4, off);
     assert!(report == expected, "the report differs with {off:?}");
     assert!(
         !stderr.contains("[TIMING] x_pairpardiscarr_seed:"),
@@ -170,11 +122,11 @@ fn the_stage_runs_by_default_and_not_when_switched_off() {
 #[test]
 fn the_stage_runs_at_one_thread() {
     let query = query_file("one_thread", &[(180_000, 3900)]);
-    let (expected, _) = blastn(&query.0, &[], 1, &[SWITCH_OFF]);
+    let (expected, _) = blastn(&query, &[], 1, &[SWITCH_OFF]);
     assert!(!expected.is_empty());
     for (one, taken) in [("1", true), ("0", false)] {
         let on = [("LOSAT_X_BNDCONE", one), ("LOSAT_TIMING", "1")];
-        let (report, stderr) = blastn(&query.0, &[], 1, &on);
+        let (report, stderr) = blastn(&query, &[], 1, &on);
         assert!(report == expected, "the report differs with {on:?}");
         let (chunks, seeds) = stage_counts(&stderr);
         if taken {
@@ -194,9 +146,9 @@ fn the_stage_runs_at_one_thread() {
 #[test]
 fn templates_give_the_same_report() {
     let query = query_file("templates", &[(180_000, 3900)]);
-    check_template(&query.0, &[]);
+    check_template(&query, &[]);
     check_template(
-        &query.0,
+        &query,
         &[
             "-word_size",
             "12",
@@ -207,7 +159,7 @@ fn templates_give_the_same_report() {
         ],
     );
     check_template(
-        &query.0,
+        &query,
         &[
             "-word_size",
             "11",
@@ -218,7 +170,7 @@ fn templates_give_the_same_report() {
         ],
     );
     check_template(
-        &query.0,
+        &query,
         &[
             "-word_size",
             "11",
@@ -235,7 +187,7 @@ fn templates_give_the_same_report() {
 #[test]
 fn two_queries_in_one_array_give_the_same_report() {
     let query = query_file("two", &[(165_000, 1900), (45_000, 1900)]);
-    check_template(&query.0, &[]);
+    check_template(&query, &[]);
 }
 
 // A query block longer than 8000 letters keeps the diagonal hash: the stage takes no chunk (the
@@ -243,16 +195,16 @@ fn two_queries_in_one_array_give_the_same_report() {
 #[test]
 fn the_diagonal_hash_is_not_taken() {
     let query = query_file("hash", &[(180_000, 4100)]);
-    let (expected, _) = blastn(&query.0, &[], 1, &[SWITCH_OFF]);
-    let reach = reach_support::Reach::new("pairpardiscarr-hash");
-    let (report, stderr) = blastn(&query.0, &[], 4, &[reach.var()]);
+    let (expected, _) = blastn(&query, &[], 1, &[SWITCH_OFF]);
+    let reach = Reach::new("pairpardiscarr-hash");
+    let (report, stderr) = blastn(&query, &[], 4, &[reach.var()]);
     assert!(report == expected);
     assert_eq!(stderr, "");
     assert!(
         !reach.sides("LOSAT_X_PAIRPARDISCARR").0,
         "the stage took a chunk of the diagonal hash"
     );
-    let (report, stderr) = blastn(&query.0, &[], 4, &[("LOSAT_TIMING", "1")]);
+    let (report, stderr) = blastn(&query, &[], 4, &[("LOSAT_TIMING", "1")]);
     assert!(report == expected);
     assert_eq!(stage_counts(&stderr).0, 0, "{stderr}");
 }

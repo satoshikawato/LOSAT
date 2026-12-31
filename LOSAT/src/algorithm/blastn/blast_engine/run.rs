@@ -9806,7 +9806,6 @@ struct LoopBatch<'a> {
     start: usize,
     end: usize,
     records: x_query_stream::BatchRecords<'a>,
-    input_lengths: std::borrow::Cow<'a, [usize]>,
     /// Whether the `-query_loc` range skips each of the batch's input records
     /// (`QueryInput::skipped`): the reader's flags with `Mode::Live`, else `query_input`'s.
     skipped: std::borrow::Cow<'a, [bool]>,
@@ -9849,7 +9848,6 @@ fn next_loop_batch<'a>(
                 input: live.input,
                 cut: live.cut,
             },
-            input_lengths: std::borrow::Cow::Owned(live.input_lengths),
             skipped: std::borrow::Cow::Owned(live.skipped),
             searched_lengths: std::borrow::Cow::Owned(live.searched_lengths),
             offsets: std::borrow::Cow::Owned(offsets),
@@ -9892,9 +9890,6 @@ fn next_loop_batch<'a>(
         start,
         end,
         records,
-        input_lengths: std::borrow::Cow::Borrowed(
-            &query_input.input_lengths[input_start..input_end],
-        ),
         skipped: std::borrow::Cow::Borrowed(&query_input.skipped[input_start..input_end]),
         searched_lengths: std::borrow::Cow::Borrowed(&lengths[start..end]),
         offsets: std::borrow::Cow::Borrowed(&query_offsets[start..end]),
@@ -10385,7 +10380,6 @@ fn run_in_pool(
             start,
             end,
             records: mut batch_records,
-            input_lengths: _,
             skipped: batch_skipped,
             searched_lengths: batch_lengths,
             offsets: batch_offsets,

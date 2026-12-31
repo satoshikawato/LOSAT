@@ -404,6 +404,12 @@ impl<'a> SubjectLetters<'a> {
         }
     }
 
+    /// Whether the rows of subject `s_idx` read a holder's letters, another sequence's
+    /// (`database::ReportedStore::held`).
+    pub(crate) fn reads_holder(&self, s_idx: usize) -> bool {
+        matches!(self, Self::Database { stores, .. } if stores.get(s_idx).is_some_and(|store| store.held))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
     /// The number of bases of subject `s_idx` itself, which the search read: its Seq-aligns' (NCBI
     /// makes them before any report looks the subject up and may find another sequence for it).

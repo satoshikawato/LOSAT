@@ -14,48 +14,26 @@
 //! default packs the letters of the `ncbi2na` records four a byte (N above 0) and those of the
 //! `ncbi4na` records through the table (M above 0), and that `=0` does neither (no line).
 
-use std::path::Path;
-use std::process::{Command, Output};
-
-mod temp_support;
+use crate::support::nucl::random_bases;
+use crate::support::{losat, scratch, write_fasta, LosatCommand, Run};
 
 const OFF: (&str, &str) = ("LOSAT_X_ARCHPACK", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
-/// A FASTA file of `records` (title, letters) at `path`.
-fn write_fasta<T: AsRef<str>>(path: &Path, records: &[(T, Vec<u8>)]) {
-    let mut text = Vec::new();
-    for (title, letters) in records {
-        text.extend_from_slice(format!(">{}\n", title.as_ref()).as_bytes());
-        for line in letters.chunks(60) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(path, text).expect("write FASTA");
-}
-
-/// A run of LOSAT with no `LOSAT_*` variable of the test's environment, and `switches`.
-fn losat(args: &[&str], switches: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
-            command.env_remove(name);
-        }
-    }
-    command
-        .envs(switches.iter().copied())
+/// A run of LOSAT with `switches`.
+fn archive_run(args: &[&str], switches: &[(&str, &str)]) -> Run {
+    losat()
+        .vars(switches)
         .args(args)
         .args(["-outfmt", "11", "-num_threads", "1"])
-        .output()
-        .expect("run LOSAT")
+        .run()
 }
 
 /// The counts (`ncbi2na`, `ncbi4na`) of the `[X_STATS] ARCHPACK ncbi2na=N ncbi4na=M` line of
 /// `stderr`; (0, 0) when it has none.
-fn archpack_counts(stderr: &[u8]) -> (u64, u64) {
+fn archpack_counts(stderr: &str) -> (u64, u64) {
     let count = |word: &str| word.parse::<u64>().expect("a count");
-    String::from_utf8_lossy(stderr)
+    stderr
         .lines()
         .find_map(|line| line.strip_prefix("[X_STATS] ARCHPACK ncbi2na="))
         .map_or((0, 0), |rest| {
@@ -64,23 +42,10 @@ fn archpack_counts(stderr: &[u8]) -> (u64, u64) {
         })
 }
 
-/// Letters of A, C, G and T from a fixed sequence (xorshift), `length` of them.
-fn letters(seed: u64, length: usize) -> Vec<u8> {
-    let mut state = seed;
-    (0..length)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            b"ACGT"[(state % 4) as usize]
-        })
-        .collect()
-}
-
 #[test]
 fn the_archive_does_not_depend_on_the_switch() {
-    let dir = temp_support::unique_dir("losat-archpack");
-    let long = letters(7, 403);
+    let dir = scratch("losat-archpack");
+    let long = random_bases(7, 403);
     let mut lower = long.clone();
     lower[100..161].make_ascii_lowercase();
     let mut ambiguous = long.clone();
@@ -100,7 +65,12 @@ fn the_archive_does_not_depend_on_the_switch() {
         ambiguous[at] = letter;
     }
     let mut queries: Vec<(String, Vec<u8>)> = (1..=9)
-        .map(|length| (format!("short{length}"), letters(length as u64, length)))
+        .map(|length| {
+            (
+                format!("short{length}"),
+                random_bases(length as u64, length),
+            )
+        })
         .collect();
     queries.push(("short_n".to_string(), b"ACGNT".to_vec()));
     queries.push(("long".to_string(), long.clone()));
@@ -109,15 +79,15 @@ fn the_archive_does_not_depend_on_the_switch() {
     let subjects = [
         (
             "s_long",
-            [letters(3, 50), long.clone(), letters(5, 51)].concat(),
+            [random_bases(3, 50), long.clone(), random_bases(5, 51)].concat(),
         ),
         ("s_lower", lower),
         ("s_ambiguous", ambiguous),
     ];
     let query = dir.join("q.fa");
     let subject = dir.join("s.fa");
-    write_fasta(&query, &queries);
-    write_fasta(&subject, &subjects);
+    write_fasta(query.clone(), &queries, 60);
+    write_fasta(subject.clone(), &subjects, 60);
     let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
     for program in ["blastn", "tblastx"] {
         let strategy_on = dir.join(format!("{program}-on.asn"));
@@ -133,17 +103,13 @@ fn the_archive_does_not_depend_on_the_switch() {
         ];
         let args_on = [&args[..], &[strategy_on.to_str().unwrap()]].concat();
         let args_off = [&args[..], &[strategy_off.to_str().unwrap()]].concat();
-        let on = losat(&args_on, &[]);
-        let off = losat(&args_off, &[OFF]);
-        assert!(
-            on.status.success(),
-            "{program}: {}",
-            String::from_utf8_lossy(&on.stderr)
-        );
-        let archive = String::from_utf8_lossy(&on.stdout);
+        let on = archive_run(&args_on, &[]);
+        let off = archive_run(&args_off, &[OFF]);
+        assert_eq!(on.code, Some(0), "{program}: {}", on.stderr);
+        let archive = on.text();
         assert!(archive.contains("ncbi2na '"), "{program}: no ncbi2na");
         assert!(archive.contains("ncbi4na '"), "{program}: no ncbi4na");
-        assert_eq!(on.status.code(), off.status.code(), "{program}");
+        assert_eq!(on.code, off.code, "{program}");
         assert!(on.stdout == off.stdout, "{program}: the archive differs");
         assert_eq!(on.stderr, off.stderr, "{program}");
         let strategy = std::fs::read(&strategy_on).expect("read the strategy file");
@@ -161,7 +127,7 @@ fn the_archive_does_not_depend_on_the_switch() {
             "{program}: the strategy file differs"
         );
         if cfg!(feature = "xstats") {
-            let (ncbi2na, ncbi4na) = archpack_counts(&losat(&args_on, &[STATS]).stderr);
+            let (ncbi2na, ncbi4na) = archpack_counts(&archive_run(&args_on, &[STATS]).stderr);
             assert!(
                 ncbi2na > 0,
                 "{program}: the default packed no letter by four"
@@ -170,7 +136,7 @@ fn the_archive_does_not_depend_on_the_switch() {
                 ncbi4na > 0,
                 "{program}: the default packed no letter through the table"
             );
-            let counts_off = archpack_counts(&losat(&args_off, &[STATS, OFF]).stderr);
+            let counts_off = archpack_counts(&archive_run(&args_off, &[STATS, OFF]).stderr);
             assert_eq!(
                 counts_off,
                 (0, 0),

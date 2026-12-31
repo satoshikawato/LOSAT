@@ -6,38 +6,23 @@
 //! change). That the bytes equal NCBI's is the business of the probe (`ncbi-parity` O2a) and the
 //! fixtures.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use crate::support::{fasta, losat, LosatCommand, Run};
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta/outfmt0")
-        .join(name)
-}
-
-fn run(query: &str, subject: &str, extra: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
+fn run(query: &str, subject: &str, extra: &[&str]) -> Run {
+    losat()
         .arg("blastn")
-        .args(["-query"])
-        .arg(fasta(query))
-        .args(["-subject"])
-        .arg(fasta(subject))
+        .query(fasta("outfmt0").join(query))
+        .subject(fasta("outfmt0").join(subject))
         .args(["-outfmt", "6"])
-        .args(extra);
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.output().expect("LOSAT starts")
+        .args(extra)
+        .run()
 }
 
-fn lines(output: &Output) -> Vec<String> {
+fn lines(output: &Run) -> Vec<String> {
     assert!(
-        output.status.success() && output.stderr.is_empty(),
+        output.code == Some(0) && output.stderr.is_empty(),
         "{}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr
     );
     String::from_utf8(output.stdout.clone())
         .unwrap()
@@ -61,7 +46,7 @@ const CASES: [(&str, &str); 2] = [
 fn an_unknown_strand_is_ncbis_argument_error() {
     for value in ["foo", "PLUS", "Both", "", "1"] {
         let output = run(CASES[0].0, CASES[0].1, &["-strand", value]);
-        assert_eq!(output.status.code(), Some(1), "-strand {value:?}");
+        assert_eq!(output.code, Some(1), "-strand {value:?}");
         assert!(output.stdout.is_empty(), "-strand {value:?}");
         assert!(!output.stderr.is_empty(), "-strand {value:?}");
     }

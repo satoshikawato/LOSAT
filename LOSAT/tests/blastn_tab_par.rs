@@ -35,26 +35,25 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-mod reach_support;
 mod short_btd_support;
-mod temp_support;
-use reach_support::Reach;
 use short_btd_support::{short_btd_warnings, SHORT_BTD};
-use temp_support::{home_and_worker_log, RunFiles};
+
+use crate::support::nucl::{genome, reverse_complement};
+use crate::support::temp::empty_home;
+use crate::support::{
+    crate_dir, fasta, losat, scratch, test_file, unique_dir, write_fasta, LosatCommand, Reach,
+    TempPath,
+};
 
 const OFF: (&str, &str) = ("LOSAT_X_BNTABPAR", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A query file removed when dropped: pieces of LC738874 of 300 to 2,700 letters, every fifth
+/// A query file and its directory: pieces of LC738874 of 300 to 2,700 letters, every fifth
 /// reverse-complemented.
-struct Queries(PathBuf);
+struct Queries {
+    path: PathBuf,
+    _dir: TempPath,
+}
 
 impl Queries {
     /// 60 pieces.
@@ -65,55 +64,26 @@ impl Queries {
     /// `count` pieces `piece_<i>`, the `i`-th from letter `i * 4,513` (modulo the genome's length
     /// less 3,000) on.
     fn of(count: usize) -> Queries {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let letters: Vec<u8> = std::fs::read(fasta("LC738874.fasta"))
-            .expect("read FASTA")
-            .split(|&byte| byte == b'\n')
-            .skip(1)
-            .flat_map(|line| line.iter().copied().filter(|b| !b.is_ascii_whitespace()))
-            .collect();
-        let mut text = String::new();
-        for i in 0..count {
-            let start = (i * 4_513) % (letters.len() - 3_000);
-            let len = 300 + (i * 977) % 2_400;
-            let mut piece = letters[start..start + len].to_vec();
-            if i % 5 == 4 {
-                piece.reverse();
-                for base in piece.iter_mut() {
-                    *base = match base.to_ascii_uppercase() {
-                        b'A' => b'T',
-                        b'C' => b'G',
-                        b'G' => b'C',
-                        b'T' => b'A',
-                        other => other,
-                    };
+        let letters = genome("LC738874.fasta");
+        let records: Vec<(String, Vec<u8>)> = (0..count)
+            .map(|i| {
+                let start = (i * 4_513) % (letters.len() - 3_000);
+                let len = 300 + (i * 977) % 2_400;
+                let mut piece = letters[start..start + len].to_vec();
+                if i % 5 == 4 {
+                    piece = reverse_complement(&piece.to_ascii_uppercase());
                 }
-            }
-            text.push_str(&format!(">piece_{i} LC738874 {start}+{len}\n"));
-            for line in piece.chunks(70) {
-                text.push_str(std::str::from_utf8(line).unwrap());
-                text.push('\n');
-            }
-        }
-        let path = std::env::temp_dir().join(format!(
-            "losat_bntabpar_{}_{}.fa",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::write(&path, text).expect("write queries");
-        Queries(path)
+                (format!("piece_{i} LC738874 {start}+{len}"), piece)
+            })
+            .collect();
+        let dir = scratch("losat_bntabpar");
+        let path = write_fasta(dir.join("queries.fa"), &records, 70);
+        Queries { path, _dir: dir }
     }
 }
 
-impl Drop for Queries {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// The report of `blastn -task <task> -outfmt <outfmt>` of the queries against LC738874, with no
-/// `LOSAT_*` variable of the caller but `switches` (`LOSAT_BLASTX_WORKER_LOG` stays: a binary built
-/// with the `blastx-worker-probe` feature needs it at two threads or more).
+/// The report of `blastn -task <task> -outfmt <outfmt>` of the queries against LC738874, with the
+/// variables `switches`.
 fn blastn(
     queries: &Queries,
     task: &str,
@@ -121,33 +91,16 @@ fn blastn(
     threads: u32,
     switches: &[(&str, &str)],
 ) -> Vec<u8> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    losat()
         .arg("blastn")
         .args(["-task", task])
-        .arg("-query")
-        .arg(&queries.0)
-        .arg("-subject")
-        .arg(fasta("LC738874.fasta"))
+        .query(&queries.path)
+        .subject(fasta("LC738874.fasta"))
         .args(["-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{task} outfmt {outfmt} threads {threads} {switches:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
+        .threads(threads)
+        .vars(switches)
+        .ok()
+        .stdout
 }
 
 #[test]
@@ -156,8 +109,7 @@ fn tabular_rows_do_not_depend_on_the_switch() {
     for task in ["megablast", "blastn"] {
         for outfmt in ["6", "7"] {
             for threads in [1u32, 4, 8, 16] {
-                let reach =
-                    reach_support::Reach::new(&format!("bntabpar-{task}-{outfmt}-{threads}"));
+                let reach = Reach::new(&format!("bntabpar-{task}-{outfmt}-{threads}"));
                 let default = blastn(&queries, task, outfmt, threads, &[reach.var()]);
                 let off = blastn(&queries, task, outfmt, threads, &[OFF]);
                 let rows = default
@@ -193,46 +145,32 @@ struct Streams {
     codes: (Option<i32>, Option<i32>),
 }
 
-/// The command `losat <words> -num_threads <threads>` in `dir` with the variables `envs`, without
-/// the caller's `LOSAT_*` and `NCBI*` variables and those that change a search or its reads
-/// (`BATCH_SIZE`, `BLASTDB`, `CHUNK_SIZE`, `OVERLAP_CHUNK_SIZE`, `PRE_FETCH_SEQS_LIMIT`), with an
-/// empty home and a worker log of its own (`home_and_worker_log`: a binary built with the
-/// `blastx-worker-probe` feature needs one at two threads or more), which the caller keeps until
-/// the run has ended.
-fn losat(dir: &Path, words: &[&str], threads: usize, envs: &[(&str, &str)]) -> (Command, RunFiles) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                &*text,
-                "BATCH_SIZE"
-                    | "BLASTDB"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
+/// The command `losat <words> -num_threads <threads>` in `dir` with the variables `envs` and an
+/// empty home, which the caller keeps until the run has ended.
+fn command_in(
+    dir: &Path,
+    words: &[&str],
+    threads: usize,
+    envs: &[(&str, &str)],
+) -> (Command, TempPath) {
+    let mut command = losat();
     command
         .current_dir(dir)
         .args(words)
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .stdin(Stdio::null());
-    let files = home_and_worker_log(&mut command, "bntabpar");
-    command.envs(envs.iter().copied());
-    (command, files)
+    let home = unique_dir("bntabpar_home");
+    empty_home(&mut command, &home);
+    command.vars(envs);
+    (command, home)
 }
 
-/// The `Streams` of `losat(dir, words, threads, envs)`.
+/// The `Streams` of `command_in(dir, words, threads, envs)`.
 fn run(dir: &Path, words: &[&str], threads: usize, envs: &[(&str, &str)]) -> Streams {
-    let (mut command, files) = losat(dir, words, threads, envs);
+    let (mut command, home) = command_in(dir, words, threads, envs);
     let apart = command.output().expect("run LOSAT");
-    drop(files);
-    let (mut command, files) = losat(dir, words, threads, envs);
+    drop(home);
+    let (mut command, home) = command_in(dir, words, threads, envs);
     let (mut reader, writer) = std::io::pipe().expect("pipe");
     command
         .stdout(Stdio::from(writer.try_clone().expect("pipe")))
@@ -245,7 +183,7 @@ fn run(dir: &Path, words: &[&str], threads: usize, envs: &[(&str, &str)]) -> Str
         .read_to_end(&mut merged)
         .expect("read the merged streams");
     let code = child.wait().expect("wait for LOSAT").code();
-    drop(files);
+    drop(home);
     Streams {
         stdout: apart.stdout,
         stderr: apart.stderr,
@@ -329,7 +267,7 @@ fn field_lists(
     subject: &Path,
     queries: std::ops::RangeInclusive<usize>,
 ) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = crate_dir();
     let query = query.to_str().expect("UTF-8 path");
     let subject = subject.to_str().expect("UTF-8 path");
     for outfmt in FIELD_LISTS {
@@ -400,7 +338,7 @@ fn field_lists_of_many_queries_do_not_depend_on_the_switch() {
     let queries = Queries::of(120);
     field_lists(
         "120 pieces against LC738874",
-        &queries.0,
+        &queries.path,
         &fasta("LC738874.fasta"),
         100..=120,
     );
@@ -412,7 +350,7 @@ fn field_lists_of_one_query_of_many_subjects_do_not_depend_on_the_switch() {
     field_lists(
         "LC738874 against 120 pieces",
         &fasta("LC738874.fasta"),
-        &pieces.0,
+        &pieces.path,
         1..=1,
     );
 }
@@ -462,7 +400,7 @@ const TAXONOMY_DATABASES: [(&str, &[&str], &[&str], &[&str]); 4] = [
 /// found; a taxonomy text is no fallback), `=0` neither.
 #[test]
 fn taxonomy_texts_do_not_depend_on_the_switch() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let dir = test_file("db_search");
     for (taxdb, shown, not_shown, texts) in TAXONOMY_DATABASES {
         let blastdb = format!("../seqdb/taxdb/{taxdb}");
         for prefetch in [None, Some("0")] {

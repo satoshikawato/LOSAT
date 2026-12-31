@@ -9,11 +9,14 @@
 //! PS10a (2026-11-21; README.md of the directory) and subsequent PS10/PS14 rows. NCBI is not run
 //! here. Then `losat rpsblast` on databases that `losat makeprofiledb` built gives NCBI rpsblast's
 //! bytes on NCBI makeprofiledb's databases (`rps/`).
+//! Every row runs through the library API too (`losat::api::run_makeprofiledb`, by
+//! `examples/library_command_line`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::library_examples::example_binary;
 use crate::lmdb_pages::{host_lmdb_page, losat_lmdb_line, ncbi_lmdb_line, recorded_page_size};
 use crate::ncbi_windows_paths::text_file_as_on_linux_or_marked;
 
@@ -69,7 +72,7 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 /// The bytes of a file that holds the build's date with the date replaced by `<DATE>`: in a
 /// `.pin` file the date's 4-byte length and its bytes with their padding (`Nov 21, 2026  5:07
 /// AM`), in a `.pal` file the `MM/DD/YYYY hh:mm:ss` of its first line; `None` for another file.
-fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
     const MONTHS: [&[u8]; 12] = [
         b"Jan ", b"Feb ", b"Mar ", b"Apr ", b"May ", b"Jun ", b"Jul ", b"Aug ", b"Sep ", b"Oct ",
         b"Nov ", b"Dec ",
@@ -238,11 +241,21 @@ fn files_below(dir: &Path) -> Vec<String> {
 /// What a run gave: stdout, stderr, exit status, and the files it made (`path\tsize\tdigest`).
 type Run = (Vec<u8>, Vec<u8>, i32, String);
 
+/// The command line's binary.
+fn losat() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_losat"))
+}
+
 /// The run of `losat makeprofiledb words` in a fresh copy of `in/`, in the directory `dir`.
 fn run(dir: &Path, words: &[String]) -> Run {
+    run_by(losat(), dir, words)
+}
+
+/// `run` by `binary` (`losat`, or the library's example).
+fn run_by(binary: &Path, dir: &Path, words: &[String]) -> Run {
     let _ = fs::remove_dir_all(dir);
     copy_tree(&fixtures().join("in"), &dir.join("in"));
-    let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), dir)
+    let output = command(binary, dir)
         .arg("makeprofiledb")
         .args(words)
         .stdin(Stdio::null())
@@ -322,8 +335,10 @@ fn makeprofiledb_s_lmdb_files_record_the_host_s_page_size() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn makeprofiledb_gives_ncbis_bytes() {
+/// The rows whose run by `binary` differs from NCBI's (`library`: the example, which ends every
+/// failure with exit status 1).
+fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
+    let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
     for (name, words) in cases() {
         // D36 uses a 248-byte basename so `.freq` (253 B) fits Unix `NAME_MAX` (255) while
@@ -333,9 +348,12 @@ fn makeprofiledb_gives_ncbis_bytes() {
         if cfg!(windows) && name == "D36" {
             continue;
         }
-        let dir = scratch(&name);
-        let got = run(&dir, &words);
-        let want = expected(&name);
+        let dir = scratch(&format!("{tag}-{name}"));
+        let got = run_by(binary, &dir, &words);
+        let mut want = expected(&name);
+        if library {
+            want.2 = i32::from(want.2 != 0);
+        }
         if got != want {
             let text = |bytes: &[u8]| {
                 String::from_utf8_lossy(bytes)
@@ -360,7 +378,22 @@ fn makeprofiledb_gives_ncbis_bytes() {
             let _ = fs::remove_dir_all(&dir);
         }
     }
+    differ
+}
+
+#[test]
+fn makeprofiledb_gives_ncbis_bytes() {
+    let differ = rows_that_differ(losat(), false);
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
+}
+
+#[test]
+fn makeprofiledb_through_the_library_gives_the_command_line_s_bytes() {
+    let differ = rows_that_differ(&example_binary("library_command_line"), true);
+    assert!(
+        differ.is_empty(),
+        "rows that differ through the library: {differ:?}"
+    );
 }
 
 // `in/l_QR*.lst` (row PS10d): queries in a nucleotide coding with fewer bytes than NCBI's

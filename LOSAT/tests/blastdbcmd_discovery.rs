@@ -13,6 +13,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ncbi_windows_paths::canonical;
 
+mod short_btd_support;
+use short_btd_support::expected_short_btd;
+
 fn run_dir() -> PathBuf {
     canonical(
         &Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -361,7 +364,10 @@ fn taxonomy_metadata_and_lists_are_ncbi_s_bytes() {
         );
         assert_eq!(
             String::from_utf8_lossy(&stderr),
-            String::from_utf8_lossy(&expected(&format!("{id}.stderr"))),
+            String::from_utf8_lossy(&expected_short_btd(
+                &expected(&format!("{id}.stderr")),
+                &stderr
+            )),
             "{id} {words:?}: stderr"
         );
         assert_eq!(code, status, "{id} {words:?}: exit status");

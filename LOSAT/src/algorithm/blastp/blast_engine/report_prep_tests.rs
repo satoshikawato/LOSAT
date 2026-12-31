@@ -686,3 +686,40 @@ fn the_answers_records_and_reads_are_made_only_where_a_check_made_reads_or_answe
         (Some(0), None)
     );
 }
+
+// A call whose walks are all empty holds none of them (`Walks::Resting`), and reads them as the
+// empty walk, each answer's.
+#[test]
+fn resting_walks_hold_no_heap_piece() {
+    let walks = Walks::of(vec![Default::default(), Default::default()]);
+    assert!(matches!(walks, Walks::Resting(2)));
+    assert_eq!(walks.iter().count(), 2);
+    assert!(walks.of_answer(1).is_resting());
+}
+
+// Lists whose entries are all the resting value are held as their length (`Blanks`) and read back
+// as they were; any other entry holds the list.
+#[test]
+fn blank_lists_hold_their_length_only() {
+    let blank = Blanks::of(vec![Vec::<u8>::new(); 3]);
+    assert!(matches!(blank, Blanks::Blank(3)));
+    assert_eq!(blank.into_vec(), vec![Vec::<u8>::new(); 3]);
+    let held = Blanks::of(vec![0usize, 2, 0]);
+    assert!(matches!(held, Blanks::Held(_)));
+    assert_eq!(held.into_vec(), vec![0, 2, 0]);
+    assert!(matches!(Blanks::<usize>::of(Vec::new()), Blanks::Blank(0)));
+}
+
+// A call of one throw answer holds it in place (`FormatAnswers`), whichever it is.
+#[test]
+fn one_throw_answer_is_held_in_place() {
+    use crate::report::db_subject::{FormatAnswer, FormatAnswers, FormatThrow};
+    let one = FormatAnswers::one(FormatThrow::Unread);
+    assert_eq!(one.answers().len(), 1);
+    assert_eq!(one.answer_of(5), FormatAnswers::FIRST);
+    assert_eq!(one.run_throw(), FormatThrow::Unread);
+    assert_eq!(
+        one,
+        FormatAnswers::of_formats([FormatAnswer::from(FormatThrow::Unread)])
+    );
+}

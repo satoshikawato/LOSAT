@@ -109,7 +109,9 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     let mut seen = FoundShown::default();
     assert!(!seen.describes_any());
     // Nothing found nor described: the reports walk no hit list for found records.
+    // A result with such notes keeps none for its reports (`CallPrefetch::subject_seen`).
     assert!(!seen.numbered_from(0).shows_any());
+    assert!(FoundShown::default().kept_from(3).is_none());
     let disp = subject("gi|779|lcl|qd1");
     assert!(disp.display_other_id().is_some());
     seen.note_described(
@@ -192,6 +194,10 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         seen.numbered_from(0).shown_query(0, 7),
         Some(ShownQuery::Found(found)) if found.length() == 179
     ));
+    // Notes with something to show are kept whole.
+    let kept = seen.kept_from(2).unwrap();
+    assert_eq!(kept.1, 2);
+    assert_eq!(kept.0.of(0, 7).map(FoundBioseq::length), Some(179));
 }
 
 /// Line RG item X7-3 b-6b (probe `b6b/pr`): a display id that names a record of the span's scope
@@ -1604,6 +1610,7 @@ fn a_dropped_querys_row_reads_its_finds_letters() {
         id: Vec::new(),
         title: Vec::new(),
         letters: b"ABCDEFG".to_vec(),
+        taxids: Vec::new(),
     };
     let mut out = b"stale".to_vec();
     let mut row = |row: &[u8], first| {
@@ -1628,6 +1635,7 @@ fn a_runs_dropped_finds_are_set_once() {
                 id: Vec::new(),
                 title: title.to_vec(),
                 letters: Vec::new(),
+                taxids: Vec::new(),
             }),
             None,
         )
@@ -1682,6 +1690,7 @@ fn queries_that_share_a_local_id_keep_their_own_dropped_query() {
                 id: Vec::new(),
                 title: record.title.clone(),
                 letters: record.seq().to_vec(),
+                taxids: Vec::new(),
             };
             (
                 query,
@@ -6992,6 +7001,7 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
             id: Vec::new(),
             title: Vec::new(),
             letters: Vec::new(),
+            taxids: Vec::new(),
         }),
     );
     assert_eq!(
@@ -7083,6 +7093,7 @@ fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database(
             id: Vec::new(),
             title: Vec::new(),
             letters: Vec::new(),
+            taxids: Vec::new(),
         }),
         None,
     );
@@ -7406,6 +7417,7 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_a_catch_where_its_own_load_
             id: Vec::new(),
             title: Vec::new(),
             letters: Vec::new(),
+            taxids: Vec::new(),
         }),
         None,
     );

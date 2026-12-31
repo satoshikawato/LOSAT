@@ -812,6 +812,33 @@ impl XPvView<'_> {
     pub(crate) fn has_hits(self, lut_kmer: u64) -> bool {
         pv_test_shift(self.pv, lut_kmer as usize, self.bts)
     }
+
+    /// No NCBI counterpart (layout only): whether the vector has no element (and no word a hit).
+    #[inline(always)]
+    pub(crate) fn is_empty(self) -> bool {
+        self.pv.is_empty()
+    }
+
+    /// The first half of `has_hits` for the cells `cells`: the place in the vector of each one's
+    /// presence bit's element.
+    #[inline(always)]
+    pub(crate) fn elements<const N: usize>(self, cells: &[u32; N]) -> [u32; N] {
+        let mut elements = [0u32; N];
+        for (element, cell) in elements.iter_mut().zip(cells) {
+            *element = cell >> self.bts as u32;
+        }
+        elements
+    }
+
+    /// The second half of `has_hits` for a cell of the table: 1 when the presence bit is set. No
+    /// branch: the length of the vector is a power of two (4^n cells, 2^`bts` to an element), so
+    /// the mask changes no place inside it.
+    #[inline(always)]
+    pub(crate) fn hit(self, element: u32, cell: u32) -> u32 {
+        debug_assert!(self.pv.len().is_power_of_two() && (element as usize) < self.pv.len());
+        let bits = self.pv[element as usize & (self.pv.len() - 1)];
+        (bits >> (cell as usize & PV_ARRAY_MASK)) & 1
+    }
 }
 
 /// No NCBI counterpart (scheduling only): the depth of `XHeadFifo`.
@@ -876,14 +903,14 @@ impl TwoStageLookup {
     /// use; a prefetch accesses no memory architecturally, so any address is allowed.
     #[inline(always)]
     pub(crate) fn x_prefetch_heads(&self, index: u64, index2: Option<u64>) {
-        x_dc_csr::prefetch(
+        crate::utils::x_hint::prefetch(
             self.mb_lookup
                 .hashtable
                 .as_ptr()
                 .wrapping_add(index as usize),
         );
         if let (Some(index2), Some(disc)) = (index2, self.disc.as_ref()) {
-            x_dc_csr::prefetch(disc.hashtable2.as_ptr().wrapping_add(index2 as usize));
+            crate::utils::x_hint::prefetch(disc.hashtable2.as_ptr().wrapping_add(index2 as usize));
         }
     }
 
@@ -894,6 +921,18 @@ impl TwoStageLookup {
             pv: &self.mb_lookup.pv_array,
             bts: self.mb_lookup.pv_array_bts,
         }
+    }
+
+    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): the heads and links of both templates' chains.
+    #[inline(always)]
+    pub(crate) fn x_disc_chains<'a>(
+        &'a self,
+        disc: &'a DiscTemplates,
+    ) -> ([&'a [u32]; 2], [&'a [u32]; 2]) {
+        (
+            [&self.mb_lookup.hashtable, &disc.hashtable2],
+            [&self.mb_lookup.next_pos, &disc.next_pos2],
+        )
     }
 
     /// Check if a lut_word_length k-mer has any hits (O(1))
@@ -2272,9 +2311,9 @@ pub(crate) fn build_disc_mb_lookup_kept(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1081-1091
 // No NCBI counterpart: how `x_fill_mb_queued` queues the update above, by CPU. `Delay`
-// (x86_64, once `LOSAT_X_MBDELAY`) prefetches the cell of each word and applies the update
-// sixteen words later, in the same order; only where a prefetch instruction exists (without
-// one, on Wasm, the delay alone costs time). `Batch` (every other target, once
+// (`x_hint::X_HINT`: x86_64 and aarch64; once `LOSAT_X_MBDELAY`) prefetches the cell of each word
+// and applies the update sixteen words later, in the same order; only where a prefetch instruction
+// exists (without one, on Wasm, the delay alone costs time). `Batch` (every other target, once
 // `LOSAT_X_MBBATCH`) collects `X_MB_BATCH` words, reads their cells in one tight loop (so the
 // cache misses overlap), then applies the updates in the original order; it needs no prefetch
 // instruction.
@@ -2289,7 +2328,7 @@ enum XMbQueue {
 const X_MB_BATCH: usize = 64;
 
 fn x_mb_queue() -> XMbQueue {
-    if cfg!(target_arch = "x86_64") {
+    if crate::utils::x_hint::X_HINT {
         XMbQueue::Delay
     } else {
         XMbQueue::Batch(X_MB_BATCH)
@@ -2415,19 +2454,11 @@ fn x_fill_mb_queued<const H24: bool>(
                     let q_off_1 = (query_offset + (pos + 1 - lut_word_length) + 1) as u32;
                     match queue {
                         XMbQueue::Delay => {
-                            #[cfg(target_arch = "x86_64")]
-                            // SAFETY: `bucket` < table size (masked k-mer); a prefetch does not
-                            // fault.
-                            unsafe {
-                                core::arch::x86_64::_mm_prefetch(
-                                    if H24 {
-                                        x_mb_narrow::at(t.hashtable.as_ptr(), bucket)
-                                    } else {
-                                        t.hashtable.as_ptr().add(bucket) as *const i8
-                                    },
-                                    core::arch::x86_64::_MM_HINT_T0,
-                                );
-                            }
+                            crate::utils::x_hint::prefetch(if H24 {
+                                x_mb_narrow::at(t.hashtable.as_ptr(), bucket)
+                            } else {
+                                t.hashtable.as_ptr().wrapping_add(bucket) as *const i8
+                            });
 
                             let slot = x_ring_len % X_DELAY;
                             if x_ring_len >= X_DELAY {

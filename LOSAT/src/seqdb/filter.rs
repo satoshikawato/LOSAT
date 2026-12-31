@@ -766,7 +766,7 @@ impl LmdbEntry {
         tax_ids: &BTreeSet<i32>,
     ) -> Result<tax_files::TaxOids, SeqDbError> {
         let ntf_path = self.lookup_file("tf");
-        if !ntf_path.is_file() {
+        if !super::alias::exists(&ntf_path) {
             return Err(missing_file(&ntf_path));
         }
         let ntf_file = DbFile::open_existing(&ntf_path).map_err(lmdb_file_error)?;
@@ -1372,7 +1372,7 @@ pub(super) fn tax_ids_not_found(entries: &[LmdbEntry]) -> Vec<u8> {
 /// `tax_files::get_db_tax_ids`), with the errors of `LmdbEntry::tax_oids`.
 pub(super) fn lmdb_db_tax_ids(lmdb: &Path) -> Result<Vec<i32>, SeqDbError> {
     let ntf_path = lmdb_lookup_file(lmdb, "tf");
-    if !ntf_path.is_file() {
+    if !super::alias::exists(&ntf_path) {
         return Err(missing_file(&ntf_path));
     }
     let ntf_file = DbFile::open_existing(&ntf_path).map_err(lmdb_file_error)?;

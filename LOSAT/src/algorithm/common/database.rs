@@ -8268,7 +8268,7 @@ pub(crate) enum RankReads {
     /// reads by the traceback it does not model ([`check_reported_title`]; under a taxid list that
     /// applies, `-no_taxid_expansion`, the CLI test
     /// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run` and the
-    /// rows `db.runend.bp.nva.6s` and `db.runend.tx.nvw.6s` tell the two apart).
+    /// row `db.runend.bp.nva.6s` tell the two apart).
     Never,
     /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
     /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the

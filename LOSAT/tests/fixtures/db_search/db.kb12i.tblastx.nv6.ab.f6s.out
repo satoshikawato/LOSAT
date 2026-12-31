@@ -8,11 +8,11 @@ qb	pdb|1ABC| 	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	1.03e-87
 qb	pdb|1ABC| 	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	3.15e-38
 qb	pdb|1ABC| 	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	3.15e-38
 qb	pdb|1ABC| 	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	3.15e-38
-qb	gb|AAA00001.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	5.89e-53
-qb	gb|AAA00001.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	8.10e-49
-qb	gb|AAA00001.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	1.03e-47
-qb	gb|AAA00001.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	6.91e-47
-qb	gb|AAA00001.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	2.89e-40
-qb	gb|AAA00001.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	2.08e-15
-qb	gb|AAA00001.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	2.08e-15
-qb	gb|AAA00001.1|	pdb|1ABC| ;gb|AAA00001.1|;gb|AAA00002.1|	blank line	510	2.08e-15
+qb	gb|AAA00001|	gb|AAA00001|	own title of A	420	5.89e-53
+qb	gb|AAA00001|	gb|AAA00001|	own title of A	420	8.10e-49
+qb	gb|AAA00001|	gb|AAA00001|	own title of A	420	1.03e-47
+qb	gb|AAA00001|	gb|AAA00001|	own title of A	420	6.91e-47
+qb	gb|AAA00001|	gb|AAA00001|	own title of A	420	2.89e-40
+qb	gb|AAA00001|	gb|AAA00001|	own title of A	420	2.08e-15
+qb	gb|AAA00001|	gb|AAA00001|	own title of A	420	2.08e-15
+qb	gb|AAA00001|	gb|AAA00001|	own title of A	420	2.08e-15

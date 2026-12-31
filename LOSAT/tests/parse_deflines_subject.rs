@@ -1203,8 +1203,8 @@ fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
 // title (`tx.t3c.d.qgi.f1`). Line RG item X7-1 (PD-LOSAT-NCBI-DEFECTS 1.128): their outfmt 0 shows
 // the query in the sequence's place (NCBI BLAST+ 2.17.0, exit 0: BLASTX `Query_1 bxq coding query
 // in six frames`, `Length=1229` for the protein of 125 letters; TBLASTX the query's title; probes
-// `bx.qid.f0`, `tx.qid.f0` of `x71/probe2` and `x71/fix2/of0`; rows `db.x7.bx.qid.f0.reject`,
-// `db.x7.tx.qid.f0.reject` and their `qgi` rows hold NCBI's bytes before the first query's report).
+// `bx.qid.f0`, `tx.qid.f0` of `x71/probe2` and `x71/fix2/of0`; row `db.x7.bx.qid.f0.reject`
+// and its `qgi` row hold NCBI's bytes before the first query's report; TBLASTX writes the sequence's own record).
 // BLASTX writes its prolog before the search, as NCBI does, so its refusal follows it. TBLASTX writes
 // the report, whose hit is the database sequence itself: outfmt 0's section is that of NCBI's search
 // with `-parse_deflines` (rows `db.x7.pdf0.tx.*`), where the query's id is another.

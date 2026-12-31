@@ -21,7 +21,7 @@ Sequences producing significant alignments:                          (Bits)   Sc
 
 P01001.1 pair one                                                     371      1964   91%    2e-107  1  33%       
 fill1 filler1                                                         256      1339   67%    5e-73   1  32%       
-P01001                                                                130      1235   67%    6e-35   1  32%       
+P01001 pair two                                                       130      1235   67%    6e-35   1  32%       
 fill0 filler0                                                         221      1181   59%    1e-62   1  31%       
 
 

@@ -8853,7 +8853,7 @@ mod each_format_alone {
         assert!(archive.shows_one(&FoundWriter::SubjectArchive));
         assert!(archive.shows_shown());
         // Every program's pairwise report writes the find (`finds_of`, line RG item X7-3 PR-D:
-        // TBLASTX's `db.x73.tbx.own_lcl.mp2d.f0`, TBLASTN's `db.x73.tbn.own_lcl.mp2d.f0`, BLASTX's
+        // TBLASTX's `db.x73.tbx.own_lcl.mp1d.f0h`, TBLASTN's `db.x73.tbn.own_lcl.mp2d.f0`, BLASTX's
         // `db.x73.bx.own_lcl.mp2d.f0`), beside the others too; a writer that does not write the
         // find still refuses it beside them: TBLASTN's BLAST XML, whose rows do not read the found
         // query (`rows_read_found`), and its default table (`tabular_shows`).

@@ -40,13 +40,15 @@ fn tblastx_web_args_refuse_an_unknown_genetic_code() {
             let joined = format!("{flag}={id}");
             for words in [&[flag, id][..], &[joined.as_str()]] {
                 let error = parse_tblastx_args(words).unwrap_err();
-                assert!(
-                    error.starts_with(flag)
-                        && error.ends_with(&format!(" parse error: unsupported genetic code {id}")),
-                    "{error}"
+                assert_eq!(
+                    error,
+                    format!("{flag} parse error: unsupported genetic code {id}")
                 );
             }
         }
+        // The last one given counts, as before.
+        assert!(parse_tblastx_args(&[flag, "99", flag, "4"]).is_ok());
+        assert!(parse_tblastx_args(&[flag, "4", flag, "99"]).is_err());
         let joined = format!("{flag}=11");
         for words in [&[flag, "11"][..], &[joined.as_str()]] {
             let args = parse_tblastx_args(words).expect("genetic code 11");

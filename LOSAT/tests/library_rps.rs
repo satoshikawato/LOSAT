@@ -699,15 +699,15 @@ fn the_batches_child() {
         assert!(lines.contains("is not a valid seqid string"), "{lines}");
     }
 
-    // A sequence file that the search meets at its first hit there, in a later batch (of nq.fna's
-    // queries the last one alone hits that volume's profile below this E-value).
+    // A sequence file that the search meets at its first hit there, in a later batch (NCBI's rows
+    // db.rpstbn.3v.6: nq.fna's first query hits that volume's profile at 2.1, its second at 0.14).
     databases.remove("rps_mini3v.01.psq");
     let name = databases.name("rps_mini3v");
     check_later_failure(&Case::new("q40.faa", name.clone(), &[]));
     check_later_failure(&Case::new(
         "nq.fna",
         name,
-        &["-evalue", "0.01", "-comp_based_stats", "0"],
+        &["-evalue", "1", "-comp_based_stats", "0"],
     ));
 }
 

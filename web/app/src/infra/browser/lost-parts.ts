@@ -38,6 +38,7 @@ export async function askAgainForLostParts(): Promise<void> {
   };
 
   // Scripts, the scripts that these import, style sheets and fonts. What LOSAT fetches itself is asked again where it is fetched.
+  // (WebKit names no script that did not load here; it keeps no "not found" either.)
   if (typeof PerformanceObserver !== 'undefined') {
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries() as PerformanceResourceTiming[]) {

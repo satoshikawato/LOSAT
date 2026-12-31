@@ -163,7 +163,8 @@ for (const [name, sentence] of [
     site.instead.set(path, undefined);
     await page.goto(`${site.origin}/`);
     await expect(page.getByTestId('losat-unavailable')).toHaveText(sentence);
-    await expect.poll(() => page.evaluate(() => window.name)).toContain(path);
+    // Firefox and WebKit keep no "not found", and WebKit does not tell the page of a script that did not load: a reload is enough.
+    if (browserName === 'chromium') await expect.poll(() => page.evaluate(() => window.name)).toContain(path);
     const before = site.asked.filter((asked) => asked === path).length;
     // The load itself and the one question after it; Chromium answers a second load of the file from its cache.
     if (browserName === 'chromium') expect(before).toBe(2);

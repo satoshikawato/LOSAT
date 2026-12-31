@@ -41,7 +41,7 @@ use crate::algorithm::rpsblast::exercise_tests::SmallSearch;
 use crate::read_trace_tests::Trace;
 use crate::seqdb::exercise_tests::{
     exercise, file_gis, header_records, read_isams, read_lists, read_lmdb_files, read_pigs,
-    read_sqlite, read_taxdb, read_tx, sqlite_taxids, string_keys, IsamQueries, Tally,
+    read_sqlite, read_taxdb, read_tx, string_keys, IsamQueries, Tally, TREE_TAXIDS,
 };
 use crate::seqdb::gi_mask::exercise_tests::read_gi_masks;
 use crate::seqdb::rps::exercise_tests::{read_rps, Opened};
@@ -356,14 +356,11 @@ fn traced(read: impl Fn(&Path, &mut Trace) + Send + 'static) -> Reader {
     })
 }
 
-fn sqlite(name: &'static str) -> impl FnOnce(&Path) -> Reader {
-    move |_| {
-        let taxids = sqlite_taxids(name);
-        Box::new(move |dir| {
-            let bytes = std::fs::read(dir.join("taxsqlite").join(name)).unwrap();
-            usize::from(read_sqlite(&bytes, &taxids))
-        })
-    }
+fn sqlite(_: &Path) -> Reader {
+    Box::new(move |dir| {
+        let bytes = std::fs::read(dir.join("taxsqlite/tree.sqlite3")).unwrap();
+        usize::from(read_sqlite(&bytes, &TREE_TAXIDS))
+    })
 }
 
 /// The databases of `seqdb_volume`: volumes of both versions and types, mask columns, alias files
@@ -465,17 +462,10 @@ fn tax_fixtures(work: &Path) -> Vec<Fixture> {
         }),
         Fixture::new(
             work,
-            "sqlite_p512",
+            "sqlite_tree",
             "seqdb",
-            &["taxsqlite/p512.sqlite3"],
-            sqlite("p512.sqlite3"),
-        ),
-        Fixture::new(
-            work,
-            "sqlite_utf16",
-            "seqdb",
-            &["taxsqlite/utf16.sqlite3"],
-            sqlite("utf16.sqlite3"),
+            &["taxsqlite/tree.sqlite3"],
+            sqlite,
         ),
     ]
 }

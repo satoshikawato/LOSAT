@@ -752,8 +752,8 @@ fn tblastn_calls_of_a_pssm_are_as_alone() {
 // The text of a damaged taxonomy database, which NCBI writes once in a run, comes with every call
 // whose report looks a taxid up, as the one-shot entries write it, though the session holds the
 // files open: a wrong magic number, and a last entry that ends past the data file. So does the
-// warning of a taxid file for `-taxids` that is no database; one whose pages after the first
-// are damaged, which the opening reads the taxids from, ends the opening as it ends a call alone.
+// warning of a missing taxonomy file for `-taxids`; one that is no database, or whose pages after
+// the first are damaged, ends the opening as it ends a call alone.
 #[test]
 fn a_damaged_taxonomy_database_is_reported_by_every_call() {
     let test = "a_damaged_taxonomy_database_is_reported_by_every_call";
@@ -799,7 +799,7 @@ fn a_damaged_taxonomy_database_is_reported_by_every_call() {
         let database = globins(program);
         let queries = globin_queries(program);
         let one = Ask::Records(&queries[..1]);
-        std::fs::write(taxids, b"no database").unwrap();
+        let _ = std::fs::remove_file(taxids);
         let steps = assert_calls_as_alone(&search, text(&database), &[one, one], &["6"]);
         for step in steps {
             let written = step.diagnostics();
@@ -809,8 +809,10 @@ fn a_damaged_taxonomy_database_is_reported_by_every_call() {
                 step.what
             );
         }
-        std::fs::write(taxids, &damaged).unwrap();
-        assert_opening_fails_as_alone(&search, text(&database), one);
+        for file in [&b"no database"[..], &damaged] {
+            std::fs::write(taxids, file).unwrap();
+            assert_opening_fails_as_alone(&search, text(&database), one);
+        }
     }
 }
 

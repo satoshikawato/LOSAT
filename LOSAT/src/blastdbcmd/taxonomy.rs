@@ -6,7 +6,7 @@ use crate::wording::QUERY_OPTIONS_ERROR;
 use std::collections::BTreeSet;
 
 use crate::algorithm::common::database::TaxdbRun;
-use crate::blastinput::db_filter::{NO_TAXONOMY_WARNING, TAXONOMY_FILE};
+use crate::blastinput::db_filter::{taxonomy_refusal, NO_TAXONOMY_WARNING, TAXONOMY_FILE};
 use crate::ncbi_app::args::{arg_message, Args};
 use crate::ncbi_app::files::{input_lines, read_input_file, Cin, LineEnds, OutputFile};
 use crate::ncbi_str::{string_to_int, ALLOW_LEADING_SPACES, ALLOW_TRAILING_SPACES};
@@ -17,6 +17,7 @@ use crate::seqdb::tax_sqlite::{QueryReadFailure, TaxonomySqlite};
 use crate::seqdb::taxdb::{TaxLookup, TaxNames};
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
 use crate::utils::decimal::push_decimal;
+use crate::utils::os_bytes::path_of_bytes;
 
 use super::{database_error, refusal, Diag};
 
@@ -38,7 +39,7 @@ pub(super) struct Ended(pub i32);
 // DI-8 DECISIONS 10).
 /// The taxids of `-taxids` / `-taxidlist` (`-` reads `stdin`), with their descendants in the
 /// taxonomy file of the search path unless `-no_taxid_expansion`; NCBI's warning when that file
-/// is missing or not one NCBI reads goes to `diag`.
+/// is missing goes to `diag`, and so does the refusal of a file not of NCBI's form.
 pub(super) fn tax_id_list(
     args: &Args,
     path: &SearchPath,
@@ -72,26 +73,28 @@ pub(super) fn tax_id_list(
     let source = if args.given("no_taxid_expansion") {
         None
     } else {
-        match path
-            .resolve_file(TAXONOMY_FILE.as_bytes())
-            .map(|file| DbFile::open(&crate::utils::os_bytes::path_of_bytes(&file)))
-        {
-            Some(Ok(file)) => Some(file),
+        let file = path.resolve_file(TAXONOMY_FILE.as_bytes());
+        match file.map(|file| (DbFile::open(&path_of_bytes(&file)), file)) {
+            Some((Ok(source), file)) => Some((source, file)),
             _ => {
                 diag.post(NO_TAXONOMY_WARNING.trim_end_matches('\n'));
                 None
             }
         }
     };
+    let refused = |diag: &mut Diag, file: &[u8], reason: &str| {
+        Ended(diag.refuse(&taxonomy_refusal(file, reason).to_string()))
+    };
     let taxonomy = match &source {
-        Some(file) => match TaxonomySqlite::open(file) {
-            Ok(taxonomy) => Some(taxonomy),
-            // Every exception of NCBI's constructor, a read that SQLite fails included
+        Some((source, file)) => match TaxonomySqlite::open(source) {
+            Ok(taxonomy) => Some((taxonomy, file)),
+            // A read that SQLite fails is an exception of NCBI's constructor
             // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3).
-            Err(ReadError::Unreadable(_) | ReadError::Format(_)) => {
+            Err(ReadError::Unreadable(_)) => {
                 diag.post(NO_TAXONOMY_WARNING.trim_end_matches('\n'));
                 None
             }
+            Err(ReadError::Format(reason)) => return Err(refused(diag, file, &reason)),
         },
         None => None,
     };
@@ -106,27 +109,17 @@ pub(super) fn tax_id_list(
             )))));
         };
         tax_ids.insert(taxid);
-        if let Some(taxonomy) = &taxonomy {
-            let descendants = taxonomy.descendants(taxid).map_err(|error| {
-                // An error of SQLite's step (a read that fails, a damaged file): the statement's
-                // destructor posts it, then the step's exception ends the run; of the prepare (no
-                // table `TaxidInfo`): its exception alone (`tax_sqlite::QueryReadFailure`; review
-                // 1 of line WQA D18b, L3; line RL4 probes idxtext_dbcmd and tine1_idxempty: exit
-                // status 255).
-                if let Some(failure) = QueryReadFailure::of(&error) {
-                    if let Some(post) = failure.finalize_post("blastdbcmd") {
-                        diag.write_text(&post);
-                    }
-                    return Ended(database_error(diag, SeqDbError::Ncbi(failure.exception())));
+        if let Some((taxonomy, file)) = &taxonomy {
+            let descendants = taxonomy.descendants(taxid).map_err(|error| match error {
+                // The error of SQLite's step: the statement's destructor posts it, then the
+                // step's exception ends the run (`tax_sqlite::QueryReadFailure`; review 1 of line
+                // WQA D18b, L3).
+                ReadError::Unreadable(_) => {
+                    diag.write_text(&QueryReadFailure::finalize_post("blastdbcmd"));
+                    let step = SeqDbError::Ncbi(QueryReadFailure::step());
+                    Ended(database_error(diag, step))
                 }
-                let reason = match error {
-                    ReadError::Format(reason) => reason,
-                    ReadError::Unreadable(error) => error.to_string(),
-                };
-                Ended(diag.refuse(&refusal(&format!(
-                    "{TAXONOMY_FILE}: the descendants of taxid {taxid} are not readable \
-                     ({reason})"
-                ))))
+                ReadError::Format(reason) => refused(diag, file, &reason),
             })?;
             tax_ids.extend(descendants);
         }

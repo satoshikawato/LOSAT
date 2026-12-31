@@ -130,29 +130,11 @@ OIDs under one accession, `thr500`/`thr501` at the 500-duplicate sub-page thresh
 reference reader (`dump.py`) printed for them and the OID lists NCBI's `blastdbcmd -taxids` and
 `blastp -negative_taxids` selected for `tx` (`tx_oracle.txt`) and for the NCBI-distributed `18S_fungal_sequences`
 database (`18S_oracle.txt`; the database itself is not in the repository, the `#[ignore]` tests read it from
-`LOSAT_TEST_18S_DB`, with the dump files in `LOSAT_TEST_18S_EXPECTED`). `taxsqlite/*.sqlite3` are small databases made
-with Python's `sqlite3` from the schema text of NCBI's `taxonomy4blast.sqlite3` (`p512`: 3005 rows in 512-byte pages,
-`utf16`, `noindex`, `notable`, and `cycle` with a two-node parent cycle; `view`, `chain_loop`, `chain_cut`,
-`autovacuum_next`, `autovacuum_ptrmap` and `index_text` are files NCBI BLAST+ 2.17.0 was run on for the damaged-file
-tests, `view` being the taxfilter file with a view whose definition overflows, of which the tests change one byte,
-three (an index key's parent and rowid) or five (a payload size), or take the root page's byte out of a `sqlite_master`
-record (moving the 68 bytes after it);
-`index_text.blastdbcmd.err` is NCBI's standard error of `blastdbcmd -db tfe_n -taxids 7742 -outfmt %a` on `index_text`,
-which `tests/blastdbcmd_taxonomy_damaged.rs` compares; `root_real`, `root_nan` and `root_text_space` are the taxfilter
-file with the index's root page in `sqlite_master` stored as the real 3.999999999999995e127, as a real that is not a
-number, and as the text " 3" with the table's as the text "9", which NCBI BLAST+ 2.17.0 was run on, and
-`root_real.blastdbcmd.out` and `root_nan.blastdbcmd.err` are NCBI's standard output and error of
-`blastdbcmd -db tfe_n -taxids 7742 -outfmt '%a %T'` on the first two, which that test compares;
-`root_one_table`, `root_one_extra_table` and `root_one_extra_if_not_exists` are the taxfilter file with the root page
-of the table `TaxidInfo` in `sqlite_master` stored as the integer 1, and with an extra `sqlite_master` row on root page
-1 whose statement is `CREATE TABLE junk(x)` and `CREATE TABLE IF NOT EXISTS junk(x)`, on which the same command of
-NCBI BLAST+ 2.17.0 gave that standard error (the first two, exit status 1) and that standard output (the third);
-`root_one_null_sql` is the taxfilter file with the row of the table renamed `tmaker` (its statement still makes
-`TaxidInfo` on page 2) and an extra row of type `table` named `TaxidInfo` on root page 1 with a NULL `sql`, on which
-that command gave that standard output (line RL4 review probe rvnull1));
-their `.ref` files list, for every node,
-the count and FNV-1a digest of the descendants that NCBI's recursive query gave when run by SQLite (`notdb.bin` and
-`empty.bin` are not databases). `LOSAT_TEST_TAX_SQLITE` names the real file for the `#[ignore]` comparison, `LOSAT_TEST_TAX_SQLITE_EXPECTED` the file that
+`LOSAT_TEST_18S_DB`, with the dump files in `LOSAT_TEST_18S_EXPECTED`). `taxsqlite/tree.sqlite3` is a
+`taxonomy4blast.sqlite3` of NCBI's form with 1,500 rows (a root that is its own parent, a cycle of two taxids, a parent
+without a row), and `tree.ref` the descendants that NCBI's recursive query gives when SQLite runs it;
+`python3 -I tax_sqlite_ref.py --tree` makes both. The tests of other forms and of damage change bytes of that file.
+`LOSAT_TEST_TAX_SQLITE` names the real file for the `#[ignore]` comparison, `LOSAT_TEST_TAX_SQLITE_EXPECTED` the file that
 `tax_sqlite_ref.py` writes from it (Python's `sqlite3` running NCBI's query; the test itself starts no program).
 `lmdb/tx.{pin,psq,phr}` complete `tx` as a database (made from `tx.fa` with the taxid map `tx.map`; `tx_q.fa` holds
 one query per sequence): `src/seqdb/filter.rs` restricts it to each taxid set of `tx_oracle.txt` and compares the

@@ -498,9 +498,7 @@ fn a_call_after_a_stopped_one_is_as_alone() {
             assert_eq!(counts()[0], opened, "{case}: the database stays open");
             // A batch that is stopped ends the batches; the session goes on.
             let signal = StopSignal::new();
-            let mut batches = session
-                .batches(Queries::new(&query).stop(&signal))
-                .unwrap();
+            let mut batches = session.batches(Queries::new(&query).stop(&signal)).unwrap();
             signal.stop();
             assert_eq!(batches.next(), Some(Err(Error::Stopped)), "{case}");
             assert_eq!(batches.next(), None, "{case}");

@@ -1188,23 +1188,42 @@ impl BlastnDatabase {
 
     // No NCBI counterpart: `CIndexedDb_Old` never compares its index with the database
     // (PD-LOSAT-NCBI-DEFECTS #2679).
-    /// The OIDs in this database of each volume of the database `name`, in that database's order
-    /// (`None` for a volume that is not in this one); `None` where `name` opens no database, or
-    /// one of which this database holds no volume.
-    pub(super) fn oids_of_name(&self, name: &[u8]) -> Option<super::mb_index::NameOids> {
+    /// The volumes of the database `name`, in that database's order, each with its number of
+    /// sequences and its first OID in this database (`None` for a volume that is not in this one);
+    /// `None` where `name` opens no database, or one of which this database holds no volume.
+    pub(super) fn volumes_of_name(&self, name: &[u8]) -> Option<Vec<super::mb_index::Run>> {
+        use super::mb_index::Run;
         let path = self.db.search_path()?;
         let (paths, _) =
             crate::seqdb::SeqDb::volume_and_alias_paths(name, SeqType::Nucleotide, path).ok()?;
-        let oids: Vec<_> = paths
+        let held: Vec<_> = paths
             .iter()
             .map(|vol_name| {
                 let vol_name = crate::utils::os_bytes::path_of_bytes(vol_name);
                 let mut volumes = self.db.volumes().iter().zip(self.db.volume_ranges());
-                let (_, oids) = volumes.find(|(volume, _)| volume.base() == &*vol_name)?;
-                Some(oids.first()..oids.end())
+                volumes.find(|(volume, _)| volume.base() == &*vol_name)
             })
             .collect();
-        oids.iter().any(Option::is_some).then_some(oids)
+        if held.iter().all(Option::is_none) {
+            return None;
+        }
+        held.into_iter()
+            .zip(&paths)
+            .map(|(held, vol_name)| {
+                if let Some((_, oids)) = held {
+                    return Some(Run {
+                        start: Some(oids.first()),
+                        len: oids.len(),
+                    });
+                }
+                let vol_name = crate::utils::os_bytes::path_of_bytes(vol_name);
+                let volume = crate::seqdb::Volume::open(&vol_name, SeqType::Nucleotide).ok()?;
+                Some(Run {
+                    start: None,
+                    len: volume.num_oids(),
+                })
+            })
+            .collect()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:453-462

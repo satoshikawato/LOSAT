@@ -686,13 +686,20 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
     let long = made_sequences("c", 3, 1_200_000, 0x2545_f491_4f6c_dd1d);
     fasta("all.fa", &long);
     database("all.fa", "z/nt");
-    index("z/nt", "z/nt", &["-volsize", "1"]);
+    index("z/nt", "z/nt", &["-volsize", "2"]);
     assert!(dir.join("z/nt.02.idx").is_file() && !dir.join("z/nt.03.idx").exists());
     queries.extend(
         long.iter()
             .map(|(id, letters)| (format!("q{id}"), letters[200..600].to_string())),
     );
     fasta("q.fa", &queries);
+    // The same three sequences as a database of three volumes, `z/m`.
+    for (at, record) in long.iter().enumerate() {
+        fasta("part.fa", std::slice::from_ref(record));
+        database("part.fa", &format!("z/m.0{at}"));
+    }
+    fs::write(dir.join("z/m.nal"), "TITLE t\nDBLIST m.00 m.01 m.02\n").unwrap();
+    index("z/m", "z/m", &["-volsize", "2"]);
     let absolute = format!("{}/x/nt y/nt", dir.display());
     let relative_first = format!("x/nt {}/y/nt", dir.display());
     let other = "The MegaBLAST database index does not hold every sequence of the database in its \
@@ -700,7 +707,8 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
     let word_size = "MegaBLAST database index requires word size greater than 12. Database index \
                      will not be used.";
     let blanks = dir.to_string_lossy().contains(' ');
-    // (the value of -db, that of -index_name, more words, the hits, the warning)
+    let gap = "Index volume 0 not resolved.";
+    // (the value of -db, that of -index_name, more words, the hits, the message)
     type Row<'a> = (
         &'a str,
         Option<&'a str>,
@@ -708,7 +716,7 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
         usize,
         Option<&'a str>,
     );
-    let rows: [Row<'_>; 19] = [
+    let rows: [Row<'_>; 25] = [
         ("x/nt y/nt", None, &[], 6, None),
         ("y/nt x/nt", None, &[], 6, None),
         (&absolute, None, &[], 6, None),
@@ -720,9 +728,16 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
         ("x/nt2", None, &[], 4, None),
         ("z/nt", None, &[], 3, None),
         // One index named in parts, in any order; a part alone.
-        ("z/nt", Some("z/nt,,0,1 z/nt,,2,99"), &[], 3, None),
-        ("z/nt", Some("z/nt,,1,99 z/nt,,0,0"), &[], 3, None),
+        ("z/nt", Some("z/nt,,0,1 z/nt,,2,99"), &[], 3, Some(gap)),
+        ("z/nt", Some("z/nt,,1,99 z/nt,,0,0"), &[], 3, Some(gap)),
         ("z/nt", Some("z/nt,,0,1"), &[], 3, Some(other)),
+        // A part of a database with the index of the whole, or with its part of that index.
+        ("z/m.00", Some("z/m"), &[], 1, None),
+        ("z/m.01", Some("z/m"), &[], 1, None),
+        ("z/m.01", Some("z/m,,1,1"), &[], 1, Some(gap)),
+        ("z/m.01 z/m.02", Some("z/m,,1,2"), &[], 2, Some(gap)),
+        ("z/m.02 z/m.00", Some("z/m"), &[], 2, None),
+        ("z/m", None, &[], 3, None),
         ("x/nt2 y/nt2", None, &[], 6, Some(other)),
         ("x/nt y/noidx", None, &[], 6, Some(other)),
         ("x/nt y/nt", Some("x/nt"), &[], 6, Some(other)),
@@ -737,7 +752,7 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
             Some(word_size),
         ),
     ];
-    for (names, index_names, more, hits, warning) in rows {
+    for (names, index_names, more, hits, message) in rows {
         if blanks && names.contains(&*dir.to_string_lossy()) {
             continue;
         }
@@ -754,8 +769,12 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
         assert_eq!(rows, String::from_utf8_lossy(&without.stdout), "{words:?}");
         assert_eq!(rows.lines().count(), hits, "{words:?}: {rows}");
         let errors = String::from_utf8_lossy(&with.stderr);
-        match warning {
-            Some(warning) => assert!(errors.contains(warning), "{words:?}: {errors}"),
+        match message {
+            Some(message) => {
+                assert!(errors.contains(message), "{words:?}: {errors}");
+                let unused = errors.contains("will not be used");
+                assert_eq!(unused, message != gap, "{words:?}: {errors}");
+            }
             None => assert!(errors.is_empty(), "{words:?}: {errors}"),
         }
     }

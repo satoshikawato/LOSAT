@@ -259,12 +259,12 @@ impl Loaded {
     /// volumes in turn at the first search and throws its `could not load index` for that one
     /// (`LoadedIndex::load_failure`, which the search raises after the volumes before it).
     /// The volumes of an old-style index stand in the order of the sequences of `database`
-    /// ([`index_order`]), where NCBI's stand in that of the names. `Err`: LOSAT's refusal of an
+    /// ([`index_order`]), where NCBI's always stand in that of the names. `Err`: LOSAT's refusal of an
     /// old-style volume that LOSAT does not read as an index, or an index that is not used.
     fn into_index(self, database: &BlastnDatabase) -> Result<LoadedIndex, Unused> {
         let mut volumes: Vec<IndexedVolume> = Vec::with_capacity(self.volumes.len());
-        let mut places: Vec<Place> = Vec::new();
-        let mut name: Option<(Vec<u8>, Option<NameOids>)> = None;
+        let mut held: Vec<Option<Vec<Run>>> = Vec::new();
+        let mut name: Option<(Vec<u8>, Option<Vec<Run>>)> = None;
         let mut next_oid: u32 = 0;
         for entry in self.volumes {
             let n_oids = if !(entry.has_index && self.old_style) {
@@ -296,14 +296,14 @@ impl Loaded {
                             )))
                         }
                     };
-                let (_, oids) = match name.take().filter(|(base, _)| *base == entry.base) {
+                let (_, name_volumes) = match name.take().filter(|(base, _)| *base == entry.base) {
                     Some(same) => name.insert(same),
                     None => {
-                        let oids = database.oids_of_name(&entry.base);
-                        name.insert((entry.base, oids))
+                        let volumes = database.volumes_of_name(&entry.base);
+                        name.insert((entry.base, volumes))
                     }
                 };
-                places.push(Place::of(oids.as_deref(), volume.start..volume.stop));
+                held.push(runs_of(name_volumes.as_deref(), volume.start..volume.stop));
                 volume.stop.wrapping_sub(volume.start)
             };
             volumes.push(IndexedVolume {
@@ -315,7 +315,7 @@ impl Loaded {
             next_oid = next_oid.wrapping_add(n_oids);
         }
         if self.old_style {
-            let Some(order) = index_order(&places, database.num_oids()) else {
+            let Some(order) = index_order(&held, database.num_oids()) else {
                 return Err(Unused::OtherSequences);
             };
             let mut start_oid: u32 = 0;
@@ -335,71 +335,87 @@ impl Loaded {
     }
 }
 
-/// The OIDs in the searched database of each volume of another name's database, in that one's
-/// order; `None` for a volume that the searched database does not hold (`BlastnDatabase::oids_of_name`).
-pub(super) type NameOids = Vec<Option<Range<u32>>>;
-
-/// Where the sequences of an old-style index volume stand in the searched database.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Place {
-    /// Not known: the index does not have the name of a database whose volumes the searched one
-    /// holds, or it holds sequences past that database's last one.
-    Unknown,
-    /// Not one after another, or not all of them there.
-    Apart,
-    /// These OIDs.
-    At(Range<u32>),
+/// Sequences of the database that has an index's name, one after another: how many, and the OID of
+/// the first in the searched database (`None`: the searched one does not hold them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Run {
+    pub(super) start: Option<u32>,
+    pub(super) len: u32,
 }
 
-impl Place {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:291-327
-    /// The place of the sequences `held` (`StartSeq()..StopSeq()`: `makembindex` counts them through
-    /// all the volumes of an index) of the index that has the name of the database `oids`.
-    fn of(oids: Option<&[Option<Range<u32>>]>, held: Range<u32>) -> Self {
-        let Some(oids) = oids else {
-            return Place::Unknown;
-        };
-        let mut place: Option<Range<u32>> = None;
-        let mut first = 0;
-        for volume in oids {
-            let Some(volume) = volume else {
-                return Place::Apart;
+// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:208,354-368
+/// The sequences `held` of an old-style index volume (`StartSeq()..StopSeq()`, which `makembindex`
+/// counts through all the volumes of the index) as runs of the searched database; `volumes` are the
+/// volumes of the database that has the index's name (`BlastnDatabase::volumes_of_name`). `None`
+/// where they are not known: no such database, or sequences past its last one.
+fn runs_of(volumes: Option<&[Run]>, held: Range<u32>) -> Option<Vec<Run>> {
+    let (start, stop) = (u64::from(held.start), u64::from(held.end));
+    let mut runs: Vec<Run> = Vec::new();
+    let mut first = 0u64;
+    for volume in volumes? {
+        let next = first + u64::from(volume.len);
+        let (from, to) = (start.max(first), stop.min(next));
+        if from < to {
+            // Both lie within the volume.
+            let run = Run {
+                start: volume.start.map(|oid| oid + (from - first) as u32),
+                len: (to - from) as u32,
             };
-            let next = first + (volume.end - volume.start);
-            let (from, to) = (held.start.max(first), held.end.min(next));
-            if from < to {
-                let part = volume.start + (from - first)..volume.start + (to - first);
-                place = match place {
-                    None => Some(part),
-                    Some(before) if before.end == part.start => Some(before.start..part.end),
-                    Some(_) => return Place::Apart,
-                };
+            match runs.last_mut() {
+                Some(last) if run.start == last.start.map(|oid| oid + last.len) => {
+                    last.len += run.len;
+                }
+                _ => runs.push(run),
             }
-            first = next;
         }
-        if held.start > held.end || held.end > first {
-            return Place::Unknown;
-        }
-        Place::At(place.unwrap_or(0..0))
+        first = next;
     }
+    (start <= stop && stop <= first).then_some(runs)
 }
 
 // No NCBI counterpart: `CIndexedDb_Old` numbers the sequences of its volumes in the order of the
 // names typed and takes them for the database's (PD-LOSAT-NCBI-DEFECTS #2679).
-/// The order in which the volumes of an old-style index that stand at `places` hold the OIDs from
-/// 0 to `end` one after another, without a volume whose OIDs the ones before it hold; `None` where
-/// there is none. NCBI's order where a place is not known.
-fn index_order(places: &[Place], end: u32) -> Option<Vec<usize>> {
-    if places.contains(&Place::Unknown) {
-        return Some((0..places.len()).collect());
+/// The order in which the volumes of an old-style index, whose sequences are `volumes` (`runs_of`),
+/// give the OIDs from 0 to `end` their own sequences; `None` where there is none. NCBI's order
+/// stays where it does so, and where the sequences of a volume are not known. Else a volume without a
+/// sequence of the database, or whose OIDs the ones before it hold, is left out.
+fn index_order(volumes: &[Option<Vec<Run>>], end: u32) -> Option<Vec<usize>> {
+    let known: Option<Vec<&[Run]>> = volumes.iter().map(Option::as_deref).collect();
+    let as_named = || (0..volumes.len()).collect();
+    let Some(known) = known else {
+        return Some(as_named());
+    };
+    let mut next = 0u64;
+    let in_place = known.iter().copied().flatten().all(|run| {
+        let here = run.start.map(u64::from) == Some(next) || next >= u64::from(end);
+        next += u64::from(run.len);
+        here
+    });
+    if in_place && next >= u64::from(end) {
+        return Some(as_named());
     }
-    let mut spans = Vec::with_capacity(places.len());
-    for (at, place) in places.iter().enumerate() {
-        match place {
-            Place::At(oids) if oids.is_empty() => {}
-            Place::At(oids) => spans.push((oids.start, std::cmp::Reverse(oids.end), at)),
-            Place::Unknown | Place::Apart => return None,
+    let mut spans = Vec::with_capacity(known.len());
+    for (at, runs) in known.into_iter().enumerate() {
+        if runs.iter().all(|run| run.start.is_none()) {
+            continue;
         }
+        // Sequences that the database does not hold may follow only its last one.
+        let (start, len) = match *runs {
+            [Run {
+                start: Some(start),
+                len,
+            }] => (start, len),
+            [Run {
+                start: Some(start),
+                len,
+            }, Run { start: None, .. }]
+                if start + len == end =>
+            {
+                (start, len)
+            }
+            _ => return None,
+        };
+        spans.push((start, std::cmp::Reverse(start + len), at));
     }
     spans.sort_unstable();
     let mut next = 0;

@@ -906,8 +906,8 @@ pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
 /// `defline_set::compare` finds the same (`Sic::Yes`) with different `scope_keys` share the
 /// accession (`version_keys`) or the molecule and differ in the form: ids of one form match only
 /// where they are equal there (one accession with one version, one molecule with the same chains).
-/// But for two of one name alone under other types (`gb||N`, `emb||N`), which have no form: each
-/// query heads its own report (`PD-LOSAT-NCBI-DEFECTS #2558`).
+/// But for two of one name alone under other types (`gb||N`, `emb||N`), which have no form:
+/// `query_batch::HeldRule` tells whether each query heads its own report.
 pub(crate) fn match_form(id: &ParsedSeqId) -> u8 {
     match id {
         ParsedSeqId::Pdb(pdb) => {

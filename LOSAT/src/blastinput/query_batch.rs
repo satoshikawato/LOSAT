@@ -2340,7 +2340,7 @@ struct HeldIds {
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
 /// Which searched queries' Seq-ids match where NCBI's XML family formatter compares them, to head a
 /// result and to join it to the held report: the one test of the run's labels, joins, makers of held
-/// reports and refusals (`HeldIds`, `QueryScopes::held_ids_match`), chosen once for the run
+/// reports and refusals (`HeldIds`, `QueryBatches::held_ids_match`), chosen once for the run
 /// (`QueryScopes::with_held_by_match`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum HeldRule {
@@ -3474,19 +3474,6 @@ impl QueryScopes {
             false => HeldRule::OwnIds,
         };
         self
-    }
-
-    /// Whether the Seq-ids `a` and `b` of two searched queries match in the run's held reports
-    /// (`HeldRule`; `scopes`: the run's scopes, `None` without `-parse_deflines`, where each query's
-    /// local id is its own, by either rule).
-    pub(crate) fn held_ids_match(
-        scopes: Option<&Self>,
-        a: &crate::seqid::ParsedSeqId,
-        b: &crate::seqid::ParsedSeqId,
-    ) -> bool {
-        scopes
-            .map_or(HeldRule::default(), |scopes| scopes.held.rule)
-            .matches(a, b)
     }
 
     /// Whether the batch of several searched queries that starts at the run's searched query
@@ -4750,6 +4737,20 @@ impl QueryBatches {
             .get(after)
             .map_or(self.input_done, |&(input, _)| input);
         self.start_of(query).0..end
+    }
+
+    /// Whether the Seq-ids `a` and `b` of two searched queries match in the run's held reports
+    /// (`HeldRule`; without the run's scopes, no `-parse_deflines`, each query's local id is its
+    /// own by either rule).
+    pub(crate) fn held_ids_match(
+        &self,
+        a: &crate::seqid::ParsedSeqId,
+        b: &crate::seqid::ParsedSeqId,
+    ) -> bool {
+        self.query_scopes
+            .as_ref()
+            .map_or(HeldRule::default(), |scopes| scopes.held.rule)
+            .matches(a, b)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394

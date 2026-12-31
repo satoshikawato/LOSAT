@@ -7651,14 +7651,12 @@ fn held_report_maker(
     if query >= batches.searched_done {
         return None;
     }
-    use crate::blastinput::query_batch::QueryScopes;
-    let scopes = batches.query_scopes.as_ref();
     let id = held_query_id(searched.get(batches.held_lead(query))?);
     let after = batches.searched_span(query).end;
     let maker = searched
         .get(after..batches.searched_done.min(searched.len()))?
         .iter()
-        .position(|record| !QueryScopes::held_ids_match(scopes, &held_query_id(record), &id))?;
+        .position(|record| !batches.held_ids_match(&held_query_id(record), &id))?;
     Some(after + maker)
 }
 
@@ -7795,9 +7793,7 @@ fn refuse_rounds_join(
     span: std::ops::Range<usize>,
     program: &str,
 ) -> Result<()> {
-    use crate::blastinput::query_batch::QueryScopes;
-    let scopes = batches.query_scopes.as_ref();
-    let Some(next) = scopes.and(searched.get(span.end)) else {
+    let Some(next) = batches.query_scopes.as_ref().and(searched.get(span.end)) else {
         return Ok(());
     };
     if span.len() == 1 && batches.searched_span(span.end).len() == 1 {
@@ -7807,7 +7803,7 @@ fn refuse_rounds_join(
     let lead = batches.held_lead(span.end - 1);
     for query in [span.start, lead] {
         let id = held_query_id(&searched[query]);
-        if QueryScopes::held_ids_match(scopes, &id, &next_id) {
+        if batches.held_ids_match(&id, &next_id) {
             let mut label = Vec::new();
             crate::seqid::label::fasta(&id, &mut label);
             anyhow::bail!(

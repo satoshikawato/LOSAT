@@ -4388,11 +4388,7 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
     assert_eq!(held_report_maker(&batches, &searched, 1), Some(2));
     // The id the view shows (the earlier record's best) is the next query's: it would join.
     let shown = searched[1].believed().unwrap().best.clone();
-    assert!(crate::blastinput::query_batch::QueryScopes::held_ids_match(
-        None,
-        &shown,
-        &held_query_id(&searched[2])
-    ));
+    assert!(batches.held_ids_match(&shown, &held_query_id(&searched[2])));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394

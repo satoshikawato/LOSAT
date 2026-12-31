@@ -1417,27 +1417,30 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
         pool: &'a SearchPool<'p>,
         batch_size: u32,
     ) -> Self {
+        let table = super::x_block_table(args);
         let acts = cfg!(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         )) && x_bp_lkp_ahead()
-            && match args.lookup_table_type {
+            && match table {
+                // rpsblast: no table of the queries.
+                None => false,
                 // The flat table's, of any search matrix (item SC2d-2), built ahead by the 4 B
                 // record fill only where the block search closes its blocks in their build
                 // (`x_cut_in_build`: LOSAT_X_BPCLUT and LOSAT_X_BPFFILL on); with either off each
                 // block builds its own table, by the count-and-fill builder at LOSAT_X_BPFFILL=0.
-                BlastpLookupTableType::CompressedAaLookupTable => {
+                Some(BlastpLookupTableType::CompressedAaLookupTable) => {
                     super::x_cut_in_build(args) && x_bp_lookup_spare(pool).is_some()
                 }
-                BlastpLookupTableType::AaLookupTable => x_bp_aa_spares(pool).is_some(),
+                Some(BlastpLookupTableType::AaLookupTable) => x_bp_aa_spares(pool).is_some(),
             };
-        if x_bp_lkp_ahead() {
+        if x_bp_lkp_ahead() && table.is_some() {
             crate::utils::xreach::x_reach!("LOSAT_X_BPLKPAHEAD", acts);
         }
         // EXPERIMENT (LOSAT_X_BPLKREUSE): where exact blastp's tables are not built ahead, each
         // block's build takes the vectors of the block before (`x_bp_aa_block_spare`).
         if x_bp_lkreuse()
-            && matches!(args.lookup_table_type, BlastpLookupTableType::AaLookupTable)
+            && table == Some(BlastpLookupTableType::AaLookupTable)
             && XAaSpares::x_applies()
         {
             crate::utils::xreach::x_reach!(

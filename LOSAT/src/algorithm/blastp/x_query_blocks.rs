@@ -376,9 +376,19 @@ use {
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the number of query letters of a block, or `None` (off). A
 /// strict-set value switch: the positive integer given, else 50,000; `None` for `0`.
 pub(crate) fn x_bp_qblock() -> Option<usize> {
+    x_qblock_or(50_000)
+}
+
+// No NCBI counterpart: reads the LOSAT_X_BPQBLOCK switch once; it does not change any value NCBI
+// computes.
+/// `x_bp_qblock` with `builtin` letters where the variable gives no number.
+pub(crate) fn x_qblock_or(builtin: usize) -> Option<usize> {
     use std::sync::OnceLock;
-    static N: OnceLock<Option<usize>> = OnceLock::new();
-    *N.get_or_init(|| crate::utils::xswitch::value("LOSAT_X_BPQBLOCK", 1..=usize::MAX, 50_000))
+    // 0: no number given (a number given is 1 or more).
+    static GIVEN: OnceLock<Option<usize>> = OnceLock::new();
+    GIVEN
+        .get_or_init(|| crate::utils::xswitch::value("LOSAT_X_BPQBLOCK", 1..=usize::MAX, 0))
+        .map(|given| if given == 0 { builtin } else { given })
 }
 
 // No NCBI counterpart: the reports the block search writes; it does not change any value NCBI

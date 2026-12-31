@@ -8670,7 +8670,7 @@ fn search_after_formatter(
                 // The blocks first (`x_resolve_block_mode`, as dev's `x_word_blocks`): a first
                 // block that holds every query leaves its table to the search of all queries
                 // before any check below (titles, definition lines) runs; a failed check returns.
-                let block_letters = super::x_query_blocks::x_bp_qblock().unwrap_or(usize::MAX);
+                let block_letters = x_block_letters(&args, batch_size).unwrap_or(usize::MAX);
                 let Some(block_mode) = x_resolve_block_mode(
                     &args,
                     &searched_queries,
@@ -9321,7 +9321,6 @@ fn x_query_block_plan(
         || args.window_size < 0
         || args.psi_pssm.is_some()
         || args.psi_search.is_some()
-        || args.rps_search.is_some()
         || args.ungapped
         || outputs.formats.is_empty()
         || batches.stop.is_some()
@@ -9461,7 +9460,7 @@ fn x_query_block_plan(
     // `ErrorAfterBatchReports`), in the block that holds it: `run_one_block` writes it as the
     // search of all queries does.
     let query_batches = query_input.batches(batch_size);
-    let blocks = x_batch_blocks(args, queries, &query_batches, true)?;
+    let blocks = x_batch_blocks(args, queries, &query_batches, batch_size, true)?;
     // Asked of a run of several blocks alone: it may read the taxids of the database.
     if let BlastpSubjectSource::Database(database) = subject_source {
         if kinds.contains(&XBlockReport::Xml2) && x_handed_on_loads(args, database) {
@@ -9969,6 +9968,30 @@ fn x_resolve_block_mode(
     Some(XBlockRunMode::Static(planned, words))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:177-190
+/// The lookup table that a block's search builds of its queries; `None` for rpsblast, which scans
+/// with the database's own table. The one question that every step which counts a block's words,
+/// closes a block on them or builds its table ahead asks.
+pub(super) fn x_block_table(args: &ResolvedBlastpArgs) -> Option<BlastpLookupTableType> {
+    args.rps_search.is_none().then_some(args.lookup_table_type)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:205-243
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the query letters of a block, `None` with the switch off. Without
+/// a number in the variable, rpsblast's blocks hold four query batches for each thread, as
+/// rpstblastn's windows do (`rpstblastn::search`): its threads take whole queries, so a block of
+/// blastp's size would leave most of them idle at its end.
+fn x_block_letters(args: &ResolvedBlastpArgs, batch_size: u32) -> Option<usize> {
+    if x_block_table(args).is_some() {
+        return super::x_query_blocks::x_bp_qblock();
+    }
+    super::x_query_blocks::x_qblock_or(
+        (batch_size as usize)
+            .saturating_mul(args.num_threads.max(1))
+            .saturating_mul(4),
+    )
+}
+
 // No NCBI counterpart: chooses LOSAT's blocks; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the blocks of whole batches of `queries` (the searched queries of
 /// `query_batches`, which are batches of the whole input) closed on their letters
@@ -9987,9 +10010,10 @@ fn x_batch_blocks(
     args: &ResolvedBlastpArgs,
     queries: &[FastaRecord],
     query_batches: &[seq_range::RangedBatch],
+    batch_size: u32,
     closed_in_build: bool,
 ) -> Option<Vec<std::ops::Range<usize>>> {
-    let block_letters = super::x_query_blocks::x_bp_qblock()?;
+    let block_letters = x_block_letters(args, batch_size)?;
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
     let blocks =
         super::x_query_blocks::x_query_blocks(query_batches, &lengths, block_letters, None)?;
@@ -10008,7 +10032,7 @@ fn x_batch_blocks(
 /// (`x_lookup_ahead::x_build_next_compressed_block`, the 4 B record fill), with no count of their
 /// words before.
 fn x_cut_in_build(args: &ResolvedBlastpArgs) -> bool {
-    args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable
+    x_block_table(args) == Some(BlastpLookupTableType::CompressedAaLookupTable)
         && x_bpclut_on()
         && x_bpffill_on()
 }
@@ -10054,7 +10078,7 @@ fn x_prelim_block_plan(
         let blocks = super::x_query_blocks::x_query_blocks(&query_batches, &lengths, 0, None)?;
         return (blocks.len() > 1).then_some(blocks);
     }
-    let blocks = x_batch_blocks(args, queries, &query_batches, false)?;
+    let blocks = x_batch_blocks(args, queries, &query_batches, batch_size, false)?;
     let (blocks, _) = x_word_blocks(args, queries, query_input, batch_size, &blocks, pool)?;
     (blocks.len() > 1).then_some(blocks)
 }
@@ -10167,6 +10191,10 @@ fn x_block_search_refuses_nothing(
     if crate::blastinput::app::check_diag_table_window(query_length, window, "BLASTP").is_err() {
         return false;
     }
+    // An RPS-BLAST query batch is never split.
+    if !split_steps::splits_batches(args) {
+        return true;
+    }
     let Ok(sizes) = protein_query_split_sizes(10000) else {
         return false;
     };
@@ -10231,7 +10259,11 @@ fn x_word_blocks(
     use crate::algorithm::tblastx::lookup::compressed::{
         CompressedWordCount, COMPRESSED_HITS_PER_BACKBONE_CELL,
     };
-    if args.lookup_table_type != BlastpLookupTableType::CompressedAaLookupTable {
+    let table = x_block_table(args);
+    if table.is_none() {
+        return Some((blocks.to_vec(), Vec::new()));
+    }
+    if table != Some(BlastpLookupTableType::CompressedAaLookupTable) {
         return Some(
             x_aa_word_blocks(args, queries, query_input, batch_size, pool)
                 .unwrap_or_else(|| (blocks.to_vec(), Vec::new())),
@@ -10458,7 +10490,7 @@ fn x_aa_one_block_splits(
     queries: &[FastaRecord],
     query_batches: &[seq_range::RangedBatch],
 ) -> bool {
-    if args.lookup_table_type != BlastpLookupTableType::AaLookupTable {
+    if x_block_table(args) != Some(BlastpLookupTableType::AaLookupTable) {
         return false;
     }
     let letters: u64 = queries.iter().map(|record| record.seq().len() as u64).sum();

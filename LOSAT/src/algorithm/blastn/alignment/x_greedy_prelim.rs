@@ -40,11 +40,23 @@
 //! (`greedy_gapped_alignment_internal`). The aligner reads the subject only below the chunk's
 //! length (`SeqPointer::right_of`, `left_of`), so the copy of the chunk gives the result of a copy
 //! that runs on to the subject's end.
+//!
+//! With LOSAT_X_BNMAPPED (`blast_engine/run.rs` `x_bn_mapped`) the copy is one of BLASTN's large
+//! per-subject buffers that `utils/x_mapped.rs` keeps: from 1 MiB on with 64-bit glibc it is a
+//! buffer of the pool `X_BYTES` (an idle one with its pages resident, or one glibc maps), and it
+//! is given to the pool when the chunk's gapped stage drops it, instead of leaving its space in
+//! the arena of the thread that made it: `XPool::give` keeps it while the bytes it touched are
+//! within the pool's idle bound (`LOSAT_X_POOLIDLE`; older idle buffers past the bound are freed)
+//! and frees it at once otherwise (with `LOSAT_X_POOLIDLE=0`, every one). Its bytes are written
+//! whole before they are read (`x_unpack_ncbi2na`, no zero pass), so what a pooled buffer
+//! held before is never read.
+//! With `=0`, below 1 MiB and with other allocators it is a `Vec` of its bytes, freed when dropped.
 
 use super::greedy::{greedy_gapped_alignment_internal, GreedyAlignScratch, FENCE_SENTRY};
 use super::x_fence;
 use super::{ContextQuery, SeqPointer};
 use crate::core::blast_encoding::COMPRESSION_RATIO;
+use crate::utils::x_mapped::XPool;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -88,23 +100,39 @@ const X_UNPACKED: [[u8; COMPRESSION_RATIO]; 256] = {
 
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_util.h:52-55
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:365-368
-/// Byte `i` of the result is the base that `NCBI2NA_UNPACK_BASE` takes from the packed byte at
-/// index `i` divided by 4 (rounded down), at position 3 minus the remainder of `i` divided by 4,
-/// for the first `len` bases (the remainder count in the last packed byte is not a base and is
-/// not copied).
-pub(crate) fn x_unpack_ncbi2na(packed: &[u8], len: usize) -> Vec<u8> {
+/// The first `len` bases of `packed`, one per byte: byte `i` is the base that `NCBI2NA_UNPACK_BASE`
+/// takes from the packed byte at index `i` divided by 4 (rounded down), at position 3 minus the
+/// remainder of `i` divided by 4 (of the last packed byte only the positions below `len`: its
+/// remainder count is read only where a hard range runs on into it). The buffer, of
+/// `4 * ceil(len / 4)` bytes, is reserved from `pool` (`XPool::reserve`), or is a `Vec` of exactly
+/// those bytes without one; the four bases of each packed byte are written into its room, which is
+/// not zeroed first, then it is cut to `len`.
+fn x_unpack_ncbi2na(packed: &[u8], len: usize, pool: Option<&XPool<u8>>) -> Vec<u8> {
     let bytes = len.div_ceil(COMPRESSION_RATIO);
+    let need = bytes * COMPRESSION_RATIO;
     assert!(
         packed.len() >= bytes,
         "packed subject shorter than its length"
     );
-    let mut unpacked = vec![0u8; bytes * COMPRESSION_RATIO];
-    for (bases, &byte) in unpacked
+    let mut unpacked = Vec::new();
+    match pool {
+        Some(pool) => pool.reserve(&mut unpacked, need),
+        None => unpacked.reserve_exact(need),
+    }
+    unpacked.clear();
+    for (bases, &byte) in unpacked.spare_capacity_mut()[..need]
         .chunks_exact_mut(COMPRESSION_RATIO)
         .zip(&packed[..bytes])
     {
-        bases.copy_from_slice(&X_UNPACKED[byte as usize]);
+        for (base, &b) in bases.iter_mut().zip(&X_UNPACKED[byte as usize]) {
+            base.write(b);
+        }
     }
+    // SAFETY: `unpacked` is empty, so its spare room starts at index 0, and the loop wrote every
+    // one of its first `need` bytes: `[..need]` (a slice of the room, which panics without
+    // `need` bytes of room) is `bytes` chunks of 4, each zipped with one of the `bytes` packed
+    // bytes (`packed[..bytes]`, checked above) and written whole from its 4-base row.
+    unsafe { unpacked.set_len(need) };
     unpacked.truncate(len);
     unpacked
 }
@@ -114,18 +142,43 @@ pub(crate) fn x_unpack_ncbi2na(packed: &[u8], len: usize) -> Vec<u8> {
 /// the chunk's first score-only call that meets a fence and shared by every call of that chunk: the
 /// owner's loop, its look-ahead helpers and its query group tasks on the pool (each with a scratch
 /// of its own). It belongs to the chunk's gapped stage (`prelim_subject::chunk_hsp_list`) and ends
-/// with it.
+/// with it. With a pool (LOSAT_X_BNMAPPED: `X_BYTES`; module doc) the copy's buffer is reserved from
+/// it (`XPool::reserve`: from 1 MiB on an idle buffer of the pool, or one glibc maps) and given back
+/// to it when the copy is dropped, after every call that borrowed it ended; without one it is a
+/// `Vec` of exactly its bytes, freed when dropped.
 pub(crate) struct XPrelimChunkCopy<'c> {
     packed: &'c [u8],
     copy: OnceLock<Vec<u8>>,
+    pool: Option<&'static XPool<u8>>,
 }
 
 impl<'c> XPrelimChunkCopy<'c> {
-    /// The chunk whose packed bases from its first byte are `packed`.
-    pub(crate) fn new(packed: &'c [u8]) -> Self {
+    /// The chunk whose packed bases from its first byte are `packed`; its copy, not made yet, takes
+    /// its buffer from `pool` and gives it back when it is dropped (`None`: a `Vec` of its bytes).
+    pub(crate) fn new(packed: &'c [u8], pool: Option<&'static XPool<u8>>) -> Self {
         Self {
             packed,
             copy: OnceLock::new(),
+            pool,
+        }
+    }
+
+    /// The copy of the chunk's first `len` bases, made on the first call (later calls return it as
+    /// it is).
+    fn x_made(&self, len: usize) -> &[u8] {
+        self.copy
+            .get_or_init(|| x_unpack_ncbi2na(self.packed, len, self.pool))
+    }
+}
+
+impl Drop for XPrelimChunkCopy<'_> {
+    /// Gives the copy, if one was made, to the pool (`XPool::give`): with 64-bit glibc a buffer of
+    /// 1 MiB or more is kept while the bytes it touched are within the pool's idle bound
+    /// (`LOSAT_X_POOLIDLE`) and freed at once otherwise (with `LOSAT_X_POOLIDLE=0`, every one); a
+    /// buffer below 1 MiB, or any buffer elsewhere, stays as it is, to be freed here.
+    fn drop(&mut self) {
+        if let (Some(pool), Some(mut copy)) = (self.pool, self.copy.take()) {
+            pool.give(&mut copy);
         }
     }
 }
@@ -163,9 +216,7 @@ impl XPrelimSubject {
             return None;
         }
         debug_assert_eq!(chunk_offset % COMPRESSION_RATIO, 0);
-        let unpacked = chunk
-            .copy
-            .get_or_init(|| x_unpack_ncbi2na(chunk.packed, subject_len));
+        let unpacked = chunk.x_made(subject_len);
         debug_assert_eq!(unpacked.len(), subject_len, "one copy per chunk");
         Some(unpacked)
     }

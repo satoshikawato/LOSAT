@@ -20,131 +20,35 @@
 //! `db.swgap.blastx.dbp.6std` (f101's bases x nestaa, frame +1), rpsblast `db.rps.mini.sw.nest.6`
 //! (nest x rps_mini; the rows are profile 101's).
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::manifest::{frozen_stdout, manifest_row, ManifestRow};
+use crate::support::rps::inflate_database;
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, losat, scratch};
 
 const OFF: (&str, &str) = ("LOSAT_X_SWINC", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// A row of a `db_search_manifest` TSV: program, `db` cell, query, extra arguments (their
-/// `NAME=VALUE` words are the run's environment), outfmt and exit status.
-struct Row {
-    row_id: String,
-    program: String,
-    db: String,
-    query: String,
-    extra: String,
-    outfmt: String,
-    rc: i32,
-}
-
-fn manifest_row(manifest: &str, row_id: &str) -> Row {
-    let text = std::fs::read_to_string(root().join("tests/db_search_manifest").join(manifest))
-        .unwrap_or_else(|error| panic!("read {manifest}: {error}"));
-    let line = text
-        .lines()
-        .find(|line| line.split('\t').next() == Some(row_id))
-        .unwrap_or_else(|| panic!("{row_id} not in {manifest}"));
-    let cells: Vec<&str> = line.split('\t').collect();
-    Row {
-        row_id: row_id.to_owned(),
-        program: cells[1].to_owned(),
-        db: cells[3].to_owned(),
-        query: cells[4].to_owned(),
-        extra: cells[5].to_owned(),
-        outfmt: cells[6].to_owned(),
-        rc: cells[7].parse().expect("rc"),
-    }
-}
-
-/// A directory of the test's own, removed when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(stem: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_redo_sw_inc_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).expect("create the directory");
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The profile database `NAME` of an `rps-gz:NAME` cell, inflated into `dir` (the `.gz` files of
-/// `tests/db_search/rps`, as `tests/db_search_fixtures.py` inflates them).
-fn inflate_rps(name: &str, dir: &Path) -> PathBuf {
-    let rps = root().join("tests/db_search/rps");
-    let prefix = format!("{name}.");
-    for entry in std::fs::read_dir(&rps).expect("read tests/db_search/rps") {
-        let file = entry
-            .expect("entry")
-            .file_name()
-            .into_string()
-            .expect("UTF-8 name");
-        if let Some(plain) = file
-            .strip_prefix(&prefix)
-            .and_then(|rest| rest.strip_suffix(".gz"))
-        {
-            let mut bytes = Vec::new();
-            flate2::read::GzDecoder::new(std::fs::File::open(rps.join(&file)).expect("open"))
-                .read_to_end(&mut bytes)
-                .expect("inflate");
-            std::fs::write(dir.join(format!("{name}.{plain}")), bytes).expect("write");
-        }
-    }
-    dir.join(name)
-}
-
 /// The exit status, stdout and stderr of the row's run at one thread with `env` as the only
 /// variables that choose a code path besides the row's own `NAME=VALUE` words. Paths are relative
 /// to LOSAT/, where the fixture tool runs both programs; no `.ncbirc` is in that directory.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: the build with `--all-features` needs it, and it selects
-/// nothing.
-fn run(row: &Row, db_dir: &Path, env: &[(&str, &str)]) -> (Option<i32>, Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
+fn run(row: &ManifestRow, db_dir: &Path, env: &[(&str, &str)]) -> (Option<i32>, Vec<u8>, String) {
+    let mut command = losat();
     let (row_env, args): (Vec<&str>, Vec<&str>) = row.extra.split_whitespace().partition(|word| {
         word.split_once('=').is_some_and(|(name, _)| {
             !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
         })
     });
     let db = match row.db.strip_prefix("rps-gz:") {
-        Some(name) => inflate_rps(name, db_dir).to_string_lossy().into_owned(),
+        Some(name) => inflate_database(name, db_dir)
+            .to_string_lossy()
+            .into_owned(),
         None => row.db.clone(),
     };
-    empty_home(&mut command, root());
+    empty_home(&mut command, crate_dir());
     let output = command
-        .current_dir(root())
-        .env_remove("BLASTDB")
+        .current_dir(crate_dir())
         .envs(row_env.iter().filter_map(|word| word.split_once('=')))
         .envs(env.iter().copied())
         .args([
@@ -160,13 +64,6 @@ fn run(row: &Row, db_dir: &Path, env: &[(&str, &str)]) -> (Option<i32>, Vec<u8>,
         .expect("run LOSAT");
     let stderr = String::from_utf8(output.stderr).expect("UTF-8 stderr");
     (output.status.code(), output.stdout, stderr)
-}
-
-/// The frozen NCBI stdout of a row in LOSAT's words (`losat::wording::losat_output_bytes`).
-fn frozen_stdout(row: &Row) -> Vec<u8> {
-    let ncbi = std::fs::read(root().join(format!("tests/fixtures/db_search/{}.out", row.row_id)))
-        .expect("read the frozen stdout");
-    losat::wording::losat_output_bytes(&ncbi).into_owned()
 }
 
 /// The counts of the `[X_STATS] SWINC scans=N cells=C full_cells=F` line.
@@ -188,10 +85,10 @@ fn swinc_counts(stderr: &str) -> Option<(u64, u64, u64)> {
 /// `=0` computes every cell and the default fewer.
 fn check(manifest: &str, row_id: &str) {
     let row = manifest_row(manifest, row_id);
-    let dir = TempDir::new(row_id);
+    let dir = scratch(&format!("losat_redo_sw_inc_{row_id}"));
     let frozen = frozen_stdout(&row);
-    let on = run(&row, &dir.0, &[STATS]);
-    let off = run(&row, &dir.0, &[STATS, OFF]);
+    let on = run(&row, &dir, &[STATS]);
+    let off = run(&row, &dir, &[STATS, OFF]);
     for (arm, (code, stdout, stderr)) in [("default", &on), ("=0", &off)] {
         assert_eq!(*code, Some(row.rc), "{row_id} {arm}: {stderr}");
         assert!(

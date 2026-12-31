@@ -14,6 +14,12 @@ use crate::api::local_blast::{FormatObserver, FormatOutput, HspIndex, OutputSink
 use crate::blastinput::fasta_reader::{read_all, FastaInputSource, FastaRecord, ReaderConfig};
 use crate::report::PairwiseHit;
 
+/// Whether the program writes every hit with its own record's values, also where the Seq-ids of
+/// two records meet (`docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md`).
+pub(super) fn shows_own_records(program: &str) -> bool {
+    matches!(program, "blastn" | "tblastx")
+}
+
 /// The sequence of the first record of a FASTA file in `LOSAT/tests/fasta`.
 pub(super) fn fixture_sequence(name: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -6171,8 +6171,8 @@ impl ParsedSubject {
     }
 
     /// The subject shown as itself alone: `record` is its ordinal id (a `-subject` record's
-    /// index), or that of the first of the copies of one record that it is one of
-    /// (`common::database::note_copies`).
+    /// index), or that of the first read of the copies of one record that it is one of
+    /// (`common::database::read_own_header`).
     pub fn into_own(mut self, record: u32) -> Self {
         self.own = Some(record);
         // Its own record is read, whatever NCBI's lookup by the Seq-align id gives: another

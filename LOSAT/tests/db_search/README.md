@@ -1207,10 +1207,9 @@ copies of `nsort_q.fna` (t1 to t3). With `-out` (device `out-stdout-merged`) the
 as a call of its own, and `PRE_FETCH_SEQS_LIMIT=3` with `BATCH_SIZE=1000` or `1300` leaves the prefetch of one batch
 on (t1's or t3's): the so pair is two Bioseqs in that query and one in the others, as NCBI decides batch by batch.
 These rows guard that rule of one batch at a time. They do not guard the numbering of a call's reports
-(`algorithm::tblastx::database::hit_loads`, where a query without hits keeps the numbers of the queries after it): that
-can change rows only where one call writes several batches at its end (`algorithm::tblastx::report_stream::check`: a
-library call whose sink is a file the call creates (`OutputSink::File`), that keeps the hit records, has an observer or
-writes several formats), and its guard is the unit test `a_query_without_hits_keeps_the_numbers_of_the_reports_after_it`.
+(a query without hits keeps the numbers of the queries after it): that can change rows only where one call writes several
+batches at its end (`algorithm::tblastx::report_stream::check`: a library call whose sink is a file the call creates
+(`OutputSink::File`), that keeps the hit records, has an observer or writes several formats).
 TBLASTN's row of that rule is `db.sortjoin.tblastn.mix.b321.1` (`ids/psort_q3.faa`, three copies of `psort_q.faa`;
 `ids/nsort_m1`): `BATCH_SIZE=321` puts the first two queries in one batch, read one by one, and the third in another,
 which `PRE_FETCH_SEQS_LIMIT=4` prefetches. The rows of `gb|JHT00001|` follow those of `gb|JHT00001.1|` in the first two

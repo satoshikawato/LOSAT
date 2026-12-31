@@ -271,16 +271,14 @@ impl TblastxDatabase {
 
     /// NCBI's posts of the titles that a batch's Seq-aligns of the subjects `aligned` read and of
     /// its loads (what the run's reports read, and the batch's distinct subjects,
-    /// `shared::BatchSubjects`, whose records are in `titles`), apart: a batch whose prefetch
-    /// stops writes the Seq-aligns' alone; `scope`: the batch's queries, which NCBI's scope finds
-    /// before it loads a subject with their id (`shared::batch_title_parts`, asked before the batch's
-    /// prefetch: the run's record as it is, `shared::PrefetchLookups::now`).
+    /// `shared::BatchSubjects`), apart: a batch whose prefetch stops writes the Seq-aligns' alone
+    /// (`shared::batch_title_parts`, asked before the batch's prefetch: the run's record as it is,
+    /// `shared::PrefetchLookups::now`).
     pub(crate) fn batch_title_parts(
         &self,
         aligned: impl IntoIterator<Item = u32> + Clone,
         utf8_posted: bool,
-        (title_reads, subjects, titles): (shared::TitleReads, &[u32], &DatabaseTitles),
-        scope: &shared::LoadScope<'_>,
+        (title_reads, subjects): (shared::TitleReads, &[u32]),
     ) -> Result<shared::TitlePosts> {
         shared::batch_title_parts(
             &self.db,
@@ -290,10 +288,8 @@ impl TblastxDatabase {
             (
                 title_reads,
                 subjects,
-                shared::ParsedOf {
-                    named: scope.named,
-                    of: &|ordinal| scope.load_of(titled_parsed(titles, ordinal as usize)),
-                },
+                // A load reads the subject itself (`shared::read_own_header`).
+                shared::ParsedOf::NONE,
             ),
             self.program,
         )
@@ -530,7 +526,7 @@ pub(crate) fn drop_unaligned(
 /// Reads the definition lines of the sequences that the reported hits `ordered` of a query
 /// batch name (in report order: query by query, in hit-list order; the subject index is the
 /// ordinal id, the query index counts from the batch's first query `first_query`) into
-/// `titles` (`common::database::read_header`). A reader error of NCBI's own is a
+/// `titles` (`common::database::read_own_header`, with the run's `records`). A reader error of NCBI's own is a
 /// `ErrorAfterBatchReports` (it fails the batch); LOSAT's refusals are errors of their own. The first
 /// read of a record with a UTF8String where a VisibleString is expected is returned
 /// (`shared::HeaderReader::first_utf8`): NCBI posts its warning there. The batch's `subjects` are
@@ -540,7 +536,11 @@ pub(crate) fn read_titles(
     ordered: &[TblastxHsp],
     first_query: usize,
     earlier: shared::EarlierUtf8,
-    (titles, subjects): (&mut DatabaseTitles, &mut shared::BatchSubjects),
+    (titles, records, subjects): (
+        &mut DatabaseTitles,
+        &mut shared::OwnRecords,
+        &mut shared::BatchSubjects,
+    ),
 ) -> Result<Option<shared::Utf8Read>> {
     let headers = shared::HeaderReader::new(&database.db, database.taxdb.unrecorded_calls());
     headers.note_earlier(earlier);
@@ -553,18 +553,12 @@ pub(crate) fn read_titles(
         }
         let title = shared::read_own_header(
             &headers,
+            (titles, records),
             ordinal,
             first_query + hsp.hit.q_idx as usize,
             database.program,
         )?;
         titles.insert(ordinal, title);
-    }
-    if database.parsed_seqids() {
-        // Each subject of the batch once, in report order (a set of them would sort).
-        let read = ordered
-            .chunk_by(|a, b| a.hit.s_idx == b.hit.s_idx)
-            .map(|hsps| hsps[0].hit.s_idx);
-        shared::note_copies(&database.db, read, titles, database.program)?;
     }
     Ok(headers.first_utf8())
 }

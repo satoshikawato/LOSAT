@@ -3822,58 +3822,75 @@ fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
     assert!(super::ascending_distinct(std::iter::empty()).is_empty());
 }
 
-/// Copies of one record (the same definition lines and letters) are one hit, whichever batch reads
-/// them; sequences with the same lines and other letters, or the same letters and other lines, are
-/// two hits, though their Seq-ids match (`note_copies`).
+/// The subject of the one definition line `id` with the title `title`.
+fn one_line_subject(id: &str, title: &str) -> crate::report::db_subject::ParsedSubject {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    crate::report::db_subject::ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(title.as_bytes().to_vec()),
+            ids: vec![loader_test_id(id)],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+}
+
+/// Copies of one record (the same definition lines and letters) are one hit, in whatever order the
+/// run reads them; sequences with the same lines and other letters, or the same letters and other
+/// lines, are two hits, though their Seq-ids match (`read_own_header`).
 #[test]
 fn only_copies_of_one_record_are_one_hit() {
-    use crate::report::db_subject::{
-        joined_in_tax_report, joins_in_hit, rejoins_in_hit, ParsedSubject,
-    };
-    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::report::db_subject::{joined_in_tax_report, joins_in_hit, rejoins_in_hit};
     let db = loader_test_db(&["multidb/cpYXg", "multidb/pU"]);
     let same = |a, b| same_sequence_letters(&db, a, b, "tblastx").unwrap();
     assert!(same(0, 1) && !same(0, 2), "the letters of the fixture");
-    let read = |ordinal: u32, title: &str| {
-        let subject = ParsedSubject::new(DeflineSet {
-            deflines: vec![BlastDefline {
-                title: Some(title.as_bytes().to_vec()),
-                ids: vec![loader_test_id("gb|E00001.1|")],
-                ..BlastDefline::default()
-            }],
-            utf8: false,
-        })
-        .unwrap()
-        .into_own(ordinal);
-        (
-            ordinal,
-            ReportedHeader::Parsed(std::sync::Arc::new(subject)),
-        )
+    // The titles of a run that reads the sequences `read` in this order.
+    let run = |read: &[(u32, &str)]| {
+        let (mut titles, mut records) = (std::collections::BTreeMap::new(), OwnRecords::default());
+        for &(ordinal, title) in read {
+            let subject = std::sync::Arc::new(one_line_subject("gb|E00001.1|", title));
+            let run = (&titles, &mut records);
+            let title = into_own(&db, run, ordinal, subject, "tblastx").unwrap();
+            titles.insert(ordinal, title);
+        }
+        titles
     };
-    let joined = |titles: &std::collections::BTreeMap<u32, ReportedHeader>, a: u32, b: u32| {
-        let (ReportedHeader::Parsed(a), ReportedHeader::Parsed(b)) = (&titles[&a], &titles[&b])
-        else {
-            panic!("parsed subjects");
-        };
+    let joined = |titles: &std::collections::BTreeMap<u32, ReportedHeader>, a: usize, b: usize| {
+        let (a, b) = (titled_parsed(titles, a), titled_parsed(titles, b));
+        let (a, b) = (a.unwrap(), b.unwrap());
         let joined = joins_in_hit(a, b);
         assert_eq!(rejoins_in_hit(a, b), joined);
         assert_eq!(joined_in_tax_report(a, b), joined);
         joined
     };
-    // One batch, and the copy read in a later batch, before or after the first one's ordinal.
-    for batches in [&[&[0, 1, 2][..]][..], &[&[0, 2], &[1]], &[&[1, 2], &[0]]] {
-        let mut titles = std::collections::BTreeMap::new();
-        for batch in batches {
-            titles.extend(batch.iter().map(|&ordinal| read(ordinal, "one")));
-            // The run's titles stay: a batch names those of its hits, here also earlier ones.
-            let named: Vec<u32> = titles.keys().copied().collect();
-            note_copies(&db, named, &mut titles, "tblastx").unwrap();
-        }
-        assert!(joined(&titles, 0, 1), "{batches:?}: a copy");
-        assert!(!joined(&titles, 0, 2), "{batches:?}: other letters");
-        assert!(!joined(&titles, 1, 2), "{batches:?}: other letters");
+    for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0]] {
+        let titles = run(&order.map(|ordinal| (ordinal, "one")));
+        assert!(joined(&titles, 0, 1), "{order:?}: a copy");
+        assert!(!joined(&titles, 0, 2), "{order:?}: other letters");
+        assert!(!joined(&titles, 1, 2), "{order:?}: other letters");
     }
-    let mut titles = std::collections::BTreeMap::from([read(0, "one"), read(1, "two")]);
-    note_copies(&db, [0, 1], &mut titles, "tblastx").unwrap();
-    assert!(!joined(&titles, 0, 1), "other lines");
+    assert!(
+        !joined(&run(&[(0, "one"), (1, "two")]), 0, 1),
+        "other lines"
+    );
+}
+
+/// The records of a run are found without comparing its sequences with each other: thousands of
+/// contigs without a title compare nothing, and a copy is compared with its record alone.
+#[test]
+fn a_sequence_is_compared_with_its_own_record_alone() {
+    const CONTIGS: u32 = 3_000;
+    let mut records = OwnRecords::default();
+    let mut compared = 0;
+    for ordinal in 0..2 * CONTIGS {
+        let contig = ordinal % CONTIGS;
+        let subject = one_line_subject(&format!("lcl|contig_{contig}"), "");
+        let record = records.record_of(record_key(&subject, 300), ordinal, |first| {
+            compared += 1;
+            Ok(first == contig)
+        });
+        assert_eq!(record.unwrap(), contig);
+    }
+    assert_eq!(compared, CONTIGS);
 }

@@ -1828,9 +1828,8 @@ fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bo
 /// Whether `program`'s rows of a reported sequence whose Bioseq the scope finds as a query read
 /// that query's letters (`FoundBioseq::letters`, line RG item X7-2b: BLASTP's, with psiblast's,
 /// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`; BLASTN's,
-/// `blastn::pairwise::found_rows_into` and its SAM's `blastn::sam::add_blastn_sam`; TBLASTX's,
-/// `tblastx::report::found_rows_into`, the translation of the found letters at the subject's
-/// frame and range), so its reports write the query's Bioseq ([`FoundWriters::writes_found`]).
+/// `blastn::pairwise::found_rows_into` and its SAM's `blastn::sam::add_blastn_sam`), so its
+/// reports write the query's Bioseq ([`FoundWriters::writes_found`]).
 fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
     matches!(
@@ -2128,12 +2127,7 @@ impl FoundWriters<'_> {
     /// `blastn::anchored::AnchoredSequences` reads too). Their description tables in outfmt 1 to 4
     /// are the pairwise report's. BLASTX's, RPSTBLASTN's too (`blastx::report`'s `found_records` and
     /// its rows, `pairwise_hits`: the found query's nucleotide letters as they are in the protein
-    /// row's place, its length; `blastx::anchored::AnchoredSequences` reads them too), TBLASTX's
-    /// (`tblastx::blast_engine::run_impl`'s `found_records` and its rows,
-    /// `tblastx::report::PairwiseRows::hit`: the translation of the found query's letters that its
-    /// tables read, `found_rows_into`, its length and frame, and NCBI's per-HSP skip where that
-    /// translation throws; `tblastx::anchored::AnchoredSequences` reads the
-    /// found letters, which its sections translate), and TBLASTN's
+    /// row's place, its length; `blastx::anchored::AnchoredSequences` reads them too), and TBLASTN's
     /// (`tblastn::stage_e_report::render`'s `found_list` and its rows, `found_query_rows`: the found
     /// protein query's letters as the display reads and translates them in the nucleotide row's
     /// place, `query_anchored::aln_vec::read_aln_rows` as blast_formatter's, its length and frame,

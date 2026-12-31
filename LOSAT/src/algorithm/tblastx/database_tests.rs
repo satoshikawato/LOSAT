@@ -158,7 +158,11 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             &ordered,
             0,
             Default::default(),
-            (&mut titles, &mut Default::default()),
+            (
+                &mut titles,
+                &mut Default::default(),
+                &mut Default::default(),
+            ),
         )
         .unwrap();
         String::from_utf8(prefetch_messages(database, &ordered, &titles).unwrap()).unwrap()
@@ -201,11 +205,14 @@ fn the_prefetch_warns_of_no_hit_that_a_lookup_by_id_does_not_find() {
         &ordered,
         0,
         Default::default(),
-        (&mut titles, &mut Default::default()),
+        (
+            &mut titles,
+            &mut Default::default(),
+            &mut Default::default(),
+        ),
     )
     .unwrap();
-    let scope = crate::seqid::relation::QueryIndex::default;
-    let queries = shared::PrefetchQueries::new(0, None, &scope);
+    let queries = shared::PrefetchQueries::without_queries(0, None);
     let posts = batch_prefetch(&database, &ordered, &titles, &queries).unwrap();
     assert_eq!(String::from_utf8(posts.text()).unwrap(), "");
 }

@@ -1525,11 +1525,10 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
 /// batch ends there, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
 /// audit of the `-subject` finds checks): where the finds are resolved before the batch's search
 /// (`query_batch::SubjectFinds::resolve`: BLASTP's and TBLASTN's
-/// `QueryBatches::resolve_run_finds`, BLASTN's and TBLASTX's `resolve_subject_finds`, BLASTX's
+/// `QueryBatches::resolve_run_finds`, BLASTN's `resolve_subject_finds`, BLASTX's
 /// `SubjectRecords::resolve`) or where the batch's reported pairs are checked after it
 /// (`report::query_bioseq::check` with `Named::Record`: BLASTP's and BLASTX's
-/// `check_subject_finds`, BLASTN's `check_batch_subject_finds`, TBLASTN's `SubjectFound::check`,
-/// TBLASTX's `check_found_records`). LOSAT's call of `outfmt` alone (FailsAlone), the library's
+/// `check_subject_finds`, BLASTN's `check_batch_subject_finds`, TBLASTN's `SubjectFound::check`). LOSAT's call of `outfmt` alone (FailsAlone), the library's
 /// and LOSAT Web's (which takes the hits), of `program` with `options` against
 /// `tests/db_search/x76/kcp.fa` (`kcn.fa` where the subjects are nucleotide) for the records of
 /// `query`, a find of which `outfmt` refuses (rows `db.x76.*.reject`), a record of `pad` letters

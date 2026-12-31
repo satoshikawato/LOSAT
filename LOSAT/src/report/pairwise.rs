@@ -1812,6 +1812,7 @@ fn group_heading<'g>(
     thrown: impl FnOnce(u32) -> bool,
     (key, s_idx): (HitKey, u32),
 ) -> SubjectHeading<'g> {
+    let s_idx = group.named_subject(key, s_idx, parsed);
     let title = group.subject_title(key, s_idx);
     match found.record_in(parsed, group, s_idx) {
         Some(subject) => SubjectHeading::of_parsed(subject, gapped, || {
@@ -8897,7 +8898,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         write_blastn_description_table(
             writer,
             (group.described(report.num_descriptions), &|key| {
-                group.description_subject(key)
+                group.named_subject(key, group.description_subject(key), &parsed)
             }),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,

@@ -5548,78 +5548,87 @@ pub(crate) fn read_header_without_lookup(
     )
 }
 
-/// [`read_header_without_lookup`] for a program that shows every hit as the sequence that it is
-/// aligned to (`ParsedSubject::into_own`): no other sequence of its Seq-ids is looked for.
+/// The records of a run's reported database subjects, in a program that shows every hit as the
+/// sequence that it is aligned to (`ParsedSubject::into_own`): the first sequence read of each
+/// record, by what its copies have in common.
+#[derive(Default)]
+pub(crate) struct OwnRecords(rustc_hash::FxHashMap<u64, u32>);
+
+impl OwnRecords {
+    /// The record of the sequence `ordinal`, new to the run: the first sequence with the same `key`
+    /// that `is_copy` says it is a copy of, else its own. Two records under one key take the next
+    /// free one.
+    fn record_of(
+        &mut self,
+        mut key: u64,
+        ordinal: u32,
+        mut is_copy: impl FnMut(u32) -> Result<bool>,
+    ) -> Result<u32> {
+        use std::collections::hash_map::Entry;
+        loop {
+            match self.0.entry(key) {
+                Entry::Vacant(free) => return Ok(*free.insert(ordinal)),
+                Entry::Occupied(first) if is_copy(*first.get())? => return Ok(*first.get()),
+                Entry::Occupied(_) => key = key.wrapping_add(1),
+            }
+        }
+    }
+}
+
+/// [`read_header_without_lookup`] for such a program, of a sequence that is not in the run's
+/// `titles` yet: no other sequence of its Seq-ids is looked for. Copies of one record (the same
+/// definition lines but for their taxids, `db_subject::joins_as_copy`, and the same letters) are
+/// one hit where they follow each other, as in NCBI BLAST+; every other sequence is a hit of its
+/// own. Letters are read only of two sequences with the same lines and length.
 pub(crate) fn read_own_header(
     headers: &HeaderReader<'_>,
+    (titles, records): (
+        &std::collections::BTreeMap<u32, ReportedHeader>,
+        &mut OwnRecords,
+    ),
     ordinal: u32,
     query: usize,
     program: &str,
 ) -> Result<ReportedHeader> {
-    let header = read_header_without_lookup(headers, ordinal, query, program)?;
-    Ok(match header {
-        ReportedHeader::Parsed(subject) => ReportedHeader::Parsed(std::sync::Arc::new(
-            std::sync::Arc::unwrap_or_clone(subject).into_own(ordinal),
-        )),
-        stored => stored,
-    })
+    match read_header_without_lookup(headers, ordinal, query, program)? {
+        ReportedHeader::Parsed(subject) => {
+            into_own(headers.db, (titles, records), ordinal, subject, program)
+        }
+        stored => Ok(stored),
+    }
 }
 
-/// Which of the subjects `read` of a query batch, read by [`read_own_header`] into `titles`, are
-/// copies of one record: the same definition lines but for their taxids
-/// (`db_subject::joins_as_copy`) and the same letters. Such subjects are one hit where they follow
-/// each other, as in NCBI BLAST+; each other one is a hit of its own. Letters are read only of two
-/// sequences with the same lines.
-pub(crate) fn note_copies(
+/// What the copies of the record of `subject`, a sequence of `length` letters, have in common, of
+/// what costs no read of letters ([`OwnRecords`]).
+fn record_key(subject: &crate::report::db_subject::ParsedSubject, length: usize) -> u64 {
+    use std::hash::BuildHasher;
+    rustc_hash::FxBuildHasher.hash_one((subject.alignment_id(), subject.first_title(), length))
+}
+
+/// [`read_own_header`] of the sequence `ordinal` of `db` with the header `subject`.
+fn into_own(
     db: &SeqDb,
-    read: impl IntoIterator<Item = u32>,
-    titles: &mut std::collections::BTreeMap<u32, ReportedHeader>,
+    (titles, records): (
+        &std::collections::BTreeMap<u32, ReportedHeader>,
+        &mut OwnRecords,
+    ),
+    ordinal: u32,
+    subject: std::sync::Arc<crate::report::db_subject::ParsedSubject>,
     program: &str,
-) -> Result<()> {
-    let parsed = |titles: &std::collections::BTreeMap<u32, ReportedHeader>, ordinal| match titles
-        .get(&ordinal)
-    {
-        Some(ReportedHeader::Parsed(subject)) => Some(std::sync::Arc::clone(subject)),
-        _ => None,
-    };
-    // The first sequence of each record, by its first title.
-    let mut firsts: std::collections::HashMap<Vec<u8>, Vec<u32>> = std::collections::HashMap::new();
-    for ordinal in read {
-        let Some(subject) = parsed(titles, ordinal) else {
-            continue;
-        };
-        let alike = firsts.entry(subject.first_title().to_vec()).or_default();
-        let mut copied = None;
-        for &first in alike.iter() {
-            let Some(earlier) = parsed(titles, first) else {
-                continue;
-            };
-            if first == ordinal
-                || earlier.own_record() == subject.own_record()
-                || (crate::report::db_subject::joins_as_copy(&earlier, &subject)
-                    && same_sequence_letters(db, first, ordinal, program)?)
-            {
-                copied = Some(earlier.own_record());
-                break;
-            }
-        }
-        match copied {
-            None => alike.push(ordinal),
-            // The copies of `ordinal` that earlier batches found are copies of `first` too.
-            Some(record) if record != subject.own_record() => {
-                for title in titles.values_mut() {
-                    if let ReportedHeader::Parsed(copy) = title {
-                        if copy.own_record() == subject.own_record() {
-                            let own = std::sync::Arc::unwrap_or_clone(std::sync::Arc::clone(copy));
-                            *copy = std::sync::Arc::new(own.into_own(record.unwrap_or(ordinal)));
-                        }
-                    }
-                }
-            }
-            Some(_) => {}
-        }
+) -> Result<ReportedHeader> {
+    let length = match db.seqtype() {
+        SeqType::Protein => db.protein_length(ordinal).map(|length| length as usize),
+        SeqType::Nucleotide => db.nucleotide_length(ordinal),
     }
-    Ok(())
+    .map_err(|error| database_error(error, program))?;
+    let record = records.record_of(record_key(&subject, length), ordinal, |first| {
+        Ok(titled_parsed(titles, first as usize)
+            .is_some_and(|first| crate::report::db_subject::joins_as_copy(first, &subject))
+            && same_sequence_letters(db, first, ordinal, program)?)
+    })?;
+    Ok(ReportedHeader::Parsed(std::sync::Arc::new(
+        std::sync::Arc::unwrap_or_clone(subject).into_own(record),
+    )))
 }
 
 /// Whether the sequences `a` and `b` of `db` have the same letters as the reports read them.
@@ -14494,7 +14503,17 @@ impl<'a> PrefetchQueries<'a> {
         found: crate::report::query_bioseq::FoundFrom<'a>,
         batch: std::ops::Range<usize>,
     ) -> Self {
-        Self::new(0, None, &crate::seqid::relation::QueryIndex::default).finding(found, batch)
+        Self::without_queries(0, None).finding(found, batch)
+    }
+
+    /// The batch of a program that shows every hit as its own sequence (`ParsedSubject::into_own`):
+    /// no query takes the place of a subject.
+    pub(crate) fn without_queries(error_query: usize, batch: Option<usize>) -> Self {
+        Self::new(
+            error_query,
+            batch,
+            &crate::seqid::relation::QueryIndex::default,
+        )
     }
 
     /// The same batch, whose failed prefetch's warning `warning` decides ([`PrefetchWarning`]).

@@ -432,13 +432,18 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     }
                     end += 1;
                 }
+                // The names are those of the copy that NCBI's lookup gives first.
+                let named = (query_hits[first..end].iter())
+                    .map(|hsp| hsp.hit.s_idx)
+                    .min()
+                    .unwrap_or(s_idx);
                 let (subject, subject_record_length) =
-                    cache.hit(Some(q_idx), s_idx as usize, program)?;
+                    cache.hit(Some(q_idx), named as usize, program)?;
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time
                 // (nothing for the other formats).
-                posts.hit(sink.position(), &hit, s_idx, titles, |texts| {
+                posts.hit(sink.position(), &hit, named, titles, |texts| {
                     if posting {
                         taxdb_printer.at_names(subject, texts)
                     } else {

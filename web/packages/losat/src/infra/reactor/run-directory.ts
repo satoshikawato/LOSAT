@@ -341,7 +341,7 @@ export class RunDirectory {
   /**
    * The run's store of the bytes that its reads keep (kept-store.ts): made by `open` of the Engine worker's directory
    * for the run's files, handed with them to each thread of the run (`take`), which reads and keeps in the same buffer, and
-   * freed with the run (`open([])` or the next run's `open` drops it with the files). None while the directory has no files.
+   * let go with the run (`open([])` or the next run's `open` drops it with the files; the browser frees it once every worker of the run has collected its garbage). None while the directory has no files.
    */
   get kept(): ArrayBuffer | SharedArrayBuffer | undefined {
     return this.storeBuffer;

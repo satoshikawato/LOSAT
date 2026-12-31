@@ -21,7 +21,8 @@ vi.mock('../../../packages/losat/src/infra/reactor/instance', () => ({
   instantiateThread: () =>
     Promise.resolve({
       start: () => {
-        throw thrown.reason();
+        const reason = thrown.reason();
+        if (reason !== undefined) throw reason;
       },
     }),
 }));
@@ -34,14 +35,16 @@ async function until(condition: () => boolean): Promise<void> {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   thrown.reason = () => new Error('unreachable');
 });
 
 /**
  * Starts a thread, as ThreadHost.spawn does, in a thread worker where the site's data is blocked: its start throws
- * `thrown.reason()`. Gives the thread's fault, its slot, the instance's use count, and the worker's scope.
+ * `thrown.reason()`. Gives the thread's fault, its slot, the instance's use count, the worker's scope and
+ * the calls that gave its directory a run's files and store.
  */
-async function startFailingThread() {
+async function startThread() {
   vi.stubGlobal(
     'BroadcastChannel',
     class {
@@ -53,6 +56,7 @@ async function startFailingThread() {
   const scope = { onmessage: null as ((event: MessageEvent<ThreadCommand>) => void) | null, postMessage: vi.fn() };
   vi.stubGlobal('self', scope);
   vi.resetModules();
+  const take = vi.spyOn((await import('../../../packages/losat/src/infra/reactor/run-directory')).RunDirectory.prototype, 'take');
   await import('../../../packages/losat/src/infra/engine-worker/thread-worker');
 
   const slot = new Int32Array(new SharedArrayBuffer(4));
@@ -77,17 +81,34 @@ async function startFailingThread() {
   const kept = makeStore([], 2, true) as SharedArrayBuffer;
   const start: ThreadCommand = { type: 'start', tid: 3, startArg: 0, started: started.buffer as SharedArrayBuffer, files: [], kept };
   scope.onmessage?.({ data: start } as MessageEvent<ThreadCommand>);
-  return { fault: await faultPromise, signals, slot, use, scope };
+  return { faultPromise, signals, slot, use, scope, take };
+}
+
+async function startFailingThread() {
+  const { faultPromise, ...rest } = await startThread();
+  return { fault: await faultPromise, ...rest };
 }
 
 describe("a thread worker where the site's data is blocked", () => {
   it('becomes ready and reports a thread that stops on the shared signal buffer', async () => {
-    const { fault, signals, slot, use, scope } = await startFailingThread();
+    const { fault, signals, slot, use, scope, take } = await startFailingThread();
     expect(fault).toEqual({ type: 'fault', tid: 3, message: 'The engine stopped: unreachable' });
+    // The worker keeps no file of the run, nor its store.
+    expect(take).toHaveBeenLastCalledWith([], undefined);
     signals.close();
     expect(Atomics.load(slot, 0)).toBe(SLOT_FAILED);
     expect(use.uses()).toBe(0);
     expect(scope.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps no file of the run, nor its store, once the thread has returned', async () => {
+    thrown.reason = () => undefined;
+    const { signals, slot, use, take } = await startThread();
+    await until(() => Atomics.load(slot, 0) === SLOT_READY);
+    signals.close();
+    expect(use.uses()).toBe(0);
+    expect(take.mock.calls.at(-2)).toEqual([[], expect.any(SharedArrayBuffer)]);
+    expect(take).toHaveBeenLastCalledWith([], undefined);
   });
 
   // Review r2 of line WQA's D49b, L-b (2026-12-04): a reason whose message cannot be read (a revoked Proxy, a message

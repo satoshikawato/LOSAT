@@ -16,11 +16,10 @@
 //
 // Reads in order are read ahead, as an OS does: a page that follows a kept one is read with twice the pages that the
 // read before took, at most MOST_AHEAD, and one that follows a page being read with the most at once. A page elsewhere is
-// read alone, and so is one that was read ahead before and went unused. The threads of a search take a database's blocks
-// in turn, so the read-ahead belongs to the place in the file (AHEAD of the page before), not to a thread. A thread that
-// would wait for a page of a read in order reads the pages after it meanwhile (`readOn`): the more threads wait, the more
-// reads of the Blobs run side by side, which is what makes them fast (Chromium: one worker reads 0.3 GB/s in pieces of
-// 1 MiB, 16 workers 2.2 GB/s in pieces of 8 MiB).
+// read alone. The threads of a search take a database's blocks in turn, so the read-ahead belongs to the place in the file
+// (AHEAD of the page before), not to a thread. A thread that would wait for a page of a read in order reads the pages
+// after it meanwhile (`readOn`): the more threads wait, the more reads of the Blobs run side by side, which is what makes
+// them fast (Chromium: one worker reads 0.3 GB/s in pieces of 1 MiB, 16 workers 2.2 GB/s in pieces of 8 MiB).
 //
 // Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
 // lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
@@ -64,12 +63,11 @@ const HEAD_INTS = 10;
 // Then the first page of each file and the number of pages, then the pages' words, then the frames' words, then the bytes.
 
 /**
- * A page's word: 0 never kept; FILLING while a thread reads it; the frame plus 1; -2 less GONE when it went; UNUSED when it
- * was read ahead and went before a read used it.
+ * A page's word: 0 where no read used it yet (never kept, or read ahead and gone); FILLING while a thread reads it; the
+ * frame plus 1; -2 less GONE when it went.
  */
 const FILLING = -1;
 const COUNT = 0x3fffffff;
-const UNUSED = -3 - COUNT;
 
 /**
  * A frame's words: where its page's word is; the threads that copy from it, or -1 while one takes it; its uses, or
@@ -193,7 +191,7 @@ export class KeptStore {
         const alone = page > 0 && this.aheadOf(first, page) === 1;
         if (alone || !this.readOn(first, page + 1, size, read)) this.wait(first + page);
       } else if (this.claim(first + page)) {
-        const ahead = word === UNUSED ? 1 : this.aheadOf(first, page);
+        const ahead = this.aheadOf(first, page);
         const stop = this.claimTo(first, page + 1, Math.max(pagesOf(end), Math.min(pagesOf(size), page + ahead)));
         const data = this.fill(first, page, stop, pagesOf(end), ahead, size, read);
         const length = Math.min(end - at, data.length - from);
@@ -233,7 +231,7 @@ export class KeptStore {
     const { ints } = this;
     const word = Atomics.load(ints, pageAt);
     if (word > 0 || word === FILLING || Atomics.compareExchange(ints, pageAt, word, FILLING) !== word) return false;
-    if (word !== 0 && word !== UNUSED) {
+    if (word !== 0) {
       // The page was kept and used: would it still be, with all of the store's frames?
       const since = (Atomics.load(ints, GONE) - (-2 - word)) & COUNT;
       const limit = Atomics.load(ints, LIMIT);
@@ -337,7 +335,7 @@ export class KeptStore {
       }
       if (Atomics.load(ints, frame + PAGE) === 0 || Atomics.compareExchange(ints, frame + PINS, 0, -1) !== 0) continue;
       const unused = Atomics.load(ints, frame + USES) < 0;
-      Atomics.store(ints, Atomics.load(ints, frame + PAGE), unused ? UNUSED : -2 - (Atomics.add(ints, GONE, 1) & COUNT));
+      Atomics.store(ints, Atomics.load(ints, frame + PAGE), unused ? 0 : -2 - (Atomics.add(ints, GONE, 1) & COUNT));
       return index;
     }
     return -1;

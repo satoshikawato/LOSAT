@@ -128,7 +128,7 @@ for (const shared of [false, true]) {
       expect(t.store.keptBytes).toBe(KEEP_BYTES);
     });
 
-    it('keeps no more than at its start of files read side by side once, one of them seldom, and reads that one no farther ahead than it uses', () => {
+    it('keeps no more than at its start of files read side by side once, one of them seldom', () => {
       const sizes = [2400 * P, 200 * P];
       const t = threadOf(makeStore(sizes, 1, shared), sizes);
       for (let page = 0; page < 2400; page++) {
@@ -137,7 +137,6 @@ for (const shared of [false, true]) {
       }
       expect(t.store.keptBytes).toBe(KEEP_BYTES);
       expect(pagesRead(t.reads.filter(([file]) => file === 0))).toBe(2400);
-      expect(pagesRead(t.reads.filter(([file]) => file === 1))).toBeLessThan(300);
     });
 
     it('keeps a page that a thread reads all the time, however often the same thread reads it', () => {
@@ -432,6 +431,16 @@ describe('threads that read at the same time', () => {
     await until(() => expect(c!.answers.length).toBe(1));
     expect(c!.answers[0]).toMatchObject({ right: true });
     expect(c!.answers[0]!.reads[0]![0]).toBe(2 * P);
+  });
+
+  it('a thread that reads the page after those being read takes the most at once', async () => {
+    const { threads: [a, b], held, letGo } = run([100 * P], 2);
+    a!.ask(0, 0, 10, { hold: true });
+    await held();
+    b!.ask(0, P, P + 10);
+    await until(() => expect(b!.answers.length).toBe(1));
+    letGo();
+    expect(b!.answers).toMatchObject([{ reads: [[P, 33 * P]], right: true, waits: [] }]);
   });
 
   it('a thread that waits for a page read alone reads nothing after it', async () => {

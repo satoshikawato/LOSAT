@@ -5,7 +5,7 @@
 //! pair. The ungapped X-dropoff of each context is not in it (`subject_env`'s `x_dropoff_init`):
 //! two batches of equal shape can differ in those.
 //! `search_query_batch` makes the value once (`BatchShape::of`), after the batch's Karlin-Altschul
-//! blocks, and reads each of these from it.
+//! blocks, and reads the three from it.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185
 //! (`BlastChooseNaLookupTable`); c++/src/algo/blast/core/blast_parameters.c:166-233 (the

@@ -3402,19 +3402,6 @@ impl LoadsBefore {
         }
     }
 
-    /// These loads, also after calls whose loads no record holds where `unrecorded`.
-    pub fn with_calls_before(self, unrecorded: bool) -> Self {
-        LoadsBefore {
-            unrecorded: self.unrecorded || unrecorded,
-            ..self
-        }
-    }
-
-    /// The query batch of the reports (`None`: not named).
-    pub fn batch(&self) -> Option<usize> {
-        self.batch
-    }
-
     /// Whether calls of the run before this one loaded sequences that no record here holds.
     pub fn after_unrecorded_calls(&self) -> bool {
         self.unrecorded
@@ -3429,15 +3416,6 @@ impl LoadsBefore {
     /// Whether the run had loaded the blob id `id` before these reports.
     fn loaded_before(&self, id: (u32, HandleKey)) -> bool {
         self.notes > 0 && self.read(|record| record.loaded_before(id, self.notes))
-    }
-
-    /// Whether `other` is the same record as these loads, as it was (no note since).
-    fn same_record(&self, other: &LoadsBefore) -> bool {
-        // Two records with no note (`TaxdbRun::calls_before` makes one each time) are the same.
-        let empty = |loads: &LoadsBefore| (loads.notes, loads.loads) == (0, 0);
-        (std::sync::Arc::ptr_eq(&self.record, &other.record) || (empty(self) && empty(other)))
-            && (self.notes, self.loads, self.unrecorded)
-                == (other.notes, other.loads, other.unrecorded)
     }
 
     /// Reads the record as it was.
@@ -13008,7 +12986,7 @@ impl HitLoads {
             parsed,
             identities,
             (call, holders),
-            (false, true),
+            false,
         )
         .0
     }
@@ -13030,7 +13008,7 @@ impl HitLoads {
             parsed,
             identities,
             (&CallReads::default(), NO_HOLDER_LINES),
-            (false, true),
+            false,
         )
         .0
     }
@@ -13057,7 +13035,7 @@ impl HitLoads {
             parsed,
             identities,
             (call, holders),
-            (true, true),
+            true,
         )
     }
 
@@ -13068,7 +13046,7 @@ impl HitLoads {
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
         identities: impl Fn(usize, usize) -> usize,
         (call, holders): (&CallReads, HolderLines<'_>),
-        (keep_ids, scopes): (bool, bool),
+        keep_ids: bool,
     ) -> (Self, Option<WalkIds>) {
         let run = run.into();
         let reports: Vec<(ReportRead, ReportKeys)> = reports
@@ -13079,14 +13057,13 @@ impl HitLoads {
             && reports.iter().any(|(read, _)| read.one_by_one);
         let walk_reports = |before, watched| {
             let mut walk = ScopeWalk::new(before, run.keeps_scope());
-            let loads = Self::after_in(
-                &std::cell::Cell::new(false),
+            let loads = Self::after(
                 &mut walk,
                 (run, call, holders),
                 &reports,
                 &parsed,
                 &identities,
-                scopes.then_some(watched),
+                watched,
             );
             (walk, loads)
         };
@@ -13117,47 +13094,16 @@ impl HitLoads {
         (loads, ids)
     }
 
-    /// [`HitLoads::of_call`] of the reports `reports` that follow those whose loads ended the run where
-    /// `ended` holds true (an `EndsRun` subject that threw), which it holds after these reports
-    /// too, with the walk `walk` of the loads before ([`RunLoads::loads`]). The call's record
-    /// alone, unlike `of_call`, which keeps each scope's: the reports of a `RunLoads` walk are
-    /// those of one batch (BLASTN's and TBLASTX's `report_loads` give each the batch of their
-    /// `LoadsBefore`), whose readers read that one scope's record ([`HitLoads::merged`]).
-    fn after<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
-        ended: &std::cell::Cell<bool>,
-        walk: &mut ScopeWalk,
-        (run, call, holders): (FormatThrow, &CallReads, HolderLines<'_>),
-        reports: impl IntoIterator<Item = (R, K)>,
-        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
-        identities: impl Fn(usize, usize) -> usize,
-    ) -> Self {
-        let reports: Vec<(ReportRead, ReportKeys)> = reports
-            .into_iter()
-            .map(|(read, keys)| (read.into(), keys.into()))
-            .collect();
-        Self::after_in(
-            ended,
-            walk,
-            (run, call, holders),
-            &reports,
-            &parsed,
-            &identities,
-            None,
-        )
-    }
-
-    /// [`HitLoads::after`] of the reports `reports`: with each scope's record where `scopes` is
-    /// `Some`, whose subjects are those whose own loads the scopes after the first record
-    /// (`CallScopes::watched`), else the call's record alone (the one scope of a `RunLoads` walk,
-    /// `HitLoads::after`).
-    fn after_in<'p>(
-        ended: &std::cell::Cell<bool>,
+    /// One walk of [`HitLoads::of_call`]: the reports `reports` after the loads that `walk` holds,
+    /// with each scope's record; `watched`: the subjects whose own loads the scopes after the first
+    /// record (`CallScopes::watched`).
+    fn after<'p>(
         walk: &mut ScopeWalk,
         (run, call, holders): (FormatThrow, &CallReads, HolderLines<'_>),
         reports: &[(ReportRead, ReportKeys)],
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
         identities: impl Fn(usize, usize) -> usize,
-        scopes: Option<rustc_hash::FxHashSet<usize>>,
+        watched: rustc_hash::FxHashSet<usize>,
     ) -> Self {
         let mut loads = HitLoads {
             found: FoundSubjects::new(call.found.iter().copied()),
@@ -13165,8 +13111,9 @@ impl HitLoads {
             reads: ReportReads::of(reports),
             ..HitLoads::default()
         };
-        let keeps_scopes = scopes.is_some();
-        loads.scoped.watched = scopes.unwrap_or_default();
+        // Whether a load ended the run (an `EndsRun` subject that threw).
+        let ended = &std::cell::Cell::new(false);
+        loads.scoped.watched = watched;
         loads.scoped.end = reports.len() as u32;
         loads.scoped.by_making = call.held;
         let run = match run {
@@ -13272,7 +13219,7 @@ impl HitLoads {
                 loads.reached.get_or_insert(report);
             }
             given = report + 1;
-            if walk.enter(read.batch) && report > 0 && keeps_scopes {
+            if walk.enter(read.batch) && report > 0 {
                 loads.next_scope(report);
             }
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
@@ -13636,11 +13583,7 @@ impl HitLoads {
                 HeldEnd::Epilog => {
                     // A scope of its own that `enter` emptied is a scope after the first of the
                     // call's record (`next_scope`); the last batch's kept scope is not.
-                    if !call.epilog_in_scope
-                        && walk.enter(Some(EPILOG_SCOPE))
-                        && given > 0
-                        && keeps_scopes
-                    {
+                    if !call.epilog_in_scope && walk.enter(Some(EPILOG_SCOPE)) && given > 0 {
                         loads.next_scope(given);
                     }
                     loads.make_held(
@@ -15030,9 +14973,11 @@ impl HitLoads {
         self.loaded(key) && (!self.found_in(reports, key) || self.domain.contains_key(&key))
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (the `CATCH_ALL` of
+    // every application, cited at `cli::NativeError::exception`): an exception that leaves a report
+    // ends the application; no later report, batch or load runs.
     /// Whether NCBI's run reaches the report `report` of those given (counted from 0): false for
-    /// every report after the one whose load ended the run, and for every report where an earlier
-    /// call of the run ended it ([`RunLoads::loads`]). A batch whose first report the run does not
+    /// every report after the one whose load ended the run. A batch whose first report the run does not
     /// reach is not prefetched either (NCBI's application ends before it, `CATCH_ALL`).
     pub fn reaches(&self, report: usize) -> bool {
         self.reached.is_none_or(|reached| report < reached)
@@ -15045,7 +14990,7 @@ impl HitLoads {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `RunLoads`)
+    // `HitLoads::reaches`)
     /// How many of the first hits of the report `report` (counted from 0, in the order that the
     /// report shows them) NCBI's output can show joined with the next, for the check of the hits
     /// that NCBI joins and LOSAT does not (`common::database::check_joined_hits`): every one
@@ -15089,7 +15034,7 @@ impl HitLoads {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `RunLoads`)
+    // `HitLoads::reaches`)
     /// Whether NCBI's run makes the Seq-aligns of the query batch whose first report is `first`
     /// (numbered after the reports for a batch after them), and so reads the titles they read,
     /// posts them or meets LOSAT's refusal of them: no batch before it ended the run (`ended`, the
@@ -15933,8 +15878,7 @@ impl HitLoads {
     }
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
-    /// those of the one scope of a call whose reports are of one query batch (BLASTX's, and
-    /// BLASTN's and TBLASTX's `RunLoads::loads`), the throws of TBLASTN's reports, which LOSAT
+    /// those of the one scope of a call whose reports are of one query batch (BLASTX's), the throws of TBLASTN's reports, which LOSAT
     /// takes as the same in every scope that they read (its walk leaves out a subject that the scope
     /// finds as a query, and a found one whose lookup throws is refused before the reports,
     /// `FoundWriters::reads_found_loads`; NCBI's differ where a load between two batches registers
@@ -16240,119 +16184,6 @@ fn found_only_unordered(
     }
     found.retain(|key| !read.contains(key));
     found
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (the `CATCH_ALL` of
-// every application, cited at `cli::NativeError::exception`): an exception that leaves a report
-// ends the application; no later report, batch or load runs.
-/// The run's record of what its reports do after a subject whose lookup throws where a batch's
-/// prefetch is off (`run`, [`FormatThrow::of_run`]) and of whether a report's load ended the run
-/// (an `EndsRun` subject that threw): the one record of the run's end where a program makes each
-/// query's report's loads apart from the others (the texts of BLASTN's and TBLASTX's reports of a
-/// batch whose prefetch is off, their `report_loads`), kept across the run's batches, so that no
-/// report after the end loads anything and no batch after it is prefetched (review 2 of line DBID
-/// pfoff-2, L1).
-#[derive(Debug, Default)]
-pub struct RunLoads {
-    answer: FormatThrow,
-    ended: std::cell::Cell<bool>,
-    /// The walk of the reports' loads so far, after the record that it started from
-    /// ([`RunLoads::loads`]).
-    walk: std::cell::RefCell<Option<ScopeWalk>>,
-}
-
-impl RunLoads {
-    /// The record of a run whose reports answer a throw with `answer` (the run's answer,
-    /// [`FormatThrow::of_formats`]), before any report.
-    pub fn new(answer: impl Into<FormatThrow>) -> Self {
-        RunLoads {
-            answer: answer.into(),
-            ended: std::cell::Cell::new(false),
-            walk: std::cell::RefCell::new(None),
-        }
-    }
-
-    /// The run's answer to a subject whose lookup throws, as `new` took it (what its reports do
-    /// after it, `FormatThrow::run`, or why it refuses it).
-    pub fn answer(&self) -> FormatThrow {
-        self.answer
-    }
-
-    /// Whether a report's load ended the run (NCBI's application ends there).
-    pub fn ended(&self) -> bool {
-        self.ended.get()
-    }
-
-    /// [`HitLoads::of_call`] of the reports `reports` after those of the run before (none after its
-    /// end) and the loads `before` (the run's record before them: [`HitLoads::of_call`]), which records
-    /// where these reports end the run. The walk goes on from the reports before where the record
-    /// has not grown since (the reports of one batch, which the program records after them); a
-    /// record that has grown holds the loads of the reports before (as a set), and the walk starts
-    /// again from it. `found`: the subjects of the reports (by report and key) that the scope of
-    /// their batch finds as a query ([`CallReads::found`]; empty on an ordinary run), which the
-    /// walk leaves out of its loads. `holders`: the database's lines of a holder that no report
-    /// names ([`HolderLines`]).
-    pub fn loads<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
-        &self,
-        (before, found, holders): (
-            LoadsBefore,
-            std::collections::HashSet<(usize, usize)>,
-            HolderLines<'_>,
-        ),
-        reports: impl IntoIterator<Item = (R, K)>,
-        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
-        identities: impl Fn(usize, usize) -> usize,
-    ) -> HitLoads {
-        let mut walk = self.walk_after(before);
-        HitLoads::after(
-            &self.ended,
-            &mut walk,
-            (
-                self.answer,
-                &CallReads {
-                    found,
-                    ..CallReads::default()
-                },
-                holders,
-            ),
-            reports,
-            parsed,
-            identities,
-        )
-    }
-
-    /// The prefetch of a query batch whose prefetch set is `subjects` ([`ScopeWalk::bulk`]), in
-    /// the run's walk after the loads `before` (as [`RunLoads::loads`], in the scope of the batch
-    /// that `before` names): the answers by key, which the batch's checks read
-    /// (`common::database::batch_prefetch`'s `PrefetchSubject::load`). None after the run's end,
-    /// where no batch is prefetched.
-    pub fn prefetched<'p>(
-        &self,
-        before: LoadsBefore,
-        subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
-    ) -> std::collections::HashMap<usize, HitLoad> {
-        if self.ended.get() {
-            return Default::default();
-        }
-        let batch = before.batch();
-        let mut walk = self.walk_after(before);
-        walk.enter(batch);
-        walk.bulk(subjects)
-    }
-
-    /// The run's walk after the loads `before`: the walk so far where the record has not grown
-    /// since it started, else a new one from the record ([`RunLoads::loads`]).
-    fn walk_after(&self, before: LoadsBefore) -> std::cell::RefMut<'_, ScopeWalk> {
-        std::cell::RefMut::map(self.walk.borrow_mut(), |walk| {
-            if walk
-                .as_ref()
-                .is_none_or(|walk| !walk.before.same_record(&before))
-            {
-                *walk = Some(ScopeWalk::new(before, self.answer.keeps_scope()));
-            }
-            walk.as_mut().expect("set above")
-        })
-    }
 }
 
 /// The keys of the Seq-align id of `subject` as NCBI's scope finds it

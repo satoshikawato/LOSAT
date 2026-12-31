@@ -1202,9 +1202,7 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     assert!(seen.numbered_from(0).narrow(0..2).finds_in_batch(3));
     assert!(!seen.numbered_from(1).narrow(0..2).finds_in_batch(3));
     assert!(!FoundFrom::default().narrow(0..usize::MAX).finds_in_batch(3));
-    assert!(seen.numbered_from(0).in_batch(0..2)(3));
-    assert!(!seen.numbered_from(1).in_batch(0..2)(3));
-    assert!(!seen.numbered_from(0).in_batch(0..0)(3));
+    assert!(!seen.numbered_from(0).narrow(0..0).finds_in_batch(3));
     // Duplicate and multi-query finds for the same ordinal (`FoundQueries::One` -> `Many`).
     seen.note_generated((0, 3), None, false);
     assert!(seen.finds_in(0..1, 3));
@@ -1217,8 +1215,8 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     assert!(!seen.finds_in(4..7, 3));
     assert!(seen.finds_in(5..8, 3));
     assert!(!seen.finds_in(8..10, 3));
-    assert!(seen.numbered_from(2).in_batch(1..2)(3));
-    assert!(!seen.numbered_from(2).in_batch(2..5)(3));
+    assert!(seen.numbered_from(2).narrow(1..2).finds_in_batch(3));
+    assert!(!seen.numbered_from(2).narrow(2..5).finds_in_batch(3));
 }
 
 /// psiblast's XML2 and JSON reports of FASTA queries against a database (`found_dropped_query`)
@@ -2461,7 +2459,7 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
     assert_eq!(effect(Program::Blastn, table(&ids), &taxid, alike), None);
 }
 
-/// `compare_found`: a query record has the database sequence's length where it is as long, and
+/// `compare_found_letters`: a query record has the database sequence's length where it is as long, and
 /// its letters over the HSPs where its letters there (upper-cased, as NCBI's reader keeps them)
 /// are the sequence's; a protein's `X` is a letter as any other (a `>?` gap line's too, probe
 /// `x71/fix3/gap`), and a range past the record's end is not (`tests/non_utf8_names` R3_7 and
@@ -2470,6 +2468,14 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
 fn a_query_record_has_the_database_sequence_letters_over_the_hsps() {
     use crate::seqdb::{SeqDb, SeqType};
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let compare_found = |record: &[u8], length, db: &SeqDb, ordinal, ranges: &[_]| {
+        compare_found_letters(
+            record,
+            length,
+            found_letters(db, ordinal).as_deref(),
+            ranges,
+        )
+    };
     let protein = SeqDb::open(dir.join("q1_sq1").to_str().unwrap(), SeqType::Protein).unwrap();
     let q = b"MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAWAHVDDMPNALSA\
 LSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR";
@@ -2560,7 +2566,7 @@ LSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR";
             unstraddled: true,
         }
     );
-    // Length-only comparison (`found_length` + `compare_found_length`) matches `compare_found`'s
+    // Length-only comparison (`found_length` + `compare_found_length`) matches `compare_found_letters`'
     // `length` and `unstraddled` without decoding sequence letters.
     assert_eq!(
         compare_found_length(q.len(), found_length(&protein, 0), &whole),
@@ -2972,10 +2978,10 @@ fn the_check_of_a_generated_find_counts_the_gis_of_the_record_that_is_written() 
     };
     let titled = |item: usize| (item == 0).then_some(query);
     let without_titles = |item: usize| titled(item).map(|query| query.with_source(Some(&untitled)));
-    let queries = || BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1));
-    let of_titled = queries().with_records(&titled, true);
-    let of_untitled = queries().with_records(&without_titles, true);
-    let bare = queries();
+    let queries = || GeneratedQueries::new(&make, None, 0..1);
+    let of_titled = BatchQueries::Generated(queries().with_records(&titled, true));
+    let of_untitled = BatchQueries::Generated(queries().with_records(&without_titles, true));
+    let bare = BatchQueries::Generated(queries());
     let ranges = || vec![0..5];
     let hsps = ReportedHsps {
         num_ident: 5,
@@ -4066,7 +4072,7 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
             record: &record,
             letters: &letters,
             load_throws: &load_throws,
-            domain: &no_domain,
+            domain: &|_| false,
         };
         let run = SeenRun {
             can_show: true,
@@ -4950,7 +4956,7 @@ fn check_refuses_a_later_own_record_where_the_first_lookup_finds_several_queries
                         record: &other,
                         letters: &letters,
                         load_throws: &|_, _| false,
-                        domain: &no_domain,
+                        domain: &|_| false,
                     }),
                 },
                 "BLASTP",
@@ -5416,342 +5422,12 @@ fn reads_aligned_rows_names_the_reports_that_read_the_aligned_strings() {
     assert!(reads(Program::Blastn, sam(true)) && !reads(Program::Blastn, sam(false)));
 }
 
-/// Opens the nucleotide databases `names` of `tests/db_search` as one list.
-fn open_test_dbs(names: &[&str]) -> crate::seqdb::SeqDb {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
-    let list: Vec<String> = names
-        .iter()
-        .map(|name| dir.join(name).to_str().unwrap().to_owned())
-        .collect();
-    crate::seqdb::SeqDb::open(&list.join(" "), crate::seqdb::SeqType::Nucleotide).unwrap()
-}
-
-/// The records of the batches before that BLASTN's streamed outfmt 5 keeps for a later batch's
-/// reports (`EarlierQueries`, line RG item X7-2c, decision XT-X7-2c-3): only those whose ids the
-/// database may hold (`database_may_hold`: the version 4 database `of1/bnqid` holds `lcl|Query_1`;
-/// a generated id is found in any case; any other id, here `lcl|other_rec` and one that no
-/// sequence holds, may be held; lookup files that do not open, or a lookup that fails, here the
-/// lookup in every file of a list of a version 5 database without the accession table and one
-/// with it, `multidb/ldan ldqn`, may hold every id), each by its input record of the run, also in
-/// the scope of a later batch (`scope_with`, where the loop keeps no scope of the batches read); a
-/// batch whose ids the database does not hold keeps nothing.
-#[test]
-fn earlier_queries_keep_only_the_records_the_database_may_hold() {
-    let bnqid = open_test_dbs(&["of1/bnqid"]);
-    let lookup = EarlierQueries::database_lookup(&bnqid);
-    assert!(lookup.lookup.is_some() && lookup.generated);
-    let may_hold = |text: &str| database_may_hold(&lookup, &id(text));
-    assert!(may_hold("lcl|Query_1") && may_hold("lcl|QUERY_1") && may_hold("lcl|qUeRy_1"));
-    assert!(!may_hold("lcl|Query_9") && !may_hold("lcl|Query_2"));
-    assert!(may_hold("lcl|other_rec") && may_hold("lcl|other_none") && may_hold("lcl|Query_01"));
-    // Lookup files that do not open, or a lookup that fails, may hold every id.
-    assert!(database_may_hold(
-        &EarlierLookup::new(None),
-        &id("lcl|Query_9")
-    ));
-    let mixed = open_test_dbs(&["multidb/ldan", "multidb/ldqn"]);
-    let failing = EarlierLookup::new(mixed.seqid_lookup().ok());
-    assert!(failing.lookup.is_some() && failing.generated);
-    assert!(database_may_hold(&failing, &id("lcl|Query_2")));
-
-    let record = |n: usize| {
-        crate::record::FastaRecord::new(format!("Query_{n}"), format!("q{n}").as_bytes(), b"ACGT")
-    };
-    let mut earlier = EarlierQueries::default();
-    earlier.keep_batch(0, &[record(1), record(2)], &[4, 4], &lookup);
-    assert_eq!(earlier.len(), 1);
-    let (kept, length) = earlier.record(0).unwrap();
-    assert_eq!(
-        (kept.local_id.as_str(), kept.title.as_slice(), length),
-        ("Query_1", &b"q1"[..], 4)
-    );
-    assert!(earlier.record(1).is_none());
-    // A batch none of whose ids the database holds keeps nothing.
-    earlier.keep_batch(2, &[record(3)], &[4], &lookup);
-    assert_eq!(earlier.len(), 1);
-    // The scope of the batch of record 4 (number 3): the kept record 0 and the batch's.
-    let scope = earlier.scope_with(3, &[record(4)]);
-    let found = |text: &str| scope.found(&keys(text));
-    assert_eq!(
-        found("lcl|query_1"),
-        Some(crate::seqid::relation::Found::Query {
-            item: 0,
-            weak: false
-        })
-    );
-    assert_eq!(
-        found("lcl|Query_4"),
-        Some(crate::seqid::relation::Found::Query {
-            item: 3,
-            weak: false
-        })
-    );
-    assert_eq!(found("lcl|Query_2"), None);
-}
-
-/// Against a version 5 database without the accession table (makeblastdb's default without
-/// `-parse_seqids`, `multidb/ldan`, whose Seq-align ids are `gnl|BL_ORD_ID|n`) the records of the
-/// batches before keep nothing: `EarlierQueries::database_lookup` asks only the files with the
-/// table (review A2 of decision XT-X7-2c-3: the lookup that failed there kept every record of the
-/// run, +29 % max RSS on 40 MB of queries); in a list of it and one with the table
-/// (`multidb/ldqn`, which holds `lcl|Query_1`), only the ids that the other file holds.
-#[test]
-fn earlier_queries_keep_no_record_against_a_database_without_the_accession_table() {
-    let record = |n: usize| {
-        crate::record::FastaRecord::new(format!("Query_{n}"), format!("q{n}").as_bytes(), b"ACGT")
-    };
-    let unindexed = open_test_dbs(&["multidb/ldan"]);
-    let lookup = EarlierQueries::database_lookup(&unindexed);
-    assert!(lookup.lookup.is_some() && !lookup.generated);
-    for text in ["lcl|Query_1", "lcl|QUERY_1", "lcl|Query_2"] {
-        assert!(!database_may_hold(&lookup, &id(text)), "{text}");
-    }
-    let mut earlier = EarlierQueries::default();
-    earlier.keep_batch(0, &[record(1), record(2), record(3)], &[4; 3], &lookup);
-    assert_eq!(earlier.len(), 0);
-
-    let mixed = open_test_dbs(&["multidb/ldan", "multidb/ldqn"]);
-    let lookup = EarlierQueries::database_lookup(&mixed);
-    assert!(lookup.generated);
-    let may_hold = |text: &str| database_may_hold(&lookup, &id(text));
-    assert!(may_hold("lcl|Query_1") && may_hold("lcl|query_1"));
-    assert!(!may_hold("lcl|Query_2"));
-    let mut earlier = EarlierQueries::default();
-    earlier.keep_batch(0, &[record(1), record(2)], &[4, 4], &lookup);
-    assert_eq!(earlier.len(), 1);
-    assert_eq!(earlier.record(0).unwrap().0.local_id, "Query_1");
-}
-
-/// `EarlierLookup::new` asks once for a run whether a lookup of a generated id `lcl|Query_N` may
-/// find a sequence of the database (line RG item X7-2c, round P4b): the version 4 database
-/// `of1/bnqid`, which holds `lcl|Query_1`, may; `of1/bnids`, none of whose ids starts with
-/// `query_`, may not; the version 5 database `multidb/ldqn` (keys `Query_1` and `QUERY_1`, found
-/// from `query_` by their case variants) may; `multidb/ldan` (no accession table) may not; its
-/// list with `ldqn`, looked up in the files with the table only, may (`ldqn`'s keys; `ldan`'s file
-/// is passed over), and so may the lookup in every file of that list, which fails on `ldan`; a
-/// version 4 list of `of1/bnids` and `of1/bnqid`, in either order, may (a volume that may not
-/// does not end the loop); lookup files that do not open may. Where it may not, a generated id in any
-/// case is not held and a batch of records read without `-parse_deflines` keeps none of them,
-/// whatever their number; a record whose letters are no generated id (`Query_01`, `other`), or one
-/// with `-parse_deflines` ids, is kept as any id but a generated one.
-#[test]
-fn earlier_lookup_asks_once_whether_a_generated_id_may_be_found() {
-    for (names, generated) in [
-        (&["of1/bnqid"][..], true),
-        (&["of1/bnids"], false),
-        (&["multidb/ldqn"], true),
-        (&["multidb/ldan"], false),
-        (&["multidb/ldan", "multidb/ldqn"], true),
-        (&["of1/bnids", "of1/bnqid"], true),
-        (&["of1/bnqid", "of1/bnids"], true),
-    ] {
-        let db = open_test_dbs(names);
-        let lookup = EarlierQueries::database_lookup(&db);
-        assert!(lookup.lookup.is_some(), "{names:?}");
-        assert_eq!(lookup.generated, generated, "{names:?}");
-    }
-    let ldan = open_test_dbs(&["multidb/ldan"]);
-    let unindexed = EarlierQueries::database_lookup(&ldan);
-    assert!(!database_may_hold_generated(&unindexed, "Query_1"));
-    let mixed = open_test_dbs(&["multidb/ldan", "multidb/ldqn"]);
-    let failing = EarlierLookup::new(mixed.seqid_lookup().ok());
-    assert!(failing.generated && database_may_hold_generated(&failing, "Query_2"));
-    // Where the answer is "no" the per-id lookups are not made: the lookup in every file of
-    // `ldan ldqn` fails on `ldan` and would say "may" (`unwrap_or(true)`).
-    let forced = EarlierLookup {
-        lookup: mixed.seqid_lookup().ok(),
-        generated: false,
-    };
-    assert!(forced.lookup.is_some());
-    assert!(!database_may_hold(&forced, &id("lcl|Query_1")));
-    assert!(!database_may_hold_generated(&forced, "Query_1"));
-    let unopened = EarlierLookup::new(None);
-    assert!(unopened.generated && database_may_hold_generated(&unopened, "Query_9"));
-
-    let bnids = open_test_dbs(&["of1/bnids"]);
-    let lookup = EarlierQueries::database_lookup(&bnids);
-    for text in ["lcl|Query_1", "lcl|QUERY_2", "lcl|query_3"] {
-        assert!(!database_may_hold(&lookup, &id(text)), "{text}");
-    }
-    assert!(database_may_hold(&lookup, &id("lcl|Query_01")));
-    assert!(database_may_hold(&lookup, &id("lcl|other")));
-    for local_id in ["Query_1", "QUERY_7", "query_12345678901234567890"] {
-        assert!(
-            !database_may_hold_generated(&lookup, local_id),
-            "{local_id}"
-        );
-    }
-    for local_id in ["Query_01", "Query_", "other"] {
-        assert!(database_may_hold_generated(&lookup, local_id), "{local_id}");
-    }
-    let record = |n: usize| {
-        crate::record::FastaRecord::new(format!("Query_{n}"), format!("q{n}").as_bytes(), b"ACGT")
-    };
-    let mut earlier = EarlierQueries::default();
-    let batch: Vec<_> = (1..=50).map(record).collect();
-    earlier.keep_batch(0, &batch, &[4; 50], &lookup);
-    assert_eq!(earlier.len(), 0);
-    let other = crate::record::FastaRecord::new("other".to_owned(), b"o", b"ACGT");
-    let believed_record = crate::record::FastaRecord {
-        source: Some(Box::new(crate::blastinput::fasta_reader::RecordSource {
-            believed: Some(std::sync::Arc::new(believed("gb|ZZ999999.1|"))),
-            ..Default::default()
-        })),
-        ..crate::record::FastaRecord::new("Query_52".to_owned(), b"gb|ZZ999999.1|", b"ACGT")
-    };
-    earlier.keep_batch(50, &[other, believed_record], &[4, 4], &lookup);
-    assert_eq!(earlier.len(), 2);
-    assert_eq!(earlier.record(50).unwrap().0.local_id, "other");
-    assert_eq!(earlier.record(51).unwrap().0.local_id, "Query_52");
-}
-
-/// `database_may_hold` of text, gi, general and local ids other than a generated one (the
-/// version 4 database `of1/bnids` holds `gi|424242|gb|AB000001.1|`, `ref|NM_000002.1|`,
-/// `lcl|s_mdel_l`, `gnl|tst|s_plus`): each may be held, whether the database holds it or not (no
-/// lookup: BLASTN streams no `-parse_deflines` records); and `EarlierQueries::scope_with` of
-/// records with `-parse_deflines` ids finds a query by its own id, weakly by its accession without
-/// a version (another version finds none), and Several where two records kept have one id.
-#[test]
-fn earlier_queries_of_text_ids_find_own_weak_and_several() {
-    use crate::seqdb::{SeqDb, SeqType};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1/bnids");
-    let db = SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide).unwrap();
-    let lookup = EarlierQueries::database_lookup(&db);
-    assert!(lookup.lookup.is_some());
-    let may_hold = |text: &str| database_may_hold(&lookup, &id(text));
-    for text in [
-        "gb|AB000001.1|",
-        "gb|AB000001|",
-        "ref|NM_000002.3|",
-        "gi|424242",
-        "lcl|S_MDEL_L",
-        "gnl|tst|s_plus",
-        "gb|ZZ999999.1|",
-        "ref|NM_999999.1|",
-        "lcl|other",
-        "gnl|tst|other",
-        "gi|5",
-    ] {
-        assert!(may_hold(text), "{text}");
-    }
-
-    let record = |n: usize, text: &str| crate::record::FastaRecord {
-        source: Some(Box::new(crate::blastinput::fasta_reader::RecordSource {
-            believed: Some(std::sync::Arc::new(believed(text))),
-            ..Default::default()
-        })),
-        ..crate::record::FastaRecord::new(format!("Query_{n}"), text.as_bytes(), b"ACGT")
-    };
-    let mut earlier = EarlierQueries::default();
-    earlier.keep_batch(
-        0,
-        &[record(1, "gb|AB000001.1|"), record(2, "gb|ZZ999999.1|")],
-        &[4, 4],
-        &lookup,
-    );
-    assert_eq!(earlier.len(), 2);
-    let scope = earlier.scope_with(2, &[record(3, "ref|NM_000002.1|")]);
-    let own = |text: &str| scope.found(&keys(text));
-    let full = |text: &str| scope.found(&crate::seqid::relation::ReportedKeys::of(&id(text), None));
-    use crate::seqid::relation::Found;
-    assert_eq!(
-        own("gb|AB000001.1|"),
-        Some(Found::Query {
-            item: 0,
-            weak: false
-        })
-    );
-    assert_eq!(
-        own("ref|NM_000002.1|"),
-        Some(Found::Query {
-            item: 2,
-            weak: false
-        })
-    );
-    assert_eq!(
-        own("gb|ZZ999999.1|"),
-        Some(Found::Query {
-            item: 1,
-            weak: false
-        })
-    );
-    assert_eq!(
-        full("gb|AB000001|"),
-        Some(Found::Query {
-            item: 0,
-            weak: true
-        })
-    );
-    assert_eq!(full("gb|AB000001.2|"), None);
-    // A later batch's record with the id of one kept: the scope finds both.
-    earlier.keep_batch(2, &[record(3, "gb|AB000001.1|")], &[4], &lookup);
-    assert_eq!(earlier.len(), 3);
-    let scope = earlier.scope_with(3, &[]);
-    assert_eq!(
-        scope.found(&keys("gb|AB000001.1|")),
-        Some(Found::Several { weak: false })
-    );
-}
-
 /// Opens the protein database `name` of `tests/db_search`.
 fn open_protein_db(name: &str) -> crate::seqdb::SeqDb {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/db_search")
         .join(name);
     crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
-}
-
-/// `EarlierQueries::found` (line RG item X7-2c, decision XT-X7-2c-3; BLASTN's streamed outfmt 5
-/// reads a later batch's reported sequence by it): the record kept whose local id is the Seq-align
-/// id of the reported sequence, in any letter case (NCBI's scope compares local string ids without
-/// case), with its input length; a record not kept (here `Query_2` and `Query_3`, ids that the
-/// database `of1/bnqid` does not hold), an id of another type and an id of no record are not
-/// found. The numbering is the run's input records across two batches that kept records.
-#[test]
-fn earlier_queries_find_a_kept_record_by_its_local_id_in_any_letter_case() {
-    let bnqid = open_test_dbs(&["of1/bnqid"]);
-    let lookup = EarlierQueries::database_lookup(&bnqid);
-    let record = |local_id: &str, length: usize| {
-        (
-            crate::record::FastaRecord::new(local_id, local_id.as_bytes(), b"ACGT"),
-            length,
-        )
-    };
-    let mut earlier = EarlierQueries::default();
-    // Batch 1 (the run's records 0 and 1): the generated id `Query_1` is held, `Query_2` is not.
-    let (first, second) = (record("Query_1", 11), record("Query_2", 12));
-    earlier.keep_batch(0, &[first.0, second.0], &[first.1, second.1], &lookup);
-    // Batch 2 (records 2 and 3): `Query_3` is not held; a record whose id is no generated one is
-    // kept as any id.
-    let (third, fourth) = (record("Query_3", 13), record("other_rec", 14));
-    earlier.keep_batch(2, &[third.0, fourth.0], &[third.1, fourth.1], &lookup);
-    assert_eq!(earlier.len(), 2);
-    assert!(earlier.record(0).is_some() && earlier.record(3).is_some());
-    assert!(earlier.record(1).is_none() && earlier.record(2).is_none());
-    let found = |text: &str| {
-        earlier
-            .found(&subject(text))
-            .map(|(record, length)| (record.local_id.clone(), length))
-    };
-    for text in ["lcl|Query_1", "lcl|QUERY_1", "lcl|query_1", "lcl|qUeRy_1"] {
-        assert_eq!(found(text), Some(("Query_1".to_owned(), 11)), "{text}");
-    }
-    for text in ["lcl|other_rec", "lcl|OTHER_REC"] {
-        assert_eq!(found(text), Some(("other_rec".to_owned(), 14)), "{text}");
-    }
-    // Not kept, no record, not a local id.
-    for text in [
-        "lcl|Query_2",
-        "lcl|QUERY_3",
-        "lcl|Query_4",
-        "lcl|Query_01",
-        "gb|AAQ00001.1|",
-        "gnl|db|Query_1",
-    ] {
-        assert_eq!(found(text), None, "{text}");
-    }
-    // A local number id is no string id.
-    assert_eq!(found("lcl|1"), None);
 }
 
 /// `SpanHolders::read` (the holders of a span, read on across batches by the calls of outfmt 5's
@@ -8116,28 +7792,6 @@ fn subject_finds_resolve_the_records_found_as_another_query() {
             "{pair:?}"
         );
     }
-    // The queries whose letters a report reads in a record's place (`SubjectFinds::queries`): the
-    // found query's number for a find of one query, by the Seq-align id (own, weak, weak by the
-    // weak keys alone) or by the display id; none for a find of several queries (which `check`
-    // refuses) or a refused find.
-    let queries_of = |pair| {
-        resolve_finds(pair, vec![FoundWriter::Table(None)], blastp)
-            .map(|finds| finds.queries().to_vec())
-            .map_err(|refused| (refused.query, refused.found.queries().to_vec()))
-    };
-    for (pair, queries) in [
-        (own, Ok(vec![0_usize])),
-        (("lcl|kco1", "lcl|qa lcl|kco1"), Ok(vec![1])),
-        (display, Ok(vec![0])),
-        (weak, Ok(vec![0])),
-        (superset, Ok(vec![1])),
-        (generated, Ok(vec![0])),
-        (several, Ok(vec![])),
-        (reversed, Ok(vec![])),
-        (("lcl|kco1", "lcl|qa / lcl|kco1"), Err((Some(1), vec![]))),
-    ] {
-        assert_eq!(queries_of(pair), queries, "{pair:?}");
-    }
     // A call after others of one run (a leading `/`) whose queries do not find a record that the
     // run's scope finds as a query of a call before (`unseen`): refused, naming the record's id,
     // with no found query; a later batch whose queries do not find it resolves nothing.
@@ -10479,7 +10133,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
                     record,
                     letters: &letters,
                     load_throws: &|_, _| false,
-                    domain: &no_domain,
+                    domain: &|_| false,
                 }),
             },
             "BLASTP",
@@ -10712,7 +10366,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
                     record: &other,
                     letters: &letters,
                     load_throws: &|_, _| false,
-                    domain: &no_domain,
+                    domain: &|_| false,
                 }),
             },
             "BLASTP",
@@ -10743,7 +10397,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
         record: &whole,
         letters: &stored,
         load_throws: &|_, _| false,
-        domain: &no_domain,
+        domain: &|_| false,
     });
     let lets = |found, batch| {
         own_record_of_another_batch(Named::Database(&oid), (&own, 1), (found, batch), other)
@@ -10861,7 +10515,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
                     record: &held,
                     letters: &letters,
                     load_throws: &|_, _| false,
-                    domain: &no_domain,
+                    domain: &|_| false,
                 }),
             },
             "BLASTP",

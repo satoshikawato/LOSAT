@@ -15913,8 +15913,8 @@ fn load_places(
 /// Why LOSAT does not know NCBI's map of the Seq-id handles of the batch whose reported sequences
 /// are `subjects` (every one of the batch, in any order, a sequence possibly more than once):
 /// [`map_unknown`] of their Seq-align ids, counted as NCBI counts them. `None` where it knows it.
-/// Once the caller of a library call asked to stop, the answer is of a part of the ids: the
-/// batch's prefetch gives the stop before it uses it ([`batch_prefetch`]).
+/// Once the caller of a library call asked to stop, the answer is of a part of the ids: what its
+/// readers make of it is dropped at the next look ([`batch_prefetch`], a report's write).
 fn batch_map(db: &SeqDb, subjects: &[PrefetchSubject<'_>]) -> Option<&'static str> {
     let signal = crate::utils::stop::current();
     let stop = crate::utils::stop::Stop::of(&signal);

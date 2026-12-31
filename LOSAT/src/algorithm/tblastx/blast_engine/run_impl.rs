@@ -3730,7 +3730,10 @@ fn report_counts<S: TbxScore>(
     // No NCBI counterpart: a library call's caller can ask to stop while the rows are made.
     let signal = crate::utils::stop::current();
     let stop = crate::utils::stop::Stop::of(&signal);
-    let look_rows = crate::utils::stop::LOOK_ROWS * run.x_pool.map_or(1, |pool| pool.threads());
+    let look_rows = match &signal {
+        Some(_) => crate::utils::stop::LOOK_ROWS * run.x_pool.map_or(1, |pool| pool.threads()),
+        None => hits.len().max(1),
+    };
     // The BLAST archive (outfmt 11) writes the same Seq-aligns.
     let seqalign = output_formats.iter().any(|format| {
         matches!(

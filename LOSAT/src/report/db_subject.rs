@@ -14229,12 +14229,19 @@ impl HitLoads {
         let mut prefetched_end = None;
         let mixed = self.refused.is_some_and(ThrowRefusal::of_several);
         let apart = self.scopes_apart();
+        // No NCBI counterpart: a stopped library call leaves the rest of the walk out, as
+        // `after_in` does; its callers look before they use the answers.
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
         // Every other subject is loaded: those that the scope finds as a query in each report
         // that shows them, which no read of a report reads, are not (`HitLoads::loaded`).
         if !call.found.is_empty() {
             self.found_only = found_only_unordered(reports, call);
         }
         for (report, (read, keys)) in reports.iter().enumerate() {
+            if stop.asked() {
+                return;
+            }
             walk.enter(read.batch);
             if read.one_by_one || mixed {
                 // The reads after a report (`CallReads::after`) load one by one too.
@@ -14280,6 +14287,11 @@ impl HitLoads {
             }
         }
         for (key, subject) in subjects {
+            if stop.asked() {
+                return;
+            }
+            #[cfg(test)]
+            stop.note("unordered subjects");
             let keys = subject.id_keys();
             let mut others = places
                 .holders(&keys, true)

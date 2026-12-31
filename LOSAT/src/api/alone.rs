@@ -1320,14 +1320,15 @@ impl<'a> ReportOutputs<'a> {
         if let Some((at, error)) = failed {
             // The call's error, with its first format's posts.
             call.note(at, &error);
-            let refused =
+            let (refused, stopped) =
                 self.end_rest_alone(&shared, &mut posts, &mut given, call, held.streamed, run);
             let written = self.call_posts(posts.first().and_then(Option::as_ref), &held);
             self.take_shared(shared, call);
             // The archives that fail alone hold their runs' errors; the call's stays the call's.
             let _ = self.refuse_alone(refused);
             written?;
-            return Err(error);
+            // A stop of the caller's ends the call as one, as in `SpanCalls::after_step`.
+            return Err(stopped.unwrap_or(error));
         }
         // 3. The formats that fail alone, in their order.
         let mut refused: Vec<Option<anyhow::Error>> = (0..shared.len()).map(|_| None).collect();
@@ -1373,6 +1374,9 @@ impl<'a> ReportOutputs<'a> {
     /// back by place, for their refusals (`refuse_alone`). No other format is run: its sink holds
     /// what the shared search wrote of it, a start of its alone bytes, as the command line's `-out`
     /// holds what was written before an error.
+    ///
+    /// The second value is the caller's stop of a library call (`utils::stop::Stopped`) where one of
+    /// these runs ended with it: the runs left are not made.
     fn end_rest_alone(
         &mut self,
         shared: &[Shared],
@@ -1381,7 +1385,7 @@ impl<'a> ReportOutputs<'a> {
         call: &Arc<CallDiverging>,
         prefix: Streamed,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
-    ) -> Vec<Option<anyhow::Error>> {
+    ) -> (Vec<Option<anyhow::Error>>, Option<anyhow::Error>) {
         let mut refused: Vec<Option<anyhow::Error>> = (0..shared.len()).map(|_| None).collect();
         let gives_posts = !self.later_search();
         for (place, state) in shared.iter().enumerate() {
@@ -1395,12 +1399,16 @@ impl<'a> ReportOutputs<'a> {
             }
             let mut alone = self.run_alone(place, state, given, call, prefix, run);
             let result = std::mem::replace(&mut alone.result, Ok(()));
-            if !spliced.fails_call {
-                refused[place] = result.err();
-            }
             posts[place] = Some(alone);
+            match result {
+                Err(error) if error.is::<crate::utils::stop::Stopped>() => {
+                    return (refused, Some(error));
+                }
+                result if !spliced.fails_call => refused[place] = result.err(),
+                _ => {}
+            }
         }
-        refused
+        (refused, None)
     }
 
     /// Gives each format that failed alone in its run alone (`refused`, by place) its error, after

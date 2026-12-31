@@ -116,8 +116,8 @@ fn ends_at(
 
 /// The units of the report stage that `program` takes through `run_collect`: with `-subject` and
 /// several formats, or with a `-db` of parsed Seq-ids, a taxonomy database on the search path and
-/// one format (the walk of the loads leaves out the reports of formats that end apart where a load
-/// throws, `FormatThrow::and`), whose short report may be one write.
+/// one format (the loads of formats that end apart where a load throws, `FormatThrow::and`, take
+/// another walk, `UNORDERED`), whose short report may be one write.
 fn paths(program: Program, database: bool) -> Vec<&'static str> {
     let mut paths = vec!["rows"];
     if !database {
@@ -144,6 +144,10 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
     }
     paths
 }
+
+/// The walk of the loads of a call whose formats end apart where a load throws, which the programs
+/// that answer such formats in one search take (`HitLoads::unordered`).
+const UNORDERED: &[&str] = &["unordered subjects"];
 
 /// Each program, `-db` and `-subject`, at 1 and 4 threads. In a child with a taxonomy database on the
 /// search path: without one BLASTP's prefetch posts nothing, and LOSAT does not follow it.
@@ -180,6 +184,12 @@ fn a_stop_after_the_search_ends_each_step_of_the_reports() {
                             run_collect(&search, case.inputs().stop(signal), case.formats).map(drop)
                         },
                     );
+                    if database && !matches!(program, Program::Blastp | Program::Psiblast) {
+                        let name = format!("{name}, two formats");
+                        ends_at(&mut wrong, &name, threads, UNORDERED, &|signal| {
+                            run_collect(&search, case.inputs().stop(signal), &["0", "6"]).map(drop)
+                        });
+                    }
                 }
             }
         }

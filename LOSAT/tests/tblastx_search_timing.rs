@@ -10,14 +10,11 @@
 //! (`tests/fixtures/tblastx_link_fast/short_hsp.ncbi_2.17.0.fmt6.out`) was produced by NCBI
 //! BLAST+ 2.17.0.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_link_fast")
-        .join(name)
-}
+use crate::support::{
+    count_in_parenthesis, letters, scratch, tabular_search, tblastx_path, ShortHsp,
+};
 
 const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
@@ -68,38 +65,17 @@ const LINK_STAGES: [&str; 7] = [
 ];
 
 /// One TBLASTX run of the fixture query against `subject` (`-outfmt 6` on standard output)
-/// with the given variables as its only `LOSAT_*` variables. `LOSAT_BLASTX_WORKER_LOG` stays:
-/// a binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in
-/// CI) needs that file name as soon as a search has more than one thread, and it selects
-/// nothing. Returns the report and the standard error.
+/// with the given variables as its only `LOSAT_*` variables that choose a code path. Returns the
+/// report and the standard error.
 fn tblastx(subject: &Path, threads: u32, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .arg("tblastx")
-        .arg("-query")
-        .arg(fixture("short_hsp.query.fna"))
-        .arg("-subject")
-        .arg(subject)
-        .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{variables:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
-}
-
-fn ncbi_report() -> Vec<u8> {
-    std::fs::read(fixture("short_hsp.ncbi_2.17.0.fmt6.out")).expect("NCBI output")
+    tabular_search(
+        "tblastx",
+        &ShortHsp::query(),
+        subject,
+        &[],
+        threads,
+        variables,
+    )
 }
 
 /// The text after `[TIMING] <name>: ` of the only line with that name.
@@ -177,20 +153,6 @@ fn check_stage_lines(stderr: &str, subjects: u64, what: &str) {
     );
 }
 
-/// The value of `name=<integer>` in the parenthesis that ends a linking line.
-fn count(line: &str, name: &str) -> u64 {
-    let key = format!("{name}=");
-    let tail = line
-        .split_once('(')
-        .and_then(|(_, tail)| tail.split_once(key.as_str()))
-        .unwrap_or_else(|| panic!("no {name}= in {line}"))
-        .1;
-    tail.split(|c: char| !c.is_ascii_digit())
-        .next()
-        .and_then(|digits| digits.parse().ok())
-        .unwrap_or_else(|| panic!("no number after {name}= in {line}"))
-}
-
 /// Checks the two linking lines of one run against its `x_subject` line. `timed` says whether
 /// the run's linking calls take the path the timer is in (the in-place path): then the first
 /// call is counted for at least one subject and at most `subjects`, and the second for no more
@@ -239,10 +201,10 @@ fn check_link_lines(stderr: &str, subjects: u64, timed: bool, what: &str) {
         let (kernel_sum, kernel_max) = (millis(fields[5]), millis(fields[7]));
         assert!(kernel_max <= kernel_sum + 1, "{what}: {name}:\n{stderr}");
         let (n, hsps, groups, largest) = (
-            count(line, "calls"),
-            count(line, "hsps"),
-            count(line, "groups"),
-            count(line, "largest_group"),
+            count_in_parenthesis(line, "calls"),
+            count_in_parenthesis(line, "hsps"),
+            count_in_parenthesis(line, "groups"),
+            count_in_parenthesis(line, "largest_group"),
         );
         // Every timed call has a list of at least one HSP in at least one group.
         assert!(
@@ -270,8 +232,8 @@ fn check_link_lines(stderr: &str, subjects: u64, timed: bool, what: &str) {
 // reference frame loop takes no measurable part of the subject.
 #[test]
 fn the_stage_lines_follow_the_old_lines_and_add_up() {
-    let expected = ncbi_report();
-    let subject = fixture("short_hsp.subject.fna");
+    let expected = ShortHsp::ncbi_report();
+    let subject = ShortHsp::subject();
     for threads in THREADS {
         let what = format!("threads {threads}");
         let (report, stderr) = tblastx(&subject, threads, &[TIMING]);
@@ -321,17 +283,11 @@ fn the_stage_lines_follow_the_old_lines_and_add_up() {
 // of the same subject and thread count (the debug lines are on stderr).
 #[test]
 fn every_path_of_a_subject_is_timed_and_the_report_is_the_same() {
-    let single = fixture("short_hsp.subject.fna");
-    let first: String = std::fs::read_to_string(&single)
-        .expect("FASTA")
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect();
+    let single = ShortHsp::subject();
+    let first = letters(&single);
     let reversed: String = first.chars().rev().collect();
-    let several = std::env::temp_dir().join(format!(
-        "losat_search_timing_{}_several.fna",
-        std::process::id()
-    ));
+    let dir = scratch("losat_search_timing");
+    let several = dir.join("several.fna");
     std::fs::write(
         &several,
         format!(">first\n{first}\n>short\nACGTACGTAC\n>third\n{reversed}\n"),
@@ -350,12 +306,9 @@ fn every_path_of_a_subject_is_timed_and_the_report_is_the_same() {
                     tblastx(subject, threads, &[path, &[STATS][..]].concat());
                 assert!(!expected.is_empty(), "{what}: no hits");
                 if !path.contains(&("LOSAT_DEBUG_CUTOFFS", "1")) {
-                    let line = plain_stderr
-                        .lines()
-                        .find(|line| line.starts_with("[X_STATS] PAIRPAR "))
-                        .unwrap_or_else(|| panic!("{what}: no PAIRPAR line:\n{plain_stderr}"));
+                    let [units, _] = tblastx_path(&plain_stderr);
                     assert!(
-                        line.split_whitespace().any(|field| field == "units=0") != path.is_empty(),
+                        (units == 0) != path.is_empty(),
                         "{what}: the path:\n{plain_stderr}"
                     );
                 }
@@ -381,5 +334,4 @@ fn every_path_of_a_subject_is_timed_and_the_report_is_the_same() {
             }
         }
     }
-    let _ = std::fs::remove_file(&several);
 }

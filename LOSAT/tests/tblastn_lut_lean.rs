@@ -17,7 +17,7 @@
 
 use std::path::Path;
 
-use crate::support::{counted_search, counts, fasta, FirstAndAll};
+use crate::support::{counted_search, expect_counts, fasta, FirstAndAll};
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `options` and
 /// `variables` and `LOSAT_X_STATS`. Returns the report and the standard error.
@@ -39,7 +39,7 @@ fn tblastn(
 
 /// `[lean, chain]` of the one `[X_STATS] TBNLUTLEAN` line of `stderr`.
 fn builds(stderr: &str) -> [u64; 2] {
-    counts(stderr, "[X_STATS] TBNLUTLEAN ", ["lean", "chain"]).expect("a TBNLUTLEAN line")
+    expect_counts(stderr, "[X_STATS] TBNLUTLEAN ", ["lean", "chain"])
 }
 
 /// The default's report is the chain builder's (`=0`) at both settings, at one and four threads,

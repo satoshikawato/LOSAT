@@ -165,6 +165,7 @@ In `blastn -use_index true` when only some `-db` volumes have a readable MegaBLA
 
 - **Thread independence.** `-db` output equals NCBI's `-num_threads 1` output at every `-num_threads` (NCBI can vary, e.g. `blastp` composition-based statistics batch redos).
 - **`-mt_mode`.** `blastn`, `blastp`, `blastx` and `tblastn` accept `-mt_mode 0`, `1` and `2` without changing the `-num_threads 1` output; unlike NCBI `-mt_mode 1`, LOSAT does not repeat `-outfmt 0` footers, XML documents, or `-import_search_strategy` warnings after `[Query 1-2]` per batch.
+- **Automatic split by queries.** BLAST+ searches queries in groups; in `blastn`, that grouping can change the rows. At `-num_threads` 2+ with default `-mt_mode 0`, BLAST+ splits by queries on a small database and large query file. For `blastn` word size 10+ (`-task megablast`, `dc-megablast`, `blastn` by default): under 6 billion bases, over 10 MB. `-mt_mode 1` always splits by queries. Either changes the groups from 1 thread, so rows can differ. LOSAT uses 1-thread groups at every `-num_threads` and `-mt_mode`; compare with BLAST+ `-num_threads 1`, whose rows match.
 - **GI-indexed masks.** With `-db_soft_mask` or `-db_hard_mask` on a `makeblastdb -gi_mask` database at `-num_threads` > 1, LOSAT writes `-num_threads 1` output; NCBI's `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` can fail with a memory-map error or crash.
 - **Record.** [The decision record on database search](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md).
 

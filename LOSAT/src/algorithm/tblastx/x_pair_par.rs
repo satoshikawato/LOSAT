@@ -107,7 +107,7 @@
 //! LOSAT_X_TBXFEWGROUPS, one context per group for one query). A group is one unit: inside it the diagonals of its contexts
 //! share unit cells exactly as reference cells without aliasing, and items 1-4 apply to its
 //! boundaries. The groups depend on the inputs and, with LOSAT_X_TBXFEWGROUPS, on the units the pool
-//! can use and the batch's letters (`x_groups_wanted`, `x_groups_for_letters`, `group_starts`),
+//! can use and the batch's letters (`x_groups_wanted`, `x_groups_for`, `group_starts`),
 //! which changes no output: a group boundary only decides where the concatenation above is cut;
 //! with one thread they run in order on the calling thread.
 //!
@@ -334,8 +334,8 @@ fn few_groups() -> bool {
 }
 
 /// No NCBI counterpart: LOSAT_X_TBXFEWGROUPS asks for this many units per thread of the pool, and
-/// for no more groups than that and the batch's letters (`x_groups_for_letters`) need: each group
-/// scans every subject frame and has its tables.
+/// for no more groups than that and the batch's letters (`x_groups_for`) need: each group scans
+/// every subject frame and has its tables.
 const X_UNITS_PER_THREAD: usize = 2;
 
 /// No NCBI counterpart: the frames of a subject (`XUnit::f`), which are the units of one group.
@@ -361,16 +361,15 @@ fn x_groups_wanted(
         .clamp(1, X_MAX_GROUPS)
 }
 
-/// No NCBI counterpart: the letters of a batch that one group holds, and the letters after them
-/// that each further group is for (`x_groups_for_letters`). A group more costs one scan of every
-/// subject frame, the same for every query; it saves cache misses, because a group's diagonal
-/// table is as wide as the group, and that saving grows with the query. Chosen so that no batch
-/// loses time or memory against the rule before (the pool's groups up to 2^17 letters, six above):
-/// with 1 to 6 groups forced on queries of 28-130 kb (73 rows of seven genome sets, one and eight
-/// threads, workstation, 2026-12-30 and -31) every row that takes another number takes x0.89-0.996
-/// of its cycles, and max RSS stays (one group to two) or falls (six to three or four). They are
-/// not the fastest number of every row, which differs by genome pair (up to 3 % under this formula
-/// at 80 kb); a first group of 75,000 letters lost 2 % on AP027131 40 kb x AP027133.
+/// No NCBI counterpart: the letters of a batch up to which the pool's number of groups is enough,
+/// and the letters after them that each further step is for (`x_groups_for`). A group more costs
+/// one scan of every subject frame, the same for every query; it saves cache misses, because a
+/// group's diagonal table is as wide as the group, and that saving grows with the query. Chosen on
+/// curves with the number of groups forced (workstation, 2026-12-30 and -31; the tables are in
+/// docs/agents/diagnostics.md, LOSAT_X_TBXFEWGROUPS) as constants without a loss against the rule
+/// before (the pool's groups up to 2^17 letters, six above). They are not the fastest number of
+/// every row, which differs by genome pair; a first step at 75,000 letters lost 2 % on AP027131
+/// 40 kb x AP027133.
 const X_ONE_GROUP_LETTERS: usize = 114_900;
 const X_NEXT_GROUP_LETTERS: usize = 16_000;
 
@@ -392,12 +391,16 @@ const _: () = {
     }
 };
 
-/// No NCBI counterpart: the groups that keep the diagonal tables of a batch of `letters` small
-/// enough (scheduling only).
-fn x_groups_for_letters(letters: usize) -> usize {
-    1 + letters
+/// No NCBI counterpart: the groups of a batch of `letters` for which the pool wants `wanted`
+/// (`x_groups_wanted`; scheduling only). Each step of letters begun asks for one group more, which
+/// keeps the diagonal tables small, and for `wanted` groups more from the second step on: a number
+/// that does not grow with the pool leaves its threads waiting for the last units (MG1655 70 kb x
+/// EDL933 at eight threads, three groups in place of six: x1.05 of the wall time).
+fn x_groups_for(letters: usize, wanted: usize) -> usize {
+    let steps = letters
         .saturating_sub(X_ONE_GROUP_LETTERS)
-        .div_ceil(X_NEXT_GROUP_LETTERS)
+        .div_ceil(X_NEXT_GROUP_LETTERS);
+    (1 + steps).max(wanted * steps.max(1)).min(X_MAX_GROUPS)
 }
 
 // No NCBI counterpart: a LOSAT variable that chooses, per batch, between two LOSAT paths with the
@@ -3008,11 +3011,27 @@ impl<M: TbxScore> XPairPar<M> {
                 lists.clear();
                 lists.resize_with(units.len(), T::default);
                 let slots = XSlots(lists.as_mut_ptr());
-                let item = |i: usize, taker: &mut XTaker| {
+                // No NCBI counterpart: the order in which the board hands the units out, the
+                // largest (query letters times subject letters) first. With four or five groups
+                // for one query's six contexts some groups are twice as wide as others, and a
+                // wide unit taken last leaves the other threads waiting. One group has nothing to
+                // order (`order` stays empty: a batch may have very many short subjects). The lists
+                // stay in unit order (`slots`).
+                let mut order: Vec<usize> = Vec::new();
+                if self.groups.len() > 1 {
+                    order.extend(0..units.len());
+                    order.sort_by_key(|&i| {
+                        let span = x_unit_span(&self.groups[units[i].g]);
+                        std::cmp::Reverse(span as u64 * units[i].chunk.length as u64)
+                    });
+                }
+                let item = |k: usize, taker: &mut XTaker| {
+                    let i = order.get(k).copied().unwrap_or(k);
                     let list = run(&units[i], XScratch::of(taker, unmap));
-                    // SAFETY: the board takes each `i < units.len()` once and `board.run_units`
-                    // returns, or unwinds, only when every unit taken has run, so `lists` lives, no
-                    // other reference to it is in use, and no other thread writes slot `i`.
+                    // SAFETY: the board takes each `k < units.len()` once, `order` is empty or holds
+                    // each unit once, and `board.run_units` returns, or unwinds, only when every unit taken
+                    // has run, so `lists` lives, no other reference to it is in use, and no other
+                    // thread writes slot `i`.
                     unsafe { *slots.slot(i) = list };
                 };
                 board.run_units(batch, inp.s_idx, units.len(), &item, taker);
@@ -3732,10 +3751,9 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
 }
 
 // No NCBI counterpart: how the contexts are grouped into units (scheduling only; module doc).
-/// The first context of each group: as many groups as the batch's letters ask for
-/// (`x_groups_for_letters`), at least the `wanted` of the pool (`x_groups_wanted`) and at most
-/// `X_MAX_GROUPS`, contiguous and balanced by length; one group per context where there are no more
-/// contexts than groups.
+/// The first context of each group: the groups that the batch's letters and the `wanted` of the pool
+/// (`x_groups_wanted`) ask for (`x_groups_for`), contiguous and balanced by length; one group per
+/// context where there are no more contexts than groups.
 fn group_starts(contexts: &[QueryContext], wanted: usize) -> Vec<usize> {
     let n = contexts.len();
     let letters = match contexts {
@@ -3743,9 +3761,7 @@ fn group_starts(contexts: &[QueryContext], wanted: usize) -> Vec<usize> {
         [first, .., last] => last.frame_base + last.aa_len as i32 - first.frame_base,
         [one] => one.aa_len as i32,
     };
-    let max_groups = x_groups_for_letters(letters as usize)
-        .max(wanted)
-        .min(X_MAX_GROUPS);
+    let max_groups = x_groups_for(letters as usize, wanted);
     if n <= max_groups {
         return (0..n).collect();
     }

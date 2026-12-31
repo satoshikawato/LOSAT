@@ -1,13 +1,13 @@
 //! TBLASTX's unit path with the groups of contexts that the pool and the batch's letters ask for
 //! (`LOSAT_X_TBXFEWGROUPS`, `src/algorithm/tblastx/x_pair_par.rs`, `x_groups_wanted`,
-//! `x_groups_for_letters`, `group_starts`) on whole searches.
+//! `x_groups_for`, `group_starts`) on whole searches.
 //!
 //! No NCBI counterpart: the groups are how LOSAT schedules a batch's contexts, and NCBI scans them
 //! as one concatenated query. The switch is in the strict set (on unless it is `0`), so the
 //! property under test is that the report does not depend on it: with one group, with two (at four
-//! threads, or for a longer batch), with six (a query of 70 kb asks for three). That reports equal
-//! NCBI's is the business of the TBLASTX fixtures. The `PAIRLUT` line of `LOSAT_X_STATS` gives the
-//! groups each run built.
+//! threads, or for a longer batch), three or four (a query of 70 kb at one and four threads), with
+//! six. That reports equal NCBI's is the business of the TBLASTX fixtures. The `PAIRLUT` line of
+//! `LOSAT_X_STATS` gives the groups each run built.
 //!
 //! The query is cut from AP027131, the subject from the related AP027133 (genetic code 4 for
 //! both).
@@ -168,18 +168,21 @@ fn one_group_gives_the_report_of_the_six() {
     }
 }
 
-/// Longer batches take more groups at one thread: two for a query of 60 kb (120,000 letters),
-/// three for 70 kb (140,000).
+/// Longer batches take more groups: at one thread two for a query of 60 kb (120,000 letters) and
+/// three for 70 kb (140,000), at four threads, where the pool wants two, four for 70 kb. Four
+/// groups of six contexts differ in width, so the board hands their units out in another order.
 #[test]
 fn a_longer_batch_takes_more_groups() {
-    for (query_bases, wanted) in [(60_000, 2), (70_000, 3)] {
+    for (query_bases, runs) in [(60_000, &[(1, 2)][..]), (70_000, &[(1, 3), (4, 4)][..])] {
         let inputs = Inputs::new(query_bases, 6_000);
         let (expected, groups, _log) = tblastx(&inputs, 1, &[OFF], &[]);
         assert!(!expected.is_empty(), "no hits");
         assert_eq!(groups, 6, "=0 takes six groups");
-        let (report, groups, _log) = tblastx(&inputs, 1, &[], &[]);
-        assert_eq!(report, expected, "{query_bases} bases");
-        assert_eq!(groups, wanted, "{query_bases} bases");
+        for &(threads, wanted) in runs {
+            let (report, groups, _log) = tblastx(&inputs, threads, &[], &[]);
+            assert_eq!(report, expected, "{query_bases} bases, {threads} threads");
+            assert_eq!(groups, wanted, "{query_bases} bases, {threads} threads");
+        }
     }
 }
 

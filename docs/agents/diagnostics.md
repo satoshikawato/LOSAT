@@ -8393,21 +8393,32 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_TBXFEWGROUPS=1` (TBLASTX, speed and memory; in the strict set from the pull request that added it,
   2026-10-31; `=0` turns it off: six groups) the unit path takes as few context groups as the pool can use and the
   caches allow: each group scans every subject frame and has its own tables, whose diagonal table is as wide as the
-  group. A batch takes the larger of two numbers, at most six: the groups for two units per thread on the longest
-  subject's share of the bases (`x_groups_wanted`: one at up to 3 threads, three at 8 threads on one subject, one
-  with subjects enough) and the groups its letters ask for (`x_groups_for_letters`: one up to 114,900
-  letters, a query of 57 kb, then one more for each further 16,000 begun). Until the fold into this one form a batch
-  took the pool's number up to 2^17 letters and six groups above. Measured 2026-12-30 and -31 with the number forced
-  to 1 to 6 (one binary, dev 119fd49167, 7 or 8 rounds, medians of the per-round ratios of the cycles, one group
-  against itself 0.993-1.002, reports identical): queries of 28-130 kb of seven genome sets, 63 rows at one thread and
-  10 at eight. No row takes more cycles than under the rule before. One thread: 60-65 kb (one group to two) x0.961-0.984
-  with x1.010-1.022 of the instructions (one more scan, fewer cache misses) and the same max RSS (mean -0.3 %);
-  70 kb (six to three) x0.892-0.982 and 80 kb (six to four) x0.968-0.996 with fewer instructions and 3 % less max RSS;
-  eight threads, 80 kb x0.980-0.992. The constants are the ones without a loss, not the fastest of every row (that
-  differs by genome pair, up to 3 % under the formula at 80 kb); a first group of 75,000 letters lost 2 % on AP027131
-  40 kb x AP027133 (code 4) and took up to 1 MiB more at 40-55 kb. For one query on both strands they keep a group of
-  two to five below the 65,536 cells up to which
-  `LOSAT_X_TBXUNITMASK` masks a table at 8 threads or more: a group of 66,668 letters took x1.034 of the cycles.
+  group. A batch takes `max(1 + x, p * max(1, x))` groups, at most six (`x_groups_for`): p is the pool's number, the
+  groups for two units per thread on the longest subject's share of the bases (`x_groups_wanted`: one at up to 3
+  threads, two at 4 to 6, three at 7 to 9 on one subject, one with subjects enough), and x the steps of 16,000 letters
+  begun after 114,900 (a query of 57 kb). So one thread takes one group up to 57 kb and six from 89.5 kb; 4 threads take
+  two up to 65.5 kb, four up to 73.5 kb and six above. Until the fold into this one form a batch took the pool's number
+  up to 2^17 letters and six groups above, which is still the result where the pool wants three or more. The board hands
+  a subject's units out largest first (query letters times subject letters): with four or five groups for six contexts
+  some groups are twice as wide as others, and a wide unit taken last left threads waiting.
+  Measured 2026-12-30 and -31 on the workstation with the number of groups forced (7 rounds after a warm-up round, medians
+  of the per-round ratios against the rule before, max RSS as the mean of the ratios, reports identical in every run).
+  One thread, 63 rows of queries of 28-130 kb of seven genome sets, 23 with another number: 60-65 kb (one group to two)
+  x0.961-0.984 of the cycles with x1.010-1.022 of the instructions (one more scan, fewer cache misses); 70 kb (six to
+  three) x0.892-0.982; 80 kb (six to four) x0.968-0.996. Max RSS of the 15 of them that measured it: mean -0.3 % (-2.7 to
+  +2.2), -3.2 % (-5.1 to +0.7) and -2.9 % (-5.4 to 0.0).
+  2, 4, 6 and 8 threads, 80 rows of four genome pairs with queries of 58-86 kb, and one thread's number on several
+  subjects: 2 threads (one group's pool) x0.971-0.988 of the wall time at 58-65 kb, x0.900-0.962 at 70 kb, x0.955-1.004 at
+  78-86 kb; 4 and 6 threads at 70 kb (six groups to four) x0.899-0.983, max RSS mean -3 to -4 %. Four groups with the
+  largest units first against unit order at 4 to 8 threads: x0.952 of the wall time on MG1655 x EDL933, x0.972 on three
+  pairs of 0.2-0.7 Mb (medians). A number that does not grow with the pool loses there: MG1655 70 and
+  78 kb x EDL933 at 8 threads in three groups in place of six, x1.05 and x1.07 of the wall time.
+  The constants are the ones without a loss, not the fastest of every row (that differs by genome pair, up to 3 % at 50
+  to 90 kb); a first step at 75,000 letters lost 2 % on AP027131 40 kb x AP027133 (code 4). For one query on both strands
+  they keep a group of two to five below the 65,536 cells up to which `LOSAT_X_TBXUNITMASK` masks a table at 8 threads or
+  more: a group of 66,668 letters took x1.034 of the cycles. A short query before a long one in one batch can pass that
+  width in two groups; 3 kb + 60 kb of MG1655 against four bacterial genomes at 8 threads (one group to two) took x0.953 of
+  the cycles all the same.
   A group boundary only decides where the concatenated query is cut, so reports do
   not change. A group build's blocks of 64 KiB or more took the capacity glibc maps (`x_group_capacity`, until pull
   request #2039; since then a batch's group tables are carved from its regions, `utils/x_regions.rs`): batches are

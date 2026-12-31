@@ -1815,7 +1815,7 @@ fn a_batch_takes_the_groups_the_pool_needs() {
         group_starts(&contexts, X_MAX_GROUPS),
         vec![0, 1, 2, 3, 4, 5]
     );
-    // The letters' groups: one up to the first line, then one more for each step begun.
+    // At one group for the pool: one up to the first line, then one more for each step begun.
     let line = X_ONE_GROUP_LETTERS;
     let step = X_NEXT_GROUP_LETTERS;
     for (letters, groups) in [
@@ -1826,8 +1826,20 @@ fn a_batch_takes_the_groups_the_pool_needs() {
         (line + step + 1, 3),
         (line + 4 * step, 5),
         (line + 4 * step + 1, 6),
+        (line + 40 * step, 6),
     ] {
-        assert_eq!(x_groups_for_letters(letters), groups, "{letters} letters");
+        assert_eq!(x_groups_for(letters, 1), groups, "{letters} letters");
+    }
+    // A pool that wants more keeps its number for the first step and takes it once more for each
+    // further one.
+    for (wanted, groups) in [(2, [2, 2, 4, 6]), (3, [3, 3, 6, 6]), (5, [5, 5, 6, 6])] {
+        for (steps, groups) in groups.into_iter().enumerate() {
+            assert_eq!(
+                x_groups_for(line + steps * step, wanted),
+                groups,
+                "{steps} steps, the pool wants {wanted}"
+            );
+        }
     }
     // Six contexts of a batch a little over the line: two groups, or the pool's where it wants more.
     let frames: Vec<QueryFrame> = (0..6)

@@ -34,15 +34,14 @@
 
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
+use super::query_batches::{of_batch, BatchHashes, BatchQuery, BatchSet};
 use super::x_bnunits::{ScanHook, ScanPoint, Split};
 use super::{
-    blastn_trace, extend_hit_ungapped_approx_ncbi, scan_subject_kmers_with_ranges,
-    select_mb_scan_kind, x_push_ungapped, DiagHashTable, DiagStruct, SubjectChunk, UngappedHit,
+    blastn_trace, scan_subject_kmers_with_ranges, select_mb_scan_kind, x_push_ungapped,
+    DiagHashTable, DiagStruct, SubjectChunk, UngappedHit,
 };
 use crate::algorithm::blastn::extension::UngappedData;
-use crate::algorithm::blastn::x_ungap_count::{
-    extend_counted_seed, SeedBound, SeedFate, SeedReach,
-};
+use crate::algorithm::blastn::x_ungap_count::{SeedBound, SeedFate, SeedReach};
 
 /// What the scan of one subject chunk with a table that is not two-stage reads: the batch's word
 /// finder (`ScanBatch` or `special_subject`'s copy: the tables, the word length `safe_k`,
@@ -89,6 +88,9 @@ pub(super) struct NaScanState<'s> {
     pub(super) hit_level_array: &'s mut Vec<DiagStruct>,
     pub(super) hit_len_array: &'s mut Vec<u8>,
     pub(super) diag_hash: &'s mut DiagHashTable,
+    /// The hashes of the NCBI batches after the first one (`query_batches.rs`).
+    pub(super) more_hashes: &'s mut [DiagHashTable],
+    pub(super) searched: BatchSet,
     /// The time of the ungapped extensions so far (LOSAT_TIMING; 0 at the start of a chunk), which
     /// the scan's time leaves out.
     pub(super) scan_pause_ns: u64,
@@ -98,6 +100,18 @@ pub(super) struct NaScanState<'s> {
     pub(super) dbg_window_seeds: &'s mut usize,
     pub(super) dbg_ungapped_low: &'s mut usize,
     pub(super) dbg_gapped_attempted: &'s mut usize,
+}
+
+impl NaScanState<'_> {
+    /// The diagonal hash of NCBI batch `batch` (0 with a table of one batch, `SEVERAL` false).
+    #[inline(always)]
+    fn hash<const SEVERAL: bool>(&mut self, batch: usize) -> &mut DiagHashTable {
+        if SEVERAL {
+            of_batch(&mut *self.diag_hash, &mut *self.more_hashes, batch)
+        } else {
+            &mut *self.diag_hash
+        }
+    }
 }
 
 /// EXPERIMENT (LOSAT_X_BNUNITS): `scan_na_lookup` of `prelim_subject::prelim_chunk_hits`: without
@@ -124,7 +138,7 @@ pub(super) fn scan_na_with(
 /// `s_off` cannot reach `cutoff`, its context's cutoff, on flanks unpacked for this seed: the
 /// question of a search with LOSAT_X_BNFLANKS off.
 #[inline(never)]
-fn seed_rejected(
+fn seed_rejected<const SEVERAL: bool>(
     x: &NaScanInputs<'_>,
     q_off: usize,
     s_off: usize,
@@ -133,8 +147,13 @@ fn seed_rejected(
 ) -> bool {
     let scan = x.scan;
     scan.seed_bound.is_some_and(|bound| {
-        bound.rejects(
+        BatchQuery::of::<SEVERAL>(
+            scan.query_batches,
             scan.encoded_query_concat_blastna,
+            context_idx,
+        )
+        .rejects(
+            bound,
             x.search_seq_packed,
             q_off,
             s_off,
@@ -151,7 +170,7 @@ fn seed_rejected(
 /// (LOSAT_X_BNSEEDBOUND; without a word when it is off), or the approximate one. Inlined into its
 /// one caller, `extend_hit`.
 #[inline(always)]
-fn extend_seed(
+fn extend_seed<const SEVERAL: bool>(
     x: &NaScanInputs<'_>,
     q_off: usize,
     s_off: usize,
@@ -159,9 +178,13 @@ fn extend_seed(
 ) -> UngappedData {
     let scan = x.scan;
     let x_dropoff = scan.x_dropoff_scores[context_idx];
+    let query = BatchQuery::of::<SEVERAL>(
+        scan.query_batches,
+        scan.encoded_query_concat_blastna,
+        context_idx,
+    );
     if scan.exact_ungapped {
-        extend_counted_seed(
-            scan.encoded_query_concat_blastna,
+        query.extend_counted_seed(
             x.search_seq_packed,
             q_off,
             s_off,
@@ -171,8 +194,7 @@ fn extend_seed(
             scan.seed_bound,
         )
     } else {
-        extend_hit_ungapped_approx_ncbi(
-            scan.encoded_query_concat_blastna,
+        query.extend_approx(
             x.search_seq_packed,
             q_off,
             s_off,
@@ -339,7 +361,7 @@ fn observe_extension(
 /// without it with the flanks unpacked for this seed (`seed_rejected`). Not inlined: the loop of
 /// `word_hits` keeps no value for it.
 #[inline(never)]
-fn extend_hit<const DIAGNOSTICS: bool>(
+fn extend_hit<const DIAGNOSTICS: bool, const SEVERAL: bool>(
     x: &NaScanInputs<'_>,
     state: &mut NaScanState<'_>,
     q_off: usize,
@@ -357,7 +379,7 @@ fn extend_hit<const DIAGNOSTICS: bool>(
             bound.context_rejects(reach, x_dropoff, cutoff_score)
         } else {
             bound.thresholds(x_dropoff, cutoff_score).is_some()
-                && seed_rejected(x, q_off, s_off, context_idx, cutoff_score)
+                && seed_rejected::<SEVERAL>(x, q_off, s_off, context_idx, cutoff_score)
         };
         if DIAGNOSTICS && scan.seed_batch.is_some() {
             bound.note(if rejected {
@@ -381,7 +403,7 @@ fn extend_hit<const DIAGNOSTICS: bool>(
     // reads the contexts before it.
     let timing = scan.timing_ref.filter(|_| DIAGNOSTICS);
     let start = timing.map(|_| std::time::Instant::now());
-    let ungapped = extend_seed(x, q_off, s_off, context_idx);
+    let ungapped = extend_seed::<SEVERAL>(x, q_off, s_off, context_idx);
     if let (Some(start), Some(timing)) = (start, timing) {
         let elapsed_ns = start.elapsed().as_nanos() as u64;
         timing
@@ -391,7 +413,12 @@ fn extend_hit<const DIAGNOSTICS: bool>(
             .ungapped_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
-        state.diag_hash.note_extended();
+        let batch = if SEVERAL {
+            scan.query_batches.of(context_idx)
+        } else {
+            0
+        };
+        state.hash::<SEVERAL>(batch).note_extended();
         state.scan_pause_ns = state.scan_pause_ns.saturating_add(elapsed_ns);
     }
     if DIAGNOSTICS {
@@ -460,7 +487,11 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
     let bound = scan.seed_bound.zip(scan.seed_batch);
     let mut flanks = None;
     // No NCBI counterpart: whether the table is in the second scan of a sequence (`diag_spec.rs`).
-    let verify = TABLE == HASH_SPEC && state.diag_hash.is_verify();
+    let verify = match TABLE {
+        HASH_SPEC => state.diag_hash.is_verify(),
+        HASHES => (state.hash::<true>(state.searched.first())).is_verify(),
+        _ => false,
+    };
     for &q_off_1 in matches {
         if DIAGNOSTICS && scan.debug_enabled {
             *state.dbg_seeds_found += 1;
@@ -470,6 +501,17 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1415
         let q_off = q_off_1 as usize - 1;
+        // The hit goes to the hash of its context's batch, and nowhere when that is not searched now.
+        let batch = if TABLE == HASHES {
+            let context_idx = scan.query_context_index.context_for_offset(q_off);
+            let batch = scan.query_batches.of(context_idx);
+            if !state.searched.has(batch) {
+                continue;
+            }
+            batch
+        } else {
+            0
+        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:663-664
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:828-829
         // `q_off` is the concatenated query offset of the lookup table, not the offset in a
@@ -487,25 +529,23 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:833-836
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
             // of a bucket below the bound.
+            let table = match TABLE {
+                HASHES => state.hash::<true>(batch),
+                _ => &mut *state.diag_hash,
+            };
             let (level, saved) = if x.x_lv_ref {
-                state
-                    .diag_hash
-                    .retrieve_below::<false>(diag as i32, &scan.x_lv_seeds, s_off_pos)
+                table.retrieve_below::<false>(diag as i32, &scan.x_lv_seeds, s_off_pos)
             } else {
-                state.diag_hash.retrieve(diag as i32)
+                table.retrieve(diag as i32)
             }
             .map_or((0, false), |(level, _hit_len, saved)| (level, saved));
             // No NCBI counterpart: on a table searched without the one-thread history the hit is
             // noted for the check in ordinal order (`diag_spec.rs`; no test on any other table).
             let level = match TABLE {
-                HASH_SPEC => {
-                    state
-                        .diag_hash
-                        .decided::<false>(verify, diag as i32, s_off_pos as i32, level)
+                HASH_SPEC | HASHES => {
+                    table.decided::<false>(verify, diag as i32, s_off_pos as i32, level)
                 }
-                _ => state
-                    .diag_hash
-                    .decided::<true>(verify, diag as i32, s_off_pos as i32, level),
+                _ => table.decided::<true>(verify, diag as i32, s_off_pos as i32, level),
             };
             (level, saved)
         } else {
@@ -533,7 +573,10 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
                 diag_array_size: scan.diag_array_size,
                 hit_level_array: state.hit_level_array,
                 hit_len_array: state.hit_len_array,
-                diag_hash: state.diag_hash,
+                diag_hash: match TABLE {
+                    HASHES => of_batch(&mut *state.diag_hash, &mut *state.more_hashes, batch),
+                    _ => &mut *state.diag_hash,
+                },
                 diag,
                 s_off_pos,
                 s_end_pos,
@@ -547,11 +590,25 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
         if hit_ready {
             let mut reach = SeedReach::UNKNOWN;
             let mut rejected = false;
-            if let (Some((bound, batch)), false) = (bound, off_found) {
+            if let (Some((bound, thresholds)), false) = (bound, off_found) {
                 let flanks = *flanks
                     .get_or_insert_with(|| bound.flanks(x.search_seq_packed, s_off, x.s_len));
-                (rejected, reach) =
-                    bound.batch_rejects(batch, scan.encoded_query_concat_blastna, q_off, flanks);
+                (rejected, reach) = if TABLE == HASHES {
+                    let context_idx = scan.query_context_index.context_for_offset(q_off);
+                    BatchQuery::of::<true>(
+                        scan.query_batches,
+                        scan.encoded_query_concat_blastna,
+                        context_idx,
+                    )
+                    .batch_rejects(bound, thresholds, q_off, flanks)
+                } else {
+                    bound.batch_rejects(
+                        thresholds,
+                        scan.encoded_query_concat_blastna,
+                        q_off,
+                        flanks,
+                    )
+                };
                 if DIAGNOSTICS && rejected {
                     bound.note(SeedFate::Batch);
                     if scan.debug_enabled {
@@ -560,7 +617,11 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
                 }
             }
             if !rejected {
-                saved = extend_hit::<DIAGNOSTICS>(x, state, q_off, s_off, off_found, reach);
+                saved = if TABLE == HASHES {
+                    extend_hit::<DIAGNOSTICS, true>(x, state, q_off, s_off, off_found, reach)
+                } else {
+                    extend_hit::<DIAGNOSTICS, false>(x, state, q_off, s_off, off_found, reach)
+                };
             }
         }
 
@@ -575,8 +636,11 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
             let (level, hit_len, window) = (level as i32, hit_len as i32, scan.diag_hash_window);
             let (diag, s_off_pos, flag) = (diag as i32, s_off_pos as i32, saved.is_some());
             // (The body of `insert_of`, inlined.)
-            let table = &mut *state.diag_hash;
-            if TABLE == HASH_SPEC {
+            let table = match TABLE {
+                HASHES => state.hash::<true>(batch),
+                _ => &mut *state.diag_hash,
+            };
+            if TABLE == HASH_SPEC || TABLE == HASHES {
                 table.insert_inl::<false, false>(diag, level, hit_len, flag, s_off_pos, window);
             } else {
                 table.insert_inl::<false, true>(diag, level, hit_len, flag, s_off_pos, window);
@@ -596,9 +660,12 @@ fn word_hits<const TABLE: u8, const TWO_HITS: bool, const DIAGNOSTICS: bool>(
 /// the one-thread table's history, which keeps per bucket what the check in ordinal order needs
 /// (`DiagHashTable::is_spec`). The array and two-hit tables give the same hits whatever came before,
 /// two-hit tables except where stored soft masks are out of order (`diag_spec.rs`): no form of their own.
+/// `HASHES`: the hashes of several NCBI batches (`query_batches.rs`), with that history or without it:
+/// one form, whose hits ask for it.
 const ARRAY: u8 = 0;
 const HASH: u8 = 1;
 const HASH_SPEC: u8 = 2;
+const HASHES: u8 = 3;
 
 /// The scan of one subject chunk with a table that is not two-stage and the steps of each seed
 /// it finds, in the scan's order: the subject's words (`scan_subject_kmers_with_ranges` with the
@@ -633,6 +700,7 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
     let scan = x.scan;
     let table = match (scan.use_array_indexing, state.diag_hash.is_spec()) {
         (true, _) => ARRAY,
+        _ if scan.query_batches.len() > 1 => HASHES,
         (false, false) => HASH,
         (false, true) => HASH_SPEC,
     };
@@ -648,6 +716,9 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
             (HASH_SPEC, false) => {
                 scan_words::<HASH_SPEC, false, false, H>(x, state, NOT_HANDED_OVER, hook)
             }
+            (HASHES, false) => {
+                scan_words::<HASHES, false, false, H>(x, state, NOT_HANDED_OVER, hook)
+            }
             _ => unreachable!("a scan with a split hook is one-hit on a diagonal hash"),
         };
     }
@@ -660,6 +731,8 @@ pub(super) fn scan_na_lookup<H: ScanHook>(
         (HASH_SPEC, false) => {
             scan_words::<HASH_SPEC, false, false, H>(x, state, NOT_HANDED_OVER, hook)
         }
+        (HASHES, false) => scan_words::<HASHES, false, false, H>(x, state, NOT_HANDED_OVER, hook),
+        (HASHES, true) => scan_words::<HASHES, true, false, H>(x, state, NOT_HANDED_OVER, hook),
         _ => unreachable!("a checked hash takes one hit"),
     }
 }
@@ -688,6 +761,8 @@ fn scan_with_diagnostics<H: ScanHook>(
         (HASH, false) => word_hits::<HASH, false, true>,
         (HASH, true) => word_hits::<HASH, true, true>,
         (HASH_SPEC, false) => word_hits::<HASH_SPEC, false, true>,
+        (HASHES, false) => word_hits::<HASHES, false, true>,
+        (HASHES, true) => word_hits::<HASHES, true, true>,
         _ => unreachable!("a checked hash takes one hit"),
     };
     // One scan for all the forms: with `DIAGNOSTICS` it reads neither of the other two constants.
@@ -705,7 +780,7 @@ fn scan_with_diagnostics<H: ScanHook>(
             timing
                 .scan_calls
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            state.diag_hash.note_scan();
+            BatchHashes::note_scan(state.diag_hash, state.more_hashes, state.searched);
         }
     }
     stop

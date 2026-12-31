@@ -44,9 +44,9 @@ use super::super::archive;
 use super::super::args::{BlastnArgs, QueryStrand};
 use super::super::blast_extend::DiagStruct;
 use super::super::coordination::{
-    chunk_query_masks, configure_task, finalize_task_config, prepare_sequence_data, query_masks,
-    reverse_mask_intervals, subject_metadata_from_records, x_archive_dust, LookupTables, MaskError,
-    QueryLetters, SequenceData, SubjectMetadata,
+    chunk_query_masks, configure_task, prepare_sequence_data, query_masks, reverse_mask_intervals,
+    subject_metadata_from_records, x_archive_dust, LookupTables, MaskError, QueryLetters,
+    SequenceData, SubjectMetadata,
 };
 use super::super::disc_lookup::{choose_disc_scan_subject, disc_word_scan_subject};
 use super::super::extension::{
@@ -70,7 +70,7 @@ use super::super::lookup::{x_dc_csr, x_mb_lut_keep};
 use super::super::pairwise::{pairwise_hits, pairwise_windows, DisplayMasks, Rows as PairwiseRows};
 use super::super::query_split::{
     masked_before_part, restrict_masks, restrict_masks_with_letter_before, split_query_batch,
-    splits, ChunkQuery, ChunkStep, QueryChunk, ReadFails, SplitBatchSteps, SplitSizes,
+    ChunkQuery, ChunkStep, QueryChunk, ReadFails, SplitBatchSteps, SplitSizes,
 };
 use super::super::repeat_filter::MasksOutside;
 use super::super::scoring::{check_losat_limits, check_scoring_options, ContextKarlin};
@@ -345,6 +345,16 @@ mod x_query_scan_par;
 // uses the private types of this file).
 #[path = "batch_setup.rs"]
 mod batch_setup;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185 (the lookup table),
+// c++/src/algo/blast/core/blast_parameters.c:166-233,455-482 (the diagonal container and the
+// gapped X-dropoffs) and c++/src/algo/blast/api/split_query_aux_priv.cpp:111-139 (the query
+// chunks).
+// What a query batch's search decides once from its queries (a child module, so that it uses the
+// private types of this file).
+#[path = "batch_shape.rs"]
+mod batch_shape;
+pub(crate) use batch_shape::BatchShape;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:455-532
 // (`BlastSetup_ScoreBlkInit`), :887-999 (`BLAST_GapAlignSetUp`) and :699-850
@@ -930,30 +940,36 @@ fn advance_diag_table_offset(
             *diag_table_offset = diag_table_offset.saturating_add(subject_len as i32 + diag_window);
         }
     } else {
-        // No NCBI counterpart: a chunk searched without the one-thread history hands over what
-        // its check needs (`diag_spec.rs`); one test on every other table.
-        diag_hash.spec_chunk_end(subject_len);
-        if diag_hash.offset >= i32::MAX / 4 {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
-            diag_hash.occupancy = 1;
-            diag_hash.offset = diag_hash.window;
-            diag_hash.backbone.fill(0);
-            // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
-            // counterpart (empty while the switch is off).
-            diag_hash.max_level.fill(i32::MIN);
-            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
-            // counterpart (empty while the switch is off).
-            diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
-            #[cfg(debug_assertions)]
-            {
-                diag_hash.x_last_fresh = true;
-            }
-        } else {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
-            diag_hash.offset = diag_hash
-                .offset
-                .saturating_add(subject_len as i32 + diag_hash.window);
+        advance_diag_hash_offset(diag_hash, subject_len);
+    }
+}
+
+/// `advance_diag_table_offset` of a diagonal hash.
+#[inline(always)]
+fn advance_diag_hash_offset(diag_hash: &mut DiagHashTable, subject_len: usize) {
+    // No NCBI counterpart: a chunk searched without the one-thread history hands over what
+    // its check needs (`diag_spec.rs`); one test on every other table.
+    diag_hash.spec_chunk_end(subject_len);
+    if diag_hash.offset >= i32::MAX / 4 {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:174-179
+        diag_hash.occupancy = 1;
+        diag_hash.offset = diag_hash.window;
+        diag_hash.backbone.fill(0);
+        // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
+        // counterpart (empty while the switch is off).
+        diag_hash.max_level.fill(i32::MIN);
+        // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
+        // counterpart (empty while the switch is off).
+        diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
+        #[cfg(debug_assertions)]
+        {
+            diag_hash.x_last_fresh = true;
         }
+    } else {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
+        diag_hash.offset = diag_hash
+            .offset
+            .saturating_add(subject_len as i32 + diag_hash.window);
     }
 }
 
@@ -1223,6 +1239,12 @@ mod x_diag_lv;
 // module, so that it uses the private table of this file).
 #[path = "diag_spec.rs"]
 mod diag_spec;
+
+// No NCBI counterpart: the NCBI batches of one lookup table, with a diagonal hash, the bounds of the
+// ungapped extensions and a count of the initial hits for each (a child module, so that it uses the
+// private types of this file).
+#[path = "query_batches.rs"]
+mod query_batches;
 
 #[inline(always)]
 fn diag_hash_insert_window(window_size: usize, scan_range: usize, word_length: usize) -> i32 {
@@ -4385,7 +4407,8 @@ struct SubjectScratch {
     hit_level_array: Vec<DiagStruct>,
     hit_len_array: Vec<u8>,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:97-106
-    diag_hash: DiagHashTable,
+    // One hash per NCBI batch of the lookup table (`query_batches.rs`).
+    diag_hashes: query_batches::BatchHashes,
     // EXPERIMENT (LOSAT_X_PAIRPARFOLD, `x_pair_seed_part.rs`): the allocations of the partition
     // tables and buffers of the partitioned fold of the strips paths. A partitioned stage on the
     // chains copies `diag_hash` into the partition tables, so no table content carries over from
@@ -4398,8 +4421,8 @@ struct SubjectScratch {
     diag_table_offset: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157
     // The diagonal table of a window below 0 (`neg_window.rs`), made by the first chunk that
-    // needs it and kept from chunk to chunk. `None` for every other search.
-    neg: Option<neg_window::NegTable>,
+    // needs it and kept from chunk to chunk, one per NCBI batch. Empty for every other search.
+    neg: Vec<neg_window::NegTable>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:255-288
     offset_pairs: Vec<OffsetPair>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:146-170
@@ -4411,7 +4434,7 @@ struct SubjectScratch {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
 impl SubjectScratch {
-    fn new(offset_array_size: usize, window_size: usize) -> Self {
+    fn new(offset_array_size: usize, window_size: usize, batches: usize) -> Self {
         Self {
             hits: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4012-4077
@@ -4432,11 +4455,11 @@ impl SubjectScratch {
             chunk_batch: Vec::new(),
             hit_level_array: Vec::new(),
             hit_len_array: Vec::new(),
-            diag_hash: DiagHashTable::new(window_size as i32),
+            diag_hashes: query_batches::BatchHashes::new(window_size as i32, batches),
             // No NCBI counterpart: empty until a partitioned stage runs (LOSAT_X_PAIRPARFOLD).
             x_pair_fold: x_pair_seed::PartScratch::default(),
             diag_table_offset: window_size as i32,
-            neg: None,
+            neg: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:255-288
             offset_pairs: vec![
@@ -9804,7 +9827,11 @@ impl SubjectCtx<'_> {
 /// use.
 struct QueryBatch {
     hit_lists: Vec<Option<BlastnHitList>>,
-    good_init_extends: u64,
+    /// The initial hits that the word finder saved in the subject chunks, for each NCBI batch of
+    /// the lookup table (one so far): NCBI's `good_init_extends`, which sizes the next batch.
+    good_init_extends: Vec<u64>,
+    /// What the batch's search decided from its queries (`batch_shape::BatchShape`).
+    shape: BatchShape,
     searched: bool,
     query_masks: Vec<Vec<MaskedInterval>>,
     context_karlin: Vec<Option<ContextKarlin>>,
@@ -9820,6 +9847,22 @@ struct QueryBatch {
     /// ungapped re-evaluation's) that read a header with a UTF8String where a VisibleString is
     /// expected: NCBI's warning comes there, before its Seq-aligns' reads (`read_titles`).
     fetched_utf8: Option<crate::seqdb::SeqLocation>,
+}
+
+/// The `Int4` count of successful initial extensions of each NCBI batch, of `good_init_extends`
+/// (`QueryBatch`).
+fn int4_extensions(good_init_extends: &[u64]) -> impl Iterator<Item = i32> + '_ {
+    good_init_extends.iter().map(|&count| count as u32 as i32)
+}
+
+/// Tells `observer` each batch's extensions, and their shape.
+fn tell_batches(
+    observer: &mut dyn crate::api::local_blast::FormatObserver,
+    good_init_extends: &[u64],
+    shape: &BatchShape,
+) {
+    int4_extensions(good_init_extends).for_each(|count| observer.batch_extensions(count));
+    observer.batch_shape(shape);
 }
 
 /// Whether a `BatchStage::Search` call runs only the batch's set-up (`refused_batch_setup_error`),
@@ -12511,12 +12554,12 @@ fn run_in_pool(
             }
         }
         // NCBI's `Int4` count of the batch's successful initial extensions.
-        sizes.searched(batch.good_init_extends as u32 as i32);
+        int4_extensions(&batch.good_init_extends).for_each(|count| sizes.searched(count));
         batching.batch_size = sizes.current();
         // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:299-300
         // For a caller that sizes the batches itself (`QueryBatchSizes`).
         if let Some(observer) = outputs.observer.as_deref_mut() {
-            observer.batch_extensions(batch.good_init_extends as u32 as i32);
+            tell_batches(observer, &batch.good_init_extends, &batch.shape);
         }
         // EXPERIMENT (LOSAT_X_RPTSTREAM): the batch's reports, written now, after the mixer
         // has its gie, as NCBI's loop prints a batch's result sets (`x_rpt_stream.rs`). The
@@ -14313,10 +14356,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &buffer[1..query_concat_length + 1]
         });
 
-    // Finalize configuration with query-dependent parameters (adaptive lookup table selection)
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:46-48
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:62-67
-    let discontig_template = config.mb_template_length > 0;
     // The Karlin-Altschul blocks, alpha/beta and the gap-cost table check score with the engine
     // pair (`TaskConfig::score_reward`: 1/-3 under matrix-only scoring).
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:89-96
@@ -14331,41 +14370,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // (`x_query_prep_par.rs`).
     let context_ungapped =
         x_query_prep_par::ungapped_blocks(&encoded_queries_blastna, &scoring_spec, parallel_pool);
-    let (approx_table_entries, max_q_off) =
-        compute_lookup_query_stats(&query_contexts, &query_context_masks);
-    let max_query_length = max_q_off.saturating_add(1).max(1);
-    finalize_task_config(
-        &mut config,
-        approx_table_entries,
-        max_query_length,
-        discontig_template,
-    );
-
-    if args.verbose {
-        crate::report::ostream::diag_line!(
-            "[INFO] Adaptive lookup: approx_entries={}, max_q_off={}, lut_word_length={}, two_stage={}, scan_step={}",
-            approx_table_entries,
-            max_q_off,
-            config.lut_word_length,
-            config.use_two_stage,
-            config.scan_step
-        );
-    }
-    // The word extension of NCBI's small-query lookup table reads a compressed query in
-    // which ambiguity codes are bases (`build_compressed_query`); the other tables compare
-    // the query letters themselves.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:237-240
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1806-1819
-    let small_na_compressed_query =
-        if config.small_na_lookup && config.effective_word_size > config.lut_word_length {
-            build_compressed_query(encoded_query_concat_blastna)
-        } else {
-            Vec::new()
-        };
-    let small_na_aligned_one_byte = config.lut_word_length.is_multiple_of(COMPRESSION_RATIO)
-        && config.scan_step.is_multiple_of(COMPRESSION_RATIO)
-        && config.effective_word_size - config.lut_word_length <= 4;
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1002-1003
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-61
     // `query->length` is the whole query block (both strands and the sentinel, the
@@ -14392,32 +14396,12 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let diag_mask = diag_array_length - 1;
 
     let intro = blastn_intro(args);
-    // Whether NCBI searches the batch chunk by chunk when it has a valid context (a gapped
-    // search, `search_query_chunks`): each chunk's set-up then checks the subjects
-    // (`ContextInputs::split`).
-    let split = match stage {
-        BatchStage::Search {
-            setup_only: SetupOnly::Split,
-            ..
-        } => true,
-        BatchStage::Search {
-            setup_only: SetupOnly::Whole,
-            ..
-        } => false,
-        BatchStage::Search {
-            setup_only: SetupOnly::No,
-            ..
-        } => {
-            !UNGAPPED
-                && splits(
-                    batching.split,
-                    (0..letters.count())
-                        .map(|index| letters.length(index))
-                        .sum(),
-                )
-        }
-        BatchStage::ChunkPrelim { .. } => false,
-    };
+    // Whether NCBI searches the batch chunk by chunk (`batch_shape::searched_in_chunks`).
+    let split = batch_shape::searched_in_chunks::<UNGAPPED>(stage, batching.split, || {
+        (0..letters.count())
+            .map(|index| letters.length(index))
+            .sum()
+    });
     // The Karlin-Altschul blocks of the batch's contexts, the MegaBLAST index's `PreSearch`, the
     // checks of the set-up and the effective search spaces
     // (`context_statistics::context_statistics`).
@@ -14449,6 +14433,20 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         },
         reborrow_outputs(&mut outputs),
     )?;
+    // The batch's shape (`batch_shape::BatchShape`): its lookup table, which the configuration
+    // takes, its diagonal container, its query chunks and its gapped X-dropoffs.
+    let table_stats = compute_lookup_query_stats(&query_contexts, &query_context_masks);
+    let shape = BatchShape::of(&batch_shape::ShapeInputs {
+        config: &config,
+        table_stats,
+        diag_container_query_length,
+        split,
+        context_karlin: &context_karlin,
+    });
+    shape.lookup.apply(&mut config);
+    let (small_na_compressed_query, small_na_aligned_one_byte) =
+        batch_setup::small_na_query(args, &config, table_stats, encoded_query_concat_blastna);
+
     if let BatchStage::ChunkPrelim { setup_only, .. } = stage {
         let (chunk, steps) =
             split_steps.expect("BatchStage::ChunkPrelim always carries SplitBatchSteps");
@@ -14469,7 +14467,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             return Ok(QueryBatch {
                 hit_lists: Vec::new(),
                 chunk_prelim_lists: Vec::new(),
-                good_init_extends: 0,
+                good_init_extends: vec![0],
+                shape,
                 searched: false,
                 query_masks: Vec::new(),
                 context_karlin: Vec::new(),
@@ -14629,7 +14628,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             query_context_offsets: &query_context_offsets,
             subject_records,
             subject_packed_cache: subject_packed_cache_ref,
-            approx_table_entries,
+            approx_table_entries: table_stats.0,
             x_keep,
             x_kept_later: x_keep.is_some() && !stage.x_last_tables(),
             subjects,
@@ -14726,10 +14725,10 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         parallel_pool,
         num_threads,
         two_stage_lookup_ref: lookup_tables.two_stage_lookup.as_ref(),
-        diag_container_query_length,
+        diag_array: shape.diag_array,
         window_size,
         small_na_compressed_query: &small_na_compressed_query,
-        context_karlin: &context_karlin,
+        x_drops: shape.x_drops,
         search_karlin: &search_karlin,
     })?;
 
@@ -14784,7 +14783,10 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:301-310
     // The initial hits that the word finder saved in every subject chunk of the batch; they
     // size the next batch.
-    let good_init_extends = std::sync::atomic::AtomicU64::new(0);
+    let extensions = query_batches::BatchExtensions::new();
+    // The lookup table holds this batch only.
+    let query_batches =
+        query_batches::TableBatches::of_search(&query_contexts, query_concat_length);
     // EXPERIMENT (LOSAT_X_BNUNITS): the batch's registry (`x_bnunits::XUnits`) and the idle
     // count it holds (`utils::threading::XIdle`), for a search on a pool of two threads or more;
     // none with `=0` (`x_bnunits::on`). The registry is attached to the batch's pool, so that the
@@ -14844,8 +14846,9 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // statistics of each subject, `SubjectPasses::special_subject` copies it with the subject's.
     let prelim_batch = prelim_subject::PrelimBatch {
         query_context_index: &query_context_index,
+        query_batches: &query_batches,
         query_concat_length,
-        diag_container_query_length,
+        diag_array: shape.diag_array,
         encoded_query_concat_blastna,
         encoded_query_concat_blastna_with_sentinels,
         encoded_queries_blastna: &encoded_queries_blastna,
@@ -14879,7 +14882,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         use_dp,
         x_drop_gapped,
         min_diag_separation,
-        good_init_extends: &good_init_extends,
+        extensions: &extensions,
         requested_parallel,
         use_parallel,
         num_threads,
@@ -15012,7 +15015,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
                         chunk_prelim_lists: PrelimHitLists| QueryBatch {
         hit_lists,
         chunk_prelim_lists,
-        good_init_extends: good_init_extends.load(std::sync::atomic::Ordering::Relaxed),
+        good_init_extends: extensions.counts()[..query_batches.len()].to_vec(),
+        shape,
         searched: any_valid_context,
         query_masks: seq_data.query_masks.clone(),
         context_karlin: context_karlin.clone(),

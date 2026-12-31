@@ -1471,7 +1471,7 @@ mod x_db_cut_blocks {
         let block_bytes = 4096;
         let expected = ScanEnd {
             stopped_at: Some(199),
-            counted: 199,
+            counted: crate::algorithm::common::database::one_batch(199),
         };
         let listed: Vec<u32> = (0..199).filter(|ordinal| ordinal % 3 == 0).collect();
         for threads in thread_counts(&[1, 2, 5]) {

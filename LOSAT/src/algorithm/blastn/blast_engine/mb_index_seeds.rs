@@ -870,7 +870,7 @@ pub(super) fn index_chunk_hits<const UNGAPPED: bool>(
     );
     // No NCBI counterpart: on a worker's table the gapped extensions above are not in the counts of
     // the next chunk that the worker scans, which a search again takes back (`diag_spec.rs`).
-    subject_scratch.diag_hash.drop_counts();
+    subject_scratch.diag_hashes.first.drop_counts();
     hits
 }
 

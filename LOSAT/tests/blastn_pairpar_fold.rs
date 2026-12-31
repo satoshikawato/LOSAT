@@ -214,7 +214,7 @@ fn dc_megablast_without_its_strips_path_is_not_taken() {
 }
 
 // LOSAT_TIMING: the strips paths' `[TIMING] x_pairpar_seed` / `x_pairpardisc_seed` lines end
-// with the partitioned fold's fields (`partitions= merges= merge= helpers_left=`, and `runs=
+// with the partitioned fold's fields (`partitions= merges= batched= merge= helpers_left=`, and `runs=
 // away= units=` of LOSAT_X_PAIRPARHOME, on by default, not with `LOSAT_X_PAIRPARHOME=0`) only
 // with the switch; without it they end with `owner_wait=`, as before the switch existed. (Names
 // and counts only; no duration is compared.)
@@ -260,7 +260,7 @@ fn timing_lines_have_the_fold_fields_only_with_the_switch() {
                 "owner_wait",
             ];
             if on {
-                expected.extend(["partitions", "merges", "merge", "helpers_left"]);
+                expected.extend(["partitions", "merges", "batched", "merge", "helpers_left"]);
                 if home {
                     expected.extend(["runs", "away", "units"]);
                 }
@@ -276,6 +276,7 @@ fn timing_lines_have_the_fold_fields_only_with_the_switch() {
                 assert_eq!(number("partitions="), 4, "{at}: {line}");
                 assert!(number("chunks=") > 0, "{at}: {line}");
                 assert_eq!(number("merges="), number("chunks="), "{at}: {line}");
+                assert_eq!(number("batched="), 0, "one query batch, {at}: {line}");
                 if home {
                     // every partition of every stage folds one run or more, and no more strips
                     // than the stages have are folded away from home

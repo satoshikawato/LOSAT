@@ -36,6 +36,7 @@ use anyhow::{Context, Result};
 ))]
 use rayon::prelude::*;
 
+use super::query_batches::BatchExtensions;
 use crate::algorithm::blastn::coordination::SubjectMetadata;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnHspList, BlastnOutputFormat};
 pub(super) use crate::algorithm::common::database::PreliminaryReadError;
@@ -230,7 +231,7 @@ fn x_read_block<'db>(
     db: &'db SeqDb,
     range: BlockRange,
     kept: &mut Vec<u8>,
-    extensions: &'db std::sync::atomic::AtomicU64,
+    extensions: &'db BatchExtensions,
 ) -> Result<StageBlock<'db>, SeqDbError> {
     let kept = super::x_bn_mapped().then_some(kept);
     // The switch is read only for a block with a longer sequence.
@@ -292,13 +293,20 @@ pub(super) struct StageBlock<'db> {
     /// of a sequence searched again (`search_again`) counts into the batch's own.
     /// A reference: a counter inside the block costs an ungapped search 2 to 4 instructions per
     /// sequence.
-    pub(super) extensions: &'db std::sync::atomic::AtomicU64,
+    pub(super) extensions: &'db BatchExtensions,
     /// The first failed read of the deferred sequence's bytes, by its offset in the sequence file
     /// (the lowest offset wins, as in the one-thread order of the reads).
     error: std::sync::Mutex<Option<(u64, SeqDbError)>>,
 }
 
 impl StageBlock<'_> {
+    /// The name by which a test finds the sequence `ordinal` (`x_bnunits::test_split`): the title of
+    /// its database and its number.
+    #[cfg(test)]
+    pub(super) fn test_id(&self, ordinal: usize) -> String {
+        format!("{}_{ordinal}", String::from_utf8_lossy(self.db.title()))
+    }
+
     /// The number of sequences.
     fn len(&self) -> usize {
         self.read.len()
@@ -565,7 +573,7 @@ pub(super) fn search_again<T>(
     database: &BlastnDatabase,
     ordinal: u32,
     bytes: &mut Vec<u8>,
-    extensions: &std::sync::atomic::AtomicU64,
+    extensions: &BatchExtensions,
     search: impl FnOnce(BlastnSubjectRef<'_>) -> T,
 ) -> Result<T> {
     let read_error = |error| search_read_error(error, database.program);
@@ -1905,7 +1913,7 @@ fn search_block<T, R>(
     found: &mut dyn FnMut(u32, R),
 ) -> Result<ScanEnd> {
     let read_error = |error| search_read_error(error, database.program);
-    let extensions = std::sync::atomic::AtomicU64::new(0);
+    let extensions = BatchExtensions::new();
     let block = x_read_block(&database.db, range, bytes, &extensions).map_err(read_error)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     let stopped = block.stopped_at_negative();
@@ -1923,12 +1931,7 @@ fn search_block<T, R>(
             found(ordinal, result);
         }
     }
-    let end = ScanEnd::of_block(
-        range,
-        block.len(),
-        stopped,
-        extensions.load(std::sync::atomic::Ordering::Relaxed),
-    );
+    let end = ScanEnd::of_block(range, block.len(), stopped, extensions.counts());
     x_done_kept_block(block, bytes).map_err(read_error)?;
     Ok(end)
 }

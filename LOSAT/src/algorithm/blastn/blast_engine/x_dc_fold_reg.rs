@@ -29,10 +29,10 @@
 //!   once (`Hot::put_new`).
 //! - The level bound of a put is S plus a constant of the call (`LvSeeds::bound_in`, no range test).
 
+use super::super::super::query_batches::BatchQuery;
 use super::super::super::x_diag_lv::LvSeeds;
 use super::super::super::{
-    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
-    packed_kmer_at_seed_mask, type_of_word, BlastnTiming, UngappedHit,
+    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, BlastnTiming, UngappedHit,
 };
 use super::super::latest::{self, DiagLatest, Hot, MISS};
 #[cfg(test)]
@@ -50,7 +50,7 @@ use std::sync::atomic::Ordering;
 /// registers.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-pub(super) fn fold_two_hit_reg<const PT: bool, const TOW: bool>(
+pub(super) fn fold_two_hit_reg<const PT: bool, const TOW: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     map: &mut DiagLatest,
@@ -155,7 +155,7 @@ pub(super) fn fold_two_hit_reg<const PT: bool, const TOW: bool>(
         let (level, saved) = if two_hit && word_type == 1 {
             (s_end_pos, false)
         } else {
-            extend::<PT>(
+            extend::<PT, SEVERAL>(
                 x,
                 seed,
                 (q_off, s_off, seed.s as usize + word_length + extended),
@@ -228,7 +228,7 @@ fn word_of(x: &Inputs<'_>, seed: &Seed, check_double: bool) -> (u8, usize, usize
 #[allow(clippy::too_many_arguments)]
 #[cold]
 #[inline(never)]
-fn extend<const PT: bool>(
+fn extend<const PT: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     seed: &Seed,
     (q_off, s_off, s_end): (usize, usize, usize),
@@ -248,9 +248,10 @@ fn extend<const PT: bool>(
     let x_dropoff = x.x_dropoff_scores[context_idx];
     let reduced_cutoff = x.reduced_cutoff_scores[context_idx];
     let ungapped_start = timing.is_some().then(std::time::Instant::now);
+    let query =
+        BatchQuery::of::<SEVERAL>(x.query_batches, x.encoded_query_concat_blastna, context_idx);
     let ungapped = if x.exact_ungapped {
-        extend_hit_ungapped_exact_ncbi(
-            x.encoded_query_concat_blastna,
+        query.extend_exact(
             search_seq_packed,
             q_off,
             s_off,
@@ -259,8 +260,7 @@ fn extend<const PT: bool>(
             x.score_matrix,
         )
     } else {
-        extend_hit_ungapped_approx_ncbi(
-            x.encoded_query_concat_blastna,
+        query.extend_approx(
             search_seq_packed,
             q_off,
             s_off,

@@ -14,7 +14,7 @@ use crate::algorithm::blastn::coordination::TaskConfig;
 use std::sync::Arc;
 
 /// What `search_query_batch` reads of the batch's schedule: the clocks, the thread request, the task's
-/// configuration (finished later by `finalize_task_config`) and the speculative traceback's rules.
+/// configuration (finished later by the batch's `LookupShape`) and the speculative traceback's rules.
 pub(super) struct BatchSchedule {
     pub(super) timing_enabled: bool,
     pub(super) t_total: Option<std::time::Instant>,

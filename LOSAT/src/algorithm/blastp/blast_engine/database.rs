@@ -1479,7 +1479,7 @@ where
                                     ));
                                 }
                             }
-                            let counted = std::mem::take(&mut scratch.counted);
+                            let counted = shared::one_batch(std::mem::take(&mut scratch.counted));
                             Ok((with_hits, ScanEnd::of_block(range, read, stopped, counted)))
                         },
                     )
@@ -1523,7 +1523,7 @@ where
             );
             sink.add(&mut subject_result);
         }
-        let counted = std::mem::take(&mut scratch.counted);
+        let counted = shared::one_batch(std::mem::take(&mut scratch.counted));
         if end.extend(ScanEnd::of_block(range, read, stopped, counted)) {
             break;
         }

@@ -1,4 +1,5 @@
 use super::super::prelim_subject::ErrorCell;
+use super::super::query_batches::{BatchExtensions, TableBatches};
 use super::super::{
     build_blastna_matrix, x_bnunits, x_few_subj, BlastnTiming, PrelimReap, QueryContextIndex,
     SeqRanges, UngappedData,
@@ -6,7 +7,7 @@ use super::super::{
 use super::x_ask::cut_at::CutAt;
 use super::*;
 use crate::utils::threading::{with_search_pool, SearchPool};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
 /// Where the chunk of these tests starts in its subject.
 const CHUNK_OFFSET: usize = 64;
@@ -188,13 +189,15 @@ impl Lists {
                 })
             })
             .collect();
-        let good_init_extends = AtomicU64::new(0);
+        let extensions = BatchExtensions::new();
+        let query_batches = TableBatches::of_search(&self.contexts, self.concat.len());
         let timing = BlastnTiming::new();
         let error = ErrorCell::new(None);
         let batch = PrelimBatch {
             query_context_index: &index,
+            query_batches: &query_batches,
             query_concat_length: self.concat.len(),
-            diag_container_query_length: self.concat.len(),
+            diag_array: self.concat.len() <= 8000,
             encoded_query_concat_blastna: &self.concat,
             encoded_query_concat_blastna_with_sentinels: &[],
             encoded_queries_blastna: &letters,
@@ -229,7 +232,7 @@ impl Lists {
             use_dp: form.dp,
             x_drop_gapped: 40,
             min_diag_separation: form.separation,
-            good_init_extends: &good_init_extends,
+            extensions: &extensions,
             requested_parallel: true,
             use_parallel: true,
             num_threads: pool.threads(),
@@ -283,6 +286,7 @@ impl Lists {
             s_len,
             reuse_prelim_hits: form.ahead,
             total_ungapped: self.hits.len(),
+            batch_calls: None,
         };
         pool.install(|| f(&gapped, &mut Scratch::new()))
     }

@@ -41,6 +41,7 @@
 use super::neg_window::NegSteps;
 use super::pair_extend;
 use super::prelim_subject::ScanBatch;
+use super::query_batches::{BatchHashes, BatchSet};
 use super::x_bnunits::{x_scan_segments, ScanHook, ScanPoint, Split};
 use super::{
     first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask,
@@ -95,6 +96,9 @@ pub(super) struct TwoStageScanState<'s> {
     pub(super) hit_level_array: &'s mut Vec<DiagStruct>,
     pub(super) hit_len_array: &'s mut Vec<u8>,
     pub(super) diag_hash: &'s mut DiagHashTable,
+    /// The hashes of the NCBI batches after the first one (`query_batches.rs`).
+    pub(super) more_hashes: &'s mut [DiagHashTable],
+    pub(super) searched: BatchSet,
     /// The batch of offset pairs (NCBI's `offset_pairs`, allocated for `offset_array_size` pairs).
     pub(super) offset_pairs: &'s mut Vec<OffsetPair>,
     /// The debug counters (written only when `debug_enabled`).
@@ -205,6 +209,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
     let hit_level_array = &mut *state.hit_level_array;
     let hit_len_array = &mut *state.hit_len_array;
     let diag_hash = &mut *state.diag_hash;
+    let more_hashes = &mut *state.more_hashes;
     let dbg_total_s_positions = &mut *state.dbg_total_s_positions;
     let dbg_seeds_found = &mut *state.dbg_seeds_found;
     let dbg_window_seeds = &mut *state.dbg_window_seeds;
@@ -280,6 +285,8 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
         hit_level_array: &mut *hit_level_array,
         hit_len_array: &mut *hit_len_array,
         diag_hash: &mut *diag_hash,
+        more_hashes: &mut *more_hashes,
+        searched: state.searched,
         dbg_window_seeds: &mut *dbg_window_seeds,
         dbg_left_ext_iters: &mut dbg_left_ext_iters,
         dbg_right_ext_iters: &mut dbg_right_ext_iters,
@@ -524,8 +531,12 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
             }
         }
         // LOSAT_X_DIAGLV2 (no NCBI counterpart): this chunk's inserts do not keep the memo, so the
-        // next strips stage with this table makes it again (`x_diag_lv::x_lv2_begin`).
+        // next strips stage with this table makes it again (`x_diag_lv::x_lv2_begin`); so for the hash
+        // of each NCBI batch.
         pair_state.diag_hash.x_memo_left = true;
+        for diag_hash in &mut *pair_state.more_hashes {
+            diag_hash.x_memo_left = true;
+        }
     } else if let Some(csr) = two_stage.x_mb_csr() {
         // EXPERIMENT (LOSAT_X_BNCSR): a contiguous table laid out as CSR has no
         // chains; its words with hits (the presence test of `for_each_hit` first)
@@ -738,7 +749,11 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
                 timing
                     .scan_calls
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                pair_state.diag_hash.note_scan();
+                BatchHashes::note_scan(
+                    pair_state.diag_hash,
+                    pair_state.more_hashes,
+                    pair_state.searched,
+                );
             }
         }
     }

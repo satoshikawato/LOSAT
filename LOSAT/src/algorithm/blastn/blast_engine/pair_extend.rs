@@ -33,11 +33,12 @@
 
 use super::neg_window::NegSteps;
 use super::prelim_subject::ScanBatch;
+use super::query_batches::{BatchQuery, BatchSet, PairTables};
 use super::x_bn_ext_first;
 use super::{
-    blastn_trace, extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi,
-    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_push_ungapped, DiagHashTable,
-    DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, COMPRESSION_RATIO, X_HIT_AHEAD,
+    blastn_trace, mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_push_ungapped,
+    DiagHashTable, DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit,
+    COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
 
@@ -107,6 +108,9 @@ pub(super) struct PairExtendState<'s, N> {
     pub(super) hit_level_array: &'s mut Vec<DiagStruct>,
     pub(super) hit_len_array: &'s mut Vec<u8>,
     pub(super) diag_hash: &'s mut DiagHashTable,
+    /// The hashes of the NCBI batches after the first one (`query_batches.rs`).
+    pub(super) more_hashes: &'s mut [DiagHashTable],
+    pub(super) searched: BatchSet,
     /// The debug counters (written only when `debug_enabled`).
     pub(super) dbg_window_seeds: &'s mut usize,
     pub(super) dbg_left_ext_iters: &'s mut usize,
@@ -151,12 +155,13 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
 ) {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:631-775,799-944
     // A window below 0: the one-hit steps of its diagonal table (`neg_window.rs`); for `()` the
-    // test is none (`NegSteps::table` is `None`).
-    if let Some(neg) = state.neg.table() {
+    // test is none (`NegSteps::tables` is `None`).
+    if let Some(neg) = state.neg.tables() {
         super::neg_window::extend_offset_pairs(
             scan,
             x,
             neg,
+            state.searched,
             &mut *state.ungapped_hits,
             offset_pairs,
             offset_pairs_len,
@@ -174,11 +179,26 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     };
     // No NCBI counterpart: whether the table has the one-thread history (`diag_spec.rs`), asked once
     // per batch: with it no hit asks.
-    let extend = match (ext_first, !state.diag_hash.is_spec()) {
-        (true, true) => extend_pairs_in::<true, true, N>,
-        (true, false) => extend_pairs_in::<true, false, N>,
-        (false, true) => extend_pairs_in::<false, true, N>,
-        (false, false) => extend_pairs_in::<false, false, N>,
+    let extend = if scan.query_batches.len() == 1 {
+        match (ext_first, !state.diag_hash.is_spec()) {
+            (true, true) => extend_pairs_in::<true, true, false, N>,
+            (true, false) => extend_pairs_in::<true, false, false, N>,
+            (false, true) => extend_pairs_in::<false, true, false, N>,
+            (false, false) => extend_pairs_in::<false, false, false, N>,
+        }
+    } else {
+        let mut tables = PairTables::<_, true>::new(
+            &mut *state.diag_hash,
+            &mut *state.more_hashes,
+            scan.query_batches,
+            state.searched,
+        );
+        match (ext_first, !tables.lead().is_spec()) {
+            (true, true) => extend_pairs_in::<true, true, true, N>,
+            (true, false) => extend_pairs_in::<true, false, true, N>,
+            (false, true) => extend_pairs_in::<false, true, true, N>,
+            (false, false) => extend_pairs_in::<false, false, true, N>,
+        }
     };
     extend(
         scan,
@@ -196,8 +216,9 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
 /// of one form's loop put values of the other's on the stack (callgrind, `-task blastn`: +1.1 %
 /// of the loop from a change of the trace's block alone); the call is one per batch.
 /// `HISTORY`: the table has the one-thread history, as every table at one thread (`diag_spec.rs`).
+/// `SEVERAL`: the lookup table holds several NCBI batches (`query_batches.rs`).
 #[inline(never)]
-fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
+fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, const SEVERAL: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     state: &mut PairExtendState<'_, N>,
@@ -229,6 +250,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         debug_enabled,
         query_context_index,
         query_contexts,
+        query_batches,
         cutoff_scores,
         debug_window,
         use_array_indexing,
@@ -240,7 +262,6 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         window_size,
         scan_range,
         diag_hash_window,
-        encoded_query_concat_blastna,
         x_dropoff_scores,
         reduced_cutoff_scores,
         score_matrix,
@@ -276,7 +297,13 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
     let ungapped_hits = &mut *state.ungapped_hits;
     let hit_level_array = &mut *state.hit_level_array;
     let hit_len_array = &mut *state.hit_len_array;
-    let diag_hash = &mut *state.diag_hash;
+    // Each pair goes to the hash and the letters of its context's batch.
+    let mut tables = PairTables::<_, SEVERAL>::new(
+        &mut *state.diag_hash,
+        &mut *state.more_hashes,
+        query_batches,
+        state.searched,
+    );
     let dbg_window_seeds = &mut *state.dbg_window_seeds;
     let dbg_left_ext_iters = &mut *state.dbg_left_ext_iters;
     let dbg_right_ext_iters = &mut *state.dbg_right_ext_iters;
@@ -288,7 +315,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
     let in_question = if HISTORY {
         None
     } else {
-        diag_hash.pairs_in_question(&offset_pairs[..*offset_pairs_len])
+        tables
+            .lead()
+            .pairs_in_question(&offset_pairs[..*offset_pairs_len])
     };
     let verify = in_question.is_some();
     let (offset_pairs, hitsfound) = in_question
@@ -356,6 +385,9 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:730-733
         let context_idx = query_context_index.context_for_offset(q_off0);
+        let Some(diag_hash) = tables.table(context_idx) else {
+            continue;
+        };
         let ctx = &query_contexts[context_idx];
         let q_idx = context_idx as u32;
         let q_context_start = ctx.query_offset as usize;
@@ -757,9 +789,13 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         } else {
             None
         };
+        let query = BatchQuery::of::<SEVERAL>(
+            scan.query_batches,
+            scan.encoded_query_concat_blastna,
+            context_idx,
+        );
         let ungapped = if exact_ungapped {
-            extend_hit_ungapped_exact_ncbi(
-                encoded_query_concat_blastna,
+            query.extend_exact(
                 search_seq_packed,
                 q_off,
                 s_off,
@@ -768,8 +804,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
                 score_matrix,
             )
         } else {
-            extend_hit_ungapped_approx_ncbi(
-                encoded_query_concat_blastna,
+            query.extend_approx(
                 search_seq_packed,
                 q_off,
                 s_off,
@@ -944,7 +979,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         // Gapped extension deferred to batch processing phase
     }
     if let Some((buffer, _)) = in_question {
-        diag_hash.keep_buffer(buffer);
+        tables.lead().keep_buffer(buffer);
     }
     *offset_pairs_len = 0;
 }

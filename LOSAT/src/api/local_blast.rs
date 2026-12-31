@@ -1597,6 +1597,11 @@ pub trait FormatObserver {
     /// size the next batch (`CBatchSizeMixer`). The other programs' batches have one size.
     fn batch_extensions(&mut self, _extensions: i32) {}
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185
+    /// What BLASTN's query batch just searched decided once from its queries: its lookup table,
+    /// diagonal container, query chunks and gapped X-dropoffs. It comes after `batch_extensions`.
+    fn batch_shape(&mut self, _shape: &crate::algorithm::blastn::blast_engine::BatchShape) {}
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // NCBI's reports read a subject's ids and length by the Seq-align's id; a database search's
     // hit list names its sequences by rank, and this event tells what the ranks are.

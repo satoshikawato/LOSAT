@@ -548,6 +548,10 @@ impl FormatObserver for XOffsetObserver<'_> {
         self.inner.batch_extensions(extensions);
     }
 
+    fn batch_shape(&mut self, shape: &crate::algorithm::blastn::blast_engine::BatchShape) {
+        self.inner.batch_shape(shape);
+    }
+
     fn wants_subject_scores(&self) -> bool {
         self.list_values.subject_scores.is_some()
     }

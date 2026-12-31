@@ -486,6 +486,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             scan_step,
             query_context_index: &index,
             query_contexts: &contexts,
+            query_batches: TableBatches::one(),
             encoded_query_concat_blastna: &concat,
             encoded_query_concat_blastna_with_sentinels: &concat_sentinels,
             cutoff_scores: &[22, 22],
@@ -535,7 +536,7 @@ fn seed_stage_on_strips_equals_one_scan() {
         let mut serial_hits = Vec::new();
         let mut counts = FoldCounts::default();
         let mut pause = 0u64;
-        fold::<false, true>(
+        fold::<false, true, false>(
             &x,
             &seeds,
             &mut serial_hash,
@@ -562,7 +563,15 @@ fn seed_stage_on_strips_equals_one_scan() {
             let (state, keys, stats_seeds) = pool.install(|| {
                 let mut hash = new_hash();
                 let mut hits = Vec::new();
-                let stats = seed_stage(&x, threads, &mut hash, &mut hits, None, false, None);
+                let stats = seed_stage(
+                    &x,
+                    threads,
+                    StageHashes::one(&mut hash),
+                    &mut hits,
+                    None,
+                    false,
+                    None,
+                );
                 (
                     hash_state(&hash),
                     hits.iter().map(key).collect::<Vec<_>>(),
@@ -592,7 +601,7 @@ fn seed_stage_on_strips_equals_one_scan() {
         let mut lv_hash = new_lv_hash();
         let mut lv_hits = Vec::new();
         let before = super::super::x_diag_lv::test_skips();
-        fold::<false, true>(
+        fold::<false, true, false>(
             &x,
             &seeds,
             &mut lv_hash,
@@ -620,7 +629,15 @@ fn seed_stage_on_strips_equals_one_scan() {
                 let mut hash = new_lv_hash();
                 let mut hits = Vec::new();
                 let before = super::super::x_diag_lv::test_skips();
-                seed_stage(&x, threads, &mut hash, &mut hits, None, false, None);
+                seed_stage(
+                    &x,
+                    threads,
+                    StageHashes::one(&mut hash),
+                    &mut hits,
+                    None,
+                    false,
+                    None,
+                );
                 (
                     hash_state(&hash),
                     hits.iter().map(key).collect::<Vec<_>>(),
@@ -656,7 +673,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             for (chunk, xc) in [&x, &x2].into_iter().enumerate() {
                 expected_hash.offset = xc.diag_offset as i32;
                 let mut hits = Vec::new();
-                fold::<false, true>(
+                fold::<false, true, false>(
                     xc,
                     &seeds,
                     &mut expected_hash,
@@ -712,7 +729,7 @@ fn seed_stage_on_strips_equals_one_scan() {
                             let stats = seed_stage_of(
                                 xc,
                                 threads,
-                                &mut hash,
+                                StageHashes::one(&mut hash),
                                 &mut hits,
                                 None,
                                 false,
@@ -1087,6 +1104,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 scan_step,
                 query_context_index: &index,
                 query_contexts: &contexts,
+                query_batches: TableBatches::one(),
                 encoded_query_concat_blastna: &concat,
                 encoded_query_concat_blastna_with_sentinels: &concat_sentinels,
                 cutoff_scores: &[22, 22],
@@ -1129,9 +1147,9 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
             let kind = select_mb_scan_kind(lut_word_length, scan_step, masked);
             let fold_serial = |seeds: &[Seed], hash: &mut DiagHashTable, hits: &mut Vec<_>| {
                 let fold = if history {
-                    fold::<false, true>
+                    fold::<false, true, false>
                 } else {
-                    fold::<false, false>
+                    fold::<false, false, false>
                 };
                 fold(
                     &x,
@@ -1262,7 +1280,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         let ran = pool.install(|| {
                             run(
                                 &xp,
-                                &mut hash,
+                                StageHashes::one(&mut hash),
                                 DiagArray {
                                     levels: &mut arr_levels,
                                     lens: &mut arr_lens,
@@ -1297,7 +1315,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             seed_stage_of(
                                 &xp,
                                 threads,
-                                &mut hash,
+                                StageHashes::one(&mut hash),
                                 &mut hits,
                                 x.timing,
                                 x.timing.is_some(),

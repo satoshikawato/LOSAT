@@ -41,7 +41,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 
-use crate::algorithm::common::database::ScanEnd;
+use crate::algorithm::common::database::{one_batch, ScanEnd};
 use crate::seqdb::{BlockRange, SeqDb};
 use crate::utils::threading::SearchPool;
 
@@ -149,7 +149,7 @@ where
         }
     }
     block.x_into_kept(&mut kit.bytes);
-    let counted = std::mem::take(&mut kit.scratch.counted);
+    let counted = one_batch(std::mem::take(&mut kit.scratch.counted));
     Ok((with_hits, ScanEnd::of_block(range, read, stopped, counted)))
 }
 

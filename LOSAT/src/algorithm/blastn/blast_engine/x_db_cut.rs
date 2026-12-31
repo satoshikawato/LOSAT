@@ -196,7 +196,7 @@ pub(super) fn x_one_thread_error(
     let mut next_ordinal = 0u32;
     let mut kept = Vec::new();
     // Nothing is searched here, so nothing is counted.
-    let uncounted = std::sync::atomic::AtomicU64::new(0);
+    let uncounted = super::BatchExtensions::new();
     while let Some(range) = cut.next_block(db, next_ordinal) {
         let block = match x_read_block(db, range, &mut kept, &uncounted) {
             Ok(block) => block,

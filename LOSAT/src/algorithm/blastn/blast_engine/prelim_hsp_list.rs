@@ -35,6 +35,7 @@ use super::{
     SubjectChunk, TreeHsp, UngappedHit, XAheadScratch, COMPRESSION_RATIO,
 };
 use crate::algorithm::blastn::interval_tree::x_group_grid_cells;
+use crate::algorithm::common::database::PASS_BATCHES;
 use crate::utils::x_mapped::{x_is_mapped, x_reserve_mapped, x_return_unused};
 use crate::utils::xahead::Ahead;
 
@@ -247,6 +248,9 @@ pub(super) struct GappedPrelim<'a> {
     /// chunk's number of initial hits (the verbose line).
     pub(super) reuse_prelim_hits: bool,
     pub(super) total_ungapped: usize,
+    /// With LOSAT_TIMING and a lookup table of several NCBI batches, each one's gapped extensions,
+    /// which a search of that batch again takes back (`query_batches.rs`).
+    pub(super) batch_calls: Option<[std::sync::atomic::AtomicU64; PASS_BATCHES]>,
 }
 
 /// What the gapped preliminary loop over one list works on and fills: the interval tree, the
@@ -445,6 +449,7 @@ pub(super) fn gapped_score_list(
         s_len,
         reuse_prelim_hits,
         total_ungapped,
+        ..
     } = gapped;
     let &PrelimBatch {
         blastn_trace_enabled,
@@ -774,6 +779,10 @@ pub(super) fn gapped_score_list(
                 };
 
             dbg_gapped_calls += 1;
+            if let Some(calls) = &gapped.batch_calls {
+                calls[batch.query_batches.of(uh.context_idx as usize)]
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4058-4091
             let trace_prelim_seed = blastn_trace_enabled
                 && blastn_trace::should_trace_seed(
@@ -1351,7 +1360,9 @@ pub(super) fn gapped_hsp_list(
             std::sync::atomic::Ordering::Relaxed,
         );
         // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
-        diag_hash.note_gapped(dbg_gapped_calls as u64);
+        if gapped.batch_calls.is_none() {
+            diag_hash.note_gapped(dbg_gapped_calls as u64);
+        }
     }
     if verbose {
         verbose_gapped_line(

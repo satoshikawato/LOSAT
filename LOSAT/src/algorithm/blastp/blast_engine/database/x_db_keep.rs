@@ -35,7 +35,7 @@
 
 use anyhow::Result;
 
-use crate::algorithm::common::database::ScanEnd;
+use crate::algorithm::common::database::{one_batch, ScanEnd};
 use crate::seqdb::{BlockRange, SeqDb, SequenceBlock};
 use crate::utils::threading::SearchPool;
 
@@ -160,7 +160,7 @@ where
         }
         next_ordinal = range.end_ordinal();
         block.x_into_kept(&mut bytes);
-        let counted = std::mem::take(&mut scratch.counted);
+        let counted = one_batch(std::mem::take(&mut scratch.counted));
         if end.extend(ScanEnd::of_block(range, read, stopped, counted)) {
             break;
         }

@@ -1,5 +1,6 @@
 use super::super::{search_rounds, BlastnDatabase};
 use super::*;
+use crate::algorithm::common::database::one_batch;
 use std::sync::atomic::AtomicU64;
 
 fn open(name: &str) -> BlastnDatabase {
@@ -375,6 +376,7 @@ fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
         let block = subject.block.expect("a database lends its block");
         block
             .extensions
+            .of(0)
             .fetch_add(u64::from(ordinal) + 1, Ordering::Relaxed);
         Some(ordinal)
     };
@@ -382,7 +384,7 @@ fn a_negative_length_ends_the_scan_and_its_count_in_every_driver() {
     for block_bytes in [1u64, 40, 1 << 20] {
         let expected = ScanEnd {
             stopped_at: Some(negative),
-            counted: before.iter().map(|&ordinal| u64::from(ordinal) + 1).sum(),
+            counted: one_batch(before.iter().map(|&ordinal| u64::from(ordinal) + 1).sum()),
         };
         for threads in 1..=8 {
             let case = format!("threads {threads} block_bytes {block_bytes}");

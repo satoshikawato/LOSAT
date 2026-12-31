@@ -2561,6 +2561,11 @@ impl FetchedUtf8 {
     }
 }
 
+/// The most NCBI query batches whose queries one lookup table holds. The table's size sets it: a
+/// table takes at most the memory of NCBI's own for its largest batch, which holds about 12 million
+/// query letters, two or three of MegaBLAST's largest batches (5 million letters).
+pub(crate) const PASS_BATCHES: usize = 4;
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
 /// How far NCBI's scan of a database read, as the drivers of a preliminary stage return it (of one
 /// block, or of all): NCBI's multithreaded scan ends at a sequence of negative length (a damaged
@@ -2573,9 +2578,16 @@ pub(crate) struct ScanEnd {
     /// Where a negative length stopped the scan: the ordinal id after the last sequence that the
     /// scan read. `None`: the scan read every block.
     pub(crate) stopped_at: Option<u32>,
-    /// What the search counted of the sequences of the blocks up to there (BLASTN: the initial
-    /// hits; PHI-BLAST: the pattern hits).
-    pub(crate) counted: u64,
+    /// What the search counted of the sequences of the blocks up to there, for each NCBI batch of
+    /// its lookup table (BLASTN: the initial hits; PHI-BLAST, of one batch: the pattern hits).
+    pub(crate) counted: [u64; PASS_BATCHES],
+}
+
+/// The counts (`ScanEnd::counted`) of a search of one batch that counted `count`.
+pub(crate) fn one_batch(count: u64) -> [u64; PASS_BATCHES] {
+    let mut counted = [0; PASS_BATCHES];
+    counted[0] = count;
+    counted
 }
 
 impl ScanEnd {
@@ -2585,7 +2597,7 @@ impl ScanEnd {
         range: crate::seqdb::BlockRange,
         read: usize,
         stopped: bool,
-        counted: u64,
+        counted: [u64; PASS_BATCHES],
     ) -> Self {
         Self {
             stopped_at: stopped.then(|| {
@@ -2600,7 +2612,9 @@ impl ScanEnd {
     /// there.
     pub(crate) fn extend(&mut self, next: ScanEnd) -> bool {
         self.stopped_at = next.stopped_at;
-        self.counted += next.counted;
+        for (counted, next) in self.counted.iter_mut().zip(next.counted) {
+            *counted += next;
+        }
         self.stopped_at.is_some()
     }
 }

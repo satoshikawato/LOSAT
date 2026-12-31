@@ -914,6 +914,261 @@ fn blastn_batches_are_those_of_the_search_of_all_queries() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-301
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:65-81
+// A MegaBLAST database search whose batches follow the extensions of the batch before
+// (`CBatchSizeMixer`): the first query, (AC)^2500 without DUST, makes thousands of extensions
+// against the database's (AC)^50 records, so the second batch (5,000-letter queries without a
+// hit there) is cut short by them and the third follows. Each later query has one match, to one more
+// record, so a later batch's count is the number of its queries. The batches are those that the
+// mixer cuts from the batches' counts (with the loop's cut, `seq_range::next_counted_batch`).
+#[test]
+fn megablast_db_batches_are_the_mixers_of_their_extensions() {
+    use crate::blastinput::query_batch::LoopBatchSizes;
+    use crate::blastinput::seq_range::next_counted_batch;
+    let repeat: Vec<u8> = b"AC".repeat(50);
+    let subjects: Vec<(String, &[u8])> = (0..20)
+        .map(|record| (format!("s{record}"), &repeat[..]))
+        .collect();
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = |length: usize| -> Vec<u8> {
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                b"ACGT"[(state >> 33) as usize % 4]
+            })
+            .collect()
+    };
+    let shared = random(60);
+    let mut subjects: Vec<(&str, &[u8])> =
+        subjects.iter().map(|(id, seq)| (&id[..], *seq)).collect();
+    subjects.push(("shared", &shared));
+    let records = TempFasta::new("mixer_db.fa", &subjects);
+    let dir = super::support::temp_path("mixer_db");
+    std::fs::create_dir_all(&dir).expect("database folder");
+    let db = dir.join("db").display().to_string();
+    let records_path = records.0.display().to_string();
+    crate::api::run_makeblastdb(
+        &["-in", &records_path, "-dbtype", "nucl", "-out", &db],
+        &mut std::io::empty(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+    let first = b"AC".repeat(2_500);
+    let later: Vec<(String, Vec<u8>)> = (1..31)
+        .map(|record| {
+            let mut query = random(5_000);
+            query[2_000..2_060].copy_from_slice(&shared);
+            (format!("q{record}"), query)
+        })
+        .collect();
+    let mut queries: Vec<(&str, &[u8])> = vec![("q0", &first[..])];
+    queries.extend(later.iter().map(|(id, seq)| (&id[..], &seq[..])));
+    let lengths: Vec<usize> = queries.iter().map(|(_, seq)| seq.len()).collect();
+    let query = TempFasta::new("mixer_q.fa", &queries);
+    let query_path = query.0.display().to_string();
+    let argv = [
+        "losat",
+        "blastn",
+        "-query",
+        &query_path,
+        "-db",
+        &db,
+        "-dust",
+        "no",
+    ];
+    let mut extensions = Extensions::default();
+    let called =
+        super::support::search_called(&argv, &[("6", false)], false, None, Some(&mut extensions));
+    assert_eq!(called.result, Ok(()));
+    let counts = extensions.0;
+    let mut batches = vec![0..1];
+    for &count in &counts[1..] {
+        let first = batches[batches.len() - 1].end;
+        batches.push(first..first + count as usize);
+    }
+    assert_eq!(batches[batches.len() - 1].end, lengths.len(), "{counts:?}");
+    assert!(batches.len() >= 3, "{batches:?}");
+    assert!(counts[0] > 1_000, "{counts:?}");
+    // The mixer of the loop: the database is below 3,000,000,000 letters (the least target of
+    // 1,000,000 hits), MegaBLAST's largest batch 5,000,000 less 1,000 letters.
+    let sizes = LoopBatchSizes::of_blastn_app(0, 4_999_000, 2_060);
+    let mut stepped = sizes.clone();
+    let mut cut = vec![0..0];
+    for &count in &counts {
+        let first = cut[cut.len() - 1].end;
+        let end = next_counted_batch(lengths.len(), first, stepped.current(), &mut |record| {
+            lengths[record]
+        });
+        cut.push(first..end.0);
+        stepped.searched(count);
+    }
+    assert_eq!(cut[1..], batches, "{counts:?}");
+    // The first query's extensions, not the mixer's least or largest size, size the second
+    // batch.
+    let mut second = sizes.clone();
+    second.searched(counts[0]);
+    assert!(
+        (101..4_999_000).contains(&second.current()),
+        "{}",
+        second.current()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The shapes of the BLASTN query batches searched (`FormatObserver::batch_shape`).
+#[derive(Default)]
+struct Shapes(Vec<crate::algorithm::blastn::blast_engine::BatchShape>);
+
+impl FormatObserver for Shapes {
+    fn hsp_begin(&mut self, _format: usize, _hsp: HspIndex) {}
+
+    fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
+
+    fn batch_shape(&mut self, shape: &crate::algorithm::blastn::blast_engine::BatchShape) {
+        self.0.push(*shape);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:166-233
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:111-139
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:455-463
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_options.h:130-146
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:660-661,674-681
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:130-141,181-184
+// Each batch's shape follows from its own queries. One query of `L` letters without masks has
+// two contexts of `L` letters (offsets 0 and `L + 1`): `2 * (L - 1)` table entries, the last
+// offset `2 * L`, and a diagonal container chosen by `2 * L + 1` (an array up to 8000). The
+// table: MegaBLAST's word 28 takes a width of 12 from 300,000 entries, 11 from 8,500, else
+// NCBI's small table of width 8; BLASTN's word 11 takes the small table of width 8 below
+// 12,000 entries and a width of 11 from 180,000. NCBI's small table holds fewer than 32,767
+// entries and offsets below 32,768; past either the batch takes the ordinary table (`Na`) of the
+// same width. A BLASTN query of 16,384 letters with `-lcase_masking`, lowercase but for its
+// first letter and its last 100, has 198 entries and its last unmasked offset at the minus
+// strand's last letter, 32,768: the ordinary table; with its first letter lowercase and its
+// second not, that offset is 32,767: the small table. Each scan step is the word less the width,
+// plus 1. A batch is searched in query chunks from twice the chunk size less the overlap
+// (BLASTN: 2 x (1,000,000 - 100) letters). The X-dropoffs are the task's bits (BLASTN 30 and
+// 100, MegaBLAST 25 and 100) times ln 2 over the gapped lambda of the scores (2/-3 with gaps
+// 5/2: 0.625; 1/-2 with linear gaps: 1.28), cut to an integer: BLASTN 33 and 110, MegaBLAST 13
+// and 54.
+#[test]
+fn each_blastn_batch_has_the_shape_of_its_own_queries() {
+    use crate::algorithm::blastn::blast_engine::BatchShape;
+    use crate::algorithm::blastn::coordination::LookupShape;
+    use crate::algorithm::blastn::coordination::LookupTableKind::{Mb, Na, Small};
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut random = |length: usize| -> Vec<u8> {
+        (0..length)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                b"ACGT"[(state >> 33) as usize % 4]
+            })
+            .collect()
+    };
+    let shape = |kind, width, word: usize, diag_array, split, x_drops| BatchShape {
+        lookup: LookupShape {
+            kind,
+            width,
+            two_stage: true,
+            direct: false,
+            scan_step: word - width + 1,
+        },
+        diag_array,
+        split,
+        x_drops,
+    };
+    let megablast = (13, 54);
+    let blastn = (33, 110);
+    let no_case: &[std::ops::Range<usize>] = &[];
+    // (task, query letters, the letters written lowercase, the batch's shape)
+    let cases: [(&str, usize, &[std::ops::Range<usize>], BatchShape); 8] = [
+        (
+            "megablast",
+            160_000,
+            no_case,
+            shape(Mb, 12, 28, false, false, megablast),
+        ),
+        (
+            "megablast",
+            10_000,
+            no_case,
+            shape(Mb, 11, 28, false, false, megablast),
+        ),
+        (
+            "megablast",
+            3_000,
+            no_case,
+            shape(Small, 8, 28, true, false, megablast),
+        ),
+        (
+            "blastn",
+            4_000,
+            no_case,
+            shape(Small, 8, 11, false, false, blastn),
+        ),
+        (
+            "blastn",
+            3_999,
+            no_case,
+            shape(Small, 8, 11, true, false, blastn),
+        ),
+        (
+            "blastn",
+            2_000_000,
+            no_case,
+            shape(Mb, 11, 11, false, true, blastn),
+        ),
+        (
+            "blastn",
+            16_384,
+            &[1..16_284],
+            shape(Na, 8, 11, false, false, blastn),
+        ),
+        (
+            "blastn",
+            16_384,
+            &[0..1, 2..16_284],
+            shape(Small, 8, 11, false, false, blastn),
+        ),
+    ];
+    for (index, (task, letters, lowercase, expected)) in cases.into_iter().enumerate() {
+        let mut query = random(letters);
+        for range in lowercase {
+            query[range.clone()].make_ascii_lowercase();
+        }
+        let subject = query[..1_000].to_vec();
+        let query_file = TempFasta::new(&format!("batch_shape_q{index}.fa"), &[("q", &query)]);
+        let subject_file = TempFasta::new(&format!("batch_shape_s{index}.fa"), &[("s", &subject)]);
+        let query_path = query_file.0.display().to_string();
+        let subject_path = subject_file.0.display().to_string();
+        let argv = [
+            "losat",
+            "blastn",
+            "-query",
+            &query_path,
+            "-subject",
+            &subject_path,
+            "-task",
+            task,
+            "-dust",
+            "no",
+            "-lcase_masking",
+        ];
+        let mut shapes = Shapes::default();
+        let called =
+            super::support::search_called(&argv, &[("6", false)], false, None, Some(&mut shapes));
+        assert_eq!(called.result, Ok(()), "{task} {letters} {lowercase:?}");
+        assert_eq!(shapes.0, [expected], "{task} {letters} {lowercase:?}");
+    }
+}
+
 // Line RG item T7-W (review 3 of line RG T7): with `-parse_deflines`, LOSAT refuses outfmt 0 of a
 // `-subject` record whose description id is longer than 65 bytes, where NCBI BLAST+ 2.17.0 pads
 // the description line without end (`common::database::refuse_described_records`, where the

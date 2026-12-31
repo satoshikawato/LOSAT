@@ -97,9 +97,11 @@
 //!   takes the state of each partition's buckets instead of the chains, which nothing reads again:
 //!   no cell needs its number, so the appends are not recorded.
 
+use super::super::query_batches::{StageHashes, TableBatches};
 use super::super::{DiagHashCell, DiagHashTable, UngappedHit, DIAGHASH_NUM_BUCKETS};
 use super::latest::DiagLatest;
 use super::{FoldCounts, Resume, Seed, SeedOut};
+use crate::algorithm::common::database::PASS_BATCHES;
 
 // EXPERIMENT (LOSAT_X_SEEDPIECE): the home stage of `seed_stage_part_lists` in seed pieces of a
 // fixed size (`x_pair_seed_piece.rs`).
@@ -120,13 +122,21 @@ fn switch_on() -> bool {
 /// No NCBI counterpart: the number of partitions of a stage on `threads` threads (one per
 /// thread, at most one per bucket), or `None` when the switch is off or the pool has one
 /// thread (the owner folds).
-pub(super) fn partitions(threads: usize) -> Option<usize> {
+///
+/// The hashes of several NCBI batches (`several`) are folded in partitions always, those of each
+/// batch apart (`SeedParts`): then the count is the partitions of each batch, at least one.
+pub(super) fn partitions(threads: usize, several: bool) -> Option<usize> {
     if switch_on() {
         // A stage on a pool has two threads or more; one thread in the dc-megablast stages
         // without a pool (LOSAT_X_BNDCONE).
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARFOLD", threads >= 2);
     }
-    (switch_on() && threads >= 2).then(|| threads.min(DIAGHASH_NUM_BUCKETS))
+    let parts = (switch_on() && threads >= 2).then(|| threads.min(DIAGHASH_NUM_BUCKETS));
+    if several {
+        parts.or(Some(1))
+    } else {
+        parts
+    }
 }
 
 /// No NCBI counterpart: reads LOSAT_X_PAIRPARHOME once (a strict-set switch: on unless it is
@@ -166,6 +176,61 @@ fn bucket_of_diag(diag: i32) -> usize {
 #[inline(always)]
 fn bucket_of(seed: &Seed) -> usize {
     bucket_of_diag((seed.s as isize - seed.q as isize) as i32)
+}
+
+/// No NCBI counterpart: the partitions of a stage: `per_batch` of the diagonal-hash buckets
+/// (`bucket % per_batch`) for each NCBI batch searched now, batch after batch. A partition so has
+/// the seeds of one batch and folds them into a copy of that batch's hash.
+pub(super) struct SeedParts {
+    /// The partition of each bucket among those of its batch.
+    table: [u16; DIAGHASH_NUM_BUCKETS],
+    per_batch: usize,
+    /// The partitions of the stage.
+    count: usize,
+    /// Of several batches (`SEVERAL`): where each one's letters end in the concatenated query, and
+    /// its first partition, `NO_PART` for a batch that is not searched now.
+    places: [(u32, u16); PASS_BATCHES],
+}
+
+const NO_PART: u16 = u16::MAX;
+const _: () = assert!(DIAGHASH_NUM_BUCKETS * PASS_BATCHES < NO_PART as usize);
+
+impl SeedParts {
+    pub(super) fn new(
+        per_batch: usize,
+        hashes: &StageHashes<'_>,
+        query_batches: &TableBatches,
+    ) -> Self {
+        assert!(
+            (1..=DIAGHASH_NUM_BUCKETS).contains(&per_batch),
+            "LOSAT_X_PAIRPARFOLD: {per_batch} partitions"
+        );
+        let mut places = query_batches.letter_ends().map(|end| (end, NO_PART));
+        let mut count = 0;
+        for batch in hashes.searched() {
+            places[batch].1 = count as u16;
+            count += per_batch;
+        }
+        Self {
+            table: std::array::from_fn(|b| (b % per_batch) as u16),
+            per_batch,
+            count,
+            places,
+        }
+    }
+
+    /// The partition of `seed`; `None` when its batch is not searched now. With one batch
+    /// (`SEVERAL` false) nothing is asked but the bucket.
+    #[inline(always)]
+    pub(super) fn of<const SEVERAL: bool>(&self, seed: &Seed) -> Option<usize> {
+        let part = self.table[bucket_of(seed)] as usize;
+        if !SEVERAL {
+            return Some(part);
+        }
+        // (A seed's word lies in its context, so in its batch's letters.)
+        let (_, first) = *self.places.iter().find(|&&(end, _)| seed.q < end)?;
+        (first != NO_PART).then_some(first as usize + part)
+    }
 }
 
 /// What a fold call of one partition writes besides the table and the hit list: the keys of
@@ -349,6 +414,8 @@ struct OwnLines<T>(T);
 
 /// The fold state of one partition (its allocations kept in the `PartScratch` between stages; its contents set by `rebuild` at the start of every stage).
 pub(super) struct PartState {
+    /// The NCBI batch whose seeds the partition has (`SeedParts`; 0 with one batch).
+    batch: usize,
     /// The partition's table: a copy of the stage's table at the start of the stage, of which
     /// the partition reads and changes only the chains of its own buckets.
     pub(super) hash: DiagHashTable,
@@ -371,6 +438,7 @@ pub(super) struct PartState {
 impl PartState {
     fn new() -> Self {
         PartState {
+            batch: 0,
             hash: DiagHashTable {
                 num_buckets: 0,
                 occupancy: 0,
@@ -484,21 +552,23 @@ struct PartSeeds {
 }
 
 /// No NCBI counterpart (scheduling only, LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): the receiver
-/// of a strip's seeds that puts each seed in its partition's list (`table`: the partition of
-/// each bucket, `bucket % parts`), numbering them in scan order, so the strip needs no cut: the
+/// of a strip's seeds that puts each seed in its partition's list (`parts`), numbering them in scan order, so the strip needs no cut: the
 /// lists are those of the stable counting sort of `seed_stage_home`'s `produce`.
-pub(super) struct PartSink<'a> {
-    table: &'a [u16; DIAGHASH_NUM_BUCKETS],
+pub(super) struct PartSink<'a, const SEVERAL: bool = false> {
+    parts: &'a SeedParts,
     lists: &'a mut [PartSeeds],
     k: u32,
 }
 
-impl SeedOut for PartSink<'_> {
+impl<const SEVERAL: bool> SeedOut for PartSink<'_, SEVERAL> {
     #[inline(always)]
     fn push(&mut self, seed: Seed) {
-        let p = self.table[bucket_of(&seed)] as usize;
+        let Some(p) = self.parts.of::<SEVERAL>(&seed) else {
+            return;
+        };
         debug_assert!(p < self.lists.len());
-        // SAFETY: the table holds `bucket % parts` and there are `parts` lists (`produce`).
+        // SAFETY: `of` gives a partition below `SeedParts::count`, the number of lists
+        // (`produce`).
         let list = unsafe { self.lists.get_unchecked_mut(p) };
         list.seeds.push(seed);
         list.pos.push(self.k);
@@ -606,6 +676,7 @@ impl Drop for StageScratch<'_> {
 /// partitions fold into their maps of the latest inserts instead of copies of the table.
 pub(super) struct FoldPart<'a> {
     pub(super) scratch: &'a mut PartScratch,
+    /// The partitions of each NCBI batch searched (`partitions`).
     pub(super) parts: usize,
     /// EXPERIMENT (LOSAT_X_DCLATEST): the partitions fold into their maps, which start so.
     pub(super) latest: Option<super::latest::Start>,
@@ -772,11 +843,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// of one strip (`PartOut::strip` set) into the partition's state; the hits go to `hits` and the
 /// table changes to `hash`, both as the reference fold makes them.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn seed_stage_part<FS, FF>(
+pub(super) fn seed_stage_part<const SEVERAL: bool, FS, FF>(
     n: usize,
     threads: usize,
     ahead: usize,
-    hash: &mut DiagHashTable,
+    hashes: StageHashes<'_>,
+    query_batches: &TableBatches,
     hits: &mut Vec<UngappedHit>,
     fold_part: FoldPart<'_>,
     scan: &FS,
@@ -798,18 +870,19 @@ where
         n,
         threads,
         ahead,
-        hash,
+        hashes,
+        query_batches,
         hits,
         fold_part,
         scan,
-        None::<&NoLists>,
+        None::<&NoLists<SEVERAL>>,
         fold,
         timed,
     )
 }
 
 /// No NCBI counterpart (scheduling only): a stage without a scan into the partitions' lists.
-type NoLists = fn(usize, &mut PartSink<'_>);
+type NoLists<const SEVERAL: bool = false> = fn(usize, &mut PartSink<'_, SEVERAL>);
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS)
 /// `seed_stage_part` of
@@ -821,11 +894,12 @@ type NoLists = fn(usize, &mut PartSink<'_>);
 /// EXPERIMENT (LOSAT_X_SEEDPIECE): with LOSAT_X_PAIRPARHOME the strips are scanned by
 /// `scan_piece` in pieces of a fixed size (`piece::seed_stage_pieces`) instead.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn seed_stage_part_lists<FS, FL, FP, FF>(
+pub(super) fn seed_stage_part_lists<const SEVERAL: bool, FS, FL, FP, FF>(
     n: usize,
     threads: usize,
     ahead: usize,
-    hash: &mut DiagHashTable,
+    mut hashes: StageHashes<'_>,
+    query_batches: &TableBatches,
     hits: &mut Vec<UngappedHit>,
     fold_part: FoldPart<'_>,
     scan: &FS,
@@ -836,8 +910,8 @@ pub(super) fn seed_stage_part_lists<FS, FL, FP, FF>(
 ) -> PartStats
 where
     FS: Fn(usize, &mut Vec<Seed>) + Sync,
-    FL: Fn(usize, &mut PartSink<'_>) + Sync,
-    FP: Fn(usize, Option<Resume>, &mut PieceSink<'_>) -> Option<Resume> + Sync,
+    FL: Fn(usize, &mut PartSink<'_, SEVERAL>) + Sync,
+    FP: Fn(usize, Option<Resume>, &mut PieceSink<'_, SEVERAL>) -> Option<Resume> + Sync,
     FF: Fn(&mut PartState, &[Seed], &[u32]) + Sync,
 {
     let home = home_on();
@@ -859,21 +933,16 @@ where
             latest,
             helpers,
         } = fold_part;
-        assert!(
-            (1..=DIAGHASH_NUM_BUCKETS).contains(&parts),
-            "LOSAT_X_PAIRPARFOLD: {parts} partitions"
-        );
-        rebuild(scratch, hash, parts, true, latest);
-        let occ0 = hash.occupancy;
+        let parts = SeedParts::new(parts, &hashes, query_batches);
+        rebuild(scratch, &mut hashes, &parts, true, latest);
         return piece::seed_stage_pieces(
             n,
             threads,
             ahead.max(1),
-            hash,
+            hashes,
             hits,
             scratch,
-            parts,
-            occ0,
+            &parts,
             piece_seeds,
             scan_piece,
             fold,
@@ -886,7 +955,8 @@ where
         n,
         threads,
         ahead,
-        hash,
+        hashes,
+        query_batches,
         hits,
         fold_part,
         scan,
@@ -902,12 +972,13 @@ where
 /// (`seed_stage_part_lists`) the folds do not record their buckets, and the home stage scans
 /// into the partitions' lists.
 #[allow(clippy::too_many_arguments)]
-fn seed_stage_in<FS, FL, FF>(
+fn seed_stage_in<const SEVERAL: bool, FS, FL, FF>(
     home: bool,
     n: usize,
     threads: usize,
     ahead: usize,
-    hash: &mut DiagHashTable,
+    mut hashes: StageHashes<'_>,
+    query_batches: &TableBatches,
     hits: &mut Vec<UngappedHit>,
     fold_part: FoldPart<'_>,
     scan: &FS,
@@ -917,7 +988,7 @@ fn seed_stage_in<FS, FL, FF>(
 ) -> PartStats
 where
     FS: Fn(usize, &mut Vec<Seed>) + Sync,
-    FL: Fn(usize, &mut PartSink<'_>) + Sync,
+    FL: Fn(usize, &mut PartSink<'_, SEVERAL>) + Sync,
     FF: Fn(&mut PartState, &[Seed], &[u32]) + Sync,
 {
     let FoldPart {
@@ -926,19 +997,32 @@ where
         latest,
         helpers,
     } = fold_part;
-    assert!(
-        (1..=DIAGHASH_NUM_BUCKETS).contains(&parts),
-        "LOSAT_X_PAIRPARFOLD: {parts} partitions"
-    );
+    let seed_parts = SeedParts::new(parts, &hashes, query_batches);
     let ahead = ahead.max(1);
-    rebuild(scratch, hash, parts, scan_lists.is_some(), latest);
-    let occ0 = hash.occupancy;
+    rebuild(
+        scratch,
+        &mut hashes,
+        &seed_parts,
+        scan_lists.is_some(),
+        latest,
+    );
     if home {
         return seed_stage_home(
-            n, threads, ahead, hash, hits, scratch, parts, occ0, scan, scan_lists, fold, timed,
+            n,
+            threads,
+            ahead,
+            hashes,
+            hits,
+            scratch,
+            &seed_parts,
+            scan,
+            scan_lists,
+            fold,
+            timed,
             helpers,
         );
     }
+    let parts = seed_parts.count;
 
     let states: Vec<Mutex<OwnLines<PartState>>> = scratch
         .parts
@@ -966,10 +1050,16 @@ where
         let StripBuf {
             seeds, pos, offs, ..
         } = &mut buf;
+        if SEVERAL {
+            raw.retain(|seed| seed_parts.of::<SEVERAL>(seed).is_some());
+        }
+        let part_of = |seed: &Seed| {
+            (seed_parts.of::<SEVERAL>(seed)).expect("a seed of a batch that is not searched")
+        };
         offs.clear();
         offs.resize(parts + 1, 0);
         for seed in raw.iter() {
-            offs[bucket_of(seed) % parts + 1] += 1;
+            offs[part_of(seed) + 1] += 1;
         }
         for p in 0..parts {
             offs[p + 1] += offs[p];
@@ -987,7 +1077,7 @@ where
         pos.clear();
         pos.resize(raw.len(), 0);
         for (k, seed) in raw.iter().enumerate() {
-            let p = bucket_of(seed) % parts;
+            let p = part_of(seed);
             let at = fill[p] as usize;
             fill[p] += 1;
             seeds[at] = *seed;
@@ -1140,10 +1230,9 @@ where
         stats.ungapped_calls += st.out.ungapped_calls;
     }
     merge(
-        hash,
+        hashes,
         hits,
         &mut states,
-        occ0,
         n,
         &mut scratch.order,
         &mut scratch.apps,
@@ -1230,15 +1319,14 @@ enum Run {
 /// partitions' lists (`PartSink`) instead of by `scan` into one list cut by partition (the same
 /// seeds of each partition in the same order, with the same positions).
 #[allow(clippy::too_many_arguments)]
-fn seed_stage_home<FS, FL, FF>(
+fn seed_stage_home<const SEVERAL: bool, FS, FL, FF>(
     n: usize,
     threads: usize,
     ahead: usize,
-    hash: &mut DiagHashTable,
+    hashes: StageHashes<'_>,
     hits: &mut Vec<UngappedHit>,
     scratch: &mut PartScratch,
-    parts: usize,
-    occ0: u32,
+    seed_parts: &SeedParts,
     scan: &FS,
     scan_lists: Option<&FL>,
     fold: &FF,
@@ -1247,10 +1335,11 @@ fn seed_stage_home<FS, FL, FF>(
 ) -> PartStats
 where
     FS: Fn(usize, &mut Vec<Seed>) + Sync,
-    FL: Fn(usize, &mut PartSink<'_>) + Sync,
+    FL: Fn(usize, &mut PartSink<'_, SEVERAL>) + Sync,
     FF: Fn(&mut PartState, &[Seed], &[u32]) + Sync,
 {
     let threads = threads.max(1);
+    let parts = seed_parts.count;
     let states: Vec<Mutex<OwnLines<PartState>>> = scratch
         .parts
         .drain(..)
@@ -1300,10 +1389,6 @@ where
         min_next
     };
 
-    // EXPERIMENT (LOSAT_X_DCSEEDLEAN, LOSAT_X_BNSEEDLISTS): the partition of each bucket, for
-    // `PartSink`.
-    let table: Option<[u16; DIAGHASH_NUM_BUCKETS]> =
-        scan_lists.map(|_| std::array::from_fn(|b| (b % parts) as u16));
     // A strip's seeds, cut by partition with a stable counting sort (or scanned into the
     // partitions' lists).
     let produce = |i: usize, raw: &mut Vec<Seed>, fill: &mut Vec<u32>| {
@@ -1319,7 +1404,7 @@ where
             buf = lock(&spare).pop();
         }
         let mut buf = buf.unwrap_or_default();
-        if let (Some(scan_lists), Some(table)) = (scan_lists, &table) {
+        if let Some(scan_lists) = scan_lists {
             buf.lists.resize_with(parts, PartSeeds::default);
             for list in &mut buf.lists {
                 list.seeds.clear();
@@ -1328,7 +1413,7 @@ where
             scan_lists(
                 i,
                 &mut PartSink {
-                    table,
+                    parts: seed_parts,
                     lists: &mut buf.lists,
                     k: 0,
                 },
@@ -1342,10 +1427,16 @@ where
         let StripBuf {
             seeds, pos, offs, ..
         } = &mut buf;
+        if SEVERAL {
+            raw.retain(|seed| seed_parts.of::<SEVERAL>(seed).is_some());
+        }
+        let part_of = |seed: &Seed| {
+            (seed_parts.of::<SEVERAL>(seed)).expect("a seed of a batch that is not searched")
+        };
         offs.clear();
         offs.resize(parts + 1, 0);
         for seed in raw.iter() {
-            offs[bucket_of(seed) % parts + 1] += 1;
+            offs[part_of(seed) + 1] += 1;
         }
         for p in 0..parts {
             offs[p + 1] += offs[p];
@@ -1363,7 +1454,7 @@ where
         pos.clear();
         pos.resize(raw.len(), 0);
         for (k, seed) in raw.iter().enumerate() {
-            let p = bucket_of(seed) % parts;
+            let p = part_of(seed);
             let at = fill[p] as usize;
             fill[p] += 1;
             seeds[at] = *seed;
@@ -1572,10 +1663,9 @@ where
         stats.ungapped_calls += st.out.ungapped_calls;
     }
     merge(
-        hash,
+        hashes,
         hits,
         &mut states,
-        occ0,
         n,
         &mut scratch.order,
         &mut scratch.apps,
@@ -1738,7 +1828,7 @@ fn run_participants(
     participant(0, true, &|_| {})
 }
 
-/// No NCBI counterpart: every partition's table made a copy of the stage's table, and its
+/// No NCBI counterpart: every partition's table made a copy of its batch's hash, and its
 /// per-stage fields reset (at the start of every stage; only the allocations are reused).
 /// On a one-hit table searched without the one-thread history the copies have its state too
 /// (`DiagHashTable::x_begin_part`).
@@ -1747,17 +1837,32 @@ fn run_participants(
 /// their buckets, `take_over_live`), and the tables are not copied.
 fn rebuild(
     scratch: &mut PartScratch,
-    hash: &DiagHashTable,
-    parts: usize,
+    hashes: &mut StageHashes<'_>,
+    seed_parts: &SeedParts,
     all_dirty: bool,
     latest: Option<super::latest::Start>,
 ) {
-    scratch.parts.truncate(parts);
-    while scratch.parts.len() < parts {
+    scratch.parts.truncate(seed_parts.count);
+    while scratch.parts.len() < seed_parts.count {
         scratch.parts.push(PartState::new());
     }
-    for st in &mut scratch.parts {
+    let of_hashes = scratch.parts.chunks_exact_mut(seed_parts.per_batch);
+    for (batch, states) in hashes.searched().zip(of_hashes) {
+        rebuild_batch(states, batch, hashes.table(batch), all_dirty, latest);
+    }
+}
+
+/// `rebuild` for the partitions `states` of NCBI batch `batch`, whose hash is `hash`.
+fn rebuild_batch(
+    states: &mut [PartState],
+    batch: usize,
+    hash: &DiagHashTable,
+    all_dirty: bool,
+    latest: Option<super::latest::Start>,
+) {
+    for st in &mut *states {
         st.reset();
+        st.batch = batch;
         st.out.all_dirty = all_dirty;
         st.out.latest = latest.is_some();
         if let Some(start) = latest {
@@ -1785,7 +1890,7 @@ fn rebuild(
         }
     }
     if let Some(start) = latest {
-        let states = &mut scratch.parts;
+        let parts = states.len();
         super::latest::take_over_live(hash, start, |bucket, cell, s0| {
             states[bucket % parts]
                 .latest
@@ -2209,24 +2314,24 @@ fn fill_hits(hits: &mut Vec<UngappedHit>, states: &[PartState]) {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:428-447
 /// The end of a partitioned stage of `strips` strips (module comment): the hits in key order
-/// after `hits`; the appended cells numbered `occ0 + rank` of their keys; the chains of the
+/// after `hits`; the appended cells numbered `occ0 + rank` of their keys (`occ0`: the hash's cells
+/// before the stage); the chains of the
 /// changed buckets of every partition (of all its buckets where its folds did not record them,
 /// `PartOut::all_dirty`) written into `hash` with those numbers (each cell at its
 /// number, its link and the bucket's head mapped; the partition tables themselves are left as
 /// they are); the capacity of the reference's doublings. EXPERIMENT (LOSAT_X_DCLATEST): in a
 /// stage whose partitions folded into their maps (`PartOut::latest`) the hits only. On a one-hit table
 /// searched without the one-thread history (`diag_spec.rs`) the hits, the state of the buckets and
-/// their level bounds, no chain: the chunk's end empties them.
+/// their level bounds, no chain: the chunk's end empties them. The partitions of each NCBI batch
+/// (`SeedParts`) give their batch's hash (`merge_table`).
 fn merge(
-    hash: &mut DiagHashTable,
+    mut hashes: StageHashes<'_>,
     hits: &mut Vec<UngappedHit>,
     states: &mut [PartState],
-    occ0: u32,
     strips: usize,
     order: &mut Vec<(u64, u32, u32)>,
     apps: &mut Vec<(u64, u32, u32)>,
 ) {
-    let parts = states.len();
     // No NCBI counterpart: hits that would fill the list (`X_HITS_MAX`; also a full partition's,
     // whose later keys have no hit) go through `x_push_ungapped`, which stops at the bound; the
     // chunk then ends the search (`prelim_subject::chunk_hsp_list`), so their order is not kept.
@@ -2260,6 +2365,19 @@ fn merge(
         debug_assert!(states.iter().all(|st| st.out.appends.is_empty()));
         return;
     }
+    for of_batch in states.chunk_by_mut(|a, b| a.batch == b.batch) {
+        merge_table(hashes.table(of_batch[0].batch), of_batch, apps);
+    }
+}
+
+/// `merge`'s table: the partitions `states` of one NCBI batch written into its hash.
+fn merge_table(
+    hash: &mut DiagHashTable,
+    states: &mut [PartState],
+    apps: &mut Vec<(u64, u32, u32)>,
+) {
+    let parts = states.len();
+    let occ0 = hash.occupancy;
     if hash.is_spec() {
         debug_assert!(states.iter().all(|st| st.out.appends.is_empty()));
         for (p, st) in states.iter().enumerate() {
@@ -2358,6 +2476,8 @@ pub(super) const ONE_HIT: usize = 0;
 pub(super) const TWO_HITS: usize = 1;
 pub(super) const NA_ONE_HIT: usize = 2;
 static MERGES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+// (the stages that folded a table of several NCBI batches)
+static BATCHED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static PARTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static MERGE_NS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static LEFT: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
@@ -2366,8 +2486,9 @@ static AWAY: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static UNITS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 
 /// No NCBI counterpart: counts one partitioned stage of `kind` (once per stage).
-pub(super) fn record(kind: usize, parts: usize, stats: &PartStats) {
+pub(super) fn record(kind: usize, parts: usize, several: bool, stats: &PartStats) {
     MERGES[kind].fetch_add(1, Ordering::Relaxed);
+    BATCHED[kind].fetch_add(u64::from(several), Ordering::Relaxed);
     PARTS[kind].fetch_max(parts as u64, Ordering::Relaxed);
     MERGE_NS[kind].fetch_add(stats.merge_ns, Ordering::Relaxed);
     LEFT[kind].fetch_add(stats.helpers_left, Ordering::Relaxed);
@@ -2399,9 +2520,10 @@ pub(super) fn timing_fields(kind: usize) -> String {
         String::new()
     };
     format!(
-        " partitions={} merges={} merge={:.3}s helpers_left={}{home}",
+        " partitions={} merges={} batched={} merge={:.3}s helpers_left={}{home}",
         load(&PARTS[kind]),
         load(&MERGES[kind]),
+        load(&BATCHED[kind]),
         load(&MERGE_NS[kind]) as f64 / 1e9,
         load(&LEFT[kind])
     )

@@ -18,6 +18,7 @@
 
 use super::batch_setup::BatchCutoffs;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
+use super::query_batches::{BatchHandOver, BatchHashes, HasHashes};
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
     feature = "parallel",
@@ -51,7 +52,7 @@ type SubjectState = (GapAlignScratch, SubjectScratch);
 /// check of its chunks needs.
 struct DbSequence {
     hits: Vec<PrelimHit>,
-    chunks: diag_spec::HandOver,
+    chunks: BatchHandOver,
 }
 
 impl DbSequence {
@@ -62,7 +63,7 @@ impl DbSequence {
     fn of_ordinal(hits: Vec<PrelimHit>) -> Option<Self> {
         (!hits.is_empty()).then_some(Self {
             hits,
-            chunks: diag_spec::HandOver::Nothing,
+            chunks: BatchHandOver::One(diag_spec::HandOver::Nothing),
         })
     }
 
@@ -72,15 +73,21 @@ impl DbSequence {
     /// later record (`DiagHashTable::hand_over_kept`).
     #[inline(never)]
     fn of_worker(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
-        let chunks = scratch.diag_hash.hand_over_kept(known, !hits.is_empty())?;
+        let chunks = (scratch.diag_hashes).hand_over_kept(known, !hits.is_empty())?;
         Some(Self { hits, chunks })
+    }
+}
+
+impl HasHashes for SubjectState {
+    fn hashes(&mut self) -> &mut BatchHashes {
+        &mut self.1.diag_hashes
     }
 }
 
 impl database::KeptResult<SubjectState> for DbSequence {
     /// The chunks of the block's last sequences that wait for a record.
     fn end_of_block((_, scratch): &mut SubjectState) -> Option<Self> {
-        let chunks = scratch.diag_hash.end_of_block()?;
+        let chunks = scratch.diag_hashes.end_of_block()?;
         Some(Self {
             hits: Vec::new(),
             chunks,
@@ -113,44 +120,48 @@ struct OrdinalOwner {
 }
 
 impl OrdinalOwner {
-    fn new(window: i32) -> Self {
+    fn new(batch: &PrelimBatch<'_>) -> Self {
+        let handed_over =
+            diag_spec::HandedOver::of_batches(batch.window_size as i32, batch.query_batches.len());
         Self {
-            handed_over: Arc::new(diag_spec::HandedOver::new(window)),
+            handed_over: Arc::new(handed_over),
             state: None,
             bytes: Vec::new(),
             error: None,
         }
     }
 
-    /// The hand-over of sequence `ordinal`, whose search handed over `chunks`: `None` when what it
-    /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of
-    /// `OrdinalCheck::search_again`); else what `search` gives on the one-thread table at the
-    /// sequence's start. `search` gets the owner's scratch and block buffer; its error is returned.
-    fn search_again<R>(
+    /// The hand-over of sequence `ordinal`, whose search handed over `chunks` and found `hits`. They
+    /// stand (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of
+    /// `OrdinalCheck::search_again`), or the HSPs of each batch of the lookup table whose decisions
+    /// differ become those that `search` gives on the batch's one-thread table at the sequence's
+    /// start. `search` gets the owner's scratch and block buffer; its error is returned.
+    fn search_again(
         &mut self,
         ordinal: usize,
-        chunks: diag_spec::HandOver,
+        chunks: BatchHandOver,
+        hits: &mut Vec<PrelimHit>,
         batch: &PrelimBatch<'_>,
         new_state: impl FnOnce() -> SubjectState,
-        mut search: impl FnMut(&mut SubjectState, &mut Vec<u8>) -> Result<R>,
-    ) -> Result<Option<R>> {
-        if matches!(chunks, diag_spec::HandOver::Later) {
-            return Ok(None);
+        mut search: impl FnMut(&mut SubjectState, &mut Vec<u8>) -> Result<Vec<PrelimHit>>,
+    ) -> Result<()> {
+        if matches!(chunks, BatchHandOver::One(diag_spec::HandOver::Later)) {
+            return Ok(());
         }
         let mut check = self.handed_over.check();
-        let again = match check.accepts(chunks) {
-            Ok(()) => None,
-            Err(found) => check.search_again(
-                found,
+        if let Err(refused) = check.accepts_batches(chunks) {
+            check.search_batches_again(
+                refused,
+                batch,
+                batch.extensions,
                 self.state.get_or_insert_with(new_state),
-                |state| &mut state.1.diag_hash,
-                |counts| diag_spec::take_back(counts, batch.good_init_extends, batch),
                 |state| search(state, &mut self.bytes),
-            )?,
-        };
+                hits,
+            )?;
+        }
         drop(check);
         self.handed_over.done(ordinal);
-        Ok(again)
+        Ok(())
     }
 
     /// The preliminary HSPs of database sequence `ordinal` at its hand-over: those of its search,
@@ -174,26 +185,24 @@ impl OrdinalOwner {
             // After a read error the search fails: what follows reports nothing.
             return found.hits;
         }
-        let again = self.search_again(
+        let DbSequence { mut hits, chunks } = found;
+        let searched = self.search_again(
             ordinal as usize,
-            found.chunks,
+            chunks,
+            &mut hits,
             batch,
             new_state,
             |state, bytes| {
-                let extensions = batch.good_init_extends;
+                let extensions = batch.extensions;
                 database::search_again(database, ordinal, bytes, extensions, |subject| {
-                    search(state, ordinal, subject)
+                    search(state, ordinal, subject).unwrap_or_default()
                 })
             },
         );
-        match again {
-            Ok(None) => found.hits,
-            Ok(Some(hits)) => hits.unwrap_or_default(),
-            Err(read_error) => {
-                self.error = Some(read_error);
-                found.hits
-            }
+        if let Err(read_error) = searched {
+            self.error = Some(read_error);
         }
+        hits
     }
 }
 
@@ -326,10 +335,16 @@ impl SubjectPasses<'_> {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
         // Made only for the debug and trace lines, which alone read it; in the lib tests also
         // for the tests' splits of LOSAT_X_BNUNITS, which find their subject by it
-        // (`x_bnunits::test_split`).
+        // (`x_bnunits::test_split`; `StageBlock::test_id` for a database's).
         let s_id_trace = if blastn_debug || blastn_trace_enabled || cfg!(test) {
             self.subject_records().get(s_idx).map_or_else(
-                || "unknown".to_string(),
+                || {
+                    #[cfg(test)]
+                    if let Some(block) = subject.block {
+                        return block.test_id(s_idx);
+                    }
+                    "unknown".to_string()
+                },
                 |record| subject_trace_id(record.title()),
             )
         } else {
@@ -530,12 +545,12 @@ impl SubjectPasses<'_> {
                 // give the same hits whatever came before.
                 let unordered_hash =
                     scan.is_some_and(|scan| scan.window_size == 0 && !scan.use_array_indexing);
-                let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
+                let mut owner = OrdinalOwner::new(self.prelim_batch);
                 let handed_over = Arc::clone(&owner.handed_over);
                 let new_worker_state = || {
                     let mut state = self.new_scratch();
                     if unordered_hash {
-                        state.1.diag_hash.begin_worker(&handed_over);
+                        state.1.diag_hashes.begin_worker(&handed_over);
                     }
                     state
                 };
@@ -543,27 +558,28 @@ impl SubjectPasses<'_> {
                 // history). The first item of a scan pass is its first subject, which is searched on the
                 // one-thread table, which is new (the traceback pass has no scan and no such table).
                 let search_worker = |state: &mut SubjectState, item: usize| {
-                    let known = item == 0 && state.1.diag_hash.begin_first();
+                    let known = item == 0 && state.1.diag_hashes.begin_first();
                     let found = search_one(state, item);
-                    (found, state.1.diag_hash.hand_over(known))
+                    (found, state.1.diag_hashes.hand_over(known))
                 };
                 // The hand-over in subject order: a subject whose chunks make other decisions than
                 // the one-thread table's is searched again on that table.
                 let mut hand_over = |item: usize,
-                                     (found, chunks): (
+                                     ((hits, mut prelim), chunks): (
                     (Option<SubjectHits>, Vec<PrelimHit>),
-                    diag_spec::HandOver,
+                    BatchHandOver,
                 )| {
-                    let (hits, prelim) = owner
+                    // (Only the preliminary stage hands chunks over: `hits` is the traceback's.)
+                    owner
                         .search_again(
                             item,
                             chunks,
+                            &mut prelim,
                             self.prelim_batch,
                             || self.new_scratch(),
-                            |state, _| Ok(search_one(state, item)),
+                            |state, _| Ok(search_one(state, item).1),
                         )
-                        .expect("the search of a subject in memory reports no error")
-                        .unwrap_or(found);
+                        .expect("the search of a subject in memory reports no error");
                     sink(item, hits, prelim);
                 };
                 if x_bnstream() {
@@ -635,6 +651,7 @@ impl SubjectPasses<'_> {
             SubjectScratch::new(
                 self.prelim_batch.offset_array_size,
                 self.prelim_batch.window_size,
+                self.prelim_batch.query_batches.len(),
             ),
         )
     }
@@ -844,12 +861,12 @@ impl SubjectPasses<'_> {
                 // two-hit tables give the same hits whatever came before, two-hit tables except
                 // where stored soft masks are out of order (`diag_spec.rs`).
                 let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
-                let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
+                let mut owner = OrdinalOwner::new(self.prelim_batch);
                 let handed_over = Arc::clone(&owner.handed_over);
                 let new_scratch = |used: database::ScratchUse| {
                     let mut state = self.new_scratch();
                     if unordered_hash && used == database::ScratchUse::Worker {
-                        state.1.diag_hash.begin_worker(&handed_over);
+                        state.1.diag_hashes.begin_worker(&handed_over);
                     }
                     state
                 };
@@ -899,12 +916,12 @@ impl SubjectPasses<'_> {
                                     // A table without `begin_worker` (a one-thread search's, a
                                     // two-hit one, the diagonal array) hands nothing over: this
                                     // test is all its search pays here.
-                                    if !$state.1.diag_hash.is_worker() {
+                                    if !$state.1.diag_hashes.first.is_worker() {
                                         let (_, prelim_hits) = $search;
                                         return DbSequence::of_ordinal(prelim_hits);
                                     }
                                     let known =
-                                        is_first($ordinal) && $state.1.diag_hash.begin_first();
+                                        is_first($ordinal) && $state.1.diag_hashes.begin_first();
                                     let (_, prelim_hits) = $search;
                                     DbSequence::of_worker(prelim_hits, &mut $state.1, known)
                                 },
@@ -1038,9 +1055,7 @@ impl SubjectPasses<'_> {
                     return Err(error);
                 }
                 let end = scanned.stopped_at;
-                self.prelim_batch
-                    .good_init_extends
-                    .fetch_add(scanned.counted, std::sync::atomic::Ordering::Relaxed);
+                self.prelim_batch.extensions.add(&scanned.counted);
                 if let Some(end) = end {
                     drop_errors_from(self.prelim_batch.db_mask_error, end);
                     if let Some(index) = self.prelim_batch.mb_index {

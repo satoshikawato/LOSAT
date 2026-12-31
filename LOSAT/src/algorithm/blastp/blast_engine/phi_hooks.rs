@@ -33,7 +33,7 @@ use crate::algorithm::blastp::hsp::{
 };
 use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimTag, XPrelimHsp};
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
-use crate::algorithm::common::database::ScanEnd;
+use crate::algorithm::common::database::{one_batch, ScanEnd};
 use crate::algorithm::phi_search::engine::{
     self, PhiHsp, PhiLink, PhiSearch, PhiSetup, PhiSetupError,
 };
@@ -1097,7 +1097,7 @@ pub(super) fn phi_prelim(
             }
             Ok(ScanEnd {
                 stopped_at: None,
-                counted: scratch.counted,
+                counted: one_batch(scratch.counted),
             })
         }
     };
@@ -1105,7 +1105,7 @@ pub(super) fn phi_prelim(
     // The hits and a refusal of a sequence that NCBI's scan never read do not count (`ScanEnd`).
     let end = searched?;
     phi.lookup_hits
-        .fetch_add(end.counted as i64, Ordering::Relaxed);
+        .fetch_add(end.counted[0] as i64, Ordering::Relaxed);
     match phi.refusal.lock().unwrap_or_else(|e| e.into_inner()).take() {
         Some((s_idx, message)) if end.stopped_at.is_none_or(|end| s_idx < end as usize) => {
             anyhow::bail!("{message}");

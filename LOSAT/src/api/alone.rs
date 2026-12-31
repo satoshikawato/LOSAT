@@ -527,6 +527,11 @@ impl FormatObserver for CountedObserver<'_> {
         self.observer.batch_extensions(extensions);
     }
 
+    fn batch_shape(&mut self, shape: &crate::algorithm::blastn::blast_engine::BatchShape) {
+        self.shared += 1;
+        self.observer.batch_shape(shape);
+    }
+
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
         self.shared += 1;
         self.observer.database_subjects(subjects, listed);
@@ -669,6 +674,12 @@ impl FormatObserver for AloneObserver<'_> {
     fn batch_extensions(&mut self, extensions: i32) {
         if self.after_given() {
             self.observer.batch_extensions(extensions);
+        }
+    }
+
+    fn batch_shape(&mut self, shape: &crate::algorithm::blastn::blast_engine::BatchShape) {
+        if self.after_given() {
+            self.observer.batch_shape(shape);
         }
     }
 
@@ -1993,6 +2004,10 @@ impl FormatObserver for PlacedObserver<'_> {
 
     fn batch_extensions(&mut self, extensions: i32) {
         self.observer.batch_extensions(extensions);
+    }
+
+    fn batch_shape(&mut self, shape: &crate::algorithm::blastn::blast_engine::BatchShape) {
+        self.observer.batch_shape(shape);
     }
 
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {

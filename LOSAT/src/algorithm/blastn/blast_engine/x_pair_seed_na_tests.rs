@@ -169,6 +169,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             scan_step: 1,
             query_context_index: &index,
             query_contexts: &contexts,
+            query_batches: TableBatches::one(),
             encoded_query_concat_blastna: &concat,
             cutoff_scores: &[16, 16],
             x_dropoff_scores: &[20, 20],
@@ -224,7 +225,7 @@ fn seed_stage_on_strips_equals_one_scan() {
         let mut serial_hits = Vec::new();
         let mut counts = FoldCounts::default();
         let mut pause = 0u64;
-        fold_na::<false, true>(
+        fold_na::<false, true, false>(
             &x,
             &seeds,
             &mut serial_hash,
@@ -252,7 +253,7 @@ fn seed_stage_on_strips_equals_one_scan() {
         let serial_fold = |x: &NaInputs<'_>| {
             let mut hash = new_hash();
             let mut hits = Vec::new();
-            fold_na::<false, true>(
+            fold_na::<false, true, false>(
                 x,
                 &seeds,
                 &mut hash,
@@ -380,7 +381,7 @@ fn seed_stage_on_strips_equals_one_scan() {
                             if threads % 2 == 0 { &x_bound } else { &x },
                             threads,
                             target,
-                            &mut hash,
+                            StageHashes::one(&mut hash),
                             &mut hits,
                             None,
                             false,
@@ -494,6 +495,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 scan_step: 1,
                 query_context_index: &index,
                 query_contexts: &contexts,
+                query_batches: TableBatches::one(),
                 encoded_query_concat_blastna: &concat,
                 cutoff_scores: &[16, 16],
                 x_dropoff_scores: &[20, 20],
@@ -567,9 +569,9 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
             };
             let fold_serial = |seeds: &[Seed], hash: &mut DiagHashTable, hits: &mut Vec<_>| {
                 let fold = if history {
-                    fold_na::<false, true>
+                    fold_na::<false, true, false>
                 } else {
-                    fold_na::<false, false>
+                    fold_na::<false, false, false>
                 };
                 fold(
                     &x,
@@ -660,7 +662,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         let ran = pool.install(|| {
                             run(
                                 &xp,
-                                &mut hash,
+                                StageHashes::one(&mut hash),
                                 &mut hits,
                                 FoldScratch {
                                     own: &mut PartScratch::default(),
@@ -691,7 +693,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                 &xp,
                                 threads,
                                 target,
-                                &mut hash,
+                                StageHashes::one(&mut hash),
                                 &mut hits,
                                 x.timing,
                                 x.timing.is_some(),

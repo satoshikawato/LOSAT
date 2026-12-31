@@ -175,13 +175,11 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
         let mut hits: Vec<UngappedHit> = Vec::with_capacity(capacity);
         hits.extend((0..before).map(|i| hit_of(1_000_000 + i)));
         let mut hash = DiagHashTable::new(16);
-        let occ0 = hash.occupancy;
         let (mut order, mut apps) = (Vec::new(), Vec::new());
         merge(
-            &mut hash,
+            StageHashes::one(&mut hash),
             &mut hits,
             &mut states,
-            occ0,
             1,
             &mut order,
             &mut apps,
@@ -339,6 +337,89 @@ fn the_pages_between_two_ranges_of_the_merge_go_back() {
     assert_eq!(held(&lists), 0, "on one thread");
 }
 
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE, LOSAT_X_BNMAPPED): the merge of a stage of several NCBI
+// batches is one merge of the partitions of all of them (`SeedParts`): 200,000 hits, four fifths of
+// one batch and a fifth of another, 4 mapped partitions each, 64 strips that have hits of both. The
+// hits come in the order of the scan whatever their batch, no page of any partition is held after it
+// (but for the 64 KiB at both ends of a list), and no batch's hash changes, as nothing was appended.
+// The lists keep their room: the next stage, of another pair of the 3 batches, folds into them. On a
+// pool of 3 threads and on one thread. A merge of each batch by itself put the hits batch after batch.
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn the_merge_of_several_batches_gives_all_their_pages_back() {
+    use crate::utils::x_mapped::{x_page_held, x_reserve_mapped};
+    let (per_batch, total, strips) = (4usize, 200_000usize, 64usize);
+    // (each partition's hits and keys: the address, the bytes written)
+    let written = |states: &[PartState]| -> Vec<(usize, usize)> {
+        (states.iter())
+            .flat_map(|st| {
+                let (hits, keys) = (&st.hits, &st.out.hit_keys);
+                [
+                    (hits.as_ptr() as usize, size_of_val(&hits[..])),
+                    (keys.as_ptr() as usize, size_of_val(&keys[..])),
+                ]
+            })
+            .collect()
+    };
+    let held = |lists: &[(usize, usize)]| -> usize {
+        // (the system's page is at most 64 KiB: `PartHits::give_back`)
+        (lists.iter())
+            .flat_map(|&(at, bytes)| {
+                (at + (1 << 16)..(at + bytes).saturating_sub(1 << 16)).step_by(4096)
+            })
+            .filter(|&at| x_page_held(at))
+            .count()
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    let mut states: Vec<PartState> = (0..2 * per_batch).map(|_| PartState::new()).collect();
+    let mut hashes: Vec<DiagHashTable> = (0..3).map(|_| DiagHashTable::new(16)).collect();
+    for (searched, on_pool) in [([0, 2], true), ([1, 2], false), ([0, 1], true)] {
+        for (p, st) in states.iter_mut().enumerate() {
+            st.reset();
+            st.batch = searched[p / per_batch];
+            x_reserve_mapped(&mut st.hits, 40_000);
+            x_reserve_mapped(&mut st.out.hit_keys, 140_000);
+        }
+        for index in 0..total {
+            let of_second = usize::from(index % 5 == 4);
+            let st = &mut states[of_second * per_batch + index / 5 % per_batch];
+            let strip = (index * strips / total) as u64;
+            st.out.hit_keys.push((strip << 32) | index as u64);
+            st.hits.push(hit_of(index));
+        }
+        let lists = written(&states);
+        assert!(held(&lists) > 1_000, "the lists are there before");
+        let before: Vec<HashState> = hashes.iter().map(hash_state).collect();
+        let mut hits = Vec::new();
+        let mut run = || {
+            merge(
+                StageHashes::of_searched(&mut hashes, &searched),
+                &mut hits,
+                &mut states,
+                strips,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+        };
+        if on_pool {
+            pool.install(run);
+        } else {
+            run();
+        }
+        assert!(hits.iter().map(|hit| hit.seed_q_off as usize).eq(0..total));
+        assert_eq!(
+            held(&lists),
+            0,
+            "batches {searched:?}, on a pool: {on_pool}"
+        );
+        assert!(before.into_iter().eq(hashes.iter().map(hash_state)));
+        assert!(states.iter().all(|st| st.hits.capacity() >= 40_000));
+    }
+}
+
 // No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge on the pool (`range_bounds`).
 // Where the strips have equal hits the ranges have as many strips each (32 partitions of 3,125 hits, 2,048 strips, 64
 // ranges). Where half of the hits of 4 partitions of 25,000 lie in 10 strips of 1,000, no range of 50
@@ -450,12 +531,10 @@ fn the_merge_grows_its_list_as_the_pushes_do() {
     hits_by_strips_here(&mut here, &lists_of(&states), strips, &mut Vec::new());
     let mut merged = Vec::new();
     let mut hash = DiagHashTable::new(16);
-    let occ0 = hash.occupancy;
     merge(
-        &mut hash,
+        StageHashes::one(&mut hash),
         &mut merged,
         &mut states,
-        occ0,
         strips,
         &mut Vec::new(),
         &mut Vec::new(),
@@ -888,17 +967,22 @@ fn partitioned_in(
         };
         let mut hits = Vec::new();
         let stats = if let Some(piece_seeds) = pieces {
-            rebuild(scratch, hash, parts, true, None);
-            let occ0 = hash.occupancy;
+            let seed_parts = SeedParts::new(parts, &StageHashes::one(hash), TableBatches::one());
+            rebuild(
+                scratch,
+                &mut StageHashes::one(hash),
+                &seed_parts,
+                true,
+                None,
+            );
             piece::seed_stage_pieces(
                 cuts.len() - 1,
                 threads,
                 ahead.max(1),
-                hash,
+                StageHashes::one(hash),
                 &mut hits,
                 scratch,
-                parts,
-                occ0,
+                &seed_parts,
                 piece_seeds,
                 &scan_piece,
                 &fold,
@@ -911,7 +995,8 @@ fn partitioned_in(
                 cuts.len() - 1,
                 threads,
                 ahead,
-                hash,
+                StageHashes::one(hash),
+                TableBatches::one(),
                 &mut hits,
                 FoldPart {
                     scratch,
@@ -1411,7 +1496,8 @@ fn a_panicking_participant_ends_the_stage() {
                         strips,
                         threads,
                         2,
-                        &mut hash,
+                        StageHashes::one(&mut hash),
+                        TableBatches::one(),
                         &mut hits,
                         FoldPart {
                             scratch: &mut scratch,
@@ -1515,17 +1601,23 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
                         st.counts.seeds += seeds.len() as u64;
                     };
                     let mut hits = Vec::new();
-                    rebuild(&mut scratch, &hash, threads, true, None);
-                    let occ0 = hash.occupancy;
+                    let seed_parts =
+                        SeedParts::new(threads, &StageHashes::one(&mut hash), TableBatches::one());
+                    rebuild(
+                        &mut scratch,
+                        &mut StageHashes::one(&mut hash),
+                        &seed_parts,
+                        true,
+                        None,
+                    );
                     piece::seed_stage_pieces(
                         strips,
                         threads,
                         2,
-                        &mut hash,
+                        StageHashes::one(&mut hash),
                         &mut hits,
                         &mut scratch,
-                        threads,
-                        occ0,
+                        &seed_parts,
                         PIECE,
                         &scan,
                         &fold,

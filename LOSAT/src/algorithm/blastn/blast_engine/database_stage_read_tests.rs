@@ -9,7 +9,6 @@ use std::ffi::OsString;
 use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
 use std::sync::{Mutex, OnceLock};
 
 use super::*;
@@ -388,7 +387,7 @@ fn a_window_holds_no_more_than_it_reads() {
     let range = block_of(db, long_ordinal(LONG.len() - 1));
     let whole = db.read_nucleotide_search_block(range).unwrap();
     let packed = whole.nucleotide_packed(0);
-    let extensions = AtomicU64::new(0);
+    let extensions = BatchExtensions::new();
     let block = x_read_block(db, range, &mut Vec::new(), &extensions).unwrap();
     let mut window = block.x_window();
     let (stored, job) = (packed.len(), JOB_BYTES as usize);
@@ -421,7 +420,7 @@ fn re_evaluated_letters_are_those_of_the_whole_read() {
         let read = db
             .x_read_nucleotide_stage_block(range, Some((JOB_BYTES, || true)), None)
             .unwrap();
-        let extensions = AtomicU64::new(0);
+        let extensions = BatchExtensions::new();
         let block = StageBlock {
             db,
             range,
@@ -771,7 +770,7 @@ fn a_block_keeps_the_error_of_its_lowest_failed_read() {
     let database = open(&name);
     let range = database.db.next_block(0, BLOCK_BYTES).unwrap();
     for order in [[10, 20], [20, 10]] {
-        let extensions = AtomicU64::new(0);
+        let extensions = BatchExtensions::new();
         let block = x_read_block(&database.db, range, &mut Vec::new(), &extensions).unwrap();
         assert!(!block.x_failed());
         for at in order {

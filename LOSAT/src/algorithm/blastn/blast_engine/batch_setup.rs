@@ -17,10 +17,11 @@
 //! parameter, and what they make is what `search_query_batch` then reads under the same names.
 
 use super::{
-    diag_container_query_length, fill_strand_query_blastna_buffer, mask_query_letters,
-    reverse_mask_intervals, ungapped, ungapped_cutoff_limit_error, x_mb_lut_keep, x_query_drop,
-    x_query_prep_par, BatchStage, BlastnArgs, ContextKarlin, LookupTables, QueryContext,
-    QueryContextIndex, QueryLetters, QueryStrand, SequenceData, SubjectSource, OFFSET_ARRAY_SIZE,
+    build_compressed_query, diag_container_query_length, fill_strand_query_blastna_buffer,
+    mask_query_letters, reverse_mask_intervals, ungapped, ungapped_cutoff_limit_error,
+    x_mb_lut_keep, x_query_drop, x_query_prep_par, BatchStage, BlastnArgs, ContextKarlin,
+    LookupTables, QueryContext, QueryContextIndex, QueryLetters, QueryStrand, SequenceData,
+    SubjectSource, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::coordination::{build_lookup_tables, TaskConfig};
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:342-344,370-374
@@ -34,6 +35,41 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::dust::MaskedInterval;
 use anyhow::Result;
 use std::sync::Arc;
+
+/// The compressed query that the word extension of NCBI's small-query lookup table reads, in which
+/// ambiguity codes are bases (`build_compressed_query`; empty for the other tables, which compare the
+/// query letters themselves), and whether that extension reads one aligned byte, for the lookup table
+/// that `config` has taken (`-verbose` names it, with the entries and the last offset, `table_stats`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:237-240
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1806-1819
+pub(super) fn small_na_query(
+    args: &BlastnArgs,
+    config: &TaskConfig,
+    (approx_table_entries, max_q_off): (usize, usize),
+    encoded_query_concat_blastna: &[u8],
+) -> (Vec<u8>, bool) {
+    if args.verbose {
+        crate::report::ostream::diag_line!(
+            "[INFO] Adaptive lookup: approx_entries={}, max_q_off={}, lut_word_length={}, two_stage={}, scan_step={}",
+            approx_table_entries,
+            max_q_off,
+            config.lut_word_length,
+            config.use_two_stage,
+            config.scan_step
+        );
+    }
+    let compressed_query =
+        if config.small_na_lookup && config.effective_word_size > config.lut_word_length {
+            build_compressed_query(encoded_query_concat_blastna)
+        } else {
+            Vec::new()
+        };
+    let aligned_one_byte = config.lut_word_length.is_multiple_of(COMPRESSION_RATIO)
+        && config.scan_step.is_multiple_of(COMPRESSION_RATIO)
+        && config.effective_word_size - config.lut_word_length <= 4;
+    (compressed_query, aligned_one_byte)
+}
 
 /// The query block of a batch: one context per strand of each query, with the masks, the
 /// offsets in the concatenated query and the lengths NCBI's `BlastQueryInfo` holds

@@ -34,12 +34,12 @@
 
 use super::pair_extend::{word_extend_pair, LutHit, PairExtendInputs, WordExtend};
 use super::prelim_subject::{chunk_hsp_list, scans_past, PrelimSubject, ScanBatch};
+use super::query_batches::{BatchQuery, BatchSet, PairTables};
 use super::two_stage_scan::{scan_two_stage_lookup, TwoStageScanInputs, TwoStageScanState};
 use super::{
-    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
-    packed_kmer_at_seed_mask, scan_subject_kmers_with_ranges, select_mb_scan_kind, type_of_word,
-    x_push_ungapped, GapAlignScratch, OffsetPair, PrelimHit, QueryContext, SubjectChunk,
-    SubjectScratch, UngappedHit,
+    mask_lookup_index, packed_kmer_at_seed_mask, scan_subject_kmers_with_ranges,
+    select_mb_scan_kind, type_of_word, x_push_ungapped, GapAlignScratch, OffsetPair, PrelimHit,
+    QueryContext, SubjectChunk, SubjectScratch, UngappedHit,
 };
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:164,173
@@ -89,23 +89,23 @@ enum Body {
 /// Where the steps of a batch of offset pairs of a two-stage table go
 /// (`pair_extend::extend_offset_pairs`), as the search chose once for its word finder
 /// (`prelim_subject::SpecialFinders::neg_window`): `()` for a window of 0 or more, whose steps are
-/// `pair_extend`'s own with nothing tested (the default path's code), or the table of a window
-/// below 0 (`&mut NegTable`), whose steps are this module's.
+/// `pair_extend`'s own with nothing tested (the default path's code), or the tables of a
+/// window below 0 (`&mut [NegTable]`), whose steps are this module's.
 pub(super) trait NegSteps {
-    /// The table of a window below 0, `None` for `()`.
-    fn table(&mut self) -> Option<&mut NegTable>;
+    /// The tables of a window below 0 (one per NCBI batch of the lookup table), `None` for `()`.
+    fn tables(&mut self) -> Option<&mut [NegTable]>;
 }
 
 impl NegSteps for () {
     #[inline(always)]
-    fn table(&mut self) -> Option<&mut NegTable> {
+    fn tables(&mut self) -> Option<&mut [NegTable]> {
         None
     }
 }
 
-impl NegSteps for &mut NegTable {
+impl NegSteps for &mut [NegTable] {
     #[inline(always)]
-    fn table(&mut self) -> Option<&mut NegTable> {
+    fn tables(&mut self) -> Option<&mut [NegTable]> {
         Some(&mut **self)
     }
 }
@@ -291,14 +291,14 @@ fn extend_and_store(
     s_len: usize,
     context_idx: usize,
     ctx: &QueryContext,
+    query: BatchQuery<'_>,
     (q_off, s_off, s_end): (usize, usize, usize),
     diag: i64,
     (s_off_pos, s_end_pos): (i64, i64),
 ) {
     let x_dropoff = scan.x_dropoff_scores[context_idx];
     let ungapped = if scan.exact_ungapped {
-        extend_hit_ungapped_exact_ncbi(
-            scan.encoded_query_concat_blastna,
+        query.extend_exact(
             search_seq_packed,
             q_off,
             s_off,
@@ -307,8 +307,7 @@ fn extend_and_store(
             scan.score_matrix,
         )
     } else {
-        extend_hit_ungapped_approx_ncbi(
-            scan.encoded_query_concat_blastna,
+        query.extend_approx(
             search_seq_packed,
             q_off,
             s_off,
@@ -343,11 +342,39 @@ fn extend_and_store(
 pub(super) fn extend_offset_pairs(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
-    table: &mut NegTable,
+    tables: &mut [NegTable],
+    searched: BatchSet,
     ungapped_hits: &mut Vec<UngappedHit>,
     offset_pairs: &[OffsetPair],
     offset_pairs_len: &mut usize,
 ) {
+    let extend = if scan.query_batches.len() > 1 {
+        extend_offset_pairs_in::<true>
+    } else {
+        extend_offset_pairs_in::<false>
+    };
+    extend(
+        scan,
+        x,
+        tables,
+        searched,
+        ungapped_hits,
+        offset_pairs,
+        offset_pairs_len,
+    );
+}
+
+/// `extend_offset_pairs` for a lookup table of one NCBI batch or of several (`SEVERAL`).
+fn extend_offset_pairs_in<const SEVERAL: bool>(
+    scan: &ScanBatch<'_>,
+    x: &PairExtendInputs<'_>,
+    tables: &mut [NegTable],
+    searched: BatchSet,
+    ungapped_hits: &mut Vec<UngappedHit>,
+    offset_pairs: &[OffsetPair],
+    offset_pairs_len: &mut usize,
+) {
+    let mut tables = PairTables::<_, SEVERAL>::of(tables, scan.query_batches, searched);
     let &PairExtendInputs {
         two_stage,
         small_na_word,
@@ -401,6 +428,14 @@ pub(super) fn extend_offset_pairs(
         // The diagonal and its last hit after the word extension, as the two-stage table's
         // steps take them.
         let diag = s_ext_start as i64 - q_ext_start as i64;
+        let query = BatchQuery::of::<SEVERAL>(
+            scan.query_batches,
+            scan.encoded_query_concat_blastna,
+            context_idx,
+        );
+        let Some(table) = tables.table(context_idx) else {
+            continue;
+        };
         let Some(s_off_pos) = table.seed_pos(s_ext_start, diag) else {
             continue;
         };
@@ -443,6 +478,7 @@ pub(super) fn extend_offset_pairs(
             s_len,
             context_idx,
             ctx,
+            query,
             (q_off, s_off, s_end),
             diag,
             (s_off_pos, s_end_pos),
@@ -457,9 +493,9 @@ pub(super) fn extend_offset_pairs(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:963-1030
 /// (`s_BlastNaExtendDirect`), :631-775 and :799-944
-fn scan_na_lookup(
+fn scan_na_lookup<const SEVERAL: bool>(
     scan: &ScanBatch<'_>,
-    table: &mut NegTable,
+    mut tables: PairTables<'_, NegTable, SEVERAL>,
     ungapped_hits: &mut Vec<UngappedHit>,
     search_seq_packed: &[u8],
     s_len: usize,
@@ -497,6 +533,14 @@ fn scan_na_lookup(
                 let ctx = &scan.query_contexts[context_idx];
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:828-836
                 let diag = kmer_start as i64 - q_off0 as i64;
+                let query = BatchQuery::of::<SEVERAL>(
+                    scan.query_batches,
+                    scan.encoded_query_concat_blastna,
+                    context_idx,
+                );
+                let Some(table) = tables.table(context_idx) else {
+                    continue;
+                };
                 let Some(s_off_pos) = table.seed_pos(kmer_start, diag) else {
                     continue;
                 };
@@ -510,6 +554,7 @@ fn scan_na_lookup(
                     s_len,
                     context_idx,
                     ctx,
+                    query,
                     (q_off0, kmer_start, s_end),
                     diag,
                     (s_off_pos, s_end_pos),
@@ -564,20 +609,22 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
     let array_length = scan.use_array_indexing.then_some(scan.diag_table_length);
     let delta = (scan.scan_range as i64).min(i64::from(window) - scan.word_length as i64);
     let stale_window = i64::from(window) + delta + 1;
-    let fits = matches!(
-        &subject_scratch.neg,
-        Some(table) if table.fits(window, array_length, stale_window)
-    );
+    let fits = subject_scratch
+        .neg
+        .first()
+        .is_some_and(|table| table.fits(window, array_length, stale_window));
     if !fits {
-        subject_scratch.neg = Some(NegTable::new(window, array_length, stale_window));
+        subject_scratch.neg = (0..scan.query_batches.len())
+            .map(|_| NegTable::new(window, array_length, stale_window))
+            .collect();
     }
-    let Some(table) = subject_scratch.neg.as_mut() else {
-        return Vec::new();
-    };
+    let tables = &mut subject_scratch.neg[..];
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {
-        table.exit(s_len);
+        for table in tables {
+            table.exit(s_len);
+        }
         return Vec::new();
     }
     if let Some(two_stage) = scan.two_stage_lookup_ref {
@@ -601,7 +648,9 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
                 ungapped_hits: &mut subject_scratch.ungapped_hits,
                 hit_level_array: &mut subject_scratch.hit_level_array,
                 hit_len_array: &mut subject_scratch.hit_len_array,
-                diag_hash: &mut subject_scratch.diag_hash,
+                diag_hash: &mut subject_scratch.diag_hashes.first,
+                more_hashes: &mut subject_scratch.diag_hashes.rest,
+                searched: subject_scratch.diag_hashes.searched,
                 offset_pairs: &mut subject_scratch.offset_pairs,
                 dbg_total_s_positions: &mut positions,
                 dbg_seeds_found: &mut seeds,
@@ -609,19 +658,37 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
                 dbg_ungapped_low: &mut low,
                 dbg_gapped_attempted: &mut gapped,
             },
-            &mut *table,
+            &mut *tables,
             (),
         );
     } else {
-        scan_na_lookup(
-            scan,
-            table,
-            &mut subject_scratch.ungapped_hits,
-            s_seq_packed,
-            s_len,
-            subject_seq_ranges,
-            chunk.masked,
-        );
+        let batches = scan.query_batches;
+        let searched = subject_scratch.diag_hashes.searched;
+        let hits = &mut subject_scratch.ungapped_hits;
+        let ranges = subject_seq_ranges;
+        if batches.len() > 1 {
+            let tables = PairTables::<_, true>::of(tables, batches, searched);
+            scan_na_lookup(
+                scan,
+                tables,
+                hits,
+                s_seq_packed,
+                s_len,
+                ranges,
+                chunk.masked,
+            );
+        } else {
+            let tables = PairTables::<_, false>::of(tables, batches, searched);
+            scan_na_lookup(
+                scan,
+                tables,
+                hits,
+                s_seq_packed,
+                s_len,
+                ranges,
+                chunk.masked,
+            );
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:493-500,560-563
@@ -636,7 +703,7 @@ pub(super) fn neg_chunk_hits<const UNGAPPED: bool>(
         true,
     );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
-    if let Some(table) = subject_scratch.neg.as_mut() {
+    for table in &mut subject_scratch.neg {
         table.exit(s_len);
     }
     chunk_prelim_hits

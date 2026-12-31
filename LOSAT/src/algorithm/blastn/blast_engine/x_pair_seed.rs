@@ -44,11 +44,11 @@
 //! 8, `-task blastn-short`) goes to the child module `na` (`x_pair_seed_na.rs`,
 //! LOSAT_X_PAIRPARNA, called by `run.rs` as `run_na`).
 
+use super::query_batches::{BatchQuery, StageHashes, TableBatches};
 use super::x_bnunits::ScanPoint;
 use super::DiagStruct;
 use super::{
-    extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, first_scan_range,
-    mask_lookup_index, packed_kmer_at_seed_mask, scan_subject_kmers_range,
+    first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask, scan_subject_kmers_range,
     scan_subject_kmers_range_mb_10_1, scan_subject_kmers_range_mb_10_2,
     scan_subject_kmers_range_mb_10_3, scan_subject_kmers_range_mb_11_1mod4,
     scan_subject_kmers_range_mb_11_2mod4, scan_subject_kmers_range_mb_11_3mod4,
@@ -110,6 +110,8 @@ pub(super) struct Inputs<'a> {
     pub(super) scan_step: usize,
     pub(super) query_context_index: &'a QueryContextIndex,
     pub(super) query_contexts: &'a [QueryContext],
+    /// The NCBI batches whose queries the lookup table holds (`query_batches.rs`).
+    pub(super) query_batches: &'a TableBatches,
     pub(super) encoded_query_concat_blastna: &'a [u8],
     pub(super) encoded_query_concat_blastna_with_sentinels: &'a [u8],
     pub(super) cutoff_scores: &'a [i32],
@@ -1191,9 +1193,11 @@ struct FoldCounts {
 /// LOSAT_TIMING counters); without it `out` and `pos` are not read.
 /// `HISTORY`: the table has the one-thread history (`is_spec` is false), asked once per stage; without
 /// it the fold keeps what the check in ordinal order needs (`diag_spec.rs`).
+/// `SEVERAL`: the lookup table holds several NCBI batches, and the seeds' extensions read the letters
+/// of their own (`query_batches.rs`).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn fold<const PT: bool, const HISTORY: bool>(
+fn fold<const PT: bool, const HISTORY: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -1204,7 +1208,7 @@ fn fold<const PT: bool, const HISTORY: bool>(
     out: &mut part::PartOut,
     pos: &[u32],
 ) {
-    fold_t::<PT, true, HISTORY>(
+    fold_t::<PT, true, HISTORY, SEVERAL>(
         x,
         seeds,
         diag_hash,
@@ -1221,7 +1225,7 @@ fn fold<const PT: bool, const HISTORY: bool>(
 /// record the buckets they change (`part::insert_t`; the merge then writes back every bucket of
 /// the partition).
 #[allow(clippy::too_many_arguments)]
-fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
+fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -1360,9 +1364,10 @@ fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
         } else {
             None
         };
+        let query =
+            BatchQuery::of::<SEVERAL>(x.query_batches, x.encoded_query_concat_blastna, context_idx);
         let ungapped = if exact_ungapped {
-            extend_hit_ungapped_exact_ncbi(
-                x.encoded_query_concat_blastna,
+            query.extend_exact(
                 search_seq_packed,
                 q_off,
                 s_off,
@@ -1371,8 +1376,7 @@ fn fold_t<const PT: bool, const TRACK: bool, const HISTORY: bool>(
                 x.score_matrix,
             )
         } else {
-            extend_hit_ungapped_approx_ncbi(
-                x.encoded_query_concat_blastna,
+            query.extend_approx(
                 search_seq_packed,
                 q_off,
                 s_off,
@@ -1811,7 +1815,7 @@ pub(super) fn seed_lists_on() -> bool {
 fn seed_stage(
     x: &Inputs<'_>,
     threads: usize,
-    hash: &mut DiagHashTable,
+    hashes: StageHashes<'_>,
     hits: &mut Vec<UngappedHit>,
     timing: Option<&BlastnTiming>,
     timed: bool,
@@ -1820,7 +1824,7 @@ fn seed_stage(
     seed_stage_of(
         x,
         threads,
-        hash,
+        hashes,
         hits,
         timing,
         timed,
@@ -1834,7 +1838,7 @@ fn seed_stage(
 fn seed_stage_of(
     x: &Inputs<'_>,
     threads: usize,
-    hash: &mut DiagHashTable,
+    mut hashes: StageHashes<'_>,
     hits: &mut Vec<UngappedHit>,
     timing: Option<&BlastnTiming>,
     timed: bool,
@@ -1842,21 +1846,23 @@ fn seed_stage_of(
     lists: bool,
 ) -> StageStats {
     // No NCBI counterpart: whether the table has the one-thread history (`diag_spec.rs`), asked once
-    // per stage: with it no seed asks.
-    let stage = if hash.is_spec() {
-        seed_stage_in::<false>
-    } else {
-        seed_stage_in::<true>
+    // per stage: with it no seed asks; and whether the lookup table holds several NCBI batches.
+    let stage = match (hashes.lead().is_spec(), hashes.several()) {
+        (false, false) => seed_stage_in::<true, false>,
+        (true, false) => seed_stage_in::<false, false>,
+        (false, true) => seed_stage_in::<true, true>,
+        (true, true) => seed_stage_in::<false, true>,
     };
-    stage(x, threads, hash, hits, timing, timed, fold_part, lists)
+    stage(x, threads, hashes, hits, timing, timed, fold_part, lists)
 }
 
-/// `seed_stage_of`, with `HISTORY` on a table that has the one-thread history (`fold_t`).
+/// `seed_stage_of`, with `HISTORY` on a table that has the one-thread history (`fold_t`), with
+/// `SEVERAL` for a table of several NCBI batches, whose stage has partitions always (`SeedParts`).
 #[allow(clippy::too_many_arguments)]
-fn seed_stage_in<const HISTORY: bool>(
+fn seed_stage_in<const HISTORY: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     threads: usize,
-    hash: &mut DiagHashTable,
+    mut hashes: StageHashes<'_>,
     hits: &mut Vec<UngappedHit>,
     timing: Option<&BlastnTiming>,
     timed: bool,
@@ -1891,12 +1897,13 @@ fn seed_stage_in<const HISTORY: bool>(
         if lists {
             crate::utils::xreach::x_reach!("LOSAT_X_BNSEEDLISTS", true);
             let produce_lists =
-                |i: usize, out: &mut part::PartSink<'_>| scan_strip(x, &jobs[i], out);
+                |i: usize, out: &mut part::PartSink<'_, SEVERAL>| scan_strip(x, &jobs[i], out);
             // EXPERIMENT (LOSAT_X_SEEDPIECE): a piece of strip i, from its start or a stop.
-            let produce_piece = |i: usize, from: Option<Resume>, out: &mut part::PieceSink<'_>| {
-                let job = &jobs[i];
-                scan_strip_from::<_, true>(x, job, from.unwrap_or(Resume::at(job.start)), out)
-            };
+            let produce_piece =
+                |i: usize, from: Option<Resume>, out: &mut part::PieceSink<'_, SEVERAL>| {
+                    let job = &jobs[i];
+                    scan_strip_from::<_, true>(x, job, from.unwrap_or(Resume::at(job.start)), out)
+                };
             let fold_one = |st: &mut part::PartState, seeds: &[Seed], pos: &[u32]| {
                 let part::PartState {
                     hash,
@@ -1906,7 +1913,7 @@ fn seed_stage_in<const HISTORY: bool>(
                     scan_pause_ns,
                     ..
                 } = st;
-                fold_t::<true, false, HISTORY>(
+                fold_t::<true, false, HISTORY, SEVERAL>(
                     x,
                     seeds,
                     hash,
@@ -1918,11 +1925,12 @@ fn seed_stage_in<const HISTORY: bool>(
                     pos,
                 );
             };
-            let r = part::seed_stage_part_lists(
+            let r = part::seed_stage_part_lists::<SEVERAL, _, _, _, _>(
                 jobs.len(),
                 threads,
                 PART_AHEAD_PER_THREAD * threads,
-                hash,
+                hashes,
+                x.query_batches,
                 hits,
                 fold_part,
                 &produce,
@@ -1931,7 +1939,7 @@ fn seed_stage_in<const HISTORY: bool>(
                 &fold_one,
                 timed,
             );
-            part::record(part::ONE_HIT, parts, &r);
+            part::record(part::ONE_HIT, parts, SEVERAL, &r);
             return StageStats::of_part(jobs.len(), r, timing);
         }
         let fold_one = |st: &mut part::PartState, seeds: &[Seed], pos: &[u32]| {
@@ -1943,7 +1951,7 @@ fn seed_stage_in<const HISTORY: bool>(
                 scan_pause_ns,
                 ..
             } = st;
-            fold::<true, HISTORY>(
+            fold::<true, HISTORY, SEVERAL>(
                 x,
                 seeds,
                 hash,
@@ -1955,20 +1963,23 @@ fn seed_stage_in<const HISTORY: bool>(
                 pos,
             );
         };
-        let r = part::seed_stage_part(
+        let r = part::seed_stage_part::<SEVERAL, _, _>(
             jobs.len(),
             threads,
             PART_AHEAD_PER_THREAD * threads,
-            hash,
+            hashes,
+            x.query_batches,
             hits,
             fold_part,
             &produce,
             &fold_one,
             timed,
         );
-        part::record(part::ONE_HIT, parts, &r);
+        part::record(part::ONE_HIT, parts, SEVERAL, &r);
         return StageStats::of_part(jobs.len(), r, timing);
     }
+    debug_assert!(!SEVERAL, "a stage of several batches without partitions");
+    let hash = hashes.lead();
     let mut stats = StageStats {
         strips: jobs.len(),
         ..StageStats::default()
@@ -1989,7 +2000,7 @@ fn seed_stage_in<const HISTORY: bool>(
         &produce,
         |_, seeds| {
             let t0 = timed.then(std::time::Instant::now);
-            fold::<false, HISTORY>(
+            fold::<false, HISTORY, SEVERAL>(
                 x,
                 seeds,
                 hash,
@@ -2047,7 +2058,7 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
 /// partitioned stage copies `diag_hash` into them).
 pub(super) fn run(
     x: &Inputs<'_>,
-    diag_hash: &mut DiagHashTable,
+    mut diag_hashes: StageHashes<'_>,
     diag_array: DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
     fold_scratch: FoldScratch<'_>,
@@ -2055,7 +2066,7 @@ pub(super) fn run(
     // A discontiguous megablast table: LOSAT_X_PAIRPARDISC (the diagonal hash) or
     // LOSAT_X_PAIRPARDISCARR (the diagonal array) decide.
     if x.two_stage.disc().is_some() {
-        return disc::run(x, diag_hash, diag_array, ungapped_hits, fold_scratch);
+        return disc::run(x, diag_hashes, diag_array, ungapped_hits, fold_scratch);
     }
     if !chunk_free_scope(
         false,
@@ -2076,14 +2087,14 @@ pub(super) fn run(
     };
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", true);
     // No NCBI counterpart: the second scan of a sequence asks for no stage (`diag_spec.rs`).
-    debug_assert!(!diag_hash.is_verify());
+    debug_assert!(!diag_hashes.lead().is_verify());
     let timing = x.timing;
     let timed = timing.is_some() || std::env::var_os("LOSAT_TIMING").is_some();
     let t_start = timed.then(std::time::Instant::now);
     // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads.
     let mut taken = fold_scratch.take();
     let fold_scratch: &mut PartScratch = &mut taken;
-    let fold_part = part::partitions(threads).map(|parts| part::FoldPart {
+    let fold_part = part::partitions(threads, diag_hashes.several()).map(|parts| part::FoldPart {
         scratch: fold_scratch,
         parts,
         latest: None,
@@ -2092,7 +2103,7 @@ pub(super) fn run(
     let stats = seed_stage(
         x,
         threads,
-        diag_hash,
+        diag_hashes.reborrow(),
         ungapped_hits,
         timing,
         timed,
@@ -2108,7 +2119,7 @@ pub(super) fn run(
         timing.scan_ns.fetch_add(scan_ns, Ordering::Relaxed);
         timing.scan_calls.fetch_add(1, Ordering::Relaxed);
         // No NCBI counterpart: a search of the chunk again takes the count back (`diag_spec.rs`).
-        diag_hash.note_scan();
+        diag_hashes.note_scan();
     }
     X_CHUNKS.fetch_add(1, Ordering::Relaxed);
     X_STRIPS.fetch_add(stats.strips as u64, Ordering::Relaxed);

@@ -445,6 +445,7 @@ fn run_inner(
     // refusal of two queries with one id comes where the loop takes the batch of the second, after
     // the reports of the batches before (line WQA D10 round 4, 2026-11-20), before the batch's
     // request and search (round 5, `add_batch_scope`).
+    let query_strand = crate::algorithm::blastn::args::QueryStrand::from_option(&options.strand);
     let query_scopes_of = || {
         crate::blastinput::query_batch::QueryScopes::of_search(
             args.parse_deflines,
@@ -456,9 +457,7 @@ fn run_inner(
             scopes
                 .named(program.refusal)
                 .with_query_range(query_range)
-                .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
-                    &options.strand,
-                ))
+                .with_strand(query_strand)
         })
     };
     let mut read_ahead_scopes = None;
@@ -1974,23 +1973,8 @@ impl<'a> BatchScopes<'a> {
     }
 }
 
-/// The reported sequences of the query batch `results` of a `-db` search, with its hit lists
-/// renamed to ranks (`ReportedSubjects::for_batch`, `asks`), from their titles (`titles`,
-/// `batch_titles`; `None`: no sequence could be read), and what NCBI does before the reports of a
-/// batch, for the format of `options`: its prefetch and the values of a custom tabular field
-/// list. NCBI's reader error stops the run at this batch, with no epilog. A run that holds its
-/// document drops it on a refusal from here (`blast_xml::drops_held_document`: of the XML2
-/// document, of a subject with parsed Seq-ids, or of the taxonomy database). The stop of the
-/// batch's prefetch asks the batch's queries (its scope `batch_scope`, `BatchScopes`, or under
-/// `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`; its error names query 0: each
-/// batch's reports are written before the next is searched, `reported_error`; its number in the
-/// run's record is the walk's, `BatchPrefetch::report_read`, RG-D pf-batch D3); a batch whose
-/// prefetch does not stop is recorded in the run (`ReportedSubjects::note_loaded`), without the
-/// loads of an outfmt 5 report that NCBI's XML stream cuts before its hits (`queries`, the reader
-/// batch's records: `XmlCuts`), as the loads of the batch numbered `queries_before` (the queries
-/// of the run before it), in whose scope its reports read (`ReportedSubjects::for_batch`); with
-/// outfmt 5 the run's queries number `run_queries` where the caller has counted them (the check of
-/// line RG item X7-1).
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:349-371
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:73-83
 /// An RPSTBLASTN run's search for its opened `database`, given to the options of each of its
 /// formats (`args::RpsTblastnSearch::for_database`, once per run), whose refusals of the
 /// database's files come before the first byte of the reports; and what each batch's RPS set-up
@@ -2091,6 +2075,23 @@ fn rps_scope_read(
     })
 }
 
+/// The reported sequences of the query batch `results` of a `-db` search, with its hit lists
+/// renamed to ranks (`ReportedSubjects::for_batch`, `asks`), from their titles (`titles`,
+/// `batch_titles`; `None`: no sequence could be read), and what NCBI does before the reports of a
+/// batch, for the format of `options`: its prefetch and the values of a custom tabular field
+/// list. NCBI's reader error stops the run at this batch, with no epilog. A run that holds its
+/// document drops it on a refusal from here (`blast_xml::drops_held_document`: of the XML2
+/// document, of a subject with parsed Seq-ids, or of the taxonomy database). The stop of the
+/// batch's prefetch asks the batch's queries (its scope `batch_scope`, `BatchScopes`, or under
+/// `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`; its error names query 0: each
+/// batch's reports are written before the next is searched, `reported_error`; its number in the
+/// run's record is the walk's, `BatchPrefetch::report_read`, RG-D pf-batch D3); a batch whose
+/// prefetch does not stop is recorded in the run (`ReportedSubjects::note_loaded`), without the
+/// loads of an outfmt 5 report that NCBI's XML stream cuts before its hits (`queries`, the reader
+/// batch's records: `XmlCuts`), as the loads of the batch numbered `queries_before` (the queries
+/// of the run before it), in whose scope its reports read (`ReportedSubjects::for_batch`); with
+/// outfmt 5 the run's queries number `run_queries` where the caller has counted them (the check of
+/// line RG item X7-1).
 /// Whether NCBI's XML stream cuts the outfmt 5 report of the query `query` of the reader batch
 /// `queries` before its hits (`names::iteration_cut_before_hits` of the record that the report
 /// shows, `query_batch::xml_shown_of` in the run's scopes `query_scopes`): such a report loads

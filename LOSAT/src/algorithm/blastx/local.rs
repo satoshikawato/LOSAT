@@ -1019,12 +1019,6 @@ fn write_run(
         let batch_finds = batch_take.subject_finds(queries_before);
         // Every format and the hit list read the lists in the order of the reports.
         report::sort_lists(results, SubjectLoc::of_run(database.is_some()));
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:283-288 (cited at
-        // `native::run_inner`'s batches)
-        // A database: the titles of the batch's reported sequences, read in NCBI's traceback
-        // (`native::batch_titles`). Then the prefetch before the batch's reports reads
-        // `PRE_FETCH_SEQS_LIMIT` (not with the archive alone): a value that NCBI cannot convert
-        // stops the first batch here (`app::check_prefetch_environment`).
         // rpstblastn: the lines of the batch's RPS search, which the run of every format writes, and
         // those of the scope's first read, below (`native::rps_posts`).
         let (rps_posts, scope_reads) = super::native::rps_posts(
@@ -1039,6 +1033,12 @@ fn write_run(
                 .map(|scopes| scopes.numbered_from(queries_before)),
         );
         rps_posts.read.write(&mut *diagnostics, archive)?;
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:283-288 (cited at
+        // `native::run_inner`'s batches)
+        // A database: the titles of the batch's reported sequences, read in NCBI's traceback
+        // (`native::batch_titles`). Then the prefetch before the batch's reports reads
+        // `PRE_FETCH_SEQS_LIMIT` (not with the archive alone): a value that NCBI cannot convert
+        // stops the first batch here (`app::check_prefetch_environment`).
         let titles = match database {
             Some(run) => super::native::batch_titles(
                 run.database,
@@ -2292,3 +2292,7 @@ fn check_resolutions(
         .collect::<Result<Vec<_>>>()?;
     Ok((choices, resolved))
 }
+
+#[cfg(test)]
+#[path = "local_rps_tests.rs"]
+mod rps_tests;

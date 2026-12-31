@@ -15,8 +15,8 @@
 //!   holds none too, so that a file that appears there is a change;
 //! - `seqdb::file::DbFile::open_existing`, the one opening of a file of a database, from the open
 //!   handle and before its first read;
-//! - `seqdb::rps`'s opening of a volume's `.aux`, which NCBI reads as a text stream and not as a file
-//!   of a database ([`note_file`]);
+//! - `seqdb::rps`'s opening of a volume's `.aux`, which NCBI reads as a text stream and not as a
+//!   file of a database ([`note_file`]);
 //! - the symbolic links that `seqdb::alias` follows in a directory's name: it goes on with the
 //!   target, so no later name holds the link.
 //!

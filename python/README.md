@@ -73,6 +73,14 @@ search = pylosat.Search("blastn", taxids="9606", evalue=1e-5)
 outcome = search.run(query, pylosat.Database("core_nt"), outfmt="6")
 ```
 
+`search.resolve(db)` tells which database the search will use, without a search: it opens the database as the search does and raises the search's own error if the database is not there or cannot serve an id list.
+
+```python
+database = search.resolve(pylosat.Database("core_nt"))
+database.volumes        # the paths of its volumes, without extension
+database.files          # the names of its files that are there, as `blastdbcmd -metadata` lists them
+```
+
 ## Results
 
 `outcome.hsps` is an `HspTable` of 32 columns. Any Arrow consumer reads it without a copy, through the Arrow PyCapsule interface: `polars.DataFrame(hsps)`, `pyarrow.table(hsps)`, `pandas.DataFrame.from_arrow(hsps)`. pylosat itself needs no Arrow library. The columns have the names of `-outfmt`, the default report's first (`qaccver saccver pident length mismatch gapopen qstart qend sstart send evalue bitscore`), then `score nident positive gaps qlen slen qframe sframe sstrand qseq sseq`, then pylosat's own `query_strand sum_n comp_adjust_method index q_idx s_idx rank round occurrence`.

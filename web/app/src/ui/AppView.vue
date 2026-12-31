@@ -147,6 +147,7 @@ const draftState = useStore(props.draft.state);
 const settingsState = useStore(props.searchSettings.state);
 /** The form is being filled or read, or its search is starting: "Edit Search" waits, so that it changes neither. */
 const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy || settingsState.value.asking === true);
+const editReading = computed(() => settingsState.value.asking === true && settingsState.value.question === undefined);
 const releaseState = useStore(props.releases.state);
 /** Whether runs hold results, which a reload loses. */
 const resultsHeld = computed(() => state.value.runs.some(holdsResults));
@@ -616,8 +617,10 @@ onUnmounted(() => {
         :runs="state.runs"
         :counts="counts"
         :edit-busy="editBusy"
+        :edit-reading="editReading"
         @search="showSearch"
         @edit-search="editSearch"
+        @cancel-edit="searchSettings.cancelEdit()"
         @use-in-blastn="useCountsInBlastn"
         @use-taxid-in-blastn="useTaxidInBlastn"
         @mask-with-counts="maskWithCounts"

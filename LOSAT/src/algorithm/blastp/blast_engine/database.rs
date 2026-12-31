@@ -7074,8 +7074,6 @@ impl ListedTitles<'_> {
         // By rank, the letters that the reads of the subjects with parsed Seq-ids take, of every
         // query (`pssm_subject_end`).
         let mut ends: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
-        // The PSSM's reads one by one are kept for the run's record of loads
-        // (`shared::TaxdbRun::note_loaded`).
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
@@ -7118,12 +7116,6 @@ impl ListedTitles<'_> {
                     }
                 } else {
                     read.insert(hsp_list.oid as usize);
-                    if prefetch.loads_one_by_one(query) {
-                        if reads.one_by_one.len() <= query {
-                            reads.one_by_one.resize_with(query + 1, Vec::new);
-                        }
-                        reads.one_by_one[query].push(hsp_list.oid as usize);
-                    }
                 }
                 if keep {
                     loads.push(hsp_list.oid);
@@ -7233,12 +7225,6 @@ impl ListedTitles<'_> {
             if !shared::blob_taxids(&database.db, ordinal, None, ordinal, self.program)?.is_empty()
             {
                 reads.read.insert(rank, None);
-            }
-        }
-        // The reads that a found query's Bioseq answers load nothing, one by one too.
-        if !reads.found.is_empty() {
-            for ranks in &mut reads.one_by_one {
-                ranks.retain(|rank| !reads.found.contains(rank));
             }
         }
         Ok(reads)
@@ -8599,10 +8585,6 @@ pub(super) struct PssmReads {
     refused: Option<(crate::seqdb::Oid, String, &'static str)>,
     loads: Vec<Option<QueryLoads>>,
     other_blobs: std::collections::BTreeMap<usize, Option<u32>>,
-    /// By query (of the call), the ranks of the included subjects with parsed Seq-ids that the
-    /// PSSM of a query whose batch reads one by one reads by their Seq-align ids, before the cut
-    /// (`one_by_one`).
-    one_by_one: Vec<Vec<usize>>,
     /// The queries (of the call) whose PSSM reads subjects with parsed Seq-ids, each with the
     /// ranks of those reads in their order, the fewest letters from which a read of one of the
     /// subject's included Seq-aligns takes letters (`PssmAlignment::subject_end`) and the letters
@@ -8620,8 +8602,8 @@ pub(super) struct PssmReads {
     /// finds as a query (`ListedTitles::pssm_found_by_scope`): NCBI's scope gives that query's
     /// Bioseq without asking a loader, so the read takes its letters
     /// (`psi_round::SubjectKeys::letters`) and loads nothing: the call's walk does not take them
-    /// (`after_reads`, `domain_reads`), nor the loads one by one (`one_by_one`,
-    /// `ListedTitles::pssm_load_texts`; line RG-XT item X7-2d).
+    /// (`after_reads`, `domain_reads`), nor the loads one by one
+    /// (`ListedTitles::pssm_load_texts`; line RG-XT item X7-2d).
     found: std::collections::BTreeSet<usize>,
     /// By query (of the call) and rank, the letters of the reads that another sequence holds
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
@@ -8682,19 +8664,6 @@ pub(super) fn pssm_included(
 }
 
 impl PssmReads {
-    /// LOSAT's refusal of the reads, where a PSSM is made (`-out_pssm` and `-out_ascii_pssm`, and
-    /// a round that makes the next round's PSSM).
-    /// The included subjects with parsed Seq-ids, by rank, that the PSSM of the call's query
-    /// `query` reads by their Seq-align ids where its batch loads one by one (prefetch off or
-    /// failing: `shared::BatchPrefetch::loads_one_by_one`), before the cut: loads of NCBI's BLAST
-    /// database data loader that no prefetch made (`shared::TaxdbRun::note_loaded`; where the
-    /// prefetch is on and does not fail, it loaded them first). Empty for the other queries, where no PSSM reads
-    /// are made, and where no prefetch of the run can stop (`shared::TaxdbRun::prefetch_can_stop`:
-    /// nothing reads them then).
-    pub(super) fn one_by_one(&self, query: usize) -> &[usize] {
-        self.one_by_one.get(query).map_or(&[], Vec::as_slice)
-    }
-
     /// The ranks that the PSSM of each of the call's first `queries` queries reads by their
     /// Seq-align ids, in the order of the reads (`order`), for the call's walk
     /// (`db_subject::CallReads::after`): empty where no PSSM is made.
@@ -8737,6 +8706,8 @@ impl PssmReads {
         after
     }
 
+    /// LOSAT's refusal of the reads, where a PSSM is made (`-out_pssm` and `-out_ascii_pssm`, and
+    /// a round that makes the next round's PSSM).
     pub(super) fn check(&self) -> Result<()> {
         match &self.refused {
             Some((oid, reason, program)) => Err(shared::parsed_refusal(

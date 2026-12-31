@@ -437,6 +437,41 @@ fn subject_records_have_no_database() {
 }
 
 #[test]
+fn a_name_alone_resolves_for_the_options_of_an_alignment_query() {
+    let files = Files::new();
+    let one = files.name(true, "one");
+    let plain = resolved(Program::Psiblast, &[], &one);
+    assert!(plain.0.is_ok());
+    for options in [&["-msa_master_idx", "2"][..], &["-ignore_msa_master"]] {
+        assert_eq!(resolved(Program::Psiblast, options, &one), plain);
+        // With query records the options are the search's error.
+        let search = validate(Program::Psiblast, options).unwrap();
+        let records = query(Program::Psiblast);
+        let inputs = Inputs::database(&records, &one);
+        let error = resolve_database(&search, inputs, &mut Vec::new());
+        assert!(matches!(&error, Err(Error::Argv(_))), "{error:?}");
+        assert_eq!(
+            error.err(),
+            searched(Program::Psiblast, options, &one).0.err()
+        );
+    }
+}
+
+#[test]
+fn a_file_with_the_name_of_an_alignment_option_is_a_file() {
+    let files = Files::new();
+    let one = files.name(true, "one");
+    for name in ["-ignore_msa_master", "-msa_master_idx"] {
+        let options = ["-seqidlist", name];
+        let (result, diagnostics) = resolved(Program::Blastp, &options, &one);
+        let error = result.expect_err("no such file");
+        assert!(!matches!(error, Error::Argv(_)), "{error:?}");
+        let search = searched(Program::Blastp, &options, &one);
+        assert_eq!((Err(error), diagnostics), search);
+    }
+}
+
+#[test]
 fn a_dry_run_resolves_and_a_logfile_gets_the_searchs_lines() {
     let files = Files::new();
     let one = files.name(false, "one");

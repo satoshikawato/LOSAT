@@ -6,7 +6,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use losat::api::{
@@ -16,6 +16,7 @@ use losat::api::{
 };
 
 use crate::library_api::{check_columns, check_statistics, command, failure_rule, rows, COLUMNS};
+use crate::support;
 
 /// Every output format number, and tables whose writer counts on the rows.
 const FORMATS: &[&str] = &[
@@ -42,6 +43,16 @@ const FORMATS: &[&str] = &[
     "6 qseqid sseqid nident mismatch",
     "7 std qseq",
 ];
+
+/// The command line with the variables of this process but LOSAT's own: the library's calls read
+/// them here (`BATCH_SIZE` in `the_batches_child`), so that both see the same environment.
+fn losat_as_here() -> Command {
+    let mut command = support::losat();
+    command.envs(
+        std::env::vars_os().filter(|(name, _)| !name.to_string_lossy().starts_with("LOSAT_")),
+    );
+    command
+}
 
 /// Set in the child process of `the_batches_are_the_whole_search`.
 const BATCHES_CHILD: &str = "LOSAT_TEST_LIBRARY_RPS_BATCHES";
@@ -142,7 +153,7 @@ impl<'a> Case<'a> {
 
     /// The command line's run with `-outfmt outfmt` and the options `extra`.
     fn cli(&self, outfmt: &str, extra: &[&str]) -> Output {
-        command(env!("CARGO_BIN_EXE_losat"))
+        losat_as_here()
             .arg(self.program.name())
             .args(["-query", &self.query_path(), "-db", &self.db])
             .args(self.options)
@@ -827,7 +838,7 @@ fn the_inputs_and_options_of_other_programs_are_refused() {
     // Subject records: the program has no `-subject`.
     let inputs = records.inputs().named(&query, &query);
     let error = run_collect(&search, inputs, &["6"]).unwrap_err();
-    let cli = command(env!("CARGO_BIN_EXE_losat"))
+    let cli = losat_as_here()
         .args([case.program.name(), "-query", &query, "-subject", &query])
         .args(["-outfmt", "6"])
         .output()

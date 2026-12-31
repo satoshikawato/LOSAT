@@ -12,8 +12,7 @@ use crate::blastinput::db_filter::DbFilterArgs;
 use crate::blastinput::db_mask::DbMaskOption;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::archive::RunDiagnostics;
-pub(crate) use crate::seqdb::SearchProfiles;
-use crate::seqdb::{SeqDb, SeqType, VolumePaths};
+use crate::seqdb::{SearchProfiles, SeqDb, SeqType, VolumePaths};
 use crate::writedb::metadata::db_files_metadata;
 
 /// The options of a search that its opening of `-db` reads, as its program's search takes them.
@@ -23,8 +22,6 @@ pub(crate) struct DatabaseOptions {
     pub(crate) seqtype: SeqType,
     pub(crate) filter: DbFilterArgs,
     pub(crate) mask: Option<DbMaskOption>,
-    /// What else the search opens (`Rps` for the searches of a profile database).
-    pub(crate) profiles: SearchProfiles,
     /// The program that LOSAT's refusals name.
     pub(crate) program: &'static str,
     /// The running application, the prefix of the warnings.
@@ -69,7 +66,9 @@ impl DatabaseOptions {
             settings,
             list: list.as_ref(),
             mask,
-            profiles: self.profiles,
+            // It decides only the room made for the files that a search opens later, and no search
+            // follows: `None` for every program.
+            profiles: SearchProfiles::None,
             program,
             app,
         };

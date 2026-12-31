@@ -18,7 +18,7 @@ use crate::algorithm::blastn::blast_engine::HeldBlastn;
 use crate::algorithm::blastp::args::BlastpArgs;
 use crate::algorithm::blastp::blast_engine::HeldBlastp;
 use crate::algorithm::blastx::database::HeldBlastx;
-use crate::algorithm::common::database_names::{DatabaseNames, DatabaseOptions, SearchProfiles};
+use crate::algorithm::common::database_names::{DatabaseNames, DatabaseOptions};
 use crate::algorithm::tblastn::HeldTblastn;
 use crate::algorithm::tblastx::blast_engine::HeldTblastx;
 use crate::cli::Commands;
@@ -103,10 +103,10 @@ pub struct ResolvedDatabase {
 ///   LOSAT's refusals after the opening (of a report's format, the word size, the data of the
 ///   database's masks, a count of 0 sequences) are the search's alone.
 /// - An alias file that gives its counts (`NSEQ` and `LENGTH`) and names an id list or an OID list
-///   file (`OIDLIST`) that cannot be read: a search meets the error, and writes the list's lines,
-///   at its first request of sequences, so neither is reported here. A search with a list of its
-///   own (`-taxids`, `-seqidlist`, `-gilist` and the like) has the error at the opening, and so
-///   has this function.
+///   file (`OIDLIST`): a search writes the lines about that list, and meets the error of one that
+///   cannot be read, at its first request of sequences, so neither is reported here. A search
+///   with a list of its own (`-taxids`, `-seqidlist`, `-gilist` and the like) has the error at the
+///   opening, and so has this function.
 /// - Nothing stays open or locked: a search sees files that changed after this call.
 /// - `-dryrun` changes nothing here: the database is resolved.
 pub fn resolve_database(
@@ -149,7 +149,6 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             seqtype: HeldBlastn::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
-            profiles: SearchProfiles::None,
             program: args.app().name(),
             app: args.app().ncbi_name(),
         },
@@ -161,7 +160,6 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             seqtype: HeldBlastx::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
-            profiles: SearchProfiles::None,
             program: args.program().refusal,
             app: args.program().app,
         },
@@ -170,7 +168,6 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             seqtype: HeldTblastn::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
-            profiles: SearchProfiles::None,
             program: "TBLASTN",
             app: "tblastn",
         },
@@ -179,7 +176,6 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             seqtype: HeldTblastx::SEQTYPE,
             filter: args.db_filter.clone(),
             mask: args.db_mask.option(),
-            profiles: SearchProfiles::None,
             program: args.app().name(),
             app: args.app().ncbi_name(),
         },
@@ -209,7 +205,6 @@ fn blastp_options(args: &BlastpArgs) -> DatabaseOptions {
         seqtype: HeldBlastp::SEQTYPE,
         filter: args.db_filter.clone(),
         mask: args.db_mask.option(),
-        profiles: SearchProfiles::None,
         program: args.app.name(),
         app: args.app.ncbi_name(),
     }

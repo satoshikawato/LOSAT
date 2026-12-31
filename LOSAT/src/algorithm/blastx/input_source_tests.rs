@@ -319,19 +319,26 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // The skipped `b` stays in its batch's scope, on the batch's first record (review 2 of
     // line DBID loadord, H2; blast_fasta_input.cpp:395 adds it to the scope first); the second
     // batch skipped none.
-    let ids = |records: &[FastaRecord]| -> Vec<String> {
+    // Each skipped record by its length and the records kept before it.
+    let skipped = |records: &[FastaRecord]| -> Vec<(usize, usize)> {
         let skipped = records.iter().flat_map(|record| record.skipped.iter());
-        (records.iter().map(|record| record.internal_id.to_string()))
-            .chain(skipped.flat_map(|skipped| skipped.iter().map(|s| s.internal_id.to_string())))
+        skipped
+            .flat_map(|skipped| skipped.iter().map(|s| (s.length, s.kept_before)))
             .collect()
     };
-    assert_eq!(ids(&batches[0]), ["Query_1", "Query_3", "Query_2"]);
-    assert_eq!(ids(&batches[1]), ["Query_4", "Query_5"]);
-    // A run whose prefetch cannot stop keeps none of them (review 5 of line DBID loadord, L2);
-    // the numbers stay.
+    assert_eq!(skipped(&batches[0]), [(3, 1)]);
+    assert!(skipped(&batches[1]).is_empty());
+    // A run without `-parse_deflines` keeps none of them; the numbers stay.
     let unkept = batches_of(data, Some(&range), 15, false);
-    assert_eq!(ids(&unkept[0]), ["Query_1", "Query_3"]);
-    assert_eq!(ids(&unkept[1]), ["Query_4", "Query_5"]);
+    assert!(unkept.iter().all(|batch| skipped(batch).is_empty()));
+    let numbers = |batches: &[Vec<FastaRecord>]| -> Vec<String> {
+        let records = batches.iter().flatten();
+        records.map(|record| record.internal_id.clone()).collect()
+    };
+    assert_eq!(
+        numbers(&unkept),
+        ["Query_1", "Query_3", "Query_4", "Query_5"]
+    );
     // The scopes of the queries take the records in the order read, the skipped `b` with its
     // whole letters between `a` and `c` (`scope_records`; line WQA D10 round 6).
     let order: Vec<(usize, Option<usize>)> = scope_records(&batches[0])

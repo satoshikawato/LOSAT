@@ -7919,7 +7919,6 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
         assert_eq!(held.written_holder(key), Some((holder, line as usize)));
         assert!(held.loaded(key), "{key}");
     }
-    assert!(held.writes_any_shown());
     assert!(!held.writes_shown_records(0) && held.written_holder(0).is_none());
     // Probe L-a of line DBID hr-2a: where the scope of every query that reports 1 finds a query
     // for its id, NCBI's scope gives that query; the check takes 1's own load (`load_seen`).
@@ -7933,7 +7932,6 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     // is read: its own load (review 2 of line DBID hr-2a phase B, M2).
     assert_eq!(own_first.load_seen(1, true).0, HitLoad::Loaded);
     assert!(!own_first.writes_shown_records(1) && !own_first.loaded(1));
-    assert!(!own_first.writes_any_shown());
     // 2's lookup throws in one report and finds the holder in a later one of the same scope.
     let thrown_first = loads(vec![report(0, &[2, 0]), report(0, &[2])]);
     assert!(matches!(thrown_first.load(2), HitLoad::Shown(_)));

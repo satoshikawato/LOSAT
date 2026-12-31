@@ -1900,11 +1900,7 @@ fn the_pairwise_report_writes_blastp_finds() {
     assert!(blastp.shows_shown());
     // Generated-id finds keep `PAIRWISE_EFFECT` (`writes_found`).
     assert!(!blastp.writes_found());
-    for finds in [
-        WrittenFinds::GeneratedOnly,
-        WrittenFinds::WithoutRows,
-        WrittenFinds::Refused,
-    ] {
+    for finds in [WrittenFinds::WithoutRows, WrittenFinds::Refused] {
         let narrower = pairwise(Program::Blastp, finds);
         assert_eq!(narrower.finds_of(&FoundWriter::Pairwise), finds);
         assert!(!narrower.shows_shown(), "{finds:?}");
@@ -1982,11 +1978,7 @@ fn a_blastp_anchored_report_writes_finds() {
         assert!(!writes.writes_found(), "{program:?}");
     }
     // PHI-BLAST (`WithoutRows`) and the narrower rules keep the refusal.
-    for finds in [
-        WrittenFinds::GeneratedOnly,
-        WrittenFinds::WithoutRows,
-        WrittenFinds::Refused,
-    ] {
+    for finds in [WrittenFinds::WithoutRows, WrittenFinds::Refused] {
         let narrower = anchored(Program::Blastp, finds);
         assert_eq!(narrower.finds_of(&FoundWriter::Anchored), finds);
         assert!(!narrower.shows_shown(), "{finds:?}");
@@ -3594,9 +3586,6 @@ fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
     // Every find.
     assert!(writers(WrittenFinds::All, tables()).writes_found());
     assert!(writers(WrittenFinds::All, tables()).shows_shown());
-    // Generated ids only: a generated find is written, an own or weak one refused.
-    assert!(writers(WrittenFinds::GeneratedOnly, tables()).writes_found());
-    assert!(!writers(WrittenFinds::GeneratedOnly, tables()).shows_shown());
     // Non-letter-reading reports only (`-phi_pattern`, item PS8b): own finds pass for tables
     // without letters, organism report and annots; default/letter tables and generated finds keep
     // LOSAT's refusal.
@@ -7529,7 +7518,7 @@ fn a_scope_database_visits_each_other_sequence_that_holds_an_id() {
 // Line RG-XT item X7-6 (DESIGN §3.4, probe p812) and X7-6c: the archive of a `-subject` search, in
 // which NCBI writes the found query's Bioseq in the subject record's place, writes the finds of
 // the program's rule (BLASTX's since X7-6c step 4a, TBLASTN's since step 4b), no find of a rule
-// that refuses them (RPSTBLASTN's `WrittenFinds::GeneratedOnly`), and no generated-id find; it
+// that refuses them (`WrittenFinds::Refused`), and no generated-id find; it
 // reads nothing of the found query.
 #[test]
 fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
@@ -7574,12 +7563,12 @@ fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
     }
     // A rule that writes no own or weak find keeps the archive's refusal.
     let refusing = FoundWriters {
-        finds: WrittenFinds::GeneratedOnly,
+        finds: WrittenFinds::Refused,
         ..writers(Program::Blastx, vec![FoundWriter::SubjectArchive])
     };
     assert_eq!(
         refusing.finds_of(&FoundWriter::SubjectArchive),
-        WrittenFinds::GeneratedOnly
+        WrittenFinds::Refused
     );
     assert!(!refusing.shows_shown());
 }
@@ -8787,9 +8776,8 @@ mod each_format_alone {
         Program::Tblastn,
         Program::Blastx,
     ];
-    const FINDS: [WrittenFinds; 4] = [
+    const FINDS: [WrittenFinds; 3] = [
         WrittenFinds::All,
-        WrittenFinds::GeneratedOnly,
         WrittenFinds::WithoutRows,
         WrittenFinds::Refused,
     ];
@@ -9898,7 +9886,6 @@ fn the_subject_archive_predicates_follow_the_programs_finds() {
     let archive = |finds| archive_of(Program::Blastp, finds);
     let all_values = [
         WrittenFinds::All,
-        WrittenFinds::GeneratedOnly,
         WrittenFinds::WithoutRows,
         WrittenFinds::Refused,
     ];
@@ -10005,7 +9992,7 @@ fn the_mappers_archive_keeps_rule_1_for_each_kind() {
 // for the archive (`archived`: the subject index and the query's number); several queries
 // (`Found::Several`), a weak find by the weak keys alone, a query of a later batch, a display find
 // (written, nothing archived), BLASTX's and TBLASTN's mapper (rule 1) and the narrower find
-// rules (`WrittenFinds::Refused`, `GeneratedOnly`, `WithoutRows`) keep today's refusal. Every
+// rules (`WrittenFinds::Refused`, `WithoutRows`) keep today's refusal. Every
 // program's archive writes its finds since step 4b.
 #[test]
 fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
@@ -10141,12 +10128,8 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
     }
     // The program's own find rule. A psiblast or deltablast round that makes a PSSM of the found
     // query's letters archives the find as any other (`WrittenFinds::All`, line RG-XT item
-    // X7-2d), and psiblast's searches of a PSSM query keep the refusal (`GeneratedOnly`).
-    for finds in [
-        WrittenFinds::Refused,
-        WrittenFinds::GeneratedOnly,
-        WrittenFinds::WithoutRows,
-    ] {
+    // X7-2d), and psiblast's searches of a PSSM query keep the refusal (`Refused`).
+    for finds in [WrittenFinds::Refused, WrittenFinds::WithoutRows] {
         let found = resolve_subject_finds_with(own, archive(), blastp, finds)
             .map(|finds| finds.archived().to_vec())
             .map_err(|refused| refused.error.to_string());

@@ -15379,16 +15379,6 @@ impl HitLoads {
         self.keeps_scope
     }
 
-    /// Whether the writers write another sequence's record for some subject
-    /// ([`HitLoads::writes_shown_records`]).
-    pub fn writes_any_shown(&self) -> bool {
-        self.writes_shown
-            && self
-                .written
-                .iter()
-                .any(|(key, holder)| holder.is_some() && self.writes_shown_records(*key))
-    }
-
     /// Whether NCBI's loader loaded the blob of the written holder of the subject `key` by the
     /// subject's Seq-align id (`ScopeWalk::loaded_by_loader`), so that it reads that Bioseq with
     /// the id as its target (`common::database::ShownHolders::holder_lines`), not one that the

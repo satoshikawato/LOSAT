@@ -30,21 +30,15 @@ fn record(title: &str, letters: usize) -> FastaRecord {
 /// error) or at the end of the queries.
 fn scan(batches: &[Vec<FastaRecord>], stops: bool, holds_back: bool) -> Result<QueryScan> {
     let options = super::super::stage_c_tests::options();
-    scan_queries(
-        &options,
-        holds_back,
-        true,
-        None,
-        &mut |deliver| {
-            for batch in batches {
-                deliver(batch)?;
-            }
-            if stops {
-                anyhow::bail!("a reader error");
-            }
-            Ok(())
-        },
-    )
+    scan_queries(&options, holds_back, true, None, &mut |deliver| {
+        for batch in batches {
+            deliver(batch)?;
+        }
+        if stops {
+            anyhow::bail!("a reader error");
+        }
+        Ok(())
+    })
 }
 
 #[test]

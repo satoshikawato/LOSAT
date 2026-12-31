@@ -202,11 +202,7 @@ fn display_alignment(
                 b'-'
             };
             // The gap residue among the subject's letters is a stored `-` of the row.
-            let sc = if consume_s {
-                crate::report::row_letters::shown_subject_letter(subject_letters, si, b'-')
-            } else {
-                b'-'
-            };
+            let sc = if consume_s { subject_letters[si] } else { b'-' };
             if consume_s && sc == b'-' {
                 subject_stored_gaps.push(u32::try_from(sseq.len())?);
             }
@@ -642,9 +638,9 @@ pub(super) fn render_queries_with(
     // `-subject`'s prefetch before the batch's reports, as `-db`'s (`native::batch_prefetch`): a
     // subject's Seq-align whose empty rows or remaining leading subject gap the mapper leaves
     // makes it write its warning (below).
-    let prefetch = (SubjectLoc::of(shown) == SubjectLoc::Interval)
-        .then(|| super::native::batch_prefetch(batches, options, SubjectLoc::Interval));
-    if prefetch.as_ref().is_some_and(|prefetch| prefetch.fails) {
+    if SubjectLoc::of(shown) == SubjectLoc::Interval
+        && super::native::batch_prefetch(batches, options, SubjectLoc::Interval).fails
+    {
         stderr.write_all(&crate::algorithm::common::database::prefetch_warning(
             options.app_name(),
         ))?;

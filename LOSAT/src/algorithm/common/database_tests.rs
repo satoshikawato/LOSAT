@@ -2647,8 +2647,7 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
     let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
     scopes.add_batch(&records, &[false], 0).unwrap();
-    let local_ids = ["Query_1"];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..1]);
+    let shown = AnchoredBatchScopes::new(&records, vec![0..1]);
     let refuse = |run: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>| {
         refuse_display_ids_in_run_scopes(
             0..1,
@@ -2722,8 +2721,9 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
             crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
         crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    let local_ids = ["Query_1"; 3];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..3]);
+    // The local id of each is `Query_1`.
+    let records = [read("a"), read("b"), read("c")].concat();
+    let shown = AnchoredBatchScopes::new(&records, vec![0..3]);
     // Three batches of one query each; the second reports the sequence `gb|AAQ00001` with the
     // version `version`.
     let judged = |ids: [&str; 3], version: Option<i32>, (both_spans, keys): (bool, bool)| {

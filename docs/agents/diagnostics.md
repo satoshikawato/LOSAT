@@ -516,6 +516,7 @@ export LOSAT_X_QSTREAM=1
 export LOSAT_X_REDOCONTAINIDX=1
 export LOSAT_X_RPSPAIR=1
 export LOSAT_X_RPSSEGONCE=1
+export LOSAT_X_RPSVOLFLOW=1
 export LOSAT_X_RPTSTREAM=1
 export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
@@ -7094,6 +7095,15 @@ Scheduling (each value computed by one thread with the original function; order 
   a 1 Mb query at 16 threads 249.8 -> 88.4 s (one run each), a 300 kb query at 16 threads 42.1 -> 29.6 s (two runs
   each), a 5 kb query at one thread 3.45 -> 3.47 s (no change); peak memory 356,084 -> 338,684 KiB for the 1 Mb query,
   the same for the others.
+- `LOSAT_X_RPSVOLFLOW=1` rpsblast, rpstblastn and deltablast (its CDD domain search) (speed; in the strict set from
+  the pull request that added it; `=0` turns it off) the units of work of all volumes of a profile database (one
+  context of one query on one volume) are one sequence, volume after volume, which the threads take in order
+  (`rps_search/engine/volume_flow.rs` `search_volumes`): a thread that finds no unit left in the open volumes opens
+  the next one, so none waits at a volume's end. The volumes' results are merged in the volumes' order, one volume at
+  a time, so the output, the first error and what is written before it are those of `=0`, which runs the same steps on
+  one volume at a time. A volume's files close when its last unit has finished; the volumes open at once follow from
+  the units and the threads (one short protein on 16 threads opens 16, 100 queries one or two). Class `always` (no
+  `x_reach!`). Tests: `LOSAT/tests/rps_volume_flow.rs` (default against `=0` on 1, 2 and 16 threads).
 - `LOSAT_X_REDOCONTAINIDX=1` blastp, blastx and tblastn (speed; in the strict set from the pull request that added
   it, 2026-10-25; `=0` turns it off; `core/composition_adjustment/x_align_index.rs` `x_contains`, `x_add_distinct`,
   `x_finish`, used by `redo_alignment.rs` `blast_redo_one_match_with_workspace_queries_and_matrix`): the

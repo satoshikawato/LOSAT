@@ -2345,7 +2345,7 @@ fn a_traceback_start_far_outside_its_context_aligns_on_a_long_subject() {
         let mut s_adj = s_start as i32;
         let mut s_len = subject.len() as i32;
         let shift = adjust_subject_range(&mut s_adj, &mut s_len, q_start, query.len);
-        let start: traceback_hsp::TraceStart = (q_start, s_start, shift, s_len, s_adj);
+        let start: traceback_hsp::TraceStart = (q_start, s_start, shift, s_len, s_adj, 0);
         let (qs, qe, ss, se, score, _, ops) = greedy_gapped_alignment_with_traceback(
             query,
             traceback_hsp::adjusted_subject((&subject, 0), &start),
@@ -3445,6 +3445,17 @@ fn letters_that_no_piece_holds_count_as_a_fence() {
         x_fence::x_fence_note(Some(&fenced), mark);
         assert_eq!(got.is_some(), held, "{from}..{to}");
         assert_eq!(fenced.load(Ordering::Relaxed), !held, "{from}..{to}");
+        // From a piece found before, the right one or another, the same piece and the same count.
+        for piece in 0..2 {
+            let before = x_fence::x_fence_count();
+            let found = letters.find_from(piece, from, to);
+            assert_eq!(
+                found.map(|at| letters.piece(at)),
+                got,
+                "{piece}: {from}..{to}"
+            );
+            assert_eq!(x_fence::x_fence_count() - before, u64::from(!held));
+        }
     }
 }
 

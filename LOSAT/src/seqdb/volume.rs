@@ -3337,19 +3337,26 @@ impl BasePieces {
         at - piece.0 + piece.2
     }
 
-    /// The letters of the piece that holds the bases `[from, to)` in `buffer`, and the base of its
-    /// first letter; `None` where no piece holds them all. An empty range is held by the piece
-    /// that it lies in or at an end of (an alignment of no letters at the sequence's end).
-    pub fn around<'b>(
-        &self,
-        buffer: &'b [u8],
-        from: usize,
-        to: usize,
-    ) -> Option<(&'b [u8], usize)> {
-        let &(first, end, at) = self
-            .pieces
-            .get(self.pieces.partition_point(|piece| piece.1 < to))?;
-        (first <= from).then(|| (&buffer[at..at + (end - first)], first))
+    /// The number of the piece that holds the bases `[from, to)`; `None` where no piece holds them
+    /// all. An empty range is held by the piece that it lies in or at an end of (an alignment of no
+    /// letters at the sequence's end).
+    pub fn find(&self, from: usize, to: usize) -> Option<usize> {
+        let piece = self.pieces.partition_point(|piece| piece.1 < to);
+        (self.pieces.get(piece)?.0 <= from).then_some(piece)
+    }
+
+    /// Whether the piece `piece` holds the bases `[from, to)`.
+    #[inline]
+    pub fn holds(&self, piece: usize, from: usize, to: usize) -> bool {
+        let (first, end, _) = self.pieces[piece];
+        first <= from && to <= end
+    }
+
+    /// The letters of the piece `piece` in `buffer`, and the base of its first letter.
+    #[inline]
+    pub fn letters<'b>(&self, buffer: &'b [u8], piece: usize) -> (&'b [u8], usize) {
+        let (first, end, at) = self.pieces[piece];
+        (&buffer[at..at + (end - first)], first)
     }
 }
 

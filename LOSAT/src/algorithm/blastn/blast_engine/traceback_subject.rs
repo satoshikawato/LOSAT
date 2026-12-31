@@ -360,7 +360,7 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
 /// sequence decoded in the ranges of its kept HSPs (`database::traceback_listed`), the pieces of the
 /// sequence that hold the ranges and every letter that the alignment of a kept HSP can read
 /// (`traceback_hsp::x_trace_read_span`). The offsets of the traceback are the whole subject's; each
-/// call on the letters takes the piece it reads and that piece's first offset (`around`).
+/// call on the letters takes the piece it reads and that piece's first offset (`piece`, `around`).
 ///
 /// No NCBI counterpart: NCBI's partial fetch allocates the whole length and writes the slices
 /// (seqdbvol.cpp:1541-1600), so its pages outside them are never touched; in WebAssembly the
@@ -395,21 +395,43 @@ impl<'a> TracedLetters<'a> {
         self.length
     }
 
-    /// The letters held in one piece with `[from, to)` and the subject offset of the first of them;
-    /// `None` where no piece holds `[from, to)`: that counts as a fence that this thread met
-    /// (`alignment::x_fence`), and where the result is needed the caller marks the sequence as for
-    /// one. The whole subject is one piece.
-    pub(super) fn around(&self, from: usize, to: usize) -> Option<(&'a [u8], usize)> {
-        match self.pieces {
-            None => Some((self.letters, 0)),
-            Some(pieces) => {
-                let held = pieces.around(self.letters, from, to);
-                if held.is_none() {
-                    x_fence::x_fence_met();
-                }
-                held
-            }
+    /// The number of the piece that holds `[from, to)`; `None` where no piece does: that counts as a
+    /// fence that this thread met (`alignment::x_fence`), and where the result is needed the caller
+    /// marks the sequence as for one. The whole subject is one piece.
+    pub(super) fn find(&self, from: usize, to: usize) -> Option<usize> {
+        let Some(pieces) = self.pieces else {
+            return Some(0);
+        };
+        let held = pieces.find(from, to);
+        if held.is_none() {
+            x_fence::x_fence_met();
         }
+        held
+    }
+
+    /// As `find`, for a range that `piece` most likely holds (it meets one that `piece` holds): no
+    /// search then.
+    #[inline]
+    pub(super) fn find_from(&self, piece: usize, from: usize, to: usize) -> Option<usize> {
+        match self.pieces {
+            Some(pieces) if !pieces.holds(piece, from, to) => self.find(from, to),
+            _ => Some(piece),
+        }
+    }
+
+    /// The letters of the piece `piece` (`find`) and the subject offset of the first of them.
+    #[inline]
+    pub(super) fn piece(&self, piece: usize) -> (&'a [u8], usize) {
+        match self.pieces {
+            None => (self.letters, 0),
+            Some(pieces) => pieces.letters(self.letters, piece),
+        }
+    }
+
+    /// The letters of the piece that holds `[from, to)` and the subject offset of the first of them
+    /// (`find`, `piece`).
+    pub(super) fn around(&self, from: usize, to: usize) -> Option<(&'a [u8], usize)> {
+        self.find(from, to).map(|piece| self.piece(piece))
     }
 }
 

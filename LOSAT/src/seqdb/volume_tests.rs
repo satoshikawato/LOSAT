@@ -2258,7 +2258,7 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
                     let in_pieces = read(&listed, &pieces);
                     assert!(in_pieces == read(&whole, &pieces), "{length}: {ranges:?}");
                     let held: Vec<u8> = (0..length)
-                        .filter(|&at| pieces.around(&in_pieces, at, at + 1).is_some())
+                        .filter(|&at| pieces.find(at, at + 1).is_some())
                         .map(|at| letters[at])
                         .collect();
                     assert!(in_pieces == held, "{length}: {ranges:?}, {more}");
@@ -2386,12 +2386,17 @@ fn pieces_hold_the_bases_of_their_parts() {
         // Each base's own number as its letter (`length` is below 256).
         let buffer: Vec<u8> = bases.iter().map(|&at| at as u8).collect();
         // The empty range at the sequence's end.
-        let last = pieces.around(&buffer, length, length);
+        let around = |from: usize, to: usize| {
+            let piece = pieces.find(from, to)?;
+            assert!(pieces.holds(piece, from, to), "case {case}: {from}..{to}");
+            Some(pieces.letters(&buffer, piece))
+        };
+        let last = around(length, length);
         assert_eq!(last.is_some(), held[length - 1], "case {case}: {parts:?}");
         assert!(last.is_none_or(|(piece, first)| first + piece.len() == length));
         for from in 0..length {
             for to in from..=length {
-                let got = pieces.around(&buffer, from, to);
+                let got = around(from, to);
                 let at_a_piece = held[from] || (from > 0 && held[from - 1]);
                 if held[from..to].contains(&false) || !at_a_piece {
                     assert_eq!(got, None, "case {case}: {from}..{to} of {parts:?}");

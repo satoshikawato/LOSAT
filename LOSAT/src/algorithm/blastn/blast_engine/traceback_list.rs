@@ -467,6 +467,7 @@ pub(super) fn trace_hsp_list(
                     start_shift,
                     adjusted_s_len,
                     trace_s_start_adj,
+                    piece,
                 )) = prepared
                 else {
                     continue;
@@ -489,6 +490,7 @@ pub(super) fn trace_hsp_list(
                     start_shift,
                     adjusted_s_len,
                     trace_s_start_adj,
+                    piece,
                 };
                 let Some(aligned) = traceback_hsp::trace_align_one(
                     traceback_ctx,

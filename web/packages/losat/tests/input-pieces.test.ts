@@ -257,7 +257,7 @@ describe('an input that the engine reads', () => {
     };
     const exports = {
       memory,
-      losat_web2_abi_version: () => 24,
+      losat_web2_abi_version: () => 25,
       losat_web2_alloc: (length: number) => (next += length) - length,
       losat_web2_dealloc: (ptr: number, length: number) => void freed.push([ptr, length]),
       losat_web2_last_error_ptr: () => {

@@ -523,8 +523,8 @@ fn assert_packed_frames(
 }
 
 /// LOSAT_X_TBXPACKXLATE: `assert_packed_frames` for every genetic code with every length up to 400
-/// bases and the lengths around the steps of the loops (24, 48 and 96 bases) in windows of 12, 60 and
-/// 96 codon starts, and for codes 1, 4 and 11 around one and two windows of `X_FRAME_WINDOW`; of
+/// bases and the lengths around the steps of the loops (24, 48, 96 and 192 bases) in windows of 12, 60,
+/// 96, 204 and 252 codon starts (the last two hold a step of 64 codons in every phase), and for codes 1, 4 and 11 around one and two windows of `X_FRAME_WINDOW`; of
 /// random bytes that end with the last base or go on after it, on a pool of one and of four threads.
 #[test]
 fn packed_windows_give_the_frames_of_the_letters() {
@@ -540,7 +540,7 @@ fn packed_windows_give_the_frames_of_the_letters() {
             .collect()
     };
     let mut lengths: Vec<usize> = (0..=400).collect();
-    for step in [24usize, 48, 96] {
+    for step in [24usize, 48, 96, 192] {
         lengths.extend((5..=12).flat_map(|k| k * step - 3..=k * step + 3));
     }
     lengths.sort_unstable();
@@ -563,7 +563,7 @@ fn packed_windows_give_the_frames_of_the_letters() {
     let run = |pool: &SearchPool<'_>| {
         for code in &codes {
             for (i, (packed, len)) in short.iter().enumerate() {
-                assert_packed_frames(packed, *len, [12, 60, 96][i % 3], code, pool);
+                assert_packed_frames(packed, *len, [12, 60, 96, 204, 252][i % 5], code, pool);
             }
         }
         for id in [1, 4, 11] {

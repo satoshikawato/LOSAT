@@ -150,8 +150,8 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   rest is the row's own. `check` fails the row where the two outputs differ in anything but `nident`, `frames` and
   `sframe` of the rows in which NCBI's `nident` is 0, or not at all, and where `side_sha256` is not
   `.pident.out=<SHA-256>` of that file. `freeze` makes both runs and writes the cell. With ` | ncbi-pident but lines
-  N[,N...]` those lines of standard output stay NCBI's: two Seq-ids meet there, and the letters that NCBI counts
-  with `pident` are another record's.
+  N[,N...]` those lines of standard output stay NCBI's: two Seq-ids meet there, and one of NCBI's two
+  runs counts another record's letters.
 - `kind ncbi` with `ncbi-copies: PATH [NAME=VALUE ...]` in covers (a copy row; up to a ` | ` or the end): the
   expectation is made from NCBI's run on the oracle query file PATH (relative to LOSAT/) in place of the row's query
   file. With unified P-values (`blastp -comp_based_stats 1u`, `2u`, `3u`) NCBI BLAST+ 2.17.0 adjusts a query's E-values

@@ -124,13 +124,14 @@ fn every_loop_gives_the_residues_of_the_codons_from_any_byte() {
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "wasm32", target_feature = "simd128")
+        all(target_arch = "wasm32", target_feature = "simd128"),
+        target_arch = "aarch64"
     ))]
     {
         #[cfg(target_arch = "x86_64")]
         let runs = std::arch::is_x86_feature_detected!("ssse3")
             && std::arch::is_x86_feature_detected!("sse4.1");
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(target_arch = "x86_64"))]
         let runs = true;
         if runs {
             // SAFETY (the three): on x86-64 the CPU has SSSE3 and SSE4.1.

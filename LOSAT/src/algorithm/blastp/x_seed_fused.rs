@@ -285,21 +285,19 @@ use std::mem::MaybeUninit;
 // prefetch).
 pub(super) const X_PREFETCH_DISTANCE: usize = 16;
 
+// No NCBI counterpart: whether the hits of the fused loop hint their diagonal entries: x86-64 only.
+// On aarch64 (Neoverse N2 and V3) the hint cost blastp 1 to 3 % of its time: a query batch's
+// table stays in the L2 cache there, and the hint's instructions are not free.
+const X_DIAG_HINT: bool = cfg!(target_arch = "x86_64");
+
 // No NCBI counterpart: a cache hint for one diagonal entry; it reads nothing and changes no value.
 #[inline(always)]
 pub(super) fn x_prefetch(diag_array: &[DiagStruct], index: usize) {
-    #[cfg(target_arch = "x86_64")]
-    if let Some(entry) = diag_array.get(index) {
-        // SAFETY: a prefetch of a valid address has no effect on program state.
-        unsafe {
-            std::arch::x86_64::_mm_prefetch(
-                (entry as *const DiagStruct).cast::<i8>(),
-                std::arch::x86_64::_MM_HINT_T0,
-            );
+    if X_DIAG_HINT {
+        if let Some(entry) = diag_array.get(index) {
+            crate::utils::x_hint::prefetch(entry as *const DiagStruct);
         }
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = (diag_array, index);
 }
 
 // No NCBI counterpart: reads the LOSAT_X_BPDIAG switch once; it does not change any value NCBI
@@ -874,20 +872,10 @@ impl<'a> XDiagTable<'a> {
     /// [`x_prefetch`] (the index is at most `mask`), for the loop of [`x_cell_per_hit_bf`].
     #[inline(always)]
     fn prefetch_bf(&self, query_offset: i32, subject_offset: i32) {
-        #[cfg(target_arch = "x86_64")]
-        {
+        if X_DIAG_HINT {
             let coord = (query_offset.wrapping_sub(subject_offset) & self.mask) as u32 as usize;
-            // SAFETY: coord <= mask < entries.len() (checked in `new`), so the address is inside
-            // the table; a prefetch has no effect on program state.
-            unsafe {
-                std::arch::x86_64::_mm_prefetch(
-                    self.entries.as_ptr().add(coord).cast::<i8>(),
-                    std::arch::x86_64::_MM_HINT_T0,
-                );
-            }
+            crate::utils::x_hint::prefetch(self.entries.as_ptr().wrapping_add(coord));
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        let _ = (query_offset, subject_offset);
     }
 }
 

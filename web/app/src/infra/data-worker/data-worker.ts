@@ -2,7 +2,7 @@
 // and the temporary storage of one working session, and it outlives Engine workers. It also
 // keeps the saved copies of Example sets (OPFS examples/, line WF-2).
 // Only this worker uses OPFS synchronous access handles. It holds its own instance of the
-// serial reactor, separate from the Engine worker's, for the engine's describe/start/validate
+// serial reactor, separate from the Engine worker's, for the engine's describe/start/validate/strategyInputs
 // (web/packages/losat/src/infra/reactor/control.ts), its name rule of compressed files and its reader of the letters of
 // records (letters.ts there); each index scan (scanner.ts) and each inflation of a compressed source or a downloaded Example
 // set (inflater.ts) runs on an instance of its own, dropped at its end, and the checks of inputs run in workers that take one
@@ -61,6 +61,7 @@ if (ENGINE_ASSETS === null) {
     describeTool: () => Promise.reject(new Error('this build has no engine')),
     start: () => Promise.reject(new Error('this build has no engine')),
     validate: () => Promise.reject(new Error('this build has no engine')),
+    strategyInputs: () => Promise.reject(new Error('this build has no engine')),
   };
 } else {
   const serial = ENGINE_ASSETS.serial;
@@ -103,7 +104,7 @@ if (ENGINE_ASSETS === null) {
   const checks = new WorkerInputChecker(module);
   checker = checks;
   letters = new ReactorLetterReader(reactor);
-  // A validation with the registry file of -conffile takes an instance of its own, as an inflation does.
+  // A call with the file of -conffile or of -import_search_strategy takes an instance of its own, as an inflation does.
   control = reactorControl(reactor, instantiate);
 }
 

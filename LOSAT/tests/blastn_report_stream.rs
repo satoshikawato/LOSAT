@@ -1756,16 +1756,13 @@ fn custom_tabular_reports_give_the_off_bytes() {
 }
 
 /// A run on a database whose volume holds taxid 150 beside 99990, the damaged last entry of
-/// `tests/seqdb/taxdb/offset_last_past_end` (`TaxdbRun::cache_collision`: `tests/db_search/nz_nc`;
-/// line DBID L1c), one query per batch, where no report reads a sequence of that slot of NCBI's
-/// taxonomy cache (the queries hit `sI` and `sM`, taxids 562 and 10090), ends as NCBI's, with the
-/// switch as without it: `qx` and `qy` (`nz_qxy.fna`, no hits at `-evalue 1e-3`; NCBI looks
+/// `tests/seqdb/taxdb/offset_last_past_end` (`tests/db_search/nz_nc`; line DBID L1c), one query per
+/// batch, where no report reads a sequence of that slot of NCBI's taxonomy cache (the queries hit
+/// `sI` and `sM`, taxids 562 and 10090), ends as NCBI's, with the switch as without it: `qx` and `qy` (`nz_qxy.fna`, no hits at `-evalue 1e-3`; NCBI looks
 /// nothing up, the manifest's `db.nz.cq.bn.*` rows have its bytes), and `qx` then `q2`
-/// (`nz_qx2.fna`) where `q2`'s batch prefetches its subjects (line NP item O4b2-3,
-/// `common::database::prefetch_slot_plan`; the manifest's `db.nz.cq.bn.c150.b1.x2.*` rows) or
-/// where `PRE_FETCH_SEQS_LIMIT=0` has its report read them one by one (line NP item O4b2-5: the
-/// reads follow the slot in their order, `db.nz.cq.bn.c150.off0.b1.x2.6`; refused at the first
-/// read until then), also with `OBJMGR_BLOB_CACHE` set (ignored under
+/// (`nz_qx2.fna`) where `q2`'s batch prefetches its subjects (line NP item O4b2-3; the
+/// manifest's `db.nz.cq.bn.c150.b1.x2.*` rows) or where `PRE_FETCH_SEQS_LIMIT=0` has its report read them one by one (line NP item O4b2-5,
+/// `db.nz.cq.bn.c150.off0.b1.x2.6`), also with `OBJMGR_BLOB_CACHE` set (ignored under
 /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 #[test]
 fn a_taxonomy_cache_collision_ends_as_ncbis_where_no_read_takes_its_slot() {

@@ -692,6 +692,14 @@ impl OutputFile<'_> {
         }
     }
 
+    /// One `put` of `byte` (`ReportStream::put`: an inserted `char`, rpsbproc's).
+    pub(crate) fn put(&mut self, byte: u8) -> std::io::Result<()> {
+        match self {
+            OutputFile::Stream(stream) => stream.put(byte),
+            other => other.write_all(&[byte]),
+        }
+    }
+
     /// NCBI's process ignores SIGPIPE from here on (`ReportStream::ignore_sigpipe`): a later write
     /// that meets a closed pipe fails as any write fails, and the run goes on.
     pub(crate) fn ignore_sigpipe(&mut self) {

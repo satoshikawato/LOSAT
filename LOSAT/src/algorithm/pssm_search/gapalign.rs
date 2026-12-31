@@ -1017,6 +1017,8 @@ struct RowsFrom<'r, R> {
 }
 
 impl<R: PssmRows> PssmRows for RowsFrom<'_, R> {
+    const ANY_SCORE: bool = R::ANY_SCORE;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; crate::core::blast_util::BLASTAA_SIZE] {
         self.rows.row(self.start + pos - 1)

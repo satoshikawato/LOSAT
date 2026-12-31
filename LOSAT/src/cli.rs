@@ -660,16 +660,17 @@ pub const WEB_V2_PROGRAMS: &[&str] = &[
 enum LibraryPart {
     /// A search (`api::Program`), whose results are reports: it prints no version.
     Search,
-    /// A tool (`api::run_makeblastdb`), which prints the versions to its output.
+    /// A tool (`api::run_makeblastdb`, `api::run_rpsbproc`), which prints the versions to its
+    /// output.
     Tool,
-    /// Nothing: rpsblast, rpstblastn and rpsbproc.
+    /// Nothing: rpsblast and rpstblastn.
     Absent,
 }
 
 /// The part of the library API that runs `program` (`LibraryPart`). The other tools of the
 /// library (`api::run_blastdbcmd` and the maskers) have a parser of their own (`ncbi_app`).
 fn library_part(program: &str) -> LibraryPart {
-    if program == "makeblastdb" {
+    if matches!(program, "makeblastdb" | "rpsbproc") {
         LibraryPart::Tool
     } else if crate::api::Program::parse(program).is_ok() {
         LibraryPart::Search
@@ -747,7 +748,7 @@ pub(crate) fn xml_help_text(program: &str) -> Option<String> {
 // The standard options of an NCBI C++ Toolkit application, which NCBI's BLAST+ programs
 // accept without listing them in -help. `-logfile` and `-conffile` run in the BLAST programs and
 // makeblastdb (line RG item E1), `-dryrun` in them and blastdbcmd (item E1b), the three in
-// rpsbproc (item E1c, its own `DryRun`: `rpsbproc::dry_run`), `-help-full` in every program (item
+// rpsbproc (item E1c, its own `DryRun`: `rpsbproc::TOOL`), `-help-full` in every program (item
 // E2, NCBI's reader: `reader`), the full versions in every program (item E3,
 // `ncbi_version_request`), `-xmlhelp` in every program on the command line (item E2x,
 // `xml_help_text`).

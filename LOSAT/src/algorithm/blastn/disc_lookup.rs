@@ -380,6 +380,75 @@ pub(crate) fn disc_word_scan_subject_until(
     }
 }
 
+/// No NCBI counterpart (scheduling only): how many words `disc_scan_groups` works out at once: four
+/// groups of four. A constant for every table and input.
+pub(crate) const DISC_WORDS: usize = 16;
+
+/// The cells (word indices) of one step's words, for each of the `T` templates: `[t][4 * k + g]` is
+/// the word of the step's group `g` whose last letter is the `k`th letter of the group's byte.
+pub(crate) type DiscCells<const T: usize> = [[u32; DISC_WORDS]; T];
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:2202-2273,2289-2367
+/// The words of `disc_word_scan_subject`'s scan in groups: the four words that end in one byte of
+/// the subject. NCBI's loops go byte by byte as well: they shift a byte into the accumulator and
+/// take the words at the shifts 6, 4 and 2 and at 0 before the next byte. The words here are the
+/// same (`compute_discontiguous_index` of the template `FIRST`, an enumerated value, and with `T` 2
+/// of the next one, `DiscTemplateType::next`), computed for four bytes in one loop, which the
+/// compiler turns into vector code (measured on x86-64 only).
+///
+/// `on_step(first, cells)` gets four groups in the scan's order: `cells[t][4 * k + g]` is the word
+/// of template `t` at the subject offset `first + 4 * g + k`. The first and the last step can hold
+/// words outside `scan_range` (in the last one also of groups past its last byte, which read zeros
+/// there); the caller drops them. The scan reads no byte after the last word's last. It returns
+/// when `on_step` returns `false`.
+#[inline(always)]
+pub(crate) fn disc_scan_groups<const FIRST: i32, const T: usize>(
+    packed: &[u8],
+    template_length: i32,
+    scan_range: [i32; 2],
+    mut on_step: impl FnMut(i32, &DiscCells<T>) -> bool,
+) {
+    if scan_range[0] > scan_range[1] {
+        return;
+    }
+    let last_byte = |s_off: i32| ((s_off + template_length - 1) / COMPRESSION_RATIO_I32) as usize;
+    let (start, end) = (last_byte(scan_range[0]), last_byte(scan_range[1]));
+    // (a word and the three letters after it are at most 24 letters: the byte and five before it)
+    let mut accum = packed[start.saturating_sub(5)..start]
+        .iter()
+        .fold(0u64, |accum, &b| (accum << 8) | u64::from(b));
+    let mut first = start as i32 * COMPRESSION_RATIO_I32 + 1 - template_length;
+    for bytes in packed[start..=end].chunks(4) {
+        let bytes: [u8; 4] = match *bytes {
+            [a, b, c, d] => [a, b, c, d],
+            _ => std::array::from_fn(|g| bytes.get(g).copied().unwrap_or(0)),
+        };
+        // the accumulator after each group's byte, in halves; the places' shifts are in the loop below,
+        // so that the halves go into it as values: written one by one to memory, a vector load would
+        // wait for the writes
+        let accums = bytes.map(|b| {
+            accum = (accum << 8) | u64::from(b);
+            accum
+        });
+        let (lo, hi) = (accums.map(|a| a as u32), accums.map(|a| (a >> 32) as u32));
+        let cells = std::array::from_fn(|t| {
+            let template_type = DiscTemplateType::from_value(FIRST + t as i32);
+            let mut cells = [0u32; DISC_WORDS];
+            for (k, cells) in cells.chunks_exact_mut(4).enumerate() {
+                for ((cell, &lo), &hi) in cells.iter_mut().zip(&lo).zip(&hi) {
+                    let accum = (u64::from(hi) << 32) | u64::from(lo);
+                    *cell = compute_discontiguous_index(accum >> (6 - 2 * k), template_type);
+                }
+            }
+            cells
+        });
+        if !on_step(first, &cells) {
+            return;
+        }
+        first += DISC_WORDS as i32;
+    }
+}
+
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:2202-2273
 fn mb_disc_word_scan_subject_1(
     packed: &[u8],

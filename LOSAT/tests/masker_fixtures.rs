@@ -25,7 +25,9 @@ use crate::ncbi_windows_paths::{
 };
 
 mod case_table_support;
+mod short_btd_support;
 mod windows_text_mode_support;
+use short_btd_support::expected_short_btd;
 use windows_text_mode_support::{
     refused_on_this_platform, windows_text_mode_refuses, NCBI_INVALID_ARCHIVE_STATUS,
     NCBI_INVALID_ARCHIVE_STDERR,
@@ -3727,7 +3729,8 @@ fn describe(rows: &[(String, Streams, Streams)]) -> String {
 fn rows_that_differ(program: &str) -> Vec<String> {
     let mut differ = Vec::new();
     for case in cases_here(program) {
-        let (got, want) = (run(program, &case), expected(program, &case));
+        let (got, mut want) = (run(program, &case), expected(program, &case));
+        want.1 = expected_short_btd(&want.1, &got.1);
         if got != want {
             differ.push((case.name.clone(), got, want));
         }
@@ -4558,10 +4561,10 @@ fn rows_that_differ_through_the_library(program: &str, refusal_name: &str) -> Ve
             }) {
                 started += 1;
             }
-            let (out, err, status) = expected(program, &case);
+            let (out, ncbi, status) = expected(program, &case);
             (
                 map_sections(&out, without_command_lines),
-                err,
+                expected_short_btd(&ncbi, &err),
                 i32::from(status != 0),
             )
         };

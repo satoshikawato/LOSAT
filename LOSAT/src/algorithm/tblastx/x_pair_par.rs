@@ -1932,6 +1932,77 @@ fn x_unit_width(group: &XGroup, chunk: &SubjectChunk) -> usize {
     x_unit_span(group) + chunk.length
 }
 
+// No NCBI counterpart: the order of a subject's units on the board (scheduling only).
+/// The order in which the board hands out the units of one subject: the units of the widest group
+/// first. With four or five groups for one query's six contexts some groups are twice as wide as
+/// others, and a wide unit taken last leaves the other threads waiting. It is found without an
+/// allocation, because a batch may have very many short subjects. The lists stay in unit order.
+#[cfg(any(
+    test,
+    all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )
+))]
+struct XUnitOrder {
+    /// The places of the groups among the listed ones, widest first, equal ones in their order.
+    place: [usize; X_MAX_GROUPS],
+    groups: usize,
+    /// The units of one group.
+    rows: usize,
+}
+
+#[cfg(any(
+    test,
+    all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )
+))]
+impl XUnitOrder {
+    /// The order of `units` units that are listed group by group for each chunk of each frame
+    /// (`run_subject_units`), from the spans of the groups that have units. Unit order where there
+    /// are no spans (LOSAT_X_TBXQSLICE cuts the batch: `groups` is empty) or `units` is not a
+    /// whole number of such rows.
+    fn new(spans: impl Iterator<Item = usize>, units: usize) -> Self {
+        let unit_order = Self {
+            place: [0; X_MAX_GROUPS],
+            groups: 1,
+            rows: units,
+        };
+        let mut place = [0; X_MAX_GROUPS];
+        let mut widths = [0; X_MAX_GROUPS];
+        let mut groups = 0;
+        for span in spans {
+            if groups == X_MAX_GROUPS {
+                return unit_order;
+            }
+            let mut at = groups;
+            while at > 0 && widths[at - 1] < span {
+                widths[at] = widths[at - 1];
+                place[at] = place[at - 1];
+                at -= 1;
+            }
+            widths[at] = span;
+            place[at] = groups;
+            groups += 1;
+        }
+        if groups == 0 || units % groups != 0 {
+            return unit_order;
+        }
+        Self {
+            place,
+            groups,
+            rows: units / groups,
+        }
+    }
+
+    /// The unit handed out as number `k` (below the number of units); another one for each `k`.
+    fn unit(&self, k: usize) -> usize {
+        (k % self.rows) * self.groups + self.place[k / self.rows]
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:281-308
 /// The scan ranges of a unit on `chunk`, in the chunk's coordinates: the unit path searches no
 /// masked subject, so the one range is the chunk.
@@ -3011,27 +3082,20 @@ impl<M: TbxScore> XPairPar<M> {
                 lists.clear();
                 lists.resize_with(units.len(), T::default);
                 let slots = XSlots(lists.as_mut_ptr());
-                // No NCBI counterpart: the order in which the board hands the units out, the
-                // largest (query letters times subject letters) first. With four or five groups
-                // for one query's six contexts some groups are twice as wide as others, and a
-                // wide unit taken last leaves the other threads waiting. One group has nothing to
-                // order (`order` stays empty: a batch may have very many short subjects). The lists
-                // stay in unit order (`slots`).
-                let mut order: Vec<usize> = Vec::new();
-                if self.groups.len() > 1 {
-                    order.extend(0..units.len());
-                    order.sort_by_key(|&i| {
-                        let span = x_unit_span(&self.groups[units[i].g]);
-                        std::cmp::Reverse(span as u64 * units[i].chunk.length as u64)
-                    });
-                }
+                let order = XUnitOrder::new(
+                    self.groups
+                        .iter()
+                        .filter(|group| group.lookup.longest_chain > 0)
+                        .map(x_unit_span),
+                    units.len(),
+                );
                 let item = |k: usize, taker: &mut XTaker| {
-                    let i = order.get(k).copied().unwrap_or(k);
+                    let i = order.unit(k);
                     let list = run(&units[i], XScratch::of(taker, unmap));
-                    // SAFETY: the board takes each `k < units.len()` once, `order` is empty or holds
-                    // each unit once, and `board.run_units` returns, or unwinds, only when every unit taken
-                    // has run, so `lists` lives, no other reference to it is in use, and no other
-                    // thread writes slot `i`.
+                    // SAFETY: the board takes each `k < units.len()` once, `order` gives each `k` a
+                    // unit of its own, and `board.run_units` returns, or unwinds, only when every
+                    // unit taken has run, so `lists` lives, no other reference to it is in use, and
+                    // no other thread writes slot `i`.
                     unsafe { *slots.slot(i) = list };
                 };
                 board.run_units(batch, inp.s_idx, units.len(), &item, taker);

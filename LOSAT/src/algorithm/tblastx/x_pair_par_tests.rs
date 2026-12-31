@@ -1850,6 +1850,27 @@ fn a_batch_takes_the_groups_the_pool_needs() {
     assert_eq!(group_starts(&contexts, 3), vec![0, 2, 4]);
 }
 
+// No NCBI counterpart: the order in which the board hands out a subject's units (scheduling only).
+#[test]
+fn the_units_of_the_widest_groups_go_first() {
+    let order = |spans: &[usize], units: usize| -> Vec<usize> {
+        let order = XUnitOrder::new(spans.iter().copied(), units);
+        (0..units).map(|k| order.unit(k)).collect()
+    };
+    // Four groups of six contexts: 2, 1, 2 and 1 wide. Three chunks of frames, four units each.
+    assert_eq!(
+        order(&[200, 100, 200, 100], 12),
+        vec![0, 4, 8, 2, 6, 10, 1, 5, 9, 3, 7, 11]
+    );
+    assert_eq!(order(&[100, 300, 200], 6), vec![1, 4, 2, 5, 0, 3]);
+    let unit_order: Vec<usize> = (0..12).collect();
+    assert_eq!(order(&[100], 12), unit_order, "one group");
+    assert_eq!(order(&[], 12), unit_order, "a batch cut into slices");
+    assert_eq!(order(&[100; 5], 12), unit_order, "not whole rows");
+    assert_eq!(order(&[100; 7], 14), (0..14).collect::<Vec<_>>());
+    assert!(order(&[100, 200], 0).is_empty());
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-266
 // The build site gets the stub once.
 #[test]

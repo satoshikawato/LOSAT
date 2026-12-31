@@ -3939,7 +3939,7 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
 fn x_takes_few_groups(contexts: &[QueryContext], wanted: XGroupNumbers) -> Option<bool> {
     let n = contexts.len();
     (wanted.pool < X_MAX_GROUPS && n > wanted.pool)
-        .then(|| group_starts(contexts, wanted).len() < n.min(X_MAX_GROUPS))
+        .then(|| group_starts(contexts, wanted).len() < group_starts(contexts, X_ALL_GROUPS).len())
 }
 
 // No NCBI counterpart: how the contexts are grouped into units (scheduling only; module doc).

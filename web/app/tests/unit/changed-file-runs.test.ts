@@ -347,21 +347,23 @@ it.each([
   expect(limits.every(({ ms }) => ms === 15_001)).toBe(true);
 });
 
-it('Edit Search does not begin to wait for a file that was removed while it read another one', async () => {
+it.each([1, 2])('Edit Search does not begin to wait for %i files that were removed while it read another one', async (count) => {
   const limits = timeLimits();
   const form = settingsForm();
-  const [query, share] = [new DiskFile(gzipSync(Q), 'q.fa.gz'), new DiskFile(S, 'share.fa')];
+  const query = new DiskFile(gzipSync(Q), 'q.fa.gz');
+  const shares = ['a', 'b'].slice(0, count).map((id) => new DiskFile(S.replace('>s', `>${id}`), `${id}.fa`));
   form.draft.addFiles('query', [query]);
-  form.draft.addFiles('subject', [share]);
+  form.draft.addFiles('subject', shares);
+  form.draft.setMode('subject', 'combined');
   await form.draft.idle();
   const [run] = await form.search();
   const { streams } = query;
   let answer = (): void => undefined;
   query.hold = new Promise((resolve) => (answer = resolve));
-  share.dead = true;
+  for (const share of shares) share.dead = true;
   const editing = form.files.edit(run!);
   await vi.waitFor(() => expect(query.streams).toBe(streams + 1));
-  form.draft.removeSource('subject', form.sources('subject')[0]!.key);
+  for (const { key } of form.sources('subject')) form.draft.removeSource('subject', key);
   answer();
   expect(await editing).toBe(true);
   expect(limits.length).toBeGreaterThan(0);

@@ -4306,7 +4306,7 @@ class TimedReads {
    * not answer take one limit then, not one each. One file is not asked: its reading tells it.
    */
   async ask(files: readonly File[]): Promise<void> {
-    const asked = files.length < 2 ? [] : files.filter((file) => !this.asked.has(file));
+    const asked = files.length < 2 ? [] : files.filter((file) => !this.asked.has(file) && this.hasFile(file));
     for (const file of asked) this.asked.add(file);
     await Promise.all(asked.map((file) => ifReadable(() => this.read([file], () => file.slice(0, 1).arrayBuffer(), 1))));
   }

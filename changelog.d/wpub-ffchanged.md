@@ -12,7 +12,8 @@
   option is asked for again. Where it is not known in time whether any run searched a query or a subject file, "Edit Search" asks
   before it replaces the file. A wait of more than a moment shows "Reading the files…" under the button, with Cancel, which leaves
   the form as it is. A file or a folder that the form still reads for the first time is waited for without a limit, but only where
-  a run can have searched it: about a file larger than every input of the runs, "Edit Search" asks at once.
+  a run can have searched it: about a file more than 64 KiB larger than every input of the runs, "Edit Search" asks at
+  once.
 - LOSAT Web: "Make database" on the Subject FASTA makes no database of a file that changed on the disk after it was read, also
   while its run waits or reads the file; the run is then a failed one in Results, with the same sentence. In Firefox the
   database was made without the sequences appended since, or of the edited text, without a word. (Sequences appended there after

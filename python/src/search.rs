@@ -466,6 +466,17 @@ pub fn blast_formatter<'py>(
     run_tool(py, argv, input, api::run_blast_formatter)
 }
 
+/// `rpsbproc` with the command line's words: `input` is its standard input (the BLAST archive,
+/// without `-i`). Returns what it writes to standard output and to standard error.
+#[pyfunction]
+pub fn rpsbproc<'py>(
+    py: Python<'py>,
+    argv: Vec<String>,
+    input: PyBackedBytes,
+) -> PyResult<ToolBytes<'py>> {
+    run_tool(py, argv, input, api::run_rpsbproc)
+}
+
 /// `run` without reports. An error carries the diagnostics and the queries' messages of the batches
 /// before it and those that its own batch gave before it (`Batches::failed_diagnostics`,
 /// `Batches::failed_query_messages`); a signal between two batches (`KeyboardInterrupt`) carries

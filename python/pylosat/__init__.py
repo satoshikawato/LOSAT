@@ -38,6 +38,7 @@ from ._api import (
     dustmasker,
     makeblastdb,
     makembindex,
+    rpsbproc,
     segmasker,
     windowmasker,
 )
@@ -95,6 +96,7 @@ __all__ = [
     "dustmasker",
     "makeblastdb",
     "makembindex",
+    "rpsbproc",
     "segmasker",
     "windowmasker",
 ]

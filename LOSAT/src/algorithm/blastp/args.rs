@@ -504,9 +504,10 @@ pub struct DeltaOptions {
 }
 
 impl BlastpArgs {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2472-2476
     /// The `-db` value as NCBI keeps it (white space at its ends removed), `None` for a
     /// search of `-subject`.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2472-2476
     pub fn database_name(&self) -> Option<Vec<u8>> {
         self.db.as_deref().map(|db| {
             crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()

@@ -33,48 +33,10 @@
 #![cfg(feature = "parallel")]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing.
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// A directory of this test process and test (nextest runs each test in a process of its own).
-fn temp_dir(test: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-blastx-unit-cap-{test}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// The letters of AP027131.
-fn genome() -> String {
-    std::fs::read_to_string(fixture("AP027131.fasta"))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .flat_map(str::chars)
-        .filter(|c| !c.is_ascii_whitespace())
-        .collect()
-}
+use crate::support::{
+    fasta, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand, Reach,
+};
 
 /// `pieces` queries of `length` letters of AP027131 from position 100,000, 20,000 letters apart
 /// (closer where that would pass the end), and the first `proteins` proteins of AP027131, as files.
@@ -90,21 +52,20 @@ fn inputs_from(
     length: usize,
     proteins: usize,
 ) -> (PathBuf, PathBuf) {
-    let genome = genome();
+    let genome = letters(&fasta("AP027131.fasta"));
     let step = ((genome.len() - from - length) / pieces).min(20_000);
-    let mut text = String::new();
-    for piece in 0..pieces {
-        let start = from + piece * step;
-        text.push_str(&format!(
-            ">piece{piece} AP027131 {start}-{}\n{}\n",
-            start + length,
-            &genome[start..start + length]
-        ));
-    }
-    let query = dir.join("query.fna");
-    std::fs::write(&query, text).unwrap();
+    let records: Vec<(String, &str)> = (0..pieces)
+        .map(|piece| {
+            let start = from + piece * step;
+            (
+                format!("piece{piece} AP027131 {start}-{}", start + length),
+                &genome[start..start + length],
+            )
+        })
+        .collect();
+    let query = write_fasta(dir.join("query.fna"), &records, length);
     let set = dir.join(format!("set{proteins}.faa"));
-    let text = std::fs::read_to_string(fixture("AP027131.faa")).unwrap();
+    let text = std::fs::read_to_string(fasta("AP027131.faa")).unwrap();
     let mut kept = String::new();
     let mut records = 0;
     for line in text.lines() {
@@ -123,39 +84,19 @@ fn inputs_from(
 
 /// The set's `losat makeblastdb` database.
 fn database(dir: &Path, set: &Path) -> String {
-    let db = dir.join("set").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(set)
-        .args(["-dbtype", "prot", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    db
+    makeblastdb(set, "prot", &dir.join("set"), &[])
 }
 
 /// One search at `threads` threads; returns standard output.
 fn blastx(query: &Path, args: &[&str], threads: u32, env: &[(&str, &str)]) -> Vec<u8> {
-    let output = losat()
+    losat()
         .arg("blastx")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .envs(env.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{args:?} {env:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
+        .threads(threads)
+        .vars(env)
+        .ok()
+        .stdout
 }
 
 /// `blastx` with `LOSAT_X_STATS`: the report and `[pooled, own, lent, kept, reused]` of the one
@@ -185,19 +126,15 @@ fn blastx_stats(
     threads: u32,
     env: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let output = losat()
+    let run = losat()
         .arg("blastx")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .env("LOSAT_X_STATS", "1")
-        .envs(env.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{args:?} {env:?}: {stderr}");
-    (output.stdout, stderr)
+        .vars(env)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The numbers of the one `[X_STATS] line` line's `fields`.
@@ -233,37 +170,23 @@ fn blastx_gap_keep(
 }
 
 /// The sides of `LOSAT_X_BXUNITCAP` one search reached (`LOSAT_X_REACH`): (own path, reference).
-fn cap_sides(dir: &Path, query: &Path, args: &[&str], env: &[(&str, &str)]) -> (bool, bool) {
-    sides(dir, query, args, 4, env, "LOSAT_X_BXUNITCAP")
+fn cap_sides(query: &Path, args: &[&str], env: &[(&str, &str)]) -> (bool, bool) {
+    sides(query, args, 4, env, "LOSAT_X_BXUNITCAP")
 }
 
 /// The sides of `switch` one search at `threads` threads reached: (own path, reference).
 fn sides(
-    dir: &Path,
     query: &Path,
     args: &[&str],
     threads: u32,
     env: &[(&str, &str)],
     switch: &str,
 ) -> (bool, bool) {
-    let reach = dir.join(format!("reach-{}-{threads}", env.len()));
-    let _ = std::fs::remove_dir_all(&reach);
+    let reach = Reach::new("blastx-unit-cap");
     let mut env = env.to_vec();
-    let reach_text = reach.to_str().unwrap().to_string();
-    env.push(("LOSAT_X_REACH", &reach_text));
+    env.push(reach.var());
     blastx(query, args, threads, &env);
-    let mut sides = (false, false);
-    for file in std::fs::read_dir(&reach).unwrap() {
-        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
-        for line in text.lines() {
-            let fields: Vec<&str> = line.split('\t').collect();
-            if fields[0] == switch {
-                sides.0 |= fields[1] == "1";
-                sides.1 |= fields[2] == "1";
-            }
-        }
-    }
-    sides
+    reach.sides(switch)
 }
 
 const ALL_OFF: &[(&str, &str)] = &[
@@ -281,7 +204,7 @@ const ALL_OFF: &[(&str, &str)] = &[
 
 #[test]
 fn several_query_batches_give_the_report_without_the_switches() {
-    let dir = temp_dir("batches");
+    let dir = scratch("blastx-unit-cap-batches");
     // Eight queries of 4,000 letters: four query batches of 10,002 bases or more for the batch
     // flow at 4 threads.
     let (query, set) = inputs(&dir, 8, 4_000, 595);
@@ -308,12 +231,11 @@ fn several_query_batches_give_the_report_without_the_switches() {
     // The cap acts with K below the thread count and only with the workers' tables kept; then
     // the capped batches build their tables on two tasks each.
     assert_eq!(
-        cap_sides(&dir, &query, &args, &[("LOSAT_X_BXUNITCAP", "2")]),
+        cap_sides(&query, &args, &[("LOSAT_X_BXUNITCAP", "2")]),
         (true, false)
     );
     assert_eq!(
         sides(
-            &dir,
             &query,
             &args,
             4,
@@ -322,10 +244,9 @@ fn several_query_batches_give_the_report_without_the_switches() {
         ),
         (true, false)
     );
-    assert_eq!(cap_sides(&dir, &query, &args, &[]), (false, true));
+    assert_eq!(cap_sides(&query, &args, &[]), (false, true));
     assert_eq!(
         cap_sides(
-            &dir,
             &query,
             &args,
             &[("LOSAT_X_BXUNITCAP", "2"), ("LOSAT_X_BXDIAGKEEP", "0")]
@@ -343,12 +264,12 @@ fn several_query_batches_give_the_report_without_the_switches() {
     let args = ["-subject", few.to_str().unwrap(), "-outfmt", "6"];
     let cap2 = [("LOSAT_X_BXUNITCAP", "2")];
     assert_eq!(
-        cap_sides(&dir, &query, &args, &[cap2[0], ("LOSAT_X_BXCAPFILL", "0")]),
+        cap_sides(&query, &args, &[cap2[0], ("LOSAT_X_BXCAPFILL", "0")]),
         (false, true)
     );
-    assert_eq!(cap_sides(&dir, &query, &args, &cap2), (true, false));
+    assert_eq!(cap_sides(&query, &args, &cap2), (true, false));
     assert_eq!(
-        sides(&dir, &query, &args, 4, &cap2, "LOSAT_X_BXCAPFILL"),
+        sides(&query, &args, 4, &cap2, "LOSAT_X_BXCAPFILL"),
         (true, false)
     );
     let reference = blastx(&query, &args, 4, ALL_OFF);
@@ -368,13 +289,13 @@ fn several_query_batches_give_the_report_without_the_switches() {
     }
     let (query, one) = inputs(&dir, 8, 4_000, 1);
     let args = ["-subject", one.to_str().unwrap(), "-outfmt", "6"];
-    assert_eq!(cap_sides(&dir, &query, &args, &cap2), (true, false));
+    assert_eq!(cap_sides(&query, &args, &cap2), (true, false));
     assert_eq!(
-        sides(&dir, &query, &args, 4, &cap2, "LOSAT_X_BXCAPFILL"),
+        sides(&query, &args, 4, &cap2, "LOSAT_X_BXCAPFILL"),
         (true, false)
     );
     assert_eq!(
-        cap_sides(&dir, &query, &args, &[cap2[0], ("LOSAT_X_BXCAPFILL", "0")]),
+        cap_sides(&query, &args, &[cap2[0], ("LOSAT_X_BXCAPFILL", "0")]),
         (false, true)
     );
     assert!(
@@ -390,12 +311,11 @@ fn several_query_batches_give_the_report_without_the_switches() {
         blastx(&query, &args, 4, &[("LOSAT_X_BXUNITCAP", "2")]) == reference,
         "forty queries: report differs"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_split_query_gives_the_report_without_the_switches() {
-    let dir = temp_dir("split");
+    let dir = scratch("blastx-unit-cap-split");
     // 45,000 letters: a query split into chunks (blastx/split.rs), searched in waves of two with
     // LOSAT_X_BXUNITCAP=2, each chunk's 1,711 subjects as tasks on the pool.
     let (query, set) = inputs(&dir, 1, 45_000, 595);
@@ -416,7 +336,7 @@ fn a_split_query_gives_the_report_without_the_switches() {
         );
     }
     assert_eq!(
-        cap_sides(&dir, &query, &args, &[("LOSAT_X_BXUNITCAP", "2")]),
+        cap_sides(&query, &args, &[("LOSAT_X_BXUNITCAP", "2")]),
         (true, false)
     );
     // The chunks' tasks hand the tree and DP memory of the gapped stage on (LOSAT_X_BXGAPKEEP): at
@@ -445,16 +365,15 @@ fn a_split_query_gives_the_report_without_the_switches() {
     let fill0 = [cap2[0], ("LOSAT_X_BXCAPFILL", "0")];
     let (query, twenty) = inputs(&dir, 1, 45_000, 20);
     let args = ["-subject", twenty.to_str().unwrap(), "-outfmt", "6"];
-    assert_eq!(cap_sides(&dir, &query, &args, &fill0), (true, true));
+    assert_eq!(cap_sides(&query, &args, &fill0), (true, true));
     let (query, ten) = inputs(&dir, 1, 45_000, 10);
     let args = ["-subject", ten.to_str().unwrap(), "-outfmt", "6"];
-    assert_eq!(cap_sides(&dir, &query, &args, &fill0), (false, true));
-    assert_eq!(cap_sides(&dir, &query, &args, &cap2), (true, false));
+    assert_eq!(cap_sides(&query, &args, &fill0), (false, true));
+    assert_eq!(cap_sides(&query, &args, &cap2), (true, false));
     assert!(
         blastx(&query, &args, 4, &cap2) == blastx(&query, &args, 4, ALL_OFF),
         "10 proteins: report differs"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `LOSAT_X_BXW4CAP` (the 4-letter lookup table's units at a time, built-in K = 1,
@@ -468,7 +387,7 @@ fn a_split_query_gives_the_report_without_the_switches() {
 /// buffers of their own (`LOSAT_X_WIDEPOOL=0`) give the same report too.
 #[test]
 fn four_letter_tables_give_the_report_without_their_cap() {
-    let dir = temp_dir("w4");
+    let dir = scratch("blastx-unit-cap-w4");
     let w4_off = [("LOSAT_X_BXW4CAP", "0")];
     let (query, set) = inputs(&dir, 8, 4_000, 595);
     let args = [
@@ -519,13 +438,13 @@ fn four_letter_tables_give_the_report_without_their_cap() {
         }
     }
     assert_eq!(
-        sides(&dir, &query, &args, 4, &[], "LOSAT_X_BXW4CAP"),
+        sides(&query, &args, 4, &[], "LOSAT_X_BXW4CAP"),
         (true, false)
     );
-    assert_eq!(cap_sides(&dir, &query, &args, &[]), (true, false));
-    assert_eq!(cap_sides(&dir, &query, &args, &w4_off), (false, true));
+    assert_eq!(cap_sides(&query, &args, &[]), (true, false));
+    assert_eq!(cap_sides(&query, &args, &w4_off), (false, true));
     assert_eq!(
-        sides(&dir, &query, &args, 4, &[], "LOSAT_X_BXBUILDPAR"),
+        sides(&query, &args, 4, &[], "LOSAT_X_BXBUILDPAR"),
         (true, false)
     );
     // 40 proteins: one subject task per batch (64 or fewer), which the 4-letter cap still leaves
@@ -540,7 +459,7 @@ fn four_letter_tables_give_the_report_without_their_cap() {
         "6",
     ];
     assert_eq!(
-        sides(&dir, &query, &args, 4, &[], "LOSAT_X_BXW4CAP"),
+        sides(&query, &args, 4, &[], "LOSAT_X_BXW4CAP"),
         (true, false)
     );
     assert!(
@@ -560,12 +479,12 @@ fn four_letter_tables_give_the_report_without_their_cap() {
             "6",
         ];
         assert_eq!(
-            sides(&dir, &query, &args, threads, &[], "LOSAT_X_BXW4CAP"),
+            sides(&query, &args, threads, &[], "LOSAT_X_BXW4CAP"),
             (true, false),
             "{proteins} proteins at {threads} threads"
         );
         assert_eq!(
-            sides(&dir, &query, &args, threads, &[], "LOSAT_X_BXUNITCAP"),
+            sides(&query, &args, threads, &[], "LOSAT_X_BXUNITCAP"),
             (true, false),
             "{proteins} proteins at {threads} threads"
         );
@@ -584,12 +503,11 @@ fn four_letter_tables_give_the_report_without_their_cap() {
         "-outfmt",
         "6",
     ];
-    assert_eq!(cap_sides(&dir, &query, &args, &[]), (true, false));
+    assert_eq!(cap_sides(&query, &args, &[]), (true, false));
     assert!(
         blastx(&query, &args, 4, &[]) == blastx(&query, &args, 4, &w4_off),
         "split query: report differs"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `LOSAT_X_BXKAONCE` (a query batch's Karlin blocks computed once, `blastx/search.rs`): the report
@@ -600,7 +518,7 @@ fn four_letter_tables_give_the_report_without_their_cap() {
 /// queries, no chunk of the split query, and nothing with `=0`.
 #[test]
 fn several_queries_give_the_report_without_ka_once() {
-    let dir = temp_dir("ka-once");
+    let dir = scratch("blastx-unit-cap-ka-once");
     let off = [("LOSAT_X_BXKAONCE", "0")];
     for (pieces, length, threads, split) in [
         (4, 4_000, &[1, 4, 8, 16][..], false),
@@ -633,7 +551,6 @@ fn several_queries_give_the_report_without_ka_once() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `LOSAT_X_BXPOOLN1` (a search on one thread builds and frees its lookup tables without the pool,
@@ -642,7 +559,7 @@ fn several_queries_give_the_report_without_ka_once() {
 /// that it acts at one thread and not at four, eight or sixteen (where both build pooled).
 #[test]
 fn queries_give_the_report_without_pool_n1() {
-    let dir = temp_dir("pool-n1");
+    let dir = scratch("blastx-unit-cap-pool-n1");
     let off = [("LOSAT_X_BXPOOLN1", "0")];
     for (pieces, length) in [(4, 4_000), (1, 45_000)] {
         let (query, set) = inputs(&dir, pieces, length, 595);
@@ -658,13 +575,12 @@ fn queries_give_the_report_without_pool_n1() {
         );
         for threads in [1, 4, 8, 16] {
             assert_eq!(
-                sides(&dir, &query, &args, threads, &[], "LOSAT_X_BXPOOLN1"),
+                sides(&query, &args, threads, &[], "LOSAT_X_BXPOOLN1"),
                 (threads == 1, threads > 1),
                 "{pieces} x {length} letters, {threads} threads: sides"
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -676,7 +592,7 @@ fn few_subjects_give_the_report_without_kappa_fit() {
     // LOSAT_TIMING's counts of the batch ends (`blastx_batch_end_*`) show the workers: with =0 one
     // per thread for each batch end whose redo runs on the pool, with the switch never more, and
     // never more than the matches.
-    let dir = temp_dir("kappa-fit");
+    let dir = scratch("blastx-unit-cap-kappa-fit");
     let off = [("LOSAT_X_BXKAPPAFIT", "0")];
     for proteins in [3, 10, 40] {
         let (query, few) = inputs_from(&dir, 0, 8, 4_000, proteins);
@@ -743,7 +659,6 @@ fn few_subjects_give_the_report_without_kappa_fit() {
             "1 x 9,000 against 3, {threads} threads, =0: (matches, batch ends on the pool, workers)"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// One search at `threads` threads with `LOSAT_TIMING`: (standard output, standard error).
@@ -753,22 +668,15 @@ fn blastx_timed(
     threads: u32,
     env: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let output = losat()
+    let run = losat()
         .arg("blastx")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .envs(env.iter().copied())
+        .threads(threads)
+        .vars(env)
         .env("LOSAT_TIMING", "1")
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{args:?} {env:?}: LOSAT_TIMING run failed: {stderr}"
-    );
-    (output.stdout, stderr)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The counts `names` of the `[TIMING] <kind>_side:` and `<kind>_alone:` lines of `LOSAT_TIMING`
@@ -828,7 +736,7 @@ fn the_redo_flow_gives_the_report_of_one_thread() {
     // -use_sw_tback -max_target_seqs 3 (205 matches) and 8 x 4,000 x 595 -max_target_seqs 1
     // (about 1,000). The report at 2, 4 and 8 threads with the composition redo's flow
     // (LOSAT_X_BXREDOFLOW) and with its fork-join batches (=0) equals the report at one thread.
-    let dir = temp_dir("redo-flow");
+    let dir = scratch("blastx-unit-cap-redo-flow");
     let rows: [(usize, usize, usize, &[&str]); 6] = [
         (1, 9_000, 40, &[]),
         (1, 9_000, 40, &["-use_sw_tback"]),
@@ -900,5 +808,4 @@ fn the_redo_flow_gives_the_report_of_one_thread() {
             "{pieces} x {length} {extra:?}: the flow redid no match ahead that the loop took"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

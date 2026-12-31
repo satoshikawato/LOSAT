@@ -38,7 +38,12 @@ async function shown(page: Page, run: number) {
   await pickRun(page, run);
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', String(run));
   const summary = await page.getByTestId('results-summary').innerText();
-  const hits = await page.getByTestId('results-hits').innerText();
+  // The subject's name in the table, its first lines and its alignment are read after the rows.
+  const results = page.getByTestId('results-hits');
+  await expect(results).toContainText('Length=');
+  await expect(results).not.toContainText('Reading the alignment…');
+  await expect.poll(() => results.innerText()).not.toMatch(/^\s*…\s*$/m);
+  const hits = await results.innerText();
   const stored = await storedOutputs(page, run);
   await editSearch(page, run);
   return { summary, hits, stored, query: await source(page, 'query'), subject: await source(page, 'subject'), wordSize: await page.getByTestId('param-word_size').inputValue() };

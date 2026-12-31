@@ -30,7 +30,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::short_btd_warnings;
 use temp_support::{worker_log_if_unset, TempFile};
 
 fn fixture(name: &str) -> PathBuf {
@@ -674,14 +676,11 @@ fn blastp_xml2_cache(
 
 /// Line DBID L1d review 1 Low 1: the XML2 and JSON reports (outfmt 13 to 16) on a volume that
 /// holds 99990, the damaged last entry of `offset_last_past_end`, and 150 of its slot of NCBI's
-/// taxonomy cache (`nz_reppo`) follow that slot through the loads of every batch, and may be
-/// refused at a batch whose prefetch NCBI orders by addresses, which can be in a later block.
-/// `qx` (no hits) then `qN` (a1, 99990) make two blocks. Since line NP item O4b2-6 the damaged one
-/// writes NCBI BLAST+ 2.17.0's two offset errors (its ordinal ids fix the order of the loads; row
-/// `db.nz.cq.x.bp.reppo.b1.qx.16` freezes NCBI's bytes of this run) instead of a refusal. Since
-/// the block search runs on every database (line RG-X item BP-MANYQ-MEM), the run searches the two
-/// blocks one by one, with the exit code, bytes and messages of the search of all queries
-/// (`LOSAT_X_BPQBLOCK=0`), on the damaged taxonomy database and on a healthy one.
+/// taxonomy cache (`nz_reppo`; row `db.nz.cq.x.bp.reppo.b1.qx.16` freezes NCBI BLAST+ 2.17.0's run,
+/// with two offset errors). `qx` (no hits) then `qN` (a1, 99990) make two blocks, which are searched
+/// one by one with the exit code, bytes and messages of the search of all queries
+/// (`LOSAT_X_BPQBLOCK=0`), LOSAT's one warning for NCBI's posts among them, on the damaged taxonomy
+/// database and on a healthy one.
 #[test]
 fn an_xml2_run_on_the_taxonomy_cache_slot_is_searched_in_blocks_as_in_one_search() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -722,12 +721,8 @@ fn an_xml2_run_on_the_taxonomy_cache_slot_is_searched_in_blocks_as_in_one_search
             continue;
         }
         assert_eq!(
-            stderr.matches("Offset error at end of taxdb file.").count(),
-            2,
-            "outfmt {outfmt}: {stderr}"
-        );
-        assert!(
-            !stderr.contains("256-slot taxonomy cache"),
+            short_btd_warnings(stderr.as_bytes()),
+            1,
             "outfmt {outfmt}: {stderr}"
         );
     }

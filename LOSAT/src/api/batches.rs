@@ -321,10 +321,8 @@ pub struct Batches<'a> {
 /// first batch, or for the size of that batch where BLASTN's application reads the database for
 /// it), as the command line's batches read its run's one opening. They read one taxonomy database too: what NCBI writes once
 /// per run about its files (a wrong magic number, a count that does not fit the size) comes with
-/// the first batch that looks a taxid up. The error of its last entry (`Offset error at end of
-/// taxdb file.`), which NCBI writes where a volume of the database looks that entry up and does
-/// not hold it from a lookup before, comes with every batch that looks it up: a batch does not
-/// know the lookups of the batches before.
+/// the first batch that looks a taxid up, and LOSAT's warning of a `taxdb.btd` shorter than
+/// `taxdb.bti` says with the first batch that looks the last entry's taxid up.
 ///
 /// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
 /// [`run_batches_written`] gives what the call wrote before an error of its start.

@@ -27,7 +27,8 @@ pub enum IndexMethod {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:41-45
 // Tree navigation directions: left (`eIntervalTreeLeft`) and right (`eIntervalTreeRight`). NCBI's
-// `eIntervalTreeNeither` is for a root, which LOSAT allocates apart (`alloc_subject_root_node`).
+// `eIntervalTreeNeither` (no parent: a root or the new leaf) has no variant here: `new`,
+// `alloc_subject_root_node` and `alloc_leaf_node` make those nodes.
 /// Which half of a node's range for tree navigation
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum IntervalDirection {

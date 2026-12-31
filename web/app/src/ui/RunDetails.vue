@@ -129,13 +129,13 @@ const inputs = computed(() => {
           <dt>Query file</dt>
           <!-- The option and the file's name as the command row writes them (quoted where a shell needs it: line WQA's D33, R2 L-d). -->
           <dd data-testid="run-query-file">
-            <code>{{ shellWords([snapshot.queryFile.flag, snapshot.queryFile.name]) }}</code> ({{ formatBytes(snapshot.queryFile.size) }})
+            <code class="as-typed">{{ shellWords([snapshot.queryFile.flag, snapshot.queryFile.name]) }}</code> ({{ formatBytes(snapshot.queryFile.size) }})
           </dd>
         </template>
         <template v-for="{ key, role, input, records, readDiff } in searched ? inputs : []" :key="key">
           <dt>{{ role }}</dt>
           <dd :data-testid="`run-input-${key}`">
-            {{ input.name }}: {{ formatCount(records.count) }} {{ records.count === 1 ? 'record' : 'records' }},
+            <span class="as-typed">{{ input.name }}</span>: {{ formatCount(records.count) }} {{ records.count === 1 ? 'record' : 'records' }},
             {{ formatBytes(inputSize(input)) }}{{ key === 'query' ? rangeText(snapshot.supplied?.queryRange, records.count) : '' }}
             <!-- The file of the command is not the user's as given: what it is made of, and which records it leaves out (line WQA's D22, 2026-11-23). -->
             <template v-if="worthSaying(input.from)"><br /><span :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span></template>
@@ -157,7 +157,7 @@ const inputs = computed(() => {
               <br />
               <span class="muted small" data-testid="run-database-filters">
                 Filter lists:
-                {{ snapshot.database.filterFiles.map((f) => `${shellWords([f.flag, f.name])} (${formatBytes(f.size)})`).join(', ') }}
+                <span class="as-typed">{{ snapshot.database.filterFiles.map((f) => `${shellWords([f.flag, f.name])} (${formatBytes(f.size)})`).join(', ') }}</span>
               </span>
             </template>
           </dd>
@@ -256,7 +256,7 @@ const inputs = computed(() => {
       <p v-if="inputsNote" class="muted small as-typed" data-testid="run-command-inputs">{{ inputsNote }}</p>
       <p v-if="snapshot.database?.blastdbEnv" class="muted small" data-testid="run-database-blastdb">
         {{ ncbiCommand ? 'Run either command' : 'Run it' }} in the folder that holds
-        <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template
+        <template v-if="snapshot.database.folder !== undefined"><code class="as-typed">{{ snapshot.database.folder }}/</code></template
         ><template v-else>the database's folders</template>.
       </p>
       <p v-if="commandCounts" class="muted small" data-testid="run-command-counts">

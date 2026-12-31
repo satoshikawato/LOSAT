@@ -357,6 +357,12 @@ test.describe('ColumnPicker', () => {
       await expect(delimiter).toHaveValue(';');
       await expect(command).toContainText("-outfmt '6 delim=; std qcovs evalue'");
     }
+    // A tab is no space around it: `,` and a tab are the delimiter, and the command shows the tab (`innerText`).
+    await delimiter.fill(' ,\t ');
+    await tabForward(page);
+    await expect(delimiter).toHaveValue(',\t');
+    await expect(problem).toHaveCount(0);
+    expect(await command.evaluate((element) => (element as HTMLElement).innerText)).toContain("-outfmt '6 delim=,\t std qcovs evalue'");
     // Another format has its own.
     await page.getByTestId('output-format').selectOption('7');
     await expect(problem).toHaveCount(0);

@@ -74,7 +74,7 @@ const edited = ref<string>();
  * is typed (an output made or read), and Vue then writes the box's `:value` into it, in place of a text that it was not told of.
  */
 const typedDelimiter = ref<string>();
-/** The text left in the Delimiter box that no -outfmt value holds (`outfmtValue`), which is said beside it until the box is typed in again. */
+/** The text left in the Delimiter box that no -outfmt value holds (`outfmtValue`), which is said beside it until the box is typed in or the value changes. */
 const refusedDelimiter = ref<string>();
 watch([() => props.run.snapshot.runId, () => choice.value?.key], () => {
   edited.value = undefined;
@@ -107,12 +107,12 @@ function typeDelimiter(text: string): void {
   refusedDelimiter.value = undefined;
 }
 /**
- * The text of the Delimiter box, without the spaces around it, becomes the format's delimiter: the box then shows the value's.
+ * The text of the Delimiter box, without the spaces around it (a tab or a no-break space is the user's), becomes the format's delimiter: the box then shows the value's.
  * A text that cannot be one is said beside the box, which shows the value's delimiter again.
  */
 function takeDelimiter(text: string): void {
   typedDelimiter.value = undefined;
-  if (!change({ delimiter: text.trim() || text })) refusedDelimiter.value = text;
+  if (!change({ delimiter: text.replace(/^ +| +$/g, '') || text })) refusedDelimiter.value = text;
 }
 /** SAM's tags of the run's own -outfmt value (the `own` choice, `formatChoices`) as the engine reads them (`outfmtWords`), in its order. */
 const ownTags = computed(() => outfmtWords(choices.value.find((option) => option.own)?.value ?? '')?.tags ?? []);
@@ -290,7 +290,7 @@ watch(
           @blur="typedDelimiter = undefined"
         />
         <span v-if="refusedDelimiter !== undefined" class="error small" role="alert" data-testid="output-delimiter-problem"
-          >"{{ refusedDelimiter }}" is not used: a delimiter cannot be a space or have one in it.</span
+          >"<span class="as-typed">{{ refusedDelimiter }}</span>" is not used: a delimiter cannot be a space or have one in it.</span
         >
       </div>
       <div v-if="configure.tags && words" class="outputs-format" role="group" :aria-labelledby="`${ids}-tags`">

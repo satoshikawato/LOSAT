@@ -1,3 +1,5 @@
+<!-- description: Configure LOSAT with environment variables and .ncbirc or .ini files, including BLASTDB, BATCH_SIZE, CHUNK_SIZE, ARCHIVE_FORMAT, TMPDIR, and refused keys. -->
+
 # Environment variables
 
 LOSAT reads environment variables and NCBI configuration files (`.ncbirc`, `<program>.ini`) like NCBI BLAST+ 2.17.0 except where noted. Listed settings match NCBI BLAST+ or stop the run. Most runs only need `BLASTDB`.

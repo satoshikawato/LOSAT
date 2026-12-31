@@ -1,3 +1,5 @@
+<!-- description: LOSAT blastp searches protein FASTA and BLAST databases for homologs or short peptides, supporting blastp-fast, blastp-short, SEG, and composition stats. -->
+
 # blastp
 
 `blastp` aligns protein queries against protein subjects to find homologs in proteomes or databases, or short peptide matches (`blastp-short`).

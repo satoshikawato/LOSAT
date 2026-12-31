@@ -1,3 +1,5 @@
+<!-- description: Check LOSAT platform status for Linux, macOS, Windows, WASI losat.wasm modules, and browsers, including cross-platform BLAST output and host setup. -->
+
 # Platforms and WebAssembly
 
 LOSAT runs natively on five platforms, as two WebAssembly (WASI) modules, and as a browser GUI.

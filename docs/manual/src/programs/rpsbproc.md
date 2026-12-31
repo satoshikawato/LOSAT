@@ -1,3 +1,5 @@
+<!-- description: LOSAT rpsbproc turns rpsblast and rpstblastn archives into conserved-domain, superfamily, site, and motif annotations using NCBI CDD data files. -->
+
 # rpsbproc
 
 `losat rpsbproc` turns RPS-BLAST output into conserved-domain, site, and motif annotations using NCBI's Conserved Domain Database (CDD) data files, matching NCBI `rpsbproc` 0.5.1 (stderr banner: `Post-RPSBLAST Processing Utility (LOSAT 0.2.0)` instead of `v0.5.1`).

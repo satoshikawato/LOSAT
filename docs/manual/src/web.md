@@ -1,3 +1,5 @@
+<!-- description: LOSAT Web runs local BLAST searches, masking, makeblastdb, and archive formatting in your browser; all sequences and databases stay on your computer. -->
+
 # LOSAT Web (Browser GUI)
 
 LOSAT Web runs local sequence searches in your browser on LOSAT's WebAssembly engine (`losat`), following the NCBI Web BLAST layout (Graphic Summary and Descriptions on one page).

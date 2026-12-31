@@ -1,3 +1,5 @@
+<!-- description: Inspect BLAST databases and extract sequences, subranges, taxonomy, and masks with LOSAT blastdbcmd using -info, -entry, -entry_batch, and custom -outfmt. -->
+
 # blastdbcmd
 
 `losat blastdbcmd` (`blastdbcmd` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) inspects and retrieves sequences, ranges, taxonomy and masks from version 4 and 5 BLAST databases built by NCBI or LOSAT [`makeblastdb`](makeblastdb.md), including NCBI-distributed databases such as swissprot and pdbaa.

@@ -1,3 +1,5 @@
+<!-- description: Detect conserved domains in six-frame translated contigs or genomes against CDD profiles with LOSAT rpstblastn, -query_gencode, and -outfmt 11 archives. -->
+
 # rpstblastn
 
 `losat rpstblastn` translates nucleotide queries in six frames to find conserved domains in genomes, contigs, or transcripts against a protein profile database such as CDD.

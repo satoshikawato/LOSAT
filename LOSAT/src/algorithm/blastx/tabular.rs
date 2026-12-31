@@ -126,7 +126,7 @@ pub(super) fn write_epilog_warning(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
 /// The fields that make `SetFields` read the alignment (`SetCounts`) whatever the engine's count
 /// of identities; `nident` does in NCBI only when that count is above 0, in LOSAT always
-/// (`TabularSpec::shows_counts`).
+/// (`TabularSpec::shows_counts`) but for a holder's letters (`TabularSpec::keeps_engine_count`).
 const COUNTS_FIELDS: [TabularField; 16] = [
     TabularField::QueryStart,
     TabularField::QueryEnd,
@@ -945,6 +945,14 @@ pub(super) fn write_blastx_tabular(
                                 ),
                             };
                             (row, &tabular_query, &tabular_subject)
+                        };
+                        // Another record's letters are not counted where NCBI counts none.
+                        let row = if spec
+                            .keeps_engine_count(row.engine_ident, || shown.reads_holder(list.oid))
+                        {
+                            row.closed()
+                        } else {
+                            row
                         };
                         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1102-1108
                         // One printed row is one HSP; the probe marks it without changing it.

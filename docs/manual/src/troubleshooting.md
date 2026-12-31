@@ -179,9 +179,9 @@ Both take `-db` only; `-subject` prints usage and `Unknown argument: "subject"` 
 
 On damaged or mismatched `makembindex` volumes, `losat blastn -use_index true` stops with NCBI's error—`LOSAT indexed database error: Database index: could not load index<path>: ...` (exit status 2) for a later old-style volume that cannot be opened or has a damaged or wrong-endian header, or any old-style volume of an index version other than 5 and 6, and `LOSAT engine error:` (exit status 3) for a wrong-version new-style volume, one after the first with a bad header, or a short old-style index across multiple query batches or chunks—while other damaged or mismatched volumes are refused with exit status 1 ([What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search unindexed.
 
-## `deltablast` or `rpstblastn` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
+## `deltablast` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 
-`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`). `losat::api`, `pylosat` and the npm package also run `blastdbcmd`. `rpsblast`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `rpsbproc` run in `losat::api` and `pylosat`, not in the npm package or LOSAT Web. `deltablast`, `rpstblastn` and `cleanup-blastdb-volumes.py` are CLI-only.
+`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`). `losat::api`, `pylosat` and the npm package also run `blastdbcmd`. `rpsblast`, `rpstblastn`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `rpsbproc` run in `losat::api` and `pylosat`, not in the npm package or LOSAT Web. `deltablast` and `cleanup-blastdb-volumes.py` are CLI-only.
 
 ## Full-precision E-values on macOS vs. NCBI BLAST+ built on macOS
 

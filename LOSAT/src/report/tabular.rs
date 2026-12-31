@@ -781,9 +781,10 @@ impl TabularSpec {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
     /// Whether the row of an HSP with the engine's count `engine_ident` keeps that count and the
     /// frames 0, as NCBI prints them ([`TabularHsp::closed`]): `nident` alone with a count of 0,
-    /// where the letters that LOSAT would count are not the hit's own but those of another record
-    /// that the reports show in its subject's place (`other_record`: a holder's or a found
-    /// query's, where Seq-ids meet). Any other row shows its counts
+    /// where the count that LOSAT would show is not the hit's own but another record's, which the
+    /// reports show in its subject's place (`other_record`: a holder or a found query, where
+    /// Seq-ids meet; the BLASTP family asks whether the count changed, the translated programs
+    /// whose letters are read). Any other row shows its counts
     /// ([`TabularSpec::shows_counts`]).
     #[inline]
     pub(crate) fn keeps_engine_count(

@@ -103,7 +103,7 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-pident` (`counted_row`): NCBI's `nident`, the only column of the
   alignment, is a 0 that is no count; stdout is compared with NCBI's run with `pident` as a further, last column,
   <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row. The SHA-256 of
-  <row_id>.pident.out is in side_sha256. ` | ncbi-pident but lines N[,N...]`: in those lines the 0 stays, as the letters
+  <row_id>.pident.out is in side_sha256. ` | ncbi-pident but lines N[,N...]`: in those lines NCBI's count stays: the letters
   that NCBI counts with `pident` there are another record's (Seq-ids that meet).
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
   memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory; valgrind reports the reads and
@@ -1484,11 +1484,11 @@ def counted_cell(row: dict[str, str]) -> str:
     return ".pident.out=" + sha256((FROZEN / f"{row['row_id']}.pident.out").read_bytes())
 
 
-def counted_stdout(row: dict[str, str]) -> bytes:
+def counted_stdout(row: dict[str, str], keep: bool = True) -> bytes:
     """<row_id>.pident.out without its last column, `pident` (outfmt 7: also without its name in the `# Fields:` line),
-    and with the lines of <row_id>.out that stay NCBI's (`counted_kept`)."""
+    and with the lines of <row_id>.out that stay NCBI's (`counted_kept`; without `keep`, with its own lines there)."""
     number = format_number(row)
-    comma, lines, kept = b"," if number == "10" else b"\t", [], counted_kept(row)
+    comma, lines, kept = b"," if number == "10" else b"\t", [], counted_kept(row) if keep else []
     own = (FROZEN / f"{row['row_id']}.out").read_bytes().splitlines(keepends=True) if kept else []
     for at, line in enumerate((FROZEN / f"{row['row_id']}.pident.out").read_bytes().splitlines(keepends=True), 1):
         if at in kept and at <= len(own):
@@ -1506,7 +1506,8 @@ def counted_stdout(row: dict[str, str]) -> bytes:
 def counted_problems(row: dict[str, str]) -> list[str]:
     """The problems of a counted row's frozen files: NCBI's own bytes (<row_id>.out) and `counted_stdout` may differ only
     in rows whose `nident` is NCBI's 0, there only in `nident`, `frames` and `sframe`, and must differ somewhere. The
-    lines that stay NCBI's (`counted_kept`) have that 0, and the manifest holds the hash of <row_id>.pident.out."""
+    lines that stay NCBI's (`counted_kept`) differ between the two runs, in those fields too, whatever NCBI's count, and
+    the manifest holds the hash of <row_id>.pident.out."""
     number, *fields = row["outfmt"].split()
     if number not in ("6", "7", "10") or "nident" not in fields or "pident" in fields or near_row(row) is not None:
         return ["ncbi-pident needs outfmt 6, 7 or 10 with nident, without pident, and the row's own freeze"]
@@ -1519,14 +1520,15 @@ def counted_problems(row: dict[str, str]) -> list[str]:
     if own == counted or len(own) != len(counted):
         return [f"{row['row_id']}.pident.out gives {len(counted)} lines for NCBI's {len(own)}, or the same bytes"]
     comma, at = b"," if number == "10" else b"\t", fields.index("nident")
-    for line in counted_kept(row):
-        if line > len(own) or own[line - 1].startswith(b"#") or own[line - 1].split(comma)[at:at + 1] != [b"0"]:
-            return [f"line {line} stays NCBI's, but has no 0"]
-    for line, (one, two) in enumerate(zip(own, counted), 1):
+    kept, wide = counted_kept(row), counted_stdout(row, keep=False).splitlines()
+    for line in kept:
+        if line > len(own) or own[line - 1] == wide[line - 1]:
+            return [f"line {line} stays NCBI's, but the run with pident has the same line"]
+    for line, (one, two) in enumerate(zip(own, wide), 1):
         if one == two:
             continue
         cells, shown = one.split(comma), two.split(comma)
-        if len(cells) != len(shown) or cells[at] != b"0" or any(
+        if len(cells) != len(shown) or (cells[at] != b"0" and line not in kept) or any(
                 a != b and name not in COUNTED_FIELDS for name, a, b in zip(fields, cells, shown)):
             return [f"line {line}: {one!r} and {two!r} differ in more than the count of NCBI's 0"]
     return []

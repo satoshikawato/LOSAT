@@ -484,9 +484,13 @@ class CountedRowTests(unittest.TestCase):
                          ([], b"q\to\t300\nq\tQuery_1\t0\n"))
         for lines in ("1,2", "3"):  # nothing differs; no such line
             self.assertEqual(len(self.problems("6 qseqid sseqid nident", own, wide, kept + lines)[0]), 1, lines)
-        # A line whose count is not NCBI's 0.
+        # NCBI's count there may be above 0 (a holder's). A line that is the same in both runs needs no exception, and
+        # another field that differs is a problem there too.
+        self.assertEqual(self.problems("6 nident", b"0\n2\n", b"3\t9.5\n59\t9.5\n", kept + "2"), ([], b"3\n2\n"))
         self.assertEqual(self.problems("6 nident", b"0\n4\n", b"3\t9.5\n4\t9.5\n", kept + "2")[0],
-                         ["line 2 stays NCBI's, but has no 0"])
+                         ["line 2 stays NCBI's, but the run with pident has the same line"])
+        own, wide = b"q\t0\nq\t0\n", b"q\t3\t9.5\np\t3\t9.5\n"
+        self.assertEqual(len(self.problems("6 qseqid nident", own, wide, kept + "2")[0]), 1)
 
     def test_the_manifest_holds_the_hash_of_the_run_with_pident(self):
         found, _ = self.problems("6 qseqid nident", b"q\t0\n", b"q\t4\t9.5\n", frozen=b"q\t3\t9.5\n")

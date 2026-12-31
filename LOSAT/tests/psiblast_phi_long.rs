@@ -786,3 +786,31 @@ fn nident_alone_keeps_the_0_of_a_found_query_in_every_occurrence_of_that_query()
         }
     }
 }
+
+// The query itself in the search set, read with `-parse_deflines`: the scope finds the query for the
+// hit's id, whose letters are the hit's own, so `nident` alone shows the count that the table with
+// `pident` shows (NCBI: 0).
+#[test]
+fn nident_alone_counts_the_hit_of_a_query_on_itself() {
+    let counts = |fields: &str| -> Vec<usize> {
+        let tk = "tests/fasta/psiblast/tk.faa";
+        let output = losat()
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["psiblast", "-query", tk, "-subject", tk, "-parse_deflines"])
+            .args(["-phi_pattern", "tests/fixtures/phi/ploop.pat"])
+            .args(["-num_iterations", "1", "-num_threads", "1", "-outfmt"])
+            .arg(format!("6 qseqid sseqid nident{fields}"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{err}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| line.split('\t').nth(2).unwrap().parse().unwrap())
+            .collect()
+    };
+    let alone = counts("");
+    assert!(alone.first().is_some_and(|&count| count > 0), "{alone:?}");
+    assert_eq!(alone, counts(" pident"));
+}

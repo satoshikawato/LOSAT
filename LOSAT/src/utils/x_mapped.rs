@@ -31,8 +31,10 @@
 //! `XPool::x_take_resident`, `XShownEncoded`) and the range of such a sequence in the redo of a
 //! PSSM search (`pssm_search/redo1.rs`, `X_BYTES` too), TBLASTN's `-db` reads
 //! and, while a `-db` stream is open, its large frames (`X_BYTES` too, `tblastn/x_db_stream.rs`),
-//! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound), that of TBLASTX's
-//! serial index sorts (`tblastx/x_link_sort.rs` `X_SCRATCH`, which keeps none idle) and the
+//! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound), the
+//! arrays of TBLASTX's linking (`x_block.rs`, a group's; `tblastx/x_link_sort.rs` `X_INDICES`; each
+//! freed when the step of the linking call that lends them is done) and its lists of final HSPs
+//! (`tblastx/hit_collector.rs` `X_HIT_LISTS`, freed after the last batch), and the
 //! arenas of BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
 //! its own pool with the bound of `X_BYTES`), and the lists of the joint builder of 4-letter
 //! lookup tables, done after each range of a build's step 2 and freed when its lists are made

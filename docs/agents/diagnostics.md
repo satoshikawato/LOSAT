@@ -1990,7 +1990,8 @@ Rebuilding less:
   first takes a buffer back) the bound of the bytes that the idle buffers of `X_BYTES` (BLASTN's database blocks of
   1 MiB or more, sequences and BLASTNA letters, BLASTP's database blocks of 1 MiB or more, TBLASTN's reads and frames)
   may have touched, 0 to 65,536; and, apart, of those of BLASTX's bucket fill (`X_BX_ARENAS`), where it also decides
-  which arenas return their pages during the fill (`x_bx_pay`). The oldest idle buffers beyond it are freed, and a
+  which arenas return their pages during the fill (`x_bx_pay`); and, each apart, of TBLASTX's linking blocks, index
+  arrays and lists of final HSPs (`utils/x_block.rs`, `X_INDICES`, `X_HIT_LISTS`). The oldest idle buffers beyond it are freed, and a
   buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
   switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn
   at 16 threads (above): max RSS 273 MiB with 0, 317-331 with 64, 346-367 with 256; with 0 every reuse faults again

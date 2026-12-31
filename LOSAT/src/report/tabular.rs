@@ -1774,16 +1774,16 @@ pub struct TabularNames {
     /// The prefix of NCBI's messages: the program's name in lower case, `None` for
     /// blast_formatter (`algorithm::common::database::TaxdbRun::prefix`).
     program: Option<String>,
-    /// The texts of opening the database, when the lookups of the report opened it: NCBI writes
-    /// them at the first lookup of the process.
+    /// The texts of opening the database, when the lookups of the report opened it (NCBI writes
+    /// them at the first lookup of the process), and LOSAT's warning of a short `taxdb.btd`, when
+    /// one of them gives it (`LazyTaxDb::warned`).
     open: Vec<String>,
     /// Whether a lookup wrote the texts of opening. Atomic so that a `&TabularNames` is `Sync`
     /// (a parallel writer shares it); a relaxed swap is enough: only the flag's own value is
     /// read, no other memory is published through it (`open` is fixed before the report).
     opened: std::sync::atomic::AtomicBool,
-    /// What `GetTaxInfo` returned for each taxid (`None` when it threw), and the texts of its
-    /// lookup, which every lookup of the taxid writes.
-    answers: std::collections::HashMap<i32, (Option<crate::seqdb::taxdb::TaxNames>, Vec<String>)>,
+    /// What `GetTaxInfo` returned for each taxid (`None` when it threw).
+    answers: std::collections::HashMap<i32, Option<crate::seqdb::taxdb::TaxNames>>,
     /// The organism report's (outfmt 18) database, which it asks itself (`for_report`).
     report: Option<crate::report::tax_report::TaxNamesDb>,
 }
@@ -1827,12 +1827,10 @@ impl TabularNames {
         }
         names.open = taxdb.open()?;
         for (taxid, kingdom) in asked {
-            let (found, _) = match names.answers.entry(taxid) {
+            let found = match names.answers.entry(taxid) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    let mut messages = Vec::new();
-                    let found = taxdb.names(taxid, &mut messages)?;
-                    entry.insert((found, messages))
+                    entry.insert(taxdb.names(taxid, &mut names.open)?)
                 }
             };
             if let (true, Some(Err(past))) = (kingdom, found.as_ref().map(|f| &f.super_kingdom)) {
@@ -1858,9 +1856,7 @@ impl TabularNames {
 
     /// What the lookup of `taxid` found (`None`: not found, or not looked up).
     fn get(&self, taxid: i32) -> Option<&crate::seqdb::taxdb::TaxNames> {
-        self.answers
-            .get(&taxid)
-            .and_then(|(found, _)| found.as_ref())
+        self.answers.get(&taxid).and_then(Option::as_ref)
     }
 
     /// The names of the organism report (outfmt 18), which looks each taxid up itself where NCBI's
@@ -1876,17 +1872,14 @@ impl TabularNames {
     }
 
     /// The names of a test: what the lookup of each taxid of `answers` found (`None`: nothing)
-    /// with the texts it writes, and the texts of opening `open`, in the messages of `program`
+    /// and the texts of opening `open`, in the messages of `program`
     /// (`look_up` asks them of a database). Each report needs its own: its first lookup writes
     /// the texts of opening (`lookup_messages`).
     #[cfg(test)]
     pub(crate) fn of_answers(
         program: Option<&str>,
         open: Vec<String>,
-        answers: std::collections::HashMap<
-            i32,
-            (Option<crate::seqdb::taxdb::TaxNames>, Vec<String>),
-        >,
+        answers: std::collections::HashMap<i32, Option<crate::seqdb::taxdb::TaxNames>>,
     ) -> Self {
         TabularNames {
             program: program.map(str::to_ascii_lowercase),
@@ -1927,18 +1920,12 @@ impl TabularNames {
     /// order, the texts of opening before the first lookup of the report that has them.
     pub fn lookup_messages(&self, lookups: &[i32]) -> Vec<u8> {
         let mut text = Vec::new();
-        let mut push = |line: &str| {
-            text.extend_from_slice(
-                crate::seqdb::taxdb::err_post_line(self.program.as_deref(), line).as_bytes(),
-            );
-            text.push(b'\n');
-        };
         if !lookups.is_empty() && !self.opened.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            self.open.iter().for_each(|line| push(line));
-        }
-        for taxid in lookups {
-            if let Some((_, messages)) = self.answers.get(taxid) {
-                messages.iter().for_each(|line| push(line));
+            for line in &self.open {
+                text.extend_from_slice(
+                    crate::seqdb::taxdb::err_post_line(self.program.as_deref(), line).as_bytes(),
+                );
+                text.push(b'\n');
             }
         }
         text

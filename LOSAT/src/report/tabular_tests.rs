@@ -535,7 +535,7 @@ fn taxonomy_names_get_ncbis_fillers() {
             blast_name: blast.into(),
             super_kingdom: Ok(kingdom.into()),
         };
-        (taxid, (Some(names), Vec::new()))
+        (taxid, Some(names))
     };
     let found = TabularNames::of_answers(
         Some("blastp"),
@@ -571,8 +571,8 @@ fn taxonomy_names_get_ncbis_fillers() {
     );
 }
 
-// NCBI writes the texts of opening at the first lookup of the report, and a lookup's own
-// texts at each lookup: the plural names' lookups before the singular one's.
+// The texts of the lookups (of opening, and the run's one warning of a short `taxdb.btd`) come at
+// the first lookup of the report.
 #[test]
 fn row_messages_follow_the_lookups() {
     let spec = blastp_spec(
@@ -586,13 +586,8 @@ fn row_messages_follow_the_lookups() {
     .unwrap();
     let names = TabularNames::of_answers(
         Some("blastn"),
-        vec!["open".into()],
-        [
-            (99990, (None, vec!["offset".into()])),
-            (9606, (None, Vec::new())),
-        ]
-        .into_iter()
-        .collect(),
+        vec!["open".into(), "warning".into()],
+        [(99990, None), (9606, None)].into_iter().collect(),
     );
     let none = TabularTaxonomy::default();
     assert!(names.row_messages(&spec, &none).is_empty());
@@ -602,12 +597,9 @@ fn row_messages_follow_the_lookups() {
     };
     assert_eq!(
         String::from_utf8(names.row_messages(&spec, &last)).unwrap(),
-        "Error: [blastn] open\nError: [blastn] offset\nError: [blastn] offset\n"
+        "Error: [blastn] open\nError: [blastn] warning\n"
     );
-    assert_eq!(
-        String::from_utf8(names.row_messages(&spec, &last)).unwrap(),
-        "Error: [blastn] offset\nError: [blastn] offset\n"
-    );
+    assert!(names.row_messages(&spec, &last).is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908 (the frames only with a field of `SetCounts`' block, `num_ident >

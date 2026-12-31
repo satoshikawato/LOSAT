@@ -7,47 +7,13 @@
 //! directory of each run). NCBI is not run here.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::ncbi_windows_paths::canonical;
+use crate::support::dbcmd::{self, frozen, run_dir, TestDir};
 
 mod short_btd_support;
 use short_btd_support::expected_short_btd;
-
-fn run_dir() -> PathBuf {
-    canonical(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("blastdbcmd"),
-    )
-}
-
-/// A directory of its own for one test (the tests of a binary run in parallel), removed at
-/// the end.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_blastdbcmd_discovery_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        TestDir(canonical(&dir))
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// One run of `losat blastdbcmd words...` in `cwd`: stdout, stderr, exit status. `BLASTDB` is
 /// `blastdb` (a directory of `tests/blastdbcmd`) or unset; no registry file (`NCBI_CONFIG_PATH`
@@ -69,10 +35,7 @@ fn blastdbcmd_input(
     config: &Path,
     stdin: Option<&str>,
 ) -> (Vec<u8>, Vec<u8>, i32) {
-    let output = blastdbcmd_command(words, cwd, blastdb, config, stdin)
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
+    dbcmd::outcome(&mut blastdbcmd_command(words, cwd, blastdb, config, stdin))
 }
 
 /// The command of `blastdbcmd_input`, for a caller that sets its outputs.
@@ -83,13 +46,7 @@ fn blastdbcmd_command(
     config: &Path,
     stdin: Option<&str>,
 ) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text == "BLASTDB" {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = dbcmd::command("blastdbcmd", config);
     if let Some(dir) = blastdb {
         command.env("BLASTDB", run_dir().join(dir));
     }
@@ -97,19 +54,13 @@ fn blastdbcmd_command(
         Some(name) => std::process::Stdio::from(fs::File::open(run_dir().join(name)).unwrap()),
         None => std::process::Stdio::null(),
     };
-    command
-        .env("NCBI_CONFIG_PATH", config)
-        .stdin(input)
-        .current_dir(cwd)
-        .arg("blastdbcmd")
-        .args(words);
+    command.stdin(input).current_dir(cwd).args(words);
     command
 }
 
 /// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed.
 fn expected(name: &str) -> Vec<u8> {
-    let text = fs::read(run_dir().join("expected").join(name)).unwrap();
-    let text = String::from_utf8(text).unwrap();
+    let text = String::from_utf8(frozen(name)).unwrap();
     // NCBI's footer in LOSAT's words (AGENTS.md rule 8).
     losat::wording::losat_text(&text.replace("{R}", run_dir().to_str().unwrap()))
         .into_owned()
@@ -356,7 +307,7 @@ fn taxonomy_metadata_and_lists_are_ncbi_s_bytes() {
         if unix_only && cfg!(windows) {
             continue;
         }
-        let (stdout, stderr, code) = blastdbcmd(words, &run_dir(), blastdb, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &run_dir(), blastdb, &config);
         assert_eq!(
             String::from_utf8_lossy(&stdout),
             String::from_utf8_lossy(&expected(&format!("{id}.stdout"))),
@@ -385,10 +336,10 @@ fn list_lines_and_alias_warnings_keep_ncbi_s_order_in_one_file() {
         return;
     }
     let (config, out) = (TestDir::new("merged_config"), TestDir::new("merged_out"));
-    let path = out.0.join("merged.txt");
+    let path = out.join("merged.txt");
     let file = fs::File::create(&path).unwrap();
     let words = ["-list", "j/aff", "-list_outfmt", "%f %t %n"];
-    let status = blastdbcmd_command(&words, &run_dir(), None, &config.0, None)
+    let status = blastdbcmd_command(&words, &run_dir(), None, &config, None)
         .stdout(file.try_clone().unwrap())
         .stderr(file)
         .status()
@@ -405,7 +356,7 @@ fn list_lines_and_alias_warnings_keep_ncbi_s_order_in_one_file() {
 fn what_ncbi_does_not_answer_is_refused() {
     let config = TestDir::new("refused");
     for &(id, words) in REFUSED {
-        let (stdout, stderr, code) = blastdbcmd(words, &run_dir(), None, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &run_dir(), None, &config);
         let stderr = String::from_utf8_lossy(&stderr);
         assert!(stdout.is_empty(), "{id} {words:?}: stdout");
         assert_eq!(stderr.lines().count(), 1, "{id} {words:?}: {stderr}");
@@ -424,7 +375,7 @@ fn what_ncbi_does_not_answer_is_refused() {
 fn the_ipg_refusal_comes_after_the_alias_line() {
     let config = TestDir::new("refused_aff");
     let words = ["-db", "../db_search/idlist/g_sqffn", "-ipg", "1"];
-    let (stdout, stderr, code) = blastdbcmd(&words, &run_dir(), None, &config.0);
+    let (stdout, stderr, code) = blastdbcmd(&words, &run_dir(), None, &config);
     let stderr = String::from_utf8_lossy(&stderr);
     let want = String::from_utf8(expected("AF06.stderr")).unwrap();
     let first = want.split_inclusive('\n').next().unwrap();
@@ -465,7 +416,7 @@ fn make_lsx(dir: &Path) {
 #[test]
 fn the_walk_lists_files_links_and_directories_as_ncbi_s() {
     let work = TestDir::new("lsx");
-    let lsx = work.0.join("lsx");
+    let lsx = work.join("lsx");
     make_lsx(&lsx);
     let cases: [(&str, &[&str]); 4] = [
         ("J165", &["-list", "lsx"]),
@@ -486,9 +437,8 @@ fn the_walk_lists_files_links_and_directories_as_ncbi_s() {
         ),
     ];
     for (id, words) in cases {
-        let (stdout, stderr, code) = blastdbcmd(words, &work.0, None, &work.0);
-        let frozen = fs::read(run_dir().join("expected").join(format!("{id}.stdout"))).unwrap();
-        let want = String::from_utf8(frozen)
+        let (stdout, stderr, code) = blastdbcmd(words, &work, None, &work);
+        let want = String::from_utf8(frozen(&format!("{id}.stdout")))
             .unwrap()
             .replace("db/j/lsx", "lsx");
         assert_eq!(String::from_utf8_lossy(&stdout), want, "{id} {words:?}");
@@ -523,15 +473,15 @@ fn check(id: &str, (stdout, stderr, code): (Vec<u8>, Vec<u8>, i32), status: i32)
 fn input_files_and_the_current_directory_are_read_as_ncbi_s() {
     let config = TestDir::new("inputs");
     let words = ["-db", "db/p4", "-entry_batch", "-", "-outfmt", "%o %a"];
-    let run = blastdbcmd_input(&words, &run_dir(), None, &config.0, Some("in/i_p_safe.txt"));
+    let run = blastdbcmd_input(&words, &run_dir(), None, &config, Some("in/i_p_safe.txt"));
     check("K32", run, 1);
     let words = ["-db", "j/lst/p5", "-taxidlist", "", "-no_taxid_expansion"];
-    check("K39", blastdbcmd(&words, &run_dir(), None, &config.0), 1);
+    check("K39", blastdbcmd(&words, &run_dir(), None, &config), 1);
     if cfg!(unix) {
         let words = ["-db", "db/p5", "-entry_batch", "in"];
-        check("K35", blastdbcmd(&words, &run_dir(), None, &config.0), 0);
+        check("K35", blastdbcmd(&words, &run_dir(), None, &config), 0);
         let lst = run_dir().join("j").join("lst");
-        check("K36", blastdbcmd(&["-list", ""], &lst, None, &config.0), 0);
+        check("K36", blastdbcmd(&["-list", ""], &lst, None, &config), 0);
     }
 }
 
@@ -551,13 +501,13 @@ fn an_excluded_db_is_ncbi_s_argument_error() {
         &["-list_outfmt", "%f %t"],
         &["-remove_redundant_dbs", "-ipg", "5"],
     ] {
-        let (stdout, stderr, code) = blastdbcmd(words, &dir.0, None, &dir.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &dir, None, &dir);
         assert!(stdout.is_empty(), "{words:?}: stdout");
         assert_eq!(String::from_utf8_lossy(&stderr), line, "{words:?}: stderr");
         assert_eq!(code, 1, "{words:?}: exit status");
     }
     let words = ["-recursive", "-taxids", "9606"];
-    let (stdout, stderr, code) = blastdbcmd(&words, &dir.0, None, &dir.0);
+    let (stdout, stderr, code) = blastdbcmd(&words, &dir, None, &dir);
     let stderr = String::from_utf8_lossy(&stderr);
     assert!(stdout.is_empty(), "{words:?}: stdout");
     assert_eq!(stderr.lines().count(), 2, "{words:?}: {stderr}");

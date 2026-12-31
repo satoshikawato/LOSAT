@@ -6,84 +6,16 @@
 //! `tests/blastdbcmd`, the current directory of each run). NCBI is not run here.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-use crate::ncbi_windows_paths::{blastdbcmd_bytes_on_platform, canonical};
-
-fn run_dir() -> PathBuf {
-    canonical(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("blastdbcmd"),
-    )
-}
-
-/// A directory of its own for one test (the tests of a binary run in parallel), removed at
-/// the end.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_blastdbcmd_masks_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        TestDir(canonical(&dir))
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// One run of `losat blastdbcmd words...` in `tests/blastdbcmd`: stdout, stderr, exit status.
-/// No `BLASTDB`, no registry file (`NCBI_CONFIG_PATH` names `config` alone), no LOSAT variable,
-/// nothing on the standard input.
-fn blastdbcmd(words: &[&str], config: &Path) -> (Vec<u8>, Vec<u8>, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text == "BLASTDB" {
-            command.env_remove(&name);
-        }
-    }
-    let output = command
-        .env("NCBI_CONFIG_PATH", config)
-        .stdin(std::process::Stdio::null())
-        .current_dir(run_dir())
-        .arg("blastdbcmd")
-        .args(words)
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
-}
+use crate::ncbi_windows_paths::blastdbcmd_bytes_on_platform;
+use crate::support::dbcmd::{self, blastdbcmd, frozen, run_dir, TestDir};
 
 /// The frozen file `name` of `tests/blastdbcmd/expected`, with `{R}` placed, in LOSAT's words
 /// (NCBI's bytes through `losat::wording`, AGENTS.md rule 8).
 fn expected(name: &str) -> Vec<u8> {
-    let text = fs::read(run_dir().join("expected").join(name)).unwrap();
     // The paths of `-info` with the platform's separator (no case here has `-metadata`).
-    let text = blastdbcmd_bytes_on_platform(&text, &["{R}"], &[]);
-    let root = run_dir();
-    let root = root.to_str().unwrap().as_bytes();
-    let mut placed = Vec::with_capacity(text.len());
-    let mut rest = &text[..];
-    while let Some(at) = rest.windows(3).position(|window| window == b"{R}") {
-        placed.extend_from_slice(&rest[..at]);
-        placed.extend_from_slice(root);
-        rest = &rest[at + 3..];
-    }
-    placed.extend_from_slice(rest);
-    losat::wording::losat_output_bytes(&placed).into_owned()
+    dbcmd::placed(&blastdbcmd_bytes_on_platform(&frozen(name), &["{R}"], &[]))
 }
 
 /// The probe's cases: id, words, exit status. `db/nm5` and `db/nm4` have the dust masks 11 and
@@ -281,7 +213,7 @@ const CASES: &[(&str, &[&str], i32)] = &[
 fn masks_are_ncbi_s_bytes() {
     let config = TestDir::new("cases");
     for &(id, words, status) in CASES {
-        let (stdout, stderr, code) = blastdbcmd(words, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &config);
         let (want_out, want_err) = (
             expected(&format!("{id}.stdout")),
             expected(&format!("{id}.stderr")),
@@ -325,7 +257,7 @@ const REFUSED: &[(&str, &[&str])] = &[
 fn what_ncbi_does_not_answer_is_refused() {
     let config = TestDir::new("refused");
     for &(id, words) in REFUSED {
-        let (stdout, stderr, code) = blastdbcmd(words, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &config);
         let stderr = String::from_utf8_lossy(&stderr);
         assert!(stdout.is_empty(), "{id} {words:?}: stdout");
         assert_eq!(stderr.lines().count(), 1, "{id} {words:?}: {stderr}");
@@ -404,13 +336,13 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
     ];
     for &(name, at, bytes, message) in wrong {
         let dir = TestDir::new(name);
-        let db = copy_of_nm4(&dir.0);
-        let index = dir.0.join("b.naa");
+        let db = copy_of_nm4(&dir);
+        let index = dir.join("b.naa");
         let mut data = fs::read(&index).unwrap();
         data[at..at + bytes.len()].copy_from_slice(bytes);
         fs::write(&index, data).unwrap();
 
-        let (stdout, stderr, code) = blastdbcmd(&["-db", &db, "-info"], &config.0);
+        let (stdout, stderr, code) = blastdbcmd(&["-db", &db, "-info"], &config);
         let stdout = String::from_utf8(stdout).unwrap();
         assert!(
             stdout.ends_with("\n\nBLASTDB Version: 4\n"),
@@ -426,7 +358,7 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
 
         let (stdout, stderr, code) = blastdbcmd(
             &["-db", &db, "-entry", "all", "-outfmt", "%o %m11"],
-            &config.0,
+            &config,
         );
         assert!(stdout.is_empty(), "{name}");
         // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
@@ -438,10 +370,8 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
         assert_eq!(code, 1, "{name}");
 
         // A request that does not read the masks does not open the column.
-        let (stdout, stderr, code) = blastdbcmd(
-            &["-db", &db, "-entry", "all", "-outfmt", "%o %l"],
-            &config.0,
-        );
+        let (stdout, stderr, code) =
+            blastdbcmd(&["-db", &db, "-entry", "all", "-outfmt", "%o %l"], &config);
         assert_eq!(stdout, b"0 400\n1 449\n2 300\n3 250\n", "{name}");
         assert!(stderr.is_empty(), "{name}");
         assert_eq!(code, 0, "{name}");
@@ -454,8 +384,8 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
 fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     let config = TestDir::new("metadata-config");
     let dir = TestDir::new("dupkey");
-    let db = copy_of_nm4(&dir.0);
-    let index = dir.0.join("b.naa");
+    let db = copy_of_nm4(&dir);
+    let index = dir.join("b.naa");
     let data = fs::read(&index).unwrap();
     let value = data
         .windows(12)
@@ -468,7 +398,7 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     let mut patched = data.clone();
     patched[key..key + 2].copy_from_slice(b"11");
     fs::write(&index, patched).unwrap();
-    let (_, stderr, code) = blastdbcmd(&["-db", &db, "-info"], &config.0);
+    let (_, stderr, code) = blastdbcmd(&["-db", &db, "-info"], &config);
     // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert_eq!(
         String::from_utf8_lossy(&stderr),
@@ -484,7 +414,7 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     fs::write(&index, patched).unwrap();
     let (_, stderr, code) = blastdbcmd(
         &["-db", &db, "-entry", "all", "-outfmt", "%o %m11"],
-        &config.0,
+        &config,
     );
     let stderr = String::from_utf8_lossy(&stderr);
     assert!(
@@ -496,8 +426,8 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     assert_eq!(code, 1);
 
     let dir = TestDir::new("npairs");
-    let db = copy_of_nm4(&dir.0);
-    let data_file = dir.0.join("b.nac");
+    let db = copy_of_nm4(&dir);
+    let data_file = dir.join("b.nac");
     let data = fs::read(&data_file).unwrap();
     let pair = offsets(&[120, 161]);
     let at = data
@@ -509,7 +439,7 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     fs::write(&data_file, patched).unwrap();
     let (stdout, stderr, code) = blastdbcmd(
         &["-db", &db, "-entry", "all", "-outfmt", "%o %m11"],
-        &config.0,
+        &config,
     );
     assert!(stdout.is_empty());
     assert_eq!(
@@ -529,7 +459,7 @@ fn columns_that_ncbi_misreads_are_refused() {
     let refused = |db: &str, words: &[&str]| {
         let mut all = vec!["-db", db, "-entry", "all"];
         all.extend_from_slice(words);
-        let (stdout, stderr, code) = blastdbcmd(&all, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(&all, &config);
         let stderr = String::from_utf8_lossy(&stderr);
         assert!(stdout.is_empty(), "{all:?}");
         assert!(stderr.contains("LOSAT's BLASTDBCMD"), "{all:?}: {stderr}");
@@ -537,14 +467,13 @@ fn columns_that_ncbi_misreads_are_refused() {
     };
 
     let dir = TestDir::new("nodata");
-    let db = copy_of_nm4(&dir.0);
-    fs::remove_file(dir.0.join("b.nab")).unwrap();
-    fs::remove_file(dir.0.join("b.nac")).unwrap();
-    let (stdout, _, code) = blastdbcmd(&["-db", &db, "-info"], &config.0);
+    let db = copy_of_nm4(&dir);
+    fs::remove_file(dir.join("b.nab")).unwrap();
+    fs::remove_file(dir.join("b.nac")).unwrap();
+    let (stdout, _, code) = blastdbcmd(&["-db", &db, "-info"], &config);
     assert!(!String::from_utf8_lossy(&stdout).contains("Available filtering"));
     assert_eq!(code, 0);
-    let (_, stderr, code) =
-        blastdbcmd(&["-db", &db, "-entry", "all", "-outfmt", "%m11"], &config.0);
+    let (_, stderr, code) = blastdbcmd(&["-db", &db, "-entry", "all", "-outfmt", "%m11"], &config);
     assert_eq!(
         String::from_utf8_lossy(&stderr),
         "Error: [blastdbcmd] Invalid filtering algorithm ID: 11\n\
@@ -553,25 +482,21 @@ fn columns_that_ncbi_misreads_are_refused() {
     assert_eq!(code, 1);
 
     let dir = TestDir::new("other");
-    let db = copy_of_nm4(&dir.0);
+    let db = copy_of_nm4(&dir);
     for ext in ["a", "b", "c"] {
         fs::copy(
-            dir.0.join(format!("b.na{ext}")),
-            dir.0.join(format!("b.nb{ext}")),
+            dir.join(format!("b.na{ext}")),
+            dir.join(format!("b.nb{ext}")),
         )
         .unwrap();
     }
-    patch(
-        &dir.0.join("b.naa"),
-        b"BlastDb/MaskData",
-        b"BlastDb/MaskDatX",
-    );
+    patch(&dir.join("b.naa"), b"BlastDb/MaskData", b"BlastDb/MaskDatX");
     refused(&db, &["-outfmt", "%o %m11"]);
 
     let dir = TestDir::new("outside");
-    let db = copy_of_nm4(&dir.0);
+    let db = copy_of_nm4(&dir);
     patch(
-        &dir.0.join("b.nac"),
+        &dir.join("b.nac"),
         &offsets(&[120, 161]),
         &offsets(&[120, 100_000]),
     );
@@ -585,7 +510,7 @@ fn columns_that_ncbi_misreads_are_refused() {
             "-mask_sequence_with",
             "11",
         ],
-        &config.0,
+        &config,
     );
     let letters: Vec<u8> = stdout
         .split(|&byte| byte == b'\n')

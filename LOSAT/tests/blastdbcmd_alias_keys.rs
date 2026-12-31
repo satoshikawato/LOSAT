@@ -23,95 +23,16 @@
 //! in `tests/blastdbcmd/in/`. `{R}` stands for the directory of the runs (`tests/blastdbcmd`), `{T}`
 //! for the directory `tests`. NCBI is not run here.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use crate::ncbi_windows_paths::{
-    alias_list_path_on_windows, blastdbcmd_bytes_on_platform, canonical,
-    mapped_file_paths_on_platform,
+    alias_list_path_on_windows, blastdbcmd_bytes_on_platform, mapped_file_paths_on_platform,
 };
-
-fn run_dir() -> PathBuf {
-    canonical(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("blastdbcmd"),
-    )
-}
-
-/// A directory of its own for one test (the tests of a binary run in parallel), removed at
-/// the end.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_blastdbcmd_alias_keys_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        TestDir(canonical(&dir))
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// One run of `losat blastdbcmd words...` in `tests/blastdbcmd`: stdout, stderr, exit status.
-/// No `BLASTDB`, no registry file (`NCBI_CONFIG_PATH` names `config` alone), no LOSAT variable,
-/// nothing on the standard input.
-fn blastdbcmd(words: &[&str], config: &Path) -> (Vec<u8>, Vec<u8>, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text == "BLASTDB" {
-            command.env_remove(&name);
-        }
-    }
-    let output = command
-        .env("NCBI_CONFIG_PATH", config)
-        .stdin(std::process::Stdio::null())
-        .current_dir(run_dir())
-        .arg("blastdbcmd")
-        .args(words)
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
-}
-
-/// The frozen file `name` of `tests/blastdbcmd/expected`, as it is.
-fn frozen(name: &str) -> Vec<u8> {
-    fs::read(run_dir().join("expected").join(name)).unwrap()
-}
+use crate::support::dbcmd::{self, blastdbcmd, frozen, TestDir};
 
 /// `text` with `{R}` and `{T}` placed, in LOSAT's words (NCBI's bytes through `losat::wording`,
 /// AGENTS.md rule 8), the path of a mapped file that is missing as on the platform of the run
 /// (`mapped_file_paths_on_platform`).
 fn placed(text: &[u8]) -> Vec<u8> {
-    let root = run_dir();
-    let tests = root.parent().unwrap().to_str().unwrap().as_bytes().to_vec();
-    let root = root.to_str().unwrap().as_bytes().to_vec();
-    let mut placed = Vec::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest
-        .windows(3)
-        .position(|window| window == b"{R}" || window == b"{T}")
-    {
-        placed.extend_from_slice(&rest[..at]);
-        placed.extend_from_slice(if rest[at + 1] == b'R' { &root } else { &tests });
-        rest = &rest[at + 3..];
-    }
-    placed.extend_from_slice(rest);
-    mapped_file_paths_on_platform(losat::wording::losat_output_bytes(&placed).into_owned())
+    mapped_file_paths_on_platform(dbcmd::placed(text))
 }
 
 /// The cases whose messages quote the path of an alias file's list key: the ids, the directory
@@ -726,7 +647,7 @@ fn removed_lines_with_bytes_ncbi_reads_as_hash_are_refused() {
         "-outfmt",
         "%o|%a|%t",
     ];
-    let (stdout, stderr, code) = blastdbcmd(&words, &config.0);
+    let (stdout, stderr, code) = blastdbcmd(&words, &config);
     let stderr = String::from_utf8_lossy(&stderr);
     assert_eq!(
         (stdout.as_slice(), code),
@@ -746,7 +667,7 @@ fn removed_lines_with_bytes_ncbi_reads_as_hash_are_refused() {
 fn ranges_outside_the_bit_array_below_them_are_refused() {
     let config = TestDir::new("range-refusals");
     for &(id, words) in RANGE_REFUSALS {
-        let (stdout, stderr, code) = blastdbcmd(words, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &config);
         let stderr = String::from_utf8_lossy(&stderr);
         assert_eq!(stdout, b"", "{id} {words:?}");
         assert_eq!(code, 1, "{id} {words:?}: {stderr}");
@@ -777,7 +698,7 @@ fn a_string_tag_that_a_taxid_list_erases_is_refused() {
         "-outfmt",
         "%o|%a|%T|%t",
     ];
-    let (stdout, stderr, code) = blastdbcmd(&words, &config.0);
+    let (stdout, stderr, code) = blastdbcmd(&words, &config);
     let stderr = String::from_utf8_lossy(&stderr);
     assert_eq!(stdout, b"", "A395: {stderr}");
     assert_eq!(code, 1, "A395: {stderr}");
@@ -797,7 +718,7 @@ fn alias_keys_are_ncbi_s_bytes() {
             on_platform(&frozen(&format!("{id}.stdout")), id, words),
             on_platform(&frozen(&format!("{id}.stderr")), id, words),
         );
-        let (stdout, stderr, code) = blastdbcmd(words, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &config);
         assert_eq!(
             String::from_utf8_lossy(&stdout),
             String::from_utf8_lossy(&placed(&want_out)),

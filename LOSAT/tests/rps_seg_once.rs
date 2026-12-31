@@ -15,39 +15,17 @@
 //! intervals of `q1` would not mask it.
 
 use std::fs;
-use std::io::Read as _;
 use std::path::Path;
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-mod temp_support;
+use crate::support::nucl::Prng;
+use crate::support::rps::{inflate_database, AMINO_ACIDS, BASES, CODE, RPS_MINI as PROFILES};
+use crate::support::{losat, scratch, LosatCommand};
 
-/// The sequences of the three profiles of `rps_mini` (CDD:101, CDD:102, CDD:103).
-const PROFILES: [&str; 3] = [
-    "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD",
-    "IFNVSVKKVSQGGDKRRGAAAIYISDWHLDVKDFIDCRKNAGNEDLRTRDLFPAIWVSDLFMERVKAGKNWSLMCPHECPGLSDVHGEEFKALYEKYEAEGKGKEVVKARALFDQINSARIETGTPYVCFKDTINRKSNQENVGIIKSSNLCTEIVQYSDSEETAVCNLASIAVNKFVKY",
-    "HRQIMQLRDRLVLEKMKNKTTDSLLLLDVIDECNQIVLSEYRPIDIAVASWKNSNSNRQTPITRIEESLGLRFIENLDAEKTNNKTWCTNTSPNMNVTAAGMDYFPEIVCDINMQFAAKVNDDMHIAPASLEYMLQVLPIMLIDRPYIGAHITAGKCRTLEDILSELEKDFSVEKDEEIIRTHWTFKGQK",
-];
-
-/// The standard genetic code in NCBI's order (`TCAG` for each base of the codon).
-const CODE: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
-const BASES: &[u8; 4] = b"TCAG";
-const AMINO_ACIDS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
-
-/// xorshift64*: the same bases on every host.
-struct Prng(u64);
-
-impl Prng {
-    /// 1,500 random bases: 500 residues of the frame, more than two windows' borders of 200.
-    fn spacer(&mut self) -> Vec<u8> {
-        let base = |_| {
-            self.0 ^= self.0 >> 12;
-            self.0 ^= self.0 << 25;
-            self.0 ^= self.0 >> 27;
-            BASES[(self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % 4]
-        };
-        (0..1_500).map(base).collect()
-    }
+/// 1,500 random bases: 500 residues of the frame, more than two windows' borders of 200. From bit
+/// 33 of each number of xorshift64* (not the `below` of `Prng`).
+fn spacer(prng: &mut Prng) -> Vec<u8> {
+    let base = |_| BASES[(prng.next() >> 33) as usize % 4];
+    (0..1_500).map(base).collect()
 }
 
 /// The first codon of each residue.
@@ -83,10 +61,10 @@ fn write_queries(dir: &Path) {
         diverged(PROFILES[1]),
         diverged(PROFILES[2]),
     ] {
-        query.extend(prng.spacer());
+        query.extend(spacer(&mut prng));
         query.extend(back_translated(&copy));
     }
-    query.extend(prng.spacer());
+    query.extend(spacer(&mut prng));
     let mut minus = Vec::new();
     for copy in [
         diverged(PROFILES[1]),
@@ -94,7 +72,7 @@ fn write_queries(dir: &Path) {
         diverged(PROFILES[0]),
     ] {
         minus.extend(back_translated(&copy));
-        minus.extend(prng.spacer());
+        minus.extend(spacer(&mut prng));
     }
     query.extend(minus.iter().rev().map(|base| match base {
         b'A' => b'T',
@@ -102,7 +80,7 @@ fn write_queries(dir: &Path) {
         b'G' => b'C',
         _ => b'A',
     }));
-    let mut second = prng.spacer();
+    let mut second = spacer(&mut prng);
     second.truncate(300);
     second.extend(back_translated(&diverged(PROFILES[2])));
     let fasta = [b">q2\n", second.as_slice(), b"\n>q1\n", &query, b"\n"].concat();
@@ -111,35 +89,14 @@ fn write_queries(dir: &Path) {
 
 /// `rps_mini` and `rps_mini3v` (its three profiles as three volumes), inflated into `dir`.
 fn inflate_databases(dir: &Path) {
-    let rps = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/rps");
-    for entry in fs::read_dir(&rps).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        let Some(plain) = name.strip_suffix(".gz") else {
-            continue;
-        };
-        if plain.starts_with("rps_mini.") || plain.starts_with("rps_mini3v.") {
-            let mut bytes = Vec::new();
-            flate2::read::GzDecoder::new(fs::File::open(rps.join(&name)).unwrap())
-                .read_to_end(&mut bytes)
-                .unwrap();
-            fs::write(dir.join(plain), bytes).unwrap();
-        }
-    }
+    inflate_database("rps_mini", dir);
+    inflate_database("rps_mini3v", dir);
 }
 
 /// `losat rpstblastn` on `q.fna` in `dir`, without LOSAT or NCBI variables (as `rps_pair.rs`'s
 /// helper): exit status, standard output and standard error.
 fn rpstblastn(dir: &Path, switch: Option<&str>, args: &[&str]) -> (Option<i32>, Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI_")
-            || matches!(text.as_ref(), "BLASTDB" | "BATCH_SIZE" | "ARCHIVE_FORMAT")
-        {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = losat();
     command
         .env("NCBI_CONFIG_PATH", dir)
         .env("BLASTDB", dir)
@@ -150,12 +107,8 @@ fn rpstblastn(dir: &Path, switch: Option<&str>, args: &[&str]) -> (Option<i32>, 
     if let Some(value) = switch {
         command.env("LOSAT_X_RPSSEGONCE", value);
     }
-    let output = command.output().expect("run losat");
-    (
-        output.status.code(),
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+    let run = command.run();
+    (run.code, run.stdout, run.stderr)
 }
 
 /// The `[X_STATS] RPSSEGONCE seg_runs=N window_copies=M` lines of `stderr` as (N, M), and `stderr`
@@ -177,15 +130,7 @@ fn split_stats(stderr: &str) -> (Vec<(u64, u64)>, String) {
 
 /// The default and `=0` alike for each database, strand and thread count with `extra`.
 fn check(name: &str, extra: &[&str]) {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = temp_support::TempPath::new(std::env::temp_dir().join(format!(
-        "losat_rps_seg_once_{name}_{}_{nanos}",
-        std::process::id()
-    )));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch(&format!("losat_rps_seg_once_{name}"));
     write_queries(&dir);
     inflate_databases(&dir);
     for (strand, threads) in [("both", "1"), ("both", "2"), ("plus", "2"), ("minus", "1")] {

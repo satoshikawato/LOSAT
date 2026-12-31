@@ -8,44 +8,10 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::Stdio;
 
-use crate::ncbi_windows_paths::canonical;
-
-fn run_dir() -> PathBuf {
-    canonical(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("blastdbcmd"),
-    )
-}
-
-/// A directory of its own for one test (the tests of a binary run in parallel), removed at
-/// the end.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_blastdbcmd_line_ends_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        TestDir(canonical(&dir))
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use crate::support::dbcmd::{run_dir, TestDir};
+use crate::support::losat;
 
 /// The directory of `tests/blastdbcmd/eol` that holds NCBI's outputs on LOSAT's platform.
 fn platform() -> &'static str {
@@ -211,18 +177,8 @@ fn batch_files_end_their_lines_as_ncbi_does_on_this_platform() {
     let statuses = statuses();
     assert_eq!(statuses.len(), CASES.len());
     for &(id, head, input, on_stdin, tail) in CASES {
-        let file = dir.0.join(format!("{input}.txt"));
+        let file = dir.join(format!("{input}.txt"));
         fs::write(&file, inputs[input]).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        for (name, _) in std::env::vars_os() {
-            let text = name.to_string_lossy();
-            if text.starts_with("LOSAT_")
-                || text.starts_with("NCBI_")
-                || text.starts_with("BLASTDB")
-            {
-                command.env_remove(&name);
-            }
-        }
         let file_word = if on_stdin {
             "-".to_string()
         } else {
@@ -233,7 +189,7 @@ fn batch_files_end_their_lines_as_ncbi_does_on_this_platform() {
         } else {
             Stdio::null()
         };
-        let output = command
+        let output = losat()
             .current_dir(run_dir())
             .stdin(stdin)
             .arg("blastdbcmd")

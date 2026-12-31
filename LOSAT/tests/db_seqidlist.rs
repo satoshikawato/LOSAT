@@ -8,28 +8,18 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use crate::support::{losat, scratch, LosatCommand, Run};
 
 fn engine_dir() -> PathBuf {
     fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
 /// One `losat PROGRAM -db DB -query QUERY words... -outfmt 6 -num_threads 1` in LOSAT/, with
-/// no registry file, no `BLASTDB` and no other NCBI, BLAST or LOSAT variable. Returns stdout,
-/// stderr and the exit status.
-fn search(program: &str, db: &str, query: &str, words: &[&str]) -> (Vec<u8>, Vec<u8>, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy();
-        if name.starts_with("LOSAT_")
-            || name.starts_with("NCBI")
-            || name.starts_with("BLAST")
-            || name == "HOME"
-        {
-            command.env_remove(name.as_ref());
-        }
-    }
-    let output = command
+/// no registry file, no `BLASTDB` and no other NCBI, BLAST or LOSAT variable.
+fn search(program: &str, db: &str, query: &str, words: &[&str]) -> Run {
+    losat()
+        .env_remove("HOME")
         .current_dir(engine_dir())
         .env(
             "NCBI_CONFIG_PATH",
@@ -37,14 +27,9 @@ fn search(program: &str, db: &str, query: &str, words: &[&str]) -> (Vec<u8>, Vec
         )
         .args([program, "-db", db, "-query", query])
         .args(words)
-        .args(["-outfmt", "6", "-num_threads", "1"])
-        .output()
-        .unwrap();
-    (
-        output.stdout,
-        output.stderr,
-        output.status.code().unwrap_or(-1),
-    )
+        .args(["-outfmt", "6"])
+        .threads(1)
+        .run()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-250
@@ -66,19 +51,18 @@ fn a_list_file_off_the_search_path_is_ncbis_memory_map_error() {
                 "tests/db_search/taxfilter/q.fna",
             ),
         };
-        let (out, err, rc) = search(
+        let run = search(
             program,
             db,
             query,
             &["-seqidlist", "tests/db_search/seqidlist/missing.txt"],
         );
-        let err = String::from_utf8_lossy(&err);
-        assert_eq!(rc, 255, "{program}: {err}");
-        assert!(out.is_empty(), "{program}");
+        assert_eq!(run.code, Some(255), "{program}: {}", run.stderr);
+        assert!(run.stdout.is_empty(), "{program}");
         // NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8; the mapping leaves
         // out NCBI's build tree, which the test did not compare either).
         assert_eq!(
-            err,
+            run.stderr,
             losat::wording::losat_text(
                 "Error: NCBI C++ Exception:\n    T0 \"/src/corelib/ncbifile.cpp\", line 5754: Error: (CFileException::eMemoryMap) \
                  ncbi::CMemoryFileMap::CMemoryFileMap() - To be memory mapped the file must exist: \
@@ -86,7 +70,7 @@ fn a_list_file_off_the_search_path_is_ncbis_memory_map_error() {
             ),
             "{program}"
         );
-        let (_, err, rc) = search(
+        let run = search(
             program,
             db,
             query,
@@ -95,12 +79,7 @@ fn a_list_file_off_the_search_path_is_ncbis_memory_map_error() {
                 "tests/db_search/seqidlist/missing.txt",
             ],
         );
-        assert_eq!(
-            rc,
-            255,
-            "{program} negative: {}",
-            String::from_utf8_lossy(&err)
-        );
+        assert_eq!(run.code, Some(255), "{program} negative: {}", run.stderr);
     }
 }
 
@@ -111,20 +90,18 @@ fn a_list_file_off_the_search_path_is_ncbis_memory_map_error() {
 /// DECISIONS 17 had refused the list). LOSAT writes the rows of the other listed sequence only.
 #[test]
 fn a_list_that_keeps_a_sequence_without_a_definition_line_reports_the_others() {
-    let dir = std::env::temp_dir().join(format!("losat-di8b-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-di8b");
     let list = dir.join("mol.txt");
     fs::write(&list, "3ABC\nDAA10001.1\n").unwrap();
-    let (out, err, rc) = search(
+    let run = search(
         "blastp",
         "tests/db_search/ids/prot_v5",
         "tests/db_search/ids/ids_q.faa",
         &["-seqidlist", list.to_str().unwrap()],
     );
-    fs::remove_dir_all(&dir).ok();
-    let err = String::from_utf8_lossy(&err);
-    assert_eq!(rc, 0, "{err}");
-    let out = String::from_utf8_lossy(&out);
+    let err = &run.stderr;
+    assert_eq!(run.code, Some(0), "{err}");
+    let out = run.text();
     assert!(!out.is_empty() && !err.contains("LOSAT"), "{err}");
     for row in out.lines() {
         assert_eq!(row.split('\t').nth(1), Some("DAA10001.1"), "{row}");
@@ -155,10 +132,9 @@ fn a_negative_list_excludes_a_sequence_without_a_line_before_the_cut() {
     ] {
         let mut argv = vec!["-negative_seqidlist", list, "-max_target_seqs", "1"];
         argv.extend_from_slice(words);
-        let (out, err, rc) = search(program, "tests/db_search/ll2/prot_v5", query, &argv);
-        let err = String::from_utf8_lossy(&err);
-        assert_eq!(rc, 0, "{program} {words:?}: {err}");
-        let out = String::from_utf8_lossy(&out);
+        let run = search(program, "tests/db_search/ll2/prot_v5", query, &argv);
+        assert_eq!(run.code, Some(0), "{program} {words:?}: {}", run.stderr);
+        let out = run.text();
         let mut subjects: Vec<&str> = out
             .lines()
             .filter_map(|row| row.split('\t').nth(1))
@@ -197,21 +173,10 @@ const LIST_ERROR_PROGRAMS: [(&str, &str, &str); 5] = [
     ),
 ];
 
-/// One `losat PROGRAM argv...` in LOSAT/ as `search` runs it, without its fixed format. Returns
-/// stderr and the exit status.
-fn run_with_out(program: &str, argv: &[&str]) -> (String, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy();
-        if name.starts_with("LOSAT_")
-            || name.starts_with("NCBI")
-            || name.starts_with("BLAST")
-            || name == "HOME"
-        {
-            command.env_remove(name.as_ref());
-        }
-    }
-    let output = command
+/// One `losat PROGRAM argv...` in LOSAT/ as `search` runs it, without its fixed format.
+fn run_with_out(program: &str, argv: &[&str]) -> Run {
+    losat()
+        .env_remove("HOME")
         .current_dir(engine_dir())
         .env(
             "NCBI_CONFIG_PATH",
@@ -219,12 +184,7 @@ fn run_with_out(program: &str, argv: &[&str]) -> (String, i32) {
         )
         .arg(program)
         .args(argv)
-        .output()
-        .unwrap();
-    (
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-        output.status.code().unwrap_or(-1),
-    )
+        .run()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3456-3481
@@ -232,8 +192,7 @@ fn run_with_out(program: &str, argv: &[&str]) -> (String, i32) {
 // list error stops the run before the query and the output are opened (probe E01-E20).
 #[test]
 fn list_error_leaves_no_out_file() {
-    let dir = std::env::temp_dir().join(format!("losat-list-error-out-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-list-error-out");
     let missing = "tests/db_search/taxfilter/no-such-list.txt";
     for (program, db, query) in LIST_ERROR_PROGRAMS {
         let out = dir.join(format!("{program}.out"));
@@ -247,8 +206,8 @@ fn list_error_leaves_no_out_file() {
         ] {
             let mut argv = vec!["-db", db, "-query", query, "-outfmt", "6", "-out", out];
             argv.extend(words);
-            let (stderr, status) = run_with_out(program, &argv);
-            assert_ne!(status, 0, "{program} {words:?}: {stderr}");
+            let Run { code, stderr, .. } = run_with_out(program, &argv);
+            assert_ne!(code, Some(0), "{program} {words:?}: {stderr}");
             assert!(
                 !Path::new(out).exists(),
                 "{program} {words:?} created -out: {stderr}"
@@ -261,29 +220,29 @@ fn list_error_leaves_no_out_file() {
         fs::write(out, "OLD\n").unwrap();
         let mut argv = vec!["-db", db, "-query", query, "-outfmt", "6", "-out", out];
         argv.extend(taxid_list);
-        let (stderr, status) = run_with_out(program, &argv);
-        assert_eq!(status, 1, "{program}: {stderr}");
+        let Run { code, stderr, .. } = run_with_out(program, &argv);
+        assert_eq!(code, Some(1), "{program}: {stderr}");
         assert_eq!(fs::read(out).unwrap(), b"OLD\n", "{program}");
         fs::remove_file(out).unwrap();
 
         // The list comes before the query and the output: its error is the one reported.
         let mut argv = vec!["-db", db, "-query", "no-such-query.fa", "-out", out];
         argv.extend(taxid_list);
-        let (stderr, status) = run_with_out(program, &argv);
-        assert_eq!(status, 1, "{program}: {stderr}");
+        let Run { code, stderr, .. } = run_with_out(program, &argv);
+        assert_eq!(code, Some(1), "{program}: {stderr}");
         assert!(stderr.contains(accessible), "{program}: {stderr}");
         assert!(!Path::new(out).exists(), "{program}");
         let mut argv = vec!["-db", db, "-query", query, "-out", "no-such-dir/x.out"];
         argv.extend(taxid_list);
-        let (stderr, status) = run_with_out(program, &argv);
-        assert_eq!(status, 1, "{program}: {stderr}");
+        let Run { code, stderr, .. } = run_with_out(program, &argv);
+        assert_eq!(code, Some(1), "{program}: {stderr}");
         assert!(stderr.contains(accessible), "{program}: {stderr}");
 
         // Outfmt 11: `PrintErrorArchive` opens the output after the error and writes the archive.
         let mut argv = vec!["-db", db, "-query", query, "-outfmt", "11", "-out", out];
         argv.extend(taxid_list);
-        let (stderr, status) = run_with_out(program, &argv);
-        assert_eq!(status, 1, "{program}: {stderr}");
+        let Run { code, stderr, .. } = run_with_out(program, &argv);
+        assert_eq!(code, Some(1), "{program}: {stderr}");
         assert!(stderr.contains(accessible), "{program}: {stderr}");
         let archive = fs::read_to_string(out).unwrap();
         assert!(
@@ -305,8 +264,8 @@ fn list_error_leaves_no_out_file() {
             out,
         ];
         argv.extend(taxid_list);
-        let (stderr, status) = run_with_out(program, &argv);
-        assert_eq!(status, 1, "{program}: {stderr}");
+        let Run { code, stderr, .. } = run_with_out(program, &argv);
+        assert_eq!(code, Some(1), "{program}: {stderr}");
         assert!(!Path::new(out).exists(), "{program}: {stderr}");
 
         // The database opens after the output: its error leaves the file empty (probe E15, E18).
@@ -323,10 +282,9 @@ fn list_error_leaves_no_out_file() {
             "-out",
             out,
         ];
-        let (stderr, status) = run_with_out(program, &argv);
-        assert_eq!(status, 2, "{program}: {stderr}");
+        let Run { code, stderr, .. } = run_with_out(program, &argv);
+        assert_eq!(code, Some(2), "{program}: {stderr}");
         assert_eq!(fs::read(out).unwrap(), b"", "{program}");
         fs::remove_file(out).unwrap();
     }
-    fs::remove_dir_all(&dir).unwrap();
 }

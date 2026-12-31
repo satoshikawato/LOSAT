@@ -18,91 +18,34 @@
 //! - blastx: bases 356,000-400,000 of AP027131 against AP027133 proteins BDV03502.1, BDV03503.1,
 //!   BDV03665.1 and BDV03795.1.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod reach_support;
+use crate::support::{
+    fasta, letters, losat, record_texts, scratch, write_fasta, LosatCommand, Reach,
+};
 
 const SWITCH: &str = "LOSAT_X_REDOCONTAINIDX";
 const OFF: (&str, &str) = ("LOSAT_X_REDOCONTAINIDX", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
-
 /// The records of a FASTA fixture with the given identifiers, in that order.
 fn records(fixture: &str, ids: &[&str]) -> String {
-    let text = std::fs::read_to_string(fasta(fixture)).expect("FASTA");
-    let mut out = String::new();
-    for id in ids {
-        let start = text
-            .match_indices('>')
-            .map(|(at, _)| at)
-            .find(|&at| text[at + 1..].split_whitespace().next() == Some(id))
-            .unwrap_or_else(|| panic!("{id} not in {fixture}"));
-        let end = text[start + 1..]
-            .find('>')
-            .map_or(text.len(), |at| start + 1 + at);
-        out.push_str(&text[start..end]);
-    }
-    out
+    let texts = record_texts(&fasta(fixture));
+    ids.iter()
+        .map(|id| {
+            texts
+                .iter()
+                .find(|record| record[1..].split_whitespace().next() == Some(id))
+                .unwrap_or_else(|| panic!("{id} not in {fixture}"))
+                .as_str()
+        })
+        .collect()
 }
 
-/// Bases `from..to` of the single record of a nucleotide fixture, as one record.
-fn bases(fixture: &str, from: usize, to: usize) -> String {
-    let text = std::fs::read_to_string(fasta(fixture)).expect("FASTA");
-    let sequence: String = text.lines().filter(|line| !line.starts_with('>')).collect();
-    let mut out = format!(">{fixture}_{from}_{to}\n");
-    for line in sequence.as_bytes()[from..to].chunks(70) {
-        out.push_str(std::str::from_utf8(line).expect("ASCII"));
-        out.push('\n');
-    }
-    out
-}
-
-/// The query and subject files of one case, in a directory of the test's own.
-struct Inputs {
-    dir: PathBuf,
-}
-
-impl Inputs {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-redo-contain-idx-{test}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self { dir }
-    }
-
-    fn write(&self, name: &str, text: &str) -> PathBuf {
-        let path = self.dir.join(name);
-        std::fs::write(&path, text).unwrap();
-        path
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+/// Writes `text` as the file `name` of `dir`.
+fn write(dir: &Path, name: &str, text: &str) -> std::path::PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, text).unwrap();
+    path
 }
 
 /// One search (`-outfmt 6`); returns the report and the sides of the switch the run took.
@@ -113,25 +56,17 @@ fn search(
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, (bool, bool)) {
-    let reach = reach_support::Reach::new("redo_contain_idx");
-    let mut variables = switches.to_vec();
-    variables.push(reach.var());
-    let output = losat(&variables)
+    let reach = Reach::new("redo_contain_idx");
+    let run = losat()
         .arg(program)
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{program} {switches:?} threads {threads}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    (output.stdout, reach.sides(SWITCH))
+        .threads(threads)
+        .vars(switches)
+        .vars(&[reach.var()])
+        .ok();
+    (run.stdout, reach.sides(SWITCH))
 }
 
 /// The default report equals `=0`'s at 1 and 2 threads, the default takes the index (and the
@@ -157,15 +92,17 @@ fn same_report(program: &str, query: &Path, subject: &Path, reference: bool) {
 
 #[test]
 fn blastp_with_the_index_gives_the_same_report() {
-    let inputs = Inputs::new("blastp");
-    let query = inputs.write(
+    let inputs = scratch("losat-redo-contain-idx-blastp");
+    let query = write(
+        &inputs,
         "q.faa",
         &records(
             "WSSV.faa",
             &["YP_009220644.1", "YP_009220531.1", "YP_009220475.1"],
         ),
     );
-    let subject = inputs.write(
+    let subject = write(
+        &inputs,
         "s.faa",
         &records("PajaWSV.faa", &["BDT63508.1", "BDT63501.1"]),
     );
@@ -174,8 +111,9 @@ fn blastp_with_the_index_gives_the_same_report() {
 
 #[test]
 fn tblastn_with_the_index_gives_the_same_report() {
-    let inputs = Inputs::new("tblastn");
-    let query = inputs.write(
+    let inputs = scratch("losat-redo-contain-idx-tblastn");
+    let query = write(
+        &inputs,
         "q.faa",
         &records(
             "AP027131.faa",
@@ -187,9 +125,15 @@ fn tblastn_with_the_index_gives_the_same_report() {
 
 #[test]
 fn blastx_with_the_index_gives_the_same_report() {
-    let inputs = Inputs::new("blastx");
-    let query = inputs.write("q.fa", &bases("AP027131.fasta", 356_000, 400_000));
-    let subject = inputs.write(
+    let inputs = scratch("losat-redo-contain-idx-blastx");
+    let bases = &letters(&fasta("AP027131.fasta")).into_bytes()[356_000..400_000];
+    let query = write_fasta(
+        inputs.join("q.fa"),
+        &[("AP027131.fasta_356000_400000", bases)],
+        70,
+    );
+    let subject = write(
+        &inputs,
         "s.faa",
         &records(
             "AP027133.faa",

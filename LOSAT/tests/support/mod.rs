@@ -495,6 +495,20 @@ pub fn canonical(path: &Path) -> PathBuf {
     path
 }
 
+/// Copies the directory `from` with everything in it to `to`, which is made when it is not there.
+pub fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 /// `LOSAT/tests/<name>`.
 pub fn test_file(name: &str) -> PathBuf {
     crate_dir().join("tests").join(name)

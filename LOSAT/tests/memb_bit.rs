@@ -18,15 +18,14 @@
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::temp::empty_home;
+use crate::support::{canonical, copy_tree, losat, scratch, test_file, LosatCommand, TempPath};
 
 mod thread_freeze_support;
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/memb_bit")
+    test_file("seqdb/memb_bit")
 }
 
 struct Case {
@@ -53,49 +52,19 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        let base = std::fs::canonicalize(std::env::temp_dir()).unwrap();
-        let dir = base.join(format!("losat-memb-bit-{label}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dst = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &dst);
-        } else {
-            std::fs::copy(entry.path(), dst).unwrap();
-        }
-    }
+/// A new directory for one test under the name that the product prints for it, and the value that
+/// removes it.
+fn work_dir(label: &str) -> (TempPath, PathBuf) {
+    let dir = scratch(&format!("losat-memb-bit-{label}"));
+    let path = canonical(&dir);
+    (dir, path)
 }
 
 fn run_losat(root: &Path, cwd: &Path, words: &[String], extra: &[&str]) -> (i32, Vec<u8>, Vec<u8>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut command = losat();
     command.current_dir(cwd);
     empty_home(&mut command, root);
     command.args(words).args(extra);
-    for (name, _) in std::env::vars_os() {
-        let name_str = name.to_string_lossy();
-        let losat = name_str.starts_with("LOSAT_") && name_str != "LOSAT_BLASTX_WORKER_LOG";
-        if losat || name_str.starts_with("NCBI_CONFIG") || name_str == "BLASTDB" {
-            command.env_remove(name);
-        }
-    }
     let output = command.output().expect("run losat");
     let root_str = root.to_str().unwrap();
     let unroot = |bytes: Vec<u8>| {
@@ -152,15 +121,15 @@ fn first_diff(got: &[u8], want: &[u8]) -> String {
 
 #[test]
 fn memb_bit_and_masklist_match_frozen_ncbi_oracle() {
-    let root = TempDir::new("oracle");
-    copy_tree(&fixtures().join("db"), &root.0.join("db"));
-    copy_tree(&fixtures().join("in"), &root.0.join("in"));
+    let (_dir, root) = work_dir("oracle");
+    copy_tree(&fixtures().join("db"), &root.join("db"));
+    copy_tree(&fixtures().join("in"), &root.join("in"));
 
     let mut problems = Vec::new();
     for case in cases() {
         let want = expected(&case.name);
-        let cwd = root.0.join(&case.cwd);
-        let got = run_losat(&root.0, &cwd, &case.words, &[]);
+        let cwd = root.join(&case.cwd);
+        let got = run_losat(&root, &cwd, &case.words, &[]);
         if got != want {
             problems.push(format!(
                 "{}: rc {} (want {}), stdout {}, stderr {}",
@@ -182,7 +151,7 @@ fn memb_bit_and_masklist_match_frozen_ncbi_oracle() {
                 continue;
             };
             let want = expected_in(&freeze, &case.name);
-            let got4 = run_losat(&root.0, &cwd, &case.words, &["-num_threads", "4"]);
+            let got4 = run_losat(&root, &cwd, &case.words, &["-num_threads", "4"]);
             if got4 != want {
                 problems.push(format!(
                     "{} -num_threads 4: rc {} (want {}), stdout {}, stderr {}",
@@ -200,8 +169,8 @@ fn memb_bit_and_masklist_match_frozen_ncbi_oracle() {
 
 #[test]
 fn memb_bit_past_32_refuses_memberships() {
-    let root = TempDir::new("gt32");
-    let db_dir = root.0.join("db");
+    let (_dir, root) = work_dir("gt32");
+    let db_dir = root.join("db");
     copy_tree(&fixtures().join("db"), &db_dir);
 
     // Entry with memberships (P00001.1): refused explicitly (C++ shift UB).
@@ -220,7 +189,7 @@ fn memb_bit_past_32_refuses_memberships() {
     .into_iter()
     .map(str::to_string)
     .collect();
-    let (rc, _out, err) = run_losat(&root.0, &db_dir, &args, &[]);
+    let (rc, _out, err) = run_losat(&root, &db_dir, &args, &[]);
     assert_eq!(rc, 1);
     let err_str = String::from_utf8_lossy(&err);
     assert!(
@@ -231,15 +200,14 @@ fn memb_bit_past_32_refuses_memberships() {
 
 #[test]
 fn memb_bit_works_in_non_utf8_directory() {
-    let root = TempDir::new("nonutf8");
-    let bad_dir = root.0.join(std::ffi::OsStr::from_bytes(b"dir_\xff_mb"));
+    let (_dir, root) = work_dir("nonutf8");
+    let bad_dir = root.join(std::ffi::OsStr::from_bytes(b"dir_\xff_mb"));
     copy_tree(&fixtures().join("db"), &bad_dir);
 
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut command = losat();
     command.current_dir(&bad_dir);
-    empty_home(&mut command, &root.0);
-    let output = command
-        .env_remove("BLASTDB")
+    empty_home(&mut command, &root);
+    let run = command
         .args([
             "blastdbcmd",
             "-db",
@@ -251,16 +219,9 @@ fn memb_bit_works_in_non_utf8_directory() {
             "-outfmt",
             "%o|%a|%t",
         ])
-        .output()
-        .expect("run losat in non-utf8 dir");
+        .ok();
     assert_eq!(
-        output.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        output.stdout,
+        run.stdout,
         b"0|P00001.1|seq0_dl0 bit1\n\
           1|NP_000001.1|seq1_dl0 bit1and3\n\
           1|XP_000001.1|seq1_dl1 bit1model_twoints\n"

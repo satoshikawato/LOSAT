@@ -5,91 +5,14 @@
 //! `tests/blastdbcmd`, the current directory of each run). NCBI is not run here.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-use crate::ncbi_windows_paths::{blastdbcmd_bytes_on_platform, canonical};
+use crate::ncbi_windows_paths::blastdbcmd_bytes_on_platform;
+use crate::support::dbcmd::{self, blastdbcmd, frozen, run_dir, TestDir};
 
-fn run_dir() -> PathBuf {
-    canonical(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
-            .join("blastdbcmd"),
-    )
-}
-
-/// A directory of its own for one test (the tests of a binary run in parallel), removed at
-/// the end.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_blastdbcmd_names_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        TestDir(canonical(&dir))
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// One run of `losat blastdbcmd words...` in `tests/blastdbcmd`: stdout, stderr, exit status.
-/// No `BLASTDB`, no registry file (`NCBI_CONFIG_PATH` names `config` alone), no LOSAT variable,
-/// nothing on the standard input.
-fn blastdbcmd(words: &[&str], config: &Path) -> (Vec<u8>, Vec<u8>, i32) {
-    losat("blastdbcmd", words, config)
-}
-
-/// [`blastdbcmd`] of the program `program`.
+/// `losat <program> words...` as [`blastdbcmd`] runs it.
 fn losat(program: &str, words: &[&str], config: &Path) -> (Vec<u8>, Vec<u8>, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text == "BLASTDB" {
-            command.env_remove(&name);
-        }
-    }
-    let output = command
-        .env("NCBI_CONFIG_PATH", config)
-        .stdin(std::process::Stdio::null())
-        .current_dir(run_dir())
-        .arg(program)
-        .args(words)
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
-}
-
-/// The frozen file `name` of `tests/blastdbcmd/expected`, as it is.
-fn frozen(name: &str) -> Vec<u8> {
-    fs::read(run_dir().join("expected").join(name)).unwrap()
-}
-
-/// `text` with `{R}` placed, in LOSAT's words (NCBI's bytes through `losat::wording`, AGENTS.md
-/// rule 8).
-fn placed(text: &[u8]) -> Vec<u8> {
-    let root = run_dir();
-    let root = root.to_str().unwrap().as_bytes();
-    let mut placed = Vec::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.windows(3).position(|window| window == b"{R}") {
-        placed.extend_from_slice(&rest[..at]);
-        placed.extend_from_slice(root);
-        rest = &rest[at + 3..];
-    }
-    placed.extend_from_slice(rest);
-    losat::wording::losat_output_bytes(&placed).into_owned()
+    dbcmd::outcome(dbcmd::command(program, config).args(words))
 }
 
 /// The probe's cases: id, words, exit status. The shapes of the list (quotes, spaces, one name
@@ -149,15 +72,15 @@ fn several_names_are_ncbi_s_bytes() {
             blastdbcmd_bytes_on_platform(&frozen(&format!("{id}.stdout")), &["{R}"], words),
             blastdbcmd_bytes_on_platform(&frozen(&format!("{id}.stderr")), &["{R}"], words),
         );
-        let (stdout, stderr, code) = blastdbcmd(words, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &config);
         assert_eq!(
             String::from_utf8_lossy(&stdout),
-            String::from_utf8_lossy(&placed(&want_out)),
+            String::from_utf8_lossy(&dbcmd::placed(&want_out)),
             "{id} {words:?}: stdout"
         );
         assert_eq!(
             String::from_utf8_lossy(&stderr),
-            String::from_utf8_lossy(&placed(&want_err)),
+            String::from_utf8_lossy(&dbcmd::placed(&want_err)),
             "{id} {words:?}: stderr"
         );
         assert_eq!(code, status, "{id} {words:?}: exit status");
@@ -178,7 +101,7 @@ const REFUSED: &[(&str, &[&str], usize)] = &[
 fn what_ncbi_does_not_answer_on_a_list_is_refused() {
     let config = TestDir::new("refused");
     for &(id, words, lines) in REFUSED {
-        let (stdout, stderr, code) = blastdbcmd(words, &config.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &config);
         let stderr = String::from_utf8_lossy(&stderr);
         assert_eq!(
             stdout.iter().filter(|&&byte| byte == b'\n').count(),
@@ -222,7 +145,7 @@ fn a_date_that_is_not_utf_8_is_written_as_it_is() {
         let end = stdout[at..].iter().position(|&byte| byte == b'\t').unwrap();
         stdout[at..at + end].to_vec()
     };
-    let name = |stem: &str| dir.0.join(stem).to_str().unwrap().to_string();
+    let name = |stem: &str| dir.join(stem).to_str().unwrap().to_string();
     let (good, same, bad, both) = (name("good"), name("same"), name("bad"), name("both"));
     for stem in [&good, &same, &bad] {
         for ext in ["pin", "phr", "psq"] {
@@ -230,7 +153,7 @@ fn a_date_that_is_not_utf_8_is_written_as_it_is() {
             fs::write(format!("{stem}.{ext}"), fs::read(from).unwrap()).unwrap();
         }
     }
-    let run = |program: &str, words: &[&str]| losat(program, words, &dir.0);
+    let run = |program: &str, words: &[&str]| losat(program, words, &dir);
     let ok = |program: &str, words: &[&str]| {
         let (stdout, stderr, code) = run(program, words);
         let stderr = String::from_utf8_lossy(&stderr);
@@ -255,7 +178,7 @@ fn a_date_that_is_not_utf_8_is_written_as_it_is() {
         ),
         intact
     );
-    let directory = dir.0.to_str().unwrap();
+    let directory = dir.to_str().unwrap();
     let list = ok("blastdbcmd", &["-list", directory, "-list_outfmt", "%d"]);
     let mut lines: Vec<&[u8]> = list
         .split(|&byte| byte == b'\n')
@@ -289,7 +212,7 @@ fn a_date_that_is_not_utf_8_is_written_as_it_is() {
     ] {
         for db in [&damaged_list, &both] {
             let words = [&["-db", db.as_str(), "-dbtype", "prot"], words].concat();
-            let (stdout, stderr, code) = blastdbcmd(&words, &dir.0);
+            let (stdout, stderr, code) = blastdbcmd(&words, &dir);
             let stderr = String::from_utf8_lossy(&stderr);
             assert_eq!(
                 (stdout.as_slice(), code),
@@ -305,7 +228,7 @@ fn a_date_that_is_not_utf_8_is_written_as_it_is() {
         }
     }
     // `-list` asks the date of each database alone, and ends at the one of both volumes.
-    let (_, stderr, code) = blastdbcmd(&["-list", directory, "-list_outfmt", "%d"], &dir.0);
+    let (_, stderr, code) = blastdbcmd(&["-list", directory, "-list_outfmt", "%d"], &dir);
     assert_eq!(code, 255);
     assert_ne!(replaced(&stderr, &damaged, b""), stderr);
     // One name of both volumes: NCBI's formatter asks its date, and the search ends there.

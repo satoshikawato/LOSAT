@@ -21,10 +21,9 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::temp::empty_home;
+use crate::support::{losat, scratch};
 
 /// The rows: `id set program db query words file how fmt status stdout stderr`. A text field
 /// escapes `\\`, `\n` and `\t`; `\e` is empty; `{W}` is the run's directory.
@@ -199,13 +198,7 @@ fn prepare(dir: &Path, set: &str, file: &str, how: &str) {
 /// `losat blastdbcmd -db DB words...`), with no NCBI, BLAST or LOSAT variable but `BLASTDB=dir`
 /// for the sets whose taxonomy file NCBI found there, and `HOME` a directory without files.
 fn run(dir: &Path, set: &str, row: &[String]) -> (String, String, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = losat();
     if set == "TF" || set == "TN" {
         command.env("BLASTDB", dir);
     }
@@ -242,10 +235,8 @@ fn run(dir: &Path, set: &str, row: &[String]) -> (String, String, i32) {
 // `seqdb::memory_file_missing` and `seqdb::file::DbFile::open_memory_file`).
 #[test]
 fn database_files_that_cannot_be_read_give_ncbis_bytes() {
-    let root =
-        std::env::temp_dir().join(format!("losat_db_unreadable_files_{}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
-    let root: PathBuf = fs::canonicalize(&root).unwrap();
+    let temp = scratch("losat_db_unreadable_files");
+    let root: PathBuf = fs::canonicalize(&temp).unwrap();
     let probe = root.join("probe");
     fs::write(&probe, "").unwrap();
     fs::set_permissions(&probe, fs::Permissions::from_mode(0o000)).unwrap();
@@ -287,5 +278,4 @@ fn database_files_that_cannot_be_read_give_ncbis_bytes() {
         "{compared} rows"
     );
     let _ = fs::set_permissions(&probe, fs::Permissions::from_mode(0o644));
-    fs::remove_dir_all(&root).unwrap();
 }

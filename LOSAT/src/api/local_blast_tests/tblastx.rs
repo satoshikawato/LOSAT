@@ -827,7 +827,7 @@ fn run_local_reads_the_query_strand() {
 
 // A database sequence whose Seq-id is a query's generated id: `x7r/nq2`'s `lcl|Query_2`, which the
 // first query hits, whether the second query is of its batch or (the first record padded past
-// TBLASTX's query batch, as `BATCH_SIZE=1` splits row `db.x7.tx.q2x.b1.f5.reject`) of a later one.
+// TBLASTX's query batch, as `BATCH_SIZE=1` splits row `db.x7.tx.q2x.b1.f5`) of a later one.
 // NCBI BLAST+ 2.17.0 takes the second query for the sequence where the format's scope holds it. LOSAT
 // writes the sequence in both, the same fields, and each format as its command line alone.
 // `-evalue 0.01` keeps the padded query's HSPs those of the fixture (the pad raises their E-values:
@@ -915,9 +915,9 @@ fn assert_pairwise_title(argv: &[&str], line: &str) {
 // clipped length not divisible by 3: NCBI BLAST+ 2.17.0 reads the query's Bioseq for the subject row
 // and stops where a format translates it (a table that reads the rows, BLAST XML, XML2 and JSON).
 // LOSAT reads the hit's own letters, so every format writes, as its command line alone: a database
-// sequence with a generated id (rows db.x7.tx.q2t.f6.reject and db.x7.tx.q2t.f6pos) or with the
-// query's own id under `-parse_deflines` (db.x76.tblastx.db_short.f5.reject), and a `-subject` record
-// with it (db.x76.tblastx.short.f5.reject).
+// sequence with a generated id (row db.x7.tx.q2t.f6pos) or with the
+// query's own id under `-parse_deflines`, and a `-subject` record
+// with it (db.x76.tblastx.short.f5).
 #[test]
 fn a_hit_past_the_end_of_the_query_with_its_seq_id_shows_its_own_rows() {
     let no_rows = "6 qseqid sseqid qstart qend sstart send sframe slen evalue";
@@ -1094,7 +1094,7 @@ fn two_hits_with_the_querys_pdb_id_are_each_their_own_record() {
 }
 
 // TBLASTX: a `-subject` record whose display id is the query's (gi|91008|lcl|kcd8 for lcl|kcd8, row
-// `db.x76.tblastx.disp.p1.f0.reject`; NCBI BLAST+ 2.17.0 writes the query's title "q disp pos1") is
+// `db.x76.tblastx.disp.p1.f0`; NCBI BLAST+ 2.17.0 writes the query's title "q disp pos1") is
 // written with its own title.
 #[test]
 fn a_subject_record_with_the_querys_display_id_is_shown_as_itself() {
@@ -1221,7 +1221,7 @@ fn copies_of_a_record_apart_from_each_other_have_their_query_anchored_rows_toget
 }
 
 // TBLASTX: a `-subject` record with the Seq-id of a shorter query (lcl|kco1, 360 and 300 letters, row
-// `db.x76.tblastx.short.f5.reject`) keeps its own length and title in BLAST XML, whose hit NCBI BLAST+
+// `db.x76.tblastx.short.f5`) keeps its own length and title in BLAST XML, whose hit NCBI BLAST+
 // 2.17.0 reads from the query.
 #[test]
 fn a_subject_record_with_a_shorter_querys_id_is_itself_in_the_xml() {

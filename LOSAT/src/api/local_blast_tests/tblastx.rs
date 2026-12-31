@@ -1190,6 +1190,36 @@ fn a_subject_that_repeats_the_query_has_its_own_query_anchored_rows() {
     assert!(report.contains("\nSbjct  1  "), "{report}");
 }
 
+// TBLASTX: three copies of one record in three databases, another record's hit between the second and
+// the third (`JHA00006.1`), have their rows together in the query-anchored formats: NCBI BLAST+
+// 2.17.0's default run writes the bytes of the rows db.sortjoin.tblastx.pf1.join.{1,3}, which have
+// PRE_FETCH_SEQS_LIMIT=1 (2026-12-31).
+#[test]
+fn copies_of_a_record_apart_from_each_other_have_their_query_anchored_rows_together() {
+    let argv = [
+        "losat",
+        "tblastx",
+        "-query",
+        "tests/db_search/ids/njoin_q.fna",
+        "-db",
+        "tests/db_search/ids/njoin_abc",
+    ];
+    for outfmt in ["1", "3"] {
+        let row = format!("tests/fixtures/db_search/db.sortjoin.tblastx.pf1.join.{outfmt}.out");
+        let section = |report: &[u8]| {
+            let report = String::from_utf8(report.to_vec()).unwrap();
+            let start = report.find("\nQuery_1 ").expect("a query row");
+            let end = report.find("\nLambda ").expect("the statistics");
+            report[start..end].to_string()
+        };
+        let report = super::support::search_refusing(&argv, &[(outfmt, false)])
+            .1
+            .remove(0);
+        let ncbi = std::fs::read(row).unwrap();
+        assert_eq!(section(&report), section(&ncbi), "outfmt {outfmt}");
+    }
+}
+
 // TBLASTX: a `-subject` record with the Seq-id of a shorter query (lcl|kco1, 360 and 300 letters, row
 // `db.x76.tblastx.short.f5.reject`) keeps its own length and title in BLAST XML, whose hit NCBI BLAST+
 // 2.17.0 reads from the query.

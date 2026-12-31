@@ -4443,6 +4443,10 @@ fn section_hsps_of(
     let mut found_rows: rustc_hash::FxHashMap<&[crate::seqid::ParsedSeqId], u32> =
         rustc_hash::FxHashMap::default();
     let is_found = |s_idx: u32| found.query_ids(q_idx, s_idx).is_some();
+    // The first aligned subject of each record of a program that shows every hit as its own
+    // sequence (`ParsedSubject::own_record`): the copies of a record are one Bioseq there too,
+    // also where other hits lie between them.
+    let mut record_rows: rustc_hash::FxHashMap<u32, u32> = rustc_hash::FxHashMap::default();
     // The row of every aligned subject that is the section's query's Bioseq, as they are one
     // `CAlnMixSeq`.
     let mut own_row: Option<u32> = None;
@@ -4477,6 +4481,10 @@ fn section_hsps_of(
                         );
                         if let Some(ids) = found.query_ids(q_idx, own) {
                             return *found_rows.entry(ids).or_insert(own);
+                        }
+                        let record = parsed.get(own as usize).and_then(Option::as_ref);
+                        if let Some(record) = record.and_then(|subject| subject.own_record()) {
+                            return *record_rows.entry(record).or_insert(own);
                         }
                         let head = *loaded.get_or_insert_with(|| rows.first_loaded(key));
                         match rows.bioseq(head, own) {

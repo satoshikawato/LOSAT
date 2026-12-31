@@ -6,6 +6,7 @@
 
 use anyhow::{bail, Result};
 
+use super::score_check::ScoreCheck;
 use super::wordfinder::{word_finder, RpsInitHsp, RpsWordParams, RpsWordScratch};
 use super::ProfileSlice;
 use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, TreeHsp};
@@ -30,6 +31,8 @@ pub(crate) struct RpsPrelim<'a> {
     pub(crate) rows: &'a [[i32; 28]],
     /// The profiles' row offsets (`lookup->rps_seq_offsets`, `num_profiles + 1` of them).
     pub(crate) offsets: &'a [i32],
+    /// LOSAT's check of a profile's scores before its first gapped alignment.
+    pub(crate) scores: ScoreCheck<'a>,
     /// The unit's concatenated length `Lc` (`RpsRun::concat_length`, `query->length` of
     /// `BLAST_GetGappedScore`): the interval tree covers `[0, Lc + 1]`.
     pub(crate) concat_length: i32,
@@ -458,6 +461,9 @@ impl RpsPrelim<'_> {
                     self.program
                 );
             }
+            // (An ungapped score above 32 bits is refused here: it is at most the sum that the check
+            // reads.)
+            self.scores.profile(context, self.rows, self.offsets)?;
             let candidate = TreeHsp {
                 query_offset: ungapped.q_start,
                 query_end: ungapped.q_start + ungapped.length,

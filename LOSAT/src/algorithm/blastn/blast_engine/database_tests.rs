@@ -133,7 +133,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
         }
         for parts in [&[(0, length)][..], &slices] {
             let mut found = letters.clone();
-            mask_hard_letters(&mut found, &masks, parts);
+            mask_hard_letters(&mut found, &masks, parts, |at| 1 + at);
             assert_eq!(found, model(&letters, &masks, parts), "{masks:?} {parts:?}");
         }
     }
@@ -157,7 +157,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
             expected[1 + from..1 + to].fill(10);
         }
         let mut found = letters.clone();
-        mask_hard_letters(&mut found, &masks, &[part]);
+        mask_hard_letters(&mut found, &masks, &[part], |at| 1 + at);
         assert_eq!(found, expected, "{part:?}");
     }
 
@@ -170,8 +170,8 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: a sequence of at least
     // `x_tb_range_min` bases that is not damaged is decoded in the ranges of its kept HSPs first;
     // this one is shorter than the default 1 Mi, so its ranges run with `LOSAT_X_BNTBRANGEMIN=0`):
-    // on the ranges of a span over the whole sequence, on those of its reads after the traceback on
-    // the ranges of no span met a fence, and on the whole sequence after the traceback on the
+    // on the ranges of a span over the whole sequence, on those of its read after the traceback on
+    // the ranges of an empty span met a fence, and on the whole sequence after the traceback on the
     // ranges of no read met one too. `calls` counts the tracebacks on the whole sequence and on the
     // ranges, the first `fences` of which meet a fence.
     for fences in [0, 1, 2] {
@@ -192,10 +192,14 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                         fenced.store(true, Relaxed);
                         return None;
                     }
-                    Some(subject.blastna.expect("the traceback's letters").to_vec())
+                    let blastna = subject.blastna.expect("the traceback's letters");
+                    let (letters, first) = blastna.around(0, length).expect("held");
+                    assert_eq!(first, 0);
+                    Some(letters.to_vec())
                 },
                 &|_: &()| match fences {
                     0 => vec![(0, length)],
+                    1 => vec![(0, 0)],
                     _ => Vec::new(),
                 },
                 &|_: &(), bases: usize| {
@@ -237,11 +241,12 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
+    let pieces = crate::seqdb::BasePieces::whole(length);
     let mut ranged = stored
-        .x_nucleotide_blastna_ranges(0, &ranges, true)
+        .x_nucleotide_blastna_ranges(0, &ranges, &pieces, true)
         .unwrap();
     let before = ranged.clone();
-    mask_hard_letters(&mut ranged, &[(1000, 1100), (2000, 2024)], &ranges);
+    mask_hard_letters(&mut ranged, &[(1000, 1100), (2000, 2024)], &ranges, |at| at);
     for position in 0..length {
         let decoded = ranges
             .iter()
@@ -249,9 +254,9 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
         let want = if decoded && masked(position) {
             10
         } else {
-            before[1 + position]
+            before[position]
         };
-        assert_eq!(ranged[1 + position], want, "position {position}");
+        assert_eq!(ranged[position], want, "position {position}");
     }
 }
 
@@ -301,6 +306,14 @@ fn made_database(dir: &std::path::Path, fasta: &[u8]) -> BlastnDatabase {
     );
     assert_eq!(status, 0, "{}", String::from_utf8_lossy(&messages));
     BlastnDatabase::open(out.to_str().unwrap(), &ApplicationSettings::default()).unwrap()
+}
+
+/// The letters `read` of a traced sequence; `None` where a fence lies in them, or where no piece of
+/// the sequence holds them all (a piece that ends inside the sequence ends with a fence).
+fn read_without_fence(blastna: TracedLetters<'_>, read: (usize, usize)) -> Option<&[u8]> {
+    let (letters, first) = blastna.around(read.0, read.1)?;
+    let letters = &letters[read.0 - first..read.1 - first];
+    (!letters.contains(&crate::seqdb::FENCE_SENTRY)).then_some(letters)
 }
 
 /// An item of the kept HSPs of `a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole`:
@@ -423,12 +436,11 @@ fn a_fenced_sequence_is_traced_again_on_its_read_spans_not_whole() {
                     let blastna = subject.blastna.expect("the traceback's letters");
                     let mut letters = Vec::new();
                     for item in kept {
-                        let read = &blastna[item.read.0..item.read.1];
-                        if read.contains(&crate::seqdb::FENCE_SENTRY) {
+                        let Some(read) = read_without_fence(blastna, item.read) else {
                             let fenced = subject.x_fenced.expect("a fence on ranges only");
                             fenced.store(true, Relaxed);
                             return None;
-                        }
+                        };
                         letters.push(read.to_vec());
                     }
                     Some(letters)
@@ -530,9 +542,7 @@ fn a_fence_that_stops_an_extension_counts_where_ncbi_has_none() {
                         calls.lock().unwrap().push(flags);
                         assert!(subject.x_walk_ends.is_empty(), "one list has no such ends");
                         let blastna = subject.blastna.expect("the traceback's letters");
-                        let fence = |read: (usize, usize)| {
-                            blastna[read.0..read.1].contains(&crate::seqdb::FENCE_SENTRY)
-                        };
+                        let fence = |read| read_without_fence(blastna, read).is_none();
                         if fence(kept.aligned) {
                             let fenced = subject.x_fenced.expect("a fence on ranges only");
                             fenced.store(true, Relaxed);
@@ -660,9 +670,7 @@ fn lists_before_the_first_fenced_one_keep_ncbis_partial_fetch() {
                         !subject.x_walk_ends.is_empty(),
                     ));
                     let blastna = subject.blastna.expect("the traceback's letters");
-                    let fence = |read: (usize, usize)| {
-                        blastna[read.0..read.1].contains(&crate::seqdb::FENCE_SENTRY)
-                    };
+                    let fence = |read| read_without_fence(blastna, read).is_none();
                     if kept.iter().any(|item| fence(item.aligned)) {
                         let fenced = subject.x_fenced.expect("a fence on ranges only");
                         fenced.store(true, Relaxed);
@@ -1398,6 +1406,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     assert_eq!(blastna.len(), subject.length);
                     // The traceback is given no packed bytes (`x_listed_subject`).
                     assert_eq!(subject.packed.stored_len(), 0);
+                    let (blastna, _) = blastna.around(0, subject.length).expect("held");
                     let letters: String = blastna
                         .iter()
                         .map(|&code| BLASTNA_TO_IUPACNA[usize::from(code)] as char)
@@ -1624,8 +1633,8 @@ fn put_in_order_gives_the_first_error_in_listed_order() {
 }
 
 // seqdbvol.cpp:1565-1595 (`GetAmbigPartialSeq`): the bases of the ranges as the whole
-// decode gives them, a fence before and after each range inside the sequence, the two
-// sentinels, and nothing written elsewhere.
+// decode gives them, a fence before and after each range inside the sequence, and nothing
+// written elsewhere.
 #[test]
 fn blastna_in_ranges_is_the_whole_decode_inside_them() {
     let database = open("nucl_mv");
@@ -1647,22 +1656,22 @@ fn blastna_in_ranges_is_the_whole_decode_inside_them() {
         }
         for ranges in lists {
             let ranges: Vec<(usize, usize)> = ranges.into_iter().filter(|r| r.0 < r.1).collect();
-            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges, true).unwrap();
-            assert_eq!(ranged.len(), length + 2);
-            let mut expected = vec![0u8; length + 2];
+            let pieces = crate::seqdb::BasePieces::whole(length);
+            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges, &pieces, true);
+            let ranged = ranged.unwrap();
+            assert_eq!(ranged.len(), length);
+            let mut expected = vec![0u8; length];
             for &(from, to) in &ranges {
                 if from > 0 {
-                    expected[from] = crate::seqdb::FENCE_SENTRY;
+                    expected[from - 1] = crate::seqdb::FENCE_SENTRY;
                 }
                 if to < length {
-                    expected[to + 1] = crate::seqdb::FENCE_SENTRY;
+                    expected[to] = crate::seqdb::FENCE_SENTRY;
                 }
             }
             for &(from, to) in &ranges {
-                expected[from + 1..=to].copy_from_slice(&whole[from + 1..=to]);
+                expected[from..to].copy_from_slice(&whole[from + 1..=to]);
             }
-            expected[0] = whole[0];
-            expected[length + 1] = whole[length + 1];
             assert_eq!(ranged, expected, "sequence {ordinal}, ranges {ranges:?}");
             checked += 1;
         }

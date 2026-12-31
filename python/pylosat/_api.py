@@ -8,14 +8,16 @@ words, and results are what the engine returned.
 from __future__ import annotations
 
 import builtins
+import codecs
 import functools
+import io
 import numbers
 import operator
 import os
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, overload
+from typing import TYPE_CHECKING, Literal, Protocol, overload
 
 from . import _pylosat
 from ._pylosat import HspTable, TableRow
@@ -228,6 +230,31 @@ def _subject(subject: Sequences | Database) -> tuple[bytes | str | None, str]:
     if isinstance(subject, Database):
         return None, subject.name
     return _input(subject, "subject")
+
+
+class ByteSink(Protocol):
+    """What `Search.run_into` writes to: a file object opened in binary mode, or any object whose
+    `write` takes bytes and returns how many it took, or `None`."""
+
+    def write(self, data: bytes, /) -> int | None: ...
+
+
+def _check_output(output: object) -> None:
+    """Refuses, before the search, an object that cannot take the bytes of a report."""
+    if not callable(getattr(output, "write", None)):
+        raise TypeError(
+            "run_into writes to a file-like object opened in binary mode, "
+            f"not to {output!r}; run_to_file writes to a path"
+        )
+    # Text that is no `TextIOBase`: the writers of `codecs`, and wrappers (`tempfile`'s) by their
+    # `encoding`, which a binary object can have too (Werkzeug's `ResponseStream`, "wb+").
+    if isinstance(output, (io.TextIOBase, codecs.StreamWriter, codecs.StreamReaderWriter)) or (
+        hasattr(output, "encoding") and "b" not in str(getattr(output, "mode", ""))
+    ):
+        raise TypeError("run_into writes bytes: open the output in binary mode")
+    writable = getattr(output, "writable", None)
+    if callable(writable) and not writable():
+        raise io.UnsupportedOperation("the output of run_into is not writable")
 
 
 @dataclass(frozen=True)
@@ -504,7 +531,8 @@ def _outcome(row: _pylosat._OutcomeRow) -> Outcome:
 
 @dataclass(frozen=True)
 class FileOutcome:
-    """What `run_to_file` of `Search` or `Session` returned; the report is in its file."""
+    """What `run_to_file` or `run_into` of `Search` or `Session` returned; the report is in its file,
+    or in the caller's object."""
 
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
@@ -595,9 +623,10 @@ class Search:
     `msa_master_idx` and `ignore_msa_master` choose), and psiblast's `-phi_pattern` is the `phi_pattern`
     argument of a search; psiblast's PSSM files (`out_pssm`, `out_ascii_pssm`) are written where the
     command line writes them. The search itself
-    is `run`, `batches` or `run_to_file`; `open_session` opens a database once for many of them.
-    `-logfile`, `-conffile` and `-dryrun` work as on the command line (`from_argv`): each search opens
-    the file of `-logfile` and loads the file of `-conffile`, and `dry_run` tells a search that searches nothing.
+    is `run`, `batches`, `run_to_file` or `run_into`; `open_session` opens a database once for many
+    of them. `-logfile`, `-conffile` and `-dryrun` work as on the command line (`from_argv`): each
+    search opens the file of `-logfile` and loads the file of `-conffile`, and `dry_run` tells a search
+    that searches nothing.
     """
 
     __slots__ = ("_argv", "_program")
@@ -658,8 +687,8 @@ class Search:
     def dry_run(self) -> bool:
         """Whether the words have `-dryrun`: a search then runs NCBI's application start (the file
         of `-logfile`, the file of `-conffile`) and checks the settings, and searches nothing.
-        `run` gives an empty report per format, `run_to_file` makes no file and `batches` one
-        batch of no query; the query and subject are not read."""
+        `run` gives an empty report per format, `run_to_file` makes no file, `run_into` writes
+        nothing and `batches` gives one batch of no query; the query and subject are not read."""
         return _pylosat.dry_run(self._program, list(self._argv))
 
     def __eq__(self, other: object) -> bool:
@@ -740,6 +769,60 @@ class Search:
             )
         )
 
+    def run_into(
+        self,
+        query: Sequences | Pssm | Alignment,
+        subject: Sequences | Database,
+        *,
+        outfmt: str,
+        output: ByteSink,
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+    ) -> FileOutcome:
+        """Runs the search and writes the report of `outfmt` to `output`, a file-like object opened
+        in binary mode, as the search makes it: the bytes of `-out`, in chunks of up to 1 MiB, so
+        pylosat never holds a large report whole; the engine holds what it holds for `run_to_file`
+        (blastx the whole report of outfmt 5, 15 or 16 against a database made with `-parse_seqids`).
+        A gzip file, a socket's file, a pipe or an object of your own with a `write` method serves as
+        well as a file; `io.BytesIO()` keeps the report in memory. The first bytes can come late: the
+        engine may search every query before it writes its report.
+
+        `output.write(data)` gets a `bytes` object and returns how many bytes it took, from 1 to
+        `len(data)`; the rest is written again. `None` means that it took them all, except from an
+        `io.RawIOBase`, where it means none, which raises `BlockingIOError`. A search that ends, well
+        or not, flushes `output` where it has a `flush`; it is never closed. Every call of `output`
+        comes from the calling thread, while the search runs on a thread of its own and waits for a
+        slow `output`; `output` may call pylosat itself.
+
+        Returns what the command line writes to its standard error (`FileOutcome`). `phi_pattern` as
+        `run`'s. Outfmt 13 and 14 write side files and need `run_to_file`.
+
+        An exception of `output` stops the search at its next write of the report (the queries that
+        it is searching come to their end first) and comes back as it is, with the attribute
+        `bytes_written`: how many bytes `output` had taken by the calls that returned (a class that
+        refuses the attribute goes without). Nothing is written or flushed after it. Where the search
+        had already failed by itself, that `LosatError` is its `__context__`. A failure of the search
+        raises `LosatError` as `run_to_file` does, with `bytes_written` too: `output` then has the
+        report up to the failure, and `error.reports` is `[]`. An `output` that is a text file, is
+        not writable or has no `write` is refused before any input is read.
+
+        The GIL is released but for the calls of `output`. Ctrl-C does not stop the search: its
+        `KeyboardInterrupt` comes in a call of `output` that lets Python's signal handlers run (one
+        written in Python, or that of a buffered file), and is then an exception of `output`, or else
+        when the search has ended.
+        """
+        _check_output(output)
+        return FileOutcome(
+            _pylosat.run_into(
+                self._program,
+                list(self._argv),
+                _query(query),
+                _subject(subject),
+                outfmt,
+                output,
+                _pattern(phi_pattern),
+            )
+        )
+
     def batches(
         self,
         query: Sequences | Pssm | Alignment,
@@ -782,7 +865,7 @@ class Search:
 class Session:
     """A BLAST database that is open for the calls of one `Search` (`Search.open_session`).
 
-    `run`, `run_to_file` and `batches` take the arguments of the `Search` methods of their names
+    `run`, `run_to_file`, `run_into` and `batches` take the arguments of the `Search` methods of their names
     without the subject, and return and raise the same. The calls read the open database; a call
     that finds a file of it changed on disk opens it again, and gives what a search made at that
     moment gives. The messages of the start about the configuration files come once, with the
@@ -806,7 +889,8 @@ class Session:
     it ends (its last step raises `StopIteration`), fails or is deleted, as when a `for` loop over
     `session.batches(query)` is left; another call before that raises `RuntimeError`. It keeps the
     database open when the `Session` object is gone. `close` closes it too: its next step raises
-    `ValueError`. A call or `close` from inside a call, by a signal handler, raises `RuntimeError`.
+    `ValueError`. A call or `close` from inside a call, by a signal handler or by the `output` of
+    `run_into`, raises `RuntimeError`.
     """
 
     def __init__(self, session: _pylosat.Session) -> None:
@@ -851,6 +935,22 @@ class Session:
             self._session.run_to_file(
                 _query(query), outfmt, os.fspath(path), _pattern(phi_pattern)
             )
+        )
+
+    def run_into(
+        self,
+        query: Sequences | Pssm | Alignment,
+        *,
+        outfmt: str,
+        output: ByteSink,
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+    ) -> FileOutcome:
+        """`Search.run_into` against the session's database. `output` may use pylosat, but not this
+        session: such a call raises `RuntimeError`. Nor may it wait for another thread that calls the
+        session: that thread waits until this call ends."""
+        _check_output(output)
+        return FileOutcome(
+            self._session.run_into(_query(query), outfmt, output, _pattern(phi_pattern))
         )
 
     def batches(

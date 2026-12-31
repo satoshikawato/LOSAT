@@ -22,9 +22,7 @@ fn v1_output_format_reads_the_frozen_numbers() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2800-2803
 #[test]
 fn tblastx_web_args_reject_unimplemented_outfmt() {
-    let parse = |values: &[&str]| {
-        parse_tblastx_args(values, PathBuf::new(), PathBuf::new(), PathBuf::new())
-    };
+    let parse = |values: &[&str]| parse_tblastx_args(values);
 
     assert_eq!(parse(&["-outfmt", "6"]).expect("outfmt 6").outfmt, "6");
     assert_eq!(parse(&["-outfmt=6"]).expect("outfmt=6").outfmt, "6");
@@ -41,8 +39,7 @@ fn blastp_web_pair_keeps_v1_error_order_and_fields() {
     let args = |outfmt: &str, extra: &[&str]| {
         let mut words = vec!["-outfmt", outfmt];
         words.extend_from_slice(extra);
-        parse_blastp_args(&words, PathBuf::new(), PathBuf::new(), PathBuf::new())
-            .expect("blastp web args")
+        parse_blastp_args(&words).expect("blastp web args")
     };
     let fasta = ">q\nMKVLAAGIVGLLLAQPAMAAEIPVDPALAV\n";
     let error = |outfmt: &str, extra: &[&str]| {
@@ -75,12 +72,12 @@ fn blastp_and_tblastx_web_pairs_read_evalue_as_ncbi() {
     let blastp = |extra: &[&str]| {
         let mut words = vec!["-outfmt", "6"];
         words.extend_from_slice(extra);
-        parse_blastp_args(&words, PathBuf::new(), PathBuf::new(), PathBuf::new())
+        parse_blastp_args(&words)
     };
     let tblastx = |extra: &[&str]| {
         let mut words = vec!["-outfmt", "6"];
         words.extend_from_slice(extra);
-        parse_tblastx_args(&words, PathBuf::new(), PathBuf::new(), PathBuf::new())
+        parse_tblastx_args(&words)
     };
     for value in ["inf", "nan", "NaN", "infinity", " 1"] {
         let joined = format!("-evalue={value}");
@@ -140,15 +137,7 @@ fn blastp_and_tblastx_web_pairs_read_evalue_as_ncbi() {
 // that it gave before.
 #[test]
 fn blastn_web_pair_keeps_rejecting_outfmt_0() {
-    let args = |outfmt: &str| {
-        parse_blastn_args(
-            &["-outfmt", outfmt],
-            PathBuf::new(),
-            PathBuf::new(),
-            PathBuf::new(),
-        )
-        .expect("blastn web args")
-    };
+    let args = |outfmt: &str| parse_blastn_args(&["-outfmt", outfmt]).expect("blastn web args");
     let fasta = ">q\nACGTACGTACGTACGTACGTACGTACGTACGT\n";
     let error = v1_blastn::run_web_pair(args("0"), fasta, fasta).unwrap_err();
     assert_eq!(engine_error(error), "unsupported BLASTN output format: 0");
@@ -158,8 +147,7 @@ fn blastn_web_pair_keeps_rejecting_outfmt_0() {
     let with = |extra: &[&str]| {
         let mut words = vec!["-outfmt", "6"];
         words.extend_from_slice(extra);
-        parse_blastn_args(&words, PathBuf::new(), PathBuf::new(), PathBuf::new())
-            .expect("blastn web args")
+        parse_blastn_args(&words).expect("blastn web args")
     };
     let empty_record = ">s0\n>s1\nACGTACGTACGTACGTACGTACGTACGTACGT\n";
     assert!(v1_blastn::run_web_pair(with(&[]), "", empty_record).is_ok());
@@ -174,13 +162,7 @@ fn blastn_web_pair_keeps_rejecting_outfmt_0() {
     assert!(v1_blastn::run_web_pair(with(&[]), fasta, empty_record).is_ok());
     // NCBI's CArg_Double reads a signed infinity and NaN, not a bare `inf`, and NCBI
     // searches with them (E2g).
-    let error = parse_blastn_args(
-        &["-outfmt", "6", "-evalue", "inf"],
-        PathBuf::new(),
-        PathBuf::new(),
-        PathBuf::new(),
-    )
-    .unwrap_err();
+    let error = parse_blastn_args(&["-outfmt", "6", "-evalue", "inf"]).unwrap_err();
     assert!(error.contains("expected a number"), "{error}");
     assert!(v1_blastn::run_web_pair(with(&["-evalue", "+inf"]), fasta, fasta).is_ok());
     assert!(v1_blastn::run_web_pair(with(&["-evalue=+nan"]), fasta, fasta).is_ok());
@@ -349,16 +331,11 @@ fn search_space_and_database_size_give_the_cli_bytes_of_the_shared_vector() {
 fn invalid_search_space_and_database_size_are_refused_as_the_cli_refuses_them() {
     use crate::web_v1_argv::ncbi_int8;
     use crate::web_v1_argv::nonnegative_ncbi_int8;
-    let no_path = || (PathBuf::new(), PathBuf::new(), PathBuf::new());
     let parse = |program: &str, words: &[&str]| -> Result<(Option<i64>, Option<i64>), String> {
-        let (query, subject, out) = no_path();
         match program {
-            "blastn" => parse_blastn_args(words, query, subject, out)
-                .map(|args| (args.searchsp, args.dbsize)),
-            "tblastx" => parse_tblastx_args(words, query, subject, out)
-                .map(|args| (args.searchsp, args.dbsize)),
-            _ => parse_blastp_args(words, query, subject, out)
-                .map(|args| (args.searchsp, args.dbsize)),
+            "blastn" => parse_blastn_args(words).map(|args| (args.searchsp, args.dbsize)),
+            "tblastx" => parse_tblastx_args(words).map(|args| (args.searchsp, args.dbsize)),
+            _ => parse_blastp_args(words).map(|args| (args.searchsp, args.dbsize)),
         }
     };
     for program in ["blastn", "tblastx", "blastp"] {
@@ -395,4 +372,44 @@ fn invalid_search_space_and_database_size_are_refused_as_the_cli_refuses_them() 
         );
         assert_eq!(parse(program, &[]), Ok((None, None)), "{program}");
     }
+}
+
+/// What v1 states itself on top of the programs' defaults (`StrategyArgs::defaults`), and the
+/// defaults that `docs/web/abi_v1.md` names. The other options follow the command line, whose
+/// defaults `tests/fixtures/options/golden.txt` holds.
+#[test]
+fn v1_starts_from_the_programs_defaults_with_its_own_values() {
+    let empty = Some(PathBuf::new());
+
+    let blastn = parse_blastn_args(&[]).expect("blastn");
+    assert_eq!((&blastn.subject, &blastn.out), (&empty, &empty));
+    assert_eq!(blastn.query, PathBuf::new());
+    assert_eq!(blastn.outfmt, "6");
+    assert_eq!(blastn.evalue, Some(10.0));
+    assert_eq!(
+        (blastn.task.as_str(), blastn.word_size),
+        ("megablast", None)
+    );
+    assert_eq!((blastn.strand.as_str(), blastn.num_threads), ("both", 1));
+
+    let tblastx = parse_tblastx_args(&[]).expect("tblastx");
+    assert_eq!((&tblastx.subject, &tblastx.out), (&empty, &empty));
+    assert_eq!(tblastx.query, PathBuf::new());
+    assert_eq!(
+        (tblastx.outfmt.to_str(), tblastx.seg.to_str()),
+        (Some("6"), Some("yes"))
+    );
+    assert_eq!((tblastx.evalue, tblastx.num_threads), (10.0, 1));
+    assert_eq!((tblastx.query_gencode, tblastx.db_gencode), (1, 1));
+    assert_eq!(tblastx.strand, "both");
+
+    let blastp = parse_blastp_args(&[]).expect("blastp");
+    assert_eq!((&blastp.subject, &blastp.out), (&empty, &empty));
+    assert_eq!(blastp.query, PathBuf::new());
+    assert_eq!(
+        (blastp.outfmt.to_str(), blastp.task.as_str()),
+        (Some("6"), "blastp")
+    );
+    assert_eq!((blastp.evalue, blastp.num_threads), (None, 1));
+    assert_eq!(blastp.comp_based_stats, "2");
 }

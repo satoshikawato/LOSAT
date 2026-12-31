@@ -945,8 +945,8 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
     assert_eq!(load(None), (HitLoad::Unread, HitLoad::Throws));
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-904
     // Line DBID hlb-b3-db: a table that reads the subjects for `nident` alone reads none of
-    // PHI-BLAST's, whose rows print the Seq-align's count, 0 (`EngineCounts::of_call`), whatever
-    // the HSPs' own: no lookup, so none throws and none loads a record for a later round (NCBI
+    // PHI-BLAST's, whose Seq-aligns count 0 (`EngineCounts::of_call`), whatever the HSPs' own
+    // counts, which the rows print: no lookup, so none throws and none loads a record for a later round (NCBI
     // 2.17.0, db.hlb.ps.phi.m1.i2.ni). Another call's rows of HSPs with identities read them.
     assert_eq!(
         load_by(Some(&phi), SubjectFetch::WithIdentities),

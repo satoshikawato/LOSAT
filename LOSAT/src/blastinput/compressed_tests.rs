@@ -65,33 +65,32 @@ fn every_member_stream_and_frame_is_read() {
     );
 }
 
-// No NCBI counterpart for bzip2 and zstd (line GZ, DECISIONS 5): text under a compressed name or an
-// empty file is an error of the read. For gzip these are faults that make makeblastdb's stream fail
-// too, and so is data cut short where its decompressor fails, as here (the tests of `GzipMembers`
-// below). A bzip2 or zstd file whose first stream or frame is cut short is read as makeblastdb
-// 2.17.0 reads it: the bytes its decoder gave out before the cut, then the end of the data (a later
-// one by the same rule, `PD-LOSAT-NCBI-DEFECTS` exception 7). Here the bzip2 stream's only block
-// ends in the 11th byte from the end, so 12 bytes less give none of it; the zstd frame's raw block
-// gives its 33 bytes before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
-// `zstd_files_cut_short_give_what_makeblastdb_reads`).
+// No NCBI counterpart for bzip2 and zstd (line GZ, DECISIONS 5): text under a compressed name, an
+// empty file and a file cut short are errors of the read. For gzip these are faults that make
+// makeblastdb's stream fail too (cut short, where its decompressor fails: the tests of
+// `GzipMembers` below). A `.bz2` or `.zst` file cut short is an error wherever it is cut
+// (`a_file_cut_short_anywhere_is_refused`), which `Compression::not_data` tells apart.
 #[test]
-fn text_is_an_error_and_cut_data_reads_as_makeblastdb_does() {
+fn text_an_empty_file_and_cut_data_are_errors() {
     let text: &[u8] = b">q1\nACGT\n";
     for compression in Compression::ALL {
         assert!(inflate(compression, text).is_err(), "{compression:?}: text");
         let empty = inflate(compression, b"").unwrap_err();
         assert_eq!(empty.to_string(), "the file is empty", "{compression:?}");
     }
-    let whole: &[u8] = b">q1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n";
     let cut = |bytes: Vec<u8>| bytes[..bytes.len() - 12].to_vec();
-    assert!(inflate(Compression::Gzip, &cut(gzip_members(&[whole]))).is_err());
+    assert!(inflate(Compression::Gzip, &cut(gzip_members(&[text]))).is_err());
+    let bzip2 = inflate(Compression::Bzip2, &cut(bzip2_streams(&[text]))).unwrap_err();
     assert_eq!(
-        inflate(Compression::Bzip2, &cut(bzip2_streams(&[whole]))).unwrap(),
-        b""
+        Compression::Bzip2.not_data("a.fa.bz2", &bzip2.to_string()),
+        "'a.fa.bz2' is named .bz2 but ends too early: its bzip2 data is cut short; get the file \
+         again, or compress it again"
     );
+    let zstd = inflate(Compression::Zstd, &cut(zstd_frames(&[text]))).unwrap_err();
     assert_eq!(
-        inflate(Compression::Zstd, &cut(zstd_frames(&[whole]))).unwrap(),
-        &whole[..whole.len() - 12]
+        Compression::Zstd.not_data("a.fa.zst", &zstd.to_string()),
+        "'a.fa.zst' is named .zst but ends too early: its zstd data is cut short; get the file \
+         again, or compress it again"
     );
 }
 

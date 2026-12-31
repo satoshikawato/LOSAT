@@ -476,3 +476,34 @@ fn the_number_of_a_report_is_its_query() {
     assert!(loads.found(2, 0) && !loads.found(1, 0));
     assert!(loads.thrown_in(2, 0).is_none());
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// The store of a subject whose record is a holder's says so, also at the subject's places
+// (`ReportedStore::placed`): a table of `nident` alone does not count its letters where the
+// engine's count is 0 (`tabular::write_tblastx_tabular`, `TabularSpec::keeps_engine_count`).
+#[test]
+fn the_store_of_a_holder_is_told_from_the_subjects_own() {
+    use crate::algorithm::tblastx::report::SubjectLetters;
+    let own = |letters: &[u8]| {
+        let store = Arc::new(PackedNucleotide::from_subject_letters(letters).expect("letters"));
+        ReportedStore {
+            shown: Arc::clone(&store),
+            engine: store,
+            held: false,
+        }
+    };
+    let subject = own(b"ACGTACGTACGT");
+    let holder = own(b"TTTTTTTTTTTT").holding(&subject);
+    assert!(Arc::ptr_eq(&holder.engine, &subject.engine));
+    let placed = own(b"TTTTTTTT").placed(12).holding(&subject);
+    let stores = [subject, holder, placed];
+    let letters = SubjectLetters::Database {
+        lengths: &[12, 12, 12],
+        own_lengths: &[],
+        stores: &stores,
+        bioseqs: &[],
+    };
+    let held: Vec<bool> = (0..4).map(|s_idx| letters.reads_holder(s_idx)).collect();
+    assert_eq!(held, [false, true, true, false]);
+    assert!(!SubjectLetters::Records(&[]).reads_holder(0));
+}

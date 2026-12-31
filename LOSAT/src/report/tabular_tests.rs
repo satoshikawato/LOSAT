@@ -712,6 +712,34 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// The rows that keep NCBI's 0 (`TabularSpec::keeps_engine_count`): `nident` as the only field of the
+// alignment, an engine's count of 0 and another record's letters. Any other row shows its counts,
+// and the last question is not asked for it.
+#[test]
+fn only_another_records_letters_keep_the_engines_count_of_nident_alone() {
+    let keeps = |fields: &str, engine_ident: usize, other: bool| {
+        let asked = std::cell::Cell::new(false);
+        let kept = spec(ReportFormat::Tabular, fields).keeps_engine_count(engine_ident, || {
+            asked.set(true);
+            other
+        });
+        (kept, asked.get())
+    };
+    for alone in ["nident", "qseqid sseqid nident frames sframe evalue"] {
+        assert_eq!(keeps(alone, 0, true), (true, true), "{alone}");
+        assert_eq!(keeps(alone, 0, false), (false, true), "{alone}");
+        assert_eq!(keeps(alone, 1, true), (false, false), "{alone}");
+    }
+    for other_fields in ["nident pident", "nident length", "qseqid frames sframe"] {
+        assert_eq!(
+            keeps(other_fields, 0, true),
+            (false, false),
+            "{other_fields}"
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:219-255 (`sseqid`, `sacc`, `saccver`, `sgi`: the subject's own ids) and
 // :387-439 (`salltitles` joined by `<>`, `stitle` the first title, an empty one `N/A`); a local
 // query's id is its `qseqid`, `qacc` and `qaccver` alike.

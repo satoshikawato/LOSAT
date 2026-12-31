@@ -776,6 +776,22 @@ impl TabularSpec {
         self.opens_counts(&1)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+    /// Whether the row of an HSP with the engine's count `engine_ident` keeps that count and the
+    /// frames 0, as NCBI prints them ([`TabularHsp::closed`]): `nident` alone with a count of 0,
+    /// where the letters that LOSAT would count are not the hit's own but those of another record
+    /// that the reports show in its subject's place (`other_record`: a holder's or a found
+    /// query's, where Seq-ids meet). Any other row shows its counts
+    /// ([`TabularSpec::shows_counts`]).
+    #[inline]
+    pub(crate) fn keeps_engine_count(
+        &self,
+        engine_ident: usize,
+        other_record: impl FnOnce() -> bool,
+    ) -> bool {
+        engine_ident == 0 && !self.opens_counts(&0) && self.shows_counts() && other_record()
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-980
     /// Whether NCBI's formatter reads the query's and the subject's letters for a row of this field
     /// list (`CAlnVec::GetWholeAlnSeqString`) in psiblast, whose formatter fetches sequences
@@ -2343,6 +2359,21 @@ pub struct TabularHsp<'a> {
     pub ops: &'a [GapEditOp],
     /// `qcovhsp` (the integer of NCBI's `hsp_percent_coverage`).
     pub qcovhsp: i32,
+}
+
+impl TabularHsp<'_> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+    /// The row where NCBI's alignment block stays closed ([`TabularSpec::keeps_engine_count`]):
+    /// the engine's count, the frames 0 of `x_ResetFields`, no rows read.
+    pub(crate) fn closed(self) -> Self {
+        Self {
+            num_ident: self.engine_ident,
+            q_frame: 0,
+            s_frame: 0,
+            rows: None,
+            ..self
+        }
+    }
 }
 
 impl TabularHsp<'_> {

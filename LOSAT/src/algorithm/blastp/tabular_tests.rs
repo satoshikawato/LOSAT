@@ -88,6 +88,27 @@ fn report_as(
     hit_lists: &[Option<BlastpHitList>],
     engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
 ) -> (String, String) {
+    let of_apps = (app, formatter_app);
+    report_held(
+        number,
+        fields,
+        of_apps,
+        hit_lists,
+        engine_counts,
+        &|_, _| false,
+    )
+}
+
+/// `report_as` of a call whose reports read another record's letters for the subjects that
+/// `other_letters` names (`BlastpTabular::other_letters`).
+fn report_held(
+    number: i32,
+    fields: &str,
+    (app, formatter_app): (BlastpApp, BlastpApp),
+    hit_lists: &[Option<BlastpHitList>],
+    engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
+    other_letters: &dyn Fn(usize, usize) -> bool,
+) -> (String, String) {
     let format = ReportFormat::from_number(number).unwrap();
     let spec = TabularSpec::of_app(
         format,
@@ -132,6 +153,7 @@ fn report_as(
         taxdb_found: false,
         names: None,
         engine_counts,
+        other_letters,
         query_other_coding: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -277,6 +299,7 @@ fn a_domain_sections_messages_name_deltablast() {
             taxdb_found: true,
             names: Some(&names),
             engine_counts: &counts,
+            other_letters: &|_, _| false,
             query_other_coding: None,
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -442,6 +465,41 @@ fn phi_blasts_nident_alone_is_its_count() {
     assert_eq!(out, "q1\ts1\t38\n");
     let (out, _) = report(6, fields, BlastpApp::Psiblast, &lists);
     assert_eq!(out, "q1\ts1\t38\n");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-910
+// `nident` alone where Seq-ids meet: the reports read another record's letters for the second
+// subject (a holder's or a found query's), whose count is not the hit's. With the engine's count
+// of 0 its row keeps that 0 and the frames 0, as NCBI 2.17.0 prints them (rows
+// `db.hr2.ps.phi.ng.6n` and `db.hr2.ps.phi.x7.6n`), and the first subject's shows its count
+// (`TabularSpec::keeps_engine_count`); with identities both show the rows' count.
+#[test]
+fn nident_alone_counts_no_other_records_letters() {
+    use crate::algorithm::blastp::seqalign::EngineCounts;
+    let lists = [
+        Some(hit_list(
+            vec![
+                vec![hit((1, 40), (1, 40), 0)],
+                vec![hit((5, 14), (5, 14), 1)],
+            ],
+            2,
+        )),
+        None,
+    ];
+    let table = |fields: &str, phi: bool| {
+        let apps = (BlastpApp::Psiblast, BlastpApp::Psiblast);
+        let counts = EngineCounts::of_call(phi);
+        report_held(6, fields, apps, &lists, &counts, &|q_idx, s_idx| {
+            (q_idx, s_idx) == (0, 1)
+        })
+        .0
+    };
+    let alone = "sseqid nident frames";
+    assert_eq!(table(alone, true), "s1\t38\t1/1\ns2\t0\t0/0\n");
+    assert_eq!(table(alone, false), "s1\t38\t1/1\ns2\t8\t1/1\n");
+    // Another field of the alignment opens NCBI's block: the counts of the letters shown.
+    let opened = "sseqid nident frames length";
+    assert_eq!(table(opened, true), "s1\t38\t1/1\t40\ns2\t8\t1/1\t10\n");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898

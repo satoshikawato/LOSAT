@@ -2464,6 +2464,7 @@ pub(super) fn write_custom_tabular(
         },
         names: names.as_ref(),
         engine_counts,
+        other_letters: &|q_idx, s_idx| view.held.subject(q_idx, s_idx).is_some(),
         query_other_coding: args
             .psi_search
             .as_ref()

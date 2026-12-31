@@ -4039,6 +4039,10 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+    // The count is of the holder's letters, not of the subject's own (4 of `MKVLW`'s 5 differ):
+    // the subjects that the recount read so are those that the custom tables ask for
+    // (`tabular::BlastpTabular::other_letters`, `TabularSpec::keeps_engine_count`).
+    assert!(held.subject(0, 0).is_some() && held.subject(0, 1).is_none());
 }
 
 // The holders' letters reach as far as every reader of an HSP reads them

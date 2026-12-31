@@ -100,6 +100,10 @@ pub(super) struct BlastpTabular<'a> {
     /// (`recount_shown_identities`): NCBI's formatter reads the subject for `nident` alone on the
     /// Seq-align's count (`TabularSpec::opens_counts`).
     pub engine_counts: &'a super::seqalign::EngineCounts,
+    /// Whether the reports of the call's query read another record's letters for the subject of an
+    /// HSP (the call's query and the subject index or rank; a holder's or a found query's,
+    /// `blast_engine::report_prep::HeldLetters::subject`): `TabularSpec::keeps_engine_count`.
+    pub other_letters: &'a dyn Fn(usize, usize) -> bool,
     /// The query's molecule is `other` (`PsiSearch::query_other_coding`): the first row that reads
     /// the query's letters ends the run (`report::tabular::query_sequence_end`).
     pub query_other_coding: Option<i32>,
@@ -1684,7 +1688,12 @@ fn write_tabular_rows<const RPS: bool>(
                     None => None,
                 };
                 row_index += 1;
-                let row = tabular_hsp(hsp, seqalign_num_ident, qcovhsp, rows);
+                let mut row = tabular_hsp(hsp, seqalign_num_ident, qcovhsp, rows);
+                if spec.keeps_engine_count(seqalign_num_ident, || {
+                    (tab.other_letters)(hsp.q_idx as usize, hsp.s_idx as usize)
+                }) {
+                    row = row.closed();
+                }
                 // One printed row is one HSP; the probe marks it without changing it.
                 if let Some(probe) = probe.as_deref_mut() {
                     writer.flush()?;

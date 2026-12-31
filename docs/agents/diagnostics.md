@@ -811,7 +811,9 @@ What runs per target:
   the ErfC emulation (`DEKKER`, graduated); everything else is the same Rust as on x86_64
   without AVX2.
 - aarch64: the NEON X-drop DP (blastn's score-only kernel `DPNTSO`, the two-register `DPNEON2` kernels, the
-  `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the lookup fill in batches (`LOSAT_X_MBFILL`) as on wasm32;
+  `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the megablast lookup fill with the prefetch
+  instruction (`LOSAT_X_MBFILL`) and every other cache hint of x86_64 (`utils/x_hint.rs`), but not the hint of blastp's
+  diagonal entries;
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
   the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units and of
   blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and
@@ -822,7 +824,8 @@ What runs per target:
   everything else as on wasm32.
 - Any other target: no vector X-drop DP is compiled (the scalar port runs), the codons of packed subjects come eight at a
   time from one word, the Newton lanes stay four wide, and the scan on presence bytes runs its plain loops, for sparse
-  tables only (big-endian aarch64 too); otherwise as on aarch64.
+  tables only (big-endian aarch64 too); there is no cache hint, and the megablast lookup fill runs in batches as on
+  wasm32 (neither holds for big-endian aarch64, which has both as aarch64 does); otherwise as on aarch64.
 - One thread (`-num_threads 1`, a build without the `parallel` feature, wasm32 without
   `wasm-threads`): the scheduling switches (`AHEAD`, `GREEDYSPEC`, `PAIRPAR` for
   blastn/megablast, `BXPAR`,
@@ -1369,7 +1372,7 @@ Same values, faster computation:
   arena per table (`tblastx/lookup/backbone.rs`, all four protein programs); the `Vec` chain went.
 - MBDELAY, MBBATCH (graduated 2026-10-22; no variables; class platform, the names stay in
   `GRADUATED` for the reach table) megablast lookup construction touches (prefetches) hash cells
-  ahead; same update order. The rule is the CPU: x86_64 prefetches each word's cell and applies the
+  ahead; same update order. The rule is the CPU: x86_64 and aarch64 (since perf/spd-arm-hints) prefetch each word's cell and apply the
   update 16 words later (`MBDELAY`); every other target collects batches of 64 words, reads their
   cells in one loop, then applies the updates (`MBBATCH`, built-in 64, `X_MB_BATCH`). Both run in
   `x_fill_mb_queued` (`blastn/lookup.rs`), which one-thread builds reach only with `LOSAT_X_MBFILL=0` or database word
@@ -2018,8 +2021,7 @@ Rebuilding less:
   (+0.39 %; with `MALLOC_MMAP_THRESHOLD_` fixed equal: glibc raises its mmap threshold when the kept buffer is freed at
   the end of the stage instead of after the first block), mlst -0.9 MiB, the others equal within the runs' spread.
   Every pooled buffer is written before it is read (zeroed and read into, or BLASTNA letters written whole), so values
-  and order never change; it only chooses where the bytes live and when they are freed. Not mapped: the merge of the
-  folded strips (`x_pair_seed_part.rs`) and the per-query sorts of `LOSAT_X_QGROUPPAR`. With other allocators (macOS,
+  and order never change; it only chooses where the bytes live and when they are freed. Not mapped: the per-query sorts of `LOSAT_X_QGROUPPAR`. With other allocators (macOS,
   Windows, musl, Wasm) and on 32 bits (glibc's ceiling is 512 KiB there) the capacities are those of `Vec` and nothing
   is pooled. No shadow (allocation only). Tests: the unit tests of `utils/x_mapped.rs` (capacities, the sort against
   `sort_by` for 0-200,003 elements and runs of 4, the pools' lending and idle bound); the gate runs every BLASTN
@@ -2851,7 +2853,8 @@ Rebuilding less:
   the context check and the ungapped extension to the reference's code; the context of a candidate comes from a
   two-level table (a coarse table of at most 16,384 entries and a walk over the frame bases) instead of the
   binary search; the diagonal entry of a later hit of the cell is prefetched 16 hits
-  ahead. Every two-hit blastp search runs it (`-window_size 0` keeps the offset-pair buffer of
+  ahead on x86_64 (not on aarch64, where the hint cost 1 to 3 % of the time on Neoverse N2 and V3: `X_DIAG_HINT`).
+  Every two-hit blastp search runs it (`-window_size 0` keeps the offset-pair buffer of
   `blastp_for_each_offset_pair`, NCBI's one-hit word finder). Measured 2026-10-13 on the workstation
   (OrthoFinder-style job,
   fly x human, every 10th protein, one thread, medians of 6 rotating rounds under load): 51.4 s -> 34.2 s,
@@ -4869,7 +4872,7 @@ Scheduling (each value computed by one thread with the original function; order 
   runs and 4 MiB of bits, where 3-byte chains (`LOSAT_X_MB24`) take 48 MiB and 3 bytes a position.
   `LOSAT/tests/blastn_mb_csr.rs` checks both sides of the rule on whole searches, and the `megablast-csr` case of
   `LOSAT/tests/check_wasm_threading.py` (nightly, release readiness) one above it in WebAssembly.
-- `LOSAT_X_MBHITPF=1` (BLASTN, every task, x86_64, the loop over the offset pairs of `search_query_batch`, not the seed
+- `LOSAT_X_MBHITPF=1` (BLASTN, every task, x86_64 and aarch64, the loop over the offset pairs of `search_query_batch`, not the seed
   stage of `LOSAT_X_PAIRPAR`; speed; in the strict set from the pull request that added it, 2026-10-30 (perf/mb-csr12): on unless it is `0`) prefetches the query line of
   the hit 16 places on (`x_mb_hit_prefetch`, `X_HIT_AHEAD`). A hit's first extension reads the query at a place its
   lookup cell chose, which took about 20 % of the cycles of draft200 x one volume of ref_prok_rep_genomes at one thread.
@@ -4889,10 +4892,12 @@ Scheduling (each value computed by one thread with the original function; order 
   table built off a pool of two threads or more (PAIRPAR's pool fill takes the others), without database word counts
   (`limit_lookup`, which the command line does not offer). wasm32 has no prefetch instruction, so there the queue is a
   batch (since 2026-10-24, perf/mb-fill-wasm): 64 words are collected, their cells read in one loop (the cache misses
-  overlap), then the words applied in order, as the queued loop's `Batch` queue does; aarch64 takes that batch too since
-  2026-12-29 (Linux arm64, Neoverse-N2, one core, 9 rounds, `perf stat` cycles, same output and max RSS: megablast of
-  Sakai against EDL933 x0.925, 0.749 -> 0.704 s; blastn of the same, whose table is another, x0.997). R10 (line R, megablast Sakai x MG1655 at one thread): the queued loop spent 0.190 s, about 87
-  instructions and 42 cycles a word, on 10.9 M words (NCBI 45.5 cycles); the loop shape of R10's probe (a closure and a
+  overlap), then the words applied in order, as the queued loop's `Batch` queue does; aarch64 took that batch from
+  2026-12-29 on and takes the prefetch since perf/spd-arm-hints (Linux arm64, one core, wall against dev 0c0bd23bd4 with
+  every hint of that change, the same reports: megablast of Sakai x EDL933 x0.87-0.89 on Neoverse N2, x0.87 on V3;
+  dc-megablast x0.79-0.85 and x0.80; blastn x0.71-0.75 and x0.89).
+  R10 (line R, megablast Sakai x MG1655 at one thread): the queued loop spent 0.190 s, about 87 instructions
+  and 42 cycles a word, on 10.9 M words (NCBI 45.5 cycles); the loop shape of R10's probe (a closure and a
   queue 32 deep) gained 11 ms, and a branch-free update of the presence bit and helper counter lost here as in R10
   (megablast of the cDNAs below x1.004: about 21 more instructions a word for few saved misses).
   Measured 2026-10-23 on the workstation (node 1, one pinned core, HT sibling idle, warmed 3 s; 5 rounds, the arm order
@@ -5472,7 +5477,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_PAIRPARDISC` and of its diagonal-array stage, and the reference scan (one thread with `LOSAT_X_BNDCONE=0`, `-db` with
   subjects searched by several threads, and the cases outside those stages) put the words through a FIFO
   of 32 words that prefetches each word's `offsets` element on entry and the first and last cache line of
-  its run 16 words later (x86_64; elsewhere the FIFO only delays the words); the words, pairs and their
+  its run 16 words later (x86_64 and aarch64; on wasm32 loads bring them in, 8 words together; elsewhere the FIFO only
+  delays the words); the words, pairs and their
   order are the chain walk's. The masked-word test of `s_TypeOfWord` (`contains_hit`) searches the run.
   The `[TIMING] disc_lookup_build` interval includes the CSR builds (in `loop` or `pool_fill` of
   `disc_lookup_split`; its phase times count the chain fills only), and `[TIMING] disc_lookup_csr:
@@ -5575,7 +5581,7 @@ Scheduling (each value computed by one thread with the original function; order 
   once: two 128-bit compares on x86_64 and on wasm32 with simd128), a home bucket from the diagonal's
   Fibonacci hash, a stash for a full home bucket, and the buckets doubled when the
   stash is full while they are fewer than twice the entries (keeping the live entries); the fold brings in
-  the home bucket of the seed 8 places ahead (x86_64 `prefetcht0`). Each partition folds into its own map,
+  the home bucket of the seed 8 places ahead (x86_64 and aarch64, `utils/x_hint.rs`). Each partition folds into its own map,
   so the partitioned stage no longer copies the stage's table into every partition at its start nor writes
   the partitions' chains back at its merge (the hits only); without partitions the owner keeps one map.
   The maps live in the subject scratch from chunk to chunk: NCBI moves the hash offset past every level of
@@ -5635,7 +5641,7 @@ Scheduling (each value computed by one thread with the original function; order 
   entry 16 places ahead but not the `qs` line. Now the owner (`x_disc_lookup_par::csr_on_pool_steps`) also reads the
   `offsets` element of the entry 8 places ahead and brings in the `qs` line it points to. The entries are placed in
   the same order at the same places; the value read ahead only chooses which line is brought in (x86_64
-  `prefetcht0`; elsewhere nothing is brought in). Its sides are DCSEEDLEAN's pooled build's: the serial build (one
+  and aarch64, `utils/x_hint.rs`; elsewhere nothing is brought in). Its sides are DCSEEDLEAN's pooled build's: the serial build (one
   thread) and `csr_on_pool` (`LOSAT_X_DCSEEDLEAN=0`) place as before. `[TIMING] disc_lookup_csr: ... qs_ahead=`
   counts the builds that took it. The unit tests `csr_on_a_pool_lists_the_chains` (2, 3 and 5 threads, chunks of 1 to
   524,288 positions) and `csr_on_a_pool_at_every_short_length` (0 to 40 words, one letter repeated or random) build
@@ -6492,8 +6498,11 @@ Scheduling (each value computed by one thread with the original function; order 
   stage is ordered strip by strip: a partition's keys ascend (it folds the strips in order and a strip's seeds of the partition in their scan order, the
   counting sort of the strip being stable; one hit per seed at most) and a key is (strip, position in the strip's scan
   order), so the hits of strip i are one run per partition after those of the strips before i; each strip's runs are
-  gathered and its few hits sorted (`hits_of_strips`). The strips are cut into `MERGE_RANGES_PER_THREAD` (2) ranges per
-  thread of the pool, which the pool orders side by side (`rayon::scope`); a range starts each partition's cursor at its
+  gathered and its few hits sorted (`hits_of_strips`). The strips are cut into ranges of equal strip
+  counts, `MERGE_RANGES_PER_THREAD` (2) per thread of the pool or one per `MERGE_BACK` (4,096) hits where that is more,
+  and a range with more than twice the mean hits is cut again (`range_bounds`). One job per thread of the pool takes them in order (`rayon::scope`), and
+  the pages of the partitions' lists go back when every range before a point has ended (`RangesRead`, only where the
+  lists are mapped, LOSAT_X_BNMAPPED); a range starts each partition's cursor at its
   first key of the range (binary search) and writes its hits into its own slice of the list's spare capacity, after the
   hits of the ranges before it. A stage of one strip, or off a pool, is ordered on the owner's thread, the strips in turn
   (`hits_by_strips_here`). The order is the sort's (keys are unique), so the hits, and everything made from them, are the
@@ -6542,8 +6551,8 @@ Scheduling (each value computed by one thread with the original function; order 
   of the 31,168 cDNAs (both loops): 25 stages, none above 511; of 1,775: 0 and 198. No stage had 2,048 to 6,080 hits.
   Ordering time at 16 threads, the pool's strip order against the sort: 185 / 481 ms (31,168 cDNAs, slots), 62 / 315
   (batch loop), 42 / 74 (5,000), 4.5 / 44.5 (blastn-short); the same strip order on the owner's thread alone took 0.7-0.8
-  of the sort, so the large stages need the pool. On the small stages the pool's start (`MERGE_RANGES_PER_THREAD` jobs
-  per thread) cost 0.03-0.1 ms per stage more than the sort (dc-megablast of the 31,168 cDNAs 1.7 / 0.8 ms over its 27
+  of the sort, so the large stages need the pool. On the small stages the pool's start (then `MERGE_RANGES_PER_THREAD`
+  jobs per thread) cost 0.03-0.1 ms per stage more than the sort (dc-megablast of the 31,168 cDNAs 1.7 / 0.8 ms over its 27
   stages, `-db` 2.4 / 0.8, megablast in the batch loop 1.6 / 0.5 over 25), at most 0.1 % of the run, and about 5 us per
   stage at 4 threads, the same as the sort: the crossover moves with the threads and the pool's state, so a bound on the
   hit count alone has no measured value. Speed (workstation node 1 booked through its FIFO, 16 physical cores with the
@@ -6894,7 +6903,7 @@ Scheduling (each value computed by one thread with the original function; order 
   where PAIRPAR's units split each subject over the pool, x1.009 (3/8; 8 rounds at load 41-48, pair
   ratios 0.79-1.19).
 - `LOSAT_X_TBXPREFETCH=1536` (TBLASTX, speed; a value switch, in the strict set since 2026-10-18
-  from the pull request that added it, on by default; x86-64 only) the unit scan of
+  from the pull request that added it, on by default; x86-64, and aarch64 since perf/spd-arm-hints) the unit scan of
   PAIRPAR (`scan_unit` in `tblastx/x_pair_par.rs`) prefetches, for each hit of a
   `scansub` batch, the diagonal cell of the hit 16 entries ahead, for the subjects where one unit's
   diagonal table (4 bytes per cell: the query group's span plus the subject chunk) has at least the
@@ -6921,6 +6930,10 @@ Scheduling (each value computed by one thread with the original function; order 
     8; Sakai's first 0.6 Mb x MG1655's first 2.0 Mb at 8 threads x0.981 (2.77 -> 2.71 s); Sakai x
     MG1655 at 8 threads (4 rounds, other sessions raised the load to 3-17 during the runs) 142.0 ->
     143.2 s, within the spread of the rounds (129-200 / 137-151 s; CPU time 968 -> 921 s).
+  - Linux arm64 runners (2026-12-31, one core, 5 or 6 rounds, wall against dev 0c0bd23bd4, which gave no hint there):
+    AP027131 x AP027133 x0.85-0.88 on Neoverse N2 and x0.99-1.00 on V3, AP027131 (code 4) x EDL933 x0.83-0.85 and x1.00.
+    32 entries ahead took x0.81-0.85 and x0.79-0.82 on N2, but x1.01-1.02 and x1.02 on V3; 64 was no faster on N2 and slower
+    on V3: the distance stays 16.
   - Again after `LOSAT_X_TBXSCANBF` joined the default set (origin/dev 9e05b829 with this change,
     built-in 1,536 KiB, workstation, `=0` against the default): AP027131 x AP027133 (1.65 MiB, now
     above the built-in) x0.968 at one thread (11.30 -> 10.94 s) and x0.978 at 8; Sakai x MG1655 at 8
@@ -8672,7 +8685,7 @@ Scheduling (each value computed by one thread with the original function; order 
   allocates nothing). Wasm (the serial WASI command, one Node process, arms `=1`, `=0` and `=1` again, a
   warm-up and 6 rounds): AP027131 x AP027133 x0.974 (9.18 against 9.43 s; the second `=1` arm x0.975).
 - `LOSAT_X_TBXEXTBATCH=256` (TBLASTX, speed; a value switch, in the strict set from the pull request
-  that added it, 2026-10-18; x86-64 only; `=0` turns it off) the unit scan of the unit path
+  that added it, 2026-10-18; x86-64, and aarch64 since perf/spd-arm-hints; `=0` turns it off) the unit scan of the unit path
   (`tblastx/x_tbx_extbatch.rs`, exactness argument in its header) holds back the two-hit extensions of
   the subjects where one unit's query-group span (the letters of the query frames the unit's hits fall
   in) has at least the switch's number of Ki letters (2 to 4,194,304; built-in 256; `=2` every unit of
@@ -8703,6 +8716,9 @@ Scheduling (each value computed by one thread with the original function; order 
   the span that lost and the first that gained. An 8 x i32 AVX2 lane kernel for the batch (the
   walks of 8 extensions side by side) was built and measured, and lost to this scalar resolution on
   every case (branch `exp/a5-lanes-kernel`; v4-A DESIGN_A5 §4.2).
+  Linux arm64 runners (2026-12-31, one core, wall against dev 0c0bd23bd4, with the hint of `LOSAT_X_TBXPREFETCH`; in
+  brackets the same with this switch at `0`): 0.9 Mb of Sakai x AP027133 x0.74-0.76 (x0.81-0.82) on Neoverse N2 and
+  x0.93-0.94 (x0.98) on V3; 3.6 Mb of Sakai x 40 kb of AP027133 x0.83-0.85 (x0.89-0.93) on N2.
 - `LOSAT_X_TBXQSLICE=1` (TBLASTX, speed; a value switch, in the strict set from the pull request that
   added it, 2026-10-19; x86-64 only; `=0` turns it off) the unit scan of the unit path
   (`tblastx/x_tbx_qslice.rs`, rule and exactness argument in its header) cuts a long query group into

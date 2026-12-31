@@ -14,6 +14,8 @@
 // in a file (`checkManifest`, `BlockChecks`): a rule is there only where a run that breaks it could not be shown, so that
 // what a session holds can be saved, and what is saved opens.
 import {
+  ARCHIVE_STREAM,
+  CUSTOM_OUTPUT,
   isMessagePlace,
   isOutputPlace,
   isPrintedKind,
@@ -25,12 +27,13 @@ import {
   type ProgramId,
   type RunFileOption,
   type RunOutput,
+  type StoredOutput,
 } from 'losat/domain';
 import { buildArgv } from './argv';
 import { isCountsMadeMeta, parseTaxid, type CountsOrigin } from './counts';
 import { MAX_FASTA_BYTES } from './dataset';
 import { PROGRAMS } from './programs';
-import type { DatabaseSnapshot, InputPart, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunRecord, RunSnapshot } from './run';
+import type { DatabaseSnapshot, InputPart, NamedFileSnapshot, OptionFileSnapshot, QueryFileSnapshot, RunRecord, RunSnapshot, SuppliedInputs } from './run';
 import { shown } from './settings-file';
 
 export const SESSION_CONTAINER = 'LOSAT-WEB-SESSION';
@@ -52,12 +55,12 @@ export type SessionStream = (typeof SESSION_STREAMS)[number];
 const REQUIRED_STREAMS: readonly SessionStream[] = ['out0', 'out6', 'out7', 'hits', 'scores', 'diagnostics'];
 const OPTIONAL_STREAMS: readonly SessionStream[] = ['outcustom', 'arch'];
 export type SessionBlocks = Readonly<Record<'out0' | 'out6' | 'out7' | 'hits' | 'scores' | 'diagnostics', number> & Partial<Record<'outcustom' | 'arch', number>>>;
-/** The block of each output of a run (`FailedOutput.output`). */
-const OUTPUT_STREAM: Readonly<Record<RunOutput, SessionStream>> = { 0: 'out0', 6: 'out6', 7: 'out7', 4: 'outcustom' };
+/** The block of each output that a run stores as a file; the Data worker names its own blocks so too. */
+export const OUTPUT_BLOCKS = Object.freeze({ 0: 'out0', 6: 'out6', 7: 'out7', [CUSTOM_OUTPUT]: 'outcustom', [ARCHIVE_STREAM]: 'arch' } as const satisfies Record<StoredOutput, SessionStream>);
 
 /**
- * What a session file may hold: what the browser or a search cannot have more of. How much an opened file takes of the page's
- * memory is asked before its first block (`openSession`), since it depends on the browser.
+ * What a session file may hold: what the browser or a search cannot have more of. What an opened file takes of the page's
+ * memory has no limit here: the browser gives it before the first block, or the file is refused (`SessionParts`).
  */
 export interface SessionLimits {
   /**
@@ -126,7 +129,7 @@ export interface SessionInput {
 }
 
 /** A database of a run: DatabaseSnapshot without the number of the run that made it, which the file does not hold. */
-export type SessionDatabase = Omit<DatabaseSnapshot, 'madeBy' | 'files'> & {
+export type SessionDatabase = Omit<DatabaseSnapshot, 'madeBy' | 'notHeld' | 'files'> & {
   /** The 1-based position of the list of its files in `databaseFiles`. */
   readonly files: number;
 };
@@ -195,6 +198,7 @@ export interface SessionRun
   /** `held`: the file has its bytes (block `conffile` of the run), as the session keeps them for the formats made of the run. */
   readonly conffile?: NamedFileSnapshot & { readonly held: boolean };
   readonly strategy?: NamedFileSnapshot;
+  readonly supplied?: SuppliedInputs;
   readonly record: SessionRunRecord;
   readonly result: SessionResult;
   /** Bytes of each stored stream of the run. */
@@ -406,25 +410,32 @@ function checkRun(f: Fields, value: unknown, where: string, shared: SharedLists)
     value,
     where,
     ['number', 'program', 'argv', 'requestedThreads', 'queuedAt', 'query', 'subject', 'record', 'result', 'blocks', 'files'],
-    ['task', 'title', 'dryRun', 'prints', 'group', 'queryFile', 'database', 'filteringDb', 'windowMasker', 'optionFiles', 'conffile', 'strategy', 'printed', 'madeOutputs'],
+    ['task', 'title', 'dryRun', 'prints', 'group', 'queryFile', 'database', 'filteringDb', 'windowMasker', 'optionFiles', 'conffile', 'strategy', 'supplied', 'printed', 'madeOutputs'],
   );
   const at = (key: string) => `${where}.${key}`;
   const program = f.oneOf(run.program, at('program'), PROGRAM_IDS);
   const argv = f.list(run.argv, at('argv'), f.word);
-  const query = checkInput(f, run.query, at('query'), 'query', program, shared);
-  const subject = checkInput(f, run.subject, at('subject'), 'subject', program, shared);
+  const strategy = f.optional(run, where, 'strategy', (v, w) => checkNamedFile(f, v, w));
+  const supplied = f.optional(run, where, 'supplied', (v, w) => checkSupplied(f, v, w));
+  const { roles, program: reads } = supplied.supplied ?? { roles: [], program };
+  if (supplied.supplied !== undefined && (strategy.strategy === undefined || Object.hasOwn(run, 'prints') || (roles.includes('query') && Object.hasOwn(run, 'queryFile')))) {
+    f.fail(at('supplied'), 'is given for a run that took no such input from a search strategy file');
+  }
+  const inputOf = (role: InputRole) => checkInput(f, run[role], at(role), role, reads, shared);
+  const [query, subject] = [inputOf('query'), inputOf('subject')];
   const queryFile = f.optional(run, where, 'queryFile', (v, w): QueryFileSnapshot => {
     const file = checkOptionFile(f, v, w);
     return { ...file, flag: f.oneOf(file.flag, `${w}.flag`, ['-in_pssm', '-in_msa'] as const) };
   }).queryFile;
   const database = f.optional(run, where, 'database', (v, w) => checkDatabase(f, v, w, shared)).database;
-  // The run's command, Edit Search and the names of its files read the first words of its argv by their places.
+  // The run's command, Edit Search and the names of its files read the first words of its argv (`argvParts`).
   let layout: readonly string[] = [];
   try {
     layout = buildArgv({
       program,
       ...(queryFile === undefined ? { queryName: query.name } : { queryFile }),
       ...(database === undefined ? { subjectName: subject.name } : { databaseName: database.name }),
+      supplied: roles,
       parameters: [],
     });
   } catch {
@@ -472,7 +483,8 @@ function checkRun(f: Fields, value: unknown, where: string, shared: SharedLists)
       const { held, ...file } = f.object(v, w, ['name', 'fileName', 'size', 'sha256', 'held']);
       return { ...checkNamedFile(f, file, w), held: f.boolean(held, `${w}.held`) };
     }),
-    ...f.optional(run, where, 'strategy', (v, w) => checkNamedFile(f, v, w)),
+    ...strategy,
+    ...supplied,
     record: checkRecord(f, run.record, at('record'), tables, { query: recordsOf(query), subject: recordsOf(subject) }),
     result: checkResult(f, run.result, at('result'), checkedBlocks),
     blocks: checkedBlocks,
@@ -522,7 +534,7 @@ function checkResult(f: Fields, value: unknown, where: string, blocks: SessionBl
     const output = f.oneOf<RunOutput>(item.output, `${w}.output`, [0, 4, 6, 7]);
     if (seen.has(output)) f.fail(`${w}.output`, `is ${output} a second time`);
     seen.add(output);
-    if (blocks[OUTPUT_STREAM[output]] !== 0) f.fail(`${w}.output`, `is ${output}, but the run has no empty block "${OUTPUT_STREAM[output]}"`);
+    if (blocks[OUTPUT_BLOCKS[output]] !== 0) f.fail(`${w}.output`, `is ${output}, but the run has no empty block "${OUTPUT_BLOCKS[output]}"`);
     return { output, error: f.place(item.error, `${w}.error`) };
   });
   const lost = f.optional(result, where, 'archiveLost', (v, w): NonNullable<SessionResult['archiveLost']> => {
@@ -689,6 +701,22 @@ function keysTable(f: Fields, value: unknown, where: string, tables: readonly Se
   return at;
 }
 
+/** What the run's search strategy file supplied (`RunSnapshot.supplied`). */
+function checkSupplied(f: Fields, value: unknown, where: string): SuppliedInputs {
+  const { roles, program, ...range } = f.object(value, where, ['roles', 'program'], ['queryRange']);
+  const given = f.list(roles, `${where}.roles`, (v, w) => f.oneOf(v, w, ['query', 'subject'] as const));
+  if (new Set(given).size !== given.length) f.fail(`${where}.roles`, 'names an input twice');
+  if (range.queryRange !== undefined && !given.includes('query')) f.fail(`${where}.queryRange`, 'is given for a query that is not of the file');
+  return {
+    roles: given,
+    program: f.oneOf(program, `${where}.program`, PROGRAM_IDS),
+    ...f.optional(range, where, 'queryRange', (v, w) => {
+      const letters = f.object(v, w, ['from'], ['to']);
+      return { from: f.positive(letters.from, `${w}.from`), to: letters.to === undefined ? undefined : f.positive(letters.to, `${w}.to`) };
+    }),
+  };
+}
+
 function checkInput(f: Fields, value: unknown, where: string, inputRole: InputRole, program: ProgramId, { inputs, tables }: SharedLists): SessionInput {
   const input = f.object(value, where, ['name', 'text', 'records'], ['plainName', 'reader', 'assembled', 'from']);
   const records = keysTable(f, input.records, `${where}.records`, tables);
@@ -795,6 +823,12 @@ export function runBlocks(run: SessionRun, position: number): readonly PlacedBlo
   ];
 }
 
+/** The blocks of a file after its manifest, in the file's order. */
+export const sessionBlocks = (manifest: SessionManifest): readonly PlacedBlock[] => [...sharedBlocks(manifest), ...manifest.runs.flatMap((run, k) => runBlocks(run, k + 1))];
+
+/** The bytes of these blocks: what a file holds before gzip, but for its manifest. */
+export const sessionBytes = (manifest: SessionManifest): number => sessionBlocks(manifest).reduce((sum, { length }) => sum + length, 0);
+
 /** The most bytes of a block that the writer asks for at once. */
 export const SESSION_READ_BYTES = 1024 * 1024;
 
@@ -818,7 +852,7 @@ export async function* writeSession(
   yield text.encode(`${SESSION_CONTAINER} ${SESSION_CONTAINER_VERSION}\n${MANIFEST_BLOCK} ${lists.length}\n`);
   yield lists;
   yield lineEnd;
-  for (const block of [...sharedBlocks(checked), ...checked.runs.flatMap((run, k) => runBlocks(run, k + 1))]) {
+  for (const block of sessionBlocks(checked)) {
     yield text.encode(`${block.name} ${block.length}\n`);
     for (let start = 0; start < block.length; start += SESSION_READ_BYTES) {
       const end = Math.min(block.length, start + SESSION_READ_BYTES);

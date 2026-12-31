@@ -15,7 +15,8 @@ export interface RegistryFile {
 
 /**
  * The search strategy file of `-import_search_strategy` (`file_begin` kind 3): the file, under the name that the argv
- * gives. The engine's import reads it in each `validate`, `register_inputs` and `run` of the argv, as the command line does.
+ * gives. The engine's import reads it in each `validate`, `register_inputs`, `strategy` and `run` of the argv, as the command
+ * line does.
  */
 export interface StrategyFile {
   readonly name: string;

@@ -16,7 +16,7 @@ import { seqdbNames } from '../domain/list-flags';
 import { describedSections, normalizeBooleanDefault, type FieldValue, type FormValues } from '../domain/parameters';
 import { programById, querySourcesOf, sequenceKind } from '../domain/programs';
 import type { RegionText } from '../domain/region';
-import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
+import type { DatabaseSnapshot, NamedFileSnapshot, RunSnapshot } from '../domain/run';
 import { isRunDatabase, isRunOrigin } from '../domain/run-file';
 import type { CountsOrigin } from '../domain/counts';
 import { cutText, readOptions, type ArgvOption, type SearchSettings } from '../domain/settings-file';
@@ -25,9 +25,11 @@ import type { ApplyOptions, DatabasePickDraft, DraftState, QuerySource, RunInput
 
 const FILE_QUERY: Readonly<Record<string, Exclude<QuerySource, 'fasta'>>> = { '-in_pssm': 'pssm', '-in_msa': 'msa' };
 const CHOOSE_FILE = 'choose the file';
+/** The same of a file whose name is another than the one that the option gives (`NamedFileSnapshot`). */
+const chooseFileOf = (of: NamedFileSnapshot | undefined): string => (of === undefined || of.fileName === of.name ? CHOOSE_FILE : `${CHOOSE_FILE} ${cutText(of.fileName)}`);
 const CHOOSE_DATABASE = 'choose the database';
 /** Of a taxonomy ID: the browser keeps no counts for it any more, or others than those that the run read. */
-const countsGone = ({ number }: RunSnapshot): string => `the counts of Run ${number} are no longer kept`;
+const countsGone = ({ number }: RunSnapshot): string => `this browser does not have the counts of Run ${number}`;
 const MSA_MASTER = '-msa_master_idx';
 const MSA_IGNORE = '-ignore_msa_master';
 /** The options that every program reads and the engine's `describe` does not list, and whether they take a value. */
@@ -59,7 +61,7 @@ export interface SettingsPlan {
   readonly filterFilesAsked: Readonly<Record<string, string>>;
   readonly regions: Readonly<Partial<Record<InputRole, RegionText>>>;
   readonly notApplied: readonly LeftOut[];
-  /** The roles of the run whose PSSM, alignment or database the form does not hold. */
+  /** The roles of the run whose PSSM, alignment or database (or FASTA, where a session file only names it) the form does not hold. */
   readonly missing: readonly InputRole[];
 }
 
@@ -94,7 +96,7 @@ export function planSettings(
 ): SettingsPlan {
   const { run, inputs, maxThreads, downloading } = options;
   /** The reasons that end once the form has a file, a database or an ID for the option (`LeftOut.toChoose`). */
-  const toChoose = [CHOOSE_FILE, CHOOSE_DATABASE, ...(run === undefined ? [] : [countsGone(run)])];
+  const toChoose = [CHOOSE_FILE, chooseFileOf(run?.conffile), chooseFileOf(run?.strategy), CHOOSE_DATABASE, ...(run === undefined ? [] : [countsGone(run)])];
   const program = programById(settings.program);
   const grammar = new Map(description.parameters.map((parameter) => [parameter.flag, parameter.takesValue]));
   const takesValue = (flag: string) => grammar.get(flag) ?? UNDESCRIBED[flag];
@@ -231,12 +233,12 @@ export function planSettings(
     if (flag === CONFFILE_FLAG && !holds(state.conffiles[state.program], run?.conffile, namesInExtra(state, flag, text))) {
       extra.push(...words);
       asksConffile = true;
-      return CHOOSE_FILE;
+      return chooseFileOf(run?.conffile);
     }
     if (flag === STRATEGY_FLAG && grammar.has(flag) && !holds(state.strategies[state.program], run?.strategy, namesInExtra(state, flag, text))) {
       extra.push(...words);
       asksStrategy = true;
-      return CHOOSE_FILE;
+      return chooseFileOf(run?.strategy);
     }
     if (run === undefined) {
       if (refusedWord(settings.program, flag) !== undefined) return 'managed by LOSAT';

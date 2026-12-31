@@ -12,6 +12,7 @@ use super::engine::{MovedSetUp, RpsQuery};
 use super::profile::{ProfileRead, RowAfter};
 use super::redo::RpsQueryStats;
 use super::rescale::{residue_probabilities, rps_rescale_pssm};
+use super::score_check::ScoreCheck;
 use super::volumes::ProfileLetters;
 use super::RPS_K_MULT;
 use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
@@ -382,6 +383,14 @@ impl RpsTraceback<'_> {
             // The profile as NCBI's traceback reads it: `L_pin` (its `.pin` length) its length,
             // its `.psq` letters, its rows from its offset (`TracebackProfile`).
             let profile = self.letters.profile(list.oid, self.offsets, self.program)?;
+            if let Some(rows) = profile.rows_past_own(self.rows, self.row_after()) {
+                ScoreCheck {
+                    checked: None,
+                    alphabet: self.alphabet,
+                    program: self.program,
+                }
+                .rows(oid, &rows)?;
+            }
             let length = profile.length();
             let consensus = profile.letters();
             let hsps = list.hsps.iter().map(|hsp| hsp.hsp);

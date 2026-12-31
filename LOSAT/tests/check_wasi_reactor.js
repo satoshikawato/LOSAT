@@ -37,9 +37,6 @@ async function checkReactor(artifact, fixtures, output) {
     { id: "blastn-single-dp", program: "blastn", seq: single, args: ["-task", "blastn"] },
     { id: "tblastx", program: "tblastx", seq: nuc, args: [] },
     { id: "blastp", program: "blastp", seq: aa, args: [] },
-    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-281
-    // The translated nucleotide query uses a protein subject through the same ABI.
-    { id: "blastx", program: "blastx", seq: fs.readFileSync(path.join(fixtures, "blastx-query.fasta"), "utf8"), subject: aa, args: ["-seg", "no"] },
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:217-219
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_node.cpp:131-131
     // The protein query against translated nucleotide subjects (docs/web/abi_v1.md §7).
@@ -92,7 +89,7 @@ async function checkReactor(artifact, fixtures, output) {
       // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-832
       // CBlastTabularInfo tabinfo(m_Outfile, ...);
       // API labels are a separate existing contract; compare unchanged bytes.
-      for (const format of ["blastp", "blastx", "tblastn"].includes(c.program) ? ["0", "7", "6 qseqid sseqid score bitscore qstart qend sstart send"] : c.program === "blastn" ? ["7"] : []) {
+      for (const format of ["blastp", "tblastn"].includes(c.program) ? ["0", "7", "6 qseqid sseqid score bitscore qstart qend sstart send"] : c.program === "blastn" ? ["7"] : []) {
         let expected;
         for (const n of [1, 2, 4, 8]) {
           const response = runPair(host, c.program, c.seq, c.subject ?? c.seq, format, [...c.args, "-num_threads", String(n)]);

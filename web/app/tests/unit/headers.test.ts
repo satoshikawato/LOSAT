@@ -90,8 +90,9 @@ describe('_headers', () => {
 
   // The engine files' names end in `.gzip` (engineFile, web/packages/losat/build/reactors.ts), which Cloudflare gives no
   // type; this rule is the one owner of their type, in every server that reads it (vite.config.ts, the E2E harness).
-  it('types the engine files as gzip data, and nothing else', () => {
+  it('types the engine files as gzip data and llms.txt as UTF-8, and nothing else', () => {
     expect(pathHeaders('/engine/losat-web-serial-0123456789abcdef.wasm.gzip')['Content-Type']).toBe('application/gzip');
+    expect(pathHeaders('/llms.txt')['Content-Type']).toBe('text/plain; charset=utf-8');
     for (const path of ['/', '/index.html', '/entry/index-01234567.js', '/LICENSE.txt']) {
       expect(pathHeaders(path)['Content-Type'], path).toBeUndefined();
     }

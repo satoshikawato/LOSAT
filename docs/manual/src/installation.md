@@ -1,3 +1,5 @@
+<!-- description: Install LOSAT on Linux, macOS, Windows, or WASI via Bioconda, GitHub Releases archives, crates.io with cargo, PyPI for pylosat, or a Rust source build. -->
+
 # Installation
 
 LOSAT is a single executable, `losat` (`losat.exe` on Windows), needing no NCBI BLAST+; [System requirements](#system-requirements) lists the OS and runtime libraries that each native download needs. `rpsbproc` annotates `-outfmt 11` archives from LOSAT's `rpsblast` and `rpstblastn` (or NCBI BLAST+); prebuilt databases such as CDD come from NCBI.

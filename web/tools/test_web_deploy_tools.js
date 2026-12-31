@@ -24,6 +24,7 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
 const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web-deploy.yml');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
+const SOURCE_ROBOTS = join(REPO_ROOT, 'web', 'app', 'public', 'robots.txt');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const BUNDLE = 'assets/index-B2QqZQDy.js';
 
@@ -98,6 +99,8 @@ function makeValidDist(baseDir, requiredFiles) {
   for (const rel of requiredFiles) {
     if (rel === '_headers') {
       writeFileSync(join(distDir, rel), headersBytes);
+    } else if (rel === 'robots.txt') {
+      writeFileSync(join(distDir, rel), readFileSync(SOURCE_ROBOTS));
     } else if (rel === 'index.html') {
       writeFileSync(
         join(distDir, rel),
@@ -527,6 +530,10 @@ async function withMockSite(options, fn) {
     ],
     ['/manifest.webmanifest', { body: '{}', contentType: 'application/manifest+json', etag: '"mf-v1"' }],
     ['/favicon.svg', { body: '<svg/>', contentType: 'image/svg+xml', etag: '"fav-v1"' }],
+    ['/robots.txt', { body: readFileSync(SOURCE_ROBOTS), contentType: 'text/plain', etag: '"robots-v1"' }],
+    ['/sitemap.xml', { body: '<urlset/>', contentType: 'application/xml', etag: '"map-v1"' }],
+    ['/llms.txt', { body: '# LOSAT', contentType: 'text/plain; charset=utf-8', etag: '"llms-v1"' }],
+    ['/card.png', { body: 'png', contentType: 'image/png', etag: '"card-v1"' }],
     ['/LICENSE.txt', { body: 'MIT', contentType: 'text/plain', etag: '"lic-v1"' }],
     ['/THIRD_PARTY_NOTICES.txt', { body: 'notices', contentType: 'text/plain', etag: '"not-v1"' }],
     ['/THIRD_PARTY_LICENSES.txt', { body: 'licenses', contentType: 'text/plain', etag: '"tpl-v1"' }],
@@ -537,6 +544,9 @@ async function withMockSite(options, fn) {
   // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
   // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
   // `options.plainStatuses` the same for the requests without `If-None-Match`.
+  // `options.changed` has by path the body that is served instead (null: none, so 404), and `options.olderFiles` by path
+  // how many of the first requests get Cloudflare's text of robots.txt alone, as from the version before.
+  const olderRequests = { ...options.olderFiles };
   const site = { rootRequests: 0, requests: [], conditionalRequests: {}, plainRequests: {} };
   const olderRoot = {
     body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-0ldBu1ld.js"></script></body></html>',
@@ -552,6 +562,12 @@ async function withMockSite(options, fn) {
     let entry = routes.get(reqPath);
     if (older && reqPath === '/') entry = olderRoot;
     else if (older && reqPath.startsWith('/engine/')) entry = undefined;
+    const changed = options.changed?.[reqPath];
+    if (changed !== undefined) entry = changed === null ? undefined : { ...entry, body: changed };
+    if (olderRequests[reqPath] > 0) {
+      olderRequests[reqPath] -= 1;
+      entry = { ...entry, body: '# Cloudflare alone\n' };
+    }
     if (req.headers['if-none-match'] !== undefined) {
       site.conditionalRequests[reqPath] = (site.conditionalRequests[reqPath] ?? 0) + 1;
       const status = options.conditionalStatuses?.[reqPath]?.shift();
@@ -650,6 +666,26 @@ test('checkDeployedSite passes against a compliant server (including 304 and noi
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+test('checkDeployedSite wants the text of robots.txt, whatever Cloudflare puts around it', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
+  const cloudflares = '# As a condition of accessing this website, you agree\n';
+  await withMockSite({ changed: { '/robots.txt': `${cloudflares}\n${readFileSync(SOURCE_ROBOTS, 'utf8')}` } }, async (url) => {
+    assert.deepEqual((await check(url)).errors, []);
+  });
+  await withMockSite({ changed: { '/robots.txt': cloudflares } }, async (url) => {
+    assertErrors((await check(url)).errors, ['/robots.txt: does not hold the text of web/app/public/robots.txt']);
+  });
+  await withMockSite({ changed: { '/robots.txt': null } }, async (url) => {
+    assertErrors((await check(url)).errors, ['/robots.txt: expected HTTP 200, got 404']);
+  });
+  // The version before, for the first request after a deploy.
+  await withMockSite({ olderFiles: { '/robots.txt': 1 } }, async (url, site) => {
+    assert.deepEqual((await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 })).errors, []);
+    assert.equal(site.plainRequests['/robots.txt'], 2);
   });
 });
 

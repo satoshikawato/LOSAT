@@ -279,8 +279,8 @@ fn the_merge_gives_the_partitions_pages_back_as_it_reads_them() {
 // ranges go back too, on a pool and on one thread: 16 partitions of 20,000 hits in mapped lists, cut into
 // 200 ranges, so that a range has 100 hits of a partition, less than a page of 4 KiB. After the
 // merge no page of the lists is held but for the 64 KiB at both ends of each, which the test leaves
-// out (a list's first and last pages may stay). Ranges that gave back only the pages whole inside
-// them left all of these.
+// out (a list's first and last pages may stay). On the pool, ranges that gave back only the pages
+// whole inside them left all of these.
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 fn the_pages_between_two_ranges_of_the_merge_go_back() {
@@ -337,6 +337,46 @@ fn the_pages_between_two_ranges_of_the_merge_go_back() {
     hits_by_strips_here(&mut hits, &lists, strips, &mut Vec::new());
     in_order(&hits);
     assert_eq!(held(&lists), 0, "on one thread");
+}
+
+// No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge on the pool have about equal hits
+// also where the strips do not (`range_bounds`): 4 partitions of 25,000 hits, half of them in the 10
+// strips from 200 on of 1,000, 50 ranges: none has more than the hits of one of those strips and twice
+// the mean. Ranges of equal strips had one of half the hits. The bounds ascend from 0 to the strips,
+// also for more ranges than strips and for no list.
+#[test]
+fn the_ranges_of_the_merge_have_equal_hits() {
+    let (parts, n, strips, ranges) = (4usize, 25_000usize, 1_000usize, 50usize);
+    let strip_of = |j: usize| {
+        if j < n / 4 {
+            j * 200 / (n / 4)
+        } else if j < 3 * n / 4 {
+            200 + (j - n / 4) * 10 / (n / 2)
+        } else {
+            210 + (j - 3 * n / 4) * 790 / (n / 4)
+        }
+    };
+    let list = || {
+        let keys: Vec<u64> = (0..n)
+            .map(|j| ((strip_of(j) as u64) << 32) | j as u64)
+            .collect();
+        PartHits::of((0..n).map(hit_of).collect(), keys)
+    };
+    let lists: Vec<PartHits> = (0..parts).map(|_| list()).collect();
+    let bounds = range_bounds(&lists, strips, ranges);
+    assert!(bounds.windows(2).all(|w| w[0] < w[1]));
+    assert!(bounds.len() <= ranges + 1 && bounds.len() > ranges / 2);
+    assert_eq!((bounds[0], bounds[bounds.len() - 1]), (0, strips));
+    let mut most = 0;
+    for w in bounds.windows(2) {
+        let hits = (0..n).filter(|&j| (w[0]..w[1]).contains(&strip_of(j)));
+        most = most.max(parts * hits.count());
+    }
+    let (mean, strip) = (parts * n / ranges, parts * n / 20);
+    assert!(most <= strip + 2 * mean, "{most} hits in a range");
+    assert_eq!(range_bounds(&[], strips, ranges), [0, strips]);
+    let few = range_bounds(&lists, 3, 1_000);
+    assert!(few.windows(2).all(|w| w[0] < w[1]) && few[few.len() - 1] == 3);
 }
 
 // No NCBI counterpart (LOSAT_X_PAIRPARMERGE): the ranges of the merge whose pages go back

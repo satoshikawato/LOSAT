@@ -2008,8 +2008,7 @@ Rebuilding less:
   (+0.39 %; with `MALLOC_MMAP_THRESHOLD_` fixed equal: glibc raises its mmap threshold when the kept buffer is freed at
   the end of the stage instead of after the first block), mlst -0.9 MiB, the others equal within the runs' spread.
   Every pooled buffer is written before it is read (zeroed and read into, or BLASTNA letters written whole), so values
-  and order never change; it only chooses where the bytes live and when they are freed. Not mapped: the merge of the
-  folded strips (`x_pair_seed_part.rs`) and the per-query sorts of `LOSAT_X_QGROUPPAR`. With other allocators (macOS,
+  and order never change; it only chooses where the bytes live and when they are freed. Not mapped: the per-query sorts of `LOSAT_X_QGROUPPAR`. With other allocators (macOS,
   Windows, musl, Wasm) and on 32 bits (glibc's ceiling is 512 KiB there) the capacities are those of `Vec` and nothing
   is pooled. No shadow (allocation only). Tests: the unit tests of `utils/x_mapped.rs` (capacities, the sort against
   `sort_by` for 0-200,003 elements and runs of 4, the pools' lending and idle bound); the gate runs every BLASTN
@@ -6485,8 +6484,11 @@ Scheduling (each value computed by one thread with the original function; order 
   stage is ordered strip by strip: a partition's keys ascend (it folds the strips in order and a strip's seeds of the partition in their scan order, the
   counting sort of the strip being stable; one hit per seed at most) and a key is (strip, position in the strip's scan
   order), so the hits of strip i are one run per partition after those of the strips before i; each strip's runs are
-  gathered and its few hits sorted (`hits_of_strips`). The strips are cut into `MERGE_RANGES_PER_THREAD` (2) ranges per
-  thread of the pool, which the pool orders side by side (`rayon::scope`); a range starts each partition's cursor at its
+  gathered and its few hits sorted (`hits_of_strips`). The strips are cut into ranges of about equal hits
+  (`range_bounds`, from a sample of the keys): `MERGE_RANGES_PER_THREAD` (2) per thread of the pool, or one per
+  `MERGE_BACK` (4,096) hits where that is more. One job per thread of the pool takes them in order (`rayon::scope`), and
+  the pages of the partitions' lists go back when every range before a point has ended (`RangesRead`, only where the
+  lists are mapped, LOSAT_X_BNMAPPED); a range starts each partition's cursor at its
   first key of the range (binary search) and writes its hits into its own slice of the list's spare capacity, after the
   hits of the ranges before it. A stage of one strip, or off a pool, is ordered on the owner's thread, the strips in turn
   (`hits_by_strips_here`). The order is the sort's (keys are unique), so the hits, and everything made from them, are the
@@ -6535,8 +6537,8 @@ Scheduling (each value computed by one thread with the original function; order 
   of the 31,168 cDNAs (both loops): 25 stages, none above 511; of 1,775: 0 and 198. No stage had 2,048 to 6,080 hits.
   Ordering time at 16 threads, the pool's strip order against the sort: 185 / 481 ms (31,168 cDNAs, slots), 62 / 315
   (batch loop), 42 / 74 (5,000), 4.5 / 44.5 (blastn-short); the same strip order on the owner's thread alone took 0.7-0.8
-  of the sort, so the large stages need the pool. On the small stages the pool's start (`MERGE_RANGES_PER_THREAD` jobs
-  per thread) cost 0.03-0.1 ms per stage more than the sort (dc-megablast of the 31,168 cDNAs 1.7 / 0.8 ms over its 27
+  of the sort, so the large stages need the pool. On the small stages the pool's start (then `MERGE_RANGES_PER_THREAD`
+  jobs per thread) cost 0.03-0.1 ms per stage more than the sort (dc-megablast of the 31,168 cDNAs 1.7 / 0.8 ms over its 27
   stages, `-db` 2.4 / 0.8, megablast in the batch loop 1.6 / 0.5 over 25), at most 0.1 % of the run, and about 5 us per
   stage at 4 threads, the same as the sort: the crossover moves with the threads and the pool's state, so a bound on the
   hit count alone has no measured value. Speed (workstation node 1 booked through its FIFO, 16 physical cores with the

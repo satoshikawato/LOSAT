@@ -36,7 +36,7 @@ use std::collections::BTreeMap;
 use crate::algorithm::blastn::hsp::{HitList, HitListEntry};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::blast_hits::trim_by_max_hsps;
-use crate::utils::x_mapped::{x_exact_room, x_free_exact, XPool};
+use crate::utils::x_mapped::{x_exact_room, x_free_exact, x_past_ceiling, XPool};
 use crate::utils::x_order::x_sort_stable_by_order;
 
 use crate::core::hspfilter_besthit::BestHitParams;
@@ -59,10 +59,11 @@ pub(super) static X_HIT_LISTS: XPool<TblastxHsp> = XPool::new(|| X_LISTS_IDLE_BY
 /// faulted anew once in a batch that takes seconds.
 const X_LISTS_IDLE_BYTES: usize = 4 << 20;
 
-/// Frees `hits`: a mapped list goes to `X_HIT_LISTS`.
+/// Frees `hits`, or gives it to `X_HIT_LISTS` when it has `X_MAPPED_FROM` bytes or more. The lists of
+/// the best-hit and culling paths are grown by `append`, so their capacity may lie below the ceiling.
 pub(super) fn x_free_hits(mut hits: Vec<TblastxHsp>) {
     let used = hits.len();
-    hits.clear();
+    x_past_ceiling(&mut hits);
     X_HIT_LISTS.x_give_touched(&mut hits, used);
 }
 
@@ -198,6 +199,7 @@ pub(super) fn subject_list(
     });
     let context_lengths = filters.context_lengths(q_idx);
     if filters.reap_by_query_coverage(&mut hsps, &context_lengths) {
+        x_free_exact(&mut hsps);
         return None;
     }
     Some(hsps)

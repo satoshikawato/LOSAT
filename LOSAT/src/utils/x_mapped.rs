@@ -112,25 +112,38 @@ pub(crate) fn x_mapped_from<T>(items: impl ExactSizeIterator<Item = T>) -> Vec<T
 /// No NCBI counterpart: an empty vector with room for `n` elements and no more, for a buffer kept so
 /// long that many may live at a time (the padded capacity of each would add up in the address space):
 /// from `X_MAPPED_FROM` bytes on it is mapped above glibc's ceiling and then cut to its size in place.
-/// `x_free_exact` frees it.
+/// `x_free_exact` frees it. Where the system refuses the larger mapping (a limit on the address space),
+/// the vector is made at its size at once.
 pub(crate) fn x_exact_room<T>(n: usize) -> Vec<T> {
-    let mut v = Vec::with_capacity(x_mapped_capacity(n, std::mem::size_of::<T>()));
-    v.shrink_to(n);
+    let mut v = Vec::new();
+    match v.try_reserve_exact(x_mapped_capacity(n, std::mem::size_of::<T>())) {
+        Ok(()) => v.shrink_to(n),
+        Err(_) => v.reserve_exact(n),
+    }
     v
 }
 
-/// No NCBI counterpart: drops `v`, a vector of `x_exact_room` (left empty). The free of a mapped block
-/// of 1 to 32 MiB would raise glibc's mmap threshold to its size, and the next buffers up to that size
-/// would come from the heap and stay there; so the block is first grown past the ceiling in place
-/// (`mremap`: address space only, no page is touched).
-pub(crate) fn x_free_exact<T>(v: &mut Vec<T>) {
+/// No NCBI counterpart: empties `v`, a vector about to be freed or given to a pool, whose capacity was
+/// not made by `x_mapped_capacity` (one of `x_exact_room`, or one that `push` or `append` grew). The free
+/// of a mapped block of 1 to 32 MiB would raise glibc's mmap threshold to its size, and the next buffers
+/// up to that size would come from the heap and stay there; so such a block is first grown past the
+/// ceiling: in place with `mremap` (address space only, no page is touched), or, where it lies on the
+/// heap because the threshold was above it, copied into a mapping. Where the system refuses the address
+/// space, `v` keeps its block and its free raises the threshold.
+pub(crate) fn x_past_ceiling<T>(v: &mut Vec<T>) {
     let size = std::mem::size_of::<T>().max(1);
-    let mut v = std::mem::take(v);
     let bytes = v.capacity().saturating_mul(size);
+    v.clear();
     if x_is_mapped(bytes) && bytes < X_MAPPED_BYTES {
-        v.clear();
-        v.reserve_exact(X_MAPPED_BYTES.div_ceil(size));
+        let _ = v.try_reserve_exact(X_MAPPED_BYTES.div_ceil(size));
     }
+}
+
+/// No NCBI counterpart: frees `v` (left empty) without raising glibc's mmap threshold
+/// (`x_past_ceiling`).
+pub(crate) fn x_free_exact<T>(v: &mut Vec<T>) {
+    let mut v = std::mem::take(v);
+    x_past_ceiling(&mut v);
 }
 
 /// No NCBI counterpart: `length` zeros, from `X_MAPPED_FROM` bytes on in a block of the mapped
@@ -389,7 +402,8 @@ pub(crate) fn x_mapped_growth<T>(v: &Vec<T>, additional: usize) -> usize {
 /// with 256; with 0 every reuse faults again, x1.04 wall).
 const X_POOL_IDLE_MIB: usize = 64;
 
-/// No NCBI counterpart: the idle buffers of `X_BYTES` may hold this many touched bytes
+/// No NCBI counterpart: the idle buffers of `X_BYTES`, and those of each other pool made with this
+/// bound (TBLASTX's linking blocks and index arrays among them), may hold this many touched bytes
 /// (`LOSAT_X_POOLIDLE` MiB, a tuning variable; built-in `X_POOL_IDLE_MIB`); the oldest ones
 /// beyond it are freed.
 pub(crate) fn x_pool_idle_bytes() -> usize {
@@ -705,7 +719,8 @@ impl<T> XPool<T> {
 
     /// Frees every idle buffer (the last `-db` stream of TBLASTN or TBLASTX in the process is
     /// closed, or the subject loop of a TBLASTX batch has ended, and their buffers would stay
-    /// resident until the next search; a joint build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
+    /// resident until the next search; a joint build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`;
+    /// a TBLASTX sort, linking step or last batch is done with its arrays).
     pub(crate) fn x_clear_idle(&self) {
         let freed = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -717,10 +732,10 @@ impl<T> XPool<T> {
     /// No NCBI counterpart: the idle buffer of the largest capacity, emptied and grown or shrunk
     /// in place to a capacity of `cap` elements, never below (`reserve_exact` / `shrink_to`: glibc
     /// moves a mapped block with `mremap`, and a shrunk block's tail is unmapped), for a full
-    /// table's overflow (`x_pair_lut_wide.rs` `XWideBlocks::x_overflow`); `None` when there is
-    /// none. It is recorded as lent at its address after that, with the bytes it touched up to its
-    /// new capacity (those still resident), so that `give` counts them and not only the elements
-    /// it then holds.
+    /// table's overflow (`x_pair_lut_wide.rs` `XWideBlocks::x_overflow`) and for `x_with_room`;
+    /// `None` when there is none. It is recorded as lent at its address after that, with the bytes
+    /// it touched up to its new capacity (those still resident), so that `give` counts them and not
+    /// only the elements it then holds.
     pub(crate) fn x_take_largest(&self, cap: usize) -> Option<Vec<T>> {
         let (mut v, touched) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());

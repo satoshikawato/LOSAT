@@ -16,6 +16,7 @@ use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::hspfilter_besthit::{
     translated_query_length, BestHitKey, BestHitLists, BestHitParams, BestHitQuery,
 };
+use crate::utils::x_mapped::x_free_exact;
 
 use super::blast_engine::TblastxHsp;
 use super::hit_collector::TblastxHspList;
@@ -93,13 +94,14 @@ impl BestHitWriter {
     /// `s_BlastHSPBestHitRun` for subject `oid`'s HSPs of query `q_idx`, in their order.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_besthit.c:237-352
-    pub(super) fn add(&mut self, q_idx: u32, oid: u32, hsps: Vec<TblastxHsp>) {
+    pub(super) fn add(&mut self, q_idx: u32, oid: u32, mut hsps: Vec<TblastxHsp>) {
         let query = q_idx as usize;
         let qlen = self.query_lengths[query];
-        for hsp in hsps {
+        for hsp in hsps.drain(..) {
             let key = best_hit_key(&hsp, qlen);
             self.lists.save(query, oid, key, hsp);
         }
+        x_free_exact(&mut hsps);
     }
 
     /// The batch's HSPs in report order: per query, the writer's hit list
@@ -143,7 +145,7 @@ impl BestHitWriter {
             final_list.prune_by_size(hitlist_size);
             for mut list in final_list.hsplist_array {
                 HitListEntry::sort_by_evalue(&mut list);
-                ordered.extend(std::mem::take(&mut list.hsps));
+                ordered.append(&mut list.hsps);
             }
         }
         ordered
@@ -174,7 +176,7 @@ fn best_hit_pipe(
         .take(hit_list.hsplist_count)
     {
         let oid = list.oid;
-        for hsp in std::mem::take(&mut list.hsps) {
+        for hsp in list.hsps.drain(..) {
             let key = best_hit_key(&hsp, qlen);
             lists.save(0, oid, key, hsp);
         }

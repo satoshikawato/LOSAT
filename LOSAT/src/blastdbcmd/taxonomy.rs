@@ -292,10 +292,10 @@ enum LineNames {
 // reader's (`CSeqDBException`, exit status 2) after the lines already written. Taxid 0 (the
 // sequences without one) is a taxid like any other; taxdb has no names for it (T12). The
 // `info.taxid` that `GetTaxNames` sets when its search finds the taxid (seqdbtax.cpp:258-259)
-// stays set where it then returns false (the offset error, a record not of four fields): such a
+// stays set where it then returns false (a record past the end of `taxdb.btd`, or not of four fields): such a
 // line has the taxid and empty names, `N/A` only where the search did not find it, and always
 // for taxid 0 (probe of line RG T5b, `T/t5b/out/extra`). The lookups' texts (`ERR_POST`: of
-// opening the database, the offset error) come before the line, after those written (the
+// opening the database; LOSAT's warning of a short `taxdb.btd`) come before the line, after those written (the
 // `endl` of the count, `cerr`'s tie).
 /// `-tax_info` of `db`: the number of its taxids, then a line for each, ascending, to `out`;
 /// the exit status.
@@ -348,7 +348,7 @@ pub(super) fn tax_info(db: &SeqDb, args: &Args, diag: &mut Diag, out: &mut Outpu
                 return 0;
             }
             for message in &messages {
-                diag.err_post(message);
+                diag.taxdb_post(message);
                 if diag.closed() {
                     return 0;
                 }

@@ -53,7 +53,7 @@
 //!   of `search::search_core`, per query batch, in the order they run. `ka_once` counts the batches
 //!   whose one chunk took the Karlin blocks of the batch's setup (`LOSAT_X_BXKAONCE`: every batch
 //!   that is not split; 0 with `=0`). Mode `side` is a batch searched on one thread beside other
-//!   batches (`runtime::x_search_internal_serial`): its times are added over the threads. Mode
+//!   batches (`runtime::x_search_unit_serial`): its times are added over the threads. Mode
 //!   `alone` is a batch searched by itself, with the pool if there is one: its times are the wall
 //!   times of the thread that runs it. `query_setup` translates and masks the queries; `setup` is
 //!   the batch's statistics and query chunks; `chunks_par` the parallel chunk path of a long query

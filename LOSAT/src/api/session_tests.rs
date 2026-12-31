@@ -749,7 +749,7 @@ fn tblastn_calls_of_a_pssm_are_as_alone() {
     assert!(matches!(failed.gave, Gave::Collected(Err(_))));
 }
 
-// The text of a damaged taxonomy database, which NCBI writes once in a run, comes with every call
+// The text of a damaged taxonomy database, once in a run, comes with every call
 // whose report looks a taxid up, as the one-shot entries write it, though the session holds the
 // files open: a wrong magic number, and a last entry that ends past the data file. So does the
 // warning of a missing taxonomy file for `-taxids`; one that is no database, or whose pages after
@@ -774,7 +774,7 @@ fn a_damaged_taxonomy_database_is_reported_by_every_call() {
         (
             "offset_last_past_end",
             "x16_taxid_99990",
-            "Offset error at end of taxdb file",
+            "begins past the end of",
         ),
     ] {
         std::env::set_var("BLASTDB", tests_path("seqdb/taxdb").join(damaged));

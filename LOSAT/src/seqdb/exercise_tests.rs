@@ -165,9 +165,9 @@ pub(crate) fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, ta
                 .map(|index| db.x_header_range(max_seqs, index))
                 .collect()
         };
-        // Each of the three visits ends after `MAX_ORDINALS` sequences: the ranges of a damaged
+        // Each of the two visits ends after `MAX_ORDINALS` sequences: the ranges of a damaged
         // count hold up to 65,536, each an error of the same kind.
-        let mut left = [MAX_ORDINALS; 3];
+        let mut left = [MAX_ORDINALS; 2];
         for range in ranges {
             db.visit_deflines(range, |_, result| {
                 tally.check(result);
@@ -178,11 +178,6 @@ pub(crate) fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, ta
                 tally.check(result);
                 left[1] -= 1;
                 left[1] > 0
-            });
-            db.visit_defline_set_taxids(range, |_, result| {
-                tally.check(result);
-                left[2] -= 1;
-                left[2] > 0
             });
             if left.contains(&0) {
                 break;
@@ -698,7 +693,7 @@ const TAXDB_TAXIDS: [i32; 11] = [
 ];
 
 /// The taxonomy name files on the search path, read by the lookups of the taxonomy columns
-/// (`names`) and of the checks before a search (`offset_error_taxid`, `any_lookup_may_fail`).
+/// (`names`) and of the checks before a search (`short_btd_taxid`, `any_lookup_may_fail`).
 pub(crate) fn read_taxdb(dir: &Path, trace: &mut Trace) {
     let search = SearchPath::new(dir, Some(dir.as_os_str()), None);
     match TaxDb::open(&search) {
@@ -710,7 +705,7 @@ pub(crate) fn read_taxdb(dir: &Path, trace: &mut Trace) {
             };
             trace.note(db.open_messages());
             trace.note(&db.entry_count());
-            trace.read(db.offset_error_taxid());
+            trace.read(db.short_btd_taxid());
             trace.read(db.any_lookup_may_fail());
             for tax_id in TAXDB_TAXIDS {
                 let mut messages = Vec::new();

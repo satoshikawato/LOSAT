@@ -475,8 +475,9 @@ fn tax_fixtures(work: &Path) -> Vec<Fixture> {
 /// the bytes, is left out for its size.
 ///
 /// The search, slower than the reading, runs only where the damage can change it, and not where a
-/// profile can score more than half of `INT4_MAX` ([`Opened::HighScores`]): there the overflow checks
-/// of this build would report 32-bit scores that wrap around in the product as in NCBI BLAST+.
+/// profile can score more than half of `INT4_MAX` and no more than `INT4_MAX`
+/// ([`Opened::HighScores`]): there the overflow checks of this build would report 32-bit scores that
+/// wrap around in the product as in NCBI BLAST+.
 fn rps_fixtures(work: &Path) -> Vec<Fixture> {
     let count = std::env::var_os("LOSAT_FUZZ_COUNT").map(PathBuf::from);
     let profiles = |name, root: &str, path: &'static str, freq| {

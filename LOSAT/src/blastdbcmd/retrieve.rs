@@ -454,7 +454,7 @@ impl<'a> Source<'a> {
     /// `CSeqDB::GetTaxInfo` of `taxid` (and `GetBioseq`'s lookup of a source,
     /// [`Source::tax_names`]): the names of the taxonomy database on the search path, none where
     /// NCBI's lookup throws (no database, no such taxid), and the `ERR_POST` texts of the lookup
-    /// (of opening the database, when it is the run's first lookup, and the offset error), which
+    /// (of opening the database, when it is the run's first lookup, and LOSAT's of a short `taxdb.btd`), which
     /// NCBI writes where it looks the taxid up. The lookups are kept as NCBI's volume keeps them
     /// (`source_names`), which keeps no lookup that writes a text: a kept answer is that of a
     /// lookup that writes none. Err: LOSAT's refusal of a lookup that reads a record of an empty
@@ -492,14 +492,13 @@ impl<'a> Source<'a> {
     #[inline]
     pub fn post_bioseq_texts(
         &self,
-        oid: u32,
         set: &DeflineSet,
         target: Option<&ParsedSeqId>,
         out: &mut Output<'_, '_>,
     ) -> Result<(), Stop> {
-        let texts = self.taxdb.bioseq_texts(self.db, oid, set, target)?;
+        let texts = self.taxdb.bioseq_texts(self.db, set, target)?;
         for text in texts {
-            out.post(&text)?;
+            out.post_taxdb(&text)?;
         }
         Ok(())
     }
@@ -542,6 +541,12 @@ impl Output<'_, '_> {
     /// after NCBI's writes of the output; a closed pipe ends the retrieval without the line.
     pub fn post(&mut self, message: impl AsRef<[u8]>) -> Result<(), Stop> {
         self.diag.err_post_bytes(message.as_ref());
+        self.closed()
+    }
+
+    /// A text of the taxonomy database (`Diag::taxdb_post`), after the output so far, as `post`.
+    pub fn post_taxdb(&mut self, text: &str) -> Result<(), Stop> {
+        self.diag.taxdb_post(text);
         self.closed()
     }
 

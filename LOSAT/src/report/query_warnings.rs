@@ -2413,6 +2413,11 @@ pub(crate) fn search_messages(messages: &[String]) -> Vec<SearchMessage> {
 pub(crate) struct KeptMessages(Vec<(usize, Vec<String>)>);
 
 impl KeptMessages {
+    /// Whether no query has messages.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Query `query` has the messages `messages`, in place of those it had.
     pub(crate) fn set(&mut self, query: usize, messages: Vec<String>) {
         // The queries come in order; those whose ids repeat an earlier record's come again.

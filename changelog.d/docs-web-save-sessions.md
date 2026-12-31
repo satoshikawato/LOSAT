@@ -1,0 +1,1 @@
+- Manual: [LOSAT Web (Browser GUI)](docs/manual/src/web.md#keeping-searches-and-sessions) documents **Save settings** / **Load settings…**, **Edit Search**, **Save session** / **Open session…**, and `-import_search_strategy` in **Additional options**.

@@ -66,7 +66,7 @@ function setup(
   });
   const fake = new FakeEngine();
   const draft = new SearchDraft({
-    engine: { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: async () => ({ ok: true, dataLoaders: true, parseDeflines: false }), prepare: () => undefined },
+    engine: { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: async () => ({ ok: true, dataLoaders: true, parseDeflines: false }), strategyInputs: () => Promise.reject(new Error('no strategy file')), prepare: () => undefined },
     data,
     enqueueAll: async (batch) => ({ ok: true, runIds: batch.map((_, i) => `r${i}`) }),
     runInput: (revisionIds) => data.buildRunInput(revisionIds),

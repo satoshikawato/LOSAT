@@ -157,7 +157,7 @@
 //! reason, the three rules (sides, huge pages, one thread) and why no value changes.
 //!
 //! `LOSAT_X_TBXPREFETCH` (in the strict set, a value switch: on unless it is `0`;
-//! x86-64 only): the units of a subject whose largest unit
+//! targets with a prefetch instruction, `X_HINT`): the units of a subject whose largest unit
 //! diagonal table has at least the switch's number of KiB (built-in 1,536, `X_PREFETCH_MIN_KIB`)
 //! run the scan with a prefetch of the cell of the hit `X_PREFETCH_AHEAD` entries ahead in the
 //! batch (`scan_unit` with `PF`). A prefetch reads nothing into the program and has no
@@ -610,13 +610,13 @@ const X_PREFETCH_MAX_KIB: usize = 1 << 22;
 // a prefetch has no architectural effect, so no value NCBI computes changes. Read once per process,
 // as the other modes of this file.
 /// LOSAT_X_TBXPREFETCH: a strict-set value switch (`utils/xswitch.rs`). `None` when it is off (`0`)
-/// and on targets other than x86-64; otherwise the
+/// and on targets without a prefetch instruction (`X_HINT`); otherwise the
 /// smallest largest-unit table, in KiB, of a subject whose units prefetch (2 to 4,194,304; the
 /// built-in `X_PREFETCH_MIN_KIB` when the variable is not set or holds anything else).
 fn tbx_prefetch_min_kib() -> Option<usize> {
     static MIN: OnceLock<Option<usize>> = OnceLock::new();
     *MIN.get_or_init(|| {
-        if cfg!(target_arch = "x86_64") {
+        if crate::utils::x_hint::X_HINT {
             crate::utils::xswitch::value(
                 "LOSAT_X_TBXPREFETCH",
                 2..=X_PREFETCH_MAX_KIB,
@@ -3230,7 +3230,7 @@ impl<M: TbxScore> XPairPar<M> {
     // makes its cells act as fresh ones (`XScratch::table`), indexed by the raw
     // diagonal minus the group's lowest one, without the mask (module doc, item 3). The body of
     // what was `run_unit`; the list it saves into is the caller's (`XInitSink`).
-    // EXPERIMENT (LOSAT_X_TBXPREFETCH, module doc): with `PF`, on x86-64, each hit of a batch
+    // EXPERIMENT (LOSAT_X_TBXPREFETCH, module doc): with `PF`, each hit of a batch
     // first prefetches the cell of the hit X_PREFETCH_AHEAD entries after it; without `PF` the
     // loop is the one before the switch.
     /// Scans one unit and saves its init HSPs, in scan order, into `init_hsps`; `probe` records
@@ -3551,7 +3551,6 @@ fn x_unit_batch<
         // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD
         // entries ahead, computed as below. A prefetch never faults and has no
         // architectural effect.
-        #[cfg(target_arch = "x86_64")]
         if PF && i + X_PREFETCH_AHEAD < hits as usize {
             // SAFETY: i + X_PREFETCH_AHEAD < hits <= offset_pairs.len(), an entry
             // `scansub` wrote in this batch. The address is only prefetched
@@ -3559,10 +3558,7 @@ fn x_unit_batch<
             unsafe {
                 let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
                 let cell = cells.cell(ahead.q_off, ahead.s_off);
-                core::arch::x86_64::_mm_prefetch(
-                    diag_ptr.wrapping_add(cell) as *const i8,
-                    core::arch::x86_64::_MM_HINT_T0,
-                );
+                crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell));
             }
         }
         // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().

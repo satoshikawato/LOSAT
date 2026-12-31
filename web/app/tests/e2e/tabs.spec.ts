@@ -153,11 +153,12 @@ async function pressSearchDuring(page: Page, change: () => Promise<void>, scroll
   const scrolled = await page.evaluate((y) => {
     window.scrollTo(0, y ?? document.documentElement.scrollHeight);
     const seen = new Set<number>();
-    (window as unknown as { seenScroll: Set<number> }).seenScroll = seen;
-    new MutationObserver(() => {
+    const observer = new MutationObserver(() => {
       void document.documentElement.scrollHeight;
       seen.add(window.scrollY);
-    }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    });
+    Object.assign(window, { seenScroll: seen, endSeenScroll: () => observer.disconnect() });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     return window.scrollY;
   }, scrollY);
   expect(scrolled).toBeGreaterThan(0);
@@ -167,8 +168,13 @@ async function pressSearchDuring(page: Page, change: () => Promise<void>, scroll
   await page.mouse.down();
   await change();
   expect(await page.evaluate(() => [...(window as unknown as { seenScroll: Set<number> }).seenScroll])).toEqual([scrolled]);
+  // The click brings the Search form, so the page is long again before anything but the page itself lays it out: the tab
+  // stays where it was pressed (ui/press-hold.ts laid the short page out before the click's own handler, 2026-12-31).
+  await page.evaluate(() => (window as unknown as { endSeenScroll: () => void }).endSeenScroll());
   await page.mouse.up();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
 }
 
 test('a press on the Search tab while a run’s results are read is a click: the page does not move', fakeEngineOnly("the FakeEngine's runs wait on the page's timers, which the test holds"), async ({ page }) => {

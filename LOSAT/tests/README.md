@@ -183,9 +183,9 @@ than this runner (browsers) get guarded bytes too (release v0.2.0 DECISIONS 52):
 `losat-threaded-reactor.wasm` guarded (their JSON records the unguarded SHA-256
 under `shared_memory_guard`), the release workflow guards the threaded release
 artifact, and LOSAT Web's build guards its threaded reactor (`web/app/build/reactors.ts`).
-`prepare_release_candidate_v020.py wasm` takes the threaded artifact with
+`prepare_release_candidate.py wasm` takes the threaded artifact with
 `--unguarded-binary`, refuses it unless it is the guard's output of that module,
-and records both hashes in the sidecar; `verify_release_archive_v020.py` and
+and records both hashes in the sidecar; `verify_release_archive.py` and
 `aggregate` refuse a threaded archive without a guard. The archive holds the guarded
 module without its function names (`scripts/strip_release_binary.py`, as every archive):
 `shared_memory_guard.sha256` is the archived file's hash, and

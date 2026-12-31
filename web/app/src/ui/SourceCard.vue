@@ -7,7 +7,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { recordId, type InputRole } from 'losat/domain';
 import type { DraftSource, DraftState, SearchDraft, SubjectForDatabase } from '../application/draft';
 import type { SubjectDatabase } from '../application/subject-database';
-import { cannotFollow, cannotFollowText, includedCountOf, noSequenceOf, queryEndBefore } from '../application/draft';
+import { cannotFollow, cannotFollowText, includedCountOf, noSequenceOf, queryEndBefore, readingProgram, searchesDatabases, tooLargeText } from '../application/draft';
 import { accessionsOnALine, isSeqIdReason, pointsToFetch } from '../domain/accession';
 import { duplicateCount as duplicatesIn, duplicateMarks, includedLetters, includedOfKind, MAKE_IN_TOOLS } from '../domain/dataset';
 import { programById, residueUnit, sequenceKind } from '../domain/programs';
@@ -32,7 +32,9 @@ const props = defineProps<{
 }>();
 defineEmits<{ remove: []; splitAccessions: [] }>();
 
-const kind = computed(() => sequenceKind(programById(props.state.program), props.role));
+/** The program that reads the sequences, which the search strategy file can name. */
+const reads = computed(() => programById(readingProgram(props.state)));
+const kind = computed(() => sequenceKind(reads.value, props.role));
 const unit = computed(() => residueUnit(kind.value));
 // The record table's columns: each count below is one pass over them, and a record's ID is read only where it is shown.
 const table = computed(() => props.source.base?.records);
@@ -49,7 +51,7 @@ const readingText = computed(() =>
   props.source.readPercent === undefined ? 'Reading the records…' : `Reading the records… ${props.source.readPercent}%`,
 );
 const otherKindName = computed(() => (kind.value === 'nucleotide' ? 'protein' : 'nucleotide'));
-const programLabel = computed(() => programById(props.state.program).label);
+const programLabel = computed(() => reads.value.label);
 /**
  * What runs take of the input holds no residue (an empty file, white space, deflines alone, or only
  * records without residues included): the engine reads it, and a run searches it as the command line
@@ -64,18 +66,19 @@ const NO_SEQUENCE_TEXT = {
 } as const;
 /** Why the engine cannot hold the input though its records were read, and what to do (`SourceCheck`'s `tooLarge`). */
 const uncheckedLarge = computed(() =>
-  props.source.check?.state === 'error' && props.source.check.tooLarge === true ? props.source.check.message : undefined,
+  props.source.check?.state === 'error' && props.source.check.tooLarge === true ? tooLargeText(props.state, props.role, props.source) : undefined,
 );
 /**
  * A subject too large to be searched as FASTA, on a card without `Make database` (several inputs, which one database is not made
  * of while one of them cannot be read or checked): the card says where a database of it is made instead. Not for a file that does not start
- * as FASTA, whose card says what it is.
+ * as FASTA, whose card says what it is, nor where the form could not search the database.
  */
 const largeElsewhere = computed(
   () =>
     (props.source.tooLarge === true || uncheckedLarge.value !== undefined) &&
     props.source.lead === undefined &&
     props.role === 'subject' &&
+    searchesDatabases(props.state) &&
     props.databaseOffer === undefined,
 );
 const title = computed(() => (props.source.origin === 'paste' ? `Pasted sequences (${props.source.name})` : props.source.name));
@@ -296,7 +299,7 @@ const verdict = computed(() => {
   if (unread.value) {
     parts.push(UNREAD);
   } else if (source.tooLarge === true) {
-    parts.push(source.error ?? '', ...(largeElsewhere.value ? [MAKE_IN_TOOLS] : []), ...hints);
+    parts.push(tooLargeText(props.state, props.role, source), ...(largeElsewhere.value ? [MAKE_IN_TOOLS] : []), ...hints);
   } else if (source.status === 'failed') {
     parts.push(`This input cannot be read: ${source.error ?? ''}`, ...hints);
   } else if (check !== undefined) {
@@ -356,7 +359,7 @@ watch(verdict, (now) => {
     <template v-else-if="source.status === 'failed'">
       <p v-if="unread" class="muted" :data-testid="`${testid}-unread`">{{ UNREAD }}</p>
       <template v-else-if="source.tooLarge">
-        <p class="error" :data-testid="`${testid}-error`">{{ source.error }}</p>
+        <p class="error" :data-testid="`${testid}-error`">{{ tooLargeText(state, role, source) }}</p>
         <p v-if="largeElsewhere" class="hint" :data-testid="`${testid}-large-hint`">{{ MAKE_IN_TOOLS }}</p>
         <MakeDatabase
           v-if="databaseOffer !== undefined"

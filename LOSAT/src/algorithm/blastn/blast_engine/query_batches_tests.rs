@@ -379,15 +379,17 @@ fn search(
     }
 }
 
-/// Searches `a` and `b` as two batches in one table at each of `threads`, with `-subject` and with
-/// `-db`; the rows and counts must be those of one-thread searches of each alone. Gives for each
-/// search its way, the counts, and what its hand-overs settled.
+/// Searches `queries`, `a` to `d`, each as a batch of one table at each of `threads`, with `-subject`
+/// and with `-db`; the rows and counts must be those of one-thread searches of each alone. Gives for
+/// each search its way, the counts, and what its hand-overs settled.
 fn as_each_alone<'w>(
-    [a, b]: [&[u8]; 2],
+    queries: &[&[u8]],
     subjects: &Subjects,
     (options, window): (&'w [&'w str], Option<i32>),
     threads: &[usize],
 ) -> Vec<(Way<'w>, Vec<i32>, Vec<(usize, Settled)>)> {
+    let ids: [&str; PASS_BATCHES] = ["a", "b", "c", "d"];
+    let queries: Vec<_> = ids.into_iter().zip(queries.iter().copied()).collect();
     let mut searches = Vec::new();
     for db in [false, true] {
         let one = Way {
@@ -396,16 +398,17 @@ fn as_each_alone<'w>(
             threads: 1,
             db,
         };
-        let alone_a = search(&[("a", a)], subjects, one, false);
-        let alone_b = search(&[("b", b)], subjects, one, false);
+        let alone: Vec<Found> = (queries.iter())
+            .map(|query| search(std::slice::from_ref(query), subjects, one, false))
+            .collect();
+        let counts: Vec<i32> = alone.iter().map(|found| found.counts[0]).collect();
+        let rows: String = alone.iter().map(|found| &found.rows[..]).collect();
         for &threads in threads {
             let way = Way { threads, ..one };
-            let both = search(&[("a", a), ("b", b)], subjects, way, true);
-            let alone = [alone_a.counts[0], alone_b.counts[0]];
-            assert_eq!(both.counts, alone, "{way:?} {:?}", both.settled);
-            let rows = [&alone_a.rows[..], &alone_b.rows].concat();
-            assert_eq!(both.rows, rows, "{way:?} {:?}", both.settled);
-            searches.push((way, both.counts, both.settled));
+            let together = search(&queries, subjects, way, true);
+            assert_eq!(together.counts, counts, "{way:?} {:?}", together.settled);
+            assert_eq!(together.rows, rows, "{way:?} {:?}", together.settled);
+            searches.push((way, together.counts, together.settled));
         }
     }
     searches
@@ -476,7 +479,7 @@ fn batches_in_one_table_give_the_counts_and_rows_of_each_alone() {
         (&["blastn", "-word_size", "10"], None),
         (&["dc-megablast"], None),
     ] {
-        for (way, counts, _) in as_each_alone([&a, &b], &subjects, options, &[1, 2, 4]) {
+        for (way, counts, _) in as_each_alone(&[&a, &b], &subjects, options, &[1, 2, 4]) {
             assert!(counts[0] >= 10 && counts[1] >= 10, "{way:?}");
             if options == one_hit && way.threads == 1 {
                 // One batch of both queries, NCBI's search of the two: more saved hits.
@@ -692,30 +695,33 @@ impl Planted {
     }
 }
 
-/// `before` letters, `a`'s part, then `b`'s.
-fn planted_subject(
-    [a, b]: [&Planted; 2],
+/// `before` letters, then the parts of the queries, `apart` letters between two of them.
+fn planted_subject<const N: usize>(
+    planted: [&Planted; N],
     random: &mut Letters,
-    (before, part_a, part_b): (usize, Part, Part),
+    (before, parts, apart): (usize, [Part; N], usize),
 ) -> Vec<u8> {
     let mut subject = random.take(before);
-    subject.extend(a.part(part_a, random));
-    subject.extend(random.take(60));
-    subject.extend(b.part(part_b, random));
+    for (i, (planted, part)) in planted.into_iter().zip(parts).enumerate() {
+        if i > 0 {
+            subject.extend(random.take(apart));
+        }
+        subject.extend(planted.part(part, random));
+    }
     subject.extend(random.take(50));
     subject
 }
 
-/// Numbers of letters before the parts, each above the last, that put no two slots of a query into
-/// one bucket and let a scan of 17 or 18 letters a step look a word up in the first letters of the
-/// third match of `a`'s and of `b`'s piece.
-fn befores() -> impl Iterator<Item = usize> {
+/// Numbers of letters before `parts` parts that are `apart` letters apart, each above the last, that
+/// put no two slots of a query into one bucket and let a scan of 17 or 18 letters a step look a word
+/// up in the first letters of the third match of every part's piece.
+fn befores(parts: usize, apart: usize) -> impl Iterator<Item = usize> {
     let soon = |third: usize| {
         [17, 18]
             .iter()
             .all(|&step| third.next_multiple_of(step) - third < 11)
     };
-    (40..).filter(move |before| soon(before + 114) && soon(before + PIECE + 60 + 114))
+    (40..).filter(move |before| (0..parts).all(|part| soon(before + part * (PIECE + apart) + 114)))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941
@@ -735,9 +741,9 @@ fn each_batch_in_one_table_is_handed_over_as_alone() {
         &[DIFFERS, DIFFERS, DIFFERS, DIFFERS, ALIKE, ALIKE],
     );
     use Part::{FirstTwo, Plain, Whole};
-    let at: Vec<usize> = befores().take(10).collect();
+    let at: Vec<usize> = befores(2, 60).take(10).collect();
     let mut subjects = Vec::new();
-    for planted in [
+    for (before, part_a, part_b) in [
         // Searched on the one-thread table: the first of the pass.
         (at[0], Plain, Plain),
         (at[1], Whole(0), Plain),
@@ -755,6 +761,7 @@ fn each_batch_in_one_table_is_handed_over_as_alone() {
         (at[8], FirstTwo(3), Whole(5)),
         (at[8], Whole(3), Plain),
     ] {
+        let planted = (before, [part_a, part_b], 60);
         subjects.push(planted_subject([&a, &b], &mut random, planted));
         // Letters for the blocks of a database, which have 4 KiB or more.
         subjects.extend((0..6).map(|_| random.take(3_000)));
@@ -766,7 +773,7 @@ fn each_batch_in_one_table_is_handed_over_as_alone() {
         (&["megablast", "-ungapped"], Changed),
     ] {
         let queries = [&a.letters[..], &b.letters];
-        for (way, _, settled) in as_each_alone(queries, &subjects, (options, None), &[1, 2, 4]) {
+        for (way, _, settled) in as_each_alone(&queries, &subjects, (options, None), &[1, 2, 4]) {
             let expected = [
                 (0, differs),
                 (1, differs),
@@ -789,6 +796,45 @@ fn each_batch_in_one_table_is_handed_over_as_alone() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941
+// The same with as many batches as a table holds: each batch's check fails alone, then all of them do.
+#[test]
+fn as_many_batches_as_a_table_holds_are_handed_over_as_alone() {
+    let mut random = Letters(19);
+    let planted: [Planted; PASS_BATCHES] =
+        std::array::from_fn(|_| Planted::new(&mut random, &[DIFFERS, DIFFERS]));
+    let mut before = befores(PASS_BATCHES, 106);
+    // The first is searched on the one-thread table.
+    let mut parts = vec![[Part::Plain; PASS_BATCHES]];
+    for batch in 0..PASS_BATCHES {
+        parts.push([Part::Plain; PASS_BATCHES]);
+        parts[batch + 1][batch] = Part::Whole(0);
+    }
+    parts.push([Part::Whole(1); PASS_BATCHES]);
+    let mut subjects = Vec::new();
+    for parts in parts {
+        let one = (before.next().unwrap(), parts, 106);
+        subjects.push(planted_subject(planted.each_ref(), &mut random, one));
+        subjects.extend((0..6).map(|_| random.take(3_000)));
+    }
+    let subjects = Subjects::new("four_batches_handed_over", &subjects);
+    let queries = planted.each_ref().map(|query| &query.letters[..]);
+    for (options, differs) in [
+        (&["megablast"][..], Settled::Same),
+        (&["megablast", "-ungapped"], Settled::Changed),
+    ] {
+        for (way, _, settled) in as_each_alone(&queries, &subjects, (options, None), &[1, 2, 4]) {
+            let mut expected = Vec::new();
+            if POOL && way.threads > 1 {
+                for _ in 0..2 {
+                    expected.extend((0..PASS_BATCHES).map(|batch| (batch, differs)));
+                }
+            }
+            assert_eq!(settled, expected, "{way:?}");
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-500,991-1041
 // The same for the chunks of a long subject: as the only subject, whose chunks its owner checks,
 // and after others, where the subject's search or its hand-over does.
@@ -798,10 +844,10 @@ fn each_batch_in_one_table_takes_a_long_subjects_chunks_as_alone() {
     let mut random = Letters(13);
     let a = Planted::new(&mut random, &[DIFFERS, DIFFERS]);
     let b = Planted::new(&mut random, &[DIFFERS]);
-    let at: Vec<usize> = befores().take(3).collect();
+    let at: Vec<usize> = befores(2, 60).take(3).collect();
     let filler = random.take(1_000_000);
     let mut long = Vec::new();
-    for (chunk, planted) in [
+    for (chunk, (before, part_a, part_b)) in [
         (at[0], Plain, Plain),
         (at[1], Whole(0), Plain),
         (at[2], Whole(1), Whole(0)),
@@ -814,6 +860,7 @@ fn each_batch_in_one_table_takes_a_long_subjects_chunks_as_alone() {
             let more = filler.len().min(start - long.len());
             long.extend_from_slice(&filler[..more]);
         }
+        let planted = (before, [part_a, part_b], 60);
         long.extend(planted_subject([&a, &b], &mut random, planted));
     }
     long.extend_from_slice(&filler[..200_000]);
@@ -841,10 +888,10 @@ fn each_batch_in_one_table_takes_a_long_subjects_chunks_as_alone() {
         } else {
             (&[][..], &[][..])
         };
-        for (way, _, settled) in as_each_alone(queries, &alone, (options, None), &[2, 4]) {
+        for (way, _, settled) in as_each_alone(&queries, &alone, (options, None), &[2, 4]) {
             assert_eq!(settled, by_chunk, "{way:?}");
         }
-        for (way, _, settled) in as_each_alone(queries, &after_others, (options, None), &[2, 4]) {
+        for (way, _, settled) in as_each_alone(&queries, &after_others, (options, None), &[2, 4]) {
             assert!(
                 settled == by_chunk || settled == whole,
                 "{way:?} {settled:?}"

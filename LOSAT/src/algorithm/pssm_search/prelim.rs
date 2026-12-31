@@ -113,6 +113,8 @@ impl Default for PssmSubjectScratch {
 struct RangeRows<'a, R>(&'a R);
 
 impl<R: PssmRows> PssmRows for RangeRows<'_, R> {
+    const ANY_SCORE: bool = R::ANY_SCORE;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         self.0.row(pos)

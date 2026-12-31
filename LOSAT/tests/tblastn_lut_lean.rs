@@ -15,83 +15,40 @@
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` and all 115 of them (four
 //! query batches); the subject is `tests/fasta/MelaMJNV.fasta`.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-/// The two query files: the first protein of `PemoMJNVA.faa` (written once per test process),
-/// and the whole file.
-fn queries() -> &'static [PathBuf; 2] {
-    static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
-    FILES.get_or_init(|| {
-        let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/PemoMJNVA.faa");
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tblastn_lut_lean");
-        std::fs::create_dir_all(&dir).expect("work directory");
-        let one = dir.join(format!("one.{}.faa", std::process::id()));
-        let text = std::fs::read_to_string(&all).expect("query file");
-        let second = text[1..].find('>').map_or(text.len(), |at| at + 1);
-        std::fs::write(&one, &text[..second]).expect("query file");
-        [one, all]
-    })
-}
+use crate::support::{counted_search, counts, fasta, FirstAndAll};
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `options` and
-/// `variables` and `LOSAT_X_STATS` as its only `LOSAT_*` variables, except the caller's
-/// `LOSAT_BLASTX_WORKER_LOG`, which names the log of a build with the worker probe
-/// (`--all-features`). Returns the report and the standard error.
+/// `variables` and `LOSAT_X_STATS`. Returns the report and the standard error.
 fn tblastn(
     query: &Path,
     options: &[&str],
     threads: usize,
     variables: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/MelaMJNV.fasta"))
-        .args(["-outfmt", "6"])
-        .args(options)
-        .args(["-num_threads", &threads.to_string()])
-        .env("LOSAT_X_STATS", "1")
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{variables:?}: {stderr}");
-    (output.stdout, stderr)
+    counted_search(
+        "tblastn",
+        query,
+        &fasta("MelaMJNV.fasta"),
+        options,
+        threads,
+        variables,
+    )
 }
 
 /// `[lean, chain]` of the one `[X_STATS] TBNLUTLEAN` line of `stderr`.
 fn builds(stderr: &str) -> [u64; 2] {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] TBNLUTLEAN "))
-        .collect();
-    assert_eq!(lines.len(), 1, "one TBNLUTLEAN line per process:\n{stderr}");
-    ["lean", "chain"].map(|field| {
-        lines[0]
-            .split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {}", lines[0]))
-            .parse()
-            .expect("a number")
-    })
+    counts(stderr, "[X_STATS] TBNLUTLEAN ", ["lean", "chain"]).expect("a TBNLUTLEAN line")
 }
 
 /// The default's report is the chain builder's (`=0`) at both settings, at one and four threads,
 /// and the default builds every table lean, `=0` every table with chains.
 #[test]
 fn the_lean_tables_give_the_chain_builders_report() {
-    let [one, all] = queries();
+    // The two query files: the first protein of `PemoMJNVA.faa` and the whole file.
+    let queries = FirstAndAll::new("tblastn_lut_lean", fasta("PemoMJNVA.faa"), 1);
+    let [one, all] = &queries.files;
     let blosum45: &[&str] = &[
         "-matrix",
         "BLOSUM45",

@@ -15,6 +15,8 @@
 //! audit of the setters of F2's fix 3). The SAM documents (`-outfmt 17`) of a TBLASTX strategy that
 //! blastn runs are compared without the CL tag of their `@PG` line, which holds the program's
 //! own command line (NCBI's is removed from the frozen bytes, `F/f2/tools/freeze_b3.py`).
+//! The rows of a strategy with a query range (`I.*.qloc.alone`, `.f5`, `.f11`) hold NCBI's run with
+//! that range as `-query_loc` beside the strategy (a note in the table says why).
 //! A row with `{out}` (`O.*.out*`) writes its report to a file of `-out` and compares that file:
 //! whether an error leaves it, and what it holds. A row with `{log}` (`E.*.log`) writes the run's
 //! messages to a file of `-logfile` and compares that file in place of the standard error, which
@@ -631,6 +633,121 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The strategy file `file` of `ss/` with the positions `start` and `end` (counted from 0, the last
+/// letter's) for its `RequiredStart` and `RequiredEnd`, each left out where it is `None`.
+fn with_query_range(file: &str, start: Option<i32>, end: Option<i32>) -> String {
+    let text = std::fs::read_to_string(fixtures().join("ss").join(file)).expect("a strategy file");
+    let (head, options) = text
+        .rsplit_once("program-options {")
+        .expect("the program options");
+    let field = |name: &str, value: i32| {
+        format!("{{\n        name \"{name}\",\n        value integer {value}\n      }}")
+    };
+    let (first, last) = (
+        options.find("{\n        name \"RequiredStart\"").unwrap(),
+        options.find("name \"RequiredEnd\"").unwrap(),
+    );
+    let last = last + options[last..].find('}').unwrap() + 1;
+    let range: Vec<String> = [("RequiredStart", start), ("RequiredEnd", end)]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| field(name, value)))
+        .collect();
+    format!(
+        "{head}program-options {{{}{}{}",
+        &options[..first],
+        range.join(",\n      "),
+        &options[last..]
+    )
+}
+
+/// A saved query range is searched as it was saved, from its first letter to its last
+/// (`PD-LOSAT-NCBI-DEFECTS` exception #2626; NCBI leaves the last letter out, and searches the
+/// whole query for a range of 1-2): the reports of a strategy with a range are those of the same
+/// strategy with that range as `-query_loc`, whose bytes the rows `I.*.qloc.*` hold as NCBI's.
+#[test]
+fn a_saved_query_range_is_searched_to_its_last_letter() {
+    let dir = TempDir::new("range");
+    let strategy = dir.path().join("strategy.ss");
+    let strategy = strategy.to_str().expect("UTF-8 path");
+    let import = |file: &str, more: &[&str]| {
+        let program = file.split('.').next().unwrap();
+        let case = Case {
+            name: "range".to_string(),
+            program: program.to_string(),
+            args: [&["-import_search_strategy", strategy][..], more]
+                .concat()
+                .iter()
+                .map(|arg| arg.to_string())
+                .collect(),
+            rc: 0,
+            out: "-".to_string(),
+            err: "-".to_string(),
+        };
+        run(&case, None)
+    };
+    let write = |file: &str, start, end| {
+        std::fs::write(strategy, with_query_range(file, start, end)).expect("write the strategy")
+    };
+    // The queries have 480 and 90 letters (blastn), 140 and 45 (blastp, tblastn). BLASTX and
+    // TBLASTX get the first two ranges; the code is the same for all.
+    for file in [
+        "blastn.sub_qloc.ss",
+        "blastp.qloc.ss",
+        "tblastn.qloc.ss",
+        "blastx.qloc.ss",
+        "tblastx.qloc.ss",
+    ] {
+        let translated = file.starts_with("blastx") || file.starts_with("tblastx");
+        let ranges = [
+            (Some(9), Some(99), "10-100"),
+            (None, Some(99), "1-100"),
+            (Some(0), Some(1), "1-2"),
+            (Some(9), Some(10), "10-11"),
+            (Some(9), Some(479), "10-480"),
+            (Some(9), Some(5999), "10-6000"),
+            (Some(9), None, "10-480"),
+        ];
+        for &(start, end, query_loc) in &ranges[..if translated { 2 } else { ranges.len() }] {
+            write(file, start, end);
+            // `qlen`, the range's length, where the range has both ends.
+            let table = (start.is_some() && end.is_some()).then_some("6 std qlen");
+            for outfmt in ["0", "5"].into_iter().chain(table) {
+                let own = import(file, &["-outfmt", outfmt]);
+                let given = import(file, &["-outfmt", outfmt, "-query_loc", query_loc]);
+                let context = format!("{file} {start:?} {end:?} -outfmt {outfmt}");
+                assert_eq!(own.status.code(), Some(0), "{context}: {own:?}");
+                assert_eq!(own, given, "{context}");
+            }
+        }
+        // One letter or none: a run of `-query_loc 100-200` (101-200) whose first query has 100
+        // letters saves 99 and 99 (100 and 99), and its longer queries were searched to 200.
+        for (start, end) in [
+            (Some(99), Some(99)),
+            (Some(100), Some(99)),
+            (Some(0), Some(0)),
+            (None, Some(0)),
+            (Some(49), Some(19)),
+            (Some(9), Some(1)),
+            (Some(9), Some(0)),
+            (None, Some(-1)),
+        ] {
+            write(file, start, end);
+            let own = import(file, &[]);
+            assert_eq!(
+                own.status.code(),
+                Some(1),
+                "{file} {start:?} {end:?}: {own:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&own.stderr).contains(
+                    "a search strategy whose saved query range has fewer than two letters"
+                ),
+                "{file} {start:?} {end:?}: {own:?}"
+            );
+        }
     }
 }
 

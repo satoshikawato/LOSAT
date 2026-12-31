@@ -133,19 +133,9 @@ impl BlastxDatabase {
         self
     }
 
-    /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
-    /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`).
-    pub(crate) fn keeping_scope(
-        mut self,
-        keeps: bool,
-        separate_xml2: bool,
-        record_keeps: Option<bool>,
-    ) -> Self {
-        self.taxdb.set_keeps_scope(keeps);
+    /// Whether NCBI's formatter keeps its scope across query batches (`SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5).
+    pub(crate) fn keeping_scope(mut self, keeps: bool, record_keeps: Option<bool>) -> Self {
         self.db.set_formatter_keeps_scope(keeps);
-        self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
@@ -191,22 +181,25 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, refusal)?;
         // rpstblastn's database is an RPS database (`ProgramName::of`).
         let profiles = if program.upper == super::args::ProgramName::RPSTBLASTN.upper {
             crate::seqdb::SearchProfiles::Rps
         } else {
             crate::seqdb::SearchProfiles::None
         };
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            profiles,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles,
+                program: refusal,
+                app: posts,
+            },
+            None,
             diagnostics,
-            refusal,
-            posts,
         )?;
         Ok(Self {
             db,
@@ -364,30 +357,17 @@ impl BlastxDatabase {
         shared::taxdb_may_refuse(&self.db)
     }
 
-    /// Whether the batches' fetches of the run may be refused for NCBI's taxonomy cache
-    /// (`shared::TaxdbRun::cache_may_refuse`): the prefetch of outfmt 5 and of 13 to 16, or the
-    /// reports' reads where it is off, where NCBI's order of the loads is not known, which an XML
-    /// run holds its document for.
-    pub(crate) fn cache_may_refuse(&self) -> bool {
-        self.taxdb.cache_may_refuse(&self.db)
-    }
-
     /// Whether a later query batch of a run that writes BLAST XML or an XML2 or JSON document
     /// could still be refused, which only the batch's hits show, so that the run holds what it
     /// writes until its epilog (the command line's document, `native::run_inner`; every format of
     /// a library call, `local::report_batches`) and the refusal follows no byte:
-    /// - with `taxdb.bti` on the search path, a taxonomy database record (`taxdb_may_refuse`),
-    ///   or a fetch where NCBI's taxonomy cache would repeat the offset error
-    ///   (`cache_may_refuse`: the prefetch of outfmt 5 and of 13 to 16, or the reports' reads
-    ///   where it is off);
+    /// - with `taxdb.bti` on the search path, a taxonomy database record (`taxdb_may_refuse`);
     /// - with parsed Seq-ids, one of the batch's subjects (`ReportedSubjects::for_batch`).
     ///
     /// The taxids of every sequence are looked up here, once (DECISIONS 32); the usual run, in
     /// which none would be refused, writes batch by batch.
     pub(crate) fn later_batch_may_refuse(&self) -> bool {
-        let taxdb_may_refuse =
-            self.taxdb_found() && (self.taxdb_may_refuse() || self.cache_may_refuse());
-        taxdb_may_refuse || self.parsed_seqids()
+        self.taxdb_found() && self.taxdb_may_refuse() || self.parsed_seqids()
     }
 
     /// What the `Database:` lines of outfmt 0 show (title, date, real totals).

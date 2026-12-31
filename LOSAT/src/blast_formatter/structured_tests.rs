@@ -517,18 +517,13 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     assert_eq!(frames(&tx), (1, -3, [true, true]));
 }
 
-// A made XML2/JSON hit (`HeldHit`, one per subject group of a query's report) keeps dev's size,
-// 456 bytes at dev 3ad3acff8f (440 at dev 12dceeba79, before dev's `HeldHit` held its HSPs as a
-// range of its query's `HitData` and its names in a `Cow`; 456 at dev 5330d822d7, before dev's
-// `NcbiException` held its extra text in one pointer, `Extra`): its `slen` (`SubjectPos`) takes
-// the padding after dev's `i32` (the other fields are 8-byte multiples, 448 bytes; dev's `i32`
-// after them rounds to 456, as the `SubjectPos` here does, measured by `size_of` 2026-12-07,
-// dev's of a copy of its fields). The subjects' lengths of an object keep dev's 4 bytes per
-// subject (`SubjectLengths`, core/subject_pos_tests.rs).
+// A made XML2/JSON hit (`HeldHit`, one per subject group of a query's report) stays at 448 bytes
+// (456 before `HitTaxonomy::NotFound` lost its texts). The subjects' lengths of an object keep 4
+// bytes per subject (`SubjectLengths`, core/subject_pos_tests.rs).
 #[cfg(target_pointer_width = "64")]
 #[test]
-fn a_held_hit_keeps_dev_size() {
-    assert_eq!(std::mem::size_of::<HeldHit>(), 456);
+fn a_held_hit_keeps_its_size() {
+    assert_eq!(std::mem::size_of::<HeldHit>(), 448);
 }
 
 /// `bytes` with every `from` replaced by `to`.

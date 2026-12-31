@@ -14,7 +14,12 @@ fn names_round_trip_and_the_tools_are_named() {
             "{error}"
         );
     }
-    for tool in ["makeprofiledb", "blastdb_aliastool", "blastdbcheck"] {
+    for tool in [
+        "makeprofiledb",
+        "blastdb_aliastool",
+        "blastdbcheck",
+        "rpsbproc",
+    ] {
         assert_eq!(
             Program::parse(tool),
             Err(Error::Argv(

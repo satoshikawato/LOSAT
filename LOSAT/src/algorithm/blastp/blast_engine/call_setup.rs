@@ -416,6 +416,10 @@ pub(super) struct BlastpCallLookup {
     pub(super) contexts: Vec<QueryContext>,
     pub(super) context_lookup_bounds: BlastpContextLookupBounds,
     pub(super) concatenated_query: Vec<u8>,
+    /// Whether this call scans the subjects: not where the blocks do (`x_blocks`), nor where its
+    /// table holds no word (`CallTableWords::is_empty`; a search with a database mask scans there
+    /// too, `db_masked.rs`). Its buffers of the queries' whole length are empty then.
+    pub(super) scans: bool,
     pub(super) x_context_table: x_seed_fused::XContextTable,
     pub(super) query_valid: Vec<bool>,
     pub(super) query_batch_skipped: Vec<bool>,
@@ -477,6 +481,11 @@ pub(super) fn call_lookup(
     } else {
         None
     };
+    // The table holds the words of the queries of the batches that NCBI does not split
+    // (`CallTableWords`). An unreadable CHUNK_SIZE or OVERLAP_CHUNK_SIZE: the table of every query,
+    // and the error where the search meets it (`split_steps::first_batch_setup`).
+    let words =
+        CallTableWords::of(args, &query_batches, query_lengths, query_chunk).unwrap_or_default();
     let (lookup, mut contexts) = match args.lookup_table_type {
         // rpsblast: the queries' contexts; the search scans with the database's prebuilt table
         // (`rps_hooks::rps_contexts`).
@@ -493,33 +502,25 @@ pub(super) fn call_lookup(
         // (`blast_engine/x_lookup_ahead.rs`). EXPERIMENT (LOSAT_X_BPLKREUSE): or, where nothing is
         // built ahead, built here on the vectors of the block before
         // (`x_query_blocks::x_bp_aa_block_spare`).
-        // The table holds the words of the queries of the batches that NCBI does not split
-        // (`CallTableWords`).
         BlastpLookupTableType::AaLookupTable => match x_prebuilt.take() {
             Some(prebuilt) => x_lookup_ahead::x_use_prebuilt(prebuilt),
-            None => {
-                // An unreadable CHUNK_SIZE or OVERLAP_CHUNK_SIZE: the table of every query, and
-                // the error where the search meets it (`split_steps::first_batch_setup`).
-                let words = CallTableWords::of(args, &query_batches, query_lengths, query_chunk)
-                    .unwrap_or_default();
-                match x_query_blocks::x_bp_aa_block_spare(blastp_parallel_pool) {
-                    Some(spare) => blastp_aa_lookup_on_block_spare(
-                        args,
-                        query_frames,
-                        words.words(),
-                        spare,
-                        query_chunk,
-                        blastp_parallel_pool,
-                    ),
-                    None => blastp_aa_lookup(
-                        args,
-                        query_frames,
-                        words.words(),
-                        query_chunk,
-                        blastp_parallel_pool,
-                    ),
-                }
-            }
+            None => match x_query_blocks::x_bp_aa_block_spare(blastp_parallel_pool) {
+                Some(spare) => blastp_aa_lookup_on_block_spare(
+                    args,
+                    query_frames,
+                    words.words(),
+                    spare,
+                    query_chunk,
+                    blastp_parallel_pool,
+                ),
+                None => blastp_aa_lookup(
+                    args,
+                    query_frames,
+                    words.words(),
+                    query_chunk,
+                    blastp_parallel_pool,
+                ),
+            },
         },
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1349-1354
         // `blastp_compressed_lookup`. EXPERIMENT (LOSAT_X_BPLKPAHEAD): or the table and contexts built
@@ -549,18 +550,16 @@ pub(super) fn call_lookup(
     // starts now, on the pool, beside this block's search (`blast_engine/x_lookup_ahead.rs`). Where a
     // searched batch is split, blastp-fast's starts at the block's last table, its last chunk's
     // (`XAheadBlock::x_last_table`).
-    if x_ahead.x_starts_at_own_table(
-        CallTableWords::of(args, &query_batches, query_lengths, query_chunk)
-            .is_ok_and(|words| words.splits()),
-    ) {
+    if x_ahead.x_starts_at_own_table(words.splits()) {
         x_ahead.lookup_ready(&lookup);
     }
     let context_lookup_bounds = blastp_context_lookup_bounds(&contexts);
     // EXPERIMENT (LOSAT_X_BPQBLOCK): with the preliminary stage in blocks (`x_blocks`) this call
     // scans no subject (each block's call makes its own query and table), so it makes neither
-    // the concatenated query nor the context table (both empty).
-    let x_scans = x_blocks.is_none();
-    let concatenated_query = if x_scans {
+    // the concatenated query nor the context table (both empty); nor does a call whose table
+    // holds no word, unless a database mask is read with its scan (`db_masked.rs`).
+    let scans = x_blocks.is_none() && (!words.is_empty() || args.db_mask_resolved.is_some());
+    let concatenated_query = if scans {
         build_blastp_concatenated_query(&contexts)
     } else {
         Vec::new()
@@ -570,7 +569,7 @@ pub(super) fn call_lookup(
     // No NCBI counterpart: a table of BSearchContextInfo's results; it does not change any value
     // NCBI computes.
     let x_context_table = {
-        let frame_bases: Vec<i32> = if x_scans {
+        let frame_bases: Vec<i32> = if scans {
             contexts.iter().map(|ctx| ctx.frame_base).collect()
         } else {
             Vec::new()
@@ -627,6 +626,7 @@ pub(super) fn call_lookup(
         contexts,
         context_lookup_bounds,
         concatenated_query,
+        scans,
         x_context_table,
         query_valid,
         query_batch_skipped,
@@ -1537,7 +1537,7 @@ pub(super) fn scan_shape<'a>(
     lookup: &BlastpRuntimeLookup,
     contexts: &[QueryContext],
     concatenated_query: &[u8],
-    x_blocks: Option<&[Range<usize>]>,
+    (x_blocks, scans): (Option<&[Range<usize>]>, bool),
     x_owned_soft_subjects: &'a mut Option<Vec<Vec<(i32, i32)>>>,
 ) -> Result<BlastpScanShape<'a>> {
     let CallSetup {
@@ -1566,9 +1566,8 @@ pub(super) fn scan_shape<'a>(
     // 32, an X-drop outside 1..=127, a block over `i32::MAX / 16` letters). Another matrix than
     // BLOSUM62 scores with its own byte table (`XSentQuery::new_of`, item SC2c), with a block bound
     // of `i32::MAX / 32` letters and a word no longer than the table takes.
-    // EXPERIMENT (LOSAT_X_BPQBLOCK): none where the preliminary stage runs in blocks (`x_blocks`):
-    // each block's call makes its own.
-    let x_ungap_sent = if x_blocks.is_some() {
+    // None where this call scans no subject (`BlastpCallLookup::scans`).
+    let x_ungap_sent = if !scans {
         None
     } else if args.scoring.matrix == ScoringMatrix::Blosum62 {
         x_ungapped_sent::XSentQuery::new(concatenated_query, &x_dropoff_per_context, args.word_size)
@@ -1580,7 +1579,7 @@ pub(super) fn scan_shape<'a>(
             args.word_size,
         )
     };
-    if x_ungap_sent.is_none() && x_blocks.is_none() && x_ungapped_sent::on() {
+    if x_ungap_sent.is_none() && scans && x_ungapped_sent::on() {
         crate::utils::xreach::x_reach!("LOSAT_X_BPUNGAPSENT", false);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:36-66,162-172
@@ -1606,6 +1605,8 @@ pub(super) fn scan_shape<'a>(
     let query_length = blastp_concatenated_query_length(contexts);
     crate::blastinput::app::check_diag_table_window(query_length, window, "BLASTP")?;
     let (diag_array_size, diag_mask) = compute_diag_table_shape(query_length, window);
+    // Each worker's table spans the whole query: none for a call that scans no subject.
+    let diag_array_size = if scans { diag_array_size } else { 0 };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:369-373
     let total_query_span = query_length + 1;
     // `-lcase_masking`: the scan ranges of each subject of a FASTA set (`-db` subjects have no

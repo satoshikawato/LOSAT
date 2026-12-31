@@ -1,7 +1,8 @@
 //! A search strategy file as bytes (`Search::read_strategy`, `Inputs::strategy`; line RG item
 //! F2-4) against the bytes that NCBI BLAST+ 2.17.0 writes for `-import_search_strategy FILE`
 //! (`tests/fixtures/strategy/import/import_cases.tsv`, the rows named `.alone`: the strategy
-//! files are NCBI's own exports, `ss/`, and each output is stored once, `bytes/`): the report of
+//! files are NCBI's own exports, `ss/`, and each output is stored once, `bytes/`; for a strategy
+//! with a query range, NCBI's run with that range as `-query_loc` too): the report of
 //! outfmt 0 and the diagnostics of a library call are the command line's standard output and
 //! standard error. The rows `C.<program>.from.<program>` run another program's strategy as the
 //! command line does, and a strategy's subjects are searched once at any `-num_threads` (Owner

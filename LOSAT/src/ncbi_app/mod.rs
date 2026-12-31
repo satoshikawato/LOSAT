@@ -1,6 +1,8 @@
 //! NCBI's application (`CNcbiApplication::AppMain`, c++/src/corelib/ncbiapp.cpp) for the programs
 //! that NCBI's application starts and runs: `losat blastdbcmd`, `losat dustmasker`, `losat
-//! segmasker`, `losat convert2blastmask`, `losat makembindex` and `losat windowmasker`. Each
+//! segmasker`, `losat convert2blastmask`, `losat makembindex`, `losat windowmasker` and the other
+//! programs of `TOOLS`, and `losat rpsbproc` (`rpsbproc::run`; its arguments are on
+//! `cli::reader`). Each
 //! program is a `Tool` (its name, version, frozen `-help` text; its argument XML is NCBI's) and
 //! a body, its `Run`; `run_with` does what NCBI's application does around it,
 //! in NCBI's order: the diagnostics of `-logfile`, the words taken before the reader (`-version`,
@@ -152,6 +154,9 @@ pub(crate) struct Diag<'a> {
     /// standard error (`write_stderr`), ends the run: in the programs of exception 10
     /// (`Tool::closed_pipe_ends_run`) until NCBI's process ignores SIGPIPE (`ignore_sigpipe`).
     sigpipe: bool,
+    /// The run is the command line's process, whose `cerr` takes no text of NCBI's after a failed
+    /// write (`write_stderr`); else a caller's (`in_a_callers_process`).
+    command_line: bool,
     /// The run reported an argument error (`report_arg_exception`, `post_arg_error`), whose exit
     /// status 1 stays where its text met a closed pipe (`argument_error`).
     argument_error: bool,
@@ -179,6 +184,7 @@ impl<'a> Diag<'a> {
             failed: false,
             closed: false,
             sigpipe: tool.closed_pipe_ends_run,
+            command_line: true,
             argument_error: false,
             log_failed: false,
         }
@@ -302,7 +308,12 @@ impl Diag<'_> {
     /// that name NCBI's C++ Toolkit are written in LOSAT's words (`crate::wording::internal_names_bytes`,
     /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     pub(crate) fn write_text(&mut self, text: &[u8]) {
-        let text = &*crate::wording::internal_names_bytes(text);
+        self.write_text_as_is(&crate::wording::internal_names_bytes(text));
+    }
+
+    /// `write_text` of a text that is in LOSAT's words already or quotes bytes of the input
+    /// (rpsbproc's posts), written as it is.
+    pub(crate) fn write_text_as_is(&mut self, text: &[u8]) {
         // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
         // When `self.stdout` is set (`ToolLog::Stdout`), `-logfile` is `/dev/stdout`, a log file
         // rather than `cerr`, so it does not trigger `cerr`'s tie to `cout`.
@@ -343,7 +354,7 @@ impl Diag<'_> {
     /// streams lose what their buffers hold
     /// (`report::run_files::OpenFiles::end_streams_at_closed_pipe`): NCBI BLAST+ 2.17.0 with
     /// `-logfile /dev/stdout` or `/dev/stderr` on a pipe closed before the start, line RG item T8d
-    /// (rpsbproc's own diagnostics, `rpsbproc::Diagnostics`, end so since item T8b).
+    /// (rpsbproc since item T8b).
     fn write_log_file(&mut self, text: &[u8]) {
         if let Err(error) = self.target.try_write_to_file(text) {
             if self.sigpipe && files::ends_like_sigpipe(&error) {
@@ -388,12 +399,19 @@ impl Diag<'_> {
     /// NCBI's process ignores SIGPIPE from here on (the connection library started: windowmasker's
     /// GenBank loader, `windowmasker::work::start_genbank_loader`): a later text to the file of
     /// `-logfile` or to the standard error that meets a closed pipe is dropped as any failed
-    /// write, and the run goes on. A run that is not the command line's process
-    /// (`OpenFiles::command_line`: a library run, a run of LOSAT Web) ignores it from the start
-    /// (`run_app_target`): no signal ends it, so its caller's writer that returns
-    /// [`std::io::ErrorKind::BrokenPipe`] drops the text and the run keeps its own result.
+    /// write, and the run goes on.
     pub(crate) fn ignore_sigpipe(&mut self) {
         self.sigpipe = false;
+    }
+
+    /// The run is not the command line's process (`OpenFiles::command_line`: a library run, a run
+    /// of LOSAT Web). No signal ends it (`ignore_sigpipe`): its caller's diagnostics writer that
+    /// returns [`std::io::ErrorKind::BrokenPipe`] drops the text and the run keeps its own result.
+    /// The writer gets each text, also after one that it did not take (`write_stderr`), so that
+    /// the call's error holds them.
+    pub(crate) fn in_a_callers_process(&mut self) {
+        self.command_line = false;
+        self.ignore_sigpipe();
     }
 
     /// Whether the run reported an argument error: a closed pipe that its text met keeps the run's
@@ -450,6 +468,10 @@ impl Diag<'_> {
     /// the standard error a pipe closed before the start and no `-logfile`, line RG item T8c
     /// round 3).
     fn write_stderr(&mut self, text: &[u8], ncbi: bool) {
+        // The command line's bad `cerr` takes no later text of NCBI's.
+        if self.failed && self.command_line && ncbi {
+            return;
+        }
         let mut stderr = Noted {
             stream: &mut *self.stderr,
             failed: &mut self.failed,
@@ -488,8 +510,13 @@ impl Diag<'_> {
     /// searches' refusals, line RG DECISIONS 32), exit status 1, also where the standard error is
     /// a closed pipe (`write_stderr`).
     pub(crate) fn refuse(&mut self, reason: &str) -> i32 {
+        self.refuse_bytes(reason.as_bytes())
+    }
+
+    /// `refuse` with a reason that may quote bytes that are not UTF-8.
+    pub(crate) fn refuse_bytes(&mut self, reason: &[u8]) -> i32 {
         if self.before_text(TextPlace::StandardError) {
-            self.write_stderr(format!("Error: {reason}\n").as_bytes(), false);
+            self.write_stderr(&[b"Error: ", reason, b"\n"].concat(), false);
         }
         1
     }
@@ -509,6 +536,17 @@ impl Diag<'_> {
             None,
             self.tool.post_prefix,
             message.as_bytes(),
+        ));
+    }
+
+    /// The post of `text`, a text of the taxonomy database's opening or lookups, of its severity
+    /// (`seqdb::taxdb::post_severity`).
+    pub(crate) fn taxdb_post(&mut self, text: &str) {
+        self.write_text(&crate::ncbi_exception::post_line(
+            crate::seqdb::taxdb::post_severity(text),
+            None,
+            self.tool.post_prefix,
+            text.as_bytes(),
         ));
     }
 
@@ -1099,10 +1137,8 @@ fn run_app_target<'a>(
     ),
 ) -> i32 {
     let mut diag = Diag::new(&target, err, tool);
-    // A library run or a run of LOSAT Web is no process that SIGPIPE ends: a closed pipe at its
-    // caller's diagnostics writer drops the text, and the run keeps its own result.
     if !files.command_line() {
-        diag.ignore_sigpipe();
+        diag.in_a_callers_process();
     }
     diag.stdout = stdout;
     diag.tie_stdout = tie_stdout;
@@ -1144,6 +1180,11 @@ fn run_app_target<'a>(
     // writes none.
     let args = match read(tool, &words, out, &mut diag, xml_help, files, checked) {
         Ok(args) => args,
+        // A help text after a post of the load that the file of `-logfile` did not take ends as a
+        // failed write, as a run that ends well does below (`cli::log_end` in the searches).
+        Err(ReadEnd::Exit(0)) if diag.log_end() == StreamEnd::Failed => {
+            return diag.write_failure()
+        }
         Err(ReadEnd::Exit(status) | ReadEnd::WriteFailed(status)) => return status,
         Err(ReadEnd::Refused(reason)) => return diag.refuse(&reason),
     };
@@ -1187,7 +1228,8 @@ fn run_app_target<'a>(
     // read (exit status 0), a run that ended well ends with LOSAT's text of a failed write, exit
     // status 6 (`Diag::write_failure`; line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A); a closed
     // pipe ends so too, the status of the run after it aside, as the search programs end
-    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A).
+    // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; Owner 2026-12-04 Q-RGT-PIPE=A), also where
+    // a text met it after a failed write of the output (`StreamEnd::and` keeps the first).
     let mut end = if diag.closed() {
         files.end_streams_at_closed_pipe()
     } else {
@@ -1201,6 +1243,7 @@ fn run_app_target<'a>(
         });
     }
     match end.and(diag.log_end()) {
+        _ if diag.closed() && !diag.argument_error() => diag.write_failure(),
         StreamEnd::Failed if status == 0 => diag.write_failure(),
         StreamEnd::Closed if !diag.argument_error() => diag.write_failure(),
         _ => status,

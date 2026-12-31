@@ -1714,7 +1714,7 @@ fn the_messages_of_a_query_read_past_its_earlier_record_are_in_ncbi_s_order() {
 /// queries (the first round makes one result for each query and record, which share the set's
 /// parsed records and tabular ids): each pair's row has its own record's ids (`sseqid`, `sacc`,
 /// `saccver`), whatever the pair's place among the results, and a record without a hit has none.
-/// NCBI BLAST+ 2.17.0's ids as LOSAT's `-subject` with `-parse_deflines` shows them.
+/// The rows are NCBI BLAST+ 2.17.0's.
 #[test]
 fn deltablast_subject_set_rows_show_each_records_parsed_ids_for_each_query() {
     let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
@@ -1774,10 +1774,10 @@ fn deltablast_subject_set_rows_show_each_records_parsed_ids_for_each_query() {
 
 /// The same with a subject that the scope finds as a query (line RG-XT item X7-6, row
 /// `db.x76.deltablast.split.p2.f6` with a second query): query `s1` has the id of subject `s1`, so
-/// the pair is shown with the found query's Bioseq, and the second query's results of the set
-/// have none. NCBI BLAST+ 2.17.0's and LOSAT's (dev's) rows are the same.
+/// the results of both queries with `s1` have the find, and their results with `s2` and `s3` have
+/// none. The rows are NCBI BLAST+ 2.17.0's.
 #[test]
-fn deltablast_subject_set_with_a_found_subject_and_two_queries_writes_the_rows_of_dev() {
+fn deltablast_subject_set_with_a_found_subject_and_two_queries_writes_ncbis_rows() {
     let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
     let dir = temp_dir("deltablast_set_found");
     let fixtures = tests_dir.join("db_search/x76");

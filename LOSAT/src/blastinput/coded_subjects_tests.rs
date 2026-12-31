@@ -275,7 +275,7 @@ fn the_parsed_records_and_ids_of_a_set_are_made_once_and_shared_by_its_results()
     // `-show_gis` shows other records: its own table.
     assert!(!std::ptr::eq(set.parsed(true).as_ptr(), whole.as_ptr()));
     // The ids: made once for the set's parsed records, a result's slice of them, and the first
-    // record of its slice whose lookup throws, by its index among the result's.
+    // record of its slice whose ids are refused, by its index among the result's.
     let made = std::cell::Cell::new(0);
     let make = |subjects: &[FastaRecord], parsed: &[_]| {
         made.set(made.get() + 1);

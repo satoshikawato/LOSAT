@@ -2674,7 +2674,7 @@ fn set_parsed<'a>(
 
 /// The tabular subject ids of a subject set under `-parse_deflines`: `tabular_subject_ids`, with
 /// `sseqid`, `sacc` and `saccver` of the records in `parsed` (`ParsedSubject::tabular_ids`). A
-/// record whose lookup throws is noted (`ParsedIds::problems`), for the call that reads it to
+/// record whose ids LOSAT refuses is noted (`ParsedIds::problems`), for the call that reads it to
 /// refuse (`parsed_ids_of`).
 fn record_tabular_ids(
     subjects: &[FastaRecord],
@@ -2706,7 +2706,7 @@ fn record_tabular_ids(
 
 /// The tabular ids of the subjects `set` under `-parse_deflines` (`record_tabular_ids`, made once
 /// for the whole set), with the `parsed` records of the set's subjects. The refusal of the first
-/// record whose lookup throws, as one call that reads the set's records meets it first.
+/// record whose ids LOSAT refuses, as one call that reads the set's records meets it first.
 fn parsed_ids_of<'a>(
     set: FastaSubjects<'a>,
     show_gis: bool,
@@ -2717,7 +2717,7 @@ fn parsed_ids_of<'a>(
     if let Some((index, problem)) = ids.problem {
         let subject = parsed[index]
             .as_ref()
-            .expect("a record whose lookup throws is parsed");
+            .expect("a record whose ids are refused is parsed");
         return Err(anyhow::anyhow!(
             "the subject record {} has {problem}, which is not supported by LOSAT's {program}",
             String::from_utf8_lossy(&subject.alignment_fasta())
@@ -14358,8 +14358,8 @@ struct CallPrefetch<'a> {
     engine_counts: super::seqalign::EngineCounts,
     // `uncut`, `held`, `psi_found_before`, `psiblast_pssms`, `subject_start_exception` and
     // `subject_seen` are boxed or sparse: a result of a `-subject` set holds none of them (480,000
-    // of this record at 20 queries and 24,000 records), but a `subject_seen` box where the set
-    // has finds (`check_subject_finds` answers for each of its results).
+    // of this record at 20 queries and 24,000 records), but a `subject_seen` box where the result
+    // itself has a find.
     uncut: Option<Box<report_prep::UncutLists>>,
     held: report_prep::Sparse<report_prep::HeldLetters>,
     psi_found_before: Option<Box<psi_round::FoundBefore>>,
@@ -14378,7 +14378,7 @@ struct CallPrefetch<'a> {
     subject_start_exception: Option<Box<empty_alignments::SubjectStartException>>,
     /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, with the run's
     /// searched query of the call's first (`check_subject_finds`, line RG-XT item X7-6); `None`
-    /// in an ordinary run.
+    /// where the call's notes show none (`FoundShown::kept_from`).
     subject_seen: Option<Box<(crate::report::query_bioseq::FoundShown, usize)>>,
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
     /// `sacc` and `saccver` of a `-subject` set's records with parsed Seq-ids, by subject index:
@@ -16527,7 +16527,7 @@ fn prefetch_call<'a>(
         results_written,
         prefetched,
         subject_start_exception: subject_start_exception.map(Box::new),
-        subject_seen: subject_seen.map(Box::new),
+        subject_seen: subject_seen.and_then(|(seen, first)| seen.kept_from(first)),
         subject_ids,
         set_accessions,
         set_of_format: report_prep::Blanks::of(set_of_format),

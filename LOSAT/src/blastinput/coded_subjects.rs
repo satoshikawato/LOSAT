@@ -268,8 +268,8 @@ struct ParsedOnce {
 pub(crate) struct ParsedIds {
     pub(crate) ids: Vec<crate::algorithm::common::tabular::SubjectId>,
     pub(crate) accessions: Vec<Option<[Arc<[u8]>; 2]>>,
-    /// The records whose lookup throws (`ParsedSubject::tabular_ids`) with what it says, by index:
-    /// a call that has one refuses (`ParsedIdsOf::problem`).
+    /// The records whose ids LOSAT refuses (`ParsedSubject::tabular_ids`) with the reason, by
+    /// index: a call that has one refuses (`ParsedIdsOf::problem`).
     pub(crate) problems: Vec<(usize, &'static str)>,
 }
 
@@ -278,7 +278,7 @@ pub(crate) struct ParsedIds {
 pub(crate) struct ParsedIdsOf<'a> {
     pub(crate) ids: &'a [crate::algorithm::common::tabular::SubjectId],
     pub(crate) accessions: &'a [Option<[Arc<[u8]>; 2]>],
-    /// The first of the subjects whose lookup throws: its index among them, and the problem.
+    /// The first of the subjects whose ids LOSAT refuses: its index among them, and the reason.
     pub(crate) problem: Option<(usize, &'static str)>,
 }
 
@@ -439,7 +439,7 @@ impl<'a> FastaSubjects<'a> {
 
     /// The tabular ids of the `parsed` subjects (`make` of the whole set's records and parsed
     /// records, made once for all that read them: an id is a function of its record only, and
-    /// the lookup that throws is noted for its record, whose call refuses).
+    /// a refusal is noted for its record, whose call refuses).
     pub(crate) fn parsed_ids(
         self,
         show_gis: bool,

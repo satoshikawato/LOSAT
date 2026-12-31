@@ -238,6 +238,58 @@ pub(super) fn encode_query_block(
     }
 }
 
+/// The encoded query block of a batch as the search reads it: slices of the buffer that
+/// `encode_query_block` made, and of its copy before the masks.
+pub(super) struct EncodedQueries<'a> {
+    /// The whole buffer.
+    pub(super) with_sentinels: &'a [u8],
+    /// The searched block: the buffer without its first and last sentinel.
+    pub(super) block: &'a [u8],
+    /// The letters of each context.
+    pub(super) queries: Vec<&'a [u8]>,
+    /// The letters identities are counted on (NCBI's `sequence_nomask`) of each context; `None`
+    /// without masks written: the searched contexts themselves.
+    pub(super) queries_nomask: Option<Vec<&'a [u8]>>,
+    /// The same letters concatenated as `block` is (NCBI's `sequence_nomask`, blast_filter.c:1382),
+    /// which an `-ungapped` HSP's identities are counted in: an HSP that NCBI keeps outside its
+    /// context reads the letters outside it.
+    pub(super) block_nomask: &'a [u8],
+}
+
+impl<'a> EncodedQueries<'a> {
+    /// Of the buffer `with_sentinels` and its copy `nomask`, whose block has `length` letters.
+    pub(super) fn of(
+        with_sentinels: &'a [u8],
+        nomask: Option<&'a [u8]>,
+        contexts: &[QueryContext],
+        length: usize,
+    ) -> Self {
+        let letters = |block: &'a [u8]| -> Vec<&'a [u8]> {
+            contexts
+                .iter()
+                .map(|ctx| {
+                    let start = ctx.query_offset.max(0) as usize;
+                    // The offset of an empty context can be past the block.
+                    if ctx.len == 0 {
+                        &[][..]
+                    } else {
+                        &block[start..start + ctx.len]
+                    }
+                })
+                .collect()
+        };
+        let block = &with_sentinels[1..length + 1];
+        let block_nomask = nomask.map(|nomask| &nomask[1..length + 1]);
+        Self {
+            with_sentinels,
+            block,
+            queries: letters(block),
+            queries_nomask: block_nomask.map(letters),
+            block_nomask: block_nomask.unwrap_or(block),
+        }
+    }
+}
+
 /// What `batch_lookup_tables` reads.
 pub(super) struct LookupInputs<'a> {
     pub(super) config: &'a TaskConfig,

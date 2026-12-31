@@ -7,7 +7,7 @@
 //! batches after it, each cut at the mixer's largest size by the loop's own cut, and keeps each batch's
 //! search apart (`query_batches.rs`). The batch loop (`run_in_pool`) stays as it is and is the
 //! acceptance: where a split batch gets its preliminary lists from its query chunks, a batch gets them
-//! from the pass (`BatchPass::lists`), and when the loop then cuts the same input records as the next
+//! from the pass (`Ready::lists`), and when the loop then cuts the same input records as the next
 //! guess, that batch gets the lists and the extension count found for the guess, and runs its own
 //! set-up, checks, traceback, reports and archive like any other batch (`Ahead::take`). When it cuts
 //! other records, every guess is dropped, and the batch makes a pass of its own.
@@ -71,6 +71,14 @@
 //! A pass that ends in an error (a read error of the database, a full list of initial hits) gives
 //! nothing: the batch is then searched alone, and meets what is its own.
 //!
+//! What a pass holds beyond the search of its first batch alone is what is of the guesses: their letters
+//! until the encoding, then their encoding, their part of the table, a diagonal hash for each batch and
+//! thread, and their hit lists. The first batch waits set up while the pass runs, and nothing of its
+//! letters is held twice: its records' letters go before the pass's table is built, as before its own
+//! (`Held`), and the pass's query block, which starts with the batch's, is made in the batch's buffer
+//! (`Ready::lists`). With `-soft_masking false` the batch's copy of the letters before the masks waits
+//! beside the pass's.
+//!
 //! Where no batch is looked ahead of: a `-subject` search, whose subjects are held already; a search
 //! with a MegaBLAST database index, which has no lookup table; and `-filtering_db`, whose masks come from
 //! a search of their own. After a guess that the loop cut otherwise or a pass gave up, the next guess is
@@ -117,15 +125,6 @@ pub(super) struct Counts {
     refused: u64,
     /// The guesses that a pass gave up before its end.
     dropped: u64,
-}
-
-/// The guess of a batch after the one searched.
-struct Guess {
-    /// Its input records.
-    input: Range<usize>,
-    /// Its searched records, cut with `-query_loc`, and their masks.
-    records: Vec<FastaRecord>,
-    masks: Vec<Vec<MaskedInterval>>,
 }
 
 /// What was made ahead for a guessed batch.
@@ -291,13 +290,11 @@ impl Look<'_> {
     }
 }
 
-/// The batch searched now, as its search has set it up.
+/// The batch searched now, as its search has set it up, without its letters.
 pub(super) struct PassBatch<'a> {
     pub(super) args: &'a BlastnArgs,
     pub(super) config: &'a TaskConfig,
     pub(super) shape: BatchShape,
-    pub(super) letters: x_query_drop::Letters<'a>,
-    pub(super) masks: &'a [Vec<MaskedInterval>],
     pub(super) subjects: SubjectSource<'a>,
     pub(super) subject_metadata: &'a SubjectMetadata,
     pub(super) pool: &'a crate::utils::threading::SearchPool<'a>,
@@ -323,11 +320,40 @@ impl Found {
     }
 }
 
+/// Where the preliminary hit lists of a batch come from, chosen while the batch still has its letters.
+pub(super) enum Ready<'p> {
+    Found(Passed),
+    Pass(Held<'p>),
+}
+
+/// The batches of a pass to be made, the batch searched now and the guesses after it. What the pass
+/// reads of them is here alone: its caller has dropped its letters when the pass runs, and the pass
+/// drops these after its encoding, so no letter is held through the scan.
+pub(super) struct Held<'p> {
+    ahead: &'p mut Ahead,
+    sizes: &'p LoopBatchSizes,
+    /// The searched records of all batches, cut with `-query_loc`, and their masks.
+    records: Vec<FastaRecord>,
+    masks: Vec<Vec<MaskedInterval>>,
+    /// The end of each batch's records.
+    query_ends: Vec<usize>,
+    /// What the loop takes for each guess, without its search.
+    guesses: Vec<Found>,
+    /// The same for the batches after them that are not held, the last one first.
+    rest: Vec<Found>,
+}
+
 impl BatchPass<'_> {
-    /// The lists of the batch `batch`; `None` when it is searched alone.
-    pub(super) fn lists<const UNGAPPED: bool>(&mut self, batch: &PassBatch<'_>) -> Option<Passed> {
+    /// What gives the lists of the batch `batch`, whose queries have the letters `letters` and the masks
+    /// `masks`; `None` when it is searched alone.
+    pub(super) fn ready<const UNGAPPED: bool>(
+        &mut self,
+        batch: &PassBatch<'_>,
+        letters: &x_query_drop::Letters<'_>,
+        masks: &[Vec<MaskedInterval>],
+    ) -> Option<Ready<'_>> {
         if let Some(found) = self.found.take() {
-            return Some(found);
+            return Some(Ready::Found(found));
         }
         let clamped = batch.batching.batch_size == self.look.sizes.largest();
         if self.look.last || !batch.shape.shares_table() || !self.ahead.looks(clamped) {
@@ -335,35 +361,43 @@ impl BatchPass<'_> {
         }
         // (Any left are guesses that the pass before did not hold or gave up.)
         self.ahead.found.clear();
-        let (guesses, rest) = self.guesses::<UNGAPPED>(batch);
-        let searched = self.search::<UNGAPPED>(batch, guesses, rest);
-        crate::utils::xreach::x_reach!("LOSAT_X_BNDBPASS", searched.is_some());
-        searched
+        Some(Ready::Pass(self.held::<UNGAPPED>(batch, letters, masks)))
     }
 
-    /// The batches after `batch` that a table of its shape can hold with it, as far as that shows
-    /// before their set-up (`held_batches`), and the one after them whose masks were made too.
-    fn guesses<const UNGAPPED: bool>(&self, batch: &PassBatch<'_>) -> (Vec<Guess>, Option<Guess>) {
+    /// `batch` with the batches after it that a table of its shape can hold with it, as far as that
+    /// shows before their set-up (`held_batches`), and the one after them whose masks were made too.
+    fn held<const UNGAPPED: bool>(
+        &mut self,
+        batch: &PassBatch<'_>,
+        own: &x_query_drop::Letters<'_>,
+        own_masks: &[Vec<MaskedInterval>],
+    ) -> Held<'_> {
         use crate::algorithm::blastn::coordination::QueryLetters;
         let args = batch.args;
-        let mut letters: usize = (0..batch.letters.count())
-            .map(|query| batch.letters.length(query))
-            .sum();
+        let mut letters: usize = (0..own.count()).map(|query| own.length(query)).sum();
         let room = table_letters(batch.shape.lookup.width, self.look.sizes.largest());
         // (Copied for the look-ahead only: with `-parse_deflines` it holds the ids of the scope.)
         let mut count = self.look.count.clone();
         let mut at = self.look.input_end;
-        let mut guesses = Vec::new();
-        while guesses.len() + 1 < PASS_BATCHES {
-            let Some((input, records)) = self.look.next(at, &mut count, batch.pool) else {
+        let mut held = Held {
+            ahead: &mut *self.ahead,
+            sizes: self.look.sizes,
+            records: Vec::new(),
+            masks: Vec::new(),
+            query_ends: vec![own.count()],
+            guesses: Vec::new(),
+            rest: Vec::new(),
+        };
+        while held.guesses.len() + 1 < PASS_BATCHES {
+            let Some((input, mut records)) = self.look.next(at, &mut count, batch.pool) else {
                 break;
             };
             at = input.end;
-            let own: usize = records.iter().map(|record| record.sequence.len()).sum();
-            letters += own;
-            if own == 0
+            let guessed: usize = records.iter().map(|record| record.sequence.len()).sum();
+            letters += guessed;
+            if guessed == 0
                 || letters > room
-                || (!UNGAPPED && splits(batch.batching.split, own))
+                || (!UNGAPPED && splits(batch.batching.split, guessed))
                 || check_batch_window(args, &records).is_err()
             {
                 break;
@@ -371,60 +405,101 @@ impl BatchPass<'_> {
             let Some(masks) = Look::masks(args, &records, batch.pool) else {
                 break;
             };
-            let guess = Guess {
+            let lookup = guess_lookup(&records, &masks, args, batch.config);
+            let guess = Found {
                 input,
-                records,
                 masks,
+                searched: None,
             };
-            if guess.lookup(args, batch.config) != batch.shape.lookup {
-                return (guesses, Some(guess));
+            if lookup != batch.shape.lookup {
+                held.rest.push(guess);
+                break;
             }
-            guesses.push(guess);
+            if held.guesses.is_empty() {
+                let own = (0..own.count()).map(|query| own.cut(query, 0, own.length(query)));
+                held.records.extend(own);
+                held.masks.extend_from_slice(own_masks);
+            }
+            held.records.append(&mut records);
+            held.masks.extend_from_slice(&guess.masks);
+            held.query_ends.push(held.records.len());
+            held.guesses.push(guess);
         }
-        (guesses, None)
+        held
+    }
+}
+
+impl Ready<'_> {
+    /// The lists of the batch `batch`; `None` when it is searched alone. `query_buffer` is the batch's
+    /// (`encode_query_block`): a pass makes its block in it in place of the batch's, so that the
+    /// batch's letters are held once, and leaves the batch's.
+    pub(super) fn lists<const UNGAPPED: bool>(
+        self,
+        batch: &PassBatch<'_>,
+        query_buffer: &mut Vec<u8>,
+    ) -> Option<Passed> {
+        let held = match self {
+            Self::Found(found) => return Some(found),
+            Self::Pass(held) => held,
+        };
+        let own = query_buffer.len();
+        #[cfg(debug_assertions)]
+        let block = sum(query_buffer);
+        let searched = held.search::<UNGAPPED>(batch, query_buffer);
+        // The batch is the first one of the pass, whose block starts with the batch's: the same
+        // contexts at the same offsets (`query_block`), with the same masks written into them, and a
+        // sentinel after each. That holds for every end of the pass, since its encoding is whole.
+        query_buffer.truncate(own);
+        #[cfg(debug_assertions)]
+        assert_eq!(sum(query_buffer), block, "a pass's block starts otherwise");
+        crate::utils::xreach::x_reach!("LOSAT_X_BNDBPASS", searched.is_some());
+        searched
+    }
+}
+
+/// A sum of the letters of a query block (`Ready::lists` checks them in debug builds).
+#[cfg(debug_assertions)]
+fn sum(letters: &[u8]) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(letters)
+}
+
+impl Held<'_> {
+    /// Leaves the last guess out of the pass.
+    fn drop_last(&mut self) {
+        self.rest.extend(self.guesses.pop());
+        self.query_ends.pop();
+        let queries = self.query_ends.last().copied().unwrap_or(0);
+        self.records.truncate(queries);
+        self.masks.truncate(queries);
     }
 
-    /// The pass over the database with `batch` and `guesses`: the lists of `batch`, and those of the
-    /// guesses for the loop (`Ahead::found`), with the masks alone of those given up, of those not held
-    /// and of `rest`. `None`
-    /// when nothing is held with `batch`, or when the pass ends in an error.
+    /// The pass over the database: the lists of its first batch, and those of the guesses for the loop
+    /// (`Ahead::found`), with the masks alone of those given up and of those not held. `None` when
+    /// nothing is held with the batch, or when the pass ends in an error. Its query block is made in
+    /// `query_buffer`.
     fn search<const UNGAPPED: bool>(
-        &mut self,
+        mut self,
         batch: &PassBatch<'_>,
-        mut guesses: Vec<Guess>,
-        rest: Option<Guess>,
+        query_buffer: &mut Vec<u8>,
     ) -> Option<Passed> {
-        use crate::algorithm::blastn::coordination::QueryLetters;
-        let own = batch.letters.count();
-        let mut rest: Vec<Guess> = rest.into_iter().collect();
         let (searched, live) = loop {
-            if guesses.is_empty() {
-                let rest = rest.into_iter().rev().map(|guess| guess.kept(None));
-                self.ahead.found.extend(rest);
+            if self.guesses.is_empty() {
+                self.ahead.found.extend(self.rest.into_iter().rev());
                 return None;
             }
-            let mut records: Vec<FastaRecord> = (0..own)
-                .map(|query| batch.letters.cut(query, 0, batch.letters.length(query)))
-                .collect();
-            let mut masks = batch.masks.to_vec();
-            let mut query_ends = vec![own];
-            for guess in &guesses {
-                records.extend_from_slice(&guess.records);
-                masks.extend_from_slice(&guess.masks);
-                query_ends.push(records.len());
-            }
-            if check_batch_window(batch.args, &records).is_err() {
-                rest.extend(guesses.pop());
+            if check_batch_window(batch.args, &self.records).is_err() {
+                self.drop_last();
                 continue;
             }
             let live = Arc::new(LiveBatches::new(
-                self.look.sizes,
-                &guesses,
-                query_ends.clone(),
+                self.sizes,
+                &self.records,
+                self.query_ends.clone(),
             ));
             let found = search_query_batch_inner::<UNGAPPED>(
                 batch.args,
-                x_query_drop::BatchQueries::Held(&mut records, &[]),
+                x_query_drop::BatchQueries::Held(&mut self.records, &[]),
                 batch.subjects,
                 batch.subject_metadata,
                 None,
@@ -432,33 +507,36 @@ impl BatchPass<'_> {
                 batch.batching,
                 false,
                 BatchStage::Pass {
-                    query_masks: &masks,
-                    query_ends: &query_ends,
+                    query_masks: &self.masks,
+                    query_ends: &self.query_ends,
                     shape: &batch.shape,
                     live: &live,
                 },
                 &mut Posts::new(),
                 batch.x_keep,
-                &mut Vec::new(),
+                query_buffer,
                 None,
                 None,
             );
             match found {
                 Ok(found) => break (found, live.count()),
                 Err(error) => match error.downcast_ref::<Holds>() {
+                    // (The set-up ended before it dropped the records' letters: `shape_of` comes
+                    // before `BatchQueries::after_encoding`.)
                     Some(&Holds(batches)) => {
-                        while guesses.len() + 1 > batches {
-                            rest.extend(guesses.pop());
+                        while self.query_ends.len() > batches {
+                            self.drop_last();
                         }
                     }
                     None => return None,
                 },
             }
         };
-        self.ahead.counts.passes += 1;
-        self.ahead.counts.guesses += guesses.len() as u64;
-        self.ahead.counts.dropped += (guesses.len() + 1 - live) as u64;
-        self.ahead.refused |= live < guesses.len() + 1;
+        let ahead = self.ahead;
+        ahead.counts.passes += 1;
+        ahead.counts.guesses += self.guesses.len() as u64;
+        ahead.counts.dropped += (self.guesses.len() + 1 - live) as u64;
+        ahead.refused |= live < self.guesses.len() + 1;
         let mut lists = searched.chunk_prelim_lists;
         let mut counts = searched.good_init_extends.into_iter();
         let mut next = |queries: usize, timing: String| {
@@ -469,14 +547,16 @@ impl BatchPass<'_> {
                 timing,
             }
         };
-        let own = next(own, searched.timing);
-        for (batch, guess) in (1..).zip(guesses) {
-            let searched = next(guess.records.len(), String::new());
-            let searched = (batch < live).then_some(searched);
-            self.ahead.found.push_back(guess.kept(searched));
+        let own = next(self.query_ends[0], searched.timing);
+        let queries = self.query_ends.windows(2).map(|ends| ends[1] - ends[0]);
+        for (batch, (guess, queries)) in (1..).zip(self.guesses.into_iter().zip(queries)) {
+            let searched = next(queries, String::new());
+            ahead.found.push_back(Found {
+                searched: (batch < live).then_some(searched),
+                ..guess
+            });
         }
-        let rest = rest.into_iter().rev().map(|guess| guess.kept(None));
-        self.ahead.found.extend(rest);
+        ahead.found.extend(self.rest.into_iter().rev());
         Some(own)
     }
 }
@@ -505,19 +585,12 @@ pub(super) struct LiveBatches {
 }
 
 impl LiveBatches {
-    fn new(sizes: &LoopBatchSizes, guesses: &[Guess], query_ends: Vec<usize>) -> Self {
-        let before_last = guesses
-            .iter()
-            .map(|guess| {
-                let before = guess
-                    .records
-                    .split_last()
-                    .map_or(&[][..], |(_, before)| before);
-                before
-                    .iter()
-                    .map(|record| record.sequence.len() as u64)
-                    .sum()
-            })
+    /// Of a pass over the records `records`, each batch's up to its end of `query_ends`.
+    fn new(sizes: &LoopBatchSizes, records: &[FastaRecord], query_ends: Vec<usize>) -> Self {
+        let letters = |record: &FastaRecord| record.sequence.len() as u64;
+        let before_last = query_ends
+            .windows(2)
+            .map(|ends| records[ends[0]..ends[1] - 1].iter().map(letters).sum())
             .collect();
         let most_guessed = sizes
             .target_extensions()
@@ -577,44 +650,37 @@ impl LiveBatches {
     }
 }
 
-impl Guess {
-    /// What the loop takes when it cuts the guess's records.
-    fn kept(self, searched: Option<Passed>) -> Found {
-        Found {
-            input: self.input,
-            masks: self.masks,
-            searched,
-        }
-    }
-
-    /// The lookup table that NCBI makes for the guess alone, from its masks. (The last offset of the
-    /// queries counts for the small-query table only, which no pass has; `held_batches` compares the
-    /// whole shape.)
-    fn lookup(&self, args: &BlastnArgs, config: &TaskConfig) -> LookupShape {
-        let (plus, minus) = QueryStrand::from_option(&args.strand).searched();
-        let strands = i64::from(plus) + i64::from(minus);
-        let entries: i64 = self
-            .records
-            .iter()
-            .zip(&self.masks)
-            .filter(|(record, _)| !record.sequence.is_empty())
-            .map(|(record, masks)| {
-                let ranges = build_unmasked_ranges(record.sequence.len(), masks);
-                let entries = ranges.iter().map(|(start, end)| (end - start) as i64 - 1);
-                if ranges.is_empty() {
-                    -1
-                } else {
-                    entries.sum()
-                }
-            })
-            .sum();
-        LookupShape::of(
-            config.effective_word_size,
-            (strands * entries).max(0) as usize,
-            usize::MAX,
-            config.mb_template_length > 0,
-        )
-    }
+/// The lookup table that NCBI makes for a guess alone, from its searched records and their masks. (The
+/// last offset of the queries counts for the small-query table only, which no pass has; `held_batches`
+/// compares the whole shape.)
+fn guess_lookup(
+    records: &[FastaRecord],
+    masks: &[Vec<MaskedInterval>],
+    args: &BlastnArgs,
+    config: &TaskConfig,
+) -> LookupShape {
+    let (plus, minus) = QueryStrand::from_option(&args.strand).searched();
+    let strands = i64::from(plus) + i64::from(minus);
+    let entries: i64 = records
+        .iter()
+        .zip(masks)
+        .filter(|(record, _)| !record.sequence.is_empty())
+        .map(|(record, masks)| {
+            let ranges = build_unmasked_ranges(record.sequence.len(), masks);
+            let entries = ranges.iter().map(|(start, end)| (end - start) as i64 - 1);
+            if ranges.is_empty() {
+                -1
+            } else {
+                entries.sum()
+            }
+        })
+        .sum();
+    LookupShape::of(
+        config.effective_word_size,
+        (strands * entries).max(0) as usize,
+        usize::MAX,
+        config.mb_template_length > 0,
+    )
 }
 
 /// The most query letters of a pass whose table has words of `width`, for batches of at most `largest`
@@ -656,7 +722,7 @@ fn context_ends(contexts: &[QueryContext], query_ends: &[usize]) -> Vec<usize> {
 
 /// Checks that every batch of a pass has the shape `shape` in a search of its own, from its part of the
 /// pass's contexts, of their masks and of their blocks; `Holds` where one has another. A batch without a
-/// valid context, which is not searched, is not held. (No batch is split: `BatchPass::guesses`.)
+/// valid context, which is not searched, is not held. (No batch is split: `BatchPass::held`.)
 fn held_batches(
     contexts: &[QueryContext],
     (masks, karlin): (&[Vec<MaskedInterval>], &[Option<ContextKarlin>]),

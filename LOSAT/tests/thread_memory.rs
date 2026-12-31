@@ -67,6 +67,10 @@
 //! between runs). No size is above 2.1 MiB per added thread. The binary takes 4 s on an idle
 //! workstation of 32 CPUs and up to 11 s under load.
 //!
+//! The same allocator measures what one reading of the database for two query batches
+//! (`LOSAT_X_BNDBPASS`) holds beyond a search of the first batch alone
+//! (`a_pass_over_the_database_holds_each_batchs_letters_once`).
+//!
 //! The file is built with the `parallel` feature only: without it `-num_threads 4` is rejected
 //! (`threading.rs:121-130`).
 
@@ -79,6 +83,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use losat::api::{read_fasta, run, validate, FastaRecord, Inputs, Program, Role};
+
+#[allow(dead_code, reason = "this file uses `in_child` only")]
+mod lib_child_support;
+#[allow(clippy::disallowed_methods, reason = "a test that never runs on WASI")]
+mod temp_support;
 
 // ---------------------------------------------------------------------------------------------
 // The counting allocator
@@ -362,6 +371,14 @@ struct Searched {
 }
 
 fn search(task: &str, threads: usize, query: &[FastaRecord], subject: &[FastaRecord]) -> Searched {
+    search_of(task, threads, || Inputs::new(query, subject))
+}
+
+fn search_of<'a>(
+    task: &str,
+    threads: usize,
+    inputs: impl FnOnce() -> Inputs<'a> + Send,
+) -> Searched {
     let threads = threads.to_string();
     let search =
         validate(Program::Blastn, &["-task", task, "-num_threads", &threads]).expect("the options");
@@ -374,13 +391,7 @@ fn search(task: &str, threads: usize, query: &[FastaRecord], subject: &[FastaRec
                 let (held, reserved) = (HELD.start(), RESERVED.start());
                 {
                     let mut reports: [(&str, &mut (dyn Write + Send)); 1] = [("6", &mut report)];
-                    run(
-                        &search,
-                        Inputs::new(query, subject),
-                        &mut reports,
-                        &mut diagnostics,
-                    )
-                    .expect("the search");
+                    run(&search, inputs(), &mut reports, &mut diagnostics).expect("the search");
                 }
                 let (peak, reserve) = (HELD.peak_since(held), RESERVED.peak_since(reserved));
                 assert!(
@@ -531,4 +542,72 @@ fn dc_megablast_extra_per_thread() {
 #[test]
 fn megablast_extra_per_thread() {
     check("megablast", expected("megablast"));
+}
+
+/// A `-db` search of two query batches that reads the database once for both (`LOSAT_X_BNDBPASS`,
+/// `src/algorithm/blastn/blast_engine/db_pass.rs`) holds one encoded copy of the first batch's letters,
+/// as the search of that batch alone does, and beyond that search only what is of the second batch.
+///
+/// One thread, 600,000 letters in the first batch (its encoding, 1.2 million letters of both strands,
+/// is a block of `RESERVE`) and 100,000 in the second. In a process of its own, for `BATCH_SIZE`, a
+/// fixed batch size.
+#[test]
+fn a_pass_over_the_database_holds_each_batchs_letters_once() {
+    const FIRST: usize = 24;
+    const SECOND: usize = 4;
+    let test = "a_pass_over_the_database_holds_each_batchs_letters_once";
+    let size = (FIRST * UNIT).to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", &size)]) {
+        return;
+    }
+    let mut rng = Rng(0x0DB_0A55);
+    let (mut first, mut second, mut subject) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..FIRST {
+        unit(&mut rng, &mut first, &mut subject);
+    }
+    for _ in 0..SECOND {
+        unit(&mut rng, &mut second, &mut subject);
+    }
+    let dir = temp_support::unique_dir("thread-memory-pass");
+    std::fs::write(dir.path().join("db.fa"), fasta("s", &subject)).expect("the subject");
+    let made = std::process::Command::new(env!("CARGO_BIN_EXE_losat"))
+        .current_dir(dir.path())
+        .args([
+            "makeblastdb",
+            "-in",
+            "db.fa",
+            "-dbtype",
+            "nucl",
+            "-out",
+            "db",
+        ])
+        .output()
+        .expect("run LOSAT makeblastdb");
+    assert!(made.status.success(), "{made:?}");
+    let name = format!("\"{}\"", dir.path().join("db").display());
+    let queries = |text: &[u8]| read_fasta(Program::Blastn, Role::Query, text).expect("queries");
+    let alone = queries(&fasta("q1", &first));
+    let both = queries(&[fasta("q1", &first), fasta("q2", &second)].concat());
+
+    let searched =
+        |query: &[FastaRecord]| search_of("blastn", 1, || Inputs::database(query, &name));
+    searched(&alone);
+    let (alone, both) = (searched(&alone), searched(&both));
+    assert!(both.report.starts_with(&alone.report) && both.report.len() > alone.report.len());
+    let more = both.peak as i64 - alone.peak as i64;
+    println!(
+        "KiB: {} alone, {more} more with both; reserve {}, {}",
+        kib(alone.peak as i64),
+        kib(alone.reserve as i64),
+        kib(both.reserve as i64),
+        more = kib(more),
+    );
+    if !MEASURED_HERE {
+        return;
+    }
+    let letters = (SECOND * UNIT) as i64;
+    // The table holds the second batch's words of both strands, of 4 bytes each: so there was a pass.
+    assert!(more > 6 * letters, "no pass: {more} bytes more");
+    assert!(more < 16 * letters, "{more} bytes for {letters} letters");
+    assert_eq!(both.reserve, alone.reserve, "a second block of the letters");
 }

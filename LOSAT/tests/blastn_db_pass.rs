@@ -289,6 +289,7 @@ fn every_option_keeps_its_rows() {
         &["-outfmt", "6", "-query_loc", "51-850"],
         &["-outfmt", "6", "-lcase_masking"],
         &["-outfmt", "6", "-lcase_masking", "-query_loc", "51-850"],
+        &["-outfmt", "6", "-lcase_masking", "-soft_masking", "false"],
         &["-outfmt", "6", "-max_target_seqs", "1"],
         &["-outfmt", "6", "-culling_limit", "1"],
         &["-outfmt", "6", "-subject_besthit"],

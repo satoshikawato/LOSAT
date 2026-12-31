@@ -14339,48 +14339,13 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         query_context_index,
         ..
     } = query_block;
-    let encoded_query_concat_blastna_with_sentinels: &[u8] = encoded_query_buffer;
-    let encoded_query_concat_blastna: &[u8] = &encoded_query_buffer[1..query_concat_length + 1];
-    let encoded_queries_blastna: Vec<&[u8]> = query_contexts
-        .iter()
-        .map(|ctx| {
-            let start = ctx.query_offset.max(0) as usize;
-            // The offset of an empty context can be past the block.
-            if ctx.len == 0 {
-                &[][..]
-            } else {
-                &encoded_query_concat_blastna[start..start + ctx.len]
-            }
-        })
-        .collect();
-    // The letters identities are counted on (NCBI's `sequence_nomask`); without masks written,
-    // the searched contexts themselves.
-    let nomask_contexts: Option<Vec<&[u8]>> = nomask_buffer.as_ref().map(|buffer| {
-        encoded_queries_blastna
-            .iter()
-            .zip(&query_contexts)
-            .map(|(searched, ctx)| {
-                let start = ctx.query_offset.max(0) as usize + 1;
-                // The offset of an empty context can be past the block.
-                if searched.is_empty() {
-                    &[][..]
-                } else {
-                    &buffer[start..start + searched.len()]
-                }
-            })
-            .collect()
-    });
-    let encoded_queries_nomask: &[&[u8]] = nomask_contexts
-        .as_deref()
-        .unwrap_or(&encoded_queries_blastna);
-    // The same letters concatenated as `encoded_query_concat_blastna` is (NCBI's
-    // `sequence_nomask`, blast_filter.c:1382), which an `-ungapped` HSP's identities are counted
-    // in: an HSP that NCBI keeps outside its context reads the letters outside it.
-    let encoded_query_concat_nomask: &[u8] = nomask_buffer
-        .as_deref()
-        .map_or(encoded_query_concat_blastna, |buffer| {
-            &buffer[1..query_concat_length + 1]
-        });
+    // The block, its contexts and the letters identities are counted on.
+    let encoded = batch_setup::EncodedQueries::of(
+        encoded_query_buffer,
+        nomask_buffer.as_deref(),
+        &query_contexts,
+        query_concat_length,
+    );
 
     // The Karlin-Altschul blocks, alpha/beta and the gap-cost table check score with the engine
     // pair (`TaskConfig::score_reward`: 1/-3 under matrix-only scoring).
@@ -14395,7 +14360,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // the contexts' blocks are computed by the pool, in context order; the blocks are the same
     // (`x_query_prep_par.rs`).
     let context_ungapped =
-        x_query_prep_par::ungapped_blocks(&encoded_queries_blastna, &scoring_spec, parallel_pool);
+        x_query_prep_par::ungapped_blocks(&encoded.queries, &scoring_spec, parallel_pool);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1002-1003
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-61
     // `query->length` is the whole query block (both strands and the sentinel, the
@@ -14446,7 +14411,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             scoring_spec,
             query_contexts: &query_contexts,
             query_lengths: &query_lengths,
-            query: encoded_query_concat_blastna,
+            query: encoded.block,
             word_size: config.effective_word_size,
             batching,
             first_batch,
@@ -14476,7 +14441,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     )?;
     shape.lookup.apply(&mut config);
     let (small_na_compressed_query, small_na_aligned_one_byte) =
-        batch_setup::small_na_query(args, &config, table_stats, encoded_query_concat_blastna);
+        batch_setup::small_na_query(args, &config, table_stats, encoded.block);
 
     if let BatchStage::ChunkPrelim { setup_only, .. } = stage {
         let (chunk, steps) =
@@ -14624,28 +14589,21 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             .map_err(after_batch_reports)?;
         }
     }
-    // The lists that a pass over the database found for this batch, with those of other batches
-    // (`db_pass.rs`): the batch then builds no table, as a split one.
-    let passed = pass
-        .filter(|_| any_valid_context && split_prelim_lists.is_none())
-        .and_then(|pass| {
-            pass.lists::<UNGAPPED>(&db_pass::PassBatch {
-                args,
-                config: &config,
-                shape,
-                letters,
-                masks: &seq_data.query_masks,
-                subjects,
-                subject_metadata,
-                pool: parallel_pool,
-                batching,
-                x_keep,
-            })
-        });
-    let (split_prelim_lists, passed) = match passed {
-        Some(passed) => (Some(passed.lists), Some((passed.extensions, passed.timing))),
-        None => (split_prelim_lists, None),
+    // A batch whose preliminary lists come from a pass over the database, with those of other batches
+    // (`db_pass.rs`): what the pass reads of this batch's letters is taken here, before they go.
+    let pass_batch = db_pass::PassBatch {
+        args,
+        config: &config,
+        shape,
+        subjects,
+        subject_metadata,
+        pool: parallel_pool,
+        batching,
+        x_keep,
     };
+    let pass = pass
+        .filter(|_| any_valid_context && split_prelim_lists.is_none())
+        .and_then(|pass| pass.ready::<UNGAPPED>(&pass_batch, &letters, &seq_data.query_masks));
     // EXPERIMENT (LOSAT_X_BNQPACK): the encoding and the query chunks were the last readers of the
     // batch's letters; records held by the caller alone drop them here, before the lookup tables
     // are built (`x_query_drop.rs`). The search reads only the records' count from here on.
@@ -14662,6 +14620,37 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         db_len_total,
         db_num_seqs,
     };
+    // The pass makes its query block in this batch's buffer, which then holds this batch's block
+    // again. A batch with lists of a pass builds no table, as a split one.
+    let (encoded, split_prelim_lists, passed) = match pass {
+        Some(pass) => {
+            let passed = pass.lists::<UNGAPPED>(&pass_batch, encoded_query_buffer);
+            let encoded = batch_setup::EncodedQueries::of(
+                encoded_query_buffer,
+                nomask_buffer.as_deref(),
+                &query_contexts,
+                query_concat_length,
+            );
+            match passed {
+                Some(passed) => {
+                    let counted = (passed.extensions, passed.timing);
+                    (encoded, Some(passed.lists), Some(counted))
+                }
+                None => (encoded, None, None),
+            }
+        }
+        None => (encoded, split_prelim_lists, None),
+    };
+    let batch_setup::EncodedQueries {
+        with_sentinels: encoded_query_concat_blastna_with_sentinels,
+        block: encoded_query_concat_blastna,
+        queries: encoded_queries_blastna,
+        queries_nomask,
+        block_nomask: encoded_query_concat_nomask,
+    } = encoded;
+    let encoded_queries_nomask: &[&[u8]] = queries_nomask
+        .as_deref()
+        .unwrap_or(&encoded_queries_blastna);
 
     // Whether the batch is searched with a MegaBLAST database index (`index_seeds` below; only a
     // database search keeps one, `mb_index::MegablastIndex::check`), and whether the index leaves

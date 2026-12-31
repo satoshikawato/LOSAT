@@ -205,12 +205,7 @@ impl SeedParts {
             (1..=DIAGHASH_NUM_BUCKETS).contains(&per_batch),
             "LOSAT_X_PAIRPARFOLD: {per_batch} partitions"
         );
-        let mut places = [(u32::MAX, NO_PART); PASS_BATCHES];
-        if hashes.several() {
-            for (place, end) in places.iter_mut().zip(query_batches.letter_ends()) {
-                place.0 = end as u32;
-            }
-        }
+        let mut places = query_batches.letter_ends().map(|end| (end, NO_PART));
         let mut count = 0;
         for batch in hashes.searched() {
             places[batch].1 = count as u16;

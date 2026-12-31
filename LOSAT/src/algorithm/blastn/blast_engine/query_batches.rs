@@ -129,9 +129,11 @@ impl TableBatches {
         self.letters.len()
     }
 
-    /// Where each batch's letters end in the concatenated query.
-    pub(super) fn letter_ends(&self) -> impl Iterator<Item = usize> + '_ {
-        self.letters.iter().map(|letters| letters.end)
+    /// Where each batch's letters end in the concatenated query; `u32::MAX` where there is no batch.
+    pub(super) fn letter_ends(&self) -> [u32; PASS_BATCHES] {
+        std::array::from_fn(|batch| {
+            (self.letters.get(batch)).map_or(u32::MAX, |letters| letters.end as u32)
+        })
     }
 
     /// The batch of `context`.

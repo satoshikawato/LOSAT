@@ -2001,7 +2001,7 @@ impl OwnRecord {
     /// The translation (genetic code 1) of the record's letters from `start` to `end`, of the minus
     /// strand where `start` is the larger one, read from the input's letters here, not by the
     /// program's own translation. `None` past the record's end.
-    fn translated(&self, start: usize, end: usize) -> Option<String> {
+    pub(super) fn translated(&self, start: usize, end: usize) -> Option<String> {
         const CODE: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
         let (low, high) = (start.min(end), start.max(end));
         let mut bases: Vec<usize> = self

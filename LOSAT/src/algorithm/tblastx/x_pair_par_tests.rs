@@ -1821,7 +1821,9 @@ fn a_batch_takes_the_groups_the_pool_needs() {
         group_starts(&contexts, X_ALL_GROUPS),
         vec![0, 1, 2, 3, 4, 5]
     );
-    // The pool's number up to a query of 65,536 bases, the middle one up to 98,208, then six.
+    // The pool's number up to a query of 65,535 bases, the middle one up to 98,207, then six (both
+    // strands with the sentinels between the frames).
+    assert_eq!(X_POOL_GROUPS_LETTERS, 131_072);
     assert_eq!(X_MIDDLE_GROUPS_LETTERS, 2 * 98_208);
     for (letters, groups) in [
         (0, 1),
@@ -1848,6 +1850,10 @@ fn a_batch_takes_the_groups_the_pool_needs() {
     let (_, contexts) = lookup_for(&frames);
     assert_eq!(group_starts(&contexts, numbers(1, 3)), vec![0, 2, 4]);
     assert_eq!(group_starts(&contexts, numbers(1, 4)), vec![0, 2, 3, 5]);
+    // What the reach mark records: fewer groups than six, as many, or nothing to choose.
+    assert_eq!(x_takes_few_groups(&contexts, numbers(1, 3)), Some(true));
+    assert_eq!(x_takes_few_groups(&contexts, numbers(3, 6)), Some(false));
+    assert_eq!(x_takes_few_groups(&contexts, X_ALL_GROUPS), None);
 }
 
 // No NCBI counterpart: the order in which the board hands out a subject's units (scheduling only).

@@ -8494,15 +8494,17 @@ Scheduling (each value computed by one thread with the original function; order 
   Measured 2026-12-30 to 2027-01-01 on the workstation with the number of groups forced (5 or 7 rounds after a warm-up
   round, medians of the per-round ratios, max RSS as the mean of the ratios, reports identical in every run). One thread,
   six genome pairs of 0.3-1.2 Mb of subject, cut into 12,800 and 200 bases, three groups against six, by query: 66 kb
-  x0.67-0.95 of the cycles, 90 kb x0.76-0.98, 100 kb x0.80-0.99, 130 kb x0.90-1.00, 200 kb x0.96-1.02, 280 kb x1.01-1.20;
+  x0.67-0.95 of the cycles, 90 kb x0.76-0.98, 100 kb x0.80-0.99, 130 kb x0.90-1.00, 200 kb x0.96-1.02, 280 kb x1.01-1.20 (six groups are kept above 98 kb);
   max RSS x0.93-1.01 up to 100 kb. Up to 100 kb AP027078 x MG1655 gains most (x0.67-0.84), LC738868 x MeenMJNV
   and MG1655 x EDL933 least (x0.94-0.99, x0.88-0.99). 2, 4 and 6 threads on one subject, four groups with
   the widest units first against six, four genome pairs, 70-86 kb: x0.90-1.005 of the wall time. 8 threads, 66-97 kb
   against four bacterial genomes, 200,000 subjects of 100 bases or eight viruses: four groups x0.83-0.99 of the wall time;
-  three groups x1.04 on MG1655 97 kb, because the threads wait for the last units.
+  three groups x1.04 on MG1655 97 kb, because the threads wait for the last units. Max RSS there: x0.96-1.02, but on
+  MG1655 x the four genomes +5.0 % at 66 kb (98 to 105 MiB), +2.5 % at 80 kb and +2.2 % at 97 kb, for 3.2, 1.8 and
+  1.2 % less wall time; at 2 to 6 threads the mean is -1.5 % (-10 to +7 % by row).
   Below 2^17 letters a second group is no gain that holds: at one thread and 58-65 kb x0.96-1.04 of the cycles on related
-  genomes, x1.01-1.04 on AP027078 x MG1655 and x1.00-1.09 on MelaMJNV x MG1655 (x1.04-1.07 on both with
-  subjects of 100 bases); how many hits a pair has is not known when the groups are cut. Two groups are never taken above the line:
+  genomes, x1.01-1.07 on AP027078 x MG1655 and x0.99-1.09 on MelaMJNV x MG1655, most on
+  subjects of 100 and 150 bases; how many hits a pair has is not known when the groups are cut. Two groups are never taken above the line:
   their diagonal tables pass the 65,536 cells up to which `LOSAT_X_TBXUNITMASK` masks a table at 8 threads or more. The
   second line is where the widest of three to five groups of one query's six contexts passes them (a group of 66,668
   letters took x1.034 of the cycles).

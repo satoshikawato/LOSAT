@@ -5,8 +5,9 @@
 //! No NCBI counterpart: the groups are how LOSAT schedules a batch's contexts, and NCBI scans them
 //! as one concatenated query. The switch is in the strict set (on unless it is `0`), so the
 //! property under test is that the report does not depend on it: with one group, with two (at four
-//! threads), with three or four (a query of 70 kb at one and four threads), with six. That reports equal NCBI's is the business of the TBLASTX fixtures. The `PAIRLUT` line of
-//! `LOSAT_X_STATS` gives the groups each run built.
+//! threads), with three or four (a query of 70 kb at one and four threads), with six. That reports
+//! equal NCBI's is the business of the TBLASTX fixtures. The `PAIRLUT` line of `LOSAT_X_STATS`
+//! gives the groups each run built.
 //!
 //! The query is cut from AP027131, the subject from the related AP027133 (genetic code 4 for
 //! both).

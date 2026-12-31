@@ -363,7 +363,7 @@ const X_ALL_GROUPS: XGroupNumbers = XGroupNumbers {
 /// are all the units a chromosome among plasmids can split into), so one group at one thread or
 /// with subjects enough. A longer batch takes twice as many, and at least three at one thread and
 /// four at more: with three, the threads waited for the last units of four bacterial genomes
-/// (MG1655 97 kb at eight threads: x1.04 of the wall time in no more cycles).
+/// (MG1655 97 kb at eight threads: x1.04 of the wall time, x1.005 of the cycles).
 fn x_groups_wanted(
     threads: usize,
     subjects: crate::algorithm::tblastx::subjects::Subjects<'_>,
@@ -390,9 +390,9 @@ fn x_groups_wanted(
 /// takes the pool's number of groups. A group more costs one scan of every subject frame; it saves
 /// cache misses, because a group's diagonal table is as wide as the group. How much it saves
 /// depends on how many hits the sequences have, which is not known here: below this line a second
-/// group gained up to 4 % on related genomes and lost as much on unrelated ones (AP027078 x
-/// MG1655), and above it six groups took x1.0-1.5 of the cycles of three at one thread. The tables
-/// are in docs/agents/diagnostics.md, LOSAT_X_TBXFEWGROUPS.
+/// group gained up to 4 % of the cycles on some genome pairs and lost up to 9 % on others, and
+/// from it to `X_MIDDLE_GROUPS_LETTERS` six groups took x1.02-1.49 of the cycles of three at one
+/// thread. The tables are in docs/agents/diagnostics.md, LOSAT_X_TBXFEWGROUPS.
 const X_POOL_GROUPS_LETTERS: usize = 1 << 17;
 
 /// No NCBI counterpart: the letters of a batch (a nucleotide query of about 98 kb) up to which it
@@ -2447,11 +2447,15 @@ impl<M: TbxScore> XPairPar<M> {
             XDecision::Units => {}
         }
         // The unit path runs for the batch (`Units`), or a gate or a guard leaves it with the
-        // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE, LOSAT_X_TBXCTXTABLE and
-        // LOSAT_X_TBXFEWGROUPS act in every batch of the path (class `always`: nothing to
-        // record); LOSAT_X_STATS shows them.
+        // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE and LOSAT_X_TBXCTXTABLE act in
+        // every unit of the path (class `always`: nothing to record); LOSAT_X_STATS shows them.
         let units = decision == XDecision::Units;
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", units);
+        if units {
+            if let Some(few) = x_takes_few_groups(b.contexts, wanted) {
+                crate::utils::xreach::x_reach!("LOSAT_X_TBXFEWGROUPS", few);
+            }
+        }
         if !units {
             x_tbx_hitbf::x_reach_not_taken();
         }
@@ -3929,9 +3933,18 @@ fn x_hit<S: XInitSink, P: XProbe, M: TbxScore, const SENT: usize>(
     }
 }
 
+// No NCBI counterpart: LOSAT_X_TBXFEWGROUPS's decision for a batch (scheduling only; module doc).
+/// Whether a batch for which the pool wants fewer than `X_MAX_GROUPS` groups takes fewer than
+/// `LOSAT_X_TBXFEWGROUPS=0` does; None where the pool's number changes nothing.
+fn x_takes_few_groups(contexts: &[QueryContext], wanted: XGroupNumbers) -> Option<bool> {
+    let n = contexts.len();
+    (wanted.pool < X_MAX_GROUPS && n > wanted.pool)
+        .then(|| group_starts(contexts, wanted).len() < n.min(X_MAX_GROUPS))
+}
+
 // No NCBI counterpart: how the contexts are grouped into units (scheduling only; module doc).
-/// The first context of each group: the number of groups that `wanted` (`x_groups_wanted`) gives for
-/// the batch's letters (`x_groups_for`), contiguous and balanced by length; one group per
+/// The first context of each group: the number of groups that `wanted` (`x_groups_wanted`) gives
+/// for the batch's letters (`x_groups_for`), contiguous and balanced by length; one group per
 /// context where there are no more contexts than groups.
 fn group_starts(contexts: &[QueryContext], wanted: XGroupNumbers) -> Vec<usize> {
     let n = contexts.len();

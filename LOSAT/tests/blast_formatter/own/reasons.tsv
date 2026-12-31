@@ -31,14 +31,8 @@ kb12f_bn_lc_0	The archive's masks name lcl|q2. NCBI gives the masks to the queri
 kb12h_tn_o1_db_0	The archive's masks name lcl|p2. NCBI gives the masks to the queries in turn from the first (GetMasks) and so to another query; each belongs to the query of its id.	in/kb12h_tn_o1_db.asn
 kb12h_tn_o1_db_1	The archive's masks name lcl|p2. NCBI gives the masks to the queries in turn from the first (GetMasks) and so to another query; each belongs to the query of its id.	in/kb12h_tn_o1_db.asn
 kb12h_tn_o1_db_3	The archive's masks name lcl|p2. NCBI gives the masks to the queries in turn from the first (GetMasks) and so to another query; each belongs to the query of its id.	in/kb12h_tn_o1_db.asn
-l5_ps2_13	OPEN FAULT OF LOSAT, not of NCBI: in round 2 the hit sp|P0E1A2.1|E1A2_TEST shows the title "the query" of the PSSM's query; the database's title is "one", as NCBI writes.	in/l5_ps2.asn
-l5_ps2_14	OPEN FAULT OF LOSAT, not of NCBI: in round 2 the hit sp|P0E1A2.1|E1A2_TEST shows the title "the query" of the PSSM's query; the database's title is "one", as NCBI writes.	in/l5_ps2.asn
-l5_ps2_15	OPEN FAULT OF LOSAT, not of NCBI: in round 2 the hit sp|P0E1A2.1|E1A2_TEST shows the title "the query" of the PSSM's query; the database's title is "one", as NCBI writes.	in/l5_ps2.asn
-l5_ps2_16	OPEN FAULT OF LOSAT, not of NCBI: in round 2 the hit sp|P0E1A2.1|E1A2_TEST shows the title "the query" of the PSSM's query; the database's title is "one", as NCBI writes.	in/l5_ps2.asn
-l5_ps3_13	OPEN FAULT OF LOSAT, not of NCBI: in round 2 the hit sp|P0E1A2.1|E1A2_TEST shows the title "the query" of the PSSM's query; the database's title is "one", as NCBI writes.	in/l5_ps3.asn
-l5_ps3_14	OPEN FAULT OF LOSAT, not of NCBI: in round 2 the hit sp|P0E1A2.1|E1A2_TEST shows the title "the query" of the PSSM's query; the database's title is "one", as NCBI writes.	in/l5_ps3.asn
-l5_ps3_15	OPEN FAULT OF LOSAT, not of NCBI: in round 2 the hit sp|P0E1A2.1|E1A2_TEST shows the title "the query" of the PSSM's query; the database's title is "one", as NCBI writes.	in/l5_ps3.asn
-l5_ps3_16	OPEN FAULT OF LOSAT, not of NCBI: in round 2 the hit sp|P0E1A2.1|E1A2_TEST shows the title "the query" of the PSSM's query; the database's title is "one", as NCBI writes.	in/l5_ps3.asn
+l5_ps2_5	In round 2 the hit sp|P0E1A2.1|E1A2_TEST is the database's sequence of that id, whose title is "one" (as in round 1, and in in/db/bpgb); NCBI finds the PSSM's query for its id and writes the query's title, "the query".	in/l5_ps2.asn
+l5_ps3_5	In objects 2 and 3 (the PSSM of round 2, twice) the hit sp|P0E1A2.1|E1A2_TEST is the database's sequence of that id, whose title is "one" (as in round 1, and in in/db/bpgb); NCBI finds the PSSM's query for its id and writes the query's title, "the query".	in/l5_ps3.asn
 l5_loc_db_uv2_5	The second query is the location gb|AB000011.2|, "s1 version 2" in the database; NCBI shows gb|AB000011.1|, which it found for the first query gb|AB000011|.	in/loc_db_uv2.asn
 l5_loc_db_uv2_13	The second query is the location gb|AB000011.2|, "s1 version 2" in the database; NCBI shows gb|AB000011.1|, which it found for the first query gb|AB000011|.	in/loc_db_uv2.asn
 l5_loc_db_uv2_14	The second query is the location gb|AB000011.2|, "s1 version 2" in the database; NCBI shows gb|AB000011.1|, which it found for the first query gb|AB000011|.	in/loc_db_uv2.asn

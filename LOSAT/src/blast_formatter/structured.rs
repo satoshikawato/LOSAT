@@ -364,6 +364,7 @@ impl DocHead {
             subject_index: args.subject_index,
             seq_ids: args.seq_ids,
             seq_loc_list: matches!(args.queries, Queries::SeqLocList(_)),
+            pssm: matches!(args.queries, Queries::Pssm(_)),
             hit_ids: args.hit_ids,
         }
     }
@@ -786,43 +787,27 @@ impl Document {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
-        // query Bioseqs are the request's, or object 1's (`own_record::round_query`). With them,
-        // whether a query can have located ids, which alone `load_names` walks: a `seq-loc-list`'s.
-        let (queries, locations): (Vec<QueryEntry<'_>>, bool) = if inputs.seq_loc_list {
-            let queries = object_queries(
+        // query Bioseqs are the request's, or object 1's (`own_record::round_query`).
+        let queries: Vec<QueryEntry<'_>> = if inputs.seq_loc_list {
+            object_queries(
                 &inputs,
                 request_queries,
                 &subject_bioseqs,
                 STRUCTURED_FORMATS,
-            )?;
-            (queries, true)
+            )?
         } else {
-            let entries = (request_queries.bioseqs().into_iter())
+            (request_queries.bioseqs().into_iter())
                 .map(|bioseq| {
                     let first = self.first_queries.as_ref();
                     let shown = super::own_record::round_query(first, request_queries, bioseq);
                     QueryEntry::new(shown, self.head.believe)
                 })
-                .collect();
-            (entries, false)
+                .collect()
         };
         if sets.len() > queries.len() {
             return Err(refused("a result set without its query Bioseq"));
         }
-        let load_names = super::tabular::load_names(
-            inputs.database.is_some(),
-            if locations { queries.as_slice() } else { &[] },
-            sets,
-            alignments,
-            inputs.seq_ids,
-        );
-        let scope = ScopeBioseqs::new(
-            &queries,
-            &subject_bioseqs,
-            inputs.loaders,
-            inputs.database.is_some(),
-            load_names,
-        );
+        let scope = ScopeBioseqs::of_object(&inputs, &queries, &subject_bioseqs, sets, alignments);
 
         let mut subjects = Subjects::default();
         // The sequence maps that NCBI's scope has made where a `Hit` reads its subject's length

@@ -1076,6 +1076,7 @@ fn with_sh1_ids(volume: &str, read: impl for<'a> Fn(&ObjectInputs<'a>, &ScopeBio
         subject_index: &std::cell::Cell::new(0),
         seq_ids: SeqIdsRead::ANY,
         seq_loc_list: false,
+        pssm: false,
         hit_ids: &HitIds::default(),
     };
     read(&inputs, &ScopeBioseqs::new(&[], &[], &loaders, true, false));
@@ -1086,6 +1087,39 @@ fn sh1_id(text: &str) -> ParsedSeqId {
     use crate::seqid::accguide::parse_flags;
     crate::seqid::parse::seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {})
         .expect("a Seq-id")
+}
+
+/// A hit of a database is the database's sequence, also where the query of a PSSM has its id
+/// (rows `l5_ps2_*` and `l5_ps3_*`); the scope still finds a query Bioseq first.
+#[test]
+fn a_database_hit_is_never_the_query_of_a_pssm() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = "Bioseq-set ::= { seq-set { seq { id { genbank { name \"NAMEA\", accession \
+                \"AAA00005\", version 1 } }, descr { title \"the query\" }, inst { repr raw, mol \
+                aa, length 4, seq-data ncbieaa \"MKVL\" } } } }";
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let query = V::new(named::BIOSEQ_SET, &value)
+        .field(member::bioseq_set::SEQ_SET)
+        .item(0)
+        .unwrap()
+        .choice()
+        .1;
+    let queries = [QueryEntry::new(Bioseq::of(query), true)];
+    let id = sh1_id("gb|AAA00005.1|NAMEA");
+    with_sh1_ids("e", |inputs, _| {
+        let source = |pssm: bool| {
+            let inputs = ObjectInputs { pssm, ..*inputs };
+            let scope = ScopeBioseqs::of_object(&inputs, &queries, &[], &[], &[]);
+            let mut subjects = Subjects::default();
+            let index = subjects.index_of(&inputs, &scope, &id).unwrap();
+            assert_eq!(scope.queries_holding(&id).is_none(), pssm);
+            matches!(subjects.sources[index], SubjectSource::Database { .. })
+        };
+        assert_eq!([true, false].map(source), [true, false]);
+    });
 }
 
 /// Line WQA item D63-sh1: a hit's description line takes its title from a second lookup, by the

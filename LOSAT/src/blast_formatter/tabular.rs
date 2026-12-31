@@ -152,6 +152,9 @@ pub(super) struct ObjectInputs<'a> {
     /// queries are its query Bioseqs (`object_queries`), none of them a location, so that
     /// [`ScopeBioseqs::of_object`] walks no query's located ids for [`load_names`].
     pub(super) seq_loc_list: bool,
+    /// Whether the request's query is that of a PSSM (`Queries::Pssm`), which no hit of a
+    /// database is ([`ScopeBioseqs::of_object`]).
+    pub(super) pssm: bool,
     /// Which subject ids are of one hit.
     pub(super) hit_ids: &'a HitIds,
 }
@@ -917,7 +920,7 @@ fn start_handles(
 /// of this object alone, which the reader resets per object); a query location's ids are its
 /// database sequence's (`database_query`), each tested, and a caller whose queries are no
 /// locations gives none (`ScopeBioseqs::of_object`, `ObjectInputs::seq_loc_list`).
-pub(super) fn load_names(
+fn load_names(
     database: bool,
     queries: &[QueryEntry<'_>],
     sets: &[std::ops::Range<usize>],
@@ -945,7 +948,8 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     pub(super) queries: &'b [QueryEntry<'r>],
     /// The ids of the queries that are Bioseqs of the request (a query Bioseq, or the `-subject`
     /// Bioseq of a query location), each at the index of the first query of its sequence; a query
-    /// Bioseq equal to an earlier one adds none (`add_query_bioseq`).
+    /// Bioseq equal to an earlier one adds none (`add_query_bioseq`), nor does the query of a PSSM
+    /// (`of_object`).
     pub(super) query_ids: ScopeIndex,
     /// The ids by which a row's query id finds a non-Bioseq query (the database Bioseq's of a
     /// query location that the database holds, and the Seq-id of a location that no place holds,
@@ -1124,10 +1128,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:148-186
     /// [`new`](Self::new) for the object of `inputs`: with its loaders, and [`load_names`] of its
     /// database, its queries `queries` (`object_queries` of its request: their located ids only
     /// for a `seq-loc-list`, `ObjectInputs::seq_loc_list`; query Bioseqs have none, so that a
     /// query costs nothing there) and the Seq-aligns of its result sets `sets` of `alignments`.
+    /// NCBI's scope finds the query of a PSSM for a hit of its id; a hit of a database is the
+    /// database's own sequence (PD-LOSAT-NCBI-DEFECTS #2577).
     pub(super) fn of_object<'b>(
         inputs: &ObjectInputs<'_>,
         queries: &'b [QueryEntry<'r>],
@@ -1148,7 +1155,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             inputs.seq_ids,
         );
         let database = inputs.database.is_some();
-        Self::new(queries, subjects, inputs.loaders, database, load_names)
+        let mut scope = Self::new(queries, subjects, inputs.loaders, database, load_names);
+        if inputs.pssm {
+            scope.query_ids = ScopeIndex::default();
+        }
+        scope
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_mapper.cpp:186-215

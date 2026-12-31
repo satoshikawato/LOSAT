@@ -465,7 +465,7 @@ impl<'a> RedoRun<'a> {
             return test_near_identical(
                 subject,
                 0,
-                &self.query_data,
+                self.query_data.data(),
                 0,
                 Some(&self.query_words),
                 align,

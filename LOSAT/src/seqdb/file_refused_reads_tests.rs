@@ -47,6 +47,14 @@ pub(crate) fn refuse(path: &Path, with: &Path) {
         .push((path.to_path_buf(), with.to_path_buf()));
 }
 
+/// Gives the bytes of `path` again (`refuse`) to the openings from now on.
+pub(crate) fn clear(path: &Path) {
+    PATHS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|(listed, _)| listed != path);
+}
+
 /// The handle `DbFile::open` reads `path` through: `with`'s for a listed path.
 pub(super) fn handle(path: &Path, file: File) -> File {
     note_opening(path);

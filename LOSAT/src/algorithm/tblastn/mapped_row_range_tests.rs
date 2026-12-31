@@ -26,6 +26,17 @@ pub(crate) struct SubjectReportOutcome {
 /// Runs TBLASTN's `-subject` mapping (`put_in_report_order(true)`) and `stage_e_report::render`
 /// (`"5"`, `"16"`, or `"7 qseqid sseqid qcovs"`) on a single gapped HSP with edit script `ops`.
 pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectReportOutcome {
+    run_report(ops, outfmt, 10, None)
+}
+
+/// `run_subject_report` of an HSP whose engine's count of the identities is `num_ident`, or its
+/// report as the sequence of rank 0 of the database's subjects `database`.
+pub(super) fn run_report(
+    ops: Vec<GapEditOp>,
+    outfmt: &str,
+    num_ident: i32,
+    database: Option<&ShownSubjects<'_>>,
+) -> SubjectReportOutcome {
     let [q_len, s_len] = ops.iter().fold([0i32, 0i32], |[q, s], op| match *op {
         Sub(n) => [q + n as i32, s + n as i32],
         Ins(n) => [q + n as i32, s],
@@ -84,7 +95,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
             },
             payloads: vec![KappaHspPayload {
                 bit_score: 35.0,
-                num_ident: 10,
+                num_ident,
                 num_positives: 10,
                 report_num_ident: 10,
                 report_mismatches: 0,
@@ -145,12 +156,12 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
             &queries,
             &subjects,
             SubjectLetters::Records(&subject_seqs),
-            &ShownSubjects::Fasta {
+            database.unwrap_or(&ShownSubjects::Fasta {
                 path: Path::new("subject.fna"),
                 parsed: &[],
                 seen: Default::default(),
                 listing: crate::report::db_subject::ArchiveListing::own(),
-            },
+            }),
             SubjectSetNumbers::default(),
             &mut hitlists,
             &parameters,

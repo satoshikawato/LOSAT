@@ -1659,10 +1659,16 @@ export class SearchDraft {
     return only === undefined || record === undefined ? undefined : { source: only, record };
   }
 
-  /** The source, record table and record of the role's only record. */
+  /**
+   * The role's only record: its source's bytes, the kind of the reader, and its place there. Not the record table's
+   * `revisionId`: the same record has another one each time the source is read again (`-parse_deflines` set or cleared, also by
+   * another program's options), and the region would go without a word.
+   */
   private regionIdentity(role: InputRole): string | undefined {
     const only = this.onlyRecord(role);
-    return only === undefined ? undefined : `${only.source.key}|${only.source.base!.revisionId}|${only.record.index}`;
+    if (only === undefined) return undefined;
+    const { sourceId } = only.source.base!;
+    return `${only.source.key}|${sourceId}|${only.source.parser}|${recordExclusionKey(only.record)}`;
   }
 
   /** The parameters of the argv: the form's, MSA options (in MSA mode), database filters (in Database mode), and the regions'. */

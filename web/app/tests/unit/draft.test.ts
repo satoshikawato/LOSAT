@@ -917,6 +917,44 @@ describe('SearchDraft inputs', () => {
       expect(inflight).toEqual(['subject|false', 'query|true', 'subject|true']);
     });
 
+    it('keeps a region while -parse_deflines, set or cleared, reads its record again, also by a change of the program', async () => {
+      const { draft, requests } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      draft.setPaste('query', '>q1\nACGTACGTAC\n');
+      draft.addFiles('subject', [file('s.fa', '>s1\nACGTACGTACGTACGT\n>s2\nACGTACGTAC\n')]);
+      await draft.idle();
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], false);
+      await draft.idle();
+      const revision = sourceOf(draft, 'query').base!.revisionId;
+      // The option is typed first: the region is set on the table that its check then drops.
+      draft.setExtra('-parse_deflines');
+      draft.setRegion('query', { start: '2', stop: '8' });
+      draft.setRegion('subject', { start: '3', stop: '9' });
+      const both = [['-query_loc', '2-8'], ['-subject_loc', '3-9']];
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(true);
+      expect(sourceOf(draft, 'query').base!.revisionId).not.toBe(revision);
+      expect(draft.parameters()).toEqual(both);
+      // TBLASTX reads the same kind and has no -parse_deflines in its options.
+      draft.setProgram('tblastx');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(false);
+      expect(draft.parameters()).toEqual(both);
+      draft.setProgram('blastn');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(true);
+      expect(draft.parameters()).toEqual(both);
+      expect(await draft.submit()).toMatchObject({ ok: true });
+      expect(requests[0]![0]!.parameters).toEqual(both);
+      // The other record of the file, and a text pasted anew with the same first line, have no region.
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], true);
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [1], false);
+      draft.setPaste('query', '>q1\nTTTTTTTTTT\n');
+      await draft.idle();
+      expect([draft.region('query'), draft.region('subject')]).toEqual([undefined, undefined]);
+    });
+
     it('keeps parseDeflines and triggers no rescan when a mid-edit argv fails to parse (Finding 3)', async () => {
       const { draft, data } = setup({
         validate: (argv) => {

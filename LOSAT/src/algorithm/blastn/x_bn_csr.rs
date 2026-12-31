@@ -85,11 +85,12 @@
 //! times are in `[TIMING] x_mb_lookup_build`; LOSAT_X_BNPOPCNT, `x_dc_csr::XPop`).
 
 use super::x_dc_csr::{
-    assemble, prefetch, sum_cells, x_assemble_packed, x_count8, x_presence8, x_rank,
-    x_rank_counts8, x_sum_packed, Csr, XPop,
+    assemble, sum_cells, x_assemble_packed, x_count8, x_presence8, x_rank, x_rank_counts8,
+    x_sum_packed, Csr, XPop,
 };
 use super::x_mb_lookup_par::Words;
 use super::{build_unmasked_ranges, x_range_words, PvArrayType};
+use crate::utils::x_hint::prefetch;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;

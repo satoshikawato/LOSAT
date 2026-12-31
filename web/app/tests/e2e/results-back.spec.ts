@@ -4,6 +4,7 @@
 // every run and input) and Forward opened an empty LOSAT. The Results tab now has one entry
 // above the Search tab's, at the same URL (ui/tab-history.ts).
 import { expect, type Dialog, type Page } from '@playwright/test';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { navigate, reload } from './support/navigate';
 import { described, openFiles, openSearch, paste, program, submit, waitStatus } from './support/search';
@@ -135,7 +136,7 @@ test('Back and Forward give the focus back to the place that held it: an input\'
   await expectTab(page, 'search');
   await expect(card).toBeFocused();
   // It still takes the focus only while it holds it: Shift+Tab goes on to the control before it.
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(page.getByTestId('job-title')).toBeFocused();
   await expect(card).not.toHaveAttribute('tabindex');
 });
@@ -159,7 +160,7 @@ test('Back gives the focus back to a text box of an input\'s card that scrolls, 
   const box = page.getByTestId('query-source-0-head');
   await expect(box).toHaveAttribute('tabindex', '0');
   await firstLines.focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(box).toBeFocused();
 
   // Forward hides the box (it scrolls no more and is no stop); Back gives it the focus again (in WebKit by holdFocus,
@@ -172,12 +173,12 @@ test('Back gives the focus back to a text box of an input\'s card that scrolls, 
   await expect(box).toBeFocused();
   await expect(box).toHaveAttribute('tabindex', '0');
   // The focus moves on, and the box keeps the stop that it has as it scrolls: Tab from "First lines" reaches it again.
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(box).not.toBeFocused();
   await expect(box).toHaveAttribute('tabindex', '0');
   await expect(box).not.toHaveAttribute('data-held-focus');
   await firstLines.focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(box).toBeFocused();
 });
 

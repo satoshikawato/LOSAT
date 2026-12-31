@@ -91,6 +91,7 @@ function setup(extra: Partial<WasmEngineOptions> = {}, refuseCompiled = false) {
       describe: () => Promise.reject(new Error('unused')),
       start: () => Promise.reject(new Error('unused')),
       validate: () => Promise.reject(new Error('unused')),
+      strategyInputs: () => Promise.reject(new Error('unused')),
     },
     hardwareConcurrency: 8,
     createWorker: () => {

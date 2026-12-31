@@ -500,7 +500,7 @@ describe('the message of a press, on the Search tab', () => {
         describe: (program) => fake.describe(program),
         start: (argv) => guarded(() => fake.start(argv)),
         validate: (argv) => guarded(() => fake.validate(argv)),
-        prepare: () => undefined,
+        strategyInputs: () => Promise.reject(new Error('no strategy file')), prepare: () => undefined,
       },
       data,
       enqueueAll: async (): Promise<EnqueueAllResult> => {

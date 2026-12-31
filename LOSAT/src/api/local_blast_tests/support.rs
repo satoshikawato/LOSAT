@@ -1046,8 +1046,8 @@ fn search_group(
         &command,
         None,
         true,
-        &file("-query"),
-        &file("-subject"),
+        &file("-query")[..],
+        &file("-subject")[..],
     )
     .expect("records");
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());

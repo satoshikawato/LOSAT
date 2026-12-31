@@ -2,8 +2,7 @@
 // (LOSAT_WEB_REACTORS, build/reactors.ts). `NodeEngine` runs a search as the Engine worker does (the package's
 // EngineRuntime, on one thread) and checks an argv as the Data worker does, without the workers. A tool (makeblastdb, and
 // the blastdbcmd of `Coordinator.lettersTurn`) runs on the same runtime, with the package's router for its outputs.
-import { instantiateSerial, reactorControl, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl, type ToolControl } from 'losat';
-import type { DirectoryFile } from 'losat/domain';
+import { instantiateSerial, reactorControl, type ReactorAbi, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl, type ToolControl } from 'losat';
 import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutputSink, ToolRunOptions, ToolRunResult, ToolValidateOptions } from 'losat/ports';
 import { workerInput } from '../../../../packages/losat/src/infra/engine-worker/gateway';
 import { EngineRuntime } from '../../../../packages/losat/src/infra/engine-worker/runtime';
@@ -17,43 +16,11 @@ import { memoryDownloader, type SavedFile } from './memory-downloader';
 import { NodeInflater } from './node-inflater';
 import { until } from './wait';
 
-/** A Blob that holds its bytes, so that they can be read without waiting (a slice of it holds its part). */
-class HeldBlob extends Blob {
-  constructor(readonly data: Uint8Array<ArrayBuffer>) {
-    super([data]);
-  }
-
-  override slice(start?: number, end?: number): Blob {
-    return new HeldBlob(this.data.subarray(start, end));
-  }
-}
-
-/** The read of a run directory's files that a worker's `FileReaderSync` does, which Node lacks: of a `HeldBlob`. */
-class HeldBlobReader {
-  readAsArrayBuffer(blob: Blob): ArrayBuffer {
-    if (!(blob instanceof HeldBlob)) throw new TypeError('a file of the run directory does not hold its bytes');
-    return blob.data.slice().buffer;
-  }
-}
-
-/** The files with their bytes held; a file given again is not read again. */
-const heldFiles = new WeakMap<Blob, Promise<HeldBlob>>();
-const held = (files: readonly DirectoryFile[]): Promise<DirectoryFile[]> =>
-  Promise.all(
-    files.map(async ({ file, ...rest }) => {
-      let bytes = heldFiles.get(file);
-      if (bytes === undefined) heldFiles.set(file, (bytes = file.arrayBuffer().then((buffer) => new HeldBlob(new Uint8Array(buffer)))));
-      return { ...rest, file: await bytes };
-    }),
-  );
-
 export class NodeEngine implements EngineGateway {
   private readonly runtime: EngineRuntime;
   private readonly control: EngineControl & ToolControl;
 
   constructor(module: WebAssembly.Module) {
-    // The runtime's directory takes the reader when an instance is loaded (run-directory.ts, `fileReaderSync`).
-    Object.assign(globalThis, { FileReaderSync: HeldBlobReader });
     const instantiate = async () => (await instantiateSerial(module)).abi;
     this.control = reactorControl(reopening(instantiate), instantiate);
     this.runtime = new EngineRuntime({
@@ -67,6 +34,7 @@ export class NodeEngine implements EngineGateway {
   describe: EngineGateway['describe'] = (program) => this.control.describe(program);
   start: EngineGateway['start'] = (argv) => this.control.start(argv);
   validate: EngineGateway['validate'] = (argv, registry, strategy) => this.control.validate(argv, registry, strategy);
+  strategyInputs: EngineGateway['strategyInputs'] = (argv, strategy) => this.control.strategyInputs(argv, strategy);
 
   describeTool: ToolControl['describeTool'] = (tool) => this.control.describeTool(tool);
 
@@ -79,7 +47,7 @@ export class NodeEngine implements EngineGateway {
         ...{ type: 'run', generation: 1, runId, program, argv, threads: 1 },
         ...input('query', query),
         ...input('subject', subject),
-        ...(files === undefined ? {} : { files: await held(files) }),
+        ...(files === undefined ? {} : { files }),
         ...(blastdb === undefined ? {} : { blastdb }),
         ...(conffile === undefined ? {} : { conffile }),
         ...(strategy === undefined ? {} : { strategy }),
@@ -90,7 +58,7 @@ export class NodeEngine implements EngineGateway {
   }
 
   async validateTool(argv: readonly string[], { directory = [] }: ToolValidateOptions = {}) {
-    return this.runtime.validateTool({ type: 'tool-validate', generation: 1, id: 'validate', argv, files: await held(directory) });
+    return this.runtime.validateTool({ type: 'tool-validate', generation: 1, id: 'validate', argv, files: directory });
   }
 
   async runTool(argv: readonly string[], { directory = [], blastdb, sinks }: ToolRunOptions = {}): Promise<ToolRunResult> {
@@ -98,7 +66,7 @@ export class NodeEngine implements EngineGateway {
     const router = new ToolOutputRouter(sinks, () => undefined);
     try {
       const result = await this.runtime.tool(
-        { type: 'tool', generation: 1, runId: 'tool', argv, files: await held(directory), ...(blastdb === undefined ? {} : { blastdb }) },
+        { type: 'tool', generation: 1, runId: 'tool', argv, files: directory, ...(blastdb === undefined ? {} : { blastdb }) },
         { chunk: (stream, bytes) => router[stream](bytes), file: (frame) => router.frame(frame), directory: (frame) => router.directoryFrame(frame), inputRead: () => undefined },
       );
       return { ...result, ...(await router.finish()) };
@@ -113,12 +81,16 @@ export class NodeEngine implements EngineGateway {
   }
 }
 
-/** A working session on the serial reactor `bytes`: the data layer with the engine's readers, the queue and the files of hit sequences. */
-export function engineSession(bytes: Uint8Array) {
+/**
+ * A working session on the serial reactor `bytes`: the data layer with the engine's readers, the queue and the files of hit
+ * sequences. `openForCheck` opens the instance of each check, the serial reactor's unless it is given.
+ */
+export function engineSession(bytes: Uint8Array, openForCheck?: () => Promise<ReactorAbi>) {
   const module = new WebAssembly.Module(bytes as BufferSource);
   const engine = new NodeEngine(module);
   const instantiate = async () => (await instantiateSerial(module)).abi;
-  // As in the Data worker: the check and the scan of an input on an instance of their own, the rest on the shared one.
+  // The scan of an input on an instance of its own, as in LOSAT Web, and its check on one too, which a check's worker there keeps
+  // for the next; the rest on the shared one.
   const reactor = reopening(instantiate);
   let token = 0;
   let id = 0;
@@ -126,7 +98,7 @@ export function engineSession(bytes: Uint8Array) {
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new ReactorScanner(instantiate),
     inflater: new NodeInflater(),
-    checker: new ReactorInputChecker(instantiate),
+    checker: new ReactorInputChecker(openForCheck ?? instantiate),
     letters: new ReactorLetterReader(reactor),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
@@ -158,8 +130,8 @@ export function engineSession(bytes: Uint8Array) {
     return run;
   }
 
-  /** The HSPs of a run in its results' order, as the results screen gives them to the files. */
-  async function sources(runId: string) {
+  /** The results of a run, opened. */
+  async function opened(runId: string): Promise<ResultsBrowser> {
     const results = new ResultsBrowser({
       data,
       describe: (program) => engine.describe(program),
@@ -168,9 +140,15 @@ export function engineSession(bytes: Uint8Array) {
     });
     await results.open(runId);
     if (results.state.get().phase !== 'ready') throw new Error(`run ${runId} did not open: ${results.state.get().message}`);
+    return results;
+  }
+
+  /** The HSPs of a run in its results' order, as the results screen gives them to the files. */
+  async function sources(runId: string) {
+    const results = await opened(runId);
     const hits = await data.readHits(runId);
     return results.hitSources(hits.map((hsp) => ({ runId, qIdx: hsp.q_idx, round: hsp.round ?? 0, rank: hsp.rank })));
   }
 
-  return { engine, data, coordinator, files, saved, search, sources };
+  return { engine, data, coordinator, files, saved, search, opened, sources };
 }

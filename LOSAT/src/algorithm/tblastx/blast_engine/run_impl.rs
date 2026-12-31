@@ -7,7 +7,7 @@ use crate::algorithm::common::database::{batch_loads_error, prefetch_off, Prefet
 use crate::algorithm::common::translated_chunks::{translated_chunk_scan_ranges, TranslatedChunk};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::algorithm::tblastx::database::DatabaseTitles;
-use crate::algorithm::tblastx::hit_collector::HitCollector;
+use crate::algorithm::tblastx::hit_collector::{x_free_hits, HitCollector, X_HIT_LISTS};
 use crate::algorithm::tblastx::subjects::{SubjectSetNumbers, Subjects, SubjectsUnreadable};
 use crate::blastinput::report_counts::ReportCounts;
 use crate::report::diag_log::Posts;
@@ -3655,6 +3655,7 @@ fn write_tblastx_outputs(
             query_posts.write(&mut *outputs.diagnostics, run.args.archive.as_ref())?;
         }
     }
+    x_free_hits(hits);
     Ok(())
 }
 
@@ -4113,7 +4114,7 @@ fn run_in_pool(
     // The loop's result of the batch of queries `start..end`: the search above, or with
     // LOSAT_X_TBXPIPE the pipe's (`XPipe::take`).
     let batch_loop = |take: &mut dyn FnMut(std::ops::Range<usize>) -> Result<TblastxBatch>| {
-        run_batch_loop(
+        let result = run_batch_loop(
             &args,
             query_runs,
             reading,
@@ -4125,7 +4126,10 @@ fn run_in_pool(
             stream,
             take,
             &search_records,
-        )
+        );
+        // No NCBI counterpart: the lists of final HSPs that the batches lent each other.
+        X_HIT_LISTS.x_clear_idle();
+        result
     };
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     if let Some(plan) = x_plan {
@@ -6169,7 +6173,9 @@ impl SearchedBatches {
         if self.hits.is_empty() {
             self.hits = hits;
         } else {
+            let used = hits.len();
             self.hits.append(&mut hits);
+            X_HIT_LISTS.x_give_touched(&mut hits, used);
         }
     }
 

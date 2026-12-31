@@ -460,7 +460,7 @@ impl<T> XPoolState<T> {
     }
 }
 
-impl<T: Copy> XPool<T> {
+impl<T> XPool<T> {
     /// A pool whose idle buffers may hold `idle_bytes()` touched bytes.
     pub(crate) const fn new(idle_bytes: fn() -> usize) -> Self {
         Self {
@@ -502,14 +502,20 @@ impl<T: Copy> XPool<T> {
     /// them), so only the elements past those are set to `fill`, as `resize` sets only the
     /// elements past a buffer's length. For a reader that then writes all `len` elements (the
     /// database's block reads, `seqdb::file`), which need not have them zeroed first.
-    pub(crate) fn x_filled(&self, len: usize, fill: T) -> Vec<T> {
+    pub(crate) fn x_filled(&self, len: usize, fill: T) -> Vec<T>
+    where
+        T: Copy,
+    {
         self.x_filled_room(len, len, fill)
     }
 
     /// `x_filled(len, fill)` of a buffer with room for `room` elements (`len` or more), of which
     /// only the first `len` are touched: a short read of a reader whose reads are up to `room` long
     /// takes a buffer of the pool and touches no more bytes than it reads.
-    pub(crate) fn x_filled_room(&self, len: usize, room: usize, fill: T) -> Vec<T> {
+    pub(crate) fn x_filled_room(&self, len: usize, room: usize, fill: T) -> Vec<T>
+    where
+        T: Copy,
+    {
         debug_assert!(len <= room);
         let mut v = Vec::new();
         if room.saturating_mul(std::mem::size_of::<T>().max(1)) >= X_MAPPED_FROM {
@@ -531,7 +537,10 @@ impl<T: Copy> XPool<T> {
     /// length are set to `fill`. From `X_MAPPED_FROM` bytes on, when `kept` does not hold `len`
     /// (it never does after `x_keep`), it is `x_filled`'s buffer of the pool, and `kept` stays as
     /// it is, so that the worker does not keep an outlier's room for its next reads.
-    pub(crate) fn x_filled_kept(&self, kept: &mut Vec<T>, len: usize, fill: T) -> Vec<T> {
+    pub(crate) fn x_filled_kept(&self, kept: &mut Vec<T>, len: usize, fill: T) -> Vec<T>
+    where
+        T: Copy,
+    {
         let size = std::mem::size_of::<T>().max(1);
         if len.saturating_mul(size) >= X_MAPPED_FROM && kept.capacity() < len {
             return self.x_filled(len, fill);
@@ -591,7 +600,10 @@ impl<T: Copy> XPool<T> {
 
     /// `x_reserve_mapped(v, additional)`; when `v` then needs `X_MAPPED_FROM` bytes or more for
     /// the first time, its contents move into an idle buffer of the pool first, if there is one.
-    pub(crate) fn reserve(&self, v: &mut Vec<T>, additional: usize) {
+    pub(crate) fn reserve(&self, v: &mut Vec<T>, additional: usize)
+    where
+        T: Copy,
+    {
         let size = std::mem::size_of::<T>().max(1);
         let need = v.len().saturating_add(additional);
         if v.capacity() >= need {
@@ -654,6 +666,24 @@ impl<T: Copy> XPool<T> {
         Some(v)
     }
 
+    /// No NCBI counterpart: an empty buffer with room for `n` elements: from `X_MAPPED_FROM` bytes on
+    /// an idle buffer of the pool (`take`), or a new mapped one (`x_mapped_capacity`).
+    pub(crate) fn x_with_room(&self, n: usize) -> Vec<T> {
+        let size = std::mem::size_of::<T>();
+        x_is_mapped(n.saturating_mul(size))
+            .then(|| self.take(n))
+            .flatten()
+            .unwrap_or_else(|| Vec::with_capacity(x_mapped_capacity(n, size)))
+    }
+
+    /// No NCBI counterpart: `items` collected into a buffer of `x_with_room` (`x_mapped_from` with
+    /// the pool's buffers).
+    pub(crate) fn x_collect(&self, items: impl ExactSizeIterator<Item = T>) -> Vec<T> {
+        let mut v = self.x_with_room(items.len());
+        v.extend(items);
+        v
+    }
+
     /// Puts `v` into the pool when its capacity is at least `X_MAPPED_FROM` bytes (`v` becomes a
     /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements (`Copy`
     /// values, so nothing is dropped), which `x_filled` does not write again; `take` empties it.
@@ -661,12 +691,19 @@ impl<T: Copy> XPool<T> {
     /// that alone touched more is freed at once. Returns whether the pool kept `v`: `false` where
     /// `v` stays as it is (a smaller one, or any elsewhere than glibc) or is freed at once.
     pub(crate) fn give(&self, v: &mut Vec<T>) -> bool {
+        let used = v.len();
+        self.x_give_touched(v, used)
+    }
+
+    /// No NCBI counterpart: `give` for a buffer whose user wrote its first `used` elements or their
+    /// bytes, more than the elements it still holds (moved out, or written as spare room).
+    pub(crate) fn x_give_touched(&self, v: &mut Vec<T>, used: usize) -> bool {
         let size = std::mem::size_of::<T>().max(1);
         if !X_MAPPED_ALLOCATOR || v.capacity().saturating_mul(size) < X_MAPPED_FROM {
             return false;
         }
         let v = std::mem::take(v);
-        let used = v.len() * size;
+        let used = used * size;
         let (kept, freed) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let addr = v.as_ptr() as usize;

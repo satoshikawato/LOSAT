@@ -24,8 +24,8 @@ use super::{
     calc_bit_score, convert_coords, stage_dump, trace_final_hit_if_match, AtomicOrdering, Hit,
     OwnedFrame, TblastxHsp, TbxScore, UngappedHit, XStage,
 };
+use crate::algorithm::tblastx::hit_collector::X_HIT_LISTS;
 use crate::algorithm::tblastx::x_link_timing::XLinkTimer;
-use crate::utils::x_mapped::x_mapped_capacity;
 
 /// The report hits of the subject's linked HSPs (`linked`): the HSPs whose E-value passes
 /// `evalue_threshold`, with their identities (counted by the re-evaluation), bit scores and
@@ -59,8 +59,7 @@ pub(super) fn linked_hits_to_report<S: TbxScore>(
     // The HSPs that the loop below keeps, counted first: the list is made once, at its size.
     let reaped = linked.iter().filter(|h| h.e_value > evalue_threshold);
     let kept = linked.len() - reaped.count();
-    let mut final_hits: Vec<TblastxHsp> =
-        Vec::with_capacity(x_mapped_capacity(kept, size_of::<TblastxHsp>()));
+    let mut final_hits: Vec<TblastxHsp> = X_HIT_LISTS.x_with_room(kept);
     let dump_output_stage = stage_dump::enabled();
     let mut output_snapshot_hits: Vec<UngappedHit> = Vec::new();
     let mut output_snapshot_pairs: Vec<(Hit, UngappedHit)> = Vec::new();

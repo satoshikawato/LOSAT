@@ -3,13 +3,24 @@
 //! No NCBI counterpart: it chooses only where LOSAT's arrays lie and when their memory is freed; no
 //! value NCBI computes changes.
 
-use super::x_mapped::x_mapped_capacity;
+use super::x_mapped::{x_pool_idle_bytes, XPool};
+
+/// No NCBI counterpart: the mapped blocks that are done, for the next block of any thread
+/// (`x_free_idle_blocks` frees them).
+static X_BLOCKS: XPool<u128> = XPool::new(x_pool_idle_bytes);
+
+/// No NCBI counterpart: gives the idle blocks back to the system, when the work whose pieces take
+/// blocks one after another is done.
+pub(crate) fn x_free_idle_blocks() {
+    X_BLOCKS.x_clear_idle();
+}
 
 /// No NCBI counterpart: one buffer for all the arrays of plain numbers that a piece of work needs
 /// (TBLASTX's linking of one group of HSPs), so that they are allocated and freed as one block. With
-/// 64-bit glibc a block of `x_mapped::X_MAPPED_FROM` bytes or more is mapped: it goes back to the
-/// system when the work is done, whichever thread did it, and its free raises no threshold
-/// (`x_mapped`'s module documentation). A smaller one comes from the heap: a mapping for each of many
+/// 64-bit glibc a block of `x_mapped::X_MAPPED_FROM` bytes or more is mapped, and its free raises no
+/// threshold (`x_mapped`'s module documentation); a block that is done is lent to the next piece of
+/// work, on whichever thread, so that its pages are not faulted again for each, until
+/// `x_free_idle_blocks`. A smaller one comes from the heap: a mapping for each of many
 /// small groups costs time in the kernel, where the threads wait for each other. Second field: the
 /// words asked for (the capacity of a mapped block is larger).
 pub(crate) struct XBlock(Vec<u128>, usize);
@@ -17,13 +28,18 @@ pub(crate) struct XBlock(Vec<u128>, usize);
 impl XBlock {
     /// A block with room for arrays of `words` words in all (`x_words`).
     pub(crate) fn new(words: usize) -> Self {
-        let capacity = x_mapped_capacity(words, std::mem::size_of::<u128>());
-        Self(Vec::with_capacity(capacity), words)
+        Self(X_BLOCKS.x_with_room(words), words)
     }
 
     /// The block's room, to be cut into arrays.
     pub(crate) fn room(&mut self) -> XRoom<'_> {
         XRoom(&mut self.0.spare_capacity_mut()[..self.1])
+    }
+}
+
+impl Drop for XBlock {
+    fn drop(&mut self) {
+        X_BLOCKS.x_give_touched(&mut self.0, self.1);
     }
 }
 

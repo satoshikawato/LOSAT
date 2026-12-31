@@ -125,6 +125,40 @@ fn pool_frees_beyond_its_bound() {
     }
 }
 
+// `x_with_room`, `x_collect` and `x_give_touched` (TBLASTX's linking blocks, index arrays and lists of
+// final HSPs): a buffer whose elements were moved out goes back with the bytes it touched, is lent
+// again empty, and one below `X_MAPPED_FROM` never enters the pool; elements need not be `Copy`.
+#[test]
+fn a_buffer_moved_out_of_is_lent_again() {
+    let pool: XPool<Box<u64>> = XPool::new(|| 64 << 20);
+    let n = X_MAPPED_FROM / std::mem::size_of::<Box<u64>>();
+    let mut v = pool.x_with_room(n);
+    assert_eq!(v.capacity() > n, X_MAPPED_ALLOCATOR);
+    v.push(Box::new(7));
+    let addr = v.as_ptr() as usize;
+    let moved: Vec<Box<u64>> = v.drain(..).collect();
+    assert_eq!(pool.x_give_touched(&mut v, n), X_MAPPED_ALLOCATOR);
+    drop(v);
+    assert_eq!(*moved[0], 7);
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(pool.x_idle()[0].2, X_MAPPED_FROM);
+        let again = pool.x_with_room(n);
+        assert!(again.is_empty());
+        assert_eq!(again.as_ptr() as usize, addr);
+        assert_eq!((pool.x_idle_count(), pool.x_lent_count()), (0, 1));
+        let mut again = again;
+        pool.x_give_touched(&mut again, 1);
+        // The pages touched before are still counted.
+        assert_eq!(pool.x_idle()[0].2, X_MAPPED_FROM);
+        pool.x_clear_idle();
+    }
+    assert_eq!(pool.x_idle_count(), 0);
+    let mut small = pool.x_collect([0, 1, 2].map(Box::new).into_iter());
+    assert_eq!(small, [Box::new(0), Box::new(1), Box::new(2)]);
+    assert!(!pool.give(&mut small));
+    assert_eq!((small.len(), pool.x_idle_count()), (3, 0));
+}
+
 // `x_filled` (the database's block reads, C4-2 I): a buffer of the pool keeps the bytes its
 // last user left and only the bytes past them are filled; `take` still lends an empty buffer; a
 // buffer below `X_MAPPED_FROM` is a new one, filled.

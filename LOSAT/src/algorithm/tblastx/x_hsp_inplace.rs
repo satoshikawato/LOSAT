@@ -79,11 +79,13 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 // Diagnostic (LOSAT_TIMING): the clock of a linking call (tblastx/x_link_timing.rs). It reads
 // the clock only in a call the batch function armed, and the linking reads nothing from it.
 use crate::algorithm::tblastx::x_link_timing::{LinkLap, LinkStage};
-use crate::utils::x_mapped::{x_mapped_capacity, x_mapped_from};
+use crate::utils::x_block::x_free_idle_blocks;
+use crate::utils::x_mapped::{x_is_mapped, x_mapped_from};
 use crate::utils::x_order::apply_permutation_in_place;
 #[cfg(test)]
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use x_link_sort::X_INDICES;
 
 // No NCBI counterpart: counters for LOSAT_X_STATS; they do not change any value NCBI computes.
 static SORTS: AtomicU64 = AtomicU64::new(0);
@@ -142,7 +144,7 @@ where
     if hits.len() <= 1 {
         return;
     }
-    let mut indices: Vec<usize> = x_mapped_from(0..hits.len());
+    let mut indices: Vec<usize> = X_INDICES.x_collect(0..hits.len());
     {
         let original: &[UngappedHit] = hits;
         // The same index order from a stable parallel sort when the list is long and the call may
@@ -153,6 +155,7 @@ where
         x_link_sort::sort_indices(&mut indices, original, compare, site);
     }
     apply_permutation_in_place(hits, &mut indices);
+    X_INDICES.give(&mut indices);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1080-1082
@@ -339,7 +342,7 @@ fn replay_in_place_counted(
     allow_parallel: bool,
 ) -> (Vec<UngappedHit>, bool) {
     let n = results.len();
-    let mut order: Vec<usize> = x_mapped_from(0..n);
+    let mut order: Vec<usize> = X_INDICES.x_collect(0..n);
     // The index order of the two reference sorts from one stable sort with
     // `s_FwdCompareHSPsTransl`, ties by `s_RevCompareHSPsTransl`, on the pool when the list is
     // long and the call may use it (tblastx/x_link_sort.rs, items 1 and 2 of its header).
@@ -357,7 +360,7 @@ fn replay_in_place_counted(
         .map(|h| h.link_id as usize)
         .max()
         .unwrap_or(0);
-    let mut id_to_index = x_mapped_from(std::iter::repeat_n(SENTINEL_IDX, max_link_id + 1));
+    let mut id_to_index = X_INDICES.x_collect(std::iter::repeat_n(SENTINEL_IDX, max_link_id + 1));
     for (index, &position) in order.iter().enumerate() {
         let hit = &results[position];
         if (hit.link_id as usize) < id_to_index.len() {
@@ -365,7 +368,7 @@ fn replay_in_place_counted(
         }
     }
 
-    let mut replayed_indices = Vec::with_capacity(x_mapped_capacity(n, size_of::<usize>()));
+    let mut replayed_indices = X_INDICES.x_with_room(n);
     for index in 0..n {
         let hit = &results[order[index]];
         if hit.linked_set && !hit.start_of_chain {
@@ -401,7 +404,7 @@ fn replay_in_place_counted(
             }
         }
     }
-    drop(id_to_index);
+    X_INDICES.give(&mut id_to_index);
 
     // Is every sorted index replayed exactly once?
     let mut is_permutation = replayed_indices.len() == n;
@@ -421,8 +424,9 @@ fn replay_in_place_counted(
         for slot in replayed_indices.iter_mut() {
             *slot = order[*slot];
         }
-        drop(order);
+        X_INDICES.give(&mut order);
         apply_permutation_in_place(&mut results, &mut replayed_indices);
+        X_INDICES.give(&mut replayed_indices);
         (results, true)
     } else {
         // A record left out or reached twice: the reference's own result, its clones.
@@ -492,6 +496,13 @@ where
     lap.lap(LinkStage::Reset);
     sort_in_place(&mut hits, compare, x_link_sort::Site::First(allow_parallel));
     lap.lap(LinkStage::Sort);
+    // No NCBI counterpart: the arrays that the calling thread's steps lend each other go back to the
+    // system after the sort, the groups and the replay. A list whose arrays are all below
+    // `X_MAPPED_FROM` (a group's block takes under 256 bytes per HSP) asks nothing.
+    let mapped = x_is_mapped(hits.len().saturating_mul(256));
+    if mapped {
+        X_INDICES.x_clear_idle();
+    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:522-531
     // The groups linked as disjoint sub-slices of the one sorted list, with no cut and no second
@@ -516,6 +527,9 @@ where
         link_modes,
     );
     GROUPS.fetch_add(groups as u64, AtomicOrdering::Relaxed);
+    if mapped {
+        x_free_idle_blocks();
+    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:990-994
     // The reference's empty/singleton shortcut, then its final sorts and replay.
@@ -523,6 +537,9 @@ where
         return results;
     }
     let replayed = replay_in_place(results, &mut lap, allow_parallel);
+    if mapped {
+        X_INDICES.x_clear_idle();
+    }
     lap.lap(LinkStage::Replay);
     replayed
 }

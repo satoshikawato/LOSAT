@@ -152,7 +152,12 @@
 //! With `LOSAT_X_STATS`, `main` prints
 //! `[X_STATS] LINKSORT sorts= indices= parallel_sorts= parallel_indices= composite_sorts=`.
 
-use crate::utils::x_mapped::{x_sort_by_mapped, XPool};
+use crate::utils::x_mapped::{x_pool_idle_bytes, x_sort_by_mapped, XPool};
+
+// No NCBI counterpart: chooses only where the index arrays lie.
+/// The mapped index arrays of a linking call that are done (`x_hsp_inplace.rs`, and the scratch of
+/// the sorts here), for its next one; `link_in_place` frees them.
+pub(super) static X_INDICES: XPool<usize> = XPool::new(x_pool_idle_bytes);
 
 use super::{fwd_compare_hsps_transl, rev_compare_hsps_transl, UngappedHit};
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1297
@@ -281,7 +286,7 @@ fn x_board_sort<C>(
     let chunks = (n / CHUNK_MIN).clamp(1, rayon::current_num_threads());
     let bounds: Vec<usize> = (0..=chunks).map(|c| c * n / chunks).collect();
     let less = |a: usize, b: usize| compare(&records[a], &records[b]) == Ordering::Less;
-    let mut other: Vec<usize> = crate::utils::x_mapped::x_mapped_from(std::iter::repeat_n(0, n));
+    let mut other: Vec<usize> = X_INDICES.x_collect(std::iter::repeat_n(0, n));
     // The runs of the current round as [start, end) of the data in `src`.
     let mut runs: Vec<(usize, usize)> = bounds.windows(2).map(|w| (w[0], w[1])).collect();
     {
@@ -346,6 +351,7 @@ fn x_board_sort<C>(
     if !in_indices {
         indices.copy_from_slice(&other);
     }
+    X_INDICES.give(&mut other);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1380-1381
@@ -369,12 +375,10 @@ fn sort_serial<C>(indices: &mut [usize], records: &[UngappedHit], compare: C)
 where
     C: Fn(&UngappedHit, &UngappedHit) -> Ordering,
 {
-    // Keeps no idle buffer.
-    static X_SCRATCH: XPool<usize> = XPool::new(|| 0);
     x_sort_by_mapped(
         indices,
         |&lhs, &rhs| compare(&records[lhs], &records[rhs]),
-        &X_SCRATCH,
+        &X_INDICES,
     );
 }
 

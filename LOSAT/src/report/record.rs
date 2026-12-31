@@ -243,6 +243,8 @@ impl RunRecord<'_> {
 #[derive(Clone, Copy)]
 pub enum SubjectNames<'a> {
     Records(&'a [FastaRecord]),
+    /// The records of a protein `-subject` set, whose letters lie beside them.
+    Coded(crate::blastinput::coded_subjects::FastaSubjects<'a>),
     Database {
         ordinals: &'a [u32],
         /// The OID of each ordinal id, which names a sequence without parsed Seq-ids.
@@ -255,10 +257,19 @@ pub enum SubjectNames<'a> {
 }
 
 impl<'a> SubjectNames<'a> {
+    /// The records of a `-subject` set; none for a database.
+    pub(crate) fn records(&self) -> &'a [FastaRecord] {
+        match *self {
+            SubjectNames::Records(records) => records,
+            SubjectNames::Coded(subjects) => subjects.records(),
+            SubjectNames::Database { .. } => &[],
+        }
+    }
+
     /// The database title of `RunRecord::db_title`.
     pub fn db_title(&self) -> Option<&'a [u8]> {
         match *self {
-            SubjectNames::Records(_) => None,
+            SubjectNames::Records(_) | SubjectNames::Coded(_) => None,
             SubjectNames::Database { title, .. } => Some(title),
         }
     }
@@ -275,6 +286,12 @@ impl<'a> SubjectNames<'a> {
         database_length: SubjectPos,
     ) -> SubjectRecord<'a> {
         match *self {
+            SubjectNames::Coded(subjects) => SubjectRecord {
+                id: self.seq_id(index),
+                searched_length: subjects.length(index) as SubjectPos,
+                offset: offset as SubjectPos,
+                use_this_seqid: &NO_USE_THIS_SEQID,
+            },
             SubjectNames::Records(records) => SubjectRecord {
                 id: self.seq_id(index),
                 searched_length: records[index].seq().len() as SubjectPos,
@@ -297,6 +314,7 @@ impl<'a> SubjectNames<'a> {
     pub(crate) fn seq_id(&self, index: usize) -> SeqId<'a> {
         match *self {
             SubjectNames::Records(records) => records[index].seq_id(),
+            SubjectNames::Coded(subjects) => subjects.records()[index].seq_id(),
             SubjectNames::Database {
                 ordinals,
                 oids,

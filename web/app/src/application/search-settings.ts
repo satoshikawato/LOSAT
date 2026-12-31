@@ -210,8 +210,9 @@ export class SearchSettingsFiles {
   given(roles: readonly InputRole[], options: readonly string[]): void {
     const { message, busy } = this.state.get();
     if (busy || message === undefined || message.kind === 'error' || message.saved === true || this.loaded === undefined) return;
-    const inputs = this.loaded.inputs.filter(({ role }) => !roles.includes(role));
-    const { counts } = this.deps.draft.state.get();
+    const draft = this.deps.draft.state.get();
+    const { counts } = draft;
+    const inputs = this.loaded.inputs.filter(({ role, fasta }) => !roles.includes(role) || (fasta && draft[role].sources.length === 0));
     const notApplied = this.loaded.notApplied.filter((item) => stillLeftOut(item, options, counts));
     if (inputs.length === this.loaded.inputs.length && notApplied.length === this.loaded.notApplied.length) return;
     this.loaded = { ...this.loaded, inputs, notApplied };
@@ -253,7 +254,7 @@ interface LoadedSettings {
   /** The settings file or the run, as the message names it. */
   readonly name: string;
   /** The inputs of the run that the user has to choose again, as the message names them. */
-  readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly text: string }>;
+  readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly fasta: boolean; readonly text: string }>;
   readonly notApplied: readonly LeftOut[];
   readonly stopped: string | undefined;
 }
@@ -264,7 +265,12 @@ function stoppedText(taxid: number | undefined): string | undefined {
 }
 
 function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): LoadedSettings['inputs'] {
-  return missing.map((role) => ({ role, text: role === 'query' ? `the query file ${run.queryFile!.name}` : `the database ${databaseText(run.database!)}` }));
+  const { query, queryFile, subject, database } = run;
+  // Without a query file or a database it is the FASTA of a run of a session file saved without its sequences.
+  return missing.map((role) => {
+    if (role === 'query') return { role, fasta: queryFile === undefined, text: queryFile === undefined ? `the query ${query.plainName ?? query.name}` : `the query file ${queryFile.name}` };
+    return { role, fasta: database === undefined, text: database === undefined ? `the subject ${subject.plainName ?? subject.name}` : `the database ${databaseText(database)}` };
+  });
 }
 
 function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[]): ReplaceQuestion {

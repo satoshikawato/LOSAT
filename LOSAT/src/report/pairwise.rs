@@ -8,6 +8,7 @@ use super::html_ids::{HeadingPosts, HtmlHeading};
 use super::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi};
 use super::serial::asn_text::format_i64;
 use super::serial::seqalign::{AlignRow, RowRangeError};
+use super::subject_titles::SubjectTitles;
 use super::x_pairwise_par::{DisplayAt, HitKey, HspOfSubject};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::common::{GapEditOp, Hit};
@@ -4196,7 +4197,7 @@ pub fn write_blastp_pairwise_report<W: crate::report::ostream::ReportWrite>(
     config: &PairwiseConfig,
     queries: &[BlastpPairwiseQuery],
     query_titles: &[Arc<[u8]>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[super::defline::SourceTaxname],
     report: &BlastpPairwiseReport,
@@ -4247,7 +4248,7 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     config: &PairwiseConfig,
     queries: &[BlastpPairwiseQuery],
     query_titles: &[Arc<[u8]>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[super::defline::SourceTaxname],
     // The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
@@ -5064,7 +5065,7 @@ pub(crate) fn blastx_archive_section_frees(
     num_alignments: usize,
     q_idx: usize,
     rows: ReportRows<'_>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     strandless: &[u32],
 ) -> io::Result<Option<EmptyRowsStop>> {
@@ -5095,7 +5096,7 @@ pub(crate) fn blastp_section_aborts(
     num_alignments: usize,
     q_idx: usize,
     rows: &[PairwiseHit],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     (parsed, found): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
         FoundRecords<'_>,
@@ -5203,7 +5204,7 @@ pub(crate) fn blastp_section_frees(
     num_alignments: usize,
     q_idx: usize,
     rows: ReportRows<'_>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     (parsed, found): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
         FoundRecords<'_>,
@@ -5249,7 +5250,7 @@ pub(crate) fn section_aborts(
     num_alignments: usize,
     q_idx: usize,
     rows: ReportRows<'_>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
@@ -5280,7 +5281,7 @@ pub(crate) fn section_group_ends<E>(
     sort: super::hit_sort::ReportSort,
     q_idx: usize,
     rows: ReportRows<'_>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
     group_end: impl FnMut(
@@ -5313,7 +5314,7 @@ pub(crate) fn section_merge_stop(
     num_alignments: usize,
     q_idx: usize,
     rows: ReportRows<'_>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     merged: impl Fn(u32) -> bool,
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
@@ -5387,7 +5388,7 @@ pub(crate) fn anchored_section_stop(
     rows: SectionRows,
     hits: ReportRows<'_>,
     strandless: &[u32],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     (parsed, records, loads): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
         FoundRecords<'_>,
@@ -5482,7 +5483,7 @@ pub(crate) fn refuse_other_row_section(
     sort: super::hit_sort::ReportSort,
     q_idx: usize,
     rows: ReportRows<'_>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<()> {
@@ -5561,7 +5562,7 @@ fn blastp_report_group<'h>(
     (sort, tblastx): (super::hit_sort::ReportSort, bool),
     q_idx: usize,
     (rows, given, reread): ReportRows<'h>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     joins: (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
 ) -> Option<super::x_pairwise_par::QueryGroup<'h>> {
     let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows
@@ -5611,7 +5612,7 @@ pub(crate) fn blastp_described_subjects(
             super::hit_sort::GivenScores::NONE,
             super::x_pairwise_par::SortReread::BY_SUBJECTS,
         ),
-        &[],
+        SubjectTitles::NONE,
         (&joins.0, &joins.1),
     )
     .map_or_else(Vec::new, |group| {
@@ -7136,7 +7137,7 @@ impl<'a> AnchoredFinds<'a> {
         rows: impl Fn(usize) -> SectionRows,
         (hits, titles, parsed, loads): (
             &[PairwiseHit],
-            &[Arc<[u8]>],
+            SubjectTitles<'_>,
             &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
             Option<&crate::report::db_subject::HitLoads>,
         ),
@@ -7861,7 +7862,7 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     config: &PairwiseConfig,
     queries: &[BlastnPairwiseQuery],
     query_range: std::ops::Range<usize>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     report: &BlastnPairwiseReport,
     probe: Option<&mut FormatProbe<'_>>,
     warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
@@ -8760,7 +8761,7 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     config: &PairwiseConfig,
     queries: &[TblastxPairwiseQuery],
     query_range: std::ops::Range<usize>,
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     // The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3;
     // the default writes the subjects' own).
     found: FoundRecords<'_>,
@@ -9111,7 +9112,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     query_titles: &[Arc<[u8]>],
     query_validity: &[bool],
     query_batch_skipped: &[bool],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     // The found queries' records in their subjects' places (`FoundRecords`, line RG item X7-3),
     // and the holders' records that the reports of some query batches only write for subjects
@@ -9708,7 +9709,7 @@ pub struct BlastxPairwiseOptions {
 /// whose `-html` registry lines take `HtmlReport`'s OIDs, gives `None`.
 pub type BlastxDatabaseSubjects<'a> = (
     &'a PairwiseDatabase,
-    &'a [Arc<[u8]>],
+    SubjectTitles<'a>,
     &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     &'a [super::defline::SourceTaxname],
     Option<&'a [u32]>,
@@ -9782,9 +9783,11 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     // with NCBI's exception first (`blastx_anchored_stop`); only HSPs of length 0 get there.
     if config.view != PairwiseView::Pairwise && hits.iter().any(PairwiseHit::rows_empty) {
         for query_hits in &by_query {
-            let Some(group) =
-                super::x_pairwise_par::QueryGroup::for_sections(query_hits, &[], &sections)
-            else {
+            let Some(group) = super::x_pairwise_par::QueryGroup::for_sections(
+                query_hits,
+                SubjectTitles::NONE,
+                &sections,
+            ) else {
                 continue;
             };
             match blastx_anchored_stop(config, options, &group)? {
@@ -9805,7 +9808,7 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
         &sections,
         0,
         &by_query,
-        &[],
+        SubjectTitles::NONE,
         probe,
         warnings.as_deref_mut(),
         pool,
@@ -9906,9 +9909,14 @@ impl BlastxSections<'_> {
                         )
                     })
                 }
-                (None, Some((_, titles, _, sources, _))) => SubjectHeading::Database(
-                    DatabaseHeading::Title(&titles[s_idx as usize], stored_source(sources, s_idx)),
-                ),
+                (None, Some((_, titles, _, sources, _))) => {
+                    SubjectHeading::Database(DatabaseHeading::Title(
+                        titles
+                            .get(s_idx as usize)
+                            .expect("a listed subject's title"),
+                        stored_source(sources, s_idx),
+                    ))
+                }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
                 (None, None) => SubjectHeading::Record(RecordTitle::of(
                     self.record_titles

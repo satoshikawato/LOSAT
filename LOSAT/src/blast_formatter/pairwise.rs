@@ -82,6 +82,7 @@ use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{
     iter_set, AlnScores, ListReads, Listed, PairDenseg, ReadAlign, ReadStop, TableValues,
 };
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::tabular_seqalign::{row_extent, translation_error, GeneticCodes, RowLetters};
 use crate::report::x_pairwise_par::SortReread;
 use crate::seqdb::{RebuildDna, SeqType};
@@ -2429,7 +2430,7 @@ pub(super) fn print_object(
             &blastp_report,
             &blastp_queries,
             &query_titles,
-            &[],
+            SubjectTitles::NONE,
             &[],
             &[],
             None,
@@ -2585,7 +2586,7 @@ pub(super) fn print_object(
             &blastp_report,
             &blastp_queries,
             &query_titles,
-            &q_subject_titles,
+            SubjectTitles::Shared(&q_subject_titles),
             &q_run_parsed,
             &q_subject_sources,
             subject_oids.as_deref(),
@@ -3911,7 +3912,7 @@ fn write_query_range(
     blastp_report: &BlastpPairwiseReport,
     blastp_queries: &[BlastpPairwiseQuery],
     query_titles: &[Arc<[u8]>],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     run_parsed: &[Option<Arc<ParsedSubject>>],
     subject_sources: &[SourceTaxname],
     subject_oids: Option<&[u32]>,
@@ -3979,10 +3980,9 @@ fn write_query_range(
         // `q_idx` from 0, `query_name` their `Query=` texts), its subjects the query's runs with
         // their description lines (`database_description_label`, as the search's), a `-db`
         // report's through `database`, a `-subject` report's as records.
-        let labels: Vec<crate::report::pairwise::DescriptionLabel> = subject_titles
-            .iter()
-            .enumerate()
-            .map(|(s_idx, title)| {
+        let labels: Vec<crate::report::pairwise::DescriptionLabel> = (0..subject_titles.len())
+            .map(|s_idx| {
+                let title = subject_titles.get(s_idx).unwrap_or_default();
                 crate::report::pairwise::database_description_label(
                     title,
                     crate::report::pairwise::stored_source(
@@ -3997,7 +3997,9 @@ fn write_query_range(
             .collect();
         let record_titles: Vec<&[u8]> = match database {
             Some(_) => Vec::new(),
-            None => subject_titles.iter().map(|title| &title[..]).collect(),
+            None => (0..subject_titles.len())
+                .filter_map(|s_idx| subject_titles.get(s_idx))
+                .collect(),
         };
         write_blastx_pairwise_report(
             hits,
@@ -4517,7 +4519,7 @@ fn write_blastn_epilog(
     out: &mut StreamOut<'_, '_>,
     config: &PairwiseConfig,
     blastn_queries: &[BlastnPairwiseQuery],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     report: &mut BlastnPairwiseReport,
     warnings: &mut QueryWarnings<'_>,
     (anchored, row_masks, loads): (
@@ -5444,7 +5446,7 @@ fn validate_object_hits<'r>(
                 (&pq.self_runs, &pq.hsp_queries),
                 (&q_hits, q_given, q_reread),
                 &q_strandless,
-                &q_subject_titles,
+                SubjectTitles::Shared(&q_subject_titles),
                 &q_run_parsed,
                 (translated, db.is_some()),
                 (nucleotide, rows_nucleotide),
@@ -5473,7 +5475,7 @@ fn validate_object_hits<'r>(
                     report_sort,
                     q,
                     (&q_hits, q_given, q_reread),
-                    &q_subject_titles,
+                    SubjectTitles::Shared(&q_subject_titles),
                     &q_run_parsed,
                     section_hsps,
                 )?;
@@ -5502,7 +5504,7 @@ fn validate_object_hits<'r>(
                     report_sort,
                     q,
                     (&q_hits, q_given, q_reread),
-                    &q_subject_titles,
+                    SubjectTitles::Shared(&q_subject_titles),
                     &q_run_parsed,
                     section_hsps,
                     |aln| -> Result<Option<GroupEnd>> {
@@ -7073,7 +7075,7 @@ fn refuse_anchored_aborts(
     (self_runs, hsp_queries): (&[bool], &[SeqKey]),
     hits: ReportRows<'_>,
     strandless: &[u32],
-    subject_titles: &[Arc<[u8]>],
+    subject_titles: SubjectTitles<'_>,
     parsed: &[Option<Arc<ParsedSubject>>],
     (rows, db_subjects): (Option<Translated>, bool),
     (nucleotide, rows_nucleotide): (bool, bool),

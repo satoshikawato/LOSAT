@@ -1396,7 +1396,7 @@ fn open_search_database(
     // (`TblastxDatabase::open`).
     let database = match args.database_name() {
         Some(name) => {
-            let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
+            let keeps_scope = crate::report::db_subject::FormatThrow::first_keeps_scope(
                 outputs.formats.first().map(|format| format.outfmt),
             );
             // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-194
@@ -1420,7 +1420,6 @@ fn open_search_database(
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,
-                separate_xml2,
                 crate::report::db_subject::FormatThrow::record_keeps_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
@@ -1851,16 +1850,16 @@ fn search_database(
     args.html_links = html_links;
     let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, &mut *held)?
         .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let searched = search(
-        args,
-        query_records,
-        query_end.reading(),
-        query_range,
-        SubjectSource::Database(&database),
-        outputs,
-    );
-    held.give_back(database);
-    searched
+    held.search_opened(database, |database| {
+        search(
+            args,
+            query_records,
+            query_end.reading(),
+            query_range,
+            SubjectSource::Database(database),
+            outputs,
+        )
+    })
 }
 
 /// Each requested format as NCBI parses `-outfmt` before its option handlers run, and LOSAT's
@@ -5806,10 +5805,6 @@ fn run_batch_loop(
                     // report with `nident` reads above). NCBI looks the taxonomy up only where it
                     // fetches a subject: in such a report, or in the prefetch of a batch with
                     // Seq-aligns (one without them loads no id, `BlastFormatter_PreFetchSequenceData`).
-                    // The run's refusal of NCBI's taxonomy cache (`shared::TaxdbRun::cache_collision`)
-                    // is asked only there, in the batch that fetches: after the reports of the
-                    // batches before (the end of this block, `prefetch_failed!`,
-                    // `BatchReports::write_before_refusal`).
                     // The reports load the batch's subjects one by one where its prefetch is off or
                     // fails at a subject whose lookup throws on the id (the one answer,
                     // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts,
@@ -7389,10 +7384,17 @@ fn search_query_batch<S: TbxScore>(
             x_letter_frames_later,
             mut x_kept,
             s_len,
-            s_frames,
+            s_frames: s_frames_made,
             s_frames_preliminary_owned,
             x_db_mask,
-        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize, parallel_pool) {
+        } = match subject_prep::subject_frames(
+            subjects,
+            s_idx,
+            &db_code,
+            wordsize,
+            parallel_pool,
+            &mut st.x_frames,
+        ) {
             Ok(Some(made)) => made,
             Ok(None) => {
                 subject_emit.emit(st, s_idx);
@@ -7404,7 +7406,7 @@ fn search_query_batch<S: TbxScore>(
                 return;
             }
         };
-        let s_frames_report = &s_frames;
+        let s_frames_report = &s_frames_made;
         // The statistics the rest of this closure reads (`SubjectStatistics`), once per subject
         // that passed the length check above: the subject's own where NCBI computes the
         // statistics of each subject (`context_cutoffs::per_subject_cutoffs`), else the batch's.
@@ -7476,15 +7478,16 @@ fn search_query_batch<S: TbxScore>(
         // subject, whose ambiguous bases NCBI replaced by compatible bases drawn from
         // `CRandom` (`preliminary_subject_bases`); the re-evaluation and the identities
         // read the frames of the ncbi4na subject (`s_frames`, ambiguous codons are X).
-        let s_frames_preliminary: &[OwnedFrame] =
-            s_frames_preliminary_owned.as_deref().unwrap_or(&s_frames);
+        let s_frames_preliminary: &[OwnedFrame] = s_frames_preliminary_owned
+            .as_deref()
+            .unwrap_or(&s_frames_made);
         // The frames the HSP lists of the seed stage index (`get_ungapped_hsp_list`, the frame
         // bases of the first linking call): only their number and lengths are read, which the
         // frames of the letters and the preliminary frames share.
         let s_frames_listed: &[OwnedFrame] = if x_letter_frames_later {
             s_frames_preliminary
         } else {
-            &s_frames
+            &s_frames_made
         };
         x_lap.lap(XStage::Translate);
 
@@ -7636,9 +7639,16 @@ fn search_query_batch<S: TbxScore>(
         // NCBI-style subject frame base offsets for sum-statistics linking
         // (`subject_link::subject_frame_bases`).
         let subject_frame_bases = subject_link::subject_frame_bases(s_frames_listed);
-        // Nothing after this reads the preliminary frames (the seed stage has ended); they are
-        // freed before the first linking call, where the heap peaks.
-        drop(s_frames_preliminary_owned);
+        // Nothing after this reads the preliminary frames (the seed stage has ended): those of a
+        // subject with HSPs are freed before the first linking call, where the heap peaks, others
+        // are kept for the worker's next subject.
+        if let Some(frames) = s_frames_preliminary_owned {
+            if combined_ungapped_hits.is_empty() {
+                x_keep_frames(&mut st.x_frames, frames);
+            } else {
+                x_free_frames(frames);
+            }
+        }
 
         // What the two linking calls and the stages between and after them read
         // (subject_link.rs).
@@ -7696,13 +7706,17 @@ fn search_query_batch<S: TbxScore>(
         // A subject with ambiguous bases gets the frames of its letters here, after its
         // preliminary frames were freed, when HSPs are left for the re-evaluation (none are read
         // otherwise).
-        let x_letter_frames: Vec<OwnedFrame>;
+        let mut x_letter_frames: Vec<OwnedFrame> = Vec::new();
         let (s_frames, s_frames_report): (&[OwnedFrame], &[OwnedFrame]) = if x_letter_frames_later {
-            x_letter_frames = if prelinked_ungapped_hits.is_empty() {
-                Vec::new()
-            } else {
-                match subjects.x_letter_frames(s_idx, &db_code, x_kept.take(), parallel_pool) {
-                    Ok(frames) => frames,
+            if !prelinked_ungapped_hits.is_empty() {
+                match subjects.x_letter_frames(
+                    s_idx,
+                    &db_code,
+                    x_kept.take(),
+                    parallel_pool,
+                    &mut st.x_frames,
+                ) {
+                    Ok(frames) => x_letter_frames = frames,
                     Err(error) => {
                         x_read_failure.fail(s_idx, error);
                         st.hits.clear();
@@ -7710,11 +7724,11 @@ fn search_query_batch<S: TbxScore>(
                         return;
                     }
                 }
-            };
+            }
             x_lap.lap(XStage::Translate);
             (&x_letter_frames, &x_letter_frames)
         } else {
-            (&s_frames, s_frames_report)
+            (&s_frames_made, s_frames_report)
         };
         // The HSPs of length 0 or less, which NCBI's re-evaluation deletes without reading them
         // (`subject_link::drop_unread_int4_inverted`).
@@ -7771,6 +7785,14 @@ fn search_query_batch<S: TbxScore>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1475
         bar.inc(1);
         st.diag_offset = diag_offset;
+        x_keep_frames(
+            &mut st.x_frames,
+            if x_letter_frames_later {
+                x_letter_frames
+            } else {
+                s_frames_made
+            },
+        );
         subject_emit.emit(st, s_idx);
     };
     // No NCBI counterpart: LOSAT_TIMING, the clock before the subject loop (x_search_timing.rs).
@@ -7810,6 +7832,9 @@ fn search_query_batch<S: TbxScore>(
         },
         process_subject,
     );
+    // The frames of the batch's long subjects do not stay for the reports and the next lookup
+    // tables (`x_keep_frames`).
+    crate::utils::x_mapped::X_BYTES.x_clear_idle();
 
     // EXPERIMENT (LOSAT_X_TBXBOARD): the batch leaves the board once its subject loop has ended
     // (`XEndBatch` removes it again when the search returns, which then finds nothing).

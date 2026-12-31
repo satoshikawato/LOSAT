@@ -44,3 +44,5 @@ mod blastx_wait_points;
 mod blastx_worker_probe;
 #[path = "../run_local_blastx.rs"]
 mod run_local_blastx;
+#[path = "../support/mod.rs"]
+mod support;

@@ -6,21 +6,34 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
-# What Vite writes (the JavaScript chunks, their CSS and fonts, the worker scripts): their file
-# names carry a digest of their content, so a changed file gets a new URL and a browser may keep
-# these for good. The other files keep their names, so none of them may be served immutable
+# What Vite writes (the JavaScript chunks, the fonts, the worker scripts), but the script and the
+# style sheet that index.html names: a browser may keep these for a week. Their file names carry a
+# digest of their content, so a changed file gets a new URL, and the week is not for that: Cloudflare
+# gives a 404 the headers of its path too, so a browser also keeps the "not found" of a file that
+# was missing for a moment, and that has to end. Where the browser does not store LOSAT, a tab starts
+# its workers again from what the browser kept: when its connection is lost or a newer release is out,
+# it can do so for as long as this time lasts.
+# A page without its script stays empty, and no code of LOSAT runs that could ask again. The two
+# files that index.html names are therefore in a folder without a rule, /entry/
+# (src/domain/release.ts, ENTRY_FOLDER), though their names carry a digest too.
+# The other files keep their names, so a browser may keep none of them
 # (tests/unit/headers.test.ts; web/tools/check_web_dist.mjs checks the built site). They need no
 # rule: Cloudflare's own Cache-Control for a static asset is `public, max-age=0, must-revalidate`,
-# with an ETag, so a browser asks again at every use. /release.json and /sw.js must stay so, or a
-# browser would learn of a new release late (web/tools/check_deploy_headers.mjs checks the live site).
+# with an ETag, so a browser asks again at every use. /release.json, /sw.js and /entry/ must stay so:
+# a browser would learn of a new release late, or keep a "not found"
+# (web/tools/check_deploy_headers.mjs checks the live site).
 /assets/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=604800
 # The engine modules, stored as gzip files (build/reactors.ts): their file names carry the
 # SHA-256 of the module, so a changed module gets a new URL and a browser may keep these for
-# good; a later visit reads them from the browser's HTTP cache. The page decompresses them itself
+# good; a later visit reads them from the browser's HTTP cache. They alone may be immutable: their
+# loader asks past a "not found" that the browser kept. The page decompresses them itself
 # (web/packages/losat/src/infra/reactor/instance.ts, loadReactor), so no rule here may mark them
 # Content-Encoding (tests/unit/headers.test.ts). Their names end in `.gzip`, which Cloudflare
 # gives no type, so this rule gives the type.
 /engine/*
   Cache-Control: public, max-age=31536000, immutable
   Content-Type: application/gzip
+# Cloudflare names no charset for a .txt file, and a reader that then takes Latin-1 garbles the text's signs.
+/llms.txt
+  Content-Type: text/plain; charset=utf-8

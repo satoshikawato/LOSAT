@@ -538,7 +538,10 @@ fn follow_pieces(
                 link.extend_from_slice(&next);
                 link
             };
-            if let Ok(target) = std::fs::read_link(path_of_bytes(&link)) {
+            let link = path_of_bytes(&link);
+            let target = std::fs::read_link(&link);
+            crate::utils::files_read::note_link(&link, &target);
+            if let Ok(target) = target {
                 let target = path_bytes(&target).into_owned();
                 if !target.is_empty() {
                     current = target;
@@ -1097,10 +1100,13 @@ impl SearchPath {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3708-3716
     /// The search path of this process: its current directory (the empty
     /// string when it cannot be read, as `CDir::GetCwd` gives), its
-    /// environment variable `BLASTDB`, and `registry` as in [`Self::new`].
+    /// environment variable `BLASTDB`, and `registry` as in [`Self::new`]. In a session's call the
+    /// first two are those of the session's opening (`utils::files_read::search_environment`).
     pub fn from_environment(registry: Option<&[u8]>) -> Self {
-        let blastdb = std::env::var_os("BLASTDB");
-        Self::new(&ncbi_cwd(), blastdb.as_deref(), registry)
+        let (cwd, blastdb) = crate::utils::files_read::search_environment(|| {
+            (ncbi_cwd(), std::env::var_os("BLASTDB"))
+        });
+        Self::new(&cwd, blastdb.as_deref(), registry)
     }
 
     /// The search path that holds the current directory only (`SeqDb::open`: `BLASTDB` and

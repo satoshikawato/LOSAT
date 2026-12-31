@@ -1,3 +1,5 @@
+<!-- description: LOSAT dustmasker masks low-complexity nucleotide regions in FASTA or BLAST databases with symmetric DUST, tuning -window, -level, -linker, and ASN.1 output. -->
+
 # dustmasker
 
 `losat dustmasker` (`dustmasker` with the NCBI names installed; see [Coming from NCBI BLAST+](../from-ncbi-blast.md)) masks low-complexity regions in nucleotide FASTA inputs or BLAST databases using symmetric DUST, matching NCBI `dustmasker` 1.0.0 byte for byte in all nine output formats.

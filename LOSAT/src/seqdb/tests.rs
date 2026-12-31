@@ -1608,6 +1608,39 @@ fn copy_database(name: &str, exts: &[&str], dir: &Path) {
     }
 }
 
+// The lengths of a whole volume from one read of the offsets are those of one read for each
+// sequence, and offsets that are not in order give the same error.
+#[test]
+fn the_lengths_of_a_volume_are_those_of_each_protein() {
+    let dir = temp_dir("lengths");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let pin = dir.join("prot_v4.pin");
+    let whole = std::fs::read(&pin).unwrap();
+    let ends_at = |oid: usize| whole.len() - 4 * (11 - oid);
+    let compare = || {
+        let db = SeqDb::open(dir.join("prot_v4").to_str().unwrap(), SeqType::Protein).unwrap();
+        let volume = &db.volumes()[0];
+        let each: Result<Vec<u32>, String> = (0..volume.num_oids())
+            .map(|oid| {
+                volume
+                    .protein_length(oid)
+                    .map_err(|error| error.to_string())
+            })
+            .collect();
+        let lengths = volume.protein_lengths().map_err(|error| error.to_string());
+        assert_eq!(lengths, each);
+        lengths
+    };
+    let lengths = compare().unwrap();
+    assert_eq!((lengths.len(), lengths.iter().sum::<u32>()), (10, 801));
+    for oid in [1, 4, 10] {
+        let mut bytes = whole.clone();
+        bytes[ends_at(oid)..ends_at(oid) + 4].copy_from_slice(&0u32.to_be_bytes());
+        std::fs::write(&pin, bytes).unwrap();
+        compare().unwrap_err();
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:369-374
 /// `makeprofiledb -index true` deletes its `.pog`, so a version 5 database of parsed Seq-ids keeps
 /// `.pos` alone, which counts as an index of Seq-ids (`SeqDb::has_seqid_index`); a database without
@@ -2920,6 +2953,55 @@ fn the_check_of_a_block_refuses_a_sequence_past_32_bits() {
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A file replaced between its look-up and its opening: the bytes read are of the second one, which
+// the record of a session's files holds from the opened file, whatever the name gives later.
+#[test]
+fn the_opening_of_a_file_records_the_file_that_it_opened() {
+    use crate::utils::files_read::{enter, FilesRead};
+    let dir = temp_dir("files-read");
+    let [path, first] = ["name", "first"].map(|name| dir.join(name));
+    std::fs::write(&path, b"one").unwrap();
+    let files = std::sync::Arc::new(FilesRead::default());
+    let run = enter(Some(files.clone()));
+    assert!(alias::exists(&path));
+    std::fs::rename(&path, &first).unwrap();
+    std::fs::write(&path, b"second").unwrap();
+    assert_eq!(file::DbFile::open_existing(&path).unwrap().len(), 6);
+    drop(run);
+    assert!(files.changed());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&first, &path).unwrap();
+    assert!(files.changed());
+}
+
+// Each refusal of the system marks the record of a session's files, whose next call then opens the
+// database again: a file that does not open, one whose first byte is not read, and a later read,
+// also one that goes past the file's end to the end of its page.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_the_system_refuses_marks_the_record() {
+    use crate::utils::files_read::{enter, FilesRead};
+    let dir = temp_dir("files-refused");
+    let path = dir.join("name");
+    std::fs::write(&path, [7; 9000]).unwrap();
+    let files = std::sync::Arc::new(FilesRead::default());
+    let _run = enter(Some(files.clone()));
+    let marked = |refused: bool| {
+        assert!(refused && files.changed());
+        files.forget();
+    };
+    let opened = file::DbFile::open(&path).unwrap().zero_pad_last_page();
+    file::failing_ranges::fail(&path, 4096, 4100);
+    file::failing_ranges::fail(&path, 8990, 8995);
+    assert!(opened.read_range(0, 4096).is_ok() && opened.read_range(8995, 9005).is_ok());
+    assert!(!files.changed());
+    marked(opened.read_range(4090, 4100).is_err());
+    marked(opened.read_range(8980, 9005).is_err());
+    marked(file::DbFile::open_existing(&dir.join("none")).is_err());
+    file::refused_reads::refuse(&path, &dir);
+    marked(file::DbFile::open(&path).is_err());
 }
 
 #[test]

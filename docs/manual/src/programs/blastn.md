@@ -1,3 +1,5 @@
+<!-- description: Align nucleotide queries with LOSAT blastn using megablast, blastn, dc-megablast, blastn-short, or rmblastn options, DUST masking, indexes, and SAM output. -->
+
 # blastn
 
 `blastn` aligns nucleotide queries against nucleotide subjects, from near-identical copies (`megablast`) to divergent sequences, short queries (`blastn-short`) and matrix-only raw scoring (`rmblastn`).

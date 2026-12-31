@@ -286,13 +286,25 @@ impl BlastpDatabase {
         self.taxdb.loads_write_texts(&self.db)
     }
 
+    /// The same, or LOSAT's warning of a short `taxdb.btd` (`shared::TaxdbRun::loads_can_post`): for
+    /// the loads that LOSAT does not model, which would lose it.
+    pub(super) fn loads_can_post(&self) -> bool {
+        self.taxdb.loads_can_post(&self.db)
+    }
+
+    /// The run's warning of a short `taxdb.btd` at the load of a sequence with the taxids `taxids`
+    /// that no model of the loads holds (`shared::TaxdbRun::short_btd_line`).
+    pub(super) fn short_btd_line(&self, taxids: &[i32]) -> Result<String> {
+        self.taxdb.short_btd_line(&self.db, taxids, self.program)
+    }
+
     /// Whether a load of a sequence can post a text in this run, which a run of the same search
     /// would post at another place: a load that writes a text or throws
-    /// (`shared::TaxdbRun::loads_write_texts`, which holds `load_throws`) or a UTF8String header
+    /// (`shared::TaxdbRun::loads_can_post`, which holds `load_throws`) or a UTF8String header
     /// that a read posts or noted (`SeqDb::scope_utf8_seen`, `SeqDb::utf8_posted`): (d) of the
     /// check of `archive_reads`.
     pub(super) fn loads_may_post(&self) -> bool {
-        self.loads_write_texts() || self.db.scope_utf8_seen() || self.db.utf8_posted()
+        self.loads_can_post() || self.db.scope_utf8_seen() || self.db.utf8_posted()
     }
 
     /// NCBI's posts of the titles that the failed batch of `failure` read where it made its
@@ -717,21 +729,15 @@ impl BlastpDatabase {
         self
     }
 
-    /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
-    /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`); one run record per throw answer of the run
+    /// Whether NCBI's formatter keeps its scope across query batches (`SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5); one run record per throw answer of the run
     /// (`report_prep::run_answers`), each keeping earlier batches' scopes as its formats alone do
     /// (`record_keeps`, by answer; `shared::TaxdbRun::set_record_keeps_scope`).
     pub(super) fn keeping_scope(
         mut self,
         keeps: bool,
-        separate_xml2: bool,
         record_keeps: impl IntoIterator<Item = Option<bool>>,
     ) -> Self {
-        self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
-        self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
         self
     }
@@ -837,16 +843,19 @@ impl BlastpDatabase {
         profiles: crate::seqdb::SearchProfiles,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, program)?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            profiles,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles,
+                program,
+                app: program,
+            },
+            None,
             diagnostics,
-            program,
-            program,
         )?;
         Ok(Self {
             db,
@@ -968,10 +977,9 @@ impl BlastpDatabase {
     }
 
     /// Whether a lookup of a `Hit`'s taxid in the taxonomy database may be refused, at any batch
-    /// (`shared::taxdb_may_refuse`, `shared::TaxdbRun::cache_may_refuse`).
+    /// (`shared::taxdb_may_refuse`).
     pub(super) fn hit_taxids_may_refuse(&self) -> bool {
-        self.taxdb_found()
-            && (self.taxdb.cache_may_refuse(&self.db) || shared::taxdb_may_refuse(&self.db))
+        self.taxdb_found() && shared::taxdb_may_refuse(&self.db)
     }
 
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus
@@ -995,7 +1003,7 @@ impl BlastpDatabase {
     /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
     /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format
     /// (`shared::TaxdbRun::as_answer_run`).
-    pub(super) fn as_answer_run<T>(&self, answer: (usize, bool), model: impl FnOnce() -> T) -> T {
+    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
         self.taxdb.as_answer_run(&self.db, answer, model)
     }
 
@@ -7383,9 +7391,7 @@ impl ListedTitles<'_> {
                         // throw (`shared::TaxdbRun`), which LOSAT does not model for the
                         // domain database's loads.
                         if !hit_loads.loaded(rank)
-                            && [domain_db, database]
-                                .iter()
-                                .any(|db| db.loads_write_texts() || db.taxdb.load_throws(&db.db))
+                            && [domain_db, database].iter().any(|db| db.loads_can_post())
                         {
                             refusal.get_or_insert_with(|| {
                                 shared::parsed_refusal(
@@ -7505,7 +7511,7 @@ impl ListedTitles<'_> {
                 .map(|lookups| !lookups.is_empty())
             };
             let throws = database.taxdb.load_throws(&database.db);
-            let texts = database.loads_write_texts() && prefetch.loads_one_by_one(query);
+            let texts = database.loads_can_post() && prefetch.loads_one_by_one(query);
             if !(throws || texts) || !taxids()? {
                 return Ok(None);
             }
@@ -7522,21 +7528,16 @@ impl ListedTitles<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1142-1182
-    // (cited at `shared::SlotHolds::walk`)
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513 (cited at
     // `shared::pssm_load_texts`)
     // Where the batch's prefetch is off, the PSSM's read of a Seq-align id loads its blob where
     // no fetch of the run loaded it before, and `x_GetTaxonomy` looks each taxid of its
-    // definition lines up in the volume's 256-slot cache, which asks the taxonomy database at the
-    // volume's first lookup of a taxid and where the slot holds another taxid; the texts of opening
-    // come with the run's first lookup. Such a lookup writes its text between the query's report
+    // definition lines up; the texts of opening come with the run's first lookup. Such a lookup writes its text between the query's report
     // and the PSSM's warnings of the later reads (review 1 of line DBID pssmread, H1; review 2, H1:
     // a report that read the subject before, or any lookup of the run before for the texts of
     // opening, writes them there; review 3, H1: the reads by an ordinal id of the subjects without
-    // parsed Seq-ids load the same way; review 4, H1 and M1: the offset error again at each lookup
-    // that misses its slot, in the order of the reads, also inside one load). It is the volume's
-    // cache that keeps a taxid for the run's later queries and rounds, not NCBI's scope, which may
-    // load a sequence read before again (`shared::pssm_load_texts`).
+    // parsed Seq-ids load the same way). NCBI's scope may load a sequence read before again
+    // (`shared::pssm_load_texts`).
     /// NCBI's taxonomy texts of the PSSM's reads of query `query` (of the call) whose batch reads
     /// one by one, after that query's report read its subjects (`shared::prefetch_messages`):
     /// every read of the query's PSSM, in the order of the reads (`QueryLoads::ranks`, the
@@ -7590,7 +7591,6 @@ impl ListedTitles<'_> {
                         &database.db,
                         &database.taxdb,
                         self.parsed_subject(rank as usize),
-                        (blob, ordinal),
                         &lookups,
                         self.program,
                     )?
@@ -7600,7 +7600,6 @@ impl ListedTitles<'_> {
                     &database.db,
                     &database.taxdb,
                     self.parsed_subject(rank as usize),
-                    (ordinal, ordinal),
                     &[],
                     self.program,
                 )?,

@@ -15,103 +15,19 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1582
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::TempFile;
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// What one run printed: the report and standard error.
-struct Run {
-    stdout: Vec<u8>,
-    stderr: String,
-    /// The run's worker log, when the test made one: kept until the caller has done with the run,
-    /// and kept on disk when a test panics.
-    _log: Option<TempFile>,
-}
-
-/// A protein database of the fixture's subject proteome (`MejoMJNV.faa`, 124 sequences), made with
-/// `losat makeblastdb` in a directory of this test; returns the database name, whose directory is
-/// removed with it when the value is dropped.
-fn subject_database() -> TempFile {
-    let name = TempFile::new("losat-bplistedlean", "MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    name
-}
-
-/// Three records of the fixture's query proteome (`MeenMJNV.faa`, a nimavirus related to the
-/// subjects') from BDT62583.1 on, written to `dir`: BDT62583.1 (629 letters), whose preliminary
-/// list's subjects all leave the final one, so that it reports no hits; BDT62584.1 (944) and
-/// BDT62585.1 (918), which report the same five subjects, read once by a search of both. A search
-/// of all three lists 53 subjects and reports 5.
-fn queries(dir: &Path) -> PathBuf {
-    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
-    let start = text
-        .find(">BDT62583.1 ")
-        .expect("the record is in the fixture");
-    let mut end = start;
-    for _ in 0..3 {
-        end = text[end + 1..]
-            .find("\n>")
-            .map_or(text.len(), |at| end + 1 + at + 1);
-    }
-    let path = dir.join("queries.faa");
-    std::fs::write(&path, &text[start..end]).unwrap();
-    path
-}
+use crate::support::{losat, meen_queries, mejo_database, LosatCommand, Run};
 
 /// One blastp run of `query` against the database `db`, with `vars` as its only `LOSAT_*`
 /// variables that choose a code path (and its `BATCH_SIZE`), at most 5 subjects per query (so that
 /// subjects of the preliminary lists leave the final ones) and `-outfmt outfmt`; it must exit with
-/// 0. `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
+/// 0.
 fn blastp(query: &Path, db: &Path, threads: u32, vars: &[(&str, &str)], outfmt: &str) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    // A worker log of this run when the environment names none: it goes with the `Run`, is removed
-    // when the `Run` is dropped, and is kept when the test panics.
-    let log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .is_none()
-        .then(|| {
-            let log = TempFile::keep_on_failure("losat-bplistedlean-worker", "worker.log");
-            command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-            log
-        });
-    let output = command
+    losat()
         .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-db")
-        .arg(db)
+        .query(query)
+        .db(db)
         .args([
             "-evalue",
             "0.001",
@@ -120,22 +36,9 @@ fn blastp(query: &Path, db: &Path, threads: u32, vars: &[(&str, &str)], outfmt: 
             "-outfmt",
             outfmt,
         ])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let run = Run {
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        _log: log,
-    };
-    assert!(
-        output.status.success(),
-        "{vars:?} threads {threads} outfmt {outfmt}: {:?} {}",
-        output.status.code(),
-        run.stderr
-    );
-    run
+        .threads(threads)
+        .vars(vars)
+        .ok()
 }
 
 /// How each search of a run with `LOSAT_TIMING` held its titles (`[TIMING] x_bplistedlean`), one
@@ -158,8 +61,11 @@ const BLOCKS: &[(&str, &str)] = &[("BATCH_SIZE", "900"), ("LOSAT_X_BPQBLOCK", "1
 
 #[test]
 fn lean_reports_are_the_records_reports() {
-    let db = subject_database();
-    let query = queries(db.parent().unwrap());
+    let (_db_dir, db) = mejo_database("losat-bplistedlean", &[]);
+    // BDT62583.1 (629 letters), whose preliminary list's subjects all leave the final one, so that it
+    // reports no hits; BDT62584.1 (944) and BDT62585.1 (918), which report the same five subjects,
+    // read once by a search of both. A search of all three lists 53 subjects and reports 5.
+    let (_dir, query) = meen_queries("losat-bplistedlean-q", "BDT62583.1", "BDT62585.1");
     // Each output format once, at one or two threads, in the search of all queries (`ALL`) or in
     // two blocks (`BLOCKS`).
     for (outfmt, threads, base) in [
@@ -198,11 +104,7 @@ fn lean_reports_are_the_records_reports() {
         // for blocks: a case of `BLOCKS` runs in two blocks, a `[TIMING] blastp_total` line each.
         let timing = blastp(&query, &db, threads, &with(TIMING), outfmt);
         assert!(timing.stdout == off.stdout, "{what}: report by default");
-        let searches = timing
-            .stderr
-            .lines()
-            .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-            .count();
+        let searches = timing.lines("[TIMING] blastp_total:");
         let expected = if base == BLOCKS { 2 } else { 1 };
         assert_eq!(searches, expected, "{what}: {}", timing.stderr);
         assert_eq!(

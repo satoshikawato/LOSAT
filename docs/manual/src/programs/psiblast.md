@@ -1,3 +1,5 @@
+<!-- description: LOSAT psiblast finds distant protein homologs with iterative PSI-BLAST searches, saved PSSM checkpoints (-in_pssm, -out_pssm), -in_msa input, and PHI-BLAST. -->
+
 # psiblast
 
 `losat psiblast` finds distant protein homologs: it searches a protein database or FASTA file, builds a position-specific scoring matrix (PSSM) from the hits below `-inclusion_ethresh`, and can search again with that PSSM for more rounds or until convergence.

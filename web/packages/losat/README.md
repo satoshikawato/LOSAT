@@ -217,29 +217,17 @@ directory, `:` between them) or `[BLAST] BLASTDB` of the run's `.ncbirc` or `-co
 database; files named `db/taxdb.*` give the command line's `N/A` names. The directory is the engine's
 current directory, `/work`: a relative name is a file of it, an absolute one (`/db/nt`) names none, and
 a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the command line run from
-that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`). The engine opens the files by those names and reads each in place with `FileReaderSync` in the
-workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead. A read of a file costs
-about a millisecond up to 64 KiB; past that, a file not yet in the computer's cache costs time by its bytes. So a
-read that goes on in order reads ahead (the reads that follow take those bytes, and a file read in small pieces is
-read in fewer, larger ones), and a read elsewhere (one that neither goes on from kept bytes nor begins at a file's
-start) takes the whole 64 KiB block of the file that holds its bytes only where they lie in one block; where they lie
-in more than one, it reads only its own bytes. A run's threads keep what their reads took, as an OS cache keeps it.
-Each thread keeps the last 8 MiB of what it read once, as before, in at most 128 pieces. What a later read of a thread
-asked for again (not a read that goes on in order, nor one that takes bytes of the piece where the thread's previous
-read of the file ended, as one subject's reads do) is kept besides, up to 120 MiB for the whole run, which its threads
-share and which what they read once does not push out: blast_formatter of a `-db` search's archive fetches its subjects
-in the order of their scores, again and again. One thread may hold all 120 MiB; a thread whose piece would pass them
-lets go of its own pieces asked again used longest ago, never another thread's, and where that cannot make room the
-piece stays among what the thread read once. No thread waits for room.
-In a threaded search, the reads that went ahead are copied into one store that the run makes when it opens its files,
-that every thread of the run takes bytes from, and that is freed with the run (at most 8 MiB in 64 KiB blocks for the
-run, counted against the thread that read them). A read that does not go ahead stays its thread's own, which no other
-thread's reads push out. The run's memory for them stays within 8 MiB per thread for its threads' own reads used once
-and every block of the store that a read has written, as before (where a thread's own read would pass that, the
-thread's own reads used longest ago go, or, with none left, the read is not kept), and 120 MiB for the run for what its
-threads asked for again. Bytes read again come from there, and each place of a file that is read in order (a database's index is read in two places in turn; the
-blocks of a database that the threads take in turn) is read ahead from where its last read ended, whichever thread
-read it. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
+that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`).
+
+The engine opens the files by those names and reads them in place with `FileReaderSync` in the workers, never
+copying them into the browser's storage. A run keeps what it read in one shared store of 64 KiB pages, so a page
+that stays kept is read from the Blob once for all threads. Files read in order are read ahead, up to 8 MiB at a
+time (1 MiB per thread with fewer than 8 threads); a read elsewhere takes only the pages that hold it.
+
+The store begins with 8 MiB per thread and grows only when the run reads again what had to make room, to at most
+1 GiB (less where the browser has no memory for it) and never past the size of the run's files; it is freed with
+the run. A search that reads a database once stays within that starting size; one that goes over it for each
+query batch keeps it whole where it fits. With one thread (the serial instance), it uses the same code and rule.
 
 BLASTN's `-filtering_db` (a database of repeats that masks the query) runs the same way, with `-db` or
 with a `-subject`: give the run the repeat database's files (every file of that database, as for `-db`)

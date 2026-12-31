@@ -315,7 +315,16 @@ In `windowmasker` (masking or `-mk_counts`) with text-matched `-ids` or `-exclud
 
 ### `blast_formatter`: showing the sequence that was aligned
 
-In `blast_formatter -archive` (and `-subject` searches writing `-outfmt 11`), NCBI BLAST+ looks sequences up by Seq-id. Where query and `-subject` or two `-subject` sequences share a Seq-id, or queries are stored as locations (`-parse_deflines`), NCBI can show another sequence's letters, title, length and identity beside the search's score: for example, 100.000 % (150 letters) where the archive's identity count and the search give 92.000 % (138 letters). For archives of `-subject` searches (every hit and its query; each place's own in `-outfmt 11`) and of database searches made with `-parse_deflines` (query only), LOSAT shows the exact Seq-id's record, checks that count where another sequence could hold that id, and stops with an error before writing if the aligned sequence is missing ([What LOSAT refuses](refusals.md#blast_formatter)). A database hit's subject is still shown as in NCBI BLAST+; archives with unique Seq-ids match NCBI. If LOSAT stops, run the search again with the wanted `-outfmt`, and give `-parse_deflines` queries unique ids. Record: [approved exception #2577](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2577.md).
+NCBI BLAST+ looks sequences up by Seq-id alone. Its `blast_formatter` can show another sequence's letters, title, length and identity beside the right score. Example: 100.000 % (150 letters) where the search itself found 92.000 % (138 letters). This happens with shared Seq-ids (query and `-subject`, or two `-subject` sequences) or an archive naming a query only by id (`-parse_deflines` with a database).
+
+LOSAT shows the aligned sequence, or stops with an error if the archive lacks it or cannot tell a hit's query (see Limit; [What LOSAT refuses](refusals.md#blast_formatter)):
+
+- **Covered.** Archives of `-subject` (queries and hits) and database searches (query only; subjects use NCBI's lookup).
+- **Masks.** Where query masks appear (lower case, XML2, JSON), NCBI can give a query's masks to an earlier unmasked query, even in ordinary archives with unique ids. LOSAT gives each query its own, as the search does.
+- **Limit.** A `-subject` sequence sharing the query's Seq-id and starting with the whole query gets the query's title and, if longer, length. The archive cannot tell them apart.
+- **Advice.** Give a search's sequences different ids, or rerun the search with the wanted `-outfmt`.
+
+Record: [approved exception #2577](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2577.md).
 
 ### `blast_formatter`: queries in a set inside the archive's set of queries
 

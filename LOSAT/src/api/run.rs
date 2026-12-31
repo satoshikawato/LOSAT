@@ -1138,7 +1138,9 @@ fn run_local_entry(
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
-            unreachable!("the parser of these programs has no -subject")
+            unreachable!(
+                "the RPS programs' parsers have no -subject, Program::parse refuses the others"
+            )
         }
     }
 }

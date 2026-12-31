@@ -617,8 +617,7 @@ impl Batches<'_> {
     /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
     /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
     /// writes nothing before it. With the `diagnostics` of the batches before, it is what
-    /// [`run`](super::run()) writes to its diagnostics before the same error, but for the error of
-    /// a taxonomy database's last entry, which can come with more batches ([`run_batches`]).
+    /// [`run`](super::run()) writes to its diagnostics before the same error.
     pub fn failed_diagnostics(&self) -> &[u8] {
         &self.failed_diagnostics
     }

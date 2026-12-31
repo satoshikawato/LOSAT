@@ -1047,9 +1047,10 @@ class NotRunTests(unittest.TestCase):
             cases, skipped = diff.manifest_cases({}, {"blastp"}, known=diff.WEB_PROGRAMS)
             _, library = diff.manifest_cases({}, {"blastp"})
         self.assertEqual([case.program for case in cases], ["blastp"])
-        self.assertEqual(skipped, {f"rpsblast ({diff.NOT_RUN_WEB})": 1, f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
+        self.assertEqual(skipped, {"rpsblast (LOSAT Web does not search with the program)": 1,
+                                   f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
         self.assertEqual(library, {f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
-        self.assertIn(f"rpsblast ({diff.NOT_RUN_WEB}): 1", diff.summary([], skipped, 0))
+        self.assertIn("rpsblast (LOSAT Web does not search with the program): 1", diff.summary([], skipped, 0))
 
     def test_the_rpsblast_cells_mix_the_two_identity_counts(self):
         cases, skipped = diff.manifest_cases({}, {"rpsblast"}, None)

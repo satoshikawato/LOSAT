@@ -257,7 +257,6 @@ def lists_of(program: str, row_formats: set[str]) -> list[tuple[str, ...]]:
 
 # Why the library cannot run a row (`not_run`), as the summary counts the rows not run.
 NOT_RUN_PROGRAM = "the library refuses the program"
-NOT_RUN_WEB = "LOSAT Web does not search with the program"
 NOT_RUN_PROCESS = "a run directory (cwd=) or a setting of the formatter's process, which a library call does not read"
 NOT_RUN_INPUT = "a query or side file the library does not take"
 NOT_RUN_IMPORT = "an imported search strategy, which the example does not read as LOSAT Web's adapter does (G2)"
@@ -271,7 +270,7 @@ def not_run(row: dict[str, str], known: tuple[str, ...] = PROGRAMS) -> str | Non
     if row["program"] not in PROGRAMS:
         return NOT_RUN_PROGRAM
     if row["program"] not in known:
-        return NOT_RUN_WEB
+        return NOT_RUN_WEB["program"]
     if fixtures.process_settings(row):
         return NOT_RUN_PROCESS
     xinclude = fixtures.xinclude
@@ -614,6 +613,7 @@ WEB_KEY = " | "
 # Why a cell, an own format or a call of LOSAT Web is not run (`--calls`), as the summary counts them; G2 = lead ruling
 # G2 (2026-12-17): what the example does not make as LOSAT Web's adapter does.
 NOT_RUN_WEB = {
+    "program": "LOSAT Web does not search with the program",
     "argv": "LOSAT Web's adapter does not parse the argv (web_calls error)",
     "masker": "window masker counts, which the example does not read as LOSAT Web's adapter does (G2)",
     "pssm": "PSSM files of a call without the argv's own format, which LOSAT Web's adapter keeps for no one (G2)",

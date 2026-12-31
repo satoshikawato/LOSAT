@@ -28,7 +28,7 @@ use super::stage_e_report::{
     aligned_sequences_into, held_letters, record_coordinates, ReportRanges, ShownSubjects,
 };
 use super::x_subject_store::SubjectLetters;
-use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
+use crate::algorithm::common::tabular::TabularSubjects;
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::cli::NativeError;

@@ -2561,9 +2561,9 @@ impl FetchedUtf8 {
     }
 }
 
-/// The most NCBI query batches whose queries one lookup table holds. The table's size sets it: a
-/// table takes at most the memory of NCBI's own for its largest batch, which holds about 12 million
-/// query letters, two or three of MegaBLAST's largest batches (5 million letters).
+/// The most NCBI query batches whose queries one lookup table holds: the length of what a search
+/// counts for each of them (`ScanEnd::counted`). It bounds no table's size: whoever puts several
+/// batches into a table does.
 pub(crate) const PASS_BATCHES: usize = 4;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707

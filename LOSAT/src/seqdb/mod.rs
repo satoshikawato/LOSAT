@@ -3369,7 +3369,7 @@ impl SeqDb {
         // `std::sort` of the set's (distinct) members: no two compare equal, so the order is
         // that of the comparison alone.
         let mut paths: Vec<Vec<u8>> = set.into_iter().collect();
-        paths.sort_by(|a, b| Self::compare_volume_names(a, b));
+        paths.sort_by(|a, b| alias::volume_order(a, b));
         paths
     }
 
@@ -3383,15 +3383,10 @@ impl SeqDb {
     /// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbgeneral.hpp:975-979
     /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:76-108
     pub fn compare_volume_paths(a: &Path, b: &Path) -> std::cmp::Ordering {
-        Self::compare_volume_names(
+        alias::volume_order(
             a.as_os_str().as_encoded_bytes(),
             b.as_os_str().as_encoded_bytes(),
         )
-    }
-
-    /// [`SeqDb::compare_volume_paths`] of two paths given as their bytes.
-    pub(crate) fn compare_volume_names(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-        alias::volume_order(a, b)
     }
 
     /// The number of the volume that holds `ordinal` (`CSeqDBVolSet::FindVol`).

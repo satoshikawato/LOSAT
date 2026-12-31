@@ -428,15 +428,7 @@ fn unix_program_name(
                 app_path.clear();
             }
         } else {
-            let entry = PathRules::Unix.reset(given);
-            let file = match entry.iter().rposition(|&byte| byte == b'/') {
-                Some(at) => &entry[at + 1..],
-                None => entry,
-            };
-            let base = match file.iter().rposition(|&byte| byte == b'.') {
-                Some(at) => &file[..at],
-                None => file,
-            };
+            let (base, _) = PathRules::Unix.base_and_ext(PathRules::Unix.reset(given));
             app_path = path_env
                 .split(|&byte| byte == b':')
                 .filter(|dir| !dir.is_empty())
@@ -453,7 +445,7 @@ fn unix_program_name(
     normalize_path(name, None).expect("a path normalized without links has no link limit")
 }
 
-/// The target of the symbolic link at a path (`CDirEntry::LookupLink`), `None` where it is no link.
+/// The target of the symbolic link at a path (`readlink`), `None` where it is no link.
 pub(crate) type ReadLink<'a> = &'a dyn Fn(&[u8]) -> Option<Vec<u8>>;
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:102-115

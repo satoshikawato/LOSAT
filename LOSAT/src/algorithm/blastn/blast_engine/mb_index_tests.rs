@@ -27,6 +27,26 @@ fn old_style_names_split_and_parse_as_ncbi() {
     }
 }
 
+/// The names of an old-style index stand in the order of the database's volumes, by base name,
+/// however the names are typed: on Windows with '/' too.
+#[test]
+fn old_style_names_stand_in_the_order_of_the_database() {
+    let texts = |names: &[u8]| -> Vec<Vec<u8>> {
+        old_style_names(names)
+            .into_iter()
+            .map(|name| name.text)
+            .collect()
+    };
+    assert_eq!(texts(b"d0/b d1/a"), [b"d1/a".to_vec(), b"d0/b".to_vec()]);
+    assert_eq!(texts(b"d1/a d0/a"), [b"d0/a".to_vec(), b"d1/a".to_vec()]);
+    let host = if cfg!(windows) {
+        [&b"d1\\a"[..], b"d0/b"]
+    } else {
+        [&b"d0/b"[..], b"d1\\a"]
+    };
+    assert_eq!(texts(b"d0/b d1\\a"), host);
+}
+
 /// A super header whose number of index volumes NCBI's text-mode read leaves partly unset (on
 /// Windows a Ctrl-Z, here 26 index volumes) is refused (PD-LOSAT-NCBI-DEFECTS #2047), after the
 /// check of its number of sequences, which gives NCBI's error line first; on the other platforms

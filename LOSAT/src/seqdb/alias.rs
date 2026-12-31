@@ -389,7 +389,7 @@ fn normalize_path_settled(path: &[u8]) -> (Vec<u8>, bool) {
     (normal, followed && !cfg!(windows))
 }
 
-/// The target of the symbolic link `link` (`CDirEntry::LookupLink`), noted as read
+/// The target of the symbolic link `link` (NCBI's `readlink`), noted as read
 /// (`utils::files_read`).
 fn link_target(link: &[u8]) -> Option<Vec<u8>> {
     let link = path_of_bytes(link);
@@ -2279,13 +2279,7 @@ pub(crate) fn database_lookup_files(
         pending,
     } = database_files(dbname, seqtype, blastdb, db_use);
     looked_up.extend(found);
-    let last_component = |path: &[u8]| -> Vec<u8> {
-        let path = fix_delimiters(path);
-        match path.iter().rposition(|&byte| byte == SEPARATOR) {
-            Some(at) => path[at + 1..].to_vec(),
-            None => path,
-        }
-    };
+    let last_component = |path: &[u8]| base_name(&fix_delimiters(path)).to_vec();
     if let Some(log) = log {
         let cwd = fix_delimiters(SearchPath::from_environment(blastdb).cwd_bytes());
         let full = |path: &[u8]| normalize_path(&combine_path(&cwd, &fix_delimiters(path)));
@@ -2347,7 +2341,7 @@ fn volumes_in_order(root: AliasNode) -> AliasTree {
 
 /// The order of the volumes `a` and `b` (paths without extension) in a database
 /// (`volumes_in_order`).
-pub(super) fn volume_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+pub(crate) fn volume_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     path_base_name(a)
         .cmp(path_base_name(b))
         .then_with(|| a.cmp(b))

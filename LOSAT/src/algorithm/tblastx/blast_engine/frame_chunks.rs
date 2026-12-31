@@ -293,8 +293,9 @@ pub(super) fn search_subject_frames<S: TbxScore>(
         // The frame's list joins the subject's (`append_frame_hits`).
         append_frame_hits(combined_ungapped_hits, frame_ungapped_hits);
     } // End of subject frame loop
-      // The part lists of a stopped search go no further; the batch ends at the check after the
-      // subject loop.
+
+    // The part lists of a stopped search go no further; the batch ends at the check after the
+    // subject loop.
     if x_read_failure.stop().asked() {
         *combined_ungapped_hits = Vec::new();
     }

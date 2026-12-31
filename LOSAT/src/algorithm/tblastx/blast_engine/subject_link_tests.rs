@@ -204,10 +204,17 @@ fn the_sort_after_the_first_link_of_a_one_hit_list_reads_int4_ends() {
     };
     let sorted = |window| {
         let mut lap = times.subject();
-        sort_and_reap_after_first_link(list(), &link, &stage, window, &mut lap)
-            .iter()
-            .map(UngappedHit::q_end_int4)
-            .collect::<Vec<_>>()
+        sort_and_reap_after_first_link(
+            list(),
+            &link,
+            &stage,
+            window,
+            &mut lap,
+            crate::utils::stop::Stop::NONE,
+        )
+        .iter()
+        .map(UngappedHit::q_end_int4)
+        .collect::<Vec<_>>()
     };
     assert_eq!(sorted(0), [5, -2]);
     // The two-hit word finder's list keeps the `u32` comparator (its ends are never below 0).

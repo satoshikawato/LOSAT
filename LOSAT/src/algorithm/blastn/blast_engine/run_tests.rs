@@ -3585,7 +3585,7 @@ fn each_traceback_step_marks_a_sequence_whose_pieces_miss_its_letters() {
     }];
     let (queries, cutoffs, searchsp) = (vec![query], vec![20], vec![1_000_000]);
     let matrix = build_blastna_matrix(1, -2);
-    let pool = crate::utils::threading::SearchPool::x_serial();
+    let pool = crate::utils::threading::SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let schedule = traceback_list::TraceSchedule {
         speculative_traceback: false,
         x_greedy_spec: false,

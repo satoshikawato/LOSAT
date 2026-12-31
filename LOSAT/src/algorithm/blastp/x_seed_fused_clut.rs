@@ -71,8 +71,9 @@ use std::cell::Cell;
 use super::x_seed_fused::{x_prefetch, x_test_hit, XHitBf, X_PREFETCH_DISTANCE};
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
-    x_prefetch as x_prefetch_ptr, XFlatCompressedLookup, X_HITS_AHEAD, X_STARTS_AHEAD,
+    XFlatCompressedLookup, X_HITS_AHEAD, X_STARTS_AHEAD,
 };
+use crate::utils::x_hint::prefetch;
 
 thread_local! {
     // No NCBI counterpart: the scan's list of (subject offset, backbone index), reused across
@@ -506,10 +507,10 @@ unsafe fn x_lean_copy(
             let (cell_s, index) = *cells.get_unchecked(n);
             // Cache hints only, as in `for_each_cell`, and the bound after `ahead`'s.
             let ahead = cells.get_unchecked(n + X_STARTS_AHEAD).1 as usize;
-            x_prefetch_ptr(starts.as_ptr().add(ahead));
-            x_prefetch_ptr(starts.as_ptr().add(ahead + 1));
+            prefetch(starts.as_ptr().add(ahead));
+            prefetch(starts.as_ptr().add(ahead + 1));
             let later = cells.get_unchecked(n + X_HITS_AHEAD).1 as usize;
-            x_prefetch_ptr(
+            prefetch(
                 hits.as_ptr()
                     .wrapping_add(*starts.get_unchecked(later) as usize),
             );

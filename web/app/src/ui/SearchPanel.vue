@@ -10,7 +10,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
 import type { Attention, AttentionState } from '../application/attention';
-import { givenOptions, hasInput, type SearchDraft } from '../application/draft';
+import { givenOptions, hasInput, strategyProgram, type SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
 import type { EngineDownloads } from '../application/engine-downloads';
 import type { ExampleLoader } from '../application/examples';
@@ -26,6 +26,7 @@ import {
   programById,
   PSIBLAST_ALGORITHM_LABEL,
   searchSummaryParts,
+  strategySummaryParts,
 } from '../domain/programs';
 import { threadLimit } from '../domain/settings-file';
 import { announceMessages } from './announcer';
@@ -131,6 +132,13 @@ const summaryParts = computed(() => {
           ...(state.value.queryFile.file === undefined ? {} : { name: state.value.queryFile.file.name }),
         }
       : undefined;
+  // The search takes its program and its task from the search strategy file.
+  const searching = strategyProgram(state.value);
+  if (searching !== undefined) {
+    // No database that the form has can be searched by a program that searches the other kind.
+    const searched = database !== undefined && props.draft.otherKindOfDatabase() !== undefined ? {} : database;
+    return strategySummaryParts(programById(searching), searched, queryFile);
+  }
   return searchSummaryParts(program.value, effectiveValue('-task', values.value, options.value), database, queryFile);
 });
 /**

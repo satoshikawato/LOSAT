@@ -1308,7 +1308,7 @@ describe('the gateway and the files of a run', () => {
     };
     const engine = new WasmEngine({
       assets,
-      control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
+      control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')), strategyInputs: () => Promise.reject(new Error('unused')) },
       hardwareConcurrency: 8,
       createWorker: () => worker as unknown as Worker,
       loadModule: async (module) => ({ asset: assets[module] }),

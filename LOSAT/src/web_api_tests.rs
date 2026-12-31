@@ -31,6 +31,36 @@ fn tblastx_web_args_reject_unimplemented_outfmt() {
     assert!(parse(&["-outfmt", "6 qseqid sseqid"]).is_err());
 }
 
+// Plan TD-1 (a fail-fast fix): a genetic code without a table is refused as the arguments are read;
+// the search panicked on it, which ended the engine of the page.
+#[test]
+fn tblastx_web_args_refuse_an_unknown_genetic_code() {
+    for flag in ["-query_gencode", "-db_gencode"] {
+        for id in ["0", "7", "8", "99", "255"] {
+            let joined = format!("{flag}={id}");
+            for words in [&[flag, id][..], &[joined.as_str()]] {
+                let error = parse_tblastx_args(words).unwrap_err();
+                assert!(
+                    error.starts_with(flag)
+                        && error.ends_with(&format!(" parse error: unsupported genetic code {id}")),
+                    "{error}"
+                );
+            }
+        }
+        let joined = format!("{flag}=11");
+        for words in [&[flag, "11"][..], &[joined.as_str()]] {
+            let args = parse_tblastx_args(words).expect("genetic code 11");
+            let (code, other) = match flag {
+                "-query_gencode" => (args.query_gencode, args.db_gencode),
+                _ => (args.db_gencode, args.query_gencode),
+            };
+            assert_eq!((code, other), (11, 1));
+        }
+        let error = parse_tblastx_args(&[flag, "x"]).unwrap_err();
+        assert!(error.contains("parse error: invalid digit"), "{error}");
+    }
+}
+
 // Plan TD-1: ABI v1 is frozen, so its BLASTP checks the options before the output
 // format and refuses a tabular field that it does not write, as before S08+ (the CLI
 // and ABI v2 follow NCBI: -outfmt first, an unknown token ignored).

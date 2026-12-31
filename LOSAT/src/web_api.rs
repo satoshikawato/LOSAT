@@ -205,6 +205,17 @@ fn v1_blastn_word_size(word_size: usize) -> Option<usize> {
     (word_size != 28).then_some(word_size)
 }
 
+/// A genetic code of v1's TBLASTX. Plan TD-1 (a fail-fast fix): an ID without a table is an error
+/// here, as in v1's TBLASTN (`web_v1_argv`); the search would panic on it and end the engine.
+fn v1_genetic_code(value: &str, flag: &str) -> Result<u8, String> {
+    let id = value
+        .parse()
+        .map_err(|err| format!("{flag} parse error: {err}"))?;
+    crate::utils::genetic_code::GeneticCode::try_from_id(id)
+        .map(|_| id)
+        .map_err(|err| format!("{flag} parse error: {err}"))
+}
+
 fn parse_tblastx_args(extra_args: &[&str]) -> Result<tblastx::TblastxArgs, String> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastx_args.cpp:66-118
     let mut args = tblastx::TblastxArgs::defaults().map_err(engine_error)?;
@@ -221,21 +232,13 @@ fn parse_tblastx_args(extra_args: &[&str]) -> Result<tblastx::TblastxArgs, Strin
             continue;
         }
         if flag == "-query_gencode" {
-            args.query_gencode = next_arg(extra_args, &mut index, flag)?
-                .parse()
-                .map_err(|err| format!("{flag} parse error: {err}"))?;
+            args.query_gencode = v1_genetic_code(next_arg(extra_args, &mut index, flag)?, flag)?;
         } else if let Some(value) = flag.strip_prefix("-query_gencode=") {
-            args.query_gencode = value
-                .parse()
-                .map_err(|err| format!("{flag} parse error: {err}"))?;
+            args.query_gencode = v1_genetic_code(value, flag)?;
         } else if flag == "-db_gencode" {
-            args.db_gencode = next_arg(extra_args, &mut index, flag)?
-                .parse()
-                .map_err(|err| format!("{flag} parse error: {err}"))?;
+            args.db_gencode = v1_genetic_code(next_arg(extra_args, &mut index, flag)?, flag)?;
         } else if let Some(value) = flag.strip_prefix("-db_gencode=") {
-            args.db_gencode = value
-                .parse()
-                .map_err(|err| format!("{flag} parse error: {err}"))?;
+            args.db_gencode = v1_genetic_code(value, flag)?;
         } else if flag == "-num_threads" {
             args.num_threads =
                 parse_num_threads_arg(next_arg(extra_args, &mut index, flag)?, flag)?;

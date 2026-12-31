@@ -738,10 +738,11 @@ pub enum ErrorSource {
 }
 
 /// The writer of the messages that a caller's run writes for `cerr` (`CallerStart::sink`): they go
-/// where the run's messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX and
-/// RPSBLAST, else the caller's diagnostics), as they come. It also writes what the caller's run adds to the command line's
-/// messages for its arguments (`CallerSink::add`), among them the error of an output that the run
-/// could not write (`CallerSink::error`), and says where each went.
+/// where the run's messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX,
+/// RPSBLAST and RPSTBLASTN, else the caller's diagnostics), as they come. It also writes what the
+/// caller's run adds to the command line's messages for its arguments (`CallerSink::add`), among
+/// them the error of an output that the run could not write (`CallerSink::error`), and says where
+/// each went.
 pub struct CallerSink<'a>(RunSink<'a>);
 
 impl CallerSink<'_> {
@@ -751,8 +752,9 @@ impl CallerSink<'_> {
     /// standard error, also where the run's messages go to the file of `-logfile`, which keeps what
     /// the command line's file holds for the arguments (line WQA's sweep, D3 review r2,
     /// 2026-11-19: the file had the other formats' lines); nowhere where the run's messages go
-    /// nowhere (`-logfile ""` and `-logfile /dev/null` in TBLASTX and RPSBLAST, `DiagTarget::Discard`), as the
-    /// command line's run of any format writes them nowhere there (D3 review r3, 2026-11-19).
+    /// nowhere (`-logfile ""` and `-logfile /dev/null` in TBLASTX, RPSBLAST and RPSTBLASTN,
+    /// `DiagTarget::Discard`), as the command line's run of any format writes them nowhere there
+    /// (D3 review r3, 2026-11-19).
     pub fn add(&mut self, text: &[u8]) -> TextPlace {
         match self.0.place() {
             TextPlace::Nowhere => TextPlace::Nowhere,
@@ -903,16 +905,16 @@ impl CallerStart {
     }
 
     /// The writer of the messages that the run writes for `cerr`: they go where the run's
-    /// messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX and RPSBLAST, else
-    /// `diagnostics`), as they come (`CallerSink`).
+    /// messages go (`RunLog::sink`: the file of `-logfile` in TBLASTX, RPSBLAST and RPSTBLASTN,
+    /// else `diagnostics`), as they come (`CallerSink`).
     pub fn sink<'a>(&'a mut self, diagnostics: &'a mut (dyn Write + Send)) -> CallerSink<'a> {
         CallerSink(self.log.sink(diagnostics, true))
     }
 
     /// Where the messages written to `sink` end up (`RunLog::place`): the file of `-logfile`, or
-    /// nowhere, where the run's messages go to its target (TBLASTX's, RPSBLAST's: `run_messages_follow_log`),
-    /// else the caller's diagnostics. LOSAT Web tells its host where the run's messages go (line
-    /// WQA's sweep, D7, 2026-11-20).
+    /// nowhere, where the run's messages go to its target (TBLASTX's, RPSBLAST's, RPSTBLASTN's:
+    /// `run_messages_follow_log`), else the caller's diagnostics. LOSAT Web tells its host where the
+    /// run's messages go (line WQA's sweep, D7, 2026-11-20).
     pub fn messages_place(&self) -> TextPlace {
         self.log.place()
     }

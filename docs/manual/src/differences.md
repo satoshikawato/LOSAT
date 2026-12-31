@@ -66,6 +66,12 @@ In `blastn`, `tblastn` or `tblastx` `-outfmt 0` on a hit subject whose definitio
 
 In `blastn` when `CHUNK_SIZE` and `OVERLAP_CHUNK_SIZE` leave a split query chunk long enough to be split again, LOSAT searches each chunk once (matching NCBI at the largest non-resplitting overlap, within weak chunk-boundary alignments); NCBI stops with a null-pointer exception (exit status 3).
 
+### `-import_search_strategy` with a saved query range
+
+In `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` (on the command line, in LOSAT Web and in the library), `-import_search_strategy` searches the whole query range saved by `-export_search_strategy` from a run with `-query_loc`: a saved range of `10-100` searches letters 10 to 100, and `1-2` searches those two letters. NCBI BLAST+ 2.17.0 leaves out the last letter (`10` to `99`, which can shorten or miss a hit at the end of the range, and `-outfmt 11` saves that shorter range), and searches the whole query for `1-2`. Give the saved range with `-query_loc` (such as `-query_loc 10-100`) beside `-import_search_strategy` to get the same result from NCBI BLAST+ 2.17.0.
+
+Files without a range, `-export_search_strategy` files themselves, and runs with `-query` or `-query_loc` beside the file match NCBI. Both tools share the format's limit: a strategy file stores at most one range, the one searched in the first query, and applies it to every query on import, so a later longer query is cut to the first query's saved range unless you give `-query_loc` again. Saved ranges of fewer than two letters are refused ([What LOSAT refuses](refusals.md#all-five-search-programs)). Record: [approved exception #2626](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2626.md).
+
 ### `-culling_limit` near the largest 32-bit integer
 
 With `-culling_limit` `2147483645` to `2147483647` in any program, LOSAT culls nothing (as at `2147483644`); NCBI overflows signed 32-bit `+ 3` so `2147483646` and `2147483647` act as `1`. Other limits match NCBI.

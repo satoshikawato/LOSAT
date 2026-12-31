@@ -4,8 +4,9 @@
 //! (compressed sparse rows) instead of NCBI's `hashtable` / `next_pos`: `offsets[cell] ..
 //! offsets[cell + 1]` indexes `qs`, which holds the cell's 1-based query offsets in the order
 //! its chain lists them. A scan reads a cell's run as one slice, so a word with hits costs a
-//! miss on `offsets` and one on its run, both prefetched ahead by `Ring`, instead of one miss
-//! per chain element on `next_pos` (indexed by query offset, so in no order).
+//! miss on `offsets` and one on its run, both prefetched ahead (`Ring`, or the block scan of
+//! LOSAT_X_DCEMITHOIST), instead of one miss per chain element on `next_pos` (indexed by query
+//! offset, so in no order).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:775-786
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
@@ -58,7 +59,8 @@
 //! nothing on targets without one). Its sides are DCSEEDLEAN's pooled build's: the serial build
 //! (one thread, no pool) and `csr_on_pool` (`LOSAT_X_DCSEEDLEAN=0`) place as before.
 //!
-//! The scans of a CSR table read their words through `Ring`: each word enters a FIFO of `RING`
+//! The scans of a CSR table read their words through `Ring` (dc-megablast's strips scan only with
+//! `LOSAT_X_DCEMITHOIST=0`: by default it goes in blocks of words, `x_dc_emit.rs`): each word enters a FIFO of `RING`
 //! words and leaves it, unchanged and in order, `RING` words later. Every `GROUP` words, the
 //! group that just entered gets its `offsets[cell]` brought in, and the group `RING / 2` places
 //! back reads its offsets and gets the first and the last cache line of each run brought in
@@ -249,12 +251,12 @@ impl Csr {
     }
 
     #[inline(always)]
-    fn offsets(&self) -> &[u32] {
+    pub(crate) fn offsets(&self) -> &[u32] {
         &self.offsets
     }
 
     #[inline(always)]
-    fn qs(&self) -> &[u32] {
+    pub(crate) fn qs(&self) -> &[u32] {
         &self.qs
     }
 

@@ -4425,6 +4425,10 @@ fn context_query<'a>(concat: &'a [u8], ctx: &QueryContext) -> ContextQuery<'a> {
 enum XSpecTraceback<D, G> {
     Dp(D),
     Greedy(G),
+    /// The call met a fence (`x_fence`), so it has no value. The ordered loop marks the sequence
+    /// when it takes this one; for an HSP that it finds contained it does not, as NCBI makes no
+    /// call then and meets no fence.
+    Fenced,
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
@@ -4587,24 +4591,6 @@ impl QueryContextIndex {
             }
         }
         self.x_context_for_offset_ref(n)
-    }
-
-    /// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) the constant-time form as a value
-    /// (`x_ctx_o1::CtxO1::x_view`), `None` without one; for `x_context_with`.
-    fn x_view(&self) -> Option<x_ctx_o1::XView<'_>> {
-        self.x_o1.as_ref().map(x_ctx_o1::CtxO1::x_view)
-    }
-
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219
-    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): `context_for_offset` with the constant-time form `form`
-    /// made once (`x_view`, or `x_ctx_o1::XNone` without one): the form's answer, else the
-    /// out-of-line forms, as `context_for_offset` asks them. The same answer for every `n`.
-    #[inline(always)]
-    fn x_context_with<G: x_ctx_o1::XCtxGet>(&self, form: &G, n: usize) -> usize {
-        match form.get(n) {
-            Some(context) => context,
-            None => self.x_context_for_offset_ref(n),
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-243 (BSearchContextInfo)
@@ -9595,8 +9581,20 @@ struct BlastnSubjectRef<'a> {
     store: Option<&'a PackedNucleotide>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
-    /// `database::traceback_listed` traces the sequence again whole. `None` otherwise.
+    /// `database::traceback_listed` traces the sequence again on the ranges of all that the
+    /// alignments of its HSPs can read. `None` otherwise.
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
+    /// EXPERIMENT (LOSAT_X_BNTBRANGE): `x_fenced` again where a fence that stops the
+    /// re-evaluation's extension over identical letters counts too
+    /// (`filtering::purge_endpoints::reevaluate_hsp_with_ambiguities_gapped`). `None` where it does
+    /// not: on the ranges of NCBI's own partial fetch, whose fence stops NCBI's extension too
+    /// (NCBI keeps that result), and without ranges.
+    x_walk_fenced: Option<&'a std::sync::atomic::AtomicBool>,
+    /// EXPERIMENT (LOSAT_X_BNTBRANGE): the ranges of NCBI's own partial fetch where the sequence of
+    /// several query lists is traced again on wider ones: an HSP that the re-evaluation's extension
+    /// carries over an end of one of them sets `x_walk_fenced` too
+    /// (`alignment::x_fence::x_walk_crosses`). Empty otherwise.
+    x_walk_ends: &'a [(usize, usize)],
     /// The block of the preliminary stage that a database sequence was read in
     /// (`database::block_subject`), whose masks a search with `-db_soft_mask` reads once for all
     /// its sequences (`database::BlastnDatabase::seq_ranges_into`) and whose data an `-ungapped`
@@ -9685,6 +9683,8 @@ impl<'a> BlastnSubjectRef<'a> {
             blastna: None,
             store: None,
             x_fenced: None,
+            x_walk_fenced: None,
+            x_walk_ends: &[],
             block: None,
         }
     }
@@ -9699,6 +9699,8 @@ impl<'a> BlastnSubjectRef<'a> {
             blastna: None,
             store: Some(store),
             x_fenced: None,
+            x_walk_fenced: None,
+            x_walk_ends: &[],
             block: None,
         }
     }

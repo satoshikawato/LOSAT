@@ -27,8 +27,9 @@ Each LOSAT release is built for:
 | `osx-64` | macOS Intel x86_64 |
 | `osx-arm64` | macOS Apple Silicon ARM64 |
 
-Windows is not part of the Bioconda platform matrix. Windows distribution must
-use a separate channel or GitHub release artifact if added later.
+Windows is not part of the Bioconda platform matrix. On Windows, install `losat`
+from [PyPI](https://pypi.org/project/losat/) (`pip install losat`) or use the
+Windows archive on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases).
 
 ## Files
 

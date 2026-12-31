@@ -2,10 +2,10 @@ name: Latest stable Rust
 
 # dev built with the newest stable rustc (SWEBOK audit of 2026-12-22, area 5; line SW, stage SW14).
 # The workflows that test a change (ci.yml, dev-quick.yml, platform-checks.yml, web.yml) build LOSAT
-# with the pinned toolchain of rust-toolchain.toml, and ci.yml's tests at opt-level 3; a user builds
-# with the rustc they have (`rust-version` in LOSAT/Cargo.toml is a minimum), and Bioconda with
-# conda-forge's. rustc 1.97.0 miscompiled `x == Some(None)` at opt-level 1 (rust-lang/rust#159035),
-# the level of LOSAT's own test profile, and no job saw it.
+# with the pinned toolchain of rust-toolchain.toml; a user builds with the rustc they have
+# (`rust-version` in LOSAT/Cargo.toml is a minimum), and Bioconda with conda-forge's. rustc 1.97.0
+# miscompiled `x == Some(None)` at opt-level 1 (rust-lang/rust#159035), the level of LOSAT's own
+# test profile, and no job saw it.
 #  - outputs: the release profile, compared with the frozen outputs (ci_fast_regressions.py with all
 #    programs, as ci.yml runs it but without the library example);
 #  - tests: cargo test's profile as LOSAT/Cargo.toml has it (opt-level 1, debug assertions).
@@ -78,9 +78,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      # Line tables only, which cut the build by a fifth and change no code; the optimization level
-      # stays the profile's.
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
       LOSAT_BLASTX_WORKER_LOG: ${{ github.workspace }}/.tmp/blastx-worker.log
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

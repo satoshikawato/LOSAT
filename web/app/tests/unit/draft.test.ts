@@ -6,7 +6,7 @@ import type { EnginePrepareHint, StartResult, ValidationResult } from 'losat/por
 import { Coordinator, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
 import { registryName } from '../../src/application/conffile';
-import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, type DraftSource } from '../../src/application/draft';
+import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, tooLargeText, type DraftSource } from '../../src/application/draft';
 import { recordTableOf, tableRecord, type RecordTable } from '../../src/domain/dataset';
 import { fastaParser, programById } from '../../src/domain/programs';
 import { InputMemoryError, InputTooLargeError } from '../../src/ports/data';
@@ -179,8 +179,9 @@ describe('SearchDraft inputs', () => {
     draft.addFiles('query', [file('q.fa', '>a\nACGT\n')]);
     draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
     await draft.idle();
-    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', tooLarge: true, error: `${SAID} Split it into smaller files.` });
-    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, error: `${SAID} Make a BLAST database of it to search it.` });
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', tooLarge: true, error: SAID });
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, error: SAID });
+    expect(tooLargeText(draft.state.get(), 'subject', sourceOf(draft, 'subject'))).toBe(`${SAID} Make a BLAST database of it to search it.`);
     expect(await draft.submit()).toEqual({ ok: false, message: `Query (file q.fa): ${SAID} Split it into smaller files.` });
     draft.setProgram('blastp');
     await draft.idle();
@@ -2412,7 +2413,9 @@ describe('SearchDraft submit', () => {
     await draft.idle();
     expect(given.at(-1)).toEqual([undefined, { name: 's.asn', file: chosen }]);
     expect((await draft.submit()).ok).toBe(true);
-    expect(requests.at(-1)![0]!.strategy).toBe(chosen);
+    // The run reads the page's copy, whatever happens to the file on the disk.
+    const copy = requests.at(-1)![0]!.strategy!;
+    expect([copy === chosen, copy.name, await copy.text()]).toEqual([false, 'saved.asn', 'Blast4-request']);
     // `-` is the command line's standard input: it names no file.
     draft.setExtra('-import_search_strategy -');
     await draft.idle();
@@ -2816,8 +2819,9 @@ describe('SearchDraft submit', () => {
     draft.setPaste('subject', '>s\nACGT\n');
     await draft.idle();
     const query = `${SAID} Split it into smaller files.`;
-    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', check: { state: 'error', message: query, tooLarge: true } });
-    expect(sourceOf(draft, 'subject').check).toEqual({ state: 'error', message: `${SAID} Make a BLAST database of it to search it.`, tooLarge: true });
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', check: { state: 'error', message: SAID, tooLarge: true } });
+    expect(sourceOf(draft, 'subject').check).toEqual({ state: 'error', message: SAID, tooLarge: true });
+    expect(tooLargeText(draft.state.get(), 'subject', sourceOf(draft, 'subject'))).toBe(`${SAID} Make a BLAST database of it to search it.`);
     expect(draft.readiness()).toBe('Query (pasted) is too large to search as FASTA.');
     expect(await draft.submit()).toEqual({ ok: false, message: `Query (pasted): ${query}` });
     expect(requests).toEqual([]);
@@ -2854,8 +2858,9 @@ describe('SearchDraft submit', () => {
     expect(sourceOf(draft, 'subject')).toMatchObject({
       status: 'failed',
       tooLarge: true,
-      error: 'This input needs more memory than the browser can give. Make a BLAST database of it to search it.',
+      error: 'This input needs more memory than the browser can give.',
     });
+    expect(tooLargeText(draft.state.get(), 'subject', sourceOf(draft, 'subject'))).toMatch(/give\. Make a BLAST database of it to search it\.$/);
     // One that is no FASTA is told what it is, not what to do with a FASTA file.
     expect(sourceOf(draft, 'query')).toMatchObject({
       status: 'failed',

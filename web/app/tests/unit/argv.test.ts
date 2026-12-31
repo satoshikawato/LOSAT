@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { toProgramDescription } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type ProgramId } from 'losat/domain';
 import {
+  argvParts,
   buildArgv,
   commandWords,
   madeCommandWords,
@@ -18,6 +19,7 @@ import {
   splitOptions,
   userArgv,
   toShellCommand,
+  twoFilesOfOneName,
   type CommandInputs,
 } from '../../src/domain/argv';
 import { ALL_DB_FILTER_FLAGS, FILTERING_DB_FLAG } from '../../src/domain/blast-db';
@@ -767,5 +769,28 @@ describe('userArgv', () => {
   });
   it('is the argv itself for a search', () => {
     expect(userArgv({ argv })).toBe(argv);
+  });
+});
+
+describe('the argv of a search whose inputs a search strategy file supplies', () => {
+  const extra = ['-import_search_strategy', 's.asn'];
+  const build = (supplied: readonly ('query' | 'subject')[]) => buildArgv({ program: 'blastn', queryName: 'x.fa', subjectName: 'x.fa', parameters: [], extra, supplied });
+
+  it('names the inputs of the form alone, and is read back so', () => {
+    expect(build(['query', 'subject'])).toEqual(['blastn', ...extra]);
+    expect(build(['query'])).toEqual(['blastn', '-subject', 'x.fa', ...extra]);
+    expect(build(['subject'])).toEqual(['blastn', '-query', 'x.fa', ...extra]);
+    expect(argvParts(build(['query', 'subject']))).toEqual({ options: extra });
+    expect(argvParts(build(['query']))).toEqual({ subject: ['-subject', 'x.fa'], options: extra });
+    expect(argvParts(build(['subject']))).toEqual({ query: ['-query', 'x.fa'], options: extra });
+    expect(argvParts(build([]))).toEqual({ query: ['-query', 'x.fa'], subject: ['-subject', 'x.fa'], options: extra });
+    expect(argvParts(['blastn'])).toEqual({ options: [] });
+  });
+
+  it('takes no option for an input in its commands', () => {
+    const inputs = { query: { sha256: 'a', plainName: 'q.fa' }, subject: { sha256: 'b', plainName: 'x' } };
+    expect(twoFilesOfOneName(build(['query']), inputs)).toBe(false);
+    expect(commandWords(build(['query', 'subject']), 6, undefined, inputs)).toEqual(['losat', 'blastn', ...extra, '-outfmt', '6']);
+    expect(ncbiCommandWords(build(['query']), 6, undefined, inputs)).toEqual(['blastn', '-subject', 'x', ...extra, '-outfmt', '6']);
   });
 });

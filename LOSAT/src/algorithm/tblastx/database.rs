@@ -140,19 +140,9 @@ impl TblastxDatabase {
         self
     }
 
-    /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
-    /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`).
-    pub(crate) fn keeping_scope(
-        mut self,
-        keeps: bool,
-        separate_xml2: bool,
-        record_keeps: Option<bool>,
-    ) -> Self {
-        self.taxdb.set_keeps_scope(keeps);
+    /// Whether NCBI's formatter keeps its scope across query batches (`SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5).
+    pub(crate) fn keeping_scope(mut self, keeps: bool, record_keeps: Option<bool>) -> Self {
         self.db.set_formatter_keeps_scope(keeps);
-        self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
@@ -205,16 +195,19 @@ impl TblastxDatabase {
         app: crate::blastinput::app::Program,
         opened: Option<shared::OpenedDatabase>,
     ) -> Result<Self> {
-        let mut db = shared::open_database_or(opened, name, Self::SEQTYPE, settings, app.name())?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            crate::seqdb::SearchProfiles::None,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles: crate::seqdb::SearchProfiles::None,
+                program: app.name(),
+                app: app.ncbi_name(),
+            },
+            opened,
             diagnostics,
-            app.name(),
-            app.ncbi_name(),
         )?;
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there

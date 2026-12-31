@@ -31,182 +31,36 @@
 //! first 150 proteins of AP027131, so the pieces have many hits and the lookup cells many
 //! entries.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-mod temp_support;
-use temp_support::TempPath;
+use crate::support::{fasta, losat, records, Inputs, LosatCommand, Record, Run};
 
 /// The switch off: the reference seed loop (the switch is in the strict set).
 const OFF: (&str, &str) = ("LOSAT_X_BXDIAG", "0");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
+/// The inputs of the searches: twelve pieces of the AP027131 genome and its first 150 proteins.
+fn inputs() -> Inputs {
+    let genome = &records(&fasta("AP027131.fasta"))[0].1;
+    let queries: Vec<Record> = (0..12)
+        .map(|index| {
+            let start = index * 40_000;
+            let length = 1_500 + (index * 373) % 2_400;
+            let title = format!("q{index} piece {start}");
+            (title, genome[start..start + length].to_vec())
+        })
+        .collect();
+    let proteins = &records(&fasta("AP027131.faa"))[..150];
+    Inputs::new("blastx-diag", &queries, proteins, "prot")
 }
 
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastx_diag_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// The records of a FASTA file as (title, letters).
-fn records(name: &str) -> Vec<(String, Vec<u8>)> {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(title) = line.strip_prefix('>') {
-            records.push((title.to_string(), Vec::new()));
-        } else if let Some(record) = records.last_mut() {
-            record.1.extend_from_slice(line.trim().as_bytes());
-        }
-    }
-    records
-}
-
-fn write_fasta(path: &Path, records: &[(String, Vec<u8>)]) {
-    let mut text = Vec::new();
-    for (title, letters) in records {
-        text.extend_from_slice(format!(">{title}\n").as_bytes());
-        for line in letters.chunks(70) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(path, text).expect("write FASTA");
-}
-
-/// The inputs of the searches, removed when dropped.
-struct Inputs {
-    dir: PathBuf,
-    query: PathBuf,
-    subject: PathBuf,
-    db: PathBuf,
-}
-
-impl Inputs {
-    fn new() -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
-        let genome = &records("AP027131.fasta")[0].1;
-        let queries: Vec<(String, Vec<u8>)> = (0..12)
-            .map(|index| {
-                let start = index * 40_000;
-                let length = 1_500 + (index * 373) % 2_400;
-                (
-                    format!("q{index} piece {start}"),
-                    genome[start..start + length].to_vec(),
-                )
-            })
-            .collect();
-        let mut proteins = records("AP027131.faa");
-        proteins.truncate(150);
-        let query = dir.join("query.fna");
-        let subject = dir.join("subject.faa");
-        write_fasta(&query, &queries);
-        write_fasta(&subject, &proteins);
-        let db = dir.join("db");
-        let (mut command, _log) = losat(&[]);
-        let made = command
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&subject)
-            .args(["-dbtype", "prot", "-out"])
-            .arg(&db)
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        Inputs {
-            dir,
-            query,
-            subject,
-            db,
-        }
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The binary with `env` as its only variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// names a file of its own: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one thread,
-/// and it selects nothing.
-fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = TempPath::keep_on_failure(temp_path("worker.log"));
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied());
-    (command, log)
-}
-
-struct Run {
-    /// The worker log of the search: kept when the test panics, removed with the run otherwise.
-    _log: TempPath,
-    stdout: Vec<u8>,
-    stderr: String,
-    code: Option<i32>,
-}
-
-impl Run {
-    /// Standard error without the diagnostic lines (`[TIMING]`, `[X_SHADOW]`).
-    fn messages(&self) -> String {
-        self.stderr
-            .lines()
-            .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_SHADOW]"))
-            .map(|line| format!("{line}\n"))
-            .collect()
-    }
-}
-
+/// One run with `env` as its only variables that choose a code path.
 fn blastx(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let (mut command, log) = losat(env);
-    let output = command
-        .arg("blastx")
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    Run {
-        _log: log,
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+    losat().arg("blastx").args(args).vars(env).run()
 }
 
 /// The searches of the test: (`-subject` or `-db`, outfmt, threads, window).
 fn searches(inputs: &Inputs) -> Vec<Vec<String>> {
     let mut searches = Vec::new();
-    for target in [
-        ["-subject", inputs.subject.to_str().unwrap()],
-        ["-db", inputs.db.to_str().unwrap()],
-    ] {
+    for db in [false, true] {
+        let target = inputs.target(db);
         for (outfmt, threads, window) in [("6", "1", "40"), ("7", "3", "40"), ("6", "1", "200")] {
             searches.push(
                 [
@@ -231,7 +85,7 @@ fn searches(inputs: &Inputs) -> Vec<Vec<String>> {
 
 #[test]
 fn the_fused_seed_loop_gives_the_reports_of_the_reference() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     for args in searches(&inputs) {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let reference = blastx(&args, &[OFF]);
@@ -276,7 +130,7 @@ fn the_fused_seed_loop_gives_the_reports_of_the_reference() {
 
 #[test]
 fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
@@ -304,13 +158,7 @@ fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
         // Every query batch scans every subject; the shadow compares each scan.
-        let compared = run
-            .stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_SHADOW] BXDIAG subjects_compared="))
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse::<u64>().ok())
-            .unwrap_or_else(|| panic!("{what}: no shadow line: {}", run.stderr));
+        let compared = subjects_compared(&run);
         assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
@@ -331,6 +179,12 @@ fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
     }
 }
 
+/// The subjects that the `[X_SHADOW] BXDIAG` line of a run says it compared.
+#[track_caller]
+fn subjects_compared(run: &Run) -> u64 {
+    run.number("[X_SHADOW] BXDIAG subjects_compared=", "subjects_compared")
+}
+
 /// The number after `name=` in a timing line.
 fn field(line: &str, name: &str) -> u64 {
     line.split_whitespace()
@@ -341,7 +195,7 @@ fn field(line: &str, name: &str) -> u64 {
 
 #[test]
 fn the_batches_with_few_hits_per_cell_take_the_other_loop() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
@@ -539,7 +393,7 @@ fn diag_line(run: &Run) -> Option<&str> {
 // two-hit pairs of these related sequences).
 #[test]
 fn the_cross_cell_batches_give_the_reports_of_the_reference() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     for args in searches(&inputs) {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let reference = blastx(&args, &[OFF]);
@@ -607,7 +461,7 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
         eprintln!("no SSSE3, SSE4.1 and POPCNT on this CPU: the 128-bit batches are not compared");
         return;
     }
-    let inputs = Inputs::new();
+    let inputs = inputs();
     for (k, args) in searches(&inputs).into_iter().enumerate() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let reference = blastx(&args, &[OFF]);
@@ -663,13 +517,7 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
         );
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
-        let compared = run
-            .stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_SHADOW] BXDIAG subjects_compared="))
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse::<u64>().ok())
-            .unwrap_or_else(|| panic!("{what}: no shadow line: {}", run.stderr));
+        let compared = subjects_compared(&run);
         assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
@@ -685,7 +533,7 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
 // batches with a value of `LOSAT_X_BXDIAG`; an empty value is the default.
 #[test]
 fn the_shadow_compares_the_cross_cell_batches_and_zero_turns_them_off() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
@@ -702,13 +550,7 @@ fn the_shadow_compares_the_cross_cell_batches_and_zero_turns_them_off() {
         );
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
-        let compared = run
-            .stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_SHADOW] BXDIAG subjects_compared="))
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse::<u64>().ok())
-            .unwrap_or_else(|| panic!("{what}: no shadow line: {}", run.stderr));
+        let compared = subjects_compared(&run);
         assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));

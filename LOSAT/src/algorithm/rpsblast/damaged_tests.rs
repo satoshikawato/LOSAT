@@ -33,7 +33,7 @@ fn sweep_profiles(stem: &str, freq: bool, opens: usize) {
 }
 
 // `read_rps`: the header, the database, the lengths, the files without and with `.freq`, the files
-// checked before, the domains' files; then the search.
+// opened again, the domains' files; then the search.
 #[test]
 fn damaged_profile_database_files_never_panic() {
     sweep_profiles("deltatest", true, 8);
@@ -95,9 +95,10 @@ fn an_alignment_that_scores_more_than_half_of_int4_is_reported() {
     assert!(report.contains(own), "{report}");
 }
 
-/// Scores of the `.rps` file that 32-bit scores of alignments cannot hold are refused when the volume is
-/// opened: with a row of the lowest scores NCBI BLAST+ 2.17.0 and LOSAT wrapped around and
-/// reported 8.272e+06 bits, and a checked build of LOSAT panicked in the gapped extension.
+/// Scores of the `.rps` file that 32-bit scores of alignments cannot hold are refused where the search
+/// first aligns their profile with gaps (`rps_search::score_check`), as this query does: with a row
+/// of the lowest scores NCBI BLAST+ 2.17.0 and LOSAT wrapped around and reported 8.272e+06 bits, and a
+/// checked build of LOSAT panicked in the gapped extension.
 #[test]
 fn a_profile_score_outside_the_extensions_range_is_refused() {
     let dir = TempDir::unique("damaged-rps-score");

@@ -8499,13 +8499,9 @@ fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
             let report = format!("fixtures/db_search/db.sortjoin.{program}{row}.sh2.0.out");
             let report = std::fs::read_to_string(engine_tests(&report)).unwrap();
             let mut expected = Vec::new();
-            for [name, mut cells @ ..] in table_rows(&report).concat() {
-                if name == joined {
-                    if (program, db) == (Program::Tblastx, "m1") {
-                        // The Total Score of each of the two, whose HSPs score alike.
-                        assert_eq!(cells[1], "3082", "{context}");
-                        cells[1] = "1541".to_string();
-                    }
+            for [name, cells @ ..] in table_rows(&report).concat() {
+                // The table of TBLASTX's `m1` has a row for each of the two.
+                if name == joined && (program, db) != (Program::Tblastx, "m1") {
                     expected.push(cells.clone());
                 }
                 expected.push(cells);

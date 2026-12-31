@@ -24,7 +24,8 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use crate::support::{
-    fasta, first_records, losat, makeblastdb, records, scratch, write_fasta, LosatCommand, TempPath,
+    counts, fasta, first_records, losat, makeblastdb, records, scratch, write_fasta, LosatCommand,
+    TempPath,
 };
 
 /// The query file and the subject file of one test, in a directory of its own, and the lengths
@@ -119,25 +120,8 @@ fn tblastn_of(
     (run.stdout, run.stderr)
 }
 
-/// The fields of the one line that starts with `prefix`; `None` without the line.
-fn fields<const N: usize>(stderr: &str, prefix: &str, names: [&str; N]) -> Option<[u64; N]> {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with(prefix))
-        .collect();
-    assert!(lines.len() <= 1, "one line per process:\n{stderr}");
-    let line = lines.first()?;
-    Some(names.map(|field| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {line}"))
-            .parse()
-            .expect("a number")
-    }))
-}
-
 fn stats(stderr: &str) -> Option<[u64; 3]> {
-    fields(
+    counts(
         stderr,
         "[X_STATS] TBNUNITXLATE ",
         ["plans", "units", "residues"],
@@ -147,7 +131,7 @@ fn stats(stderr: &str) -> Option<[u64; 3]> {
 /// The units' buffers made and freed: every buffer made is freed at the end of the query batch's
 /// preliminary stage, and one thread makes one for the batch.
 fn assert_buffers_freed(stderr: &str, threads: usize, what: &str) {
-    let [made, freed] = fields(stderr, "[X_STATS] TBNUNITXLATE ", ["buffers", "freed"])
+    let [made, freed] = counts(stderr, "[X_STATS] TBNUNITXLATE ", ["buffers", "freed"])
         .unwrap_or_else(|| panic!("{what}: no TBNUNITXLATE line"));
     assert!(made >= 1, "{what}: no buffer made");
     assert_eq!(freed, made, "{what}: buffers left in the pool");

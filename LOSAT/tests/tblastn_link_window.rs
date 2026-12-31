@@ -16,38 +16,25 @@
 
 use std::path::Path;
 
-use crate::support::{fasta, first_records, losat, scratch, LosatCommand};
+use crate::support::{counted_search, counts, fasta, FirstAndAll};
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables` and
 /// `LOSAT_X_STATS`. Returns the report and the standard error.
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastn")
-        .query(query)
-        .subject(fasta("MelaMJNV.fasta"))
-        .args(["-outfmt", "6"])
-        .threads(threads)
-        .env("LOSAT_X_STATS", "1")
-        .vars(variables)
-        .ok();
-    (run.stdout, run.stderr)
+    counted_search(
+        "tblastn",
+        query,
+        &fasta("MelaMJNV.fasta"),
+        &[],
+        threads,
+        variables,
+    )
 }
 
 /// The fields of the one `[X_STATS] TBNLINKWIN` line; `None` without the line.
 fn stats(stderr: &str) -> Option<[u64; 4]> {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] TBNLINKWIN "))
-        .collect();
-    assert!(lines.len() <= 1, "one line per process:\n{stderr}");
-    let line = lines.first()?;
-    Some(["heads", "window", "chosen", "sets"].map(|field| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {line}"))
-            .parse()
-            .expect("a number")
-    }))
+    let names = ["heads", "window", "chosen", "sets"];
+    counts(stderr, "[X_STATS] TBNLINKWIN ", names)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1713-1723 (above). The report does not
@@ -55,11 +42,8 @@ fn stats(stderr: &str) -> Option<[u64; 4]> {
 #[test]
 fn the_report_is_the_same_at_every_thread_count_and_the_lookup_ran() {
     // The first protein of `PemoMJNVA.faa` and the whole file.
-    let dir = scratch("tblastn_link_window");
-    let all = fasta("PemoMJNVA.faa");
-    let one = dir.join("one.faa");
-    std::fs::write(&one, first_records(&all, 1)).expect("query file");
-    for query in &[one, all] {
+    let queries = FirstAndAll::new("tblastn_link_window", fasta("PemoMJNVA.faa"), 1);
+    for query in &queries.files {
         let (expected, stderr) = tblastn(query, 1, &[]);
         assert!(
             !expected.is_empty(),

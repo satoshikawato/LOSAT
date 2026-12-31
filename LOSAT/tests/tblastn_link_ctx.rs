@@ -13,38 +13,25 @@
 
 use std::path::Path;
 
-use crate::support::{fasta, first_records, losat, scratch, LosatCommand};
+use crate::support::{counted_search, counts, fasta, FirstAndAll};
 
 const OFF: (&str, &str) = ("LOSAT_X_TBNLINKCTX", "0");
 
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastn")
-        .query(query)
-        .subject(fasta("MelaMJNV.fasta"))
-        .args(["-outfmt", "6"])
-        .threads(threads)
-        .env("LOSAT_X_STATS", "1")
-        .vars(variables)
-        .ok();
-    (run.stdout, run.stderr)
+    counted_search(
+        "tblastn",
+        query,
+        &fasta("MelaMJNV.fasta"),
+        &[],
+        threads,
+        variables,
+    )
 }
 
 /// lists, contexts, pooled of the `[X_STATS] TBNLINKCTX` line, if there is one.
 fn stats(stderr: &str) -> Option<[u64; 3]> {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] TBNLINKCTX "))
-        .collect();
-    assert!(lines.len() <= 1, "one line per process:\n{stderr}");
-    let line = lines.first()?;
-    Some(["lists", "contexts", "pooled"].map(|field| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {line}"))
-            .parse()
-            .expect("a number")
-    }))
+    let names = ["lists", "contexts", "pooled"];
+    counts(stderr, "[X_STATS] TBNLINKCTX ", names)
 }
 
 // No NCBI counterpart (LOSAT_X_TBNLINKCTX): the default report equals `=0`'s at 1 and 2 threads;
@@ -52,12 +39,9 @@ fn stats(stderr: &str) -> Option<[u64; 3]> {
 // at 1), `=0` links none apart.
 #[test]
 fn linking_one_context_at_a_time_gives_the_report_of_one_pass() {
-    // The first 20 proteins of PemoMJNVA (a file of the test's own) and all 115.
-    let dir = scratch("tblastn_link_ctx");
-    let all = fasta("PemoMJNVA.faa");
-    let first = dir.join("first20.faa");
-    std::fs::write(&first, first_records(&all, 20)).expect("query file");
-    for (query, pool_at_two) in [first, all].iter().zip([true, false]) {
+    // The first 20 proteins of PemoMJNVA and all 115.
+    let queries = FirstAndAll::new("tblastn_link_ctx", fasta("PemoMJNVA.faa"), 20);
+    for (query, pool_at_two) in queries.files.iter().zip([true, false]) {
         for threads in [1, 2] {
             let label = format!("{query:?}, threads {threads}");
             let (off, stderr) = tblastn(query, threads, &[OFF]);

@@ -16,58 +16,32 @@
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` and all 115 of them; the
 //! subject is `tests/fasta/MelaMJNV.fasta`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::support::{fasta, first_records, losat, scratch, LosatCommand, TempPath};
+use crate::support::{counted_search, counts, fasta, FirstAndAll};
 
-/// The two query files (the first protein of `PemoMJNVA.faa`, and the whole file) in a directory
-/// that lives as long as this value.
-struct Queries {
-    files: [PathBuf; 2],
-    _dir: TempPath,
-}
-
-fn queries() -> Queries {
-    let all = fasta("PemoMJNVA.faa");
-    let dir = scratch("tblastn-xlate-simd");
-    let one = dir.join("one.faa");
-    std::fs::write(&one, first_records(&all, 1)).expect("query file");
-    Queries {
-        files: [one, all],
-        _dir: dir,
-    }
+/// The two query files: the first protein of `PemoMJNVA.faa`, and the whole file.
+fn queries() -> FirstAndAll {
+    FirstAndAll::new("tblastn-xlate-simd", fasta("PemoMJNVA.faa"), 1)
 }
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables` and
 /// `LOSAT_X_STATS`. Returns the report and the standard error.
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastn")
-        .query(query)
-        .subject(fasta("MelaMJNV.fasta"))
-        .args(["-outfmt", "6"])
-        .threads(threads)
-        .env("LOSAT_X_STATS", "1")
-        .vars(variables)
-        .ok();
-    (run.stdout, run.stderr)
+    counted_search(
+        "tblastn",
+        query,
+        &fasta("MelaMJNV.fasta"),
+        &[],
+        threads,
+        variables,
+    )
 }
 
 /// The fields of the one `[X_STATS] TBNXLATESIMD` line; `None` without the line.
 fn stats(stderr: &str) -> Option<[u64; 2]> {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] TBNXLATESIMD "))
-        .collect();
-    assert!(lines.len() <= 1, "one line per process:\n{stderr}");
-    let line = lines.first()?;
-    Some(["codons_vector", "codons_scalar"].map(|field| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {line}"))
-            .parse()
-            .expect("a number")
-    }))
+    let names = ["codons_vector", "codons_scalar"];
+    counts(stderr, "[X_STATS] TBNXLATESIMD ", names)
 }
 
 const OFF: (&str, &str) = ("LOSAT_X_TBNXLATESIMD", "0");

@@ -15,60 +15,33 @@
 //! sets `LOSAT_X_TBNSCANBYTE=0`: that switch (on by default, `tests/tblastn_scan_byte.rs`) scans
 //! tblastn's table in place of the loop tested here.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::support::{fasta, first_records, losat, scratch, LosatCommand, TempPath};
+use crate::support::{counted_search, counts, fasta, FirstAndAll};
 
-/// The two query files (the first protein of `PemoMJNVA.faa`, and the whole file) in a directory
-/// that lives as long as this value.
-struct Queries {
-    files: [PathBuf; 2],
-    _dir: TempPath,
-}
-
-fn queries() -> Queries {
-    let all = fasta("PemoMJNVA.faa");
-    let dir = scratch("tblastn-scan-bf");
-    let one = dir.join("one.faa");
-    std::fs::write(&one, first_records(&all, 1)).expect("query file");
-    Queries {
-        files: [one, all],
-        _dir: dir,
-    }
+/// The two query files: the first protein of `PemoMJNVA.faa`, and the whole file.
+fn queries() -> FirstAndAll {
+    FirstAndAll::new("tblastn-scan-bf", fasta("PemoMJNVA.faa"), 1)
 }
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables`,
 /// `LOSAT_X_STATS` and `LOSAT_X_TBNSCANBYTE=0`. Returns the report and the standard error.
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastn")
-        .query(query)
-        .subject(fasta("MelaMJNV.fasta"))
-        .args(["-outfmt", "6"])
-        .threads(threads)
-        .env("LOSAT_X_STATS", "1")
-        .env("LOSAT_X_TBNSCANBYTE", "0")
-        .vars(variables)
-        .ok();
-    (run.stdout, run.stderr)
+    let variables = [&[("LOSAT_X_TBNSCANBYTE", "0")][..], variables].concat();
+    counted_search(
+        "tblastn",
+        query,
+        &fasta("MelaMJNV.fasta"),
+        &[],
+        threads,
+        &variables,
+    )
 }
 
 /// The scan units and calls of the one `[X_STATS] TBNSCANBF` line: `[units, calls]`; `None`
 /// without the line (no unit of the unit path was scanned).
 fn scans(stderr: &str) -> Option<[u64; 2]> {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] TBNSCANBF "))
-        .collect();
-    assert!(lines.len() <= 1, "one line per process:\n{stderr}");
-    let line = lines.first()?;
-    Some(["units", "calls"].map(|field| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {line}"))
-            .parse()
-            .expect("a number")
-    }))
+    counts(stderr, "[X_STATS] TBNSCANBF ", ["units", "calls"])
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (above). The report does not

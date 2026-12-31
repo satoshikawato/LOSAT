@@ -28,64 +28,31 @@
 //! subject is `tests/fasta/MelaMJNV.fasta`. The last test changes the offset array size
 //! (`LOSAT_X_TBNPAIRCAP`) instead.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::support::{fasta, first_records, losat, scratch, LosatCommand, TempPath};
+use crate::support::{counted_search, counts, fasta, FirstAndAll};
 
-/// The two query files (the first protein of `PemoMJNVA.faa`, and the whole file) in a directory
-/// that lives as long as this value.
-struct Queries {
-    files: [PathBuf; 2],
-    _dir: TempPath,
-}
-
-fn queries() -> Queries {
-    let all = fasta("PemoMJNVA.faa");
-    let dir = scratch("tblastn-scan-byte");
-    let one = dir.join("one.faa");
-    std::fs::write(&one, first_records(&all, 1)).expect("query file");
-    Queries {
-        files: [one, all],
-        _dir: dir,
-    }
+/// The two query files: the first protein of `PemoMJNVA.faa`, and the whole file.
+fn queries() -> FirstAndAll {
+    FirstAndAll::new("tblastn-scan-byte", fasta("PemoMJNVA.faa"), 1)
 }
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables` and
 /// `LOSAT_X_STATS`. Returns the report and the standard error.
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastn")
-        .query(query)
-        .subject(fasta("MelaMJNV.fasta"))
-        .args(["-outfmt", "6"])
-        .threads(threads)
-        .env("LOSAT_X_STATS", "1")
-        .vars(variables)
-        .ok();
-    (run.stdout, run.stderr)
-}
-
-/// The numbers of `fields` in the one line of `stderr` that starts with `prefix`; `None` without
-/// the line.
-fn line_fields<const N: usize>(stderr: &str, prefix: &str, fields: [&str; N]) -> Option<[u64; N]> {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with(prefix))
-        .collect();
-    assert!(lines.len() <= 1, "one {prefix} line per process:\n{stderr}");
-    let line = lines.first()?;
-    Some(fields.map(|field| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {line}"))
-            .parse()
-            .expect("a number")
-    }))
+    counted_search(
+        "tblastn",
+        query,
+        &fasta("MelaMJNV.fasta"),
+        &[],
+        threads,
+        variables,
+    )
 }
 
 /// `[units, calls]` of the `[X_STATS] TBNSCANBYTE` line, and whether it says the vector forms ran.
 fn byte_scans(stderr: &str) -> Option<([u64; 2], bool)> {
-    let counts = line_fields(stderr, "[X_STATS] TBNSCANBYTE ", ["units", "calls"])?;
+    let numbers = counts(stderr, "[X_STATS] TBNSCANBYTE ", ["units", "calls"])?;
     let vector = stderr
         .lines()
         .find(|line| line.starts_with("[X_STATS] TBNSCANBYTE "))
@@ -94,12 +61,12 @@ fn byte_scans(stderr: &str) -> Option<([u64; 2], bool)> {
                 .find_map(|w| w.strip_prefix("vector="))
         })
         .expect("vector= in the line");
-    Some((counts, vector == "true"))
+    Some((numbers, vector == "true"))
 }
 
 /// Scan units and calls of the `[X_STATS] TBNSCANBF` line.
 fn earlier_scans(stderr: &str) -> Option<[u64; 2]> {
-    line_fields(stderr, "[X_STATS] TBNSCANBF ", ["units", "calls"])
+    counts(stderr, "[X_STATS] TBNSCANBF ", ["units", "calls"])
 }
 
 /// Whether the CPU has the vector forms of the scan: AVX2 and POPCNT on x86-64, NEON (always there)
@@ -221,7 +188,7 @@ fn the_chain_runs_change_no_report() {
             "{query:?}: the search must report hits"
         );
         let off = byte_scans(&stderr).map(|(counts, _)| counts);
-        let runs_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
+        let runs_off = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
         assert!(
             runs_off.is_none_or(|[runs]| runs == 0),
             "{query:?}: =0 wrote runs"
@@ -236,7 +203,7 @@ fn the_chain_runs_change_no_report() {
             if threads == 1 {
                 assert_eq!(on, off, "{query:?}: the same scan units and calls");
             }
-            let runs = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
+            let runs = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
             if vector_forms() {
                 let [_, calls] = on.expect("a TBNSCANBYTE line with the vector forms");
                 assert_eq!(runs, Some([calls]), "{query:?}: every call took the runs");
@@ -268,7 +235,7 @@ fn the_list_masks_change_no_report() {
             "{query:?}: the search must report hits"
         );
         let off = byte_scans(&stderr).map(|(counts, _)| counts);
-        let steps_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
+        let steps_off = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
         assert!(
             steps_off.is_none_or(|[steps]| steps == 0),
             "{query:?}: =0 listed by masks"
@@ -283,7 +250,7 @@ fn the_list_masks_change_no_report() {
             if threads == 1 {
                 assert_eq!(on, off, "{query:?}: the same scan units and calls");
             }
-            let steps = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
+            let steps = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
             if vector_forms() {
                 let [_, calls] = on.expect("a TBNSCANBYTE line with the vector forms");
                 assert_eq!(
@@ -320,7 +287,7 @@ fn the_held_copy_changes_no_report() {
             "{query:?}: the search must report hits"
         );
         let off = byte_scans(&stderr).map(|(counts, _)| counts);
-        let holds_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
+        let holds_off = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
         assert!(
             holds_off.is_none_or(|[holds]| holds == 0),
             "{query:?}: =0 took the held copy"
@@ -335,7 +302,7 @@ fn the_held_copy_changes_no_report() {
             if threads == 1 {
                 assert_eq!(on, off, "{query:?}: the same scan units and calls");
             }
-            let holds = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
+            let holds = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
             if vector_forms() {
                 let [_, calls] = on.expect("a TBNSCANBYTE line with the vector forms");
                 assert_eq!(

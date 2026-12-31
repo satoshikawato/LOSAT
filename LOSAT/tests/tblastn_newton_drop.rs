@@ -19,38 +19,19 @@
 //! The queries are the 115 proteins of `tests/fasta/PemoMJNVA.faa`; the subject is
 //! `tests/fasta/MelaMJNV.fasta` (63 of the 2,999 results computed ahead are not taken).
 
-use crate::support::{fasta, losat, LosatCommand};
+use crate::support::{counted_search, fasta};
 
 /// One TBLASTN run (`-outfmt 6` on standard output) at `threads` with `variables` and
 /// `LOSAT_X_STATS`. Returns the report and the standard error.
 fn tblastn(threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastn")
-        .query(fasta("PemoMJNVA.faa"))
-        .subject(fasta("MelaMJNV.fasta"))
-        .args(["-outfmt", "6"])
-        .threads(threads)
-        .env("LOSAT_X_STATS", "1")
-        .vars(variables)
-        .ok();
-    (run.stdout, run.stderr)
+    let (query, subject) = (fasta("PemoMJNVA.faa"), fasta("MelaMJNV.fasta"));
+    counted_search("tblastn", &query, &subject, &[], threads, variables)
 }
 
-/// The values of `fields` on the one line of `stderr` that starts with `head`.
-fn counts<const K: usize>(stderr: &str, head: &str, fields: [&str; K]) -> [u64; K] {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with(head))
-        .collect();
-    assert_eq!(lines.len(), 1, "one {head} line per process:\n{stderr}");
-    fields.map(|field| {
-        lines[0]
-            .split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {}", lines[0]))
-            .parse()
-            .expect("a number")
-    })
+/// The numbers `names` of the one line of `stderr` that starts with `head`.
+fn counts<const K: usize>(stderr: &str, head: &str, names: [&str; K]) -> [u64; K] {
+    crate::support::counts(stderr, head, names)
+        .unwrap_or_else(|| panic!("no line {head:?}:\n{stderr}"))
 }
 
 /// The default's report is `=0`'s at one, four, eight and sixteen threads, with the same results

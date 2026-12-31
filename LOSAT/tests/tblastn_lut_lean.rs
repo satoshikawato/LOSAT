@@ -17,7 +17,7 @@
 
 use std::path::Path;
 
-use crate::support::{fasta, first_records, losat, scratch, LosatCommand};
+use crate::support::{counted_search, counts, fasta, FirstAndAll};
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `options` and
 /// `variables` and `LOSAT_X_STATS`. Returns the report and the standard error.
@@ -27,34 +27,19 @@ fn tblastn(
     threads: usize,
     variables: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let run = losat()
-        .arg("tblastn")
-        .query(query)
-        .subject(fasta("MelaMJNV.fasta"))
-        .args(["-outfmt", "6"])
-        .args(options)
-        .threads(threads)
-        .env("LOSAT_X_STATS", "1")
-        .vars(variables)
-        .ok();
-    (run.stdout, run.stderr)
+    counted_search(
+        "tblastn",
+        query,
+        &fasta("MelaMJNV.fasta"),
+        options,
+        threads,
+        variables,
+    )
 }
 
 /// `[lean, chain]` of the one `[X_STATS] TBNLUTLEAN` line of `stderr`.
 fn builds(stderr: &str) -> [u64; 2] {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] TBNLUTLEAN "))
-        .collect();
-    assert_eq!(lines.len(), 1, "one TBNLUTLEAN line per process:\n{stderr}");
-    ["lean", "chain"].map(|field| {
-        lines[0]
-            .split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {}", lines[0]))
-            .parse()
-            .expect("a number")
-    })
+    counts(stderr, "[X_STATS] TBNLUTLEAN ", ["lean", "chain"]).expect("a TBNLUTLEAN line")
 }
 
 /// The default's report is the chain builder's (`=0`) at both settings, at one and four threads,
@@ -62,11 +47,8 @@ fn builds(stderr: &str) -> [u64; 2] {
 #[test]
 fn the_lean_tables_give_the_chain_builders_report() {
     // The two query files: the first protein of `PemoMJNVA.faa` and the whole file.
-    let dir = scratch("tblastn_lut_lean");
-    let all = fasta("PemoMJNVA.faa");
-    let one = dir.join("one.faa");
-    std::fs::write(&one, first_records(&all, 1)).expect("query file");
-    let (one, all): (&Path, &Path) = (&one, &all);
+    let queries = FirstAndAll::new("tblastn_lut_lean", fasta("PemoMJNVA.faa"), 1);
+    let [one, all] = &queries.files;
     let blosum45: &[&str] = &[
         "-matrix",
         "BLOSUM45",

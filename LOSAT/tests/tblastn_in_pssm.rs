@@ -10,14 +10,12 @@ use crate::support::{crate_dir, fixture, LosatCommand, Run};
 #[cfg(target_os = "linux")]
 use crate::support::{scratch, temp::expected_losat_bytes};
 
-/// `losat tblastn -db tests/db_search/tslice -outfmt 6 -num_threads 1 <args>` from `LOSAT/`, without
-/// the variables that change a search.
+/// `losat tblastn -db tests/db_search/tslice -outfmt 6 -num_threads 1 <args>` from `LOSAT/`.
 fn tblastn(args: &[&str], stdin: Stdio) -> Run {
     tblastn_on(&["-db", "tests/db_search/tslice"], "1", args, stdin)
 }
 
-/// `losat tblastn <subjects> -outfmt 6 -num_threads <threads> <args>` from `LOSAT/`, without the
-/// variables that change a search.
+/// `losat tblastn <subjects> -outfmt 6 -num_threads <threads> <args>` from `LOSAT/`.
 fn tblastn_on(subjects: &[&str], threads: &str, args: &[&str], stdin: Stdio) -> Run {
     losat_tblastn()
         .args(subjects)
@@ -27,7 +25,7 @@ fn tblastn_on(subjects: &[&str], threads: &str, args: &[&str], stdin: Stdio) -> 
         .run()
 }
 
-/// `losat tblastn` from `LOSAT/`, without the variables that change a search.
+/// `losat tblastn` from `LOSAT/`.
 fn losat_tblastn() -> Command {
     let mut command = crate::support::losat();
     command.current_dir(crate_dir()).arg("tblastn");

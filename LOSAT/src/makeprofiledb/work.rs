@@ -334,7 +334,14 @@ fn init<'a>(
     } else {
         None
     };
-    let mut stdout = cout(out, crate::cli::NcbiStdio::cout());
+    // The caller's writer of a library run has the buffer of a pipe, whatever this process's
+    // standard output is.
+    let stream = if args.files().command_line() {
+        crate::cli::NcbiStdio::cout()
+    } else {
+        crate::cli::NcbiStdio::caller()
+    };
+    let mut stdout = cout(out, stream);
     let in_name = args
         .os_value("in")
         .ok_or_else(|| crate::ncbi_app::args::no_value("in"))

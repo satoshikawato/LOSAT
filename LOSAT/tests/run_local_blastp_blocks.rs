@@ -92,7 +92,7 @@ impl Observe {
 struct Child {
     dir: TempPath,
     /// The `[TIMING] blastp_total` lines: one per search of a query set.
-    searches: usize,
+    searches: u64,
 }
 
 impl Child {
@@ -151,7 +151,7 @@ fn child(
     );
     Child {
         dir,
-        searches: run.lines("[TIMING] blastp_total:"),
+        searches: run.searches(),
     }
 }
 

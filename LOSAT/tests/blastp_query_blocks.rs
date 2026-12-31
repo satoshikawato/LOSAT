@@ -31,7 +31,8 @@ use std::path::{Path, PathBuf};
 
 mod short_btd_support;
 use crate::support::{
-    fasta, losat, makeblastdb, record_texts, scratch, test_file, LosatCommand, TempPath,
+    fasta, losat, makeblastdb, meen_queries, mejo_database, records_between, scratch, test_file,
+    LosatCommand, TempPath,
 };
 use short_btd_support::short_btd_warnings;
 
@@ -51,16 +52,12 @@ const FAST: &[&str] = &["-task", "blastp-fast", "-outfmt", "6"];
 /// (698 letters, one subject), BDT62582.1 (268, another), BDT62583.1 (629, no hits) and BDT62584.1
 /// (944, five subjects), three batches of `BATCH`. One search costs 0.1-0.25 CPU s (one of all 101
 /// queries 2-8 s).
-fn queries(tag: &str) -> (PathBuf, TempPath) {
-    let records = record_texts(&fasta("MeenMJNV.faa"));
-    let first = records
-        .iter()
-        .position(|record| record.starts_with(">BDT62581.1 "))
-        .expect("the record is in the fixture");
-    let dir = scratch(&format!("losat-bpqblock-q-{tag}"));
-    let path = dir.join("queries.faa");
-    std::fs::write(&path, records[first..first + 4].concat()).unwrap();
-    (path, dir)
+fn queries(tag: &str) -> (TempPath, PathBuf) {
+    meen_queries(
+        &format!("losat-bpqblock-q-{tag}"),
+        "BDT62581.1",
+        "BDT62584.1",
+    )
 }
 
 /// NCBI's query chunk size for `queries_with_split`: its batch of 3,131 letters is split into two
@@ -71,12 +68,9 @@ const SPLIT: (&str, &str) = ("CHUNK_SIZE", "1500");
 /// BDT62581.1: the batches of `BATCH` are {BDT62581.1}, {BDT62547.1}, {BDT62582.1, BDT62583.1} and
 /// {BDT62584.1}, the second split with `SPLIT`; blocks of `TWO_BLOCKS` letters are {BDT62581.1,
 /// BDT62547.1} and the other three, so the split batch comes after a batch of its block.
-fn queries_with_split(tag: &str) -> (PathBuf, TempPath) {
-    let (path, dir) = queries(tag);
-    let long = record_texts(&fasta("MeenMJNV.faa"))
-        .into_iter()
-        .find(|record| record.starts_with(">BDT62547.1 "))
-        .expect("the record is in the fixture");
+fn queries_with_split(tag: &str) -> (TempPath, PathBuf) {
+    let (dir, path) = queries(tag);
+    let long = records_between(&fasta("MeenMJNV.faa"), "BDT62547.1", "BDT62547.1");
     let four = std::fs::read_to_string(&path).unwrap();
     let second = four[1..].find('>').expect("four records") + 1;
     std::fs::write(
@@ -84,11 +78,11 @@ fn queries_with_split(tag: &str) -> (PathBuf, TempPath) {
         format!("{}{long}{}", &four[..second], &four[second..]),
     )
     .unwrap();
-    (path, dir)
+    (dir, path)
 }
 
 /// The blocks of `queries` in blocks of `letters`.
-fn blocks(letters: &str) -> usize {
+fn blocks(letters: &str) -> u64 {
     match letters {
         "1" => 3,
         TWO_BLOCKS => 2,
@@ -99,7 +93,7 @@ fn blocks(letters: &str) -> usize {
 /// One blastp run of `query` against the subject proteome (the fixture pair is two related
 /// nimavirus proteomes) with the given variables as its only `LOSAT_*` variables that choose a code
 /// path, and `extra` arguments.
-fn blastp(query: &Path, threads: u32, vars: &[(&str, &str)], extra: &[&str]) -> (Vec<u8>, usize) {
+fn blastp(query: &Path, threads: u32, vars: &[(&str, &str)], extra: &[&str]) -> (Vec<u8>, u64) {
     let subject = fasta("MejoMJNV.faa");
     blastp_against(
         query,
@@ -119,7 +113,7 @@ fn blastp_against(
     threads: u32,
     vars: &[(&str, &str)],
     extra: &[&str],
-) -> (Vec<u8>, usize) {
+) -> (Vec<u8>, u64) {
     let run = losat()
         .arg("blastp")
         .query(query)
@@ -130,7 +124,7 @@ fn blastp_against(
         .env("LOSAT_TIMING", "1")
         .vars(vars)
         .ok();
-    let searches = run.lines("[TIMING] blastp_total:");
+    let searches = run.searches();
     (run.stdout, searches)
 }
 
@@ -171,7 +165,7 @@ fn assert_block_rows(query: &Path, subject: &[&OsStr], cases: &[(&[&str], u32, &
 fn blocks_write_the_rows_of_the_search_of_all_queries() {
     let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
-    let (query, _dir) = queries("rows");
+    let (_dir, query) = queries("rows");
     assert_block_rows(&query, &subject, &[(EXACT, 1, "1"), (EXACT, 4, TWO_BLOCKS)]);
 }
 
@@ -182,7 +176,7 @@ fn blocks_write_the_rows_of_the_search_of_all_queries() {
 fn blastp_fast_blocks_write_the_rows_of_the_search_of_all_queries() {
     let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
-    let (query, _dir) = queries("fast");
+    let (_dir, query) = queries("fast");
     assert_block_rows(&query, &subject, &[(FAST, 1, TWO_BLOCKS), (FAST, 4, "1")]);
 }
 
@@ -197,7 +191,7 @@ fn blastp_fast_blocks_write_the_rows_of_the_search_of_all_queries() {
 fn a_split_batch_in_a_block_writes_the_rows_of_the_search_of_all_queries() {
     let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
-    let (query, _dir) = queries_with_split("split");
+    let (_dir, query) = queries_with_split("split");
     for (task, threads) in [(EXACT, 1), (FAST, 4)] {
         let what = format!("{task:?} threads {threads}");
         let (reference, reference_searches) =
@@ -235,7 +229,7 @@ fn a_split_batch_in_a_block_writes_the_rows_of_the_search_of_all_queries() {
 fn blastp_fast_blocks_close_on_the_words_of_a_lowered_threshold() {
     let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
-    let (query, _dir) = queries("words");
+    let (_dir, query) = queries("words");
     let task: &[&str] = &["-task", "blastp-fast", "-threshold", "7", "-outfmt", "6"];
     let (reference, reference_searches) =
         blastp_against(&query, &subject, 4, &[BATCH, SWITCH_OFF], task);
@@ -258,7 +252,7 @@ fn blocks_write_the_rows_to_one_output_file() {
     let path = dir.join("rows.tsv");
     let path_text = path.to_str().unwrap();
     let custom = "6 qseqid sseqid pident length evalue bitscore qlen slen";
-    let (query, _dir) = queries("out");
+    let (_dir, query) = queries("out");
     let (reference, _) = blastp(&query, 1, &[BATCH, SWITCH_OFF], &["-outfmt", custom]);
     let (stdout, searches) = blastp(
         &query,
@@ -278,7 +272,7 @@ fn blocks_write_the_rows_to_one_output_file() {
 // 6 and 7 (the block search of outfmt 7 with several blocks: `blastp_query_blocks_fmt.rs`).
 #[test]
 fn one_block_takes_the_search_of_all_queries() {
-    let (query, _dir) = queries("other");
+    let (_dir, query) = queries("other");
     // Four threads: the one block's reports run after its search on the block's thread, beside no
     // search (`x_block_overlap::x_last_tail`).
     for (letters, outfmt, threads) in [
@@ -312,7 +306,7 @@ fn one_block_takes_the_search_of_all_queries() {
 // other) and at four (beside), in blocks of one batch and of several.
 #[test]
 fn the_blocks_export_the_search_strategy_of_the_search_of_all_queries() {
-    let (query, dir) = queries("strategy");
+    let (dir, query) = queries("strategy");
     let strategy_of = |threads: u32, vars: &[(&str, &str)], name: &str| {
         let file = dir.join(name);
         let (rows, searches) = blastp(
@@ -358,7 +352,7 @@ fn blastp_unified_p(
     batch: &str,
     block: &str,
     extra: &[&str],
-) -> (Option<i32>, Vec<u8>, Vec<String>, usize) {
+) -> (Option<i32>, Vec<u8>, Vec<String>, u64) {
     let run = losat()
         .arg("blastp")
         .query(fasta(query))
@@ -370,7 +364,7 @@ fn blastp_unified_p(
         .env("BATCH_SIZE", batch)
         .env("LOSAT_X_BPQBLOCK", block)
         .run();
-    let searches = run.lines("[TIMING] blastp_total:");
+    let searches = run.searches();
     let refusals = run
         .stderr
         .lines()
@@ -452,24 +446,15 @@ fn the_default_searches_in_blocks_of_50000_letters() {
     );
 }
 
-/// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
-/// test (`tag` names it); returns the database name and the directory's guard.
-fn subject_database(tag: &str) -> (PathBuf, TempPath) {
-    let dir = scratch(&format!("losat-bpqblock-db-{tag}"));
-    let name = dir.join("MejoMJNV");
-    makeblastdb(&fasta("MejoMJNV.faa"), "prot", &name, &[]);
-    (name, dir)
-}
-
 // `-db`: the database's subjects are searched one after the other on one diagonal table
 // (exactness argument in `x_query_blocks.rs`), and each block's call checks the definition lines
 // of the subjects it reports before its own first byte (decision X-98-1). The combinations of
 // lookup table, threads and block letters that `-subject` does not run above.
 #[test]
 fn database_blocks_write_the_rows_of_the_search_of_all_queries() {
-    let (db, _db_dir) = subject_database("rows");
+    let (_db_dir, db) = mejo_database("losat-bpqblock-db-rows", &[]);
     let subject = [OsStr::new("-db"), db.as_os_str()];
-    let (query, _dir) = queries("db-rows");
+    let (_dir, query) = queries("db-rows");
     assert_block_rows(
         &query,
         &subject,
@@ -493,12 +478,12 @@ fn database_blocks_write_the_rows_of_the_search_of_all_queries() {
 #[test]
 fn database_search_with_the_exact_blastp_experiments() {
     const EXACT_OFF: [(&str, &str); 3] = [BATCH, ("LOSAT_X_BPGAP", "0"), SWITCH_OFF];
-    let (db, _db_dir) = subject_database("exact");
+    let (_db_dir, db) = mejo_database("losat-bpqblock-db-exact", &[]);
     let subject = [OsStr::new("-db"), db.as_os_str()];
-    let (query, _dir) = queries("exact");
+    let (_dir, query) = queries("exact");
     let two_blocks = ("LOSAT_X_BPQBLOCK", TWO_BLOCKS);
     /// A run's variables and its searches.
-    type Run<'a> = (Vec<(&'a str, &'a str)>, usize);
+    type Run<'a> = (Vec<(&'a str, &'a str)>, u64);
     let cases: [(u32, Vec<Run>); 2] = [
         (
             4,
@@ -544,7 +529,7 @@ fn blastp_xml2_cache(
     taxdb: &str,
     outfmt: &str,
     blocks: &str,
-) -> (Option<i32>, Vec<u8>, String, usize) {
+) -> (Option<i32>, Vec<u8>, String, u64) {
     let run = losat()
         .arg("blastp")
         .query(query)
@@ -556,13 +541,8 @@ fn blastp_xml2_cache(
         .env("LOSAT_X_BPQBLOCK", blocks)
         .env("LOSAT_TIMING", "1")
         .run();
-    let searches = run.lines("[TIMING] blastp_total:");
-    let messages = run
-        .stderr
-        .lines()
-        .filter(|line| !line.starts_with("[TIMING]"))
-        .map(|line| format!("{line}\n"))
-        .collect();
+    let searches = run.searches();
+    let messages = run.messages();
     (run.code, run.stdout, messages, searches)
 }
 

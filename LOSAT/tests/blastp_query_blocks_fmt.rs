@@ -30,7 +30,8 @@ mod short_btd_support;
 use crate::support::manifest::{frozen_stderr, frozen_stdout, manifest_row, row_run, ManifestRow};
 use crate::support::temp::{empty_home, expected_losat_bytes, InLosatWords};
 use crate::support::{
-    self, crate_dir, losat, makeblastdb, scratch, unique_dir, LosatCommand, Reach, TempPath,
+    self, crate_dir, losat, makeblastdb, mejo_database, scratch, unique_dir, LosatCommand, Reach,
+    TempPath,
 };
 use short_btd_support::expected_short_btd;
 
@@ -49,10 +50,10 @@ struct Run {
     /// Standard error without the `[TIMING]` lines.
     stderr: String,
     /// The `[TIMING] blastp_total` lines: one per search of a query set.
-    searches: usize,
+    searches: u64,
     /// The `[TIMING] x_bppfree` lines: one per search of a query set, also of a run that failed
     /// (the `blastp_total` line comes only from a run that ended well).
-    frees: usize,
+    frees: u64,
 }
 
 /// Gives `command` an empty `HOME` (no `~/.ncbirc` names a taxonomy database or a BLASTDB:
@@ -91,15 +92,11 @@ fn blastp(
         .env("LOSAT_TIMING", "1")
         .vars(vars)
         .run();
-    let stderr = run
-        .stderr
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("[TIMING]"))
-        .collect();
+    let stderr = run.messages();
     Run {
         success: run.code == Some(0),
         code: run.code,
-        searches: run.lines("[TIMING] blastp_total:"),
+        searches: run.searches(),
         frees: run.lines("[TIMING] x_bppfree:"),
         stdout: run.stdout,
         stderr,
@@ -165,20 +162,6 @@ fn os(args: &[OsString]) -> Vec<&OsStr> {
     args.iter().map(OsString::as_os_str).collect()
 }
 
-/// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
-/// test (`tag` names it); returns that directory and the database name.
-fn subject_database(tag: &str) -> (TempPath, PathBuf) {
-    subject_database_with(tag, &[])
-}
-
-/// [`subject_database`] made with the further `makeblastdb` options `options`.
-fn subject_database_with(tag: &str, options: &[&str]) -> (TempPath, PathBuf) {
-    let dir = scratch(&format!("losat-bpqblockfmt-db-{tag}"));
-    let name = dir.join("MejoMJNV");
-    makeblastdb(&support::fasta("MejoMJNV.faa"), "prot", &name, options);
-    (dir, name)
-}
-
 /// Asserts that `run` wrote what `reference` wrote, and that it searched in blocks (more searches
 /// than the reference) when `blocks` is set, else in one search.
 fn assert_same(run: &Run, reference: &Run, blocks: bool, what: &str) {
@@ -236,7 +219,7 @@ fn assert_blocks(run: &Run, reference: &Run, letters: &str, what: &str) {
 #[test]
 fn outfmt_0_and_7_blocks_write_the_report_of_the_search_of_all_queries() {
     let fasta = support::fasta("MejoMJNV.faa");
-    let (db_dir, db) = subject_database("reports");
+    let (db_dir, db) = mejo_database("losat-bpqblockfmt-db-reports", &[]);
     let query = queries(&db_dir);
     let with_fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let with_db = [OsStr::new("-db"), db.as_os_str()];
@@ -279,7 +262,7 @@ fn outfmt_0_and_7_blocks_write_the_report_of_the_search_of_all_queries() {
 #[test]
 fn outfmt_5_8_9_12_15_16_blocks_write_the_report_of_the_search_of_all_queries() {
     let fasta = support::fasta("MejoMJNV.faa");
-    let (db_dir, db) = subject_database("sareports");
+    let (db_dir, db) = mejo_database("losat-bpqblockfmt-db-sareports", &[]);
     let query = queries(&db_dir);
     let with_fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let with_db = [OsStr::new("-db"), db.as_os_str()];
@@ -478,7 +461,7 @@ fn the_out_file_is_written_by_the_blocks() {
     let dir = scratch("losat-bpqblockfmt-out");
     let query = queries(&dir);
     let fasta = support::fasta("MejoMJNV.faa");
-    let (_db_dir, db) = subject_database("out");
+    let (_db_dir, db) = mejo_database("losat-bpqblockfmt-db-out", &[]);
     let with_fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let with_db = [OsStr::new("-db"), db.as_os_str()];
     // (subject, outfmt, threads, also to a `-out` file)
@@ -590,7 +573,7 @@ fn queries_without_hits_at_the_edges_of_blocks() {
     none(&mut text, "last");
     let query = write_file(&dir, "queries.faa", &text);
     let fasta = support::fasta("MejoMJNV.faa");
-    let (_db_dir, db) = subject_database("nohit");
+    let (_db_dir, db) = mejo_database("losat-bpqblockfmt-db-nohit", &[]);
     let with_fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let with_db = [OsStr::new("-db"), db.as_os_str()];
     // (subject, outfmt, threads)
@@ -1030,31 +1013,22 @@ fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
             for variable in variables {
                 command.env("BLASTDB", variable.trim_start_matches("BLASTDB="));
             }
-            let output = command
+            let run = command
                 .current_dir(crate_dir())
                 .arg("blastp")
                 .args(["-db", cells[db], "-query", cells[query]])
                 .args(arguments)
                 .args(["-outfmt", cells[format]])
-                .args(["-num_threads", &threads.to_string()])
+                .threads(threads)
                 .env("LOSAT_TIMING", "1")
                 .env("LOSAT_X_BPQBLOCK", "1")
-                .output()
-                .expect("run LOSAT");
-            let all = String::from_utf8_lossy(&output.stderr).into_owned();
-            let searches = all
-                .lines()
-                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-                .count();
-            let stderr: String = all
-                .split_inclusive('\n')
-                .filter(|line| !line.starts_with("[TIMING]"))
-                .collect();
+                .run();
+            let (searches, stderr) = (run.searches(), run.messages());
             let what = format!("{row} threads {threads}");
-            assert!(output.status.success(), "{what}: {stderr}");
+            assert!(run.code == Some(0), "{what}: {stderr}");
             assert!(searches >= 2, "{what}: {searches} searches, not in blocks");
             assert!(
-                output.stdout == expected_out,
+                run.stdout == expected_out,
                 "{what}: the bytes of NCBI differ"
             );
             let expected_err = expected_short_btd(expected_err.as_bytes(), stderr.as_bytes());
@@ -1397,7 +1371,7 @@ fn queries_of_an_unsearched_batch_are_written_by_the_block_that_holds_them() {
     text.push_str(&real[1..].concat());
     let query = write_file(&dir, "queries.faa", &text);
     let fasta = support::fasta("MejoMJNV.faa");
-    let (_db_dir, db) = subject_database("unsearched");
+    let (_db_dir, db) = mejo_database("losat-bpqblockfmt-db-unsearched", &[]);
     for subject in [
         [OsStr::new("-subject"), fasta.as_os_str()],
         [OsStr::new("-db"), db.as_os_str()],
@@ -2026,30 +2000,21 @@ fn the_frozen_ncbi_rows_of_outfmt_13_and_14_are_written_by_two_blocks() {
             for variable in &variables {
                 command.env("BLASTDB", variable.trim_start_matches("BLASTDB="));
             }
-            let output = command
+            let run = command
                 .current_dir(crate_dir())
                 .arg("blastp")
                 .args(["-db", cells[db], "-query", cells[query]])
                 .args(&arguments)
                 .args(["-outfmt", spec, "-out"])
                 .arg(&out)
-                .args(["-num_threads", &threads.to_string()])
+                .threads(threads)
                 .env("LOSAT_TIMING", "1")
                 .env("LOSAT_X_BPQBLOCK", "1")
-                .output()
-                .expect("run LOSAT");
-            let all = String::from_utf8_lossy(&output.stderr).into_owned();
-            let searches = all
-                .lines()
-                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-                .count();
-            let stderr: String = all
-                .split_inclusive('\n')
-                .filter(|line| !line.starts_with("[TIMING]"))
-                .collect();
-            assert!(output.status.success(), "{what}: {stderr}");
+                .run();
+            let (searches, stderr) = (run.searches(), run.messages());
+            assert!(run.code == Some(0), "{what}: {stderr}");
             assert!(searches >= 2, "{what}: {searches} searches, not in blocks");
-            assert!(output.stdout.is_empty(), "{what}: standard output");
+            assert!(run.stdout.is_empty(), "{what}: standard output");
             assert_eq!(stderr, expected_err, "{what}: standard error differs");
             for (name, bytes) in &expected {
                 // `<row>.out_<n>.<ext>` is written as `<row>.out_<n>.<ext>` next to `-out`.
@@ -2167,7 +2132,7 @@ fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
 // at eight threads writes what it writes at one.
 #[test]
 fn a_database_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
-    let (dir, db) = subject_database_with("parsed", &["-parse_seqids"]);
+    let (dir, db) = mejo_database("losat-bpqblockfmt-db-parsed", &["-parse_seqids"]);
     let mut records = query_records();
     records.push(records[0].clone());
     let query = write_file(&dir, "again.faa", &records.concat());
@@ -2231,7 +2196,7 @@ fn a_database_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
 // subject's ids, at one and four threads.
 #[test]
 fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in_one_search() {
-    let (dir, db) = subject_database_with("self", &["-parse_seqids"]);
+    let (dir, db) = mejo_database("losat-bpqblockfmt-db-self", &["-parse_seqids"]);
     let text = std::fs::read_to_string(support::fasta("MejoMJNV.faa")).unwrap();
     let records: String = text
         .split('>')
@@ -2268,7 +2233,7 @@ fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in
 // outfmt 6, and outfmt 0 (its descriptions of the parsed Seq-ids) at word size 6.
 #[test]
 fn blastp_fast_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
-    let (dir, db) = subject_database_with("fast", &["-parse_seqids"]);
+    let (dir, db) = mejo_database("losat-bpqblockfmt-db-fast", &["-parse_seqids"]);
     let text = std::fs::read_to_string(support::fasta("MejoMJNV.faa")).unwrap();
     let records: String = text
         .split('>')

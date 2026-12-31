@@ -307,12 +307,8 @@ fn d_e_x5_a_later_blocks_failure_is_written_as_in_one_search() {
                     .args(["-outfmt", outfmt])
                     .threads(threads)
                     .run();
-                let searches = run.lines("[TIMING] blastp_total:");
-                let stderr: String = run
-                    .stderr
-                    .split_inclusive('\n')
-                    .filter(|line| !line.starts_with("[TIMING]"))
-                    .collect();
+                let searches = run.searches();
+                let stderr = run.messages();
                 (run.code, run.stdout, stderr, searches)
             };
             let reference = run("0");
@@ -520,12 +516,8 @@ fn t5d_a_later_blocks_failure_warns_once_as_in_one_search() {
                 .args(["-outfmt", outfmt])
                 .threads(threads)
                 .run();
-            let searches = run.lines("[TIMING] blastp_total:");
-            let stderr: String = run
-                .stderr
-                .split_inclusive('\n')
-                .filter(|line| !line.starts_with("[TIMING]"))
-                .collect();
+            let searches = run.searches();
+            let stderr = run.messages();
             (run.code, run.stdout, stderr, searches)
         };
         let what = format!("outfmt {outfmt} n{threads}");

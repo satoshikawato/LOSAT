@@ -36,11 +36,6 @@ fn psiblast(query: &str, taxdb: &str, block: &str, args: &[&str], home: &Path) -
     command.run()
 }
 
-/// The searches of query sets that `run` timed.
-fn searches(run: &Run) -> usize {
-    run.lines("[TIMING] blastp_total")
-}
-
 /// The empty directory of a test, for HOME and the files that it makes.
 fn home(tag: &str) -> TempPath {
     scratch(&format!("losat_psiblast_taxdb_blocks_{tag}"))
@@ -97,8 +92,8 @@ fn blocks_write_the_prefetch_messages_of_the_search_of_all_queries() {
                 reference.messages()
             );
             assert!(blocks.code == Some(0), "{label}: {}", blocks.messages());
-            assert_eq!(searches(&reference), 1, "{label}");
-            assert_eq!(searches(&blocks), 3, "{label}: the block search ran");
+            assert_eq!(reference.searches(), 1, "{label}");
+            assert_eq!(blocks.searches(), 3, "{label}: the block search ran");
             assert_eq!(blocks.stdout, reference.stdout, "{label}");
             assert_eq!(blocks.messages(), reference.messages(), "{label}");
             if taxdb == "bad_magic" {
@@ -135,11 +130,8 @@ fn take_files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
 
 /// The searches, exit status, messages and `-out` files (outfmt 13 and 14 with their side files) of
 /// `run`, which wrote into `dir`.
-fn answer(
-    run: Run,
-    dir: &std::path::Path,
-) -> (usize, (Option<i32>, String, Vec<(String, Vec<u8>)>)) {
-    (searches(&run), (run.code, run.messages(), take_files(dir)))
+fn answer(run: Run, dir: &std::path::Path) -> (u64, (Option<i32>, String, Vec<(String, Vec<u8>)>)) {
+    (run.searches(), (run.code, run.messages(), take_files(dir)))
 }
 
 // psiblast's one round holds the report of a query until the next query's result, the last one
@@ -287,7 +279,7 @@ fn a_held_report_that_loads_is_made_by_one_search() {
                 "{label}"
             );
             assert!(written.stdout == reference.stdout, "{label}: the reports");
-            assert_eq!(searches(&written), 1, "{label}: the searches");
+            assert_eq!(written.searches(), 1, "{label}: the searches");
             let text = written.text();
             let count = |word: &str| text.matches(word).count();
             if refused {

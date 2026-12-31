@@ -193,9 +193,8 @@ impl Run {
     /// Standard error without the lines of LOSAT's diagnostics (`[TIMING]`, `[X_SHADOW]`).
     pub fn messages(&self) -> String {
         self.stderr
-            .lines()
+            .split_inclusive('\n')
             .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_SHADOW]"))
-            .map(|line| format!("{line}\n"))
             .collect()
     }
 
@@ -243,18 +242,18 @@ impl Run {
     }
 
     /// How many lines of standard error start with `start`.
-    pub fn lines(&self, start: &str) -> usize {
+    pub fn lines(&self, start: &str) -> u64 {
         self.stderr
             .lines()
             .filter(|line| line.starts_with(start))
-            .count()
+            .count() as u64
     }
 
     /// The searches of query sets that ran to their reports, with `LOSAT_TIMING=1`: the blocks of
     /// BLASTP's block search. A query chunk of a split batch ends after its preliminary stage and
     /// prints no such line.
     pub fn searches(&self) -> u64 {
-        self.lines("[TIMING] blastp_total:") as u64
+        self.lines("[TIMING] blastp_total:")
     }
 }
 

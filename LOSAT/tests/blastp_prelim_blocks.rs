@@ -24,8 +24,8 @@ use std::process::Command;
 mod llvm_profile;
 use crate::support::temp::{empty_home, expected_losat_bytes, InLosatWords};
 use crate::support::{
-    crate_dir, fasta, fixture, losat, makeblastdb, record_texts, scratch, test_file, LosatCommand,
-    Reach, Run, TempFile, TempPath,
+    crate_dir, fasta, fixture, losat, makeblastdb, mejo_database, record_texts, scratch, test_file,
+    LosatCommand, Reach, Run, TempFile, TempPath,
 };
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_BPQBLOCK", "0");
@@ -59,20 +59,6 @@ fn queries_of(tag: &str, text: &str) -> (PathBuf, TempPath) {
     (path, dir)
 }
 
-/// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
-/// test (`tag` names it); returns the database name and the directory's guard.
-fn subject_database(tag: &str) -> (PathBuf, TempPath) {
-    subject_database_with(tag, &[])
-}
-
-/// `subject_database` made with the further makeblastdb arguments `extra` (`-parse_seqids`).
-fn subject_database_with(tag: &str, extra: &[&str]) -> (PathBuf, TempPath) {
-    let dir = scratch(&format!("losat-bpprelim-db-{tag}"));
-    let name = dir.join("MejoMJNV");
-    makeblastdb(&fasta("MejoMJNV.faa"), "prot", &name, extra);
-    (name, dir)
-}
-
 /// `blastp -query <query> <subject...> -evalue 0.001 -num_threads <threads> <extra...>`, run in
 /// `LOSAT/`, with the given variables as its only `LOSAT_*` and batch variables.
 fn blastp(
@@ -98,11 +84,7 @@ fn blastp(
 
 /// The run with its standard error without the `[TIMING]` lines.
 fn without_timing(mut run: Run) -> Run {
-    run.stderr = run
-        .stderr
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("[TIMING]"))
-        .collect();
+    run.stderr = run.messages();
     run
 }
 
@@ -232,7 +214,7 @@ fn reports_of_the_search_of_all_queries_with_blocks_of_the_preliminary_stage() {
 fn the_join_moves_each_list_to_its_query() {
     let fasta = fasta("MejoMJNV.faa");
     let fasta = [OsStr::new("-subject"), fasta.as_os_str()];
-    let (db, _db_dir) = subject_database("join");
+    let (_db_dir, db) = mejo_database("losat-bpprelim-db-join", &[]);
     let db = [OsStr::new("-db"), db.as_os_str()];
     let (query, _dir) = queries("join", 4);
     let old_fsc: &[(&str, &str)] = &[BATCH, ("OLD_FSC", "1")];
@@ -315,7 +297,7 @@ fn cases_with_blocks(query: &Path, cases: &[BlockCase<'_>]) {
 fn culling_and_hit_list_sizes_with_blocks() {
     let fasta = fasta("MejoMJNV.faa");
     let fasta = [OsStr::new("-subject"), fasta.as_os_str()];
-    let (db, _db_dir) = subject_database("cull");
+    let (_db_dir, db) = mejo_database("losat-bpprelim-db-cull", &[]);
     let db = [OsStr::new("-db"), db.as_os_str()];
     let (query, _dir) = queries("cull", 4);
     let culling: &[&str] = &["-culling_limit", "1", "-outfmt", "10"];
@@ -347,7 +329,7 @@ fn culling_and_hit_list_sizes_with_blocks() {
 fn split_and_unsearched_batches_with_blocks() {
     let fasta = fasta("MejoMJNV.faa");
     let fasta = [OsStr::new("-subject"), fasta.as_os_str()];
-    let (db, _db_dir) = subject_database("split");
+    let (_db_dir, db) = mejo_database("losat-bpprelim-db-split", &[]);
     let db = [OsStr::new("-db"), db.as_os_str()];
     let outfmt: &[&str] = &["-outfmt", "10"];
     let split: &[(&str, &str)] = &[("CHUNK_SIZE", "800")];
@@ -474,7 +456,7 @@ fn lcase_masking_with_blocks() {
 // the negative list the others. One thread and four.
 #[test]
 fn seqidlist_with_blocks() {
-    let (db, db_dir) = subject_database_with("ids", &["-parse_seqids"]);
+    let (db_dir, db) = mejo_database("losat-bpprelim-db-ids", &["-parse_seqids"]);
     let db = [OsStr::new("-db"), db.as_os_str()];
     let ids = db_dir.join("ids.txt");
     std::fs::write(&ids, "BDT62772.1\nBDT62777.1\nBDT62780.1\nBDT62750.1\n").unwrap();
@@ -554,7 +536,7 @@ fn query_loc_reports_and_other_tables_with_blocks() {
 // more of the definition lines than the block search takes.
 #[test]
 fn database_reports_with_blocks_of_the_preliminary_stage() {
-    let (db, _db_dir) = subject_database("rows");
+    let (_db_dir, db) = mejo_database("losat-bpprelim-db-rows", &[]);
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let (query, _dir) = queries("db", 4);
     let cases: [(&[&str], u32, &str); 3] = [

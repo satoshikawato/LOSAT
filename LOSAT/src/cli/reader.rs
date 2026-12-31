@@ -93,7 +93,7 @@ static RPSTBLASTN: Tool = tool!(
 /// line's run, as SIGPIPE ends NCBI's process there (`Tool::closed_pipe_ends_run`;
 /// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, line RG item T8c round 4), and its build's
 /// posts end it so (`writedb::makeblastdb::Posts`). The other callers of the reader are no such
-/// process (`Diag::ignore_sigpipe`).
+/// process (`Diag::in_a_callers_process`).
 static MAKEBLASTDB: Tool = Tool {
     help_full: Some(include_str!("../writedb/makeblastdb_help_full.txt")),
     closed_pipe_ends_run: true,

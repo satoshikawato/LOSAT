@@ -1192,8 +1192,8 @@ impl std::io::Read for Slow<'_> {
 // of a failed write, never `Ok`, and the writer has the report's first bytes and gets no write
 // after the failed one. After a closed pipe nothing more is read, where the command line ends at
 // once (on Windows a closed pipe is a failed write like any other,
-// `report::ostream::ends_like_sigpipe`); after another failure the run goes on to its end without the report, as NCBI's rpsbproc
-// does, so that its diagnostics are whole.
+// `report::ostream::ends_like_sigpipe`); after another failure the run goes on to its end without
+// the report, as NCBI's rpsbproc does, so that its diagnostics are whole.
 #[test]
 fn a_callers_writer_that_fails_is_an_error_of_the_call() {
     let run_dir = RunDir::new("writer");
@@ -1519,10 +1519,7 @@ fn a_closed_pipe_after_a_failed_report_ends_the_run() {
     };
     let (texts, status) = run("log.txt", Stdio::null());
     assert_eq!(status, Some(3));
-    let (closed, status) = run(
-        "/dev/stdout",
-        Stdio::from(crate::closed_pipe::closed_pipe()),
-    );
+    let (closed, status) = run("/dev/stdout", crate::closed_pipe::closed_pipe());
     assert_eq!(
         String::from_utf8_lossy(&closed),
         String::from_utf8_lossy(

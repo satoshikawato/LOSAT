@@ -187,7 +187,9 @@
 //!   [`run_dustmasker`] and [`run_segmasker`] the maskers of low-complexity regions (nucleotide,
 //!   protein), [`run_windowmasker`] the masker of over-represented nucleotide regions,
 //!   [`run_convert2blastmask`] the converter of lower case masks, [`run_makembindex`] the
-//!   writer of megablast indices and [`run_blast_formatter`] the formatter of BLAST archives: the
+//!   writer of megablast indices, [`run_makeprofiledb`] the builder of databases of profiles,
+//!   [`run_blastdb_aliastool`] the writer of alias files and binary id lists, [`run_blastdbcheck`]
+//!   the check of databases and [`run_blast_formatter`] the formatter of BLAST archives: the
 //!   command line's words, with the caller's reader and writers for its standard streams.
 //!
 //! # Items
@@ -205,6 +207,7 @@
 //!   [`QueryHits`], [`SubjectHits`], [`TableRow`], [`TableRowText`]
 //! - The tools: [`run_makeblastdb`], [`run_blastdbcmd`], [`run_dustmasker`], [`run_segmasker`],
 //!   [`run_windowmasker`], [`run_convert2blastmask`], [`run_makembindex`],
+//!   [`run_makeprofiledb`], [`run_blastdb_aliastool`], [`run_blastdbcheck`],
 //!   [`run_blast_formatter`]
 //! - The failures: [`Error`], [`Failed`]
 //! - The engine's version: [`VERSION`]
@@ -253,8 +256,9 @@ pub use run::{
 pub use search::{validate, Search, API_OWNED};
 pub use strategy::Strategy;
 pub use tools::{
-    run_blast_formatter, run_blastdbcmd, run_convert2blastmask, run_dustmasker, run_makeblastdb,
-    run_makembindex, run_segmasker, run_windowmasker,
+    run_blast_formatter, run_blastdb_aliastool, run_blastdbcheck, run_blastdbcmd,
+    run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_makeprofiledb,
+    run_segmasker, run_windowmasker,
 };
 pub use view::{QueryHits, SubjectHits};
 

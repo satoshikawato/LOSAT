@@ -3,10 +3,12 @@
 //! sequences and `segmasker` those of protein sequences, `windowmasker` masks the over-represented
 //! regions of nucleotide sequences by a counts file, `convert2blastmask` turns the lower case
 //! letters of FASTA input into masking information, `makembindex` writes the megablast index
-//! of a BLAST database or of FASTA input, and `blast_formatter` writes the reports of a BLAST
-//! archive (`-outfmt 11`) again. They take the command line's words,
-//! read the caller's reader where the command line reads its standard input, and write what it
-//! writes, to the caller's writers; none touches the process's standard streams.
+//! of a BLAST database or of FASTA input, `makeprofiledb` builds a database of profiles,
+//! `blastdb_aliastool` writes alias files and binary id lists, `blastdbcheck` checks BLAST
+//! databases, and `blast_formatter` writes the reports of a BLAST archive (`-outfmt 11`) again.
+//! They take the command line's words, read the caller's reader where the command line reads its
+//! standard input, and write what it writes, to the caller's writers; none touches the process's
+//! standard streams.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1360-1363
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1295-1298
@@ -15,6 +17,9 @@
 //! NCBI reference (598d8ae6): c++/src/app/winmasker/main.cpp:39-42
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:259-263
 //! NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/main.cpp:51-54
+//! NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1920-1923
+//! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:704-707
+//! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1555-1559
 //! NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:588-592
 #![warn(missing_docs, unused)]
 
@@ -28,6 +33,7 @@ use crate::blastinput::ncbi_environment::{
     log_file, preparse, special_log_target, ApplicationStart, DiagTarget, Preparsed,
 };
 use crate::cli::Commands;
+use crate::ncbi_app::library::LibraryTool;
 use crate::report::run_files::{OpenFiles, RunFiles, ToolLog};
 use crate::writedb::makeblastdb;
 use crate::writedb::time::LocalTime;
@@ -222,6 +228,82 @@ pub fn run_makembindex(
     };
     let status = crate::makembindex::run_with(&words, input, output, &mut recorded);
     outcome(status, recorded.bytes)
+}
+
+/// Runs `tool` with the words `argv` and gives the result of its exit status and diagnostics
+/// (`outcome`).
+fn run_tool(
+    tool: LibraryTool,
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
+    let mut recorded = Recorded {
+        writer: diagnostics,
+        bytes: Vec::new(),
+    };
+    let status = tool.run(&words, input, output, &mut recorded);
+    outcome(status, recorded.bytes)
+}
+
+/// Runs `makeprofiledb` with the words after the program name, as on the command line: as
+/// [`run_dustmasker`], for a database of profiles (`-dbtype rps` for rpsblast and rpstblastn,
+/// `-dbtype delta` for deltablast) from the PSSM files that the list of `-in` names. `input` is
+/// what the command line reads as standard input (`-in -`, the list), what it writes to standard
+/// output goes to `output`, what it writes to standard error to `diagnostics`, and a failure is an
+/// error whose message is that text without its last newlines. The database's files are written
+/// where the command line writes them.
+pub fn run_makeprofiledb(
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    run_tool(LibraryTool::Makeprofiledb, argv, input, output, diagnostics)
+}
+
+/// Runs `blastdb_aliastool` with the words after the program name, as on the command line: as
+/// [`run_dustmasker`], for the alias file of BLAST databases (`-db`, `-dblist`, `-dblist_file`,
+/// `-num_volumes`) and for the binary forms of GI and sequence id lists. `input` is what the command
+/// line reads as standard input (a list given as `-`), what it writes to standard output
+/// (`-seqid_file_info`) goes to `output`, what it writes to standard error (the `Converted ...`
+/// and `Created ...` lines too) to `diagnostics`, and a failure is an error whose message is that
+/// text without its last newlines. The files are written where the command line writes them.
+pub fn run_blastdb_aliastool(
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    run_tool(
+        LibraryTool::BlastdbAliastool,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
+}
+
+/// Runs `blastdbcheck` with the words after the program name, as on the command line: as
+/// [`run_dustmasker`], for the check of BLAST databases and alias files. It reads no standard
+/// input, so `input` is not read. What the command line writes to standard output (the report)
+/// goes to `output`, what it writes to standard error to `diagnostics`. A database that does not
+/// pass is a failure, as the command line's exit status is not 0 there; the report in `output`
+/// says what is wrong, and the error's message is the text of the diagnostics, which may be empty.
+///
+/// With `-random N`, and with none of `-full`, `-stride`, `-random` and `-ends` (then 200), the
+/// check takes a random sample of each volume's sequences. As in NCBI's tool the clock seeds the
+/// sample, so two calls may check, and report, different sequences.
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:612-617
+pub fn run_blastdbcheck(
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    run_tool(LibraryTool::Blastdbcheck, argv, input, output, diagnostics)
 }
 
 /// Runs `blast_formatter` with the words after the program name, as on the command line: as

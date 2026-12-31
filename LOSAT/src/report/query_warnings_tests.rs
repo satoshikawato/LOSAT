@@ -495,50 +495,41 @@ fn loaded(
     texts: &std::sync::Arc<LoadTexts>,
     subject: u32,
     text: &[u8],
-    (volume, offset, opening): (u32, bool, usize),
+    looks_up: bool,
 ) -> SubjectRead {
     SubjectRead {
         subject,
         text: text.to_vec(),
         load: Some(ReadLoad {
             texts: std::sync::Arc::clone(texts),
-            volume,
-            looks_up: true,
-            offset,
+            looks_up,
             lead: 0,
-            opening,
             scope_utf8: false,
-            cut_refusal: None,
         }),
     }
 }
 
 /// A BLAST XML report that made no `Hit` after its last mark (`DocumentPosts::cut`: its
-/// `Iteration` or a `Hit` threw) loads none of its later subjects: the texts of their loads go
-/// to NCBI's next load that makes the same ask, of whichever subject (NCBI 2.17.0, review 1 of
-/// K4h M2, `q3w.faa` with `PRE_FETCH_SEQS_LIMIT=1`: the offset error at query 3's `Hit`, not
-/// after query 2's post; agent3 probes m2.*): the texts of opening at the next load that looks
-/// a taxid up, a volume's offset error at its next load that looks that taxid up. A text that
-/// no later load asks for is never written, and a run that NCBI's XML stream ends writes no
-/// text after its posts.
+/// `Iteration` or a `Hit` threw) loads none of its later subjects: the texts of their loads, those
+/// of opening the taxonomy database and LOSAT's warning of a short `taxdb.btd`, go to NCBI's next
+/// load that looks a taxid up, of whichever subject (NCBI 2.17.0, review 1 of K4h M2, `q3w.faa`
+/// with `PRE_FETCH_SEQS_LIMIT=1`: at query 3's `Hit`, not after query 2's post; agent3 probes
+/// m2.*). A text that no later load asks for is never written, and a run that NCBI's XML stream
+/// ends writes no text after its posts.
 #[test]
 fn a_cut_report_leaves_its_texts_to_the_next_load_that_asks() {
     let texts = std::sync::Arc::new(LoadTexts::default());
-    // Query 0 reads 5 (the run's first ask: the texts of opening, then volume 0's offset
-    // error) and 6 (volume 1's offset error); query 1 reads 9 (volume 1, the offset taxid)
-    // and 6 again; query 2 reads 7 (volume 0, another taxid).
+    // Query 0 reads 5 (the run's first ask: the texts of opening) and 6 (the last entry's taxid:
+    // the warning); query 1 reads 9 (no taxid) and 6 again; query 2 reads 7.
     let reads: Vec<QueryReads> = vec![
         vec![
-            loaded(&texts, 5, b"O\nE0\n", (0, true, 2)),
-            loaded(&texts, 6, b"E1\n", (1, true, 0)),
+            loaded(&texts, 5, b"O\n", true),
+            loaded(&texts, 6, b"S\n", true),
         ],
-        vec![
-            loaded(&texts, 9, b"", (1, true, 0)),
-            loaded(&texts, 6, b"", (1, true, 0)),
-        ],
-        vec![loaded(&texts, 7, b"", (0, false, 0))],
+        vec![loaded(&texts, 9, b"", false), loaded(&texts, 6, b"", true)],
+        vec![loaded(&texts, 7, b"", true)],
     ];
-    // Query 0 reads 5, then a `Hit` throws: 6's offset error goes to 9's load.
+    // Query 0 reads 5, then a `Hit` throws: 6's warning goes to its next load, past 9's.
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut cursor = ReadCursor::new(&reads).unwrap();
@@ -548,12 +539,12 @@ fn a_cut_report_leaves_its_texts_to_the_next_load_that_asks() {
     assert!(cursor.has_texts(1));
     report.write_all(b"<Q1>").unwrap();
     cursor.subject_read(1, 9, &mut report, &mut sink).unwrap();
+    report.write_all(b"<H9>").unwrap();
     cursor.subject_read(1, 6, &mut report, &mut sink).unwrap();
     report.write_all(b"<H6>").unwrap();
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(text, "O\nE0\n<Q1>E1\n<H6>");
-    // Query 0's `Iteration` throws: its texts of opening and volume 1's offset error go to 9's
-    // load, volume 0's offset error waits for a load that looks its taxid up (7 does not).
+    assert_eq!(text, "O\n<Q1><H9>S\n<H6>");
+    // Query 0's `Iteration` throws: all its texts go to the next load that looks a taxid up.
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut cursor = ReadCursor::new(&reads).unwrap();
@@ -564,16 +555,17 @@ fn a_cut_report_leaves_its_texts_to_the_next_load_that_asks() {
     cursor.subject_read(2, 7, &mut report, &mut sink).unwrap();
     assert!(cursor.unwritten().is_empty());
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(text, "<Q1>O\nE1\n");
-    // A batch modelled after that report: its first read of volume 0 that looks the taxid up
-    // makes volume 0's ask, whose text then counts as its own (cut again, it moves again).
+    assert_eq!(text, "<Q1>O\nS\n");
+    // A batch modelled after such a report: its first read that looks a taxid up takes the texts
+    // before its own, and they then count as its own (cut again, they move again).
     let mut load = reads[0][0].load.clone().unwrap();
-    load.opening = 0;
-    assert_eq!(load.place(b"X\n".to_vec()), b"X\nE0\n");
-    assert_eq!(load.opening, 0);
-    load.left_out(b"X\nE0\n").unwrap();
-    let next = loaded(&texts, 8, b"", (0, true, 0));
-    assert_eq!(next.placed(), b"X\nE0\n");
+    load.left_out(b"O\n");
+    assert_eq!(loaded(&texts, 9, b"", false).placed(), b"");
+    assert_eq!(load.place(b"X\n".to_vec()), b"O\nX\n");
+    assert!(texts.is_empty());
+    load.left_out(b"O\nX\n");
+    let next = loaded(&texts, 8, b"", true);
+    assert_eq!(next.placed(), b"O\nX\n");
     texts.clear();
     // The end of the run: nothing after it.
     let log = Log::default();
@@ -594,20 +586,19 @@ fn a_cut_report_leaves_its_texts_to_the_next_load_that_asks() {
 /// A batch whose prefetch is on, modelled before the report of a batch before it that the
 /// stream cut (a program that models every batch before it writes): its loads' texts are made
 /// where the posts are written (`Posts::loads`), after that report, so the texts that the cut
-/// left go to the prefetch's loads that make their asks, in the order of the loads, after the
-/// batch's reader messages and request posts (NCBI 2.17.0, agent4 m2 probe `*.qm.*.mix.f5`:
-/// the offset error of query 2's prefetch after query 1's `Failed s_BlastXMLAddIteration`).
+/// left go to the prefetch's first load that looks a taxid up, after the batch's reader messages
+/// and request posts (NCBI 2.17.0, agent4 m2 probe `*.qm.*.mix.f5`: a text of query 2's prefetch
+/// after query 1's `Failed s_BlastXMLAddIteration`).
 #[test]
 fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
     let texts = std::sync::Arc::new(LoadTexts::default());
-    // Query 0's batch reads 5 (the texts of opening, then volume 0's offset error) one by one;
-    // query 1's batch prefetches 6 (volume 1, its offset error) and 7 (volume 0, the offset
-    // taxid), whose model gave 7 no text: 5 asked before it.
-    let reads: Vec<QueryReads> = vec![vec![loaded(&texts, 5, b"O\nE0\n", (0, true, 2))]];
+    // Query 0's batch reads 5 (the texts of opening) one by one; query 1's batch prefetches 6 and
+    // 7 (the warning of a short `taxdb.btd`), whose model gave 6 no text: 5 asked before it.
+    let reads: Vec<QueryReads> = vec![vec![loaded(&texts, 5, b"O\n", true)]];
     let mut prefetch = Posts::new();
     prefetch.loads(vec![
-        loaded(&texts, 6, b"E1\n", (1, true, 0)),
-        loaded(&texts, 7, b"", (0, true, 0)),
+        loaded(&texts, 6, b"", true),
+        loaded(&texts, 7, b"S\n", true),
     ]);
     let mut request = Posts::new();
     request.post(crate::report::diag_log::ERROR, b"P1\n".to_vec());
@@ -634,16 +625,16 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
     warnings.before_query(1, &mut report).unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    // The opening at 6, the first load that looks a taxid up; volume 0's offset error at 7.
-    assert_eq!(text, "R1\nP1\nO\nE1\nE0\nW1\n");
+    // The opening at 6, the first load that looks a taxid up; the warning at 7.
+    assert_eq!(text, "R1\nP1\nO\nS\nW1\n");
     // Without a cut, the model's texts.
     let texts = std::sync::Arc::new(LoadTexts::default());
     let mut prefetch = Posts::new();
     prefetch.loads(vec![
-        loaded(&texts, 6, b"E1\n", (1, true, 0)),
-        loaded(&texts, 7, b"", (0, true, 0)),
+        loaded(&texts, 6, b"", true),
+        loaded(&texts, 7, b"S\n", true),
     ]);
-    assert_eq!(prefetch.text(), b"E1\n");
+    assert_eq!(prefetch.text(), b"S\n");
     // A run whose lookups write no text keeps the prefetch's lines as they are.
     let mut plain = Posts::new();
     plain.loads(vec![SubjectRead::of_text(6, b"T\n")]);
@@ -653,30 +644,29 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
 /// The ledger that `LoadTexts::left_before` models for a stopping batch's prefetch is the one
 /// that the writers leave where they have written the reports and posts before it (review 5
 /// of line DBID loadord, M1): a cut report's texts, less what the posts and reads after it take
-/// (the opening at the first load that looks a taxid up, a volume's offset error at its next
-/// load of that taxid); a load of the stop placed from it writes what one placed after the
-/// writers writes.
+/// (those of the taxonomy database at the first load that looks a taxid up, the warning of a
+/// UTF8String header at the next lookup that reads one); a load of the stop placed from it writes
+/// what one placed after the writers writes.
 #[test]
 fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
-    // Query 0's report (cut) reads 5 (the texts of opening, volume 0's offset error) and 6
-    // (volume 1's); query 1's batch prefetches 7 (volume 1, the offset taxid: it takes the
-    // opening and volume 1's error); query 2's report reads 8 (volume 0, another taxid).
+    // Query 0's report (cut) reads 5 (the texts of opening) and 6 (the warning of its header);
+    // query 1's batch prefetches 7 (it takes the opening); query 2's report reads 8.
     let shapes = |texts: &std::sync::Arc<LoadTexts>| {
+        let mut header = loaded(texts, 6, b"U\n", false);
+        let load = header.load.as_mut().unwrap();
+        (load.scope_utf8, load.lead) = (true, 2);
         let reads: Vec<QueryReads> = vec![
-            vec![
-                loaded(texts, 5, b"O\nE0\n", (0, true, 2)),
-                loaded(texts, 6, b"E1\n", (1, true, 0)),
-            ],
+            vec![loaded(texts, 5, b"O\n", true), header],
             Vec::new(),
-            vec![loaded(texts, 8, b"", (0, false, 0))],
+            vec![loaded(texts, 8, b"", true)],
         ];
         let mut prefetch = Posts::new();
-        prefetch.loads(vec![loaded(texts, 7, b"", (1, true, 0))]);
+        prefetch.loads(vec![loaded(texts, 7, b"", true)]);
         (reads, prefetch)
     };
     let pending = |texts: &LoadTexts| {
         let pending = texts.pending.lock().unwrap();
-        (pending.opening.clone(), pending.offsets.clone())
+        (pending.taxonomy.clone(), pending.utf8.clone())
     };
     // The writers: query 0 cut, then query 1's posts, then query 2's report.
     let texts = std::sync::Arc::new(LoadTexts::default());
@@ -703,34 +693,29 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
     warnings.subject_read(2, 8, &mut report).unwrap();
     warnings.before_query(3, &mut report).unwrap();
     drop(warnings);
-    assert_eq!(log.0.lock().unwrap().as_slice(), b"O\nE1\n");
+    assert_eq!(log.0.lock().unwrap().as_slice(), b"O\n");
     let written = pending(&texts);
-    assert_eq!(written, (Vec::new(), vec![(0, b"E0\n".to_vec())]));
+    assert_eq!(written, (Vec::new(), b"U\n".to_vec()));
     // The model of the same, before any of it is written, in a run's own ledger.
     let model = std::sync::Arc::new(LoadTexts::default());
     let (reads, prefetch) = shapes(&model);
     let prefetched = |query: usize| (query == 1).then_some(&prefetch);
-    let left = LoadTexts::left_before(&reads, &|query| query == 0, &prefetched, 3).unwrap();
+    let left = LoadTexts::left_before(&reads, &|query| query == 0, &prefetched, 3);
     assert_eq!(pending(&left), written);
     assert!(pending(&model) == (Vec::new(), Vec::new()) && !left.is_empty());
-    // The stop's load of volume 0 that looks the taxid up writes volume 0's error.
-    let mut stop = loaded(&model, 9, b"", (0, true, 0));
+    // The stop's load whose lookup reads such a header writes the warning, no other does.
+    let mut stop = loaded(&model, 9, b"", true);
     stop.place_left(&left);
-    assert_eq!(stop.text, b"E0\n");
+    assert_eq!(stop.text, b"");
+    stop.load.as_mut().unwrap().scope_utf8 = true;
+    stop.place_left(&left);
+    assert_eq!(stop.text, b"U\n");
     assert!(left.is_empty());
     // Up to query 1 only (a stop in query 1's batch): its prefetch is that batch's own.
-    let left = LoadTexts::left_before(&reads, &|query| query == 0, &prefetched, 1).unwrap();
-    assert_eq!(
-        pending(&left),
-        (
-            b"O\n".to_vec(),
-            vec![(0, b"E0\n".to_vec()), (1, b"E1\n".to_vec())]
-        )
-    );
+    let left = LoadTexts::left_before(&reads, &|query| query == 0, &prefetched, 1);
+    assert_eq!(pending(&left), (b"O\n".to_vec(), b"U\n".to_vec()));
     // No cut: nothing left.
-    assert!(LoadTexts::left_before(&reads, &|_| false, &prefetched, 3)
-        .unwrap()
-        .is_empty());
+    assert!(LoadTexts::left_before(&reads, &|_| false, &prefetched, 3).is_empty());
 }
 
 #[test]
@@ -946,25 +931,6 @@ fn a_html_post_flushes_the_report_first_where_it_goes_to_the_standard_error() {
     assert_eq!((apart, diagnostics), (b"a".to_vec(), b"d".to_vec()));
 }
 
-/// A load that LOSAT's model followed through the slot of the taxonomy cache on a database whose
-/// volume holds the offset error's taxid and another of its slot (`ReadLoad::cut_refusal`) is
-/// LOSAT's refusal where NCBI's XML stream cuts it out: the later loads' texts would follow another
-/// slot. Nothing is left in the ledger.
-#[test]
-fn a_cut_of_a_load_of_the_cache_slot_is_refused() {
-    let texts = std::sync::Arc::new(LoadTexts::default());
-    let mut read = loaded(&texts, 0, b"E0\n", (0, true, 0));
-    read.load.as_mut().unwrap().cut_refusal = Some(std::sync::Arc::from("refused"));
-    let reads = vec![vec![read]];
-    let mut cursor = ReadCursor::in_ledger(&reads, &texts);
-    let error = cursor.cut(0, &mut Vec::new(), &mut Vec::new()).unwrap_err();
-    assert_eq!(error.to_string(), "refused");
-    // LOSAT's refusal, not a failed write (review 1 of item O4b2-5, H2).
-    assert_eq!(CutRefusal::of(&error), Some("refused"));
-    assert_eq!(CutRefusal::of(&io::Error::other("refused")), None);
-    assert!(texts.is_empty());
-}
-
 /// `QueryWarnings::before_query` flushes `report` before the first diagnostic byte emitted by a
 /// `Post::Request` release (matching NCBI's `cerr.tie(&cout)` for both `803.7` posts and strategy
 /// write failures such as `/dev/full`), while leaving `report` unflushed when a request mark
@@ -1055,7 +1021,7 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q"),
         title: b"q",
-        letters: b"MKV",
+        letters: crate::report::archive::bioseq::BioseqLetters::Ascii(b"MKV"),
         protein: true,
         hist: false,
     }];
@@ -1309,4 +1275,22 @@ fn the_kept_messages_are_handed_over_by_query() {
     assert_eq!(told.0, expected);
     kept.truncate(4);
     assert!(kept.get(4).is_empty() && !kept.get(2).is_empty());
+}
+
+// No NCBI counterpart: LOSAT's own naming of the reported subjects by rank.
+#[test]
+fn reads_by_rank_names_the_reported_subjects_and_makes_no_list_without_a_read() {
+    let ordinals = [3, 5];
+    assert!(reads_by_rank(&[], &ordinals).is_empty());
+    assert!(reads_by_rank(&[vec![], vec![]], &ordinals).is_empty());
+    // Subject 4 is not reported: its read is left out.
+    let reads = [
+        vec![],
+        vec![
+            SubjectRead::of_text(5, b"five"),
+            SubjectRead::of_text(4, b"four"),
+        ],
+    ];
+    let by_rank = reads_by_rank(&reads, &ordinals);
+    assert_eq!(by_rank, [vec![], vec![SubjectRead::of_text(1, b"five")]]);
 }

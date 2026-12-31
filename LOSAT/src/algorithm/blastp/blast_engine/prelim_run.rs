@@ -440,6 +440,7 @@ where
                 diag_array_size,
                 total_query_span,
                 prelim_hitlist_size,
+                soft_subjects: x_soft_subjects,
             },
             database,
             subjects,

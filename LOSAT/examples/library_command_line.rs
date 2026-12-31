@@ -11,10 +11,10 @@
 //! `run_to_file` with `-out`, and writes the search's warnings and a failure's message to standard
 //! error, so that a run compares with `losat <program>` with the same arguments
 //! (`tests/db_search_fixtures.py check --library`). `makeblastdb`, `blastdbcmd`, `dustmasker`,
-//! `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` go to
-//! their functions, with the standard streams of this process
-//! (`tests/masker_fixtures.rs`). A failure ends with status 1, whatever the command line's
-//! status for it.
+//! `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`,
+//! `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` go to their functions,
+//! with the standard streams of this process (the tools' fixture tests, `tests/masker_fixtures.rs`
+//! among them). A failure ends with status 1, whatever the command line's status for it.
 //!
 //! A test-only use of the example (`tests/multi_format_diff.py`): `-outfmt` may be given several
 //! times, each value one `(outfmt, writer)` of one `run` call, so that the formats of a call can be
@@ -42,7 +42,7 @@
 //! and, of it, what its reports write to `<out>.<n>.rerun_posts`, each also where it is empty. A
 //! failed call has its error also in `<out>.error`, and `<out>.silent` where the run ended without
 //! a post (`NativeError::silent_end`), an end LOSAT Web's adapter does not have. The records are read as
-//! LOSAT Web's adapter reads them (`read_search_inputs` with what the argv writes of them), and no
+//! LOSAT Web's adapter reads them (`SearchReading` with what the argv writes of them), and no
 //! check of the records for the formats (`run`'s) comes before the call, as the adapter makes none
 //! of the library's.
 
@@ -51,9 +51,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use losat::api::{
-    read_input_file, read_input_records, run, run_blast_formatter, run_blastdbcmd,
-    run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_segmasker,
-    run_to_file, run_windowmasker, validate, Error, Inputs, Program, Role,
+    read_input_file, read_input_records, run, run_blast_formatter, run_blastdb_aliastool,
+    run_blastdbcheck, run_blastdbcmd, run_convert2blastmask, run_dustmasker, run_makeblastdb,
+    run_makembindex, run_makeprofiledb, run_rpsbproc, run_segmasker, run_to_file, run_windowmasker,
+    validate, Error, Inputs, Program, Role,
 };
 
 fn main() -> ExitCode {
@@ -117,7 +118,11 @@ fn search() -> Result<(), Error> {
         "windowmasker" => run_windowmasker,
         "convert2blastmask" => run_convert2blastmask,
         "makembindex" => run_makembindex,
+        "makeprofiledb" => run_makeprofiledb,
+        "blastdb_aliastool" => run_blastdb_aliastool,
+        "blastdbcheck" => run_blastdbcheck,
         "blast_formatter" => run_blast_formatter,
+        "rpsbproc" => run_rpsbproc,
         _ => return search_program(program, words),
     };
     let (mut stdin, mut stdout) = (std::io::stdin(), std::io::stdout());
@@ -391,7 +396,7 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// the argv `words` parsed after it (`try_parse_cli`); psiblast's search as BLASTP's arguments,
 /// BLASTN's repeat filter and a `-subject` search's taxonomy database looked up with the start's
 /// settings (`give_subject_taxdb`), the ids of the records' reading
-/// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`read_search_inputs`,
+/// (`set_id_scope`) of the records `inputs`, read as the adapter reads them (`SearchReading`,
 /// the reader of the argv's own format `own`: the archive where it is 11, the search strategy of
 /// `-export_search_strategy`); then one call, in the run's pool, of the program's entry that the
 /// adapter calls (`run_database` for `-db`, else `run_local_<program>` with the records), whose
@@ -473,14 +478,15 @@ fn web_call(
         strategy: losat::web_adapter::export_search_strategy_of(&command).is_some(),
         unasked_archive: !own_archive,
     };
-    let records = losat::web_adapter::read_search_inputs(
+    let reading = losat::web_adapter::SearchReading::new(
         program,
         &command,
         Some(record_files),
         settings.data_loaders,
-        inputs.query,
-        inputs.subject,
-    )?;
+    );
+    let subject = reading.subject(inputs.subject)?;
+    let query = reading.query(inputs.query);
+    let records = reading.records(query, subject);
     let database = inputs.database;
     let command = call_command(command, &settings, &records)
         .map_err(|error| Error::Search(error_bytes(&error)))?;

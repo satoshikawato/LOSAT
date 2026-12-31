@@ -6,7 +6,7 @@ import type { EnginePrepareHint, StartResult, ValidationResult } from 'losat/por
 import { Coordinator, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
 import { registryName } from '../../src/application/conffile';
-import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, type DraftSource } from '../../src/application/draft';
+import { cannotFollow, noSequenceOf, queryEndBefore, SearchDraft, tooLargeText, type DraftSource } from '../../src/application/draft';
 import { recordTableOf, tableRecord, type RecordTable } from '../../src/domain/dataset';
 import { fastaParser, programById } from '../../src/domain/programs';
 import { InputMemoryError, InputTooLargeError } from '../../src/ports/data';
@@ -61,6 +61,7 @@ function setup(
       registries.push(registry);
       return (await options.validate?.(argv, registry, strategy)) ?? { ok: true, dataLoaders: true, parseDeflines: false };
     },
+    strategyInputs: fake.strategyInputs.bind(fake),
     prepare: (hint: EnginePrepareHint) => void prepared.push(hint),
   };
   const dropped: string[] = [];
@@ -178,8 +179,9 @@ describe('SearchDraft inputs', () => {
     draft.addFiles('query', [file('q.fa', '>a\nACGT\n')]);
     draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
     await draft.idle();
-    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', tooLarge: true, error: `${SAID} Split it into smaller files.` });
-    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, error: `${SAID} Make a BLAST database of it to search it.` });
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'failed', tooLarge: true, error: SAID });
+    expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, error: SAID });
+    expect(tooLargeText(draft.state.get(), 'subject', sourceOf(draft, 'subject'))).toBe(`${SAID} Make a BLAST database of it to search it.`);
     expect(await draft.submit()).toEqual({ ok: false, message: `Query (file q.fa): ${SAID} Split it into smaller files.` });
     draft.setProgram('blastp');
     await draft.idle();
@@ -913,6 +915,89 @@ describe('SearchDraft inputs', () => {
       release();
       await draft.idle();
       expect(inflight).toEqual(['subject|false', 'query|true', 'subject|true']);
+    });
+
+    it('keeps a region while -parse_deflines, set or cleared, reads its record again, also by a change of the program', async () => {
+      const { draft, requests } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      draft.setPaste('query', '>q1\nACGTACGTAC\n');
+      draft.addFiles('subject', [file('s.fa', '>s1\nACGTACGTACGTACGT\n>s1\nACGTACGTAC\n')]);
+      await draft.idle();
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], false);
+      await draft.idle();
+      const revision = sourceOf(draft, 'query').base!.revisionId;
+      // The option is typed first: the region is set on the table that its check then drops.
+      draft.setExtra('-parse_deflines');
+      draft.setRegion('query', { start: '2', stop: '8' });
+      draft.setRegion('subject', { start: '3', stop: '9' });
+      const both = [['-query_loc', '2-8'], ['-subject_loc', '3-9']];
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(true);
+      expect(sourceOf(draft, 'query').base!.revisionId).not.toBe(revision);
+      expect(draft.parameters()).toEqual(both);
+      // TBLASTX reads the same kind and has no -parse_deflines in its options.
+      draft.setProgram('tblastx');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(false);
+      expect(draft.parameters()).toEqual(both);
+      draft.setProgram('blastn');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(true);
+      expect(draft.parameters()).toEqual(both);
+      expect(await draft.submit()).toMatchObject({ ok: true });
+      expect(requests[0]![0]!.parameters).toEqual(both);
+      // The other record of the file, of the same ID, and a text pasted anew with the same first line, have no region.
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], true);
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [1], false);
+      draft.setPaste('query', '>q1\nTTTTTTTTTT\n');
+      await draft.idle();
+      expect([draft.region('query'), draft.region('subject')]).toEqual([undefined, undefined]);
+    });
+
+    it('says that Save settings leaves a region out while its record is read again', async () => {
+      const { draft, data } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      draft.setPaste('query', '>q1\nACGTACGTAC\n');
+      draft.addFiles('subject', [file('s.fa', '>s1\nACGTACGTACGTACGT\n>s1\nACGTACGTAC\n')]);
+      await draft.idle();
+      const subject = sourceOf(draft, 'subject').key;
+      draft.setIncluded('subject', subject, [1], false);
+      draft.setRegion('subject', { start: '1', stop: '4' });
+      draft.setIncluded('subject', subject, [1], true);
+      draft.setIncluded('subject', subject, [0], false);
+      draft.setRegion('query', { start: '2', stop: '8' });
+      draft.setRegion('subject', { start: '3', stop: '9' });
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual([]);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const indexSource = data.indexSource.bind(data);
+      data.indexSource = async (sourceId, reader) => {
+        await gate;
+        return indexSource(sourceId, reader);
+      };
+      draft.setExtra('-parse_deflines');
+      await until(() => sourceOf(draft, 'subject').status === 'indexing');
+      expect(draft.settings().options).toEqual(['-parse_deflines']);
+      // Of the file, the region of the record that is left out is not named.
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query is still being read)', '-subject_loc 3-9 (the subject is still being read)']);
+      release();
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual([]);
+      expect(draft.settings().options).toEqual(expect.arrayContaining(['-query_loc', '2-8', '-subject_loc', '3-9']));
+      // A reading that fails has no record either; with another input that gives a record, the region is not in force.
+      data.indexSource = async (sourceId, reader) => {
+        if (sourceId === sourceOf(draft, 'query').sourceId || sourceId === sourceOf(draft, 'subject').sourceId) throw new Error('changed on the disk');
+        return indexSource(sourceId, reader);
+      };
+      draft.setExtra('');
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query could not be read)', '-subject_loc 3-9 (the subject could not be read)']);
+      draft.addFiles('subject', [file('t.fa', '>t1\nACGTACGTAC\n')]);
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query could not be read)']);
     });
 
     it('keeps parseDeflines and triggers no rescan when a mid-edit argv fails to parse (Finding 3)', async () => {
@@ -2411,7 +2496,9 @@ describe('SearchDraft submit', () => {
     await draft.idle();
     expect(given.at(-1)).toEqual([undefined, { name: 's.asn', file: chosen }]);
     expect((await draft.submit()).ok).toBe(true);
-    expect(requests.at(-1)![0]!.strategy).toBe(chosen);
+    // The run reads the page's copy, whatever happens to the file on the disk.
+    const copy = requests.at(-1)![0]!.strategy!;
+    expect([copy === chosen, copy.name, await copy.text()]).toEqual([false, 'saved.asn', 'Blast4-request']);
     // `-` is the command line's standard input: it names no file.
     draft.setExtra('-import_search_strategy -');
     await draft.idle();
@@ -2815,8 +2902,9 @@ describe('SearchDraft submit', () => {
     draft.setPaste('subject', '>s\nACGT\n');
     await draft.idle();
     const query = `${SAID} Split it into smaller files.`;
-    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', check: { state: 'error', message: query, tooLarge: true } });
-    expect(sourceOf(draft, 'subject').check).toEqual({ state: 'error', message: `${SAID} Make a BLAST database of it to search it.`, tooLarge: true });
+    expect(sourceOf(draft, 'query')).toMatchObject({ status: 'ready', check: { state: 'error', message: SAID, tooLarge: true } });
+    expect(sourceOf(draft, 'subject').check).toEqual({ state: 'error', message: SAID, tooLarge: true });
+    expect(tooLargeText(draft.state.get(), 'subject', sourceOf(draft, 'subject'))).toBe(`${SAID} Make a BLAST database of it to search it.`);
     expect(draft.readiness()).toBe('Query (pasted) is too large to search as FASTA.');
     expect(await draft.submit()).toEqual({ ok: false, message: `Query (pasted): ${query}` });
     expect(requests).toEqual([]);
@@ -2853,8 +2941,9 @@ describe('SearchDraft submit', () => {
     expect(sourceOf(draft, 'subject')).toMatchObject({
       status: 'failed',
       tooLarge: true,
-      error: 'This input needs more memory than the browser can give. Make a BLAST database of it to search it.',
+      error: 'This input needs more memory than the browser can give.',
     });
+    expect(tooLargeText(draft.state.get(), 'subject', sourceOf(draft, 'subject'))).toMatch(/give\. Make a BLAST database of it to search it\.$/);
     // One that is no FASTA is told what it is, not what to do with a FASTA file.
     expect(sourceOf(draft, 'query')).toMatchObject({
       status: 'failed',

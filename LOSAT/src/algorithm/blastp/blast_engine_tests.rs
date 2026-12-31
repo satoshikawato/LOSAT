@@ -394,7 +394,7 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
             // item T4b-f).
             write_pairwise_prologs(
                 &resolved,
-                BlastpSubjectSource::Fasta(&[]),
+                BlastpSubjectSource::Fasta(SubjectSet::none().subjects()),
                 "",
                 &mut outputs,
                 true,
@@ -402,7 +402,7 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
             .expect("the prolog");
             write_reports_without_queries(
                 &resolved,
-                BlastpSubjectSource::Fasta(&[]),
+                BlastpSubjectSource::Fasta(SubjectSet::none().subjects()),
                 "",
                 &mut outputs,
             )

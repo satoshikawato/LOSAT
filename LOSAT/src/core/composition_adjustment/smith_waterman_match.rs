@@ -245,9 +245,8 @@ pub(crate) fn redo_one_match_smith_waterman_from<'seq>(
         let range = (callbacks.get_range)(
             matching_seq,
             &window.subject_range,
-            &query_info.seq,
+            query_info,
             &window.query_range,
-            query_info.words.as_deref(),
             window_align,
             near_identical,
             true,
@@ -524,7 +523,7 @@ pub(crate) enum SwHeapAnswer {
 /// one before it where the window was not adjusted), the composition p-value and lambda ratio of
 /// the last adjustment, and the alignments of the windows before it. About 3.2 KB (the matrix's
 /// 28 x 28 scores); its holder decides how long it keeps it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) struct SwMatchResume {
     window: usize,
     end: SwEnd,

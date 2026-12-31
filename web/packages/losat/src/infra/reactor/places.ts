@@ -1,5 +1,5 @@
-// How many inflations (inflater.ts) and scans (scanner.ts) run at once: each holds an instance of the engine, and a tab of
-// Chromium has address space for about 124.
+// How many inflations (inflater.ts), scans (scanner.ts) and checks (worker-checker.ts) run at once: each holds an instance of
+// the engine, and a tab of Chromium has address space for about 124. Also the turn in which workers start (worker-start.ts).
 
 /** A number of places, taken in the order of asking: who asks when none is free waits for one. */
 export class Places {
@@ -14,21 +14,34 @@ export class Places {
    */
   async take(signal?: AbortSignal): Promise<() => void> {
     signal?.throwIfAborted();
-    if (this.free > 0) this.free--;
-    else await this.turn(signal);
+    const free = this.takeFree();
+    if (free !== undefined) return free;
+    await this.turn(signal);
+    const leave = this.taken();
+    if (signal?.aborted === true) {
+      leave();
+      signal.throwIfAborted();
+    }
+    return leave;
+  }
+
+  /** Takes a place that is free now, without waiting: the function that leaves it, or undefined when none is free. */
+  takeFree(): (() => void) | undefined {
+    if (this.free === 0) return undefined;
+    this.free--;
+    return this.taken();
+  }
+
+  /** The function that leaves a place that was just taken. */
+  private taken(): () => void {
     let held = true;
-    const leave = () => {
+    return () => {
       if (!held) return;
       held = false;
       const next = this.waiting.shift();
       if (next === undefined) this.free++;
       else next();
     };
-    if (signal?.aborted === true) {
-      leave();
-      signal.throwIfAborted();
-    }
-    return leave;
   }
 
   /** Settles when a place is handed over; rejects, out of the queue, when `signal` is given first. */

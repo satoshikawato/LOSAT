@@ -32,7 +32,7 @@ function makeRecordingEngine() {
   const engine = {
     describe: fake.describe.bind(fake),
     validate: fake.validate.bind(fake),
-    prepare: () => undefined,
+    strategyInputs: () => Promise.reject(new Error('no strategy file')), prepare: () => undefined,
     describeTool: fake.describeTool.bind(fake),
     validateTool: fake.validateTool.bind(fake),
     start: (argv: readonly string[]): Promise<StartResult> => {

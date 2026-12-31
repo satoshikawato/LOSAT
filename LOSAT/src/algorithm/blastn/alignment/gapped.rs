@@ -880,7 +880,7 @@ pub struct GapAlignScratch {
     x_spare_ops: Vec<Vec<GapEditOp>>,
     // No NCBI counterpart: the rows of the score-only packed-nucleotide kernel
     // (`utils/x_xdrop_ntso.rs`, LOSAT_X_DPNTSO), NCBI's `dp_mem` as bytes. Reuse only.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     x_ntso: crate::utils::x_xdrop_ntso::NtSoRows,
 }
 
@@ -911,7 +911,7 @@ impl GapAlignScratch {
             trace_offsets,
             trace_rows_used: 0,
             x_spare_ops: Vec::new(),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             x_ntso: crate::utils::x_xdrop_ntso::NtSoRows::new(),
         }
     }
@@ -1724,7 +1724,7 @@ fn blast_align_packed_nucl_with_scratch(
     // (`utils/x_xdrop_ntso.rs`): the blocks of the 8-bit kernel below without its per-call
     // and per-row setup. A call it cannot hold (`holds` is false, or None) runs the dispatch
     // below. `holds` comes first: some gap costs refuse every call of a search.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     if crate::utils::x_xdrop_ntso::holds(gap_open, gap_extend, x_drop, score_matrix[0])
         && query_len != 0
         && subject_len != 0

@@ -11,6 +11,7 @@ use crate::algorithm::tblastx::hit_collector::HitCollector;
 use crate::algorithm::tblastx::subjects::{SubjectSetNumbers, Subjects, SubjectsUnreadable};
 use crate::blastinput::report_counts::ReportCounts;
 use crate::report::diag_log::Posts;
+use crate::report::subject_titles::SubjectTitles;
 use crate::report::tabular::SubjectFetch;
 use std::sync::Arc;
 
@@ -1395,7 +1396,7 @@ fn open_search_database(
     // (`TblastxDatabase::open`).
     let database = match args.database_name() {
         Some(name) => {
-            let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
+            let keeps_scope = crate::report::db_subject::FormatThrow::first_keeps_scope(
                 outputs.formats.first().map(|format| format.outfmt),
             );
             // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-194
@@ -1419,7 +1420,6 @@ fn open_search_database(
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,
-                separate_xml2,
                 crate::report::db_subject::FormatThrow::record_keeps_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
@@ -1850,16 +1850,16 @@ fn search_database(
     args.html_links = html_links;
     let database = open_search_database(&mut args, list.as_ref(), &settings, outputs, &mut *held)?
         .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let searched = search(
-        args,
-        query_records,
-        query_end.reading(),
-        query_range,
-        SubjectSource::Database(&database),
-        outputs,
-    );
-    held.give_back(database);
-    searched
+    held.search_opened(database, |database| {
+        search(
+            args,
+            query_records,
+            query_end.reading(),
+            query_range,
+            SubjectSource::Database(database),
+            outputs,
+        )
+    })
 }
 
 /// Each requested format as NCBI parses `-outfmt` before its option handlers run, and LOSAT's
@@ -2962,15 +2962,7 @@ fn write_tblastx_outputs(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
     // The outfmt 0 descriptions and headings are made from the subjects' title bytes
     // (`report::defline::generate_defline`), by subject index, as BLASTN's.
-    let subject_titles: Vec<Arc<[u8]>> = if output_formats.iter().any(|format| format.is_pairwise())
-    {
-        run.subjects
-            .iter()
-            .map(|subject| Arc::from(subject.title.as_slice()))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let subject_titles = SubjectTitles::Records(run.subjects);
     // The pairwise formats (outfmt 0 to 4): their refusals before any format of the call is
     // written (`anchored::refuse_pairwise_reports`: the description lines', and the query-anchored
     // formats' of line RG T3c), each such format's (`FormatRefusal`,
@@ -3096,7 +3088,7 @@ fn write_tblastx_outputs(
                 },
                 (
                     &rows,
-                    &subject_titles,
+                    subject_titles,
                     &database.reported.parsed,
                     Some(loads),
                 ),
@@ -3343,7 +3335,7 @@ fn write_tblastx_outputs(
                             &config,
                             &queries,
                             range,
-                            &subject_titles,
+                            subject_titles,
                             found,
                             &pairwise_report,
                             run.database.map(|database| database.pairwise),
@@ -5813,10 +5805,6 @@ fn run_batch_loop(
                     // report with `nident` reads above). NCBI looks the taxonomy up only where it
                     // fetches a subject: in such a report, or in the prefetch of a batch with
                     // Seq-aligns (one without them loads no id, `BlastFormatter_PreFetchSequenceData`).
-                    // The run's refusal of NCBI's taxonomy cache (`shared::TaxdbRun::cache_collision`)
-                    // is asked only there, in the batch that fetches: after the reports of the
-                    // batches before (the end of this block, `prefetch_failed!`,
-                    // `BatchReports::write_before_refusal`).
                     // The reports load the batch's subjects one by one where its prefetch is off or
                     // fails at a subject whose lookup throws on the id (the one answer,
                     // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts,

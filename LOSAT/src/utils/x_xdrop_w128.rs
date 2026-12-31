@@ -276,7 +276,8 @@ mod ext {
     pub unsafe fn adds_u8(a: V, b: V) -> V {
         vqaddq_u8(a, b)
     }
-    /// Any bit set.
+    /// Any bit set (`umaxv`; the per-block test of the register-pair kernels is `x_xdrop_neon2::any`,
+    /// with `umaxp`).
     #[inline(always)]
     pub unsafe fn any(v: V) -> bool {
         vmaxvq_u32(vreinterpretq_u32_u8(v)) != 0

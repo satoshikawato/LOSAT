@@ -14,7 +14,8 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:637-669
 
-use super::super::alignment::{stats_from_edit_ops, ContextQuery};
+use super::super::alignment::greedy::FENCE_SENTRY;
+use super::super::alignment::{stats_from_edit_ops, x_fence, ContextQuery};
 use super::super::hsp::{adjust_blastn_offsets, BlastnHsp};
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
 use super::super::tracing as blastn_trace;
@@ -805,7 +806,8 @@ pub fn blast_hsp_test_identity_and_length(
     let s_offset = hit.internal_s_offset_0;
 
     let (matches, mismatches, gap_opens, align_length) = if let Some(ref ops) = hit.gap_info {
-        let (matches, mismatches, gap_opens, _) =
+        // The HSP lies in both buffers: its alignment read slices of them.
+        let (matches, mismatches, gap_opens, _gap_letters) =
             stats_from_edit_ops(q_seq, s_seq, q_offset, s_offset, ops);
         let align_length = ops.iter().map(|op| op.num() as usize).sum();
         (matches, mismatches, gap_opens, align_length)
@@ -851,6 +853,11 @@ pub fn blast_hsp_test_identity_and_length(
 /// computes no e-value or bit score here: both come after the final purge, in
 /// `s_HSPListPostTracebackUpdate` (blast_traceback.c:199-253; LOSAT's
 /// `traceback_finish::traceback_final_list`).
+///
+/// No NCBI counterpart: where a fence of a subject decoded in ranges stops the extension over
+/// identical letters at an end of the HSP, the fence is counted (`x_fence::x_fence_met`), also when
+/// the HSP is then deleted: the letters behind it could have extended the HSP. The HSP is NCBI's on
+/// the same letters; the caller decides whether the fence counts (`TracebackCtx::x_walk_fenced`).
 pub fn reevaluate_hsp_with_ambiguities_gapped(
     hit: &mut BlastnHsp,
     query: ContextQuery<'_>,
@@ -1088,6 +1095,10 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                 sp -= 1;
                 ext += 1;
             } else {
+                // No NCBI counterpart: the fence, not the query's letter, ends the extension.
+                if s_seq[s_prev] == FENCE_SENTRY && q_seq[q_prev] < 4 {
+                    x_fence::x_fence_met();
+                }
                 break;
             }
         }
@@ -1112,6 +1123,10 @@ pub fn reevaluate_hsp_with_ambiguities_gapped(
                 sp += 1;
                 ext += 1;
             } else {
+                // No NCBI counterpart: as at the start.
+                if s_seq[sp] == FENCE_SENTRY {
+                    x_fence::x_fence_met();
+                }
                 break;
             }
         }

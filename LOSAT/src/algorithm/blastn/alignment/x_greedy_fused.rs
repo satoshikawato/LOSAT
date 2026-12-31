@@ -58,7 +58,8 @@
 //!   are C's where `Int4` holds them (`score_limit`). `xdrop_score` is the reference's
 //!   `((raw as f64) / (match_cost as f64 / 2.0)).ceil() as i32`, except for `match_cost == 2`
 //!   (megablast's reward 1, doubled by `BLAST_AffineGreedyAlign`, and reward 2): the divisor is
-//!   then 1.0, and `raw`, which is an extent less the X-drop, is itself exact in `f64` and `i32`.
+//!   then 1.0, and `raw`, which passes the largest extent kept so far by two distance costs
+//!   (`op_cost`) at most, is itself exact in `f64` and `i32`.
 //! - The same exits, with the same values in the outputs: converged -> `best_dist`; past
 //!   `max_dist` -> -1; a fence at the stop byte of a slide -> `fence_hit` and 0, at once (the cell
 //!   of that diagonal and the seed are not written, as in C). The outputs `seq1_align_len`,

@@ -68,6 +68,10 @@ pub const STREAM_SUBJECT_SCORES: u32 = 15;
 /// the column), then the field's next values. A frame is at most `CHUNK` bytes, but a frame of IDs
 /// that holds one ID alone may be longer. Line WPUB-DB-READ, item WPUB-DBREAD-COLS, 2026-12-22.
 pub const STREAM_RECORD_COLUMNS: u32 = 16;
+/// The sequences of a search strategy file (`losat_web2_strategy`; docs/web/abi_v2.md §4, §5,
+/// version 25) as FASTA: every `emit` is one frame, the role (`0` query, `1` subject; unsigned
+/// 32-bit little-endian), then the next bytes of that input, one or more.
+pub const STREAM_STRATEGY_INPUTS: u32 = 17;
 /// The frame kinds of `STREAM_TOOL_FILES`.
 pub const FRAME_BEGIN: u32 = 0;
 pub const FRAME_BYTES: u32 = 1;

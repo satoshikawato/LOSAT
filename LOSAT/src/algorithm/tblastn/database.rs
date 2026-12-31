@@ -2260,7 +2260,9 @@ pub(super) fn reported_subjects(
                 // Outfmt 0 to 4 and the tables that print the search's identities without rows
                 // (`HolderTables::search_identities`) count them again on the holder's letters
                 // (`recounted`), as NCBI counts them on the letters of the Bioseq it writes; so do
-                // the library's records, which are then the same beside every report.
+                // the library's records, which are then the same beside every report that reads the
+                // subject's sequence. Beside the others (outfmt 8, 9, 11 and 12, `6 qseqid evalue`)
+                // no record is read, and they keep the counts on the subject's own letters.
                 let recounts =
                     shown.pairwise || shown.holder_tables.search_identities || reading.records;
                 // The reports that list the subject, read only where the call's reports are of

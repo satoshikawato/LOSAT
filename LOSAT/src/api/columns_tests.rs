@@ -380,7 +380,8 @@ fn a_tab_of_a_query_shown_as_the_subject_moves_no_value() {
 }
 
 /// BLASTN writes the letters of a caller's record as they are, a tab too, in `btop`; the batch is
-/// that of a search without columns, and the columns beside `btop` keep their values.
+/// that of a search without columns, and the columns beside `btop` keep their values. (Megablast's
+/// alignment ends at the tab.)
 #[test]
 fn a_tab_among_the_letters_moves_no_value() {
     let mut state = 1u32;
@@ -394,7 +395,7 @@ fn a_tab_among_the_letters_moves_no_value() {
     tabbed[150] = b'\t';
     let query = [FastaRecord::new("Query_1", b"q", &tabbed)];
     let subject = [FastaRecord::new("Subject_1", b"s\t1 title", &letters)];
-    let search = validate(Program::Blastn, &[]).unwrap();
+    let search = validate(Program::Blastn, &["-task", "blastn"]).unwrap();
     let inputs = Inputs::new(&query, &subject);
     let plain: Vec<_> = run_batches(&search, inputs)
         .unwrap()

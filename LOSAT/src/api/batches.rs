@@ -635,7 +635,8 @@ impl Batches<'_> {
     ///   copies of one record.
     /// - Two inputs that only a caller can make fail a batch: a taxonomy database whose super
     ///   kingdom holds a tab, where two columns may show it, and a query record with a tab in its id
-    ///   beside a database title with a character that is not printable, where a column shows the id.
+    ///   beside a database title with a character that is not printable, where a column shows the id
+    ///   or `sallseqid` or `sallacc` is asked for.
     ///
     /// `sscinames` and `scomnames` have an entry for each taxid, `N/A` where it has no name, as
     /// the report has with `staxids` beside them. A subject that the report cannot look up has the

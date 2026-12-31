@@ -214,10 +214,12 @@ fn with_columns(
     all
 }
 
-/// The identities of TBLASTN's records are the same beside every report: those on the letters of
-/// the sequence that the reports show for an id that two database sequences share.
+/// The identities of TBLASTN's records are the same beside every report that reads the subject's
+/// sequence: those on the letters of the sequence that the reports show for an id that two database
+/// sequences share. Beside a report that reads nothing of the subject they are those on the
+/// subject's own letters.
 #[test]
-fn the_records_identities_are_those_of_every_format() {
+fn the_records_identities_are_those_of_the_shown_sequence() {
     let query = std::fs::read(engine_tests("db_search/kb12i/pq6_ab.faa")).unwrap();
     let database = engine_tests("db_search/kb12i/nv6");
     let search = validate(Program::Tblastn, &["-evalue", "1e-5"]).unwrap();
@@ -229,23 +231,20 @@ fn the_records_identities_are_those_of_every_format() {
     };
     let default = counts("6");
     assert!(default.contains(&5), "{default:?}");
-    for outfmt in [
-        "6 qseqid evalue",
-        "6 qseqid btop",
-        "6 std btop",
-        "0",
-        "5",
-        "11",
-    ] {
+    for outfmt in ["6 qseqid btop", "6 std btop", "6 qseqid slen", "0", "5"] {
         assert_eq!(counts(outfmt), default, "{outfmt}");
     }
+    let own = counts("6 qseqid evalue");
+    assert!(own.contains(&72) && !own.contains(&5), "{own:?}");
+    assert_eq!(counts("11"), own);
 }
 
 /// The columns change no record of a batch, and no search is refused for them that is taken
 /// without them: titles that a second report would read again (`tchar/tc_n`, row
 /// `db.tchar.blastn.6t`), database sequences that share an id, whose identities the report counts
 /// on the letters of the first (`kb12i/nv6`, row `db.kb12i.tblastn.nv6.ab.f6s`), and HSPs of the
-/// length 0 (rows `db.x2g.bx.s1.subj.6i` and `.s1w.subj.6d`).
+/// length 0 (rows `db.x2g.bx.s1.subj.6i` and `.s1w.subj.6d`). In the last search the report with
+/// `qcovs` fails, as NCBI's (row `db.x2g.bx.s1w.subj.7c`), and so does the batch.
 #[test]
 fn columns_change_no_batch() {
     let ungapped = [
@@ -297,7 +296,12 @@ fn columns_change_no_batch() {
             (_, Err(db)) => Err(&**db),
             _ => unreachable!(),
         };
-        check_report_columns(program, query, subject, None, options);
+        let no_coverage = query.ends_with("x2g_s1w_q.fna");
+        let every: Vec<&str> = REPORT_COLUMNS
+            .split_whitespace()
+            .filter(|name| !no_coverage || *name != "qcovs")
+            .collect();
+        check_columns(&every, program, query, subject, None, options);
         for names in [
             &["stitle"][..],
             &["sseqid"],
@@ -305,6 +309,17 @@ fn columns_change_no_batch() {
             &["qcovs", "qcovhsp"],
             &["stitle", "sallseqid", "btop"],
         ] {
+            if no_coverage && names.contains(&"qcovs") {
+                let search = validate(program, options).unwrap();
+                let [query, subject] = [query, subject.unwrap()].map(|p| std::fs::read(p).unwrap());
+                let (query, subject) = read_inputs(&search, &query, &subject).unwrap();
+                let mut batches = run_batches(&search, Inputs::new(&query, &subject))
+                    .unwrap()
+                    .with_columns(Columns::parse(names).unwrap());
+                let error = batches.next().unwrap().unwrap_err().to_string();
+                assert!(error.contains("Row is empty"), "{error}");
+                continue;
+            }
             let (report, _) = check_columns(names, program, query, subject, None, options);
             assert!(!report.is_empty(), "{program}");
         }

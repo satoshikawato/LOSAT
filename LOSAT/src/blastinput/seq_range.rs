@@ -147,9 +147,7 @@ pub enum RecordInterval {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:433-460
 /// The parser leaves `to > from`, so the range error cannot occur; a strategy's range
 /// (`-import_search_strategy`) may lack its start or its end (`kEmptyRange`'s), and one whose end
-/// comes before its start is refused at the import. An end of 0 is the first letter, which only a
-/// strategy's range can have; NCBI takes it for a missing end, and so reads a saved range of 1-2 as
-/// the whole record (`PD-LOSAT-NCBI-DEFECTS` exception #2626). A start equal
+/// comes before its start is refused at the import. A start equal
 /// to the record's length passes the check and gives the interval `[seqlen, seqlen-1]`.
 pub fn record_interval(range: &SequenceRange, length: usize) -> RecordInterval {
     let from = if range.from == SequenceRange::EMPTY_FROM {
@@ -158,18 +156,26 @@ pub fn record_interval(range: &SequenceRange, length: usize) -> RecordInterval {
         range.from
     };
     let to = if range.to == SequenceRange::EMPTY_TO {
-        usize::MAX
+        0
     } else {
         range.to
     };
-    if from > length {
+    let range = &SequenceRange {
+        from,
+        to: if to == 0 { usize::MAX } else { to },
+    };
+    if range.from > length {
         RecordInterval::PastEnd
-    } else if from == length {
+    } else if range.from == length {
         RecordInterval::Empty
     } else {
         RecordInterval::Letters {
-            from,
-            to: to.min(length - 1),
+            from: range.from,
+            to: if range.to < length {
+                range.to
+            } else {
+                length - 1
+            },
         }
     }
 }

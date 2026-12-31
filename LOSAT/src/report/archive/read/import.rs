@@ -1105,8 +1105,10 @@ impl Start {
     /// of `CQueryOptionsArgs`: `None` when the command line gives `-query_loc` (its
     /// `ExtractAlgorithmOptions` sets the range again) or the strategy has none. A range without
     /// a start or an end keeps `kEmptyRange`'s bound, which `record_interval` reads as NCBI's
-    /// reader does; a range whose end comes before its start (NCBI's error at the first query,
-    /// or the letters from the start on where the end is the first letter) is refused.
+    /// reader does. A range of one letter or of none is refused (NCBI's error at the first query,
+    /// or, for an end at the first letter, a search from the start on): a run saves one where the
+    /// first query ends at the start of its `-query_loc`, or one letter before it, and the range
+    /// that its other queries were searched in is then not in the file.
     fn query_range(
         &self,
         given: Option<&std::ffi::OsStr>,
@@ -1124,9 +1126,10 @@ impl Start {
         } else {
             range.from
         };
-        if range.to_open <= start {
+        if range.to_open.saturating_sub(start) < 2 {
             return Err(unported(
-                "a search strategy whose query range ends before its start",
+                "a search strategy whose saved query range has fewer than two letters, without \
+                 -query_loc,",
                 program,
             ));
         }

@@ -16,7 +16,7 @@
 //! blastn runs are compared without the CL tag of their `@PG` line, which holds the program's
 //! own command line (NCBI's is removed from the frozen bytes, `F/f2/tools/freeze_b3.py`).
 //! The rows of a strategy with a query range (`I.*.qloc.alone`, `.f5`, `.f11`) hold NCBI's run with
-//! that range as `-query_loc` beside the strategy (the table's header says why).
+//! that range as `-query_loc` beside the strategy (the note above those rows says why).
 //! A row with `{out}` (`O.*.out*`) writes its report to a file of `-out` and compares that file:
 //! whether an error leaves it, and what it holds. A row with `{log}` (`E.*.log`) writes the run's
 //! messages to a file of `-logfile` and compares that file in place of the standard error, which
@@ -691,17 +691,26 @@ fn a_saved_query_range_is_searched_to_its_last_letter() {
     let write = |file: &str, start, end| {
         std::fs::write(strategy, with_query_range(file, start, end)).expect("write the strategy")
     };
-    // The queries have 480 and 90 letters (blastn), 140 and 45 (blastp, tblastn).
-    for file in ["blastn.sub_qloc.ss", "blastp.qloc.ss", "tblastn.qloc.ss"] {
-        for (start, end, query_loc) in [
+    // The queries have 480 and 90 letters (blastn), 140 and 45 (blastp, tblastn). BLASTX and
+    // TBLASTX get the two ranges that hold codons; the others are the same code.
+    for file in [
+        "blastn.sub_qloc.ss",
+        "blastp.qloc.ss",
+        "tblastn.qloc.ss",
+        "blastx.qloc.ss",
+        "tblastx.qloc.ss",
+    ] {
+        let translated = file.starts_with("blastx") || file.starts_with("tblastx");
+        let ranges = [
             (Some(9), Some(99), "10-100"),
+            (None, Some(99), "1-100"),
             (Some(0), Some(1), "1-2"),
             (Some(9), Some(10), "10-11"),
             (Some(9), Some(479), "10-480"),
             (Some(9), Some(5999), "10-6000"),
             (Some(9), None, "10-480"),
-            (None, Some(99), "1-100"),
-        ] {
+        ];
+        for &(start, end, query_loc) in &ranges[..if translated { 2 } else { ranges.len() }] {
             write(file, start, end);
             // `qlen`, the range's length, where the range has both ends.
             let table = (start.is_some() && end.is_some()).then_some("6 std qlen");
@@ -713,18 +722,18 @@ fn a_saved_query_range_is_searched_to_its_last_letter() {
                 assert_eq!(own, given, "{context}");
             }
         }
-        // A range of one letter, which `-query_loc` refuses: a run saves it where the range starts
-        // at the first query's last letter. The archive of the import holds the range searched.
-        for at in [0, 9] {
-            write(file, Some(at), Some(at));
-            let own = import(file, &["-outfmt", "11"]);
-            let archive = String::from_utf8_lossy(&own.stdout).into_owned();
-            for name in ["RequiredStart", "RequiredEnd"] {
-                let value = format!("name \"{name}\",\n          value integer {at}\n");
-                assert!(archive.contains(&value), "{file} {at} {name}: {own:?}");
-            }
-        }
-        for (start, end) in [(Some(49), Some(19)), (Some(9), Some(0)), (None, Some(-1))] {
+        // One letter or none: a run of `-query_loc 100-200` (101-200) whose first query has 100
+        // letters saves 99 and 99 (100 and 99), and its longer queries were searched to 200.
+        for (start, end) in [
+            (Some(99), Some(99)),
+            (Some(100), Some(99)),
+            (Some(0), Some(0)),
+            (None, Some(0)),
+            (Some(49), Some(19)),
+            (Some(9), Some(1)),
+            (Some(9), Some(0)),
+            (None, Some(-1)),
+        ] {
             write(file, start, end);
             let own = import(file, &[]);
             assert_eq!(
@@ -733,8 +742,9 @@ fn a_saved_query_range_is_searched_to_its_last_letter() {
                 "{file} {start:?} {end:?}: {own:?}"
             );
             assert!(
-                String::from_utf8_lossy(&own.stderr)
-                    .contains("a search strategy whose query range ends before its start"),
+                String::from_utf8_lossy(&own.stderr).contains(
+                    "a search strategy whose saved query range has fewer than two letters"
+                ),
                 "{file} {start:?} {end:?}: {own:?}"
             );
         }

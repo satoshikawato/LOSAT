@@ -108,14 +108,6 @@ fn intervals_follow_the_record_length() {
     );
     assert_eq!(record_interval(&range, 9), RecordInterval::Empty);
     assert_eq!(record_interval(&range, 8), RecordInterval::PastEnd);
-    // The ranges of a strategy alone: the first letter, and a bound that it lacks.
-    let of = |from, to| record_interval(&SequenceRange { from, to }, 30);
-    let letters = |from, to| RecordInterval::Letters { from, to };
-    let (no_start, no_end) = (SequenceRange::EMPTY_FROM, SequenceRange::EMPTY_TO);
-    assert_eq!(of(0, 0), letters(0, 0));
-    assert_eq!(of(no_start, 0), letters(0, 0));
-    assert_eq!(of(no_start, 19), letters(0, 19));
-    assert_eq!(of(9, no_end), letters(9, 29));
 }
 
 #[test]

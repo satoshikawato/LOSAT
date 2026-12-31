@@ -39,7 +39,7 @@ pub struct Program {
     pub subject: &'static str,
     /// The `-db` of the frozen cases (the name is part of the bytes).
     pub db: &'static str,
-    /// The options between the subject and `-num_threads` of every frozen case.
+    /// The options between the subject and `-num_threads` of the runs of [`Program::args`].
     pub options: &'static [&'static str],
 }
 

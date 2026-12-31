@@ -41,12 +41,6 @@ fn mode_args<'a>(mode: &str, db: &'a str) -> [&'a str; 2] {
     }
 }
 
-fn frozen(name: &str, extension: &str) -> Option<Vec<u8>> {
-    fs::read(fixtures().join(format!("{name}.{extension}")))
-        .ok()
-        .map(expected_losat_bytes)
-}
-
 /// LOSAT at `threads` threads writes the stdout (CL tag aside), stderr and exit status that NCBI
 /// wrote for `<stem>_<mode>_<tag>`; `query` and `extra` are the case's search, `env` its
 /// environment. The environment variable switches of the streaming are tried too.

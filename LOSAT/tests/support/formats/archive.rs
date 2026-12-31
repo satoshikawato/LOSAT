@@ -8,8 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::support::formats::fasta_bytes;
-use crate::support::temp::expected_losat_bytes;
+use crate::support::formats::{fasta_bytes, frozen_or_empty, THREADS};
 use crate::support::{argument, crate_dir, fixture, losat, LosatCommand};
 
 /// The files of one search program's tests (`tests/fasta/outfmt11/`, `tests/fixtures/outfmt11/`).
@@ -69,10 +68,7 @@ pub fn input(name: &str) -> String {
 
 /// NCBI's frozen file `<prefix><name>.<ext>` in LOSAT's words, and no bytes where it is not there.
 pub fn frozen(program: &Program, name: &str, ext: &str) -> Vec<u8> {
-    expected_losat_bytes(
-        std::fs::read(fixture("outfmt11").join(format!("{}{name}.{ext}", program.frozen)))
-            .unwrap_or_default(),
-    )
+    frozen_or_empty(&fixture("outfmt11").join(format!("{}{name}.{ext}", program.frozen)))
 }
 
 /// One run of `losat <program>` from `LOSAT/` in a clean environment plus `env`.
@@ -438,7 +434,7 @@ pub fn missing_database_gives_an_error_archive(program: &Program) {
 /// with the error archive of `noquery_sub` for ` 11 `.
 #[track_caller]
 pub fn outfmt_spec_gets_no_error_archive(program: &Program) {
-    for threads in ["1", "4", "8", "16"] {
+    for threads in THREADS {
         for (outfmt, written) in [("11 qseqid", false), (" 11 qseqid", false), (" 11 ", true)] {
             let label = format!("{} {outfmt:?} threads {threads}", program.name);
             let output = run(
@@ -537,7 +533,7 @@ pub fn random_proteins(seed: u64, count: usize, length: usize) -> Vec<String> {
 }
 
 /// One codon of each residue of `protein`. (Not the table of `support::formats::back_translate`:
-/// the files of the titles' tests were frozen with these codons.)
+/// the inputs of the titles' tests keep the bytes that they were written with.)
 pub fn back_translate(protein: &str) -> String {
     protein
         .chars()

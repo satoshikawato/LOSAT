@@ -33,12 +33,13 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub use crate::format_bodies::archive::{assert_missing_database, assert_replaced};
-use crate::format_bodies::archive::{
+use crate::library_examples::example_binary;
+pub use crate::support::formats::archive::{assert_missing_database, assert_replaced};
+use crate::support::formats::archive::{
     back_translate, base_subject, file, random_proteins, PROGRAMS,
 };
-use crate::library_examples::example_binary;
-use crate::support::{clean, losat, merged_in_file, scratch, write_fasta};
+use crate::support::reports::merged_in_file;
+use crate::support::{clean, losat, scratch, write_fasta};
 use crate::support::{LosatCommand, Run};
 
 /// The batch sizes of one record a batch and of two (`each`, `two`).

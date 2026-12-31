@@ -23,10 +23,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::format_bodies::archive::{
+use crate::library_examples::example_binary;
+use crate::support::formats::archive::{
     back_translate, base_subject, file, random_proteins, PROGRAMS,
 };
-use crate::library_examples::example_binary;
 use crate::support::{clean, losat, scratch, LosatCommand};
 
 /// The batch size of one record a batch.
@@ -491,7 +491,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
                 subjects.a, subjects.b
             ),
         );
-        let clean = write(
+        let plain = write(
             &dir,
             &format!("{program}.clean"),
             &format!(">qa plain\n{}\n>qb plain\n{}\n", queries.a, queries.b),
@@ -537,7 +537,7 @@ fn the_library_refuses_only_the_titles_that_ncbi_would_write_before_the_first_by
             refused_where_made(
                 program,
                 &what("subject"),
-                &library(&clean, &bad_subject, outfmt),
+                &library(&plain, &bad_subject, outfmt),
                 outfmt,
                 1,
             );

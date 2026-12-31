@@ -12,8 +12,8 @@
 use std::fs;
 use std::path::Path;
 
-use crate::format_bodies::xml::{self, plain_queries, PROTEIN};
-use crate::support::formats::{back_translate, fasta_bytes, run_in, PUNCTUATION, THREADS};
+use crate::support::formats::xml::{self, plain_queries};
+use crate::support::formats::{back_translate, fasta_bytes, run_in, PROTEIN, PUNCTUATION, THREADS};
 use crate::support::{crate_dir, scratch};
 
 fn many_queries(path: &Path, bad_title: Option<(usize, &[u8])>) {

@@ -22,28 +22,23 @@ use std::fs;
 #[cfg(unix)]
 use std::process::Stdio;
 
-use crate::format_bodies::xml2_json::{self, fixtures, frozen_text, Prefetch, Rows};
 #[cfg(unix)]
 use crate::support::crate_dir;
 #[cfg(unix)]
 use crate::support::formats::command_in;
+use crate::support::formats::xml2_json::{self, fixtures, frozen_text, Prefetch, Program, Rows};
 use crate::support::formats::{
-    self, back_translate, fasta_bytes, refused_for_punctuation, run_in, PUNCTUATION, THREADS,
+    self, back_translate, batch_of_its_own, fasta_bytes, refused_for_punctuation, run_in,
+    OTHER_PROTEIN, PROTEIN, PUNCTUATION, THREADS,
 };
 use crate::support::{scratch, test_file};
 
-const PROTEIN: &str = "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
-const OTHER_PROTEIN: &str = "WQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNM";
-
-/// `core` followed by repeats of a short sequence up to 10,003 bases: NCBI's query batch of 10,002
-/// bases is then closed by this query alone.
-fn batch_of_its_own(core: &str) -> String {
-    let mut query = core.to_string();
-    while query.len() < 10_003 {
-        query.push_str("ACGTTGCAAGCTTGCA");
-    }
-    query
-}
+const BLASTX: Program = Program {
+    name: "blastx",
+    subject: "sprot.faa",
+    db: "db/sprot",
+    options: &[],
+};
 
 /// Standard error of the failed batches (`qnx_bad.fna`, `qnx_firstbad.fna`).
 const READER_ERROR: &str = "LOSAT query error: CFastaReader: Near line";
@@ -93,24 +88,14 @@ fn equals_frozen(stem: &str, query: &str, modes: &[&str], rc: i32, stderr_start:
 /// query are the only ones in the document, and the other two have no `hits` member.
 #[test]
 fn a_query_of_an_unsearched_batch_lists_no_masks() {
-    let dir = fixtures();
-    for format in ["15", "16"] {
-        for mode in ["sub", "db"] {
-            let name = format!("unsearchedmask_blastx_{mode}_{format}");
-            for threads in THREADS {
-                let mut args = vec!["blastx", "-query", "qnx_unsearched_lc.fna"];
-                args.extend(if mode == "sub" {
-                    ["-subject", "sprot.faa"]
-                } else {
-                    ["-db", "db/sprot"]
-                });
-                args.extend(["-lcase_masking", "-num_threads", threads, "-outfmt", format]);
-                let output = run_in(&dir, &args, &[]);
-                let case = format!("blastx {name} threads {threads}");
-                formats::equals_frozen(&output, &dir, &name, 0, &case);
-            }
-        }
-    }
+    xml2_json::equals_frozen(
+        &BLASTX,
+        "unsearchedmask_blastx",
+        "qnx_unsearched_lc.fna",
+        &["-lcase_masking"],
+        &[],
+        0,
+    );
     let out = frozen_text("unsearchedmask_blastx_sub_16.out");
     assert_eq!(out.matches("<query-masking>").count(), 1, "{out}");
     assert_eq!(out.matches(" &#xa;No hits found").count(), 2, "{out}");
@@ -169,9 +154,9 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
     let dir = scratch("outfmt16_blastx_q2");
     let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
     let nucleotide = back_translate(PROTEIN);
-    let padded = batch_of_its_own("");
+    let padded = batch_of_its_own();
     for format in ["15", "16"] {
-        for threads in ["1", "4", "8", "16"] {
+        for threads in THREADS {
             let run = || {
                 run_in(
                     &dir,

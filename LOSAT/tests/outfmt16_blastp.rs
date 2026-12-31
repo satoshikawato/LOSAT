@@ -15,10 +15,10 @@
 use std::fs;
 use std::path::Path;
 
-use crate::format_bodies::xml2_json::{
+use crate::support::formats::xml2_json::{
     self, fixtures, frozen_text, Prefetch, Program, Rows, Titles, NO_OPTIONS,
 };
-use crate::support::formats::{run_in, run_with_stdin, THREADS};
+use crate::support::formats::{run_in, run_with_stdin, OTHER_PROTEIN, PROTEIN, THREADS};
 use crate::support::reports::in_losat_words;
 use crate::support::{crate_dir, scratch, test_file};
 
@@ -74,7 +74,7 @@ fn an_empty_query_pipe_writes_the_prolog_and_the_epilog() {
             ["-subject", subject.to_str().unwrap()],
             ["-db", db.to_str().unwrap()],
         ] {
-            for threads in ["1", "4", "8", "16"] {
+            for threads in THREADS {
                 let mut args = vec!["blastp", "-query", "-"];
                 args.extend(subject_args);
                 args.extend(["-num_threads", threads, "-outfmt", format]);
@@ -109,12 +109,9 @@ fn an_empty_query_pipe_writes_the_prolog_and_the_epilog() {
     }
 }
 
-const PROTEIN: &[u8] = b"MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
-const OTHER_PROTEIN: &[u8] = b"WQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNM";
-
 /// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone: `x_CleanAndCompress` reads past
-/// the end of it and NCBI crashes) is refused for 15 and 16 as for 5, before the first byte, at one,
-/// four, eight and sixteen threads, as a query's title (first or second) or the title of a subject
+/// the end of it and NCBI crashes) is refused for 15 and 16 as for 5, before the first byte, as
+/// a query's title (first or second) or the title of a subject
 /// that has a hit. (The titles NCBI does write are the rows `db.xb.*`, and the `-db` name
 /// `tests/xml_dbname.rs`.)
 #[test]
@@ -123,9 +120,9 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
         program: "blastp",
         query_file: "q.fa",
         subject_file: "s.fa",
-        query: PROTEIN,
-        subject: PROTEIN,
-        other_subject: OTHER_PROTEIN,
+        query: PROTEIN.as_bytes(),
+        subject: PROTEIN.as_bytes(),
+        other_subject: OTHER_PROTEIN.as_bytes(),
         options: NO_OPTIONS,
     });
 }

@@ -13,8 +13,10 @@
 //! (the `-subject` result is written when the next query's arrives, or by `PrintEpilog`, which a
 //! failed batch does not reach).
 
-use crate::format_bodies::xml2_json::{self, frozen_text, Prefetch, Program, Sink};
-use crate::support::formats::{fasta_bytes, refused_for_punctuation, run_in, PUNCTUATION};
+use crate::support::formats::xml2_json::{self, frozen_text, Prefetch, Program, Sink};
+use crate::support::formats::{
+    fasta_bytes, refused_for_punctuation, run_in, OTHER_NUCLEOTIDE, PUNCTUATION,
+};
 use crate::support::scratch;
 
 const BLASTN: Program = Program {
@@ -90,7 +92,6 @@ fn an_empty_query_pipe_writes_the_prolog_and_the_epilog() {
 }
 
 const DNA: &[u8] = b"AACAGCACATACCGCGAATTGTTAGTCCTAATGTGGATGGAACACTCCGTGCTAAAAGCAAATTTTGCCGTGCTTCGTAAAGTGATGGACGACCCGAAAATACGGGATGGGCCCATGGCTGTAATGAAGGGCTGGGAGAACTATTGCTGGCC";
-const OTHER_DNA: &[u8] = b"TCATGCTATCTATGGCACAAATGGACATTATTTTTGGAAGGTCGTTAGTGTCCGAGGGTCTCATAGATCCAGTTTAACGCCTTGGATTGATCATGCTATCTATGGCACAAATGGACATTATTTT";
 
 /// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone: `x_CleanAndCompress` reads past
 /// the end of it and NCBI crashes) is refused for 15 and 16 where NCBI makes the report that shows
@@ -144,7 +145,10 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
         }
         // a subject title with a hit
         fasta_bytes(&query, &[(b"q1 ok", DNA)]);
-        fasta_bytes(&subject, &[(b"s1 ok", OTHER_DNA), (PUNCTUATION, DNA)]);
+        fasta_bytes(
+            &subject,
+            &[(b"s1 ok", OTHER_NUCLEOTIDE.as_bytes()), (PUNCTUATION, DNA)],
+        );
         refused_for_punctuation(&search(format), "BLASTN", "a subject title", b"", &case);
     }
 }

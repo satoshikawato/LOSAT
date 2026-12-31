@@ -1,5 +1,8 @@
 //! What the files share that test the output formats: a run without a `.ncbirc`, queries on standard
-//! input, FASTA files with titles in any bytes, and the comparison with a frozen NCBI run.
+//! input, FASTA files with titles in any bytes, the sequences of their small searches, and the
+//! comparison with a frozen NCBI run. The bodies of the tests that the programs' files
+//! `outfmt<N>_<program>.rs` repeat are in `archive` (outfmt 11), `xml` (5) and `xml2_json` (16 and
+//! 15): a program's file keeps its `#[test]` functions and gives a body its files and texts.
 
 use std::borrow::Cow;
 use std::io::Write;
@@ -9,11 +12,25 @@ use std::process::{Command, Output, Stdio};
 use super::temp::TempPath;
 use super::{losat_with_home, reports::in_losat_words};
 
+pub mod archive;
+pub mod xml;
+pub mod xml2_json;
+
 /// The thread counts of a comparison with frozen NCBI bytes, which are the same at every one.
 pub const THREADS: [&str; 4] = ["1", "4", "8", "16"];
 
 /// A title of punctuation alone, on which NCBI BLAST+ 2.17.0 crashes and which LOSAT refuses.
 pub const PUNCTUATION: &[u8] = b", ,";
+
+/// The protein that the files' queries and subjects are made of (the nucleotide ones are its
+/// back-translation).
+pub const PROTEIN: &str = "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
+
+/// A protein that has no hit with [`PROTEIN`].
+pub const OTHER_PROTEIN: &str = "WQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNM";
+
+/// A nucleotide sequence that the files' queries do not hit.
+pub const OTHER_NUCLEOTIDE: &str = "TCATGCTATCTATGGCACAAATGGACATTATTTTTGGAAGGTCGTTAGTGTCCGAGGGTCTCATAGATCCAGTTTAACGCCTTGGATTGATCATGCTATCTATGGCACAAATGGACATTATTTT";
 
 /// `losat args...` in `dir` with an empty home and `variables`: the command, and the home, which
 /// has to live until the run has ended.
@@ -140,4 +157,10 @@ fn codon(letter: char) -> &'static str {
         'Y' => "TAC",
         other => panic!("no codon for {other}"),
     }
+}
+
+/// Repeats of a short sequence, at least 10,003 letters: BLASTX's query batch of 10,002 bases is
+/// closed by this query alone.
+pub fn batch_of_its_own() -> String {
+    "ACGTTGCAAGCTTGCA".repeat(10_003_usize.div_ceil(16))
 }

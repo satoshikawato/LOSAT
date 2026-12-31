@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Output;
 
-use crate::format_bodies::xml::{self, plain_queries, PROTEIN};
 #[cfg(unix)]
 use crate::support::formats::command_in;
+use crate::support::formats::xml::{self, plain_queries};
 use crate::support::formats::{
-    back_translate, fasta_bytes, refused_for_punctuation, run_in, PUNCTUATION, THREADS,
+    back_translate, fasta_bytes, refused_for_punctuation, run_in, PROTEIN, PUNCTUATION, THREADS,
 };
 use crate::support::{crate_dir, scratch};
 
@@ -103,7 +103,7 @@ fn runs(
     results
 }
 
-/// `refused` for every run of `runs`: rc 1, the message, nothing on standard output, and an
+/// [`refused_for_punctuation`] for every run of `runs`: rc 1, the message, nothing on standard output, and an
 /// empty `-out` file.
 fn all_refused(results: &[(String, Output, Vec<u8>)], what: &str) {
     for (variant, output, file) in results {

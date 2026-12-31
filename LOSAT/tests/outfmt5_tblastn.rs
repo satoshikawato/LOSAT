@@ -12,8 +12,8 @@ use std::path::Path;
 
 use losat::api::{read_fasta, run_batches, validate, Inputs, Program, Role};
 
-use crate::format_bodies::xml::{self, plain_queries, PROTEIN};
-use crate::support::formats::{back_translate, fasta_bytes, PUNCTUATION};
+use crate::support::formats::xml::{self, plain_queries};
+use crate::support::formats::{back_translate, fasta_bytes, PROTEIN, PUNCTUATION};
 use crate::support::scratch;
 
 /// Queries in the file of `many_queries`: 150 of `PROTEIN.len()` (140) letters are 21,000

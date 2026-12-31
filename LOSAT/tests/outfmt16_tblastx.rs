@@ -14,9 +14,10 @@
 //! (the `-subject` result is written when the next query's arrives, or by `PrintEpilog`, which a
 //! failed batch does not reach).
 
-use crate::format_bodies::xml2_json::{
+use crate::support::formats::xml2_json::{
     self, first_snucl_sequence, frozen_text, Prefetch, Program, Rows, Sink, Titles, THREAD_OPTIONS,
 };
+use crate::support::formats::OTHER_NUCLEOTIDE;
 
 const TBLASTX: Program = Program {
     name: "tblastx",
@@ -98,8 +99,6 @@ fn an_empty_query_pipe_writes_the_prolog_and_the_epilog() {
     xml2_json::empty_query_pipe(&TBLASTX, "empty.faa");
 }
 
-const OTHER_NUCLEOTIDE: &[u8] = b"TCATGCTATCTATGGCACAAATGGACATTATTTTTGGAAGGTCGTTAGTGTCCGAGGGTCTCATAGATCCAGTTTAACGCCTTGGATTGATCATGCTATCTATGGCACAAATGGACATTATTTT";
-
 /// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone: `x_CleanAndCompress` reads past
 /// the end of it and NCBI crashes) is refused for 15 and 16 as for 5, before the first byte, at one,
 /// four, eight and sixteen threads, as a query's title (first or second) or the title of a subject
@@ -115,7 +114,7 @@ fn a_title_of_punctuation_is_refused_in_15_and_16() {
         subject_file: "s.fna",
         query: &sn1[..240],
         subject: &sn1,
-        other_subject: OTHER_NUCLEOTIDE,
+        other_subject: OTHER_NUCLEOTIDE.as_bytes(),
         options: THREAD_OPTIONS,
     });
 }

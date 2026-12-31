@@ -22,7 +22,8 @@
 use std::path::Path;
 use std::process::Output;
 
-use crate::format_bodies::archive::{self, Case, Program};
+use crate::support::formats::archive::{self, input, Case, Program};
+use crate::support::formats::THREADS;
 use crate::support::{crate_dir, losat, scratch, LosatCommand};
 
 const BLASTN: Program = Program {
@@ -37,10 +38,6 @@ const BLASTN: Program = Program {
 
 fn frozen(name: &str, ext: &str) -> Vec<u8> {
     archive::frozen(&BLASTN, name, ext)
-}
-
-fn input(name: &str) -> String {
-    archive::input(name)
 }
 
 /// One run of `losat blastn` from `LOSAT/` in a clean environment plus `env`.
@@ -234,7 +231,7 @@ const CASES: &[Case] = &[
 
 #[test]
 fn archives_equal_ncbis_at_1_4_8_and_16_threads() {
-    archive::archives_equal_ncbis(&BLASTN, CASES, &["1", "4", "8", "16"]);
+    archive::archives_equal_ncbis(&BLASTN, CASES, &THREADS);
 }
 
 /// `ARCHIVE_FORMAT` is compared without case (`xml`, `XML`, `Xml`): the same bytes, which are
@@ -245,7 +242,7 @@ fn xml_is_read_in_any_case() {
     let subject = input("arch_s.fna");
     let want = frozen("default_sub_xml", "out");
     for spelling in ["XML", "Xml", "xMl"] {
-        for threads in ["1", "4", "8", "16"] {
+        for threads in THREADS {
             let output = run(
                 &[("ARCHIVE_FORMAT", spelling)],
                 &["-query", &query, "-subject", &subject, "-outfmt", "11"],
@@ -275,7 +272,7 @@ fn batch_cases_do_not_depend_on_report_streaming() {
             &[("LOSAT_X_RPTSTREAM", "0")][..],
             &[("LOSAT_X_RPTSTREAM", "1")][..],
         ] {
-            for threads in ["1", "4", "8", "16"] {
+            for threads in THREADS {
                 archive::check(&BLASTN, case, extra, threads);
             }
         }
@@ -330,7 +327,7 @@ fn a_utf8_window_masker_path_is_written_as_it_is_in_xml() {
         "-outfmt",
         "11",
     ];
-    for threads in ["1", "4", "8", "16"] {
+    for threads in THREADS {
         let output = run_in(&dir, &[XML_FORMAT], &args, threads);
         assert_eq!(output.status.code(), Some(0), "threads {threads}");
         let want = frozen("wm_utf8_xml", "out");
@@ -459,7 +456,7 @@ fn an_archive_read_from_standard_input_equals_the_file_run() {
 /// A `-query` file that does not exist, with a database: the error archive of NCBI, rc 1.
 #[test]
 fn a_missing_query_file_gives_an_error_archive_with_a_database() {
-    for threads in ["1", "4", "8", "16"] {
+    for threads in THREADS {
         let output = run(
             &[],
             &[
@@ -485,7 +482,7 @@ fn a_missing_query_file_gives_an_error_archive_with_a_database() {
 fn messages_left_at_the_end_make_an_error_archive() {
     use std::io::Write;
     use std::process::Stdio;
-    for threads in ["1", "4", "8", "16"] {
+    for threads in THREADS {
         let mut command = losat();
         command
             .current_dir(crate_dir())

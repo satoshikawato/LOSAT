@@ -24,23 +24,18 @@ use std::process::Output;
 
 use losat::api::Program;
 
-use crate::format_bodies::xml::PROTEIN;
 use crate::support::dbfiles::names_with;
-use crate::support::formats::{back_translate, run_in, run_with_stdin, THREADS};
+use crate::support::formats::xml2_json::fixtures;
+use crate::support::formats::{
+    back_translate, batch_of_its_own, fasta_bytes, refused_for_punctuation, run_in, run_with_stdin,
+    OTHER_PROTEIN, PROTEIN, PUNCTUATION, THREADS,
+};
 use crate::support::reports::in_losat_words;
 use crate::support::run_local::Files;
-use crate::support::scratch;
-
-fn engine() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
-}
-
-fn inputs() -> PathBuf {
-    engine().join("tests/fixtures/outfmt16")
-}
+use crate::support::{fixture, scratch, test_file};
 
 fn frozen() -> PathBuf {
-    engine().join("tests/fixtures/outfmt13_14")
+    fixture("outfmt13_14")
 }
 
 /// NCBI's frozen file `name`, in LOSAT's words (NCBI's bytes through `losat::wording`, AGENTS.md
@@ -124,7 +119,7 @@ fn blastp_args<'a>(
 #[test]
 fn blastp_names_the_side_files_and_the_master_entries_as_ncbi() {
     let query = frozen().join("qprot.faa");
-    let subject = inputs().join("sprot.faa");
+    let subject = fixtures().join("sprot.faa");
     let (query, subject) = (query.to_str().unwrap(), subject.to_str().unwrap());
     for (case, format, expected, out) in NAMING {
         for threads in THREADS {
@@ -170,8 +165,8 @@ fn blastp_names_the_side_files_and_the_master_entries_as_ncbi() {
 
 #[test]
 fn blastn_writes_the_same_files() {
-    let query = inputs().join("qnucl_valid.fna");
-    let subject = inputs().join("snucl.fna");
+    let query = fixtures().join("qnucl_valid.fna");
+    let subject = fixtures().join("snucl.fna");
     for (format, out, expected, extension, master) in [
         (
             "13",
@@ -241,7 +236,7 @@ fn an_existing_side_file_is_replaced_and_one_of_another_number_stays() {
     fs::write(dir.join("s_1.xml"), "old\n").unwrap();
     fs::write(dir.join("s_3.xml"), "stale\n").unwrap();
     let query = frozen().join("qprot.faa");
-    let subject = inputs().join("sprot.faa");
+    let subject = fixtures().join("sprot.faa");
     let output = run_in(
         &root,
         &blastp_args(
@@ -274,7 +269,7 @@ fn an_existing_side_file_is_replaced_and_one_of_another_number_stays() {
 #[test]
 fn a_side_file_that_cannot_be_opened_stops_the_run_with_ncbis_message() {
     let query = frozen().join("qprot.faa");
-    let subject = inputs().join("sprot.faa");
+    let subject = fixtures().join("sprot.faa");
     for (format, out, blocked, written) in [
         (
             "14",
@@ -326,7 +321,7 @@ fn a_side_file_that_cannot_be_opened_stops_the_run_with_ncbis_message() {
 #[test]
 fn an_output_in_a_missing_directory_is_an_argument_error_before_the_search() {
     let query = frozen().join("qprot.faa");
-    let subject = inputs().join("sprot.faa");
+    let subject = fixtures().join("sprot.faa");
     for format in ["13", "14", "15", "16"] {
         let root = scratch("outfmt1314_missing");
         let output = run_in(
@@ -359,7 +354,7 @@ fn an_output_in_a_missing_directory_is_an_argument_error_before_the_search() {
 #[test]
 fn outfmt_13_and_14_to_standard_output_ask_for_a_file_name() {
     let query = frozen().join("qprot.faa");
-    let subject = inputs().join("sprot.faa");
+    let subject = fixtures().join("sprot.faa");
     let root = scratch("outfmt1314_stdout");
     for (format, number) in [("13", "13"), ("14", "14")] {
         for out in [None, Some("-")] {
@@ -467,8 +462,8 @@ fn an_empty_query_gives_a_master_with_no_entry_or_an_empty_one(
 fn a_run_with_no_query_writes_a_master_with_no_entry() {
     an_empty_query_gives_a_master_with_no_entry_or_an_empty_one(
         "blastp",
-        &inputs().join("sprot.faa"),
-        &inputs().join("db/sprot"),
+        &fixtures().join("sprot.faa"),
+        &fixtures().join("db/sprot"),
     );
 }
 
@@ -478,7 +473,7 @@ fn a_run_with_no_query_writes_a_master_with_no_entry() {
 /// so the master file stays empty.
 #[test]
 fn a_failed_batch_keeps_the_db_files_and_loses_the_held_subject_file() {
-    let dir = inputs();
+    let dir = fixtures();
     for format in ["13", "14"] {
         let extension = if format == "14" { "xml" } else { "json" };
         for (mode, target, files) in [
@@ -589,7 +584,7 @@ fn equals_frozen_files(
             "-out",
             out.to_str().unwrap(),
         ]);
-        let output = run_in(&inputs(), &argv, env);
+        let output = run_in(&fixtures(), &argv, env);
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         let label = format!("{case} threads {threads}");
         assert_eq!(output.status.code(), Some(rc), "{label}: {stderr}");
@@ -739,7 +734,7 @@ fn a_first_batch_that_fails_to_read_leaves_an_empty_master_and_no_side_file() {
                 let mut args = vec![program, "-query", query];
                 args.extend(target);
                 args.extend(["-outfmt", format, "-out", out.to_str().unwrap()]);
-                let output = run_in(&inputs(), &args, &[]);
+                let output = run_in(&fixtures(), &args, &[]);
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 let label = format!("{program} {format} {target:?}");
                 assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
@@ -774,7 +769,7 @@ fn tblastn_matrix_error_leaves_an_empty_master_and_no_side_file() {
                 "-out",
                 out.to_str().unwrap(),
             ]);
-            let output = run_in(&inputs(), &args, &[]);
+            let output = run_in(&fixtures(), &args, &[]);
             let label = format!("{format} {target:?}");
             assert_eq!(output.status.code(), Some(3), "{label}");
             assert_eq!(
@@ -794,7 +789,7 @@ fn tblastn_matrix_error_leaves_an_empty_master_and_no_side_file() {
 /// master included.
 #[test]
 fn blastx_with_an_unreported_taxonomy_name_writes_the_files_as_ncbi_does() {
-    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/high_bytes_utf8");
+    let taxdb = test_file("seqdb/taxdb/high_bytes_utf8");
     for format in ["13", "14"] {
         equals_frozen_files(
             &format!("holdmix_blastx_db_{format}"),
@@ -811,7 +806,7 @@ fn blastx_with_an_unreported_taxonomy_name_writes_the_files_as_ncbi_does() {
 /// cannot open with NCBI's message (the files before it stay; the master stays empty).
 #[test]
 fn blastx_stops_at_a_side_file_it_cannot_open() {
-    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/high_bytes_utf8");
+    let taxdb = test_file("seqdb/taxdb/high_bytes_utf8");
     for (format, extension) in [("13", "json"), ("14", "xml")] {
         for (blocked, written) in [(2, 1), (1, 0)] {
             let work = scratch("outfmt1314_holdblocked");
@@ -820,7 +815,7 @@ fn blastx_stops_at_a_side_file_it_cannot_open() {
                 .unwrap();
             let mut args = blastx_args("qnx_late.fna", ["-db", "db/sprot_mixtax"]);
             args.extend(["-outfmt", format, "-out", out.to_str().unwrap()]);
-            let output = run_in(&inputs(), &args, &[("BLASTDB", taxdb.to_str().unwrap())]);
+            let output = run_in(&fixtures(), &args, &[("BLASTDB", taxdb.to_str().unwrap())]);
             let label = format!("{format} blocked {blocked}");
             assert_eq!(output.status.code(), Some(1), "{label}");
             assert!(output.stdout.is_empty(), "{label}");
@@ -860,7 +855,7 @@ fn blastx_stops_at_a_side_file_it_cannot_open() {
 /// exit status 255.
 #[test]
 fn a_taxonomy_name_outside_us_ascii_in_a_later_batch_is_written_as_ncbi_writes_it() {
-    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/high_bytes_utf8");
+    let taxdb = test_file("seqdb/taxdb/high_bytes_utf8");
     for (format, rc) in [("13", 0), ("14", 255)] {
         let case = format!("taxbad_blastx_db_{format}");
         let err = String::from_utf8(read_frozen(&format!("{case}.err"))).unwrap();
@@ -875,37 +870,15 @@ fn a_taxonomy_name_outside_us_ascii_in_a_later_batch_is_written_as_ncbi_writes_i
     }
 }
 
-/// A query of more than 10,002 letters, which BLASTX reads as a query batch of its own.
-fn padding() -> String {
-    let mut padded = String::new();
-    while padded.len() < 10_003 {
-        padded.push_str("ACGTTGCAAGCTTGCA");
-    }
-    padded
-}
-
-fn write_fasta(path: &Path, records: &[(&str, String)]) {
-    let mut text = String::new();
-    for (title, sequence) in records {
-        text.push_str(&format!(">{title}\n{sequence}\n"));
-    }
-    fs::write(path, text).unwrap();
-}
-
 /// The title that NCBI BLAST+ 2.17.0 cannot make (punctuation alone) for 13 and 14 (as `a_title_of_punctuation_is_refused_in_15_and_16`):
 /// in a query title (also in a later batch, which the pre-scan finds) or a `-subject` title it is refused before
 /// anything is written: the master is empty and there is no side file. (The titles NCBI does write are the rows
 /// `db.xb.*`, and the `-db` name `tests/xml_dbname.rs`.)
 #[test]
 fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
-    let protein = PROTEIN;
-    let nucleotide = back_translate(protein);
-    let padded = padding();
-    let refused_title = |stderr: &str, what: &str| {
-        stderr.contains(&format!(
-            "{what} with punctuation that NCBI BLAST+ 2.17.0 crashes on when it makes the definition line is not supported by LOSAT's BLASTX"
-        ))
-    };
+    let nucleotide = back_translate(PROTEIN);
+    let padded = batch_of_its_own();
+    let (nucleotide, padded) = (nucleotide.as_bytes(), padded.as_bytes());
     for format in ["13", "14"] {
         for threads in THREADS {
             let work = scratch("outfmt1314_q2");
@@ -931,51 +904,37 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
                 )
             };
             let check = |output: &Output, what: &str, label: &str| {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
-                assert!(refused_title(&stderr, what), "{label}: {stderr}");
-                assert!(output.stdout.is_empty(), "{label}");
+                refused_for_punctuation(output, "BLASTX", what, b"", label);
                 assert_eq!(names_with(&work, ""), ["o.out", "q.fa", "s.fa"], "{label}");
                 assert_eq!(fs::read(&out).unwrap(), b"", "{label}: the master is empty");
             };
-            write_fasta(&subject, &[("s1 subject", protein.to_string())]);
+            fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
             // a query title: the first query's, or the second's in the next batch
-            for (first, second, label) in [
-                (", ,", "q2 ok", "first"),
-                ("q1 ok", ", ,", "second, same batch"),
-            ] {
-                write_fasta(
-                    &query,
-                    &[(first, nucleotide.clone()), (second, nucleotide.clone())],
-                );
+            let titles: [(&[u8], &[u8], &str); 2] = [
+                (PUNCTUATION, b"q2 ok", "first"),
+                (b"q1 ok", PUNCTUATION, "second, same batch"),
+            ];
+            for (first, second, label) in titles {
+                fasta_bytes(&query, &[(first, nucleotide), (second, nucleotide)]);
                 check(
                     &run(),
                     "a query title",
                     &format!("{format} {threads} {label}"),
                 );
             }
-            write_fasta(
-                &query,
-                &[("q1 ok", padded.clone()), (", ,", nucleotide.clone())],
-            );
+            fasta_bytes(&query, &[(b"q1 ok", padded), (PUNCTUATION, nucleotide)]);
             check(
                 &run(),
                 "a query title",
                 &format!("{format} {threads} later batch"),
             );
             // a subject title with a hit, in a batch after one without hits
-            write_fasta(
-                &query,
-                &[("q1 no hit", padded.clone()), ("q2 ok", nucleotide.clone())],
-            );
-            write_fasta(
+            fasta_bytes(&query, &[(b"q1 no hit", padded), (b"q2 ok", nucleotide)]);
+            fasta_bytes(
                 &subject,
                 &[
-                    (
-                        "s1 ok",
-                        "WQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNM".to_string(),
-                    ),
-                    (", ,", protein.to_string()),
+                    (b"s1 ok", &OTHER_PROTEIN.as_bytes()[..40]),
+                    (PUNCTUATION, PROTEIN.as_bytes()),
                 ],
             );
             check(
@@ -995,7 +954,7 @@ fn a_title_of_punctuation_is_refused_in_13_and_14_with_nothing_written() {
 #[test]
 fn a_blastx_query_that_is_not_a_regular_file_writes_the_regular_files_in_13_and_14() {
     let text = b">q1 plain\nATGGATTTCGAACAGCGGCATGAACCGTAA\n".to_vec();
-    let subject = inputs().join("sprot.faa");
+    let subject = fixtures().join("sprot.faa");
     for format in ["13", "14"] {
         let reference_dir = scratch("outfmt1314_pipe_reference");
         fs::write(reference_dir.join("q.fa"), &text).unwrap();
@@ -1064,8 +1023,8 @@ fn an_empty_query_gives_an_empty_master_or_a_master_with_no_entry_in_the_other_p
         };
         an_empty_query_gives_a_master_with_no_entry_or_an_empty_one(
             program,
-            &inputs().join(subject),
-            &inputs().join(db),
+            &fixtures().join(subject),
+            &fixtures().join(db),
         );
     }
 }
@@ -1088,7 +1047,7 @@ fn outfmt_13_and_14_to_standard_output_ask_for_a_file_name_in_every_program() {
                 if let Some(out) = out {
                     args.extend(["-out", out]);
                 }
-                let output = run_in(&inputs(), &args, &[]);
+                let output = run_in(&fixtures(), &args, &[]);
                 let label = format!("{program} {format} {out:?}");
                 assert_eq!(output.status.code(), Some(1), "{label}");
                 assert!(output.stdout.is_empty(), "{label}");
@@ -1115,14 +1074,14 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
     let pquery = {
         // qprot_bad.faa has a bad third record: use the first two
         let valid = work.join("qprot_valid.faa");
-        let text = fs::read_to_string(inputs().join("qprot_bad.faa")).unwrap();
+        let text = fs::read_to_string(fixtures().join("qprot_bad.faa")).unwrap();
         fs::write(&valid, text.split(">q3").next().unwrap()).unwrap();
         valid
     };
-    let (sprot, snucl) = (inputs().join("sprot.faa"), inputs().join("snucl.fna"));
+    let (sprot, snucl) = (fixtures().join("sprot.faa"), fixtures().join("snucl.fna"));
     let (nquery, xquery) = (
-        inputs().join("qnucl_valid.fna"),
-        inputs().join("qnx_late.fna"),
+        fixtures().join("qnucl_valid.fna"),
+        fixtures().join("qnx_late.fna"),
     );
     let cases: [(Program, &Path, &Path, &[&str]); 5] = [
         (Program::Blastp, &frozen().join("qprot.faa"), &sprot, &[]),
@@ -1207,26 +1166,22 @@ fn run_local_writes_outfmt_13_and_14_to_a_receiver_as_the_command_line_writes_fi
 /// which the third carries an invalid residue (a reader warning), and a `-subject` file with a title of
 /// punctuation alone (`, ,`) on a sequence without a hit, which makes BLASTX hold its output.
 fn write_hold_inputs(work: &Path, third_query: &str) -> (PathBuf, PathBuf) {
-    let protein = PROTEIN;
-    let nucleotide = back_translate(protein);
-    let padded = padding();
+    let padded = batch_of_its_own();
+    let hit = format!("{}{padded}", back_translate(PROTEIN));
     let (query, subject) = (work.join("q.fa"), work.join("s.fa"));
-    write_fasta(
+    fasta_bytes(
         &query,
         &[
-            ("q1 no hit", padded.clone()),
-            ("q2 hit", format!("{nucleotide}{padded}")),
-            ("q3 later", third_query.to_string()),
+            (b"q1 no hit", padded.as_bytes()),
+            (b"q2 hit", hit.as_bytes()),
+            (b"q3 later", third_query.as_bytes()),
         ],
     );
-    write_fasta(
+    fasta_bytes(
         &subject,
         &[
-            ("s1 subject", protein.to_string()),
-            (
-                ", ,",
-                "WQERTYIPASDFGHKLCVNMWQERTYIPASDFGHKLCVNM".to_string(),
-            ),
+            (b"s1 subject", PROTEIN.as_bytes()),
+            (PUNCTUATION, &OTHER_PROTEIN.as_bytes()[..40]),
         ],
     );
     (query, subject)
@@ -1368,11 +1323,11 @@ fn blastx_hold_with_free_side_files_writes_them_all_and_the_check_leaves_nothing
 #[test]
 fn a_side_file_write_error_gives_one_answer_in_every_program() {
     let query = frozen().join("qprot.faa");
-    let sprot = inputs().join("sprot.faa");
-    let qnucl = inputs().join("qnucl_valid.fna");
-    let snucl = inputs().join("snucl.fna");
-    let db_snucl = inputs().join("db/snucl");
-    let db_sprot = inputs().join("db/sprot");
+    let sprot = fixtures().join("sprot.faa");
+    let qnucl = fixtures().join("qnucl_valid.fna");
+    let snucl = fixtures().join("snucl.fna");
+    let db_snucl = fixtures().join("db/snucl");
+    let db_sprot = fixtures().join("db/sprot");
     let (query, sprot, qnucl, snucl, db_snucl, db_sprot) = (
         query.to_str().unwrap().to_string(),
         sprot.to_str().unwrap().to_string(),
@@ -1433,7 +1388,7 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
             strs(&[
                 "blastx",
                 "-query",
-                inputs().join("qnx_late.fna").to_str().unwrap(),
+                fixtures().join("qnx_late.fna").to_str().unwrap(),
                 "-subject",
                 &sprot,
                 "-evalue",
@@ -1446,7 +1401,7 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
             strs(&[
                 "blastx",
                 "-query",
-                inputs().join("qnx_late.fna").to_str().unwrap(),
+                fixtures().join("qnx_late.fna").to_str().unwrap(),
                 "-db",
                 &db_sprot,
             ]),
@@ -1483,7 +1438,7 @@ fn a_side_file_write_error_gives_one_answer_in_every_program() {
                 out.to_str().unwrap(),
             ]));
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let output = run_in(&inputs(), &args, &[]);
+            let output = run_in(&fixtures(), &args, &[]);
             let what = format!("{label} {format}");
             let full_stderr = String::from_utf8_lossy(&output.stderr);
             let program = args[0];

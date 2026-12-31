@@ -20,12 +20,16 @@
 //! (`LOSAT_X_BXFLOW=0`). A database that does not exist (rc 2) carries the search path in its
 //! message, which depends on where the test runs: only the structure is compared.
 
-use std::process::{Command, Output};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::Output;
 
-pub(crate) use crate::format_bodies::archive::first_difference;
-use crate::format_bodies::archive::{self, Case, Program};
+pub(crate) use crate::support::formats::archive::first_difference;
+use crate::support::formats::archive::{self, input, Case, Program};
+#[cfg(unix)]
+use crate::support::losat;
 pub(crate) use crate::support::temp::expected_losat_bytes;
-use crate::support::{crate_dir, losat, scratch};
+use crate::support::{crate_dir, scratch};
 
 const BLASTX: Program = Program {
     name: "blastx",
@@ -36,10 +40,6 @@ const BLASTX: Program = Program {
     database_kind: "protein",
     plain_query: "arch_bx_s.faa",
 };
-
-fn input(name: &str) -> String {
-    archive::input(name)
-}
 
 /// One run of `losat blastx` from `LOSAT/` in a clean environment plus `env`.
 fn run(env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {

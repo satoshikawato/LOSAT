@@ -24,7 +24,8 @@
 
 use std::process::Output;
 
-use crate::format_bodies::archive::{self, Case, Program};
+use crate::support::formats::archive::{self, input, Case, Program};
+use crate::support::formats::THREADS;
 use crate::support::scratch;
 
 const TBLASTX: Program = Program {
@@ -39,10 +40,6 @@ const TBLASTX: Program = Program {
 
 /// The database of the cases that search one (`-db tests/db_search/arch_tbx_snucl`).
 const DB: &str = "arch_tbx_snucl";
-
-fn input(name: &str) -> String {
-    archive::input(name)
-}
 
 /// One run of `losat tblastx` from `LOSAT/` in a clean environment plus `env`.
 fn run(env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {
@@ -374,7 +371,7 @@ const STRICT_SET_RUNS: &[(&str, &str)] = &[
 
 #[test]
 fn archives_equal_ncbis_at_1_4_8_and_16_threads() {
-    archive::archives_equal_ncbis(&TBLASTX, &cases(), &["1", "4", "8", "16"]);
+    archive::archives_equal_ncbis(&TBLASTX, &cases(), &THREADS);
 }
 
 /// The paths of the strict set write the archives their `=0` side writes: the runs of

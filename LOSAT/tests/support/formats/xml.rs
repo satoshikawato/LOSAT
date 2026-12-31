@@ -6,10 +6,6 @@ use std::process::Stdio;
 use crate::support::crate_dir;
 use crate::support::formats::{command_in, fasta_bytes, refused_for_punctuation, run_in, THREADS};
 
-/// The protein that the files' queries and subjects are made of (the queries of the translated
-/// programs are its back-translation).
-pub const PROTEIN: &str = "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
-
 /// `count` queries titled `q<n> plain`, the `n`-th with the sequence `sequence(n)`, except that the
 /// title at `bad_title` is the one given.
 pub fn plain_queries<'a>(

@@ -1,0 +1,1 @@
+- tblastn `-task tblastn-fast`, blastx `-task blastx-fast` and their `-word_size` 5 to 7 take less time on arm64: the word scan runs by blocks with NEON, as it does with AVX2 on x86-64. The reports do not change.

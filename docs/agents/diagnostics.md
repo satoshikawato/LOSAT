@@ -815,6 +815,8 @@ What runs per target:
   blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_CHAINRUN` and
   `LOSAT_X_COPYHOLD`; little-endian only; wasm32: the plain loops, for sparse tables), but not for tblastx's tables of
   the full backbone, which keep NCBI's loop as on wasm32 (`LOSAT_X_TBXSCANBYTE`);
+  the block scan of tblastn's and blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`; little-endian only),
+  as with AVX2;
   the Dekker product is
   compiled for wasm32 only; the Newton lanes take eight problems per round;
   everything else as on wasm32.
@@ -2899,13 +2901,14 @@ Rebuilding less:
   environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
   KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
 - `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
-  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT;
-  `tblastx/lookup/x_clut_scan.rs` `XFlatCompressedLookup::x_scan_by_blocks`, `x_list_avx2`) scans the flat compressed
+  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, and since 2026-12-31
+  little-endian aarch64, line SPD-ARM item ARM-11; `tblastx/lookup/x_clut_scan.rs`
+  `XFlatCompressedLookup::x_scan_by_blocks`, `x_clut_scan_blocks.rs` `x_list_avx2`, `x_list_neon`) scans the flat compressed
   tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and `-word_size` 5 to 7 of
   tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks of 4,096 word starts
   instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
   table load of the next letter, a reciprocal multiply for the index, a presence-bit load and a branch on it, so every
-  start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step: the 16
+  start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step (AVX2): the 16
   letters from the first start mapped to digits by two `pshufb` halves, each start's index formed from the digits
   (`maddubs`, `mullo`), the eight presence bits read by eight scalar loads (no gather: the workstation's Ice Lake
   cores run `vpgatherdd` slowly under the GDS microcode), and the starts with their bit compacted in order through a
@@ -2923,7 +2926,7 @@ Rebuilding less:
   (`calls`: the calls of `x_scan_by_blocks`, the scans of those tables; `by_blocks`: the calls that ran by blocks, all
   of them on such CPUs by default, none with `=0` or on other CPUs; counted once per call);
   `the_default_scans_by_blocks_and_zero_does_not` reads it for `-task tblastn-fast` and `-task blastx-fast`. It holds
-  for every input of these tables on such CPUs. Other CPUs, aarch64 and WebAssembly run `scan_subject`: the portable
+  for every input of these tables on such CPUs. Other CPUs and WebAssembly run `scan_subject`: the portable
   form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
   the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
   Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with

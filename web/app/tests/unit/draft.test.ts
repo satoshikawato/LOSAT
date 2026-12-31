@@ -1111,9 +1111,16 @@ describe('SearchDraft inputs', () => {
         const { draft, data } = setup({ validate: parses });
         draft.addFiles('query', [file('a.fa', '>a1\nACGTACGTAC\n'), file('b.fa', '>b1\nACGTACGTAC\n')]);
         await draft.idle();
+        // The first record has a region from when it was the only one.
+        const other = sourceOf(draft, 'query', 1).key;
+        draft.setIncluded('query', other, [0], false);
+        draft.setRegion('query', { start: '2', stop: '8' });
+        draft.setIncluded('query', other, [0], true);
+        await draft.idle();
         const { gates, release } = holdReadings(data);
         draft.setExtra('-parse_deflines');
         await until(() => gates.length === 2);
+        expect(draft.notInSettings()).toEqual([]);
         release(0);
         await until(() => status(draft) === 'ready');
         expect(status(draft, 1)).toBe('indexing');

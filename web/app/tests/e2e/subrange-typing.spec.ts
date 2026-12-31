@@ -2,6 +2,7 @@
 // the page until the reading ended, and what was typed meanwhile was lost with the focus, so that 10 to 300 became 10 to 30.
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { tabForward } from './support/keyboard';
 import { focused } from './support/live';
 import { holdReads, reads } from './support/read-gate';
 import { openParameters, openSearch, paste, program, result, submit, waitStatus } from './support/search';
@@ -31,7 +32,7 @@ test('a subrange typed while another program reads the sequence again is the one
   await expect(query(page)).toHaveAttribute('data-status', 'indexing');
   await start(page).click();
   await page.keyboard.type('10');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await page.keyboard.type('300');
   await expect(start(page)).toHaveValue('10');
   await expect(stop(page)).toHaveValue('300');
@@ -53,7 +54,7 @@ test('typing in a subrange goes on while -parse_deflines reads the sequence agai
   // Before, during and after the reading.
   await start(page).focus();
   await page.keyboard.type('10');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await page.keyboard.type('3');
   await expect(query(page)).toHaveAttribute('data-status', 'indexing');
   expect(await focused(page)).toBe('query-region-stop');

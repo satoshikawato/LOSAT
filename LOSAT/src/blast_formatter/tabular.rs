@@ -2519,7 +2519,7 @@ impl SubjectSource {
     /// id itself (`LoaderOid::Throws`): NCBI's scope gets no Bioseq for it, as for a subject of
     /// [`SubjectSource::no_bioseq`], and each load of it throws (`ParsedSubject::lookup_throws` of
     /// `FoundInstead::ThrowsOnId`): the prefetch writes its warning (`Subjects::prefetch`), and a
-    /// report that reads the hit is refused where no load registered the id (`LOOKUP_THROWS`): NCBI
+    /// report that reads the hit is refused where no load registered the id (`HIT_LEFT_OUT`): NCBI
     /// BLAST+ 2.17.0 leaves the hit out (line DBID pig-bf-throws).
     fn thrown(id: &ParsedSeqId, exception: crate::ncbi_exception::NcbiException) -> SubjectSource {
         SubjectSource::NoBioseq(Arc::new(thrown_subject(id, exception)))
@@ -2993,7 +2993,7 @@ impl<'db> Subjects<'db> {
     /// holds the loads of the reads before this one, which tell the sequence of an id whose lookup
     /// throws (`index_by`, `registered`); where NCBI reads in another order, the report asks
     /// `refuse_registered_later`. An id whose lookup throws and that no load registered is refused
-    /// ([`LOOKUP_THROWS`]).
+    /// ([`HIT_LEFT_OUT`]).
     pub(super) fn index_of(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -3002,7 +3002,7 @@ impl<'db> Subjects<'db> {
     ) -> Result<usize> {
         self.index_by(inputs, scope, id, |subjects, thrown| {
             let ordinal = subjects.registered(thrown, inputs.formats())?;
-            let refused = || refused_in(inputs.formats(), LOOKUP_THROWS);
+            let refused = || refused_in(inputs.formats(), HIT_LEFT_OUT);
             ordinal.map(Some).ok_or_else(refused)
         })
     }
@@ -3834,7 +3834,7 @@ pub(super) const SCOPE_ELSEWHERE: &str =
 /// The refusal of a hit that the report reads and whose lookup in the database throws on the id
 /// itself (`SubjectSource::load_throws`), where no load registered the id: NCBI's reports lose
 /// the hit, and those after it in XML2 and JSON, with exit status 0.
-pub(super) const LOOKUP_THROWS: &str = "a hit on whose Seq-id NCBI BLAST+'s lookup in the \
+const HIT_LEFT_OUT: &str = "a hit on whose Seq-id NCBI BLAST+'s lookup in the \
      database fails, also where the database holds the sequence, and which its report leaves out";
 
 /// The refusal of a description line whose second lookup, by the display id, finds a Bioseq that
@@ -6579,7 +6579,7 @@ impl<'p> PrePass<'p, '_, '_> {
     /// length first (`slen` without the subject block): NCBI's `GetSequenceLength` asks the ids
     /// that the scope resolved before, then the database, not the loader's map. Refused as
     /// `RowLoads::holder` says, and where the row reads the subject that no load registered
-    /// ([`LOOKUP_THROWS`]; a row that reads it for its letters or its frame alone, there).
+    /// ([`HIT_LEFT_OUT`]; a row that reads it for its letters or its frame alone, there).
     #[cold]
     fn registered_before<'a>(
         &self,
@@ -6589,7 +6589,7 @@ impl<'p> PrePass<'p, '_, '_> {
         (plans, block): (&[QueryPlan<'a>], &QueryPlan<'a>),
     ) -> Result<Option<u32>> {
         let subject_block = self.spec.reads_subject_bioseq();
-        let throws = || refused_in(self.inputs.formats(), LOOKUP_THROWS);
+        let throws = || refused_in(self.inputs.formats(), HIT_LEFT_OUT);
         if !subject_block && self.spec.has(TabularField::SubjectLength) {
             return Err(throws());
         }
@@ -6677,7 +6677,7 @@ impl<'p> PrePass<'p, '_, '_> {
         // Such a subject whose lookup in the database throws on the id (`load_throws`): refused at
         // a read of its letters or its frame below, as `registered_before` refuses the others.
         let throws = no_bioseq && subjects.sources[s_idx].load_throws().is_some();
-        let lookup_throws = || RowEnd::Refusal(refused_in(self.inputs.formats(), LOOKUP_THROWS));
+        let lookup_throws = || RowEnd::Refusal(refused_in(self.inputs.formats(), HIT_LEFT_OUT));
         let made = &self.made;
         let scope = self.scope;
         let read_length = |key: BioseqKey| match made.map_length(key, key.bioseq(scope)) {

@@ -2498,7 +2498,7 @@ fn a_hit_that_only_the_table_shows_is_read_at_its_first_seq_align() {
             hits: None,
             hsps: None,
         };
-        let hits = ReadHits::of_query(&set, (false, false), (sort, false), false, (5, 1), told());
+        let hits = ReadHits::of_query(&set, false, (sort, false), false, (5, 1), told());
         assert!(hits.order.is_none());
         assert_eq!(hits.unread_from, unread_from, "{kind}");
     }

@@ -348,7 +348,8 @@ fn the_errors_and_warnings_are_the_searchs() {
 }
 
 /// The database of rpsblast resolves without its profile files, which its search needs; the errors
-/// of the database itself are the search's.
+/// of the database itself are the search's, but for the text of a search that looks for the
+/// `.freq` files first (`rps_hooks::check_freq_ratio_file`, with composition-based statistics).
 #[test]
 fn rpsblasts_resolution_does_not_read_the_profile_files() {
     let program = Program::Rpsblast;
@@ -372,7 +373,16 @@ fn rpsblasts_resolution_does_not_read_the_profile_files() {
     for name in [name, "absent"] {
         let (result, diagnostics) = resolved(program, &[], name);
         let error = result.unwrap_err();
-        assert_eq!(searched(program, &[], name), (Err(error), diagnostics));
+        let no_composition = ["-comp_based_stats", "0"];
+        assert_eq!(
+            searched(program, &no_composition, name),
+            (Err(error), diagnostics)
+        );
+        let text = searched(program, &[], name).0.unwrap_err().to_string();
+        assert!(
+            text.contains("Cannot retrieve path to RPS database"),
+            "{text}"
+        );
     }
 }
 

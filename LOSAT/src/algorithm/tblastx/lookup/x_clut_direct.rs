@@ -7021,10 +7021,10 @@ fn x_narrow_flat(table: XFlatCompressedLookup) -> XFlatCompressedLookup<u16> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:343-384
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:403-404
 /// The copy of a found cell of `XFlatCompressedLookup::scan_subject` and of its scan by blocks
-/// (`x_clut_scan_blocks.rs`): the cell's `numhits` hits go whole to `offset_pairs` from `totalhits`, each
-/// with subject offset `s`, when `numhits <= array_size - totalhits`; else the array is full:
-/// `s_range[1]` becomes `s` and it returns false (the call returns `totalhits`, and the next call
-/// starts at `s`). An empty cell copies nothing.
+/// (`x_clut_scan_blocks.rs`): the cell's `numhits` hits go whole to `offset_pairs` from
+/// `totalhits`, each with subject offset `s`, when `numhits <= array_size - totalhits`; else the
+/// array is full: `s_range[1]` becomes `s` and it returns false (the call returns `totalhits`, and
+/// the next call starts at `s`). An empty cell copies nothing.
 #[inline(always)]
 fn x_copy_cell<H: XQueryOffset>(
     cell: &[H],

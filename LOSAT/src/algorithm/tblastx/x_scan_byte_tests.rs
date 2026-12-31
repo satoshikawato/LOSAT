@@ -470,6 +470,7 @@ fn wasm_scans_with_the_vector_forms() {
 fn wasm_scans_compressed_tables_by_blocks() {
     use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_clut_scan::blocks;
     assert!(blocks::x_block_scan_on());
+    blocks::tests::the_kept_digits_follow_the_table();
     blocks::tests::the_listing_equals_the_starts_ncbi_tests();
     blocks::tests::the_block_scan_equals_scan_subject_on_every_call();
 }

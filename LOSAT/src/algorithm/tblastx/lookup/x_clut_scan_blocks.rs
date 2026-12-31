@@ -1,19 +1,20 @@
 //! The block scan of LOSAT_X_CLUTBLOCK (`x_clut_scan.rs`, whose module text describes it): its list,
-//! the lister of each target (`x_list_avx2`, `x_list_neon`, `x_list_wasm`) and the scan of the ranges
-//! by blocks.
+//! the lister of each target (`x_list_avx2`, `x_list_neon`, `x_list_wasm`) and the scan of the
+//! ranges by blocks.
 
 use super::*;
+use crate::algorithm::blastn::alignment::gapped::x_same_matrix;
 use crate::algorithm::tblastx::x_scan_byte::vector::{X_LIST_STEP, X_MASK_POS};
 use crate::algorithm::tblastx::x_scan_byte::vector_detected;
-use crate::utils::x_hint::prefetch;
+use crate::utils::x_hint::{prefetch, X_HINT};
 use std::cell::RefCell;
 
 // No NCBI counterpart: reads LOSAT_X_CLUTBLOCK once and the CPU's features; it does not change any
 // value NCBI computes.
 /// EXPERIMENT (LOSAT_X_CLUTBLOCK): whether the scans of the compressed tables of tblastn and blastx
 /// run by blocks (module text): a switch of the strict set, on unless it is `0`, on CPUs with the
-/// vector forms (`vector_detected`: AVX2 and POPCNT on x86-64, always on aarch64 and on wasm32 built
-/// with simd128) only.
+/// vector forms (`vector_detected`: AVX2 and POPCNT on x86-64, always on aarch64 and on wasm32
+/// built with simd128) only.
 pub(in crate::algorithm::tblastx) fn x_block_scan_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| vector_detected() && crate::utils::xswitch::on("LOSAT_X_CLUTBLOCK"))
@@ -64,7 +65,7 @@ impl XScanList {
         }
         if self.checked_word != W
             || self.checked_alphabet != table.alphabet
-            || !x_same_letters(&self.checked, table.scaled)
+            || !x_same_matrix(&self.checked, table.scaled)
         {
             self.checked = *table.scaled;
             self.checked_alphabet = table.alphabet;
@@ -72,19 +73,6 @@ impl XScanList {
             self.checked_digits = x_scan_digits::<W>(table.scaled, table.alphabet);
         }
         self.checked_digits
-    }
-}
-
-// No NCBI counterpart: compares two tables of LOSAT; it changes no value NCBI computes.
-/// Whether two tables of scaled letters are equal. On wasm32 the difference of all the letters is
-/// formed four letters at a time: `==` of arrays is the C library's `memcmp` there, a loop over the
-/// 1,024 bytes, which cost a scan of a protein of 350 letters a third of its time.
-#[inline(always)]
-fn x_same_letters(a: &[i32; 256], b: &[i32; 256]) -> bool {
-    if cfg!(target_arch = "wasm32") {
-        a.iter().zip(b).fold(0, |all, (x, y)| all | (x ^ y)) == 0
-    } else {
-        a == b
     }
 }
 
@@ -736,13 +724,15 @@ impl<H: XQueryOffset> XFlatCompressedLookup<H> {
                         .zip(&s_off[..listed])
                     {
                         // Cache hints only (as in `for_each_cell`).
-                        prefetch(
-                            starts
-                                .as_ptr()
-                                .wrapping_add(window[X_STARTS_AHEAD] as usize),
-                        );
-                        let later = starts[window[X_HITS_AHEAD] as usize] as usize;
-                        prefetch(self.hits.as_ptr().wrapping_add(later));
+                        if X_HINT {
+                            prefetch(
+                                starts
+                                    .as_ptr()
+                                    .wrapping_add(window[X_STARTS_AHEAD] as usize),
+                            );
+                            let later = starts[window[X_HITS_AHEAD] as usize] as usize;
+                            prefetch(self.hits.as_ptr().wrapping_add(later));
+                        }
                         if !x_copy_cell(
                             self.cell(window[0] as usize),
                             s as usize,

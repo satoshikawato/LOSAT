@@ -37,7 +37,7 @@ codegen-units = 1
 panic = "abort"
 opt-level = 3
 
-# As LOSAT/Cargo.toml [profile.test]: optimized test code, with the dev profile's debug assertions
+# Optimized test code, as in LOSAT/Cargo.toml [profile.test], with the dev profile's debug assertions
 # and overflow checks. Unoptimized, the tests of CI's `adapter` job (web.yml) ran for 9 to 17 minutes,
 # and the job reached its limit of 20.
 [profile.test]

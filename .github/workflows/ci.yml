@@ -512,12 +512,6 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.scope.outputs.parts) }}
-    env:
-      # Optimized test code; the test profile keeps the dev profile's debug assertions and
-      # overflow checks. Set for the job, so that rust-cache's key (it hashes the CARGO_*
-      # variables it sees) keeps the dependencies built at this level.
-      CARGO_PROFILE_TEST_OPT_LEVEL: '3'
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -536,10 +530,14 @@ jobs:
           tool: cargo-nextest@0.9.148
       # The unit tests run no example: their archive is made without .github/nextest.toml, whose
       # include of target/debug/examples (on-missing = error) is for the `rest` archive.
+      # One rustc compiles LOSAT with all its unit tests and takes most of the runner's 16 GB, so
+      # the log shows its peak: 13,659,976 KiB (14.0 GB) on a workstation, 2026-12-30. In December
+      # some jobs ended in this step without a log; that fits a lack of memory, but no log shows it.
       - name: cargo nextest archive --all-features --lib
         if: matrix.part == 'lib'
         run: |
-          cd LOSAT && cargo nextest archive --locked --all-features --lib \
+          cd LOSAT && /usr/bin/time -f 'peak memory of the largest process: %M KiB' \
+            cargo nextest archive --locked --all-features --lib \
             --archive-file ${{ runner.temp }}/tests.tar.zst
       # cargo test builds the examples as programs only when no target is named (named, as with
       # `--examples`, they become test harnesses), so they are built first with the test profile:

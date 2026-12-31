@@ -145,9 +145,6 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     env:
-      # As in ci.yml's `rust-tests`: optimized test code with debug assertions and overflow checks.
-      CARGO_PROFILE_TEST_OPT_LEVEL: '3'
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
       # The processes of one binary add their counts to one of eight files under a lock, instead
       # of one file per process (cargo-llvm-cov's LOSAT-%p-%32m: 12,027 files and 29 GB for the
       # whole test set).

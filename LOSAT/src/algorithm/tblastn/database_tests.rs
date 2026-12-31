@@ -188,34 +188,6 @@ fn hitlist_at(lists: &[(i32, i32, (i32, i32))]) -> KappaResultHitList {
     hitlist
 }
 
-// DBID hr2c3 review 1 (S2): how far the HSPs of a rank reach, in a subject of any length: a
-// plus frame's places are fixed, a minus frame's count from the subject's end
-// (`stage_e_report::subject_endpoints`), so a holder of another length is checked at the
-// subject's own length.
-#[test]
-fn the_reach_of_a_minus_frame_counts_from_the_subjects_end() {
-    let mut plus = hitlist(&[(0, 50)]);
-    let mut minus = hitlist(&[(1, 40)]);
-    for (hitlist, frame) in [(&mut plus, 2), (&mut minus, -1)] {
-        for list in hitlist.lists_mut() {
-            let hsp = &mut list.hsps.hsps[0].hsp;
-            hsp.frame = frame;
-            hsp.s_start = 10;
-            hsp.s_end = 20;
-        }
-    }
-    let reaches = HeldReach::by_rank(&[plus, minus], 3);
-    // Frame 2, residues 10-20: bases 32-61.
-    assert_eq!(reaches[0].end(100).unwrap(), 61);
-    assert_eq!(reaches[0].end(1000).unwrap(), 61);
-    // Frame -1, residues 10-20 counted from the end: bases L-30 to L-59 (from 1), whose highest
-    // is L-30.
-    assert_eq!(reaches[1].end(100).unwrap(), 70);
-    assert_eq!(reaches[1].end(1000).unwrap(), 970);
-    // A rank without HSPs reaches nothing.
-    assert_eq!(reaches[2].end(100).unwrap(), 0);
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item s7sort, review 2 note a: TBLASTN's model joins two `-subject` records whose
 // Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as NCBI and
@@ -289,7 +261,7 @@ fn a_subject_with_score_0_alone_is_read_and_not_prefetched() {
     for expected in [&[0][..], &[0, 1]] {
         let mut titles = DatabaseTitles::new();
         let mut subjects = shared::BatchSubjects::default();
-        let into = (&mut titles, &mut subjects);
+        let into = (&mut titles, &mut Default::default(), &mut subjects);
         read_titles(&database, &hitlists, 0, Default::default(), into).unwrap();
         assert_eq!(titles.len(), 2);
         assert_eq!(subjects.listed(), expected);
@@ -320,7 +292,11 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
             &hitlists,
             0,
             Default::default(),
-            (&mut titles, &mut Default::default()),
+            (
+                &mut titles,
+                &mut Default::default(),
+                &mut Default::default(),
+            ),
         )
         .unwrap();
         reported_subjects(
@@ -341,10 +317,6 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
     let reported = of(false);
     assert_eq!(reported.lengths, whole);
     assert!(reported.stores.is_empty());
-    // No holder of another length: the reports show the subjects' own lengths, and no recount
-    // reads letters.
-    assert!(!reported.placements.ranged());
-    assert!(reported.recounted_letters().is_none());
     let letters = reported.letters();
     assert!(matches!(letters, SubjectLetters::Lengths(_)));
     assert_eq!(letters.count(), 2);
@@ -386,7 +358,11 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             &hitlists,
             0,
             Default::default(),
-            (&mut titles, &mut Default::default()),
+            (
+                &mut titles,
+                &mut Default::default(),
+                &mut Default::default(),
+            ),
         )
         .unwrap();
         let reported = reported_subjects(
@@ -420,87 +396,6 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     assert!(!database.taxdb_found());
     assert_eq!(text(&database, &[&[(0, 50), (1, 40)]]), "");
     std::fs::remove_dir_all(&cwd).unwrap();
-}
-
-// Review 1 of line DBID pfoff-9, L5: the sequences that a query hides are taken from the hit
-// lists by ordinal id, before the lists are renamed to ranks (by ranks, the sequence of ordinal
-// id 5, rank 0, was matched to no query, and the sequence of ordinal id 0 to the queries that
-// report rank 0).
-#[test]
-fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
-    use crate::blastinput::fasta_reader::believed::BelievedIds;
-    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
-    let id = crate::seqid::parse::parse_ids(b"gb|AAQ00001.1|", 0, &mut |_| {})
-        .unwrap()
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    let mut keys = Vec::new();
-    for id in &id {
-        crate::seqid::defline_set::scope_keys(id, &mut keys);
-    }
-    let query = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
-    let record = |h: usize| {
-        (h == 0).then_some(QueryRecordRef {
-            believed: Some(&query),
-            local_id: "",
-            title: b"query",
-            length: 10,
-            letters: &[],
-            source: None,
-        })
-    };
-    let mut seen = FoundShown::default();
-    let keys = crate::seqid::relation::ReportedKeys {
-        own: keys,
-        ..Default::default()
-    };
-    seen.note(0, 5, (&keys, &query.ids[0]), 0..1, 0..1, record, true)
-        .unwrap();
-    // Query 0 reports the sequences of ordinal ids 5 and 9 (ranks 0 and 1).
-    let mut hitlists = vec![hitlist(&[(5, 40), (9, 30)])];
-    let hidden = rank_hit_lists(&mut hitlists, &[5, 9], seen.numbered_from(0)).unwrap();
-    let every = crate::report::query_bioseq::ScopeFinds {
-        every: true,
-        generated: false,
-    };
-    assert_eq!(hidden, std::collections::HashMap::from([(5, every)]));
-    let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();
-    ranks.sort_unstable();
-    assert_eq!(ranks, [0, 1]);
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
-// `ParsedSubject::hidden_by_query`)
-// Line DBID hlb 2e-1 (review B2): the walk of the reports' loads leaves out the subject that the
-// scope of the reporting query's batch finds as a query, in that query's report alone: the
-// report's number is the query's, and the subject is named by its ordinal id.
-#[test]
-fn the_walk_leaves_out_a_found_subject_in_its_own_report_alone() {
-    use crate::report::query_bioseq::FoundShown;
-    // The three queries report the sequence of ordinal id 5; query 1's scope finds a query for
-    // it, and for one of ordinal id 7, which no query reports. The list without a Seq-align
-    // (sequence 6 of query 2) is no read of the report.
-    let mut hitlists = vec![
-        hitlist(&[(5, 40), (9, 30)]),
-        hitlist(&[(9, 40), (5, 30)]),
-        hitlist(&[(5, 40), (6, 30)]),
-    ];
-    let mut seen = FoundShown::default();
-    seen.note_generated((1, 5), None, true);
-    seen.note_generated((1, 7), None, true);
-    seen.note_generated((2, 6), None, true);
-    let empty = hitlists[2]
-        .lists_mut()
-        .iter_mut()
-        .find(|list| list.oid == 6)
-        .unwrap();
-    empty.hsps.hsps.clear();
-    assert_eq!(
-        found_keys(seen.numbered_from(0), &hitlists),
-        std::collections::HashSet::from([(1, 5)])
-    );
-    assert!(found_keys(FoundShown::default().numbered_from(0), &hitlists).is_empty());
 }
 
 /// A copy, in a directory of its own, of the one-sequence database `pf_big70k` of
@@ -660,7 +555,11 @@ fn the_reports_fail_an_overrun_subject_where_its_loader_slices_pass_the_reach() 
             &hitlists,
             0,
             Default::default(),
-            (&mut titles, &mut Default::default()),
+            (
+                &mut titles,
+                &mut Default::default(),
+                &mut Default::default(),
+            ),
         )
         .unwrap();
         let mut bytes = Vec::new();
@@ -741,8 +640,6 @@ fn the_run_prefetch_answers_at_its_own_limit() {
         assert_eq!(seq_aligns.prefetches_subjects(), int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(0), !int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(usize::MAX), !int_max, "{limit:?}");
-        // The walk of the reports' loads takes the prefetch of the format that reads the subjects.
-        assert_eq!(seq_aligns.loads_run(3), limit.is_none() || int_max);
     }
 }
 

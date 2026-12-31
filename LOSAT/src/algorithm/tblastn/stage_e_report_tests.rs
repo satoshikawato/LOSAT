@@ -245,7 +245,6 @@ fn initial_tabular_oracle_bytes() {
             &Default::default(),
             None,
             false,
-            &[],
         )
         .unwrap();
         drop(outputs);

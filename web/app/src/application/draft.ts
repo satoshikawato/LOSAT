@@ -934,21 +934,27 @@ export class SearchDraft {
     if (!marking.ended && source.status === 'failed') onReading(true);
     const blocks = await marking.blocks;
     onReading(false);
-    // The next press tries once more.
-    if (blocks === undefined && this.markings.get(source.key) === marking) this.markings.delete(source.key);
     return { ...input, ...(blocks === undefined ? { unchecked: true } : { blocks }) };
   }
 
   /**
    * Begins what gives the marks of all blocks of a source's file (`DataGateway.fileAsRead`): a reading of the whole file where the
-   * record table did not read it, which ends when the form no longer has the source (`holdFormSources`).
+   * record table did not read it, which ends when the form no longer has the source (`holdFormSources`). One that ended without
+   * marks (a busy disk, a lost message) is not kept: the next press reads again. That the file changed stays true.
    */
   private markFile({ key, file, sourceId }: DraftSource): Marking {
     const stop = new AbortController();
     const marking: Marking = { blocks: this.deps.data.fileAsRead(file, sourceId, stop.signal), stop, ended: false };
-    const end = () => void (marking.ended = true);
-    marking.blocks.then(end, end);
+    const end = (keep: boolean) => {
+      marking.ended = true;
+      if (!keep && this.markings.get(key) === marking) this.markings.delete(key);
+    };
     this.markings.set(key, marking);
+    marking.blocks.then(
+      (blocks) => end(blocks !== undefined),
+      // By its name: the error comes from the Data worker as its name and message.
+      (error: unknown) => end(failureText(error).name === 'ChangedFileError'),
+    );
     return marking;
   }
 

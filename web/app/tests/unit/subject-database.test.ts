@@ -898,6 +898,25 @@ describe('a FASTA file that changes on the disk after it was chosen', () => {
       expectIdle(changed);
     });
 
+    it('is read again at the press when the reading at the choice failed, however it failed', async () => {
+      for (const fail of ['a busy disk', 'a lost message'] as const) {
+        const ctx = setup(new FakeEngine(), PROTEIN.length - 1);
+        const file = new DiskFile(PROTEIN, 's.fa');
+        const given = vi.spyOn(ctx.data, 'fileAsRead');
+        if (fail === 'a busy disk') file.busy = 2;
+        else given.mockRejectedValueOnce(new Error('the message was lost'));
+        ctx.draft.setProgram('blastp');
+        ctx.draft.addFiles('subject', [file]);
+        await ctx.draft.idle();
+        expect(given).toHaveBeenCalledTimes(1);
+        await Promise.allSettled(given.mock.results.map(({ value }) => value as Promise<unknown>));
+        await settle();
+        expect(await ctx.service.make()).toBe(true);
+        expect(given).toHaveBeenCalledTimes(2);
+        expect((await runEnd(ctx.coordinator, lastRunId(ctx))).record.uncheckedFiles).toBeUndefined();
+      }
+    });
+
     it('is read no more once it is removed', async () => {
       const file = new DiskFile(PROTEIN, 's.fa');
       file.hold = new Promise(() => undefined);
@@ -916,11 +935,17 @@ describe('a FASTA file that changes on the disk after it was chosen', () => {
       const changed = await largeOf(longer);
       expect(await changed.service.make()).toBe(false);
       expect(changed.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('s.fa', 'card') });
+      // Nor is it made later, of other text that is as long as the file was.
+      longer.now = PROTEIN.replace('>p2', '>P2');
+      expect(await changed.service.make()).toBe(false);
       expect(changed.requests).toEqual([]);
 
       const file = new DiskFile(PROTEIN, 's.fa');
-      file.busy = 2;
+      // The reading at the choice, and that of the press.
+      file.busy = 4;
       const ctx = await largeOf(file);
+      await vi.waitFor(() => expect(file.busy).toBe(2));
+      await settle();
       expect(await ctx.service.make()).toBe(true);
       expect(await runEnd(ctx.coordinator, lastRunId(ctx))).toMatchObject({ status: 'completed', record: { uncheckedFiles: ['s.fa'] } });
       // The next press reads it again.

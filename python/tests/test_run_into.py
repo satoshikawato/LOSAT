@@ -472,7 +472,9 @@ def test_no_search_hides_the_output_s_exception(case, threads):
     }.get(program, (PROTEIN, PROTEIN))
     search = Search(program, evalue=1e-3, num_threads=threads)
     subjects = Sequences.from_text(copies(100, subject))
-    for outfmt, count in (("0", 70), ("5", 70), ("6", 300), ("11", 70)):
+    # Each report is above 2 MiB: the engine itself then meets a failed write, at the latest that of
+    # the second chunk.
+    for outfmt, count in (("0", 70), ("5", 70), ("6 std qseq sseq", 200), ("11", 70)):
         sink = FailsAt(ZeroDivisionError(outfmt))
         with pytest.raises(ZeroDivisionError) as raised:
             search.run_into(

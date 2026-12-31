@@ -38,7 +38,7 @@ outcome.diagnostics                     # what the command line writes to its st
 
 ## What it runs
 
-`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` ([below](#tools)). `deltablast`, `rpsblast`, `rpstblastn`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
+`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, and `rpsblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` ([below](#tools)). `deltablast`, `rpstblastn`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
 
 ## Options
 
@@ -70,6 +70,14 @@ search = pylosat.Search("blastn", taxids="9606", evalue=1e-5, num_threads=4)
 outcome = search.run(query, pylosat.Database("core_nt"), outfmt="6")
 ```
 
+`rpsblast` searches a profile database such as CDD through `Database` and does not take subject sequences, as on the command line:
+
+```python
+proteins = pylosat.Sequences.from_fasta("proteins.faa")
+domains = pylosat.Search("rpsblast", evalue=0.01, num_threads=4)
+outcome = domains.run(proteins, pylosat.Database("Cdd"), outfmt="6")
+```
+
 ## Results
 
 `search.run(...)` returns an `Outcome` (all search outputs support `pickle` for process pools):
@@ -87,7 +95,7 @@ Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `T
 | Columns | Meaning |
 |:---|:---|
 | `qaccver`, `saccver`, `pident`, `length`, `mismatch`, `gapopen`, `qstart`, `qend`, `sstart`, `send`, `evalue`, `bitscore` | `-outfmt 6` columns |
-| `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns |
+| `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns (in `rpsblast`, `positive` and `Hsp.num_positives` count identities, as in `rpsblast` tables) |
 | `query_strand`, `sum_n`, `comp_adjust_method`, `index`, `q_idx`, `s_idx`, `rank`, `round`, `occurrence` | Query strand, sum-statistics linked HSP count, composition-based statistics method, 0-based hit-list/query/subject/per-query indices, `psiblast` round, 1-based PHI-BLAST pattern occurrence (null in other searches and rounds) |
 
 `outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` groups rows by query, and `QueryHits.subjects()` groups consecutive rows by subject and round (with `phi_pattern`, also by pattern occurrence). In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
@@ -285,7 +293,7 @@ Table columns (`qstart`, `qend`, `sstart`, `send`) and `Hsp` endpoints (`q_start
 | Program | Query coordinates and `qlen` | Subject coordinates and `slen` | `length` (alignment columns, gaps included) |
 | :--- | :--- | :--- | :--- |
 | `blastn` | nucleotides | nucleotides | nucleotide columns |
-| `blastp`, `psiblast` | residues | residues | residue columns |
+| `blastp`, `psiblast`, `rpsblast` | residues | residues | residue columns |
 | `blastx` | nucleotides | residues | residue columns |
 | `tblastn` | residues | nucleotides | residue columns |
 | `tblastx` | nucleotides | nucleotides | residue columns |

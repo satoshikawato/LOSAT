@@ -3,7 +3,7 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type BlobSource, EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
-import type { Compression, FileInflater, InputSource, RecordScanner } from 'losat/ports';
+import type { Compression, FileInflater, InputChecker, InputSource, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } from '../../src/domain/dataset';
 import { DataService, runInputRanges, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
@@ -1201,6 +1201,25 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     await settle();
     await data.dropSource(a!.sourceId);
     await expect(joined).rejects.toThrow();
+    await expect(next).resolves.toMatchObject({ ok: true });
+  });
+
+  it('gives that turn back too where the disk stops after the engine has ended, before the rest of the file is read', async () => {
+    let checked!: () => void;
+    const engine = new Promise<void>((resolve) => (checked = resolve));
+    // As an engine that ends at an error before the end of the input.
+    const checker: InputChecker = { check: async () => (await engine, { ok: true, records: recordColumns([]) }) };
+    const { data } = service({ checkPieceBytes: 4, checker });
+    const files = [new DiskFile('>a\nACGT\n', 'a.fa'), new DiskFile('>b\nACGT\n', 'b.fa')];
+    const added = await Promise.all(files.map((file) => data.addSource(file)));
+    const [a, b] = await Promise.all(added.map(({ sourceId }) => data.indexSource(sourceId, NUCLEOTIDE)));
+    files[0]!.dead = true;
+    const first = data.checkInput(NUCLEOTIDE, [a!.revisionId]);
+    const next = data.checkInput(NUCLEOTIDE, [b!.revisionId]);
+    checked();
+    await settle();
+    await data.dropSource(added[0]!.sourceId);
+    await expect(first).rejects.toThrow();
     await expect(next).resolves.toMatchObject({ ok: true });
   });
 

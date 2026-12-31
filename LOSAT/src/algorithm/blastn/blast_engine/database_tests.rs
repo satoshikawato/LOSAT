@@ -170,8 +170,8 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: a sequence of at least
     // `x_tb_range_min` bases that is not damaged is decoded in the ranges of its kept HSPs first;
     // this one is shorter than the default 1 Mi, so its ranges run with `LOSAT_X_BNTBRANGEMIN=0`):
-    // on the ranges of a span over the whole sequence, on those of its reads after the traceback on
-    // the ranges of no span met a fence, and on the whole sequence after the traceback on the
+    // on the ranges of a span over the whole sequence, on those of its read after the traceback on
+    // the ranges of an empty span met a fence, and on the whole sequence after the traceback on the
     // ranges of no read met one too. `calls` counts the tracebacks on the whole sequence and on the
     // ranges, the first `fences` of which meet a fence.
     for fences in [0, 1, 2] {
@@ -199,6 +199,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                 },
                 &|_: &()| match fences {
                     0 => vec![(0, length)],
+                    1 => vec![(0, 0)],
                     _ => Vec::new(),
                 },
                 &|_: &(), bases: usize| {

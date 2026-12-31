@@ -151,7 +151,7 @@ Lambda      K        H
    0.318    0.134    0.401 
 
 
-Effective search space used: 4212
+Effective search space used: 4368
 
 
 Query= lcl|Query_2 qx2 minus strand gene
@@ -220,7 +220,7 @@ Lambda      K        H
    0.318    0.134    0.401 
 
 
-Effective search space used: 4212
+Effective search space used: 4368
 
 
 Query= lcl|Query_3 qx3 no hits

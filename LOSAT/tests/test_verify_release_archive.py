@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the v0.2.0 downloaded-archive verifier (argument, sidecar and path checks).
+"""Tests for the downloaded-archive verifier (argument, sidecar and path checks).
 
 The smoke itself (version and five searches) is covered by the assembler's tests.
 """
@@ -20,12 +20,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import verify_release_archive_v020 as verify  # noqa: E402
-from test_prepare_release_candidate_v020 import _FILL_MODULE  # noqa: E402
+import verify_release_archive as verify  # noqa: E402
+from test_prepare_release_candidate import _FILL_MODULE, VERSION  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NATIVE_TARGET = "x86_64-unknown-linux-gnu"
-NATIVE_ARCHIVE = "LOSAT-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+NATIVE_ARCHIVE = f"LOSAT-{VERSION}-x86_64-unknown-linux-gnu.tar.gz"
 ROOT = NATIVE_ARCHIVE.removesuffix(".tar.gz")
 
 
@@ -59,7 +59,7 @@ class VerifyReleaseArchiveTests(unittest.TestCase):
         self.temp = Path(self._temp.name)
 
     def argv(self, archive: Path, target: str = NATIVE_TARGET) -> list[str]:
-        return ["--repo-root", str(REPO_ROOT), "--archive", str(archive), "--target", target]
+        return ["--repo-root", str(REPO_ROOT), "--archives", str(archive.parent), "--target", target]
 
     def test_missing_arguments_are_refused(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
@@ -74,14 +74,6 @@ class VerifyReleaseArchiveTests(unittest.TestCase):
         code, message = run_main(self.argv(archive, "riscv64-unknown-linux-gnu"))
         self.assertEqual(code, 1)
         self.assertIn("not one artifact of the RC contract", message)
-
-    def test_archive_name_must_match_the_contract(self) -> None:
-        archive = self.temp / "renamed.tar.gz"
-        write_tar(archive, {f"{ROOT}/losat": b"x"})
-        write_sidecar(archive)
-        code, message = run_main(self.argv(archive))
-        self.assertEqual(code, 1)
-        self.assertIn("differs from the contract", message)
 
     def test_missing_archive_is_refused(self) -> None:
         code, message = run_main(self.argv(self.temp / NATIVE_ARCHIVE))
@@ -166,16 +158,37 @@ class VerifyReleaseArchiveTests(unittest.TestCase):
         write_tar(archive, {f"{root}/{spec['binary_name']}": guarded.read_bytes()})
         write_sidecar(archive)
         with (
-            mock.patch.object(verify.rc, "version_output", return_value="losat 0.2.0"),
+            mock.patch.object(verify.rc, "version_output", return_value=f"losat {VERSION}"),
             mock.patch.object(verify.rc, "run_smoke", return_value={"status": "PASS", "cases": []}),
         ):
-            result = verify.verify(REPO_ROOT, archive, target, "node", None)
+            result = verify.verify(REPO_ROOT, self.temp, target, "node", None)
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(result["shared_memory_guard"]["fill"], 1)
 
+    def test_frozen_outputs_are_compared_for_a_native_archive(self) -> None:
+        archive = self.temp / NATIVE_ARCHIVE
+        write_tar(archive, {f"{ROOT}/losat": b"x"})
+        write_sidecar(archive)
+        out = self.temp / "frozen"
+        runner = "run_ci_regressions" if sys.platform.startswith("linux") else "run_fixtures"
+        for failures in ([], ["FAILED: a row"]):
+            with (
+                mock.patch.object(verify.rc, "version_output", return_value="losat"),
+                mock.patch.object(verify.rc, "run_smoke", return_value={"status": "PASS", "cases": []}),
+                mock.patch.object(verify.published, runner, return_value=("3 same", failures)) as compared,
+            ):
+                code, message = run_main([*self.argv(archive), "--frozen-outputs", str(out)])
+            self.assertEqual(compared.call_args.args[0], REPO_ROOT)
+            self.assertEqual(compared.call_args.kwargs, {"all_cases": True} if sys.platform.startswith("linux") else {})
+            self.assertEqual(code, 1 if failures else 0, message)
+            self.assertEqual("FAILED: a row" in message, bool(failures))
+        code, message = run_main([*self.argv(archive, "source"), "--frozen-outputs", str(out)])
+        self.assertEqual(code, 1)
+        self.assertIn("is for a native archive", message)
+
     def test_source_crate_hash_and_layout_pass(self) -> None:
-        archive = self.temp / "losat-0.2.0.crate"
-        write_tar(archive, {"losat-0.2.0/Cargo.toml": b"[package]\n"})
+        archive = self.temp / f"losat-{VERSION}.crate"
+        write_tar(archive, {f"losat-{VERSION}/Cargo.toml": b"[package]\n"})
         write_sidecar(archive)
         code, message = run_main(self.argv(archive, "source"))
         self.assertEqual((code, message), (0, ""))

@@ -2,11 +2,26 @@
 `TableRowText` and the exceptions show."""
 
 from collections.abc import Iterator
-from typing import Any, overload
+from typing import overload
+
+from typing_extensions import TypeAlias
 
 from ._api import QueryMessage
 
 ENGINE_VERSION: str
+
+_Query: TypeAlias = tuple[bytes | str, str] | str | dict[str, str]
+"""A FASTA input and its name, a PSSM file, or `{"alignment": path}`."""
+_OutcomeRow: TypeAlias = tuple[
+    list[tuple[str, bytes, list[slice | None], list[slice | None]]],
+    HspTable,
+    list[tuple[int, int, float, float, float] | None],
+    list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
+    list[QueryMessage],
+    bytes,
+]
+"""The reports, the HSPs, the statistics and the rounds of the queries, their messages, and the
+diagnostics."""
 
 class LosatError(Exception):
     """A failure that LOSAT reports. `str(error)` is the command line's message for the same
@@ -36,7 +51,7 @@ class LosatError(Exception):
     """What the call wrote to its diagnostics before the failure: what the command line writes to
     its standard error up to its error (with `-logfile`, a post that the command line writes to
     that file is not in it, as it is not on its standard error). Of `Search.run` without reports,
-    the whole call's, those of the batches before included; of a step of `Search.batches`, what
+    the whole call's, those of the batches before included; of a step of a `Batches`, what
     its own batch wrote, the batches before having given theirs: the whole call's is
     `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, the error
     of a taxonomy database's last entry (`Offset error at end of taxdb file.`) comes with every
@@ -286,7 +301,7 @@ class Batches:
         cls,
         program: str,
         argv: list[str],
-        query: tuple[bytes | str, str] | str | dict[str, str],
+        query: _Query,
         subject: tuple[bytes | str | None, str],
         phi_pattern: bytes | None = None,
         subject_rows: bool = False,
@@ -306,6 +321,25 @@ class Batches:
         bytes,
     ]: ...
 
+class Session:
+    def __new__(cls, program: str, argv: list[str], database: str) -> Session: ...
+    @property
+    def diagnostics(self) -> bytes: ...
+    def run(
+        self,
+        query: _Query,
+        formats: list[str],
+        phi_pattern: bytes | None = None,
+        subject_rows: bool = False,
+    ) -> _OutcomeRow: ...
+    def run_to_file(
+        self, query: _Query, outfmt: str, path: str, phi_pattern: bytes | None = None
+    ) -> bytes: ...
+    def batches(
+        self, query: _Query, phi_pattern: bytes | None = None, subject_rows: bool = False
+    ) -> Batches: ...
+    def close(self) -> None: ...
+
 def describe(
     program: str,
 ) -> tuple[list[tuple[str, str, bool, str, str | None, list[str]]], list[int], list[int]]: ...
@@ -314,23 +348,16 @@ def dry_run(program: str, argv: list[str]) -> bool: ...
 def run(
     program: str,
     argv: list[str],
-    query: tuple[bytes | str, str] | str | dict[str, str],
+    query: _Query,
     subject: tuple[bytes | str | None, str],
     formats: list[str],
     phi_pattern: bytes | None = None,
     subject_rows: bool = False,
-) -> tuple[
-    list[tuple[str, bytes, list[slice | None], list[slice | None]]],
-    HspTable,
-    list[tuple[int, int, float, float, float] | None],
-    list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
-    list[QueryMessage],
-    bytes,
-]: ...
+) -> _OutcomeRow: ...
 def run_to_file(
     program: str,
     argv: list[str],
-    query: tuple[bytes | str, str] | str | dict[str, str],
+    query: _Query,
     subject: tuple[bytes | str | None, str],
     outfmt: str,
     path: str,
@@ -343,5 +370,8 @@ def segmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def windowmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def convert2blastmask(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def makembindex(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def makeprofiledb(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def blastdb_aliastool(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def blastdbcheck(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def blast_formatter(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def rpsbproc(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...

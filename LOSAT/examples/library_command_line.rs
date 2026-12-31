@@ -11,10 +11,10 @@
 //! `run_to_file` with `-out`, and writes the search's warnings and a failure's message to standard
 //! error, so that a run compares with `losat <program>` with the same arguments
 //! (`tests/db_search_fixtures.py check --library`). `makeblastdb`, `blastdbcmd`, `dustmasker`,
-//! `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `blast_formatter` and
-//! `rpsbproc` go to their functions, with the standard streams of this process
-//! (`tests/masker_fixtures.rs`, `tests/rpsbproc_fixtures.rs`). A failure ends with status 1, whatever the command line's
-//! status for it.
+//! `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`,
+//! `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` go to their functions,
+//! with the standard streams of this process (the tools' fixture tests, `tests/masker_fixtures.rs`
+//! among them). A failure ends with status 1, whatever the command line's status for it.
 //!
 //! A test-only use of the example (`tests/multi_format_diff.py`): `-outfmt` may be given several
 //! times, each value one `(outfmt, writer)` of one `run` call, so that the formats of a call can be
@@ -51,9 +51,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use losat::api::{
-    read_input_file, read_input_records, run, run_blast_formatter, run_blastdbcmd,
-    run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_rpsbproc,
-    run_segmasker, run_to_file, run_windowmasker, validate, Error, Inputs, Program, Role,
+    read_input_file, read_input_records, run, run_blast_formatter, run_blastdb_aliastool,
+    run_blastdbcheck, run_blastdbcmd, run_convert2blastmask, run_dustmasker, run_makeblastdb,
+    run_makembindex, run_makeprofiledb, run_rpsbproc, run_segmasker, run_to_file, run_windowmasker,
+    validate, Error, Inputs, Program, Role,
 };
 
 fn main() -> ExitCode {
@@ -117,6 +118,9 @@ fn search() -> Result<(), Error> {
         "windowmasker" => run_windowmasker,
         "convert2blastmask" => run_convert2blastmask,
         "makembindex" => run_makembindex,
+        "makeprofiledb" => run_makeprofiledb,
+        "blastdb_aliastool" => run_blastdb_aliastool,
+        "blastdbcheck" => run_blastdbcheck,
         "blast_formatter" => run_blast_formatter,
         "rpsbproc" => run_rpsbproc,
         _ => return search_program(program, words),

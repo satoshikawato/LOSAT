@@ -174,8 +174,11 @@ interface ActiveRun {
   readonly output?: RunOutputSink;
   /** A tool run: where the worker's chunks and frames go. */
   readonly tool?: ToolOutputRouter;
-  /** A tool run where the page can share memory with the worker: the counter of the bytes that the page has not taken. */
-  readonly credit?: { readonly page: ToolCreditPage; readonly buffer: SharedArrayBuffer };
+  /**
+   * A tool run where the page can share memory with the worker: the counter of the bytes that the page has not taken. Each
+   * launch has its own: what a worker that ended had posted is taken by nobody.
+   */
+  credit?: ToolCreditPage;
   /** A tool run whose input's share is asked: the files, and who is told (`ToolRunOptions.input`). */
   readonly input?: ToolInputShare;
   generation: Generation | undefined;
@@ -328,11 +331,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     return new Promise<ToolRunResult>((resolve, reject) => {
       const stop = () => this.cancel(runId);
       const finish = () => signal?.removeEventListener('abort', stop);
-      // Where the page can share memory with the worker, the worker waits while the sinks are behind (tool-credit.ts).
-      const buffer = createToolCredit();
-      const page = buffer === undefined ? undefined : new ToolCreditPage(buffer);
       // A sink or the frames that fail end the run with their error, as a cancel ends a search.
-      const router: ToolOutputRouter = new ToolOutputRouter(options.sinks, (error) => this.stopTool(active, error), page);
+      const router: ToolOutputRouter = new ToolOutputRouter(options.sinks, (error) => this.stopTool(active, error), {
+        take: (bytes) => active.credit?.take(bytes),
+      });
       const active: ActiveRun = {
         runId,
         onPhase: (phase) => {
@@ -351,7 +353,6 @@ export class WasmEngine implements EngineGateway, ToolEngine {
         generation: undefined,
         settled: false,
         tool: router,
-        ...(buffer === undefined || page === undefined ? {} : { credit: { page, buffer } }),
         ...(options.input === undefined ? {} : { input: options.input }),
       };
       this.active = active;
@@ -417,6 +418,9 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     const generation = this.current ?? this.startGeneration(serial);
     active.generation = generation;
     generation.prepared = undefined;
+    // Where the page can share memory with the worker, the worker waits while the sinks are behind (tool-credit.ts).
+    const credit = createToolCredit();
+    if (credit !== undefined) active.credit = new ToolCreditPage(credit);
     const command: WorkerTool = {
       type: 'tool',
       generation: generation.id,
@@ -424,7 +428,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       argv,
       ...(files === undefined ? {} : { files }),
       ...(blastdb === undefined ? {} : { blastdb }),
-      ...(active.credit === undefined ? {} : { credit: active.credit.buffer }),
+      ...(credit === undefined ? {} : { credit }),
       ...(active.input === undefined ? {} : { input: active.input.names }),
     };
     this.post(generation.worker, command);
@@ -937,7 +941,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (active.settled) return;
     active.settled = true;
     // A worker that waits for the page to take bytes goes on (tool-credit.ts): the run is over.
-    active.credit?.page.close();
+    active.credit?.close();
     if (this.active === active) this.active = undefined;
     if (error !== undefined) {
       // A tool run that ends without its status: the sinks of its open files are told.

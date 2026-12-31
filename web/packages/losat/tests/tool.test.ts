@@ -17,6 +17,7 @@ import { ABI_EXPORTS } from '../src/infra/reactor/artifact.ts';
 import { compileReactor, instantiateSerial } from '../src/infra/reactor/instance.ts';
 import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
 import { WasmEngine } from '../src/infra/engine-worker/gateway.ts';
+import { TOOL_CREDIT_LIMIT } from '../src/infra/engine-worker/tool-credit.ts';
 import { BLOB_FOLD_BYTES, ToolOutputRouter } from '../src/infra/engine-worker/tool-output.ts';
 import type { EngineCommand, EngineEvent, WorkerRun, WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
 import { ENDED_CHECK_MS, ENGINE_ENDED, ENGINE_NOT_STARTED } from '../src/infra/engine-worker/gateway.ts';
@@ -1321,6 +1322,28 @@ describe('WasmEngine.runTool', () => {
         expect(workers[1]!.terminated).toBe(true);
         await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
         expect(workers).toHaveLength(2);
+      });
+
+      it('counts the bytes of a tool run that goes to the next worker from zero', async () => {
+        const { engine, workers, end } = await ended();
+        const run = await started(engine, workers, ['windowmasker', '-mk_counts']);
+        // The first worker had posted this when it ended, and the page takes none of it.
+        const before = new Int32Array(run.worker.tools[0]!.credit!);
+        before[0] = TOOL_CREDIT_LIMIT + 1;
+        await end();
+        await vi.advanceTimersByTimeAsync(ENDED_CHECK_MS);
+        await vi.waitFor(() => expect(workers[1]?.tools).toHaveLength(1));
+        const [next] = workers[1]!.tools;
+        const cells = new Int32Array(next!.credit!);
+        expect(cells[0]).toBe(0);
+        cells[0] = 5;
+        const at = { generation: next!.generation, runId: next!.runId };
+        workers[1]!.send({ type: 'tool-chunk', ...at, stream: 'stdout', bytes: encode('hello') });
+        await vi.waitFor(() => expect(cells[0]).toBe(0));
+        expect(before[0]).toBe(TOOL_CREDIT_LIMIT + 1);
+        engine.cancel(next!.runId);
+        await expect(run.promise).rejects.toBeInstanceOf(RunCancelledError);
+        expect(cells[1]).toBe(1);
       });
 
       it('does not end the next worker when its own ended before', async () => {

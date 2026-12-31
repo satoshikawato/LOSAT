@@ -41,7 +41,7 @@ const TWO_BLOCKS_LOC: &str = "500";
 
 /// `count` consecutive records of `MeenMJNV.faa` from BDT62581.1 (698 letters, one subject),
 /// BDT62582.1 (268, another), BDT62583.1 (629, no hits), BDT62584.1 (944, five subjects), ... in a
-/// directory of the test `tag` (removed with the returned guard).
+/// directory of the test `tag` (the returned guard's).
 fn queries(tag: &str, count: usize) -> (PathBuf, TempPath) {
     let records = record_texts(&fasta("MeenMJNV.faa"));
     let first = records

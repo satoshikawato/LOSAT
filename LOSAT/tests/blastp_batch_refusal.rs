@@ -453,7 +453,7 @@ fn a_refused_batch_meets_the_setup_checks_before_the_search_read() {
     );
 }
 
-/// A query file in a temporary directory of its own, removed when it is dropped.
+/// A query file in a temporary directory of its own.
 struct QueryFile {
     path: String,
     _dir: TempPath,

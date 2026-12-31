@@ -18,7 +18,7 @@ use std::process::Stdio;
 /// `losat psiblast -db tests/db_search/ids/prd_mb -query tests/db_search/ids/prd_q3.faa` with one
 /// round, its ASCII PSSM, `-max_target_seqs 1` and `-outfmt outfmt`, standard output and standard
 /// error into one file
-/// (`name` in a fresh directory of the target's temporary space); returns that file's bytes.
+/// (`name` in a fresh temporary directory); returns that file's bytes.
 fn merged(name: &str, outfmt: &str) -> String {
     let dir = scratch(&format!("losat-pssm-read-order-{name}"));
     let path = dir.join("merged");

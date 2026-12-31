@@ -5415,7 +5415,8 @@ Scheduling (each value computed by one thread with the original function; order 
   templates x0.54 (x0.50); `-window_size 0`, which does not use the scan, x1.00.
   The accumulators go into the cells' loop as values and are shifted there. A form that wrote the 16 shifted
   accumulators to memory one by one, for the loop to load as vectors, ran as many instructions but had 467 M loads that
-  waited for those writes (`ld_blocks.store_forward`, 1 cDNA against the genome; 0.05 M now) and 1.2 times the cycles.
+  waited for those writes (`ld_blocks.store_forward`, 1 cDNA against the genome; 0.05 M now) and x1.2 of the 16-group
+  form's cycles.
   The form before both, for the CSR alone (one loop per run of a word and per form of the context index):
   Evidence (2026-11-26, workstation node 1, 16 cores, memory bound to the node; dev `f4a7370af` including
   `LOSAT_X_DCFOLDREG`, its merge default ON, and `=0` in one lease, rotated, matched binary/output path lengths,

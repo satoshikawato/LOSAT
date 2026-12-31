@@ -294,6 +294,30 @@ impl DiagCounts {
     }
 }
 
+/// One blastp search of `query` against `subject` with `LOSAT_TIMING=1`, a `BATCH_SIZE` of 100000
+/// and `variables`, which must succeed: the report and the `[TIMING] x_bpdiag` lines' counts.
+#[track_caller]
+pub fn diag_search(
+    query: &Path,
+    subject: &Path,
+    threads: u32,
+    variables: &[(&str, &str)],
+    options: &[&str],
+) -> (Vec<u8>, Vec<DiagCounts>) {
+    let run = losat()
+        .arg("blastp")
+        .query(query)
+        .subject(subject)
+        .args(["-evalue", "0.001"])
+        .threads(threads)
+        .args(options)
+        .vars(&[("LOSAT_TIMING", "1"), ("BATCH_SIZE", "100000")])
+        .vars(variables)
+        .ok();
+    let counts = DiagCounts::read(&run.stderr);
+    (run.stdout, counts)
+}
+
 /// One `-outfmt 6` search of `query` against `subject`, which must succeed: the report and the
 /// standard error. `options` follow `-outfmt 6`.
 #[track_caller]
@@ -658,4 +682,58 @@ impl GenomePieces {
             variables,
         )
     }
+}
+
+/// Generated proteins, the query and the subjects, in a directory of their own ([`scratch`]) that is
+/// removed when the first value drops: random proteins, a protein with long repeats (lookup cells far
+/// above three hits, so batches of eight and the overflow array), and subjects that are copies of the
+/// queries with every sixth letter changed (two hits on a diagonal, extensions with and without a
+/// reset of the diagonal), plus unrelated proteins.
+pub fn repeat_proteins(label: &str) -> (TempPath, PathBuf, PathBuf) {
+    const AMINO: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
+    let dir = scratch(label);
+    let mut seed = 0xd1a9_u64;
+    let mut next = move || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as u32
+    };
+    let mut protein = |n: usize| -> Vec<u8> {
+        (0..n)
+            .map(|_| AMINO[next() as usize % AMINO.len()])
+            .collect()
+    };
+    let mut queries: Vec<Vec<u8>> = (0..12).map(|i| protein(120 + 37 * i)).collect();
+    let mut repeats = Vec::new();
+    for _ in 0..12 {
+        repeats.extend_from_slice(b"KLSEELLKKAEE");
+    }
+    repeats.extend(protein(60));
+    for _ in 0..10 {
+        repeats.extend_from_slice(b"GSGSPGTPGS");
+    }
+    queries.push(repeats);
+    let mut subjects: Vec<Vec<u8>> = queries
+        .iter()
+        .map(|q| {
+            q.iter()
+                .enumerate()
+                .map(|(i, &a)| if i % 6 == 5 { AMINO[(i * 7) % 20] } else { a })
+                .collect()
+        })
+        .collect();
+    subjects.extend((0..8).map(|i| protein(90 + 61 * i)));
+    // One line per sequence.
+    let write = |name: &str, seqs: &[Vec<u8>], tag: &str| {
+        let records: Vec<_> = seqs
+            .iter()
+            .enumerate()
+            .map(|(i, seq)| (format!("{tag}{i}"), seq))
+            .collect();
+        write_fasta(dir.join(name), &records, usize::MAX)
+    };
+    let query = write("query.faa", &queries, "q");
+    let subject = write("subject.faa", &subjects, "s");
+    (dir, query, subject)
 }

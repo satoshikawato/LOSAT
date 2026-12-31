@@ -17,38 +17,20 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:166-172
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-mod reach_support;
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{
+    fasta, losat, makeblastdb, record_texts, scratch, LosatCommand, Reach, Run, TempPath,
+};
 
 /// The subjects of the fixture's subject proteome (`MejoMJNV.faa`).
 const SUBJECTS: u64 = 124;
-
-/// What one run printed: the report.
-struct Run {
-    /// The run\'s worker log, when the test made one: kept until the caller drops the run.
-    _log: Option<TempFile>,
-    stdout: Vec<u8>,
-}
 
 /// One blastp run of the fixture pair (two related nimavirus proteomes) with `-task task`,
 /// against `subject` (`-subject FILE` or `-db NAME`), with `vars` as its only `LOSAT_*` variables
 /// that choose a code path, `BATCH_SIZE` 3000 (several query batches), `extra` arguments and
 /// `-outfmt outfmt`. `LOSAT_X_BPQBLOCK` is 0 (one search of all queries) unless `vars` sets it, so
-/// that the searches do not depend on the strict set's default. `LOSAT_BLASTX_WORKER_LOG` stays: a
-/// binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI)
-/// needs that file name as soon as a search has more than one thread, and it selects nothing;
-/// without the caller's value a file of the tests is named. The run must exit with 0.
+/// that the searches do not depend on the strict set's default. The run must exit with 0.
 fn blastp(
     task: &str,
     subject: &[&OsStr],
@@ -57,50 +39,22 @@ fn blastp(
     extra: &[&str],
     outfmt: &str,
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastp_subject_runs_worker");
-    let output = command
+    losat()
         .arg("blastp")
         .args(["-task", task])
-        .arg("-query")
-        .arg(fixture("MeenMJNV.faa"))
+        .query(fasta("MeenMJNV.faa"))
         .args(subject)
         .args(["-evalue", "0.001", "-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(extra)
         .env("BATCH_SIZE", "3000")
         .env("LOSAT_X_BPQBLOCK", "0")
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{task} {vars:?} {extra:?} threads {threads}: {stderr}"
-    );
-    Run {
-        _log: log,
-        stdout: output.stdout,
-    }
+        .vars(vars)
+        .ok()
 }
 
 fn subject_file() -> PathBuf {
-    fixture("MejoMJNV.faa")
-}
-
-/// `base` with `extra` added.
-fn with<'a>(base: &[(&'a str, &'a str)], extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-    base.iter().chain(extra).copied().collect()
+    fasta("MejoMJNV.faa")
 }
 
 const OFF: (&str, &str) = ("LOSAT_X_BPSUBJRUN", "0");
@@ -114,16 +68,23 @@ fn same_reports(
     base: &[(&str, &str)],
     extra: &[&str],
     outfmt: &str,
-) -> reach_support::Reach {
+) -> Reach {
     let what = format!("{task} {base:?} {extra:?} threads {threads} outfmt {outfmt}");
-    let off = blastp(task, subject, threads, &with(base, &[OFF]), extra, outfmt);
+    let off = blastp(
+        task,
+        subject,
+        threads,
+        &[base, &[OFF]].concat(),
+        extra,
+        outfmt,
+    );
     assert!(!off.stdout.is_empty(), "{what}: the fixture pair has rows");
-    let reach = reach_support::Reach::new("subject_runs");
+    let reach = Reach::new("subject_runs");
     let on = blastp(
         task,
         subject,
         threads,
-        &with(base, &[reach.var()]),
+        &[base, &[reach.var()]].concat(),
         extra,
         outfmt,
     );
@@ -135,7 +96,7 @@ fn same_reports(
 }
 
 /// The runs of the switch were searched (its new side, not the one-thread loop's).
-fn assert_engaged(reach: &reach_support::Reach, what: &str) {
+fn assert_engaged(reach: &Reach, what: &str) {
     let sides = reach.sides("LOSAT_X_BPSUBJRUN");
     assert!(sides.0, "{what}: the runs were not searched: {sides:?}");
 }
@@ -209,26 +170,15 @@ fn the_int4_max_quarter_reset_inside_a_run_gives_the_reports_without_the_switch(
 }
 
 /// The fixture's subject proteome with a record without letters before its 61st record, in a file
-/// of the test; returns its path.
-fn subject_file_with_an_empty_record() -> PathBuf {
-    let text = std::fs::read_to_string(subject_file()).unwrap();
-    let mut out = String::new();
-    let mut records = 0;
-    for line in text.lines() {
-        if line.starts_with('>') {
-            if records == 60 {
-                out.push_str(">empty_record\n");
-            }
-            records += 1;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    assert_eq!(records, SUBJECTS as usize);
-    let path =
-        std::env::temp_dir().join(format!("losat-bpsubjrun-empty-{}.faa", std::process::id()));
-    std::fs::write(&path, out).unwrap();
-    path
+/// of the test; returns the directory that holds the file, and its path.
+fn subject_file_with_an_empty_record() -> (TempPath, PathBuf) {
+    let mut texts = record_texts(&subject_file());
+    assert_eq!(texts.len(), SUBJECTS as usize);
+    texts.insert(60, ">empty_record\n".to_owned());
+    let dir = scratch("losat-bpsubjrun-empty");
+    let path = dir.join("subjects.faa");
+    std::fs::write(&path, texts.concat()).unwrap();
+    (dir, path)
 }
 
 // A subject without letters (NCBI's warning, not searched, the diagonal offset not moved) inside a
@@ -236,34 +186,18 @@ fn subject_file_with_an_empty_record() -> PathBuf {
 // on the lengths and the thread count).
 #[test]
 fn a_subject_without_letters_inside_a_run_gives_the_reports_without_the_switch() {
-    let path = subject_file_with_an_empty_record();
+    let (_dir, path) = subject_file_with_an_empty_record();
     let subject = [OsStr::new("-subject"), path.as_os_str()];
     let reach = same_reports("blastp", &subject, 2, &[], &[], "6");
     assert_engaged(&reach, "empty record");
-    let _ = std::fs::remove_file(&path);
 }
 
 /// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
-/// test; returns the database name.
-fn subject_database() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("losat-bpsubjrun-db-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let name = dir.join("MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(subject_file())
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    name
+/// test; returns the directory, which holds the database, and the database name.
+fn subject_database() -> (TempPath, String) {
+    let dir = scratch("losat-bpsubjrun-db");
+    let name = makeblastdb(&subject_file(), "prot", &dir.join("MejoMJNV"), &[]);
+    (dir, name)
 }
 
 // Where the subjects are not searched on the pool (one thread; a database, whose blocks are
@@ -274,10 +208,10 @@ fn subject_database() -> PathBuf {
 fn the_switch_does_not_act_at_one_thread_or_on_a_database() {
     let subject = subject_file();
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
-    let database = subject_database();
-    let db = [OsStr::new("-db"), database.as_os_str()];
+    let (_dir, database) = subject_database();
+    let db = [OsStr::new("-db"), OsStr::new(&database)];
     for (subject, threads) in [(&subject, 1), (&db, 4)] {
-        let reach = reach_support::Reach::new("subject_runs_none");
+        let reach = Reach::new("subject_runs_none");
         let run = blastp("blastp", subject, threads, &[reach.var()], &[], "6");
         assert!(
             !run.stdout.is_empty(),
@@ -291,5 +225,4 @@ fn the_switch_does_not_act_at_one_thread_or_on_a_database() {
         };
         assert_eq!(sides, want, "threads {threads}: the runs were searched?");
     }
-    let _ = std::fs::remove_dir_all(database.parent().unwrap());
 }

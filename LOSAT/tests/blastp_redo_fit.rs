@@ -16,17 +16,9 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:321-356
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::TempFile;
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{fasta, losat, records_between, LosatCommand, TempFile};
 
 const BLOCKS_OFF: (&str, &str) = ("LOSAT_X_BPQBLOCK", "0");
 /// Each query its own batch: the three queries of `queries` have 629, 944 and 918 letters.
@@ -37,27 +29,15 @@ const BATCH: (&str, &str) = ("BATCH_SIZE", "500");
 /// letters), which has preliminary matches but none within the E-value after the redo (no hits),
 /// then BDT62584.1 (944) and BDT62585.1 (918), which have hits.
 fn queries(tag: &str) -> TempFile {
-    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
-    let start = text
-        .find(">BDT62583.1 ")
-        .expect("the record is in the fixture");
-    let mut end = start;
-    for _ in 0..3 {
-        end = text[end + 1..]
-            .find("\n>")
-            .map_or(text.len(), |at| end + 1 + at + 1);
-    }
+    let text = records_between(&fasta("MeenMJNV.faa"), "BDT62583.1", "BDT62585.1");
     let path = TempFile::new(&format!("losat-bpredofit-{tag}"), "queries.faa");
-    std::fs::write(&path, &text[start..end]).unwrap();
+    std::fs::write(&path, text).unwrap();
     path
 }
 
 /// One blastp run of `query` against the fixture's subject proteome (`MejoMJNV.faa`, a nimavirus
 /// related to the queries') with the given variables as its only `LOSAT_*` variables that choose
 /// a code path, and `extra` arguments.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing; without the caller's value a file of the tests is named.
 /// `BATCH_SIZE` is the test's own. The run must exit with 0. Returns the standard output and the
 /// (lists, HSPs) that the `[TIMING] x_bpredofit` lines report, one per search of a query set.
 fn blastp(
@@ -65,46 +45,19 @@ fn blastp(
     threads: u32,
     vars: &[(&str, &str)],
     extra: &[&str],
-) -> (Vec<u8>, Vec<(usize, usize)>, Option<TempFile>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    // A worker log of this run when the environment names none: returned with the result, removed
-    // when the caller drops it, and kept when the test panics.
-    let log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .is_none()
-        .then(|| {
-            let log = TempFile::keep_on_failure("losat-bpredofit-worker", "worker.log");
-            command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-            log
-        });
-    let output = command
+) -> (Vec<u8>, Vec<(usize, usize)>) {
+    let run = losat()
         .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(fixture("MejoMJNV.faa"))
+        .query(query)
+        .subject(fasta("MejoMJNV.faa"))
         .args(["-evalue", "0.001"])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(extra)
         .env("LOSAT_TIMING", "1")
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{vars:?} threads {threads}: {stderr}"
-    );
-    let fitted = stderr
+        .vars(vars)
+        .ok();
+    let fitted = run
+        .stderr
         .lines()
         .filter_map(|line| line.strip_prefix("[TIMING] x_bpredofit: lists="))
         .map(|counts| {
@@ -115,18 +68,18 @@ fn blastp(
             )
         })
         .collect();
-    (output.stdout, fitted, log)
+    (run.stdout, fitted)
 }
 
 #[test]
 fn fitted_redone_lists_give_the_reports_of_the_one_thread_search() {
     let query = queries("reports");
     for outfmt in ["6", "0"] {
-        let (reference, _, _log) = blastp(&query, 1, &[BATCH, BLOCKS_OFF], &["-outfmt", outfmt]);
+        let (reference, _) = blastp(&query, 1, &[BATCH, BLOCKS_OFF], &["-outfmt", outfmt]);
         assert!(!reference.is_empty(), "the queries have a report");
         for threads in [1, 4, 8, 16] {
             let vars = &[BATCH, BLOCKS_OFF][..];
-            let (report, fitted, _log) = blastp(&query, threads, vars, &["-outfmt", outfmt]);
+            let (report, fitted) = blastp(&query, threads, vars, &["-outfmt", outfmt]);
             assert!(
                 report == reference,
                 "{vars:?} outfmt {outfmt} threads {threads}: the report differs"
@@ -148,7 +101,7 @@ fn fitted_redone_lists_give_the_reports_of_the_one_thread_search() {
 #[test]
 fn fitted_redone_lists_in_query_blocks_give_the_rows_of_the_search_of_all_queries() {
     let query = queries("blocks");
-    let (reference, _, _log) = blastp(&query, 1, &[BATCH, BLOCKS_OFF], &["-outfmt", "6"]);
+    let (reference, _) = blastp(&query, 1, &[BATCH, BLOCKS_OFF], &["-outfmt", "6"]);
     for threads in [1, 4, 8, 16] {
         // Blocks of 1,500 letters (BDT62583.1 and BDT62584.1, two batches, then BDT62585.1), as the
         // default blocks of 50,000 letters hold several batches; and one batch per block.
@@ -156,7 +109,7 @@ fn fitted_redone_lists_in_query_blocks_give_the_rows_of_the_search_of_all_querie
             (&[BATCH, ("LOSAT_X_BPQBLOCK", "1500")][..], 2),
             (&[BATCH, ("LOSAT_X_BPQBLOCK", "1")][..], 3),
         ] {
-            let (rows, fitted, _log) = blastp(&query, threads, vars, &["-outfmt", "6"]);
+            let (rows, fitted) = blastp(&query, threads, vars, &["-outfmt", "6"]);
             assert!(rows == reference, "threads {threads} {vars:?}: rows differ");
             assert_eq!(
                 fitted.len(),

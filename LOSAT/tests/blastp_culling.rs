@@ -9,140 +9,58 @@
 //! `e2e_many_subject.faa` hold related proteins; NCBI 2.17.0 keeps 300 / 1 / 2 / 5 rows of
 //! them with no limit / 1 / 2 / 5, outfmt 6).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
 
-mod temp_support;
-use temp_support::TempPath;
+use crate::support::{fasta, losat, makeblastdb, scratch, LosatCommand, Run, TempPath};
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta/outfmt0")
-        .join(name)
-}
-
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastp_culling_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// The binary with `env` as its only variables that choose a code path.
-fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = TempPath::keep_on_failure(temp_path("worker.log"));
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied());
-    (command, log)
-}
-
-struct Run {
-    /// The worker log of the search: kept when the test panics, removed with the run otherwise.
-    _log: TempPath,
-    stdout: String,
-    stderr: String,
-    code: Option<i32>,
-}
-
-fn blastp(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let (mut command, log) = losat(env);
-    let output = command
-        .arg("blastp")
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    Run {
-        _log: log,
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+    fasta("outfmt0").join(name)
 }
 
 /// The subject database of the fixture, removed when dropped.
 struct Db {
-    dir: PathBuf,
-    name: PathBuf,
+    _dir: TempPath,
+    name: String,
 }
 
 impl Db {
     fn new() -> Self {
-        let dir = temp_path("db");
-        std::fs::create_dir_all(&dir).unwrap();
-        let name = dir.join("many");
-        let (mut command, _log) = losat(&[]);
-        let made = command
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(fixture("e2e_many_subject.faa"))
-            .args(["-dbtype", "prot", "-out"])
-            .arg(&name)
-            .output()
-            .expect("run LOSAT makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
+        let dir = scratch("blastp_culling");
+        let name = makeblastdb(
+            &fixture("e2e_many_subject.faa"),
+            "prot",
+            &dir.join("many"),
+            &[],
         );
-        Db { dir, name }
-    }
-}
-
-impl Drop for Db {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        Db { _dir: dir, name }
     }
 }
 
 fn subject_search(extra: &[&str], env: &[(&str, &str)]) -> Run {
-    let query = fixture("e2e_many_query.faa");
-    let subject = fixture("e2e_many_subject.faa");
-    let mut args = vec![
-        "-query",
-        query.to_str().unwrap(),
-        "-subject",
-        subject.to_str().unwrap(),
-        "-outfmt",
-        "6",
-    ];
-    args.extend_from_slice(extra);
-    blastp(&args, env)
+    losat()
+        .arg("blastp")
+        .query(fixture("e2e_many_query.faa"))
+        .subject(fixture("e2e_many_subject.faa"))
+        .args(["-outfmt", "6"])
+        .args(extra)
+        .vars(env)
+        .run()
 }
 
 fn db_search(db: &Db, extra: &[&str], env: &[(&str, &str)]) -> Run {
-    let query = fixture("e2e_many_query.faa");
-    let mut args = vec![
-        "-query",
-        query.to_str().unwrap(),
-        "-db",
-        db.name.to_str().unwrap(),
-        "-outfmt",
-        "6",
-    ];
-    args.extend_from_slice(extra);
-    blastp(&args, env)
+    losat()
+        .arg("blastp")
+        .query(fixture("e2e_many_query.faa"))
+        .db(&db.name)
+        .args(["-outfmt", "6"])
+        .args(extra)
+        .vars(env)
+        .run()
 }
 
 fn rows(run: &Run) -> usize {
     assert_eq!(run.code, Some(0), "{}", run.stderr);
-    run.stdout.lines().count()
+    run.text().lines().count()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3292-3333: `-culling_limit` is an integer

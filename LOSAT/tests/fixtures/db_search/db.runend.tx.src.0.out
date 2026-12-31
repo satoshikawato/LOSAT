@@ -20,10 +20,10 @@ Length=660
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value   N
 
-EEN00006.1 Homo sapiens                                               604     1e-176  1
+EEN00006.1                                                            604     1e-176  1
 
 
->EEN00006.1 Homo sapiens
+>EEN00006.1 
 Length=660
 
  Score = 604 bits (1313),  Expect = 1e-176
@@ -358,10 +358,10 @@ Length=600
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value   N
 
-EEN00096.1 Homo sapiens                                               533     2e-155  1
+EEN00096.1                                                            533     2e-155  1
 
 
->EEN00096.1 Homo sapiens
+>EEN00096.1 
 Length=600
 
  Score = 533 bits (1159),  Expect = 2e-155

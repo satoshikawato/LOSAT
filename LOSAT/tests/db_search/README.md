@@ -5102,3 +5102,11 @@ named above may be gone; the rows of the other programs are as they were.
 - `of1/txself_q.fa`, `of1/txrep2_q.fa`: copies of `of1/txself.fa` and `of1/txrep2.fa`, the queries of rows whose query is
   the `-subject` file too (`db.of1.tx.self.ql.f1`, `db.of1.tx.throw.si.f1`): the judge gives the two files new ids apart.
 - `db.sortjoin.tblastx.default.join.1`: `db.sortjoin.tblastx.pf1.join.1` without PRE_FETCH_SEQS_LIMIT.
+- `db.id.title.tblastx.ta.*`: `ids/ndupe_t` (taxid 9606), then `ids/ndupe_a` (no taxid), in the `-db` list: two copies of one
+  record in one hit. NCBI's own run, where no bug is in play: it orders the databases by name, and the hit has the title (none)
+  and tax ids of the copy with the lowest ordinal id, `ndupe_a`'s.
+- `db.x7.s7.tx.s3.f11`, `db.x7.s7.v.tx.r.f11`: the archive lists each `-subject` record as itself, where NCBI's own run lists the
+  record that the id finds. The bytes are those of NCBI's run after the later records of `ns3.fa` and `v_ns1r.fa` got ids that
+  meet nothing, the old ids put back; two choices of new ids gave the same bytes.
+- `db.x76.tblastx.weak_unver.p2.sloc.6`: `-subject_loc 13-300` with a subject whose id is the query's without the version (class 7
+  of `docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md`).

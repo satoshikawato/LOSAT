@@ -62,12 +62,13 @@ flowchart LR
   records, validates a command line and runs it through `api::local_blast`, which re-exports the
   programs' `run_local*` functions. A library search writes nothing to the process's standard
   output or error and never ends the process (`api/mod.rs`).
-- The Web: Web ABI v1 is the `extern "C"` exports of `web_api` (built only for `wasm32`, and not
-  for the WASI command line, which selects the feature `no-web-abi-v1`), which
-  call `run_local` for blastn, blastp and tblastx and `web::run_pair` for tblastn (v1 has no
-  blastx); Web ABI v2 is the separate crate `web/adapter`, which calls `run_local` like the library, and for a
-  database `api::run::search_database`, the library's one dispatch to `run_local_database`. The
-  searches of one run or library call share the databases that the first opens (`api::held`).
+- The Web: Web ABI v1 is the `extern "C"` exports of `web_api` (built only for `wasm32`, and
+  not for the WASI command line, which selects the feature `no-web-abi-v1`), which call
+  `run_local` for blastn, blastp and tblastx and `web::run_pair` for tblastn (v1 has no
+  blastx); Web ABI v2 is the separate crate `web/adapter`, which calls `run_local` like the
+  library, and for a database `api::run::search_database`, the library's one dispatch to
+  `run_local_database`. The searches of one run or library call share the databases that the
+  first opens (`api::held`).
 
 `-db` is not a separate entry: each program's `run` branches on `args.db` and opens the database
 through `algorithm::common::database`.

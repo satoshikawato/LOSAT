@@ -393,12 +393,12 @@ impl<R: Read> QueryStream<R> {
 /// The records of `source`, read one at a time and cut into reader batches (`BatchCutter`), given
 /// to `deliver`; an input without a line gives no batch. A reader error is turned into the run's
 /// error (`ReadError::into_app_error`). The run waits (`wait`) where NCBI's loop reads the input
-/// next: before the first read, and after each batch delivered while the input has not ended (the end of its
-/// stream was not seen, NCBI's `eofbit`: its next read is the first of the next batch). Once the
-/// end was seen, with the last batch's last record, NCBI's loop reads no more: its test of the
-/// end answers from the stream's state. Where the wait finds the input unreadable (`cin` bad),
-/// the input ends there: the records read so far stay (the next record's defline, read with the
-/// batch's last record, has no letters). A batch size of 0 reads no record: after the wait, an
+/// next: before the first read, and after each batch delivered while the input has not ended (the
+/// end of its stream was not seen, NCBI's `eofbit`: its next read is the first of the next batch).
+/// Once the end was seen, with the last batch's last record, NCBI's loop reads no more: its test
+/// of the end answers from the stream's state. Where the wait finds the input unreadable (`cin`
+/// bad), the input ends there: the records read so far stay (the next record's defline, read with
+/// the batch's last record, has no letters). A batch size of 0 reads no record: after the wait, an
 /// input that has not ended gives one batch without a query (NCBI's query factory refuses it,
 /// `Empty CBlastQueryVector`).
 pub(crate) fn read_source_batches<R: Read>(

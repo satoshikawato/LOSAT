@@ -4,17 +4,17 @@
 //! `XFlatCompressedLookup::scan_subject`, the same pairs in the same order, the same return value
 //! and the same `s_range` on every call, so both callers (tblastn's `x_scan_compressed_call`,
 //! blastx's `x_compressed_scan`) and every consumer of the pairs stay as they are. It runs on
-//! x86-64 CPUs with AVX2 and POPCNT and on little-endian aarch64 (NEON); `LOSAT_X_CLUTBLOCK=0`,
-//! other CPUs and WebAssembly run `scan_subject` (a CPU choice between forms of one list, as
-//! `LOSAT_X_LISTSTEP`'s).
+//! x86-64 CPUs with AVX2 and POPCNT, on little-endian aarch64 (NEON) and on wasm32 with simd128;
+//! `LOSAT_X_CLUTBLOCK=0` and other CPUs run `scan_subject` (a CPU choice between forms of one list,
+//! as `LOSAT_X_LISTSTEP`'s).
 //! blastp-fast's scans of the same tables do not call it. With `LOSAT_X_STATS` set, `main` prints
 //! `[X_STATS] CLUTBLOCK calls= by_blocks=` at exit (`x_clutblock_print_summary`).
 //!
 //! The block lister. A range's word starts are cut into blocks of `X_SCAN_BLOCK` starts. For a
 //! block it lists, in order, each start whose word's letters are all in the compressed alphabet
 //! and whose index has its presence bit, with the index and the subject offset, eight starts a
-//! step with AVX2 and sixteen with NEON (`x_list_avx2`, `x_list_neon` of `x_clut_scan_blocks.rs`);
-//! then it copies each listed cell's hits with `scan_subject`'s copy
+//! step with AVX2 and sixteen with NEON and simd128 (`x_list_avx2`, `x_list_neon`, `x_list_wasm` of
+//! `x_clut_scan_blocks.rs`); then it copies each listed cell's hits with `scan_subject`'s copy
 //! (`x_copy_cell`): a cell of `numhits` hits is copied whole when
 //! `numhits <= array_size - totalhits`, else the call stops with `s_range[1]` at that start, and
 //! the next call lists again from there (at most one block listed twice).

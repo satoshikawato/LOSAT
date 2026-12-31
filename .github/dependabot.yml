@@ -45,10 +45,10 @@
 #   merges only after web.yml on dev (job `deploy-tools`) has read our configuration with the new version
 #   (`cf deploy --dry-run`). The update reaches losat.app with the promotion.
 # - cooldown: a release is considered 7 days after it was published.
-# - minimatch: web/package.json `overrides` pins minimatch 11.0.10 for every copy in the npm lock
+# - minimatch: web/package.json `overrides` pins minimatch 11.0.25 for every copy in the npm lock
 #   (GHSA-g3hv-75wg-m249 fixed in 11.0.5; GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
-#   GHSA-hqmv-qgp3-jx75 fixed in 11.0.8, the nightly `npm audit` reports 7.4.0 - 11.0.7; package.json
-#   cannot hold a comment). typescript-eslint's @typescript-eslint/typescript-estree and eslint now
+#   GHSA-hqmv-qgp3-jx75 fixed in 11.0.8, GHSA-p9q2-3w37-w9wr in 11.0.25; the nightly `npm audit` reports
+#   them; package.json cannot hold a comment). typescript-eslint's @typescript-eslint/typescript-estree and eslint now
 #   accept ^11, so the override only keeps the lock on a patched release: remove it once every
 #   range there has a floor at or above the patched release.
 version: 2

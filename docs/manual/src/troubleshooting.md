@@ -181,7 +181,7 @@ On damaged or mismatched `makembindex` volumes, `losat blastn -use_index true` s
 
 ## `deltablast`, `rpsblast`, or `rpstblastn` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 
-`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`). `losat::api` and `pylosat` also run `blastdbcmd`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `rpsbproc`, which are not in the `losat` npm package or LOSAT Web. `deltablast`, `rpsblast`, `rpstblastn` and `cleanup-blastdb-volumes.py` are CLI-only.
+`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`). `losat::api`, `pylosat` and the npm package also run `blastdbcmd`. `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `rpsbproc` run in `losat::api` and `pylosat`, not in the npm package or LOSAT Web. `deltablast`, `rpsblast`, `rpstblastn` and `cleanup-blastdb-volumes.py` are CLI-only.
 
 ## Full-precision E-values on macOS vs. NCBI BLAST+ built on macOS
 

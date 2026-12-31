@@ -6,6 +6,6 @@ From Rust or Python, a search runs inside your process without starting a `losat
 |:---|:---|:---|
 | Python `pylosat` | `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`; `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, `rpsbproc` | [Python (`pylosat`)](libraries/python.md) |
 | Rust `losat` (`losat::api`) | Same 6 searches and 12 tools | [Rust (`losat`)](libraries/rust.md) |
-| Browser npm `losat` | Same 6 searches on page FASTA; `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask` on page files | [WebAssembly](libraries/webassembly.md) |
+| Browser npm `losat` | Same 6 searches on page FASTA; `windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`, `blastdbcmd` on page files | [WebAssembly](libraries/webassembly.md) |
 
 [Installation](installation.md#channels) says where to get each. `deltablast`, `rpsblast`, `rpstblastn` and `cleanup-blastdb-volumes.py` run only via the `losat` CLI (WASI `losat.wasm`: [Platforms](platforms.md)).

@@ -219,7 +219,7 @@ impl RpsBuckets {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:422-436
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:472-550
     #[inline(never)]
-    pub(crate) fn fill(
+    pub(crate) fn fill<const DIAG: bool>(
         &mut self,
         overflow: &[i32],
         list: &mut RpsWordList,
@@ -249,7 +249,11 @@ impl RpsBuckets {
             word.entry = loop {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:422-436
                 // (`s_AddToRPSBucket`)
-                let position = entry_q_off(entry) - *first_row;
+                let position = if DIAG {
+                    entry.wrapping_sub(zero) as u32
+                } else {
+                    entry_q_off(entry) - *first_row
+                };
                 let bucket = segment + (position >> BUCKET_BITS) as usize;
                 let head = &mut heads[bucket];
                 if head.fill >= BLOCK_ENTRIES {
@@ -273,6 +277,107 @@ impl RpsBuckets {
             }
         }
         list.words.len()
+    }
+
+    /// TRIAL: `fill` without a list: every word looked up again, `taken` of its hits read.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fill_walk<const DIAG: bool>(
+        &mut self,
+        table: &RpsTable<'_>,
+        subject: &[u8],
+        words: std::ops::Range<usize>,
+        cursors: &mut [u32],
+        known: bool,
+        (first, last): (i32, u32),
+        most_hits: usize,
+    ) -> usize {
+        let Self {
+            first_row,
+            count,
+            heads,
+            chains,
+            free,
+            hits,
+            ..
+        } = self;
+        let end = words.end;
+        let first_zero = first + (RPS_WORDSIZE as i32 - 1);
+        let mut index = word_index_start(subject, words.start);
+        for s in words {
+            index = next_word_index(index, subject, s);
+            let word = index as usize;
+            if table.pv[word / 64] & (1u64 << (word % 64)) == 0 {
+                continue;
+            }
+            let cell = &table.cells[word];
+            let zero = first_zero + s as i32;
+            let listed = cell[0] as usize;
+            let start = cell[2] as usize / 4;
+            let taken = if known {
+                cursors[s] as usize
+            } else {
+                let taken = if cell[1] >= zero {
+                    0
+                } else if listed <= 3 {
+                    cell[1..=listed].partition_point(|&e| e < zero)
+                } else {
+                    1 + run_start(&table.overflow[start..start + listed - 1], zero)
+                };
+                cursors[s] = taken as u32;
+                taken
+            };
+            if taken >= listed {
+                continue;
+            }
+            let mut entry = if taken == 0 {
+                cell[1]
+            } else if listed <= 3 {
+                cell[1 + taken]
+            } else {
+                table.overflow[start + taken - 1]
+            };
+            if entry.wrapping_sub(zero) as u32 > last {
+                continue;
+            }
+            let segment = (s >> SEGMENT_SHIFT) * *count;
+            let s_bits = (s as u32) << BUCKET_BITS;
+            let mut run = if listed <= 3 {
+                cell[2 + taken..=listed].iter()
+            } else {
+                table.overflow[start + taken..start + listed - 1].iter()
+            };
+            let mut left = 0;
+            loop {
+                let position = if DIAG {
+                    entry.wrapping_sub(zero) as u32
+                } else {
+                    entry_q_off(entry) - *first_row
+                };
+                let bucket = segment + (position >> BUCKET_BITS) as usize;
+                let head = &mut heads[bucket];
+                if head.fill >= BLOCK_ENTRIES {
+                    next_block(head, &mut chains[bucket], free);
+                }
+                head.block[head.fill] = s_bits | (position & BUCKET_MASK);
+                head.fill += 1;
+                let Some(&next) = run.next() else {
+                    break;
+                };
+                entry = next;
+                if entry.wrapping_sub(zero) as u32 > last {
+                    left = 1;
+                    break;
+                }
+            }
+            let now = listed - run.len() - left;
+            cursors[s] = now as u32;
+            *hits += now - taken;
+            if *hits >= most_hits {
+                return s + 1;
+            }
+        }
+        end
     }
 
     /// The hits of every bucket, bucket by bucket, each bucket's in the order they were made; the

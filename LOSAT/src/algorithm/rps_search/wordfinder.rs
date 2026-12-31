@@ -154,15 +154,30 @@ pub(crate) struct RpsRangeSizes {
     pub(crate) scan_hits: i32,
     /// The words of a query that a worker lists at a time (`RpsWordList`).
     pub(crate) section_words: usize,
+    pub(crate) walk: bool,
+    pub(crate) diag: bool,
 }
 
 impl RpsRangeSizes {
-    pub(crate) const SEARCH: Self = Self {
-        entries: 32 * RPS_BUCKET_SIZE,
-        pass_hits: 1 << 19,
-        scan_hits: RPS_MAX_SCAN_HITS,
-        section_words: 1 << 17,
-    };
+    /// TRIAL: LOSAT_T_W buckets a range, LOSAT_T_P log2 of the hits a pass, LOSAT_T_F=walk no list,
+    /// LOSAT_T_B=diag buckets of diagonals.
+    pub(crate) fn search() -> Self {
+        static KNOBS: std::sync::OnceLock<RpsRangeSizes> = std::sync::OnceLock::new();
+        *KNOBS.get_or_init(|| {
+            let read = |name: &str, usual: usize| match std::env::var(name) {
+                Ok(value) => value.parse().expect(name),
+                Err(_) => usual,
+            };
+            Self {
+                entries: read("LOSAT_T_W", 32) * RPS_BUCKET_SIZE,
+                pass_hits: 1 << read("LOSAT_T_P", 19),
+                scan_hits: RPS_MAX_SCAN_HITS,
+                section_words: 1 << 17,
+                walk: std::env::var("LOSAT_T_F").is_ok_and(|v| v == "walk"),
+                diag: std::env::var("LOSAT_T_B").is_ok_and(|v| v == "diag"),
+            }
+        })
+    }
 
     /// The ranges of a table of `entries` entries (one for none).
     fn ranges(&self, entries: usize) -> usize {
@@ -248,6 +263,7 @@ pub(crate) struct RpsWordScratch {
     diag: RpsDiagTable,
     buckets: RpsBuckets,
     list: RpsWordList,
+    cursors: Vec<u32>,
 }
 
 impl RpsWordScratch {
@@ -304,9 +320,15 @@ fn search_range_with(
         return;
     }
     let search = match (params.rows.whole().is_some(), params.window > 0, pair) {
-        (true, true, true) => search_whole::<true, true>,
-        (true, true, false) => search_whole::<true, false>,
-        (true, false, _) => search_whole::<false, false>,
+        (true, true, true) if plan.shape.sizes.diag && !plan.shared => {
+            search_whole::<true, true, true>
+        }
+        (true, false, _) if plan.shape.sizes.diag && !plan.shared => {
+            search_whole::<false, false, true>
+        }
+        (true, true, true) => search_whole::<true, true, false>,
+        (true, true, false) => search_whole::<true, false, false>,
+        (true, false, _) => search_whole::<false, false, false>,
         (false, true, true) => search_other::<true, true>,
         (false, true, false) => search_other::<true, false>,
         (false, false, _) => search_other::<false, false>,
@@ -315,7 +337,7 @@ fn search_range_with(
 }
 
 #[inline(never)]
-fn search_whole<const TWO_HIT: bool, const PAIR: bool>(
+fn search_whole<const TWO_HIT: bool, const PAIR: bool, const DIAG: bool>(
     params: &RpsWordParams<'_>,
     plan: &RpsScanPlan<'_>,
     at: (usize, usize),
@@ -324,7 +346,7 @@ fn search_whole<const TWO_HIT: bool, const PAIR: bool>(
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
     let rows = params.rows.whole().expect("asked by the caller");
-    search_entries::<_, TWO_HIT, PAIR>(params, &rows, plan, at, scratch, subject, init_hsps);
+    search_entries::<_, TWO_HIT, PAIR, DIAG>(params, &rows, plan, at, scratch, subject, init_hsps);
 }
 
 #[cold]
@@ -338,7 +360,7 @@ fn search_other<const TWO_HIT: bool, const PAIR: bool>(
     init_hsps: &mut Vec<RpsInitHsp>,
 ) {
     let rows = &params.rows;
-    search_entries::<_, TWO_HIT, PAIR>(params, rows, plan, at, scratch, subject, init_hsps);
+    search_entries::<_, TWO_HIT, PAIR, false>(params, rows, plan, at, scratch, subject, init_hsps);
 }
 
 /// One range of a query's table entries (module doc).
@@ -346,7 +368,7 @@ fn search_other<const TWO_HIT: bool, const PAIR: bool>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:331-426
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
 #[inline(always)]
-fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
+fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool, const DIAG: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     plan: &RpsScanPlan<'_>,
@@ -365,7 +387,12 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
         diag,
         buckets,
         list,
+        cursors,
     } = scratch;
+    let walk = sizes.walk && !plan.shared && words <= sizes.section_words;
+    if walk && cursors.len() < words {
+        cursors.resize(words, 0);
+    }
     let (table, diag_offset) = diag.open(sizes.entries.min(length), params.window);
     // The range's first diagonal. The others of its entries lie `length` apart, but where one range
     // has all entries, and so all hits.
@@ -387,7 +414,11 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     } else {
         first.max(0) as usize
     };
-    buckets.open(first_row..end_row, words);
+    if DIAG {
+        buckets.open(0..sizes.entries, words);
+    } else {
+        buckets.open(first_row..end_row, words);
+    }
     // A worker that goes on with the next range of a query has the list of its words.
     let known = list.at == Some((query, range));
     let kept = !plan.shared && words <= sizes.section_words;
@@ -396,17 +427,37 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
     for &end in &plan.scans {
         while from < end {
             let to = end.min(from + sizes.section_words);
-            if !known {
+            if !known && !walk {
                 list.make(&plan.table, subject, from..to, num_rows, diagonals);
             }
             from = to;
             let mut read = 0;
             loop {
-                read = buckets.fill(plan.table.overflow, list, read, (first, last), most_hits);
-                let listed = read == list.len();
+                let listed = if walk {
+                    let to = read..words;
+                    read = buckets.fill_walk::<DIAG>(
+                        &plan.table,
+                        subject,
+                        to,
+                        cursors,
+                        known,
+                        (first, last),
+                        most_hits,
+                    );
+                    read == words
+                } else {
+                    read = buckets.fill::<DIAG>(
+                        plan.table.overflow,
+                        list,
+                        read,
+                        (first, last),
+                        most_hits,
+                    );
+                    read == list.len()
+                };
                 if buckets.hits >= most_hits || (listed && from == end) {
                     buckets.drain(|hits| {
-                        read_block::<R, TWO_HIT, PAIR>(
+                        read_block::<R, TWO_HIT, PAIR, DIAG>(
                             params,
                             rows,
                             subject,
@@ -434,7 +485,7 @@ fn search_entries<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:657-703
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-fn read_block<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
+fn read_block<R: PssmRows, const TWO_HIT: bool, const PAIR: bool, const DIAG: bool>(
     params: &RpsWordParams<'_>,
     rows: &R,
     subject: &[u8],
@@ -465,8 +516,17 @@ fn read_block<R: PssmRows, const TWO_HIT: bool, const PAIR: bool>(
         next += 1;
         let q = q_place(hit) as i32;
         let s = s_place(hit) as i32;
-        let entry = &mut table[(q - s + diag_base) as usize & mask];
-        let (query_offset, subject_offset) = (q_base + q, s_base + s);
+        let entry = if DIAG {
+            &mut table[(q_base + q) as usize & mask]
+        } else {
+            &mut table[(q - s + diag_base) as usize & mask]
+        };
+        let subject_offset = s_base + s;
+        let query_offset = if DIAG {
+            first + q_base + q + subject_offset
+        } else {
+            q_base + q
+        };
         if !TWO_HIT {
             if s < entry.last_hit() - s_diag_offset {
                 continue;

@@ -895,7 +895,7 @@ impl RpsRun<'_> {
             rows.len(),
             concat_length,
             self.window,
-            RpsRangeSizes::SEARCH,
+            RpsRangeSizes::search(),
         );
         // The preliminary stage of one context of a query (NCBI's frame loop: each context
         // scanned as a subject with its own cutoffs), whose extensions have no row past the rows

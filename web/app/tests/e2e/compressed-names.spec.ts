@@ -225,17 +225,19 @@ test('two spaces in a row in a file name are shown in the commands and in the li
   await openFiles(page, 'subject', [{ name, text: fasta('outfmt0/multi_subject.fasta') }]);
   await openParameters(page);
   // A word that starts with a hyphen is drawn as an option's name, and holds its value here.
-  await page.getByTestId('param-extra').fill("'-outfmt=6  delim=;  std'");
+  await page.getByTestId('param-extra').fill("'-outfmt=6  delim=;  std' -conffile 'my  set.ini'");
+  await page.getByTestId('param-conffile-file').setInputFiles({ name: 'my  set.ini', mimeType: 'text/plain', buffer: Buffer.from('[BLAST]\n') });
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
   const shown = (id: string): Promise<string> => page.getByTestId(id).evaluate((element) => (element as HTMLElement).innerText);
-  const command = "blastn -query 'my  x.fa' -subject 'my  x_1.fa' '-outfmt=6  delim=;  std'";
+  const command = "blastn -query 'my  x.fa' -subject 'my  x_1.fa' '-outfmt=6  delim=;  std' -conffile 'my  set.ini'";
   expect(await shown('run-command-custom')).toBe(`losat ${command}`);
   expect(await shown('run-command-ncbi')).toBe(command);
   const copyFirst = "The query and the subject are two files of one name: copy the subject 'my  x.fa' to 'my  x_1.fa' first.";
   expect(await shown('run-command-inputs')).toBe(copyFirst);
+  expect(await shown('run-conffile')).toContain('my  set.ini: my  set.ini,');
   await page.getByTestId('results-view-outputs').click();
   expect(await shown('result-command')).toContain("-query 'my  x.fa' -subject 'my  x_1.fa'");
   expect(await shown('result-command-inputs')).toBe(copyFirst);

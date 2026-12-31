@@ -680,7 +680,7 @@ input[type='radio'] {
 }
 
 .option-lead {
-  white-space: nowrap;
+  white-space: pre;
 }
 
 /* Search screen */

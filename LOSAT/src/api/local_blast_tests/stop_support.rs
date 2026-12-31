@@ -20,7 +20,7 @@ thread_local! {
 }
 
 /// Tells the watchdog of this thread's test that a search has ended.
-pub(super) fn step() {
+pub(in crate::api) fn step() {
     STEPS.with_borrow(|steps| {
         if let Some(steps) = steps {
             let _ = steps.send(());
@@ -31,7 +31,7 @@ pub(super) fn step() {
 /// Runs `test`, and ends the process with the test's name where a search of it hangs: a stop that
 /// leaves a waiter asleep never returns. The limit is for one step, not for the test, so that a
 /// slow machine does not end a test that goes on.
-pub(super) fn watched(name: &'static str, test: impl FnOnce()) {
+pub(in crate::api) fn watched(name: &'static str, test: impl FnOnce()) {
     /// Takes the sender away also where the test panics.
     struct Watch;
     impl Drop for Watch {

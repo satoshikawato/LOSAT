@@ -164,10 +164,10 @@
 //!   [`run_collect`] and [`run_batches`] return the error alone.
 //! - [`run_batches`] searches one of NCBI's query batches at a time: the host reports progress
 //!   between batches and stops the search by not asking for the next one. Any search call stops
-//!   inside a batch with a [`StopSignal`] ([`Inputs::stop`]), and gives [`Error::Stopped`]. A run
-//!   that ends with exit status 0 and no message in a batch (a database header record that ends
-//!   before NCBI's read enters its elements) ends with that batch: it carries no HSPs and its
-//!   diagnostics.
+//!   inside a batch with a [`StopSignal`] ([`Inputs::stop`], and [`Queries::stop`] of a session's
+//!   call), and gives [`Error::Stopped`]. A run that ends with exit status 0 and no message in a
+//!   batch (a database header record that ends before NCBI's read enters its elements) ends with
+//!   that batch: it carries no HSPs and its diagnostics.
 //! - The records are read before the search. [`read_inputs`] reads every query record or fails
 //!   with the reader's error ([`Error::Input`]) before any report. [`read_input_records`] keeps
 //!   the query records read before a reader error and the error ([`QueryEnd`]), and a search of
@@ -232,7 +232,7 @@
 //!   [`QueryError`]
 //! - The options: [`validate`], [`Search`], [`API_OWNED`], [`Strategy`]
 //! - The search: [`run_collect`], [`run_collect_written`], [`run`](run()), [`run_to_file`],
-//!   [`run_batches`], [`run_batches_written`]
+//!   [`run_batches`], [`run_batches_written`], [`StopSignal`]
 //! - The session: [`open_session`], [`Session`], [`Queries`]
 //! - The results: [`Outcome`], [`Batches`], [`Batch`], [`Report`], [`HspRecord`], [`Id`],
 //!   [`QueryStats`], [`QueryRounds`], [`QueryMessage`], [`MessageSeverity`], [`Strand`],

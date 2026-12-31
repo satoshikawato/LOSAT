@@ -116,7 +116,7 @@ fn a_stop_in_each_word_finder_leaves_no_trace() {
             ("reference scan", &masked, &["-lcase_masking"][..]),
             ("one-hit scan", &short, &["-window_size", "0"][..]),
             ("scan", &long, &[][..]),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             ("scan with batched extensions", &genomes, &[][..]),
         ] {
             let search = validate(Program::Tblastx, options).expect("argv");

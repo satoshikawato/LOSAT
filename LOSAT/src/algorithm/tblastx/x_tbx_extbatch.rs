@@ -34,9 +34,9 @@
 //!
 //! The rule (`active`): the switch is a value switch, the smallest largest-unit query-group span,
 //! in Ki letters, of a subject whose units take this path (built-in `X_EXTBATCH_MIN_KI`); the
-//! other subjects run `scan_unit`, whose machine code does not change. x86-64 only (the prefetch;
-//! elsewhere the path would only add work). The probes of LOSAT_TIMING / LOSAT_X_STATS run
-//! `scan_unit` (this path has none).
+//! other subjects run `scan_unit`, whose machine code does not change. Only targets with
+//! a prefetch instruction (`X_HINT`; elsewhere the path would only add work). The probes of
+//! LOSAT_TIMING / LOSAT_X_STATS run `scan_unit` (this path has none).
 
 use super::*;
 
@@ -60,12 +60,12 @@ const X_EXTBATCH_MAX_KI: usize = 1 << 22;
 // No NCBI counterpart: which scan the units of the unit path use (scheduling only). Read once per
 // process, as the other modes of x_pair_par.rs.
 /// LOSAT_X_TBXEXTBATCH: a strict-set value switch (`utils/xswitch.rs`). `None` when it is off
-/// (`0`) and on targets other than x86-64; otherwise the
+/// (`0`) and on targets without a prefetch instruction (`X_HINT`); otherwise the
 /// smallest largest-unit query-group span, in Ki letters, of a subject whose units take the path.
 fn min_span_ki() -> Option<usize> {
     static MIN: OnceLock<Option<usize>> = OnceLock::new();
     *MIN.get_or_init(|| {
-        if cfg!(target_arch = "x86_64") {
+        if crate::utils::x_hint::X_HINT {
             crate::utils::xswitch::value(
                 "LOSAT_X_TBXEXTBATCH",
                 2..=X_EXTBATCH_MAX_KI,
@@ -426,18 +426,10 @@ pub(super) unsafe fn x_hit_batched<S: XInitSink, M: TbxScore, const SENT: usize>
         // The extension's first reads: the word at the second hit and the residues before it in
         // the query (the left walk), the word in the subject. A prefetch never faults and has no
         // architectural effect (`wrapping_add` / `wrapping_sub`: no bound needed).
-        // SAFETY: `_mm_prefetch` needs only SSE, which every x86_64 target has, and never faults.
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            use core::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
-            let q_at = ctx.aa_seq.as_ptr().wrapping_add(1 + q_raw as usize);
-            _mm_prefetch(q_at as *const i8, _MM_HINT_T0);
-            _mm_prefetch(q_at.wrapping_sub(32) as *const i8, _MM_HINT_T0);
-            _mm_prefetch(
-                h.subject.as_ptr().wrapping_add(subject_offset as usize) as *const i8,
-                _MM_HINT_T0,
-            );
-        }
+        let q_at = ctx.aa_seq.as_ptr().wrapping_add(1 + q_raw as usize);
+        crate::utils::x_hint::prefetch(q_at);
+        crate::utils::x_hint::prefetch(q_at.wrapping_sub(32));
+        crate::utils::x_hint::prefetch(h.subject.as_ptr().wrapping_add(subject_offset as usize));
         let slot = b.n;
         debug_assert!(slot < b.len && b.len <= BATCH);
         // SAFETY: slot < b.len <= BATCH (a full batch is flushed below).
@@ -715,16 +707,12 @@ impl<M: TbxScore> XPairPar<M> {
                 continue;
             }
             for i in 0..hits as usize {
-                #[cfg(target_arch = "x86_64")]
                 if PF && i + X_PREFETCH_AHEAD < hits as usize {
                     // SAFETY: as in `scan_unit`.
                     unsafe {
                         let ahead = &*offset_pairs_ptr.add(i + X_PREFETCH_AHEAD);
                         let cell = cells.cell(ahead.q_off, ahead.s_off);
-                        core::arch::x86_64::_mm_prefetch(
-                            diag_ptr.wrapping_add(cell) as *const i8,
-                            core::arch::x86_64::_MM_HINT_T0,
-                        );
+                        crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell));
                     }
                 }
                 // SAFETY: i < hits <= offset_array_size <= offset_pairs.len().

@@ -939,6 +939,7 @@ pub(super) fn x_search_batches<'p>(
         let diag = crate::ncbi_exception::MainDiag::current();
         #[cfg(test)]
         crate::utils::stop::Stop::of(&signal).note("batches on own pools");
+        let files = &crate::utils::files_read::current();
         let reports: Vec<_> = std::thread::scope(|scope| {
             let handles: Vec<_> = x_own_pools
                 .iter()
@@ -950,6 +951,7 @@ pub(super) fn x_search_batches<'p>(
                     scope.spawn(move || {
                         crate::ncbi_exception::MainDiag::adopt(diag);
                         let _signal = crate::utils::stop::enter(signal);
+                        let _files = crate::utils::files_read::enter(files.clone());
                         with_search_pool(own, "tblastn", |own_pool| match side {
                             Some(side) => search_in(range.clone(), &own_pool.x_with_ext(side)),
                             None => search_in(range.clone(), own_pool),

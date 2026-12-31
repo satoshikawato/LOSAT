@@ -310,6 +310,8 @@ where
     // The workers run for the caller's run: they post to its diagnostic stream
     // (`ncbi_exception::MainDiag`; a library call's own, or the command line's).
     let diag = crate::ncbi_exception::MainDiag::current();
+    // They read the database for that run, so they record its files where it does.
+    let files = super::files_read::current();
     std::thread::scope(|scope| -> Result<()> {
         let mut caller = None;
         // The other threads, until they start (`start_waiting`).
@@ -325,6 +327,7 @@ where
                     unsafe { callback.call() };
                 } else {
                     crate::ncbi_exception::MainDiag::adopt(diag.clone());
+                    super::files_read::adopt(files.clone());
                 }
             })
             .exit_handler(|_index| {

@@ -36,9 +36,8 @@ use super::prelim_subject::ScanBatch;
 use super::x_bn_ext_first;
 use super::{
     blastn_trace, extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi,
-    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_dc_csr, x_push_ungapped,
-    DiagHashTable, DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit,
-    COMPRESSION_RATIO, X_HIT_AHEAD,
+    mask_lookup_index, packed_kmer_at_seed_mask, type_of_word, x_push_ungapped, DiagHashTable,
+    DiagStruct, OffsetPair, SmallNaWord, SubjectChunk, UngappedHit, COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
 
@@ -331,7 +330,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const HISTORY: bool, N>(
         // EXPERIMENT (LOSAT_X_MBHITPF): the query's letters of a hit
         // `X_HIT_AHEAD` places on.
         if let Some(later) = later_pairs.next() {
-            x_dc_csr::prefetch(
+            crate::utils::x_hint::prefetch(
                 encoded_query_concat_blastna_with_sentinels
                     .as_ptr()
                     .wrapping_add(later.q_off),

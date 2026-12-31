@@ -8367,9 +8367,7 @@ pub(crate) fn repeat_search_hits(
 
 /// `run_local_database` from the taxid or seqid list on, in the pool `within` when one is given
 /// (`repeat_search_hits`), reading the database of the run `held` (`open_search_database`), to
-/// which it gives the database back after the search, after an error too: what the search
-/// changed in it is given back before the next, but for a later query batch
-/// (`HeldDatabase::open`).
+/// which it gives the database back after the search (`HeldDatabase::search_opened`).
 #[allow(clippy::too_many_arguments)]
 fn search_database(
     mut args: BlastnArgs,
@@ -8409,24 +8407,24 @@ fn search_database(
     .ok_or_else(app::missing_subject_error)?;
     let queries = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats, true);
     let no_placements = Placements::default();
-    let searched = search(
-        args,
-        queries.as_search_queries(),
-        query_end.reading(),
-        Ranges {
-            query: query_range,
-            subjects: SubjectRanges {
-                placements: &no_placements,
-                records: None,
+    held.search_opened(database, |database| {
+        search(
+            args,
+            queries.as_search_queries(),
+            query_end.reading(),
+            Ranges {
+                query: query_range,
+                subjects: SubjectRanges {
+                    placements: &no_placements,
+                    records: None,
+                },
             },
-        },
-        Subjects::Database(&database),
-        outputs,
-        output_formats,
-        within,
-    );
-    held.give_back(database);
-    searched
+            Subjects::Database(database),
+            outputs,
+            output_formats,
+            within,
+        )
+    })
 }
 
 /// The query records of a library call: they hold their letters, or `packed` does

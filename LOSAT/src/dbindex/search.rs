@@ -932,20 +932,11 @@ fn search_rounds(
 /// [`collect_roots`] before their lists are read.
 const BLOCK: usize = 64;
 
-/// A hint that the word `at` of `words` will be read (x86_64; nothing elsewhere). The address is
+/// A hint that the word `at` of `words` will be read. The address is
 /// not read, so it need not be in `words`.
 #[inline(always)]
 fn prefetch(words: &[Word], at: usize) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch does not fault, and reads nothing that the program sees.
-    unsafe {
-        core::arch::x86_64::_mm_prefetch(
-            words.as_ptr().wrapping_add(at).cast::<i8>(),
-            core::arch::x86_64::_MM_HINT_T0,
-        );
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = (words, at);
+    crate::utils::x_hint::prefetch(words.as_ptr().wrapping_add(at));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/dbindex_search.cpp:99-180

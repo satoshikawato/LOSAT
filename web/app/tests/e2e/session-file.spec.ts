@@ -1,23 +1,20 @@
 // "Save session" and "Open session…" (line WPUB, S15E; docs/web/session_file.md) through the real application: a session saved,
 // the page loaded again and the file opened gives the same results, downloads and "Edit Search"; a cut file and Cancel change
 // nothing. The tests run with the FakeEngine build and with the engine build (LOSAT_WEB_REACTORS).
-import { readFileSync } from 'node:fs';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { openParameters, openSearch, paste, pickRun, settled, storedOutputs, submit, waitStatus } from './support/search';
-import { test } from './support/test';
+import { message, open, said, save, SESSION_TIMEOUT } from './support/session-file';
+import { test, withStepTime } from './support/test';
 
 const QUERY = '>q1 first\nTTGACCGATCAAGGCATTCGGATCCATGCAAGTTCGACCTGAAGTCCATTGACGGTACCA\n>q2 second\nGGCATTCGGATCCATGCAAGTTCGACCTGAAG\n';
 const SUBJECT = '>s1\nACGTTTGACCGATCAAGGCATTCGGATCCATGCAAGTTCGACCTGAAGTCCATTGACGGTACCATTGG\n';
 
 test.setTimeout(300_000);
-const SESSION_TIMEOUT = 60_000;
 // As in settings.spec.ts: a listener that stays, so that Firefox opens no dialog of its own.
 test.beforeEach(({ context }) => {
   context.on('page', (page) => page.on('filechooser', () => undefined));
 });
-
-const message = (page: Page) => page.getByTestId('session-message');
 
 async function searchTwice(page: Page): Promise<void> {
   await openSearch(page);
@@ -31,24 +28,6 @@ async function searchTwice(page: Page): Promise<void> {
     await submit(page);
     await waitStatus(page, run, 'completed');
   }
-}
-
-async function save(page: Page): Promise<{ name: string; bytes: Buffer }> {
-  await page.getByTestId('tab-results').click();
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('session-save').click()]);
-  return { name: download.suggestedFilename(), bytes: readFileSync((await download.path())!) };
-}
-
-async function open(page: Page, name: string, bytes: Buffer): Promise<void> {
-  await page.getByTestId('tab-results').click();
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('session-open').click()]);
-  await chooser.setFiles({ name, mimeType: 'application/gzip', buffer: bytes });
-}
-
-/** Waits until the page says what came of a saving or an opening: Firefox took over 5 s for one on a busy machine. */
-async function said(page: Page, text: string | RegExp): Promise<void> {
-  await expect(page.getByTestId('session-progress')).toBeHidden({ timeout: SESSION_TIMEOUT });
-  await expect(message(page)).toContainText(text);
 }
 
 /** An input as the form has it: its name and records. */
@@ -70,7 +49,7 @@ async function editSearch(page: Page, run: number, first = run): Promise<void> {
   await pickRun(page, run);
   await page.getByTestId('results-edit-search').click();
   for (const role of ['query', 'subject'] as const) {
-    await expect(page.getByTestId(`${role}-source-0`)).toContainText(`losat-run${first}-`, { timeout: SESSION_TIMEOUT });
+    await withStepTime(SESSION_TIMEOUT, () => expect(page.getByTestId(`${role}-source-0`)).toContainText(`losat-run${first}-`, { timeout: SESSION_TIMEOUT }));
     await settled(page, role);
   }
   await openParameters(page);

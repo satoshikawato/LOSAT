@@ -317,11 +317,7 @@ const CORELIB_APP: u32 = 106;
 // (probe 2, a database with `lcl|` ids); `Error: (CStringException::eConvert) <message>` and
 // `Error: (106.15) Application's initialization failed (CStringException::eConvert) <message>`
 // (probe 4, data files with numbers that do not convert).)
-fn report_exception(
-    diag: &mut Diag,
-    exception: &NcbiException,
-    initialization: bool,
-) -> i32 {
+fn report_exception(diag: &mut Diag, exception: &NcbiException, initialization: bool) -> i32 {
     let (subcode, title, status) = if initialization {
         (15, "Application's initialization failed", 2)
     } else {
@@ -827,7 +823,7 @@ fn init<'i>(
 /// archives of the input (`run_sessions`), or its BlastOutput XML documents
 /// (`run_xml_sessions`). LOSAT refuses there, before NCBI's `Run` reads the input, the
 /// environment variables that change how NCBI's object stream reads it (`reader_variable`).
-/// `DryRun` reads no input (`dry_run`).
+/// `DryRun` reads no input (`dry_run_body`).
 fn run_ready(
     args: &RpsbprocArgs,
     ready: Ready,
@@ -922,6 +918,7 @@ fn run_sessions<R: Read>(
     let report: &mut Report = stream.posts();
     report.insert(header);
     report.line(&[b"DATA"]);
+    report.go_on()?;
     let mut session = 0usize;
     let mut queries_done = 0usize;
     loop {
@@ -951,8 +948,9 @@ fn run_sessions<R: Read>(
         }
         report.progress(&format!("RPSBlast session {session} start..."))?;
         let RequestBody::QueueSearch(search) = &mut archive.body else {
-            report
-                .post("Wrong type of request data: CBlast4_request_body::e_Queue_search expected")?;
+            report.post(
+                "Wrong type of request data: CBlast4_request_body::e_Queue_search expected",
+            )?;
             return Err(Outcome::Exit(E_INPUT_DATA_ERROR));
         };
         session += 1;

@@ -19,9 +19,9 @@ use temp_support::TempPath;
 use losat::api::{
     describe, read_fasta, read_input_file, read_input_records, read_inputs, run, run_batches,
     run_blastdbcmd, run_collect, run_collect_written, run_convert2blastmask, run_dustmasker,
-    run_makeblastdb, run_makembindex, run_segmasker, run_to_file, run_windowmasker, validate,
-    Error, FastaRecord, HspRecord, Inputs, MessageSeverity, Outcome, Program, QueryMessage, Role,
-    Strand, TableRow, ValueKind, API_OWNED,
+    run_makeblastdb, run_makembindex, run_rpsbproc, run_segmasker, run_to_file, run_windowmasker,
+    validate, Error, FastaRecord, HspRecord, Inputs, MessageSeverity, Outcome, Program,
+    QueryMessage, Role, Strand, TableRow, ValueKind, API_OWNED,
 };
 
 /// One search: a program, two fixtures of `tests/fasta`, options and the formats to compare.
@@ -6270,7 +6270,7 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
     let not_fasta = not_fasta.to_str().unwrap();
     let db = work.join("db");
     let db = db.to_str().unwrap();
-    let runs: [(&str, Tool, Vec<&str>); 7] = [
+    let runs: [(&str, Tool, Vec<&str>); 8] = [
         ("blastdbcmd", run_blastdbcmd, vec!["-db", missing, "-info"]),
         (
             "dustmasker",
@@ -6288,6 +6288,7 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
             vec!["-ustat", missing, "-in", missing],
         ),
         ("makembindex", run_makembindex, vec!["-input", missing]),
+        ("rpsbproc", run_rpsbproc, vec!["-i", missing, "-d", missing]),
         (
             "makeblastdb",
             run_makeblastdb,
@@ -6380,7 +6381,7 @@ fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
         &mut dyn std::io::Write,
         &mut dyn std::io::Write,
     ) -> Result<(), Error>;
-    let tools: [(&str, Tool); 8] = [
+    let tools: [(&str, Tool); 9] = [
         ("makeblastdb", run_makeblastdb),
         ("blastdbcmd", run_blastdbcmd),
         ("dustmasker", run_dustmasker),
@@ -6389,6 +6390,7 @@ fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
         ("convert2blastmask", run_convert2blastmask),
         ("makembindex", run_makembindex),
         ("blast_formatter", losat::api::run_blast_formatter),
+        ("rpsbproc", run_rpsbproc),
     ];
     for (name, tool) in tools {
         for word in ["-version", "-version-full", "-help", "-h"] {
@@ -6602,7 +6604,7 @@ type ToolCall = fn(
 // read its arguments). A search has no output for it: `validate` gives the help as `Error::Argv`.
 #[test]
 fn a_help_word_is_the_tools_output_and_the_searchs_error() {
-    let tools: [(&str, ToolCall); 7] = [
+    let tools: [(&str, ToolCall); 8] = [
         ("makeblastdb", run_makeblastdb),
         ("blastdbcmd", run_blastdbcmd),
         ("dustmasker", run_dustmasker),
@@ -6610,6 +6612,7 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
         ("windowmasker", run_windowmasker),
         ("convert2blastmask", run_convert2blastmask),
         ("makembindex", run_makembindex),
+        ("rpsbproc", run_rpsbproc),
     ];
     for (name, tool) in tools {
         for word in ["-h", "-help"] {

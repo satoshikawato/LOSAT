@@ -747,7 +747,7 @@ pub(crate) fn xml_help_text(program: &str) -> Option<String> {
 // The standard options of an NCBI C++ Toolkit application, which NCBI's BLAST+ programs
 // accept without listing them in -help. `-logfile` and `-conffile` run in the BLAST programs and
 // makeblastdb (line RG item E1), `-dryrun` in them and blastdbcmd (item E1b), the three in
-// rpsbproc (item E1c, its own `DryRun`: `rpsbproc::dry_run`), `-help-full` in every program (item
+// rpsbproc (item E1c, its own `DryRun`: `rpsbproc::TOOL`), `-help-full` in every program (item
 // E2, NCBI's reader: `reader`), the full versions in every program (item E3,
 // `ncbi_version_request`), `-xmlhelp` in every program on the command line (item E2x,
 // `xml_help_text`).

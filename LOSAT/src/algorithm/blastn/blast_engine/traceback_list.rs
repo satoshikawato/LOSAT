@@ -452,7 +452,7 @@ pub(super) fn trace_hsp_list(
                     .map(|(prepared, _)| *prepared)
                     .or_else(|| {
                         // EXPERIMENT (LOSAT_X_BNTBRANGE): letters that no piece holds count as a
-                        // fence here, where the loop needs them (`TracedLetters::around`).
+                        // fence here, where the loop needs them (`TracedLetters::piece_with`).
                         let x_mark = x_fence::x_fence_mark(x_fenced);
                         let prepared = traceback_hsp::prepare_traceback(traceback_ctx, prelim);
                         x_fence::x_fence_note(x_fenced, x_mark);

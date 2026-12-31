@@ -82,7 +82,7 @@ pub(super) type XTraced = (TraceStart, XSpecTraceback<DpTraceback, GreedyTraceba
 /// for an HSP without a gapped start, `BlastGetStartForGappedAlignmentNucl` otherwise) and the
 /// subject range of its alignment (`AdjustSubjectRange`). `None` when no start is found (NCBI frees
 /// the HSP and goes to the next one), or when the pieces decoded of the subject do not hold that
-/// range. This thread then met a fence (`TracedLetters::around`); the ordered loop marks the
+/// range. This thread then met a fence (`TracedLetters::piece_with`); the ordered loop marks the
 /// sequence for it, a call made ahead does not, and the loop prepares that HSP again if it takes it.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-447,457-460,463-473

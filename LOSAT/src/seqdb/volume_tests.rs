@@ -2385,12 +2385,12 @@ fn pieces_hold_the_bases_of_their_parts() {
         }
         // Each base's own number as its letter (`length` is below 256).
         let buffer: Vec<u8> = bases.iter().map(|&at| at as u8).collect();
-        // The empty range at the sequence's end.
         let around = |from: usize, to: usize| {
             let piece = pieces.piece_with(from, to)?;
             assert!(pieces.covers(piece, from, to), "case {case}: {from}..{to}");
             Some(pieces.letters(&buffer, piece))
         };
+        // The empty range at the sequence's end.
         let last = around(length, length);
         assert_eq!(last.is_some(), held[length - 1], "case {case}: {parts:?}");
         assert!(last.is_none_or(|(piece, first)| first + piece.len() == length));

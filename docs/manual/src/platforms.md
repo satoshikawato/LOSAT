@@ -25,7 +25,7 @@ Download your archive from GitHub Releases ([Installation](installation.md)).
 
 ### Linux
 
-Built for glibc with no extra dependencies; see [Threads, speed and memory](performance.md) for `-num_threads`.
+The v0.2.0 release archives and PyPI wheels need glibc 2.34 or later and `libgcc_s.so.1` ([Installation](installation.md#pypi)); see [Threads, speed and memory](performance.md) for `-num_threads`.
 
 ### macOS
 

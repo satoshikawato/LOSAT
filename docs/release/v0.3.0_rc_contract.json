@@ -79,6 +79,7 @@
       "docs/user",
       "docs/wasm_reactor_memory_followup_20260914.md",
       "docs/web",
+      "packaging/pypi",
       "python/Cargo.lock",
       "python/README.md",
       "python/THIRD_PARTY_LICENSES",

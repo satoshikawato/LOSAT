@@ -96,6 +96,25 @@ pub(super) fn write_tabular_prolog(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+/// Whose letters the row of an HSP with the engine's count `engine_ident` shows: the query `found`
+/// whose Bioseq the scope finds for the subject (line RG item X7-2b, `TabularSubjects::seen_at`),
+/// but where NCBI leaves its alignment block closed (`nident` alone with a count of 0). That row
+/// reads the subject's own letters, which the run holds, so its count is the hit's. With it whether
+/// the row keeps the engine's count instead (`TabularSpec::keeps_engine_count`): only where the run
+/// holds another sequence's letters for the subject (`reads_holder`, `SubjectLetters::reads_holder`).
+fn row_letters<T>(
+    spec: &TabularSpec,
+    engine_ident: usize,
+    found: Option<T>,
+    reads_holder: impl FnOnce() -> bool,
+) -> (Option<T>, bool) {
+    (
+        found.filter(|_| spec.opens_counts(&engine_ident)),
+        spec.keeps_engine_count(engine_ident, reads_holder),
+    )
+}
+
 /// One custom tabular report of a run: what `write_tblastx_outputs` gives it besides the run.
 pub(super) struct TblastxTabular<'a, 'r> {
     pub spec: &'a TabularSpec,
@@ -453,13 +472,12 @@ pub(super) fn write_tblastx_tabular(
                         warnings.sink.flush()?;
                     }
                 }
-                // The rows of a sequence whose Bioseq the scope finds as a query read that query's
-                // letters (line RG item X7-2b, `TabularSubjects::seen_at`).
-                let found = subjects.seen_at(q_idx, hit.s_idx as usize);
-                // Another record's letters are not counted where NCBI counts none.
-                let closed = spec.keeps_engine_count(engine_ident, || {
-                    found.is_some() || run.subject_letters.reads_holder(hit.s_idx as usize)
-                });
+                let (found, closed) = row_letters(
+                    spec,
+                    engine_ident,
+                    subjects.seen_at(q_idx, hit.s_idx as usize),
+                    || run.subject_letters.reads_holder(hit.s_idx as usize),
+                );
                 // A row whose subject's load throws prints none of its letters.
                 let rows_read = reads_rows && !subject.throws() && !closed;
                 if rows_read {

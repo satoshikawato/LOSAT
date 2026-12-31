@@ -100,10 +100,10 @@ pub(super) struct BlastpTabular<'a> {
     /// (`recount_shown_identities`): NCBI's formatter reads the subject for `nident` alone on the
     /// Seq-align's count (`TabularSpec::opens_counts`).
     pub engine_counts: &'a super::seqalign::EngineCounts,
-    /// Whether the reports of the call's query read another record's letters for the subject of an
-    /// HSP (the call's query and the subject index or rank; a holder's or a found query's,
-    /// `blast_engine::report_prep::HeldLetters::subject`): `TabularSpec::keeps_engine_count`.
-    pub other_letters: &'a dyn Fn(usize, usize) -> bool,
+    /// PHI-BLAST: the call's query whose pattern occurrences these queries are (`None`: they are
+    /// the call's). The pairs whose counts are another record's (`EngineCounts::shows_other`) are
+    /// the call's query's, while the HSPs of these lists are numbered by occurrence.
+    pub occurrences_of: Option<u32>,
     /// The query's molecule is `other` (`PsiSearch::query_other_coding`): the first row that reads
     /// the query's letters ends the run (`report::tabular::query_sequence_end`).
     pub query_other_coding: Option<i32>,
@@ -1401,7 +1401,7 @@ pub(super) fn write_phi_tax_report(
     Ok(())
 }
 
-/// rpsblast's report (`write_tabular_rows` with the gate of its rows on NCBI's alignment block,
+/// rpsblast's report (`write_tabular_rows` with the rows that its identities are counted on,
 /// `needs_rows`). Cold and out of line (no NCBI counterpart: code placement only), so that
 /// blastp's and psiblast's writer keeps the default path's code.
 #[cold]
@@ -1427,8 +1427,8 @@ fn repeat_query_length(repeat_lengths: &[usize], q_idx: usize, query_length: usi
     repeat_lengths.get(q_idx).copied().unwrap_or(query_length)
 }
 
-/// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities and
-/// handed only to the HSPs whose alignment block opens (`needs_rows`).
+/// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities
+/// (`needs_rows`).
 fn write_tabular_rows<const RPS: bool>(
     tab: &BlastpTabular<'_>,
     hit_lists: &[Option<BlastpHitList>],
@@ -1690,7 +1690,8 @@ fn write_tabular_rows<const RPS: bool>(
                 row_index += 1;
                 let mut row = tabular_hsp(hsp, seqalign_num_ident, qcovhsp, rows);
                 if spec.keeps_engine_count(seqalign_num_ident, || {
-                    (tab.other_letters)(hsp.q_idx as usize, hsp.s_idx as usize)
+                    let query = tab.occurrences_of.unwrap_or(hsp.q_idx);
+                    tab.engine_counts.shows_other(query, hsp.s_idx)
                 }) {
                     row = row.closed();
                 }

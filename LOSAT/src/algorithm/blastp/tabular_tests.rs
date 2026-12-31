@@ -89,25 +89,18 @@ fn report_as(
     engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
 ) -> (String, String) {
     let of_apps = (app, formatter_app);
-    report_held(
-        number,
-        fields,
-        of_apps,
-        hit_lists,
-        engine_counts,
-        &|_, _| false,
-    )
+    report_occurrences(number, fields, of_apps, hit_lists, engine_counts, None)
 }
 
-/// `report_as` of a call whose reports read another record's letters for the subjects that
-/// `other_letters` names (`BlastpTabular::other_letters`).
-fn report_held(
+/// `report_as` whose queries are the pattern occurrences of the call's query `occurrences_of`
+/// (`BlastpTabular::occurrences_of`).
+fn report_occurrences(
     number: i32,
     fields: &str,
     (app, formatter_app): (BlastpApp, BlastpApp),
     hit_lists: &[Option<BlastpHitList>],
     engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
-    other_letters: &dyn Fn(usize, usize) -> bool,
+    occurrences_of: Option<u32>,
 ) -> (String, String) {
     let format = ReportFormat::from_number(number).unwrap();
     let spec = TabularSpec::of_app(
@@ -153,7 +146,7 @@ fn report_held(
         taxdb_found: false,
         names: None,
         engine_counts,
-        other_letters,
+        occurrences_of,
         query_other_coding: None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -299,7 +292,7 @@ fn a_domain_sections_messages_name_deltablast() {
             taxdb_found: true,
             names: Some(&names),
             engine_counts: &counts,
-            other_letters: &|_, _| false,
+            occurrences_of: None,
             query_other_coding: None,
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -468,11 +461,11 @@ fn phi_blasts_nident_alone_is_its_count() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-910
-// `nident` alone where Seq-ids meet: the reports read another record's letters for the second
-// subject (a holder's or a found query's), whose count is not the hit's. With the engine's count
-// of 0 its row keeps that 0 and the frames 0, as NCBI 2.17.0 prints them (rows
-// `db.hr2.ps.phi.ng.6n` and `db.hr2.ps.phi.x7.6n`), and the first subject's shows its count
-// (`TabularSpec::keeps_engine_count`); with identities both show the rows' count.
+// `nident` alone where Seq-ids meet: the reports count another record's letters for the second
+// subject (a holder's or a found query's, `EngineCounts::note_other`), which is not the hit's
+// count. With the engine's count of 0 its row keeps that 0 and the frames 0, as NCBI 2.17.0 prints
+// them (rows `db.hr2.ps.phi.ng.6n` and `db.hr2.ps.phi.x7.6n`), and the first subject's shows its
+// count (`TabularSpec::keeps_engine_count`); with identities both show the rows' count.
 #[test]
 fn nident_alone_counts_no_other_records_letters() {
     use crate::algorithm::blastp::seqalign::EngineCounts;
@@ -488,11 +481,9 @@ fn nident_alone_counts_no_other_records_letters() {
     ];
     let table = |fields: &str, phi: bool| {
         let apps = (BlastpApp::Psiblast, BlastpApp::Psiblast);
-        let counts = EngineCounts::of_call(phi);
-        report_held(6, fields, apps, &lists, &counts, &|q_idx, s_idx| {
-            (q_idx, s_idx) == (0, 1)
-        })
-        .0
+        let mut counts = EngineCounts::of_call(phi);
+        counts.note_other(0, 1);
+        report_as(6, fields, apps, &lists, &counts).0
     };
     let alone = "sseqid nident frames";
     assert_eq!(table(alone, true), "s1\t38\t1/1\ns2\t0\t0/0\n");
@@ -500,6 +491,33 @@ fn nident_alone_counts_no_other_records_letters() {
     // Another field of the alignment opens NCBI's block: the counts of the letters shown.
     let opened = "sseqid nident frames length";
     assert_eq!(table(opened, true), "s1\t38\t1/1\t40\ns2\t8\t1/1\t10\n");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-910
+// PHI-BLAST's tables number their rows by the pattern's occurrences, while the pairs whose counts
+// are another record's are the call's queries' (`EngineCounts::shows_other`): each occurrence of
+// the call's query 0 keeps the 0 of the subject that the scope finds as another record in its
+// reports, and no occurrence of its query 1 does, whose reports show the hit's own letters
+// (review 1 of #2632: occurrence 2 asked for the call's query 1).
+#[test]
+fn every_occurrence_asks_for_the_records_of_its_own_query() {
+    let list = |occurrence: u32| {
+        let mut hit = hit((1, 40), (1, 40), 0);
+        hit.q_idx = occurrence;
+        Some(hit_list(vec![vec![hit]], 1))
+    };
+    let lists = [list(0), list(1)];
+    let mut counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(true);
+    counts.note_other(0, 0);
+    let table = |occurrences_of: Option<u32>| {
+        let (apps, fields) = ((BlastpApp::Psiblast, BlastpApp::Psiblast), "sseqid nident");
+        report_occurrences(6, fields, apps, &lists, &counts, occurrences_of).0
+    };
+    assert_eq!(table(Some(0)), "s1\t0\ns1\t0\n");
+    assert_eq!(table(Some(1)), "s1\t38\ns1\t38\n");
+    // The call's own lists: each query's pair.
+    assert_eq!(table(None), "s1\t0\ns1\t38\n");
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898

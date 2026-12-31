@@ -49,6 +49,10 @@ pub(crate) struct EngineCounts {
     saved: Vec<(HspKey, (usize, usize))>,
     /// Every HSP's engine counts are 0: PHI-BLAST's call (`EngineCounts::of_call`).
     uncounted: bool,
+    /// The pairs of a query of the call and a subject (`BlastpHsp::q_idx` and `s_idx` at the
+    /// recount), ascending, whose HSPs' identities changed when they were counted again on another
+    /// record's letters (`note_other`). Empty where the reports show no holder and no found query.
+    others: Vec<(u32, u32)>,
 }
 
 impl EngineCounts {
@@ -68,12 +72,13 @@ impl EngineCounts {
     /// `-phi_pattern`, so the psiblast `0` to `-1` does not apply). The reports read 0
     /// where NCBI does (a table of `nident` alone opens no alignment for it, so a query found by a
     /// subject's id is not read; the sorts by identity read none, `hit_sort`). A table's row shows
-    /// the count of its letters instead (`TabularSpec::shows_counts`), and the 0 only where the
-    /// letters shown are another record's (`TabularSpec::keeps_engine_count`).
+    /// the count of its letters instead (`TabularSpec::shows_counts`), and the 0 only where that
+    /// count is another record's (`shows_other`, `TabularSpec::keeps_engine_count`).
     pub(crate) fn of_call(phi: bool) -> Self {
         Self {
             saved: Vec::new(),
             uncounted: phi,
+            others: Vec::new(),
         }
     }
 
@@ -87,6 +92,22 @@ impl EngineCounts {
         if let Err(index) = self.saved.binary_search_by(|(saved, _)| saved.cmp(&key)) {
             self.saved.insert(index, (key, counts));
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+    /// Notes that the count of identities of the call's query `q_idx` and the subject `s_idx` is one
+    /// of another record's letters and not the hit's own (`recount_shown_identities` with a holder's
+    /// or a found query's letters, in every call, PHI-BLAST's too).
+    pub(crate) fn note_other(&mut self, q_idx: u32, s_idx: u32) {
+        if let Err(index) = self.others.binary_search(&(q_idx, s_idx)) {
+            self.others.insert(index, (q_idx, s_idx));
+        }
+    }
+
+    /// Whether the identities that the reports show for the call's query `q_idx` and the subject
+    /// `s_idx` are another record's (`note_other`): `TabularSpec::keeps_engine_count`.
+    pub(crate) fn shows_other(&self, q_idx: u32, s_idx: u32) -> bool {
+        self.others.binary_search(&(q_idx, s_idx)).is_ok()
     }
 
     /// The engine's counts of the HSP at `key`, if the recount replaced them or the engine counted

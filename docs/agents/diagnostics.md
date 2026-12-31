@@ -4755,7 +4755,7 @@ Scheduling (each value computed by one thread with the original function; order 
   overlap), then the words applied in order, as the queued loop's `Batch` queue does; aarch64 took that batch from
   2026-12-29 on and takes the prefetch since perf/spd-arm-hints (Linux arm64, one core, wall against dev 0c0bd23bd4 with
   every hint of that change, the same reports: megablast of Sakai x EDL933 x0.87-0.89 on Neoverse N2, x0.87 on V3;
-  dc-megablast x0.79-0.85 and x0.80; blastn x0.72-0.75 and x0.89).
+  dc-megablast x0.79-0.85 and x0.80; blastn x0.71-0.75 and x0.89).
   R10 (line R, megablast Sakai x MG1655 at one thread): the queued loop spent 0.190 s, about 87 instructions
   and 42 cycles a word, on 10.9 M words (NCBI 45.5 cycles); the loop shape of R10's probe (a closure and a
   queue 32 deep) gained 11 ms, and a branch-free update of the presence bit and helper counter lost here as in R10

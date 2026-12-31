@@ -397,7 +397,7 @@ describe('the runs of a session file', () => {
       const { manifest } = savedSession([run], { app, savedAt: 1, sequences });
       return notInFile(manifest, manifest.runs[0]!);
     };
-    const files = [['-phi_pattern', 'f'], ['-gilist', 'f'], ['-window_masker_taxid', '9606'], ['-import_search_strategy', 'f']].map(([flag, name]) => ({ flag, name }));
+    const files = [['-phi_pattern', 'f'], ['-gilist', 'f'], ['-window_masker_taxid', '9606'], ['-import_search_strategy', 's']].map(([flag, name]) => ({ flag, name }));
     const always = [{ what: 'database', name: 'my dbs/nt' }, { what: 'database', name: snapshot.filteringDb!.name, repeats: true }, { what: 'files', files }, { what: 'made-outputs', count: 2 }];
     expect(lacks(full, true)).toEqual(always);
     // A database that a run of the page made is on no disk.
@@ -405,7 +405,7 @@ describe('the runs of a session file', () => {
     const made = notInFile(manifest, manifest.runs[0]!, { snapshot: { database: { ...snapshot.database!, madeBy: 1 }, filteringDb: { ...snapshot.filteringDb!, madeBy: 2 } } });
     expect(made.slice(0, 2)).toEqual([{ ...always[0], madeBy: 1 }, { ...always[1], madeBy: 2 }]);
     // The empty subject of a -db run is not a text that was left out.
-    expect(lacks(without, false)).toEqual([{ what: 'sequences', role: 'query', name: 'q.fa', size: full.snapshot.query.bytes.length }, ...always.slice(0, 2), { what: 'files', files: [...files, { flag: '-conffile', name: 'f' }] }, always.at(-1)]);
+    expect(lacks(without, false)).toEqual([{ what: 'sequences', role: 'query', name: 'q.fa', size: full.snapshot.query.bytes.length }, ...always.slice(0, 2), { what: 'files', files: [...files, { flag: '-conffile', name: 'c' }] }, always.at(-1)]);
     expect(lacks(await plain('blastn'), true)).toEqual([]);
     const [loaded] = await open(await fileOf([await plain('blastn')]));
     expect(loaded!.snapshot.query.recordStarts).toEqual(new Float64Array([0]));

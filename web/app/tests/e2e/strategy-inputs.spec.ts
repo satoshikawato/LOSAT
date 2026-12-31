@@ -42,6 +42,7 @@ test('a search strategy file is searched with its own query and subject, and Edi
   await chooseRun(page, 1);
   const rows = (await result(page, 1, 6)).output;
   expect(rows).toMatch(/^lcl\|Query_1\tsn1\t92\.706\t425\t/);
+  await page.getByTestId('tab-results').click();
   await page.getByTestId('results-download-all').click();
   await expect(page.getByTestId('results-download-query')).toHaveText(/\.query\.fa \(query\)$/);
 
@@ -79,7 +80,7 @@ test('a session file gives back a search of a search strategy file, and Edit Sea
 
   await page.getByTestId('results-edit-search').click();
   await expect(page.getByTestId('settings-message')).toContainText('Loaded Run 1.');
-  await expect(page.getByTestId('settings-message')).toContainText('-import_search_strategy saved.ss (choose the file)');
+  await expect(page.getByTestId('settings-message')).toContainText('-import_search_strategy saved.ss (choose the file my search.ss)');
   await expect(page.getByTestId('query-source-0')).toHaveCount(0);
   await expect(page.getByTestId('query-input')).toHaveValue('');
   await page.getByTestId('param-strategy-file').setInputFiles(strategy('blastn.sub'));

@@ -38,7 +38,8 @@ export interface StrategyAnswer extends Omit<StrategyInputs, 'program' | 'databa
 
 /**
  * Asks what the file supplies; `ask` gives the engine an argv that names the inputs of `named`. The engine refuses a whole file
- * for one input that it cannot read, but takes the other of it where the argv names that one: then each is asked for alone.
+ * for one input that it cannot read, but takes the other of it where the argv names that one: then each is asked for alone. Of a
+ * file with two such inputs it still gives the program, which reads the form's own.
  */
 export async function strategyAnswer(ask: (named: readonly InputRole[]) => Promise<StrategyInputsResult>): Promise<StrategyAnswer> {
   const both = await ask([]);
@@ -47,7 +48,8 @@ export async function strategyAnswer(ask: (named: readonly InputRole[]) => Promi
   const subject = await ask(['query']);
   // The message of the first answer: the others warn of an input that `ask` named, not the user.
   const refused = { ...(query.ok ? {} : { query: both.message }), ...(subject.ok ? {} : { subject: both.message }) };
-  return answerOf({ ...(query.ok ? query.inputs : {}), ...(subject.ok ? subject.inputs : {}) }, refused);
+  const neither = query.ok || subject.ok ? undefined : await ask(['query', 'subject']);
+  return answerOf({ ...(query.ok ? query.inputs : {}), ...(subject.ok ? subject.inputs : {}), ...(neither?.ok === true ? neither.inputs : {}) }, refused);
 }
 
 function answerOf({ database, ...inputs }: Partial<StrategyInputs>, refused: StrategyAnswer['refused']): StrategyAnswer {

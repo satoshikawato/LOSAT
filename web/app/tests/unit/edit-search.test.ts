@@ -543,7 +543,7 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     form.draft.setConffile(new File(['[NCBI]\nx=1\n'], 'chosen.ini'));
     await form.draft.idle();
     await form.files.edit(run!);
-    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ini (choose the file)'] });
+    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ini (choose the file chosen.ini)'] });
     expect(form.draft.state.get().extra.blastn).toBe('-conffile my.ini');
     expect(form.draft.state.get().conffiles.blastn).toBeUndefined();
     expect(await refused(form)).toBe(missing);

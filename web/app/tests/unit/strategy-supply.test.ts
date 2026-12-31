@@ -176,7 +176,7 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
         await edit(opened);
         const state = draft.state.get();
         // The file is not in the session file: it is asked for, and the inputs that it supplies are not.
-        expect(settings.state.get().message).toMatchObject({ kind: 'partial', text: `Loaded Run ${snapshot.number}.`, notApplied: ['-import_search_strategy s.ss (choose the file)'] });
+        expect(settings.state.get().message).toMatchObject({ kind: 'partial', text: `Loaded Run ${snapshot.number}.`, notApplied: [`-import_search_strategy s.ss (choose the file ${name}.ss)`] });
         expect([state.strategies[snapshot.program], state.query.sources.length, state.subject.sources.length]).toEqual([undefined, 0, snapshot === both.snapshot ? 0 : 1]);
         expect(draft.readiness()).toBeDefined();
         draft.setStrategy(strategyFile(name));
@@ -612,6 +612,20 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     draft.setExtra('-import_search_strategy "s.ss');
     await draft.idle();
     expect([lengths(), draft.state.get().validation.state]).toEqual([[40], 'invalid']);
+  }, 60_000);
+
+  it('reads the sequences of the form as the program of a file does of which the engine takes neither input', async () => {
+    const [query, subject] = readFileSync(join(STRATEGIES, 'blastx.sub.ss'), 'latin1').split('subject sequences');
+    const text = `${query!.replaceAll('mol na', 'mol aa')}subject sequences${subject!.replaceAll('mol aa', 'mol na')}`;
+    await form(new File([text], 'swapped.ss'), 'tblastx');
+    expect(draft.supply()).toMatchObject({ program: 'blastx', databases: [], refused: { query: expect.stringMatching(/./), subject: expect.stringMatching(/./) } });
+    expect(draft.supplied()).toEqual([]);
+    draft.setPaste('query', OWN);
+    draft.setPaste('subject', '>p1\nMFPCDVENWCTHCDQQDIDVQ\n');
+    await draft.idle();
+    // The 21 letters of a protein, as BLASTX reads them; read as nucleotides they are fewer.
+    expect(Array.from(draft.state.get().subject.sources[0]!.base!.records.lengths)).toEqual([21]);
+    expect((await run()).snapshot).toMatchObject({ supplied: { roles: [], program: 'blastx' }, subject: { reader: { program: 'blastx' } } });
   }, 60_000);
 
   it('compares, fetches and keeps the sequences of the form as the program of the file reads them', async () => {

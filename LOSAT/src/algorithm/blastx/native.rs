@@ -629,19 +629,6 @@ fn run_inner(
             held.hold();
         }
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
-    // `input_source::BatchCutter::add`: the batch drops a record whose range starts past its end, after
-    // the reader added it to its scope)
-    // The records that `-query_loc` skips are kept for NCBI's scope of a batch's prefetch
-    // (`BatchScopes::of_batch`), which with generated ids only a stop of the prefetch asks: where a
-    // prefetch of the run can stop (review 5 of line DBID loadord, L2; the gate opens the database's
-    // lookup files once), which the reads at the formatter tell (above; the stream reads no record
-    // before its batches); and under `-parse_deflines` for the scopes of the queries (`add_batch_scope`,
-    // `QueryStreamSettings::stream`).
-    query_stream.keep_skipped |= query_range.is_some()
-        && database
-            .as_ref()
-            .is_some_and(|database| database.prefetch_can_stop());
     // `BL2SEQ_LEGACY` makes NCBI search each `-subject` sequence on its own and write the
     // bl2seq report; LOSAT refuses it before the search, where an empty query has already ended
     // the run as NCBI ends it (`Query is Empty!`, exit status 0).
@@ -1086,83 +1073,24 @@ pub(super) struct ReportedAsks {
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
     structured: bool,
     taxids: bool,
-    joined: crate::algorithm::common::database::JoinedHits,
     taxonomy: bool,
     /// Whether a report takes every list of a query (the organism report), past the formatter's
     /// cut too (`ResolvedOptions::shown_lists`).
     every_list: bool,
     words: crate::report::tabular::PrintedIds,
-    /// Whether the batches' prefetch reads the subjects where it is on: a subject whose lookup
-    /// fails on a file stops the run in it (`shared::batch_prefetch`). Of several formats, the
-    /// prefetch of the one whose loads are walked (`loads`).
+    /// Whether the batches' prefetch reads the subjects where it is on (`shared::batch_prefetch`).
+    /// Of several formats, the prefetch of the first whose reports read the subjects (`loads`).
     prefetched: bool,
-    /// What the batches' walk of several formats' loads follows ([`LoadsFormat::of_all`]);
-    /// `None` for one format, which is that one's.
-    loads: Option<LoadsFormat>,
-    /// Of several formats, the first that prefetches where the call's first does not
-    /// (`FormatBatches::later_prefetch`), whose stop ends the call's one search.
-    later: Option<crate::algorithm::common::database::PrefetchFormat>,
-    /// Whether two of the formats read in different scopes over several query batches
-    /// (`FormatBatches::scopes_apart`).
-    scopes_apart: bool,
-    /// What the tables read of a holder besides its record (`shared::HolderTables`).
-    holder_tables: crate::algorithm::common::database::HolderTables,
-    /// Whether the reports may read the reported sequences one by one
-    /// (`common::database::prefetch_may_be_off` of the first format), for the reader of the
-    /// headers (`HeaderReader::new`).
-    one_by_one: bool,
-    /// What the reports do with a subject whose lookup throws where a batch's prefetch is off
-    /// (`FormatThrow::and` of the reports, for `HitLoads::of_call`).
-    throw: crate::report::db_subject::FormatThrow,
+    /// Of several formats, the prefetch of the first whose reports read the subjects
+    /// (`FormatBatches::loads_index`: every such format prefetches alike); `None` for one format,
+    /// which is that one's.
+    loads: Option<crate::algorithm::common::database::PrefetchFormat>,
     /// Whether a report writes otherwise where every load of a subject with a positive taxid
     /// throws (not `report::db_subject::unchanged_by_load_throws`), for the batches' prefetch.
     changed_by_load_throws: bool,
     /// What the reports read of a definition line besides the Seq-aligns
     /// (`common::database::TitleReads`; by default the prefetch or a formatter).
     titles: crate::algorithm::common::database::TitleReads,
-}
-
-/// What the walk of the batches' loads and its note into the run's record follow: the prefetch,
-/// the rows of the reports that read a subject where the prefetch is off
-/// (`TabularSpec::subject_fetch`), and whether NCBI's XML stream can cut the reports (`xml`: outfmt
-/// 5 alone, `common::database::XmlCuts`).
-#[derive(Clone, Copy)]
-struct LoadsFormat {
-    prefetch: crate::algorithm::common::database::PrefetchFormat,
-    rows: crate::report::tabular::SubjectFetch,
-    xml: bool,
-}
-
-impl LoadsFormat {
-    /// The format of `options`.
-    fn of(options: &super::args::ResolvedOptions) -> Self {
-        Self {
-            prefetch: options.prefetch_format(),
-            rows: options
-                .tabular
-                .map_or(crate::report::tabular::SubjectFetch::Every, |spec| {
-                    spec.subject_fetch(crate::blastinput::app::Program::Blastx)
-                }),
-            xml: options.outfmt == 5,
-        }
-    }
-
-    /// Those of the formats `options` of one call: the prefetch of the first whose reports read the
-    /// subjects (`FormatBatches::loads_index`: every such format prefetches alike), and the rows
-    /// that any of those reads; outfmt 5's cuts only where no other of them loads what its stream
-    /// cuts. Of formats that read no subject, the first's.
-    fn of_all(options: &[super::args::ResolvedOptions]) -> Option<Self> {
-        let loads = options
-            .iter()
-            .map(Self::of)
-            .filter(|format| !format.prefetch.reports_load_no_subject())
-            .reduce(|first, later| Self {
-                prefetch: first.prefetch,
-                rows: first.rows.or(later.rows),
-                xml: first.xml && later.xml,
-            });
-        loads.or_else(|| options.first().map(Self::of))
-    }
 }
 
 impl ReportedAsks {
@@ -1191,14 +1119,6 @@ impl ReportedAsks {
             pairwise: options.pairwise_reading(),
             structured: matches!(options.outfmt, 5 | 13..=16),
             taxids: matches!(options.outfmt, 13..=16),
-            joined: crate::algorithm::common::database::JoinedHits {
-                by_previous: matches!(options.outfmt, 0..=4),
-                by_first: matches!(options.outfmt, 5 | 13..=16)
-                    || options.tabular.is_some_and(|spec| {
-                        spec.needs()
-                            .joins_subjects(crate::blastinput::app::Program::Blastx)
-                    }),
-            },
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
             every_list: options.outfmt == 18,
@@ -1215,33 +1135,7 @@ impl ReportedAsks {
                 options.prefetch_format(),
                 limit,
             ),
-            one_by_one: crate::algorithm::common::database::prefetch_may_be_off(
-                options.prefetch_format(),
-                limit,
-            ),
             loads: None,
-            later: None,
-            scopes_apart: false,
-            holder_tables: crate::algorithm::common::database::HolderTables::of(
-                crate::blastinput::app::Program::Blastx,
-                matches!(options.outfmt, 6 | 7 | 10 | 20).then_some(options.tabular),
-            ),
-            throw: crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt))
-                .map_or(
-                    crate::report::db_subject::FormatThrow::Refused(
-                        crate::report::db_subject::ThrowRefusal::Format,
-                    ),
-                    |format| {
-                        // With `-html` where the run has its links (the writer's
-                        // `PairwiseConfig::html`).
-                        crate::report::db_subject::FormatThrow::of(
-                            format,
-                            options.tabular,
-                            crate::blastinput::app::Program::Blastx,
-                            options.html.is_some(),
-                        )
-                    },
-                ),
             changed_by_load_throws: !crate::blastinput::app::ReportFormat::from_number(i32::from(
                 options.outfmt,
             ))
@@ -1278,14 +1172,9 @@ impl ReportedAsks {
 
     /// What the reports `options` of one call ask: each of them, with the batches' prefetch of
     /// one, as NCBI's app runs it for its one format (`BlastFormatter_PreFetchSequenceData` with
-    /// `GetFormattedOutputChoice()`): the first format whose reports read the subjects
-    /// ([`LoadsFormat::of_all`]). The texts on standard error are those of the first format
-    /// (`reported_batch`). And the call's
-    /// refusal of a subject whose lookup throws over the `-outfmt` values of its other searches,
-    /// `others`, too (`FormatThrow::of_search`, `ReportOutputs::other_outfmts`).
-    pub(super) fn of_all(options: &[super::args::ResolvedOptions], others: &[&str]) -> Self {
-        // The first search's asks start the call's: `FormatThrow::and` of a format that reads
-        // nothing (`Self::default()`'s) with one that stops is a refusal (`FormatThrow::of_formats`).
+    /// `GetFormattedOutputChoice()`): the first format whose reports read the subjects (`loads`).
+    /// The texts on standard error are those of the first format (`reported_batch`).
+    pub(super) fn of_all(options: &[super::args::ResolvedOptions]) -> Self {
         // The call's `PRE_FETCH_SEQS_LIMIT`, read once for every search's asks.
         let limit = crate::algorithm::common::database::prefetch_seqs_limit();
         let mut asks = options
@@ -1297,31 +1186,14 @@ impl ReportedAsks {
             crate::report::archive::options::RequestKind::Blastx,
             super::args::ResolvedOptions::request_kind,
         );
-        asks.throw = asks.throw.of_search(
-            others,
-            crate::blastinput::app::Program::Blastx,
-            app,
-            options.iter().any(|options| options.html.is_some()),
-        );
-        if let [first, _, ..] = options {
-            let prefetches = || {
+        if options.len() > 1 {
+            let walked = crate::algorithm::common::database::FormatBatches::loads_index(
                 options
                     .iter()
-                    .map(super::args::ResolvedOptions::prefetch_format)
-            };
-            let walked =
-                crate::algorithm::common::database::FormatBatches::loads_index(prefetches());
-            asks.loads = LoadsFormat::of_all(options);
-            asks.later = crate::algorithm::common::database::FormatBatches::later_prefetch(
-                prefetches(),
-                limit,
+                    .map(super::args::ResolvedOptions::prefetch_format),
             );
-            asks.scopes_apart = crate::algorithm::common::database::FormatBatches::scopes_apart(
-                prefetches(),
-                limit,
-            );
+            asks.loads = Some(options[walked].prefetch_format());
             asks.prefetched = Self::at(&options[walked], limit).prefetched;
-            asks.one_by_one = Self::at(first, limit).one_by_one;
         }
         asks.titles = crate::algorithm::common::database::TitleReads::of_outfmts(
             app,
@@ -1346,17 +1218,11 @@ impl ReportedAsks {
             },
             structured: self.structured || other.structured,
             taxids: self.taxids || other.taxids,
-            joined: self.joined.or(other.joined),
             taxonomy: self.taxonomy || other.taxonomy,
             every_list: self.every_list || other.every_list,
             words: self.words.or(other.words),
             prefetched: self.prefetched || other.prefetched,
-            one_by_one: self.one_by_one || other.one_by_one,
             loads: self.loads.or(other.loads),
-            later: self.later.or(other.later),
-            scopes_apart: self.scopes_apart || other.scopes_apart,
-            holder_tables: self.holder_tables.or(other.holder_tables),
-            throw: self.throw.and(other.throw),
             changed_by_load_throws: self.changed_by_load_throws || other.changed_by_load_throws,
             titles: if self.titles == other.titles {
                 self.titles
@@ -1581,16 +1447,13 @@ impl BatchPrefetch {
     }
 
     /// Whether the prefetch reads nothing of the batch's subjects, whose reports then read them
-    /// one by one: it is off, or throws at an unranged row first (`fails`). A `-subject` record's
-    /// lookup never throws (`ParsedSubject::of_record`), so this is how the batch's reports read
-    /// the records (`report::RecordsParsed::refuse_weak_records`); `report_read` adds the
-    /// database's subjects whose lookup throws on the id.
+    /// one by one: it is off, or throws at an unranged row first (`fails`).
     pub(super) fn loads_one_by_one(&self) -> bool {
         self.off || self.fails
     }
 
-    /// What NCBI's BLAST database data loader loaded for the batch, the run's record
-    /// (`ReportedSubjects::note_loaded`): `common::database::batch_loads` of its Seq-aligns (every
+    /// What NCBI's BLAST database data loader loads for the batch, for RPSTBLASTN's lines of its
+    /// first read of a subject (`rps_scope_reads`): `common::database::batch_loads` of its Seq-aligns (every
     /// subject of its Seq-aligns where its prefetch is on, else what the first format's rows read,
     /// `rows`), and those rows where its prefetch failed before it loaded anything (`fails`, a
     /// subject row whose range it cannot take: BLASTX's ungapped HSPs of length 0, RPSTBLASTN's
@@ -1608,23 +1471,6 @@ impl BatchPrefetch {
     }
 }
 
-/// The reported sequences of the query batch `results` of a `-db` search, with its hit lists
-/// renamed to ranks (`ReportedSubjects::for_batch`, `asks`), from their titles (`titles`,
-/// `batch_titles`; `None`: no sequence could be read), and what NCBI does before the reports of a
-/// batch, for the format of `options`: its prefetch and the values of a custom tabular field
-/// list. NCBI's reader error stops the run at this batch, with no epilog. A run that holds its
-/// document drops it on a refusal from here (`blast_xml::drops_held_document`: of the XML2
-/// document, of a subject with parsed Seq-ids, or of the taxonomy database). The stop of the
-/// batch's prefetch asks the batch's queries (its scope `batch_scope`, `BatchScopes`, or under
-/// `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`; its error names query 0: each
-/// batch's reports are written before the next is searched, `reported_error`; its number in the
-/// run's record is the walk's, `BatchPrefetch::report_read`, RG-D pf-batch D3); a batch whose
-/// prefetch does not stop is recorded in the run (`ReportedSubjects::note_loaded`), without the
-/// loads of an outfmt 5 report that NCBI's XML stream cuts before its hits (`queries`, the reader
-/// batch's records: `XmlCuts`), as the loads of the batch numbered `queries_before` (the queries
-/// of the run before it), in whose scope its reports read (`ReportedSubjects::for_batch`); with
-/// outfmt 5 the run's queries number `run_queries` where the caller has counted them (the check of
-/// line RG item X7-1).
 /// Whether NCBI's XML stream cuts the outfmt 5 report of the query `query` of the reader batch
 /// `queries` before its hits (`names::iteration_cut_before_hits` of the record that the report
 /// shows, `query_batch::xml_shown_of` in the run's scopes `query_scopes`): such a report loads
@@ -1648,6 +1494,16 @@ fn xml_report_cut(
     })
 }
 
+/// The reported sequences of the query batch `results` of a `-db` search, with its hit lists
+/// renamed to ranks (`ReportedSubjects::for_batch`, `asks`), from their titles (`titles`,
+/// `batch_titles`; `None`: no sequence could be read), and what NCBI does before the reports of a
+/// batch, for the format of `options`: its prefetch and the values of a custom tabular field
+/// list. NCBI's reader error stops the run at this batch, with no epilog. A run that holds its
+/// document drops it on a refusal from here (`blast_xml::drops_held_document`: of the XML2
+/// document, of a subject with parsed Seq-ids, or of the taxonomy database). Each batch's reports
+/// are written before the next is searched; `queries_before`, the queries of the run before the
+/// batch, numbers it in the taxonomy database's record (`TaxdbRun::note_prefetch`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn reported_batch(
     database: &BlastxDatabase,
     search_subjects: Subjects<'_>,
@@ -1665,12 +1521,13 @@ pub(super) fn reported_batch(
     let prefetch = batch_prefetch(results, options, super::empty_rows::SubjectLoc::Whole);
     // The prefetch reads nothing where it is off or throws at an unranged row first.
     let unfetched = prefetch.loads_one_by_one();
-    // The prefetch whose loads the batch's walk and the run's record take (`ReportedAsks::loads`:
-    // of several formats, one whose reports read the subjects); the texts on standard error below
-    // are the first format's (`options`). Where the first prefetches (`prefetches`), the two are
-    // alike: a format reads by the other answer only where it prefetches nothing.
-    let loads_format = asks.loads.unwrap_or_else(|| LoadsFormat::of(options));
-    let loads_prefetch = prefetch.in_format(loads_format.prefetch, results, options.gapped);
+    // The prefetch of the call's formats that read the subjects (`ReportedAsks::loads`); the texts
+    // on standard error below are the first format's (`options`). Where the first prefetches
+    // (`prefetches`), the two are alike: a format reads by the other answer only where it
+    // prefetches nothing.
+    let loads_prefetch = asks.loads.map_or(prefetch, |format| {
+        prefetch.in_format(format, results, options.gapped)
+    });
     let x_t = super::x_timing::lap();
     let reported = ReportedSubjects::for_batch(
         database,

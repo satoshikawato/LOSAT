@@ -554,7 +554,7 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     // Whether every format is the archive, which NCBI writes without the prefetch (`render`).
     let only_archive = outputs.only_archive();
     let ReportOutputs {
-        other_outfmts,
+        other_outfmts: _,
         formats,
         diagnostics,
         later_warnings,
@@ -635,7 +635,6 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         html_posts,
         &mut later,
         observer,
-        other_outfmts,
     );
     // What the hold kept. A run that ends: every format, in order. A run that stops with an
     // error: nothing after one of the documents' refusals and the bytes of the batches before
@@ -725,7 +724,6 @@ fn write_run(
     html_posts: &mut Option<&mut (dyn Write + Send)>,
     later: &mut Option<&mut [crate::api::local_blast::LaterPosts]>,
     observer: &mut Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
-    other_outfmts: &[&str],
 ) -> Result<RunHits> {
     let &RunReports {
         lowercase,
@@ -848,14 +846,9 @@ fn write_run(
         Some(_) => 0,
         None => super::empty_rows::query_letters_around(search_options, subjects),
     };
-    // The records that `-query_loc` skips, for NCBI's scope of a batch's prefetch, where a
-    // prefetch of the run can stop, and under `-parse_deflines` for the scopes of the queries
-    // (as the command line's reader, `native`).
-    let keep_skipped = query_range.is_some()
-        && (parse_deflines
-            || database
-                .as_ref()
-                .is_some_and(|run| run.database.prefetch_can_stop()));
+    // The records that `-query_loc` skips, under `-parse_deflines` for the scopes of the queries
+    // (as the command line's reader, `input_source::QueryStreamSettings::stream`).
+    let keep_skipped = query_range.is_some() && parse_deflines;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264 (cited at
     // `native::run_inner`'s `batch_take`)
     // The loop's takes of a reader batch, as the command line's (`native::BatchTake`): the batch
@@ -906,12 +899,11 @@ fn write_run(
     // and the place in them of each ordinal id: a batch names them by its own ranks.
     let mut run_subjects: Vec<ReportedSubject> = Vec::new();
     let mut subject_places = std::collections::HashMap::new();
-    // The pairs of the run's hit list whose sequence the scope finds as a query.
     let mut run_scores =
         crate::api::local_blast::wants_subject_scores(wants_hits, observer.as_deref())
             .then(Vec::new);
     let mut first_hsp = 0;
-    let asks = ReportedAsks::of_all(resolved, other_outfmts);
+    let asks = ReportedAsks::of_all(resolved);
     let mut render = |diagnostics: &mut dyn Write,
                       queries: &[FastaRecord],
                       results: &mut Vec<BatchResults>,
@@ -1820,7 +1812,6 @@ fn search_opened_database(
         args.parse_deflines,
         args.batch_scope.as_ref(),
         args.first_query_ordinal > 0,
-        None,
     )?;
     report_batches(
         RunReports {

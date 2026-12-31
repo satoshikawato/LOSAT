@@ -9,7 +9,8 @@
 //! handlers process the options and read the `-subject` file) is at `RunSetup::open`.
 //!
 //! This module is a child of `native` for the functions of that file it calls (`reported_error`,
-//! `archive_error`, `batch_titles`, `warnings_of`, `ReportedAsks`). Each function is the statements of `run_inner` at its place, in their order.
+//! `archive_error`, `batch_titles`, `warnings_of`, `ReportedAsks`). Each function is the
+//! statements of `run_inner` at its place, in their order.
 
 use super::{archive_error, batch_titles, reported_error, warnings_of, ReportedAsks};
 use crate::algorithm::blastx::args::{

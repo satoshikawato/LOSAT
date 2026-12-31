@@ -279,13 +279,6 @@ impl BlastxDatabase {
         self.formatter_reads.parsed_seqids()
     }
 
-    /// Whether a batch's prefetch can stop at a lookup that fails on a file with NCBI's exception
-    /// (`shared::TaxdbRun::prefetch_can_stop`, decided once for the run): a database with parsed
-    /// Seq-ids whose lookups can fail so.
-    pub(crate) fn prefetch_can_stop(&self) -> bool {
-        self.parsed_seqids() && self.taxdb.prefetch_can_stop(&self.db)
-    }
-
     /// The `-db` value as NCBI keeps it.
     pub(crate) fn name(&self) -> &[u8] {
         &self.name

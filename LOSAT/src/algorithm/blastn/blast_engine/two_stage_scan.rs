@@ -618,6 +618,8 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             // non-empty cells either way.
             Some(packed) if x_bn_scan_tile(scan, true) => {
                 let head = packed;
+                // (`x_mb_flank.rs`: the marks are for the extension that compares letters)
+                debug_assert!(small_na_word.is_none() || head.x_flanks().is_none());
                 let mut x_on_word_csr = x_on_word_csr!(head);
                 let mut words = 0usize;
                 x_scan_tiled(

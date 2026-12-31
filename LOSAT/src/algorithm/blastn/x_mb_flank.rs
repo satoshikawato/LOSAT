@@ -14,12 +14,16 @@
 //! (`s_BlastNaExtend`: `continue` for a pair whose left and right matches do not reach
 //! `word_length`; nothing is written for it)
 //!
+//! That extension compares the query's own letters, so an ambiguous one matches nothing. The one of
+//! NCBI's small-query table reads it as a base (`extension::SmallNaWord`); the table that stands for
+//! that one lists its words in reading order and never has a packed head, so it has no marks.
+//!
 //! The table (`XFlanks`) has one 64-bit element per 4 positions of the word loop (2 bytes a
-//! position). The lookup word chooses the element; the word with the letters of each side chooses three of its
-//! bits.
-//! A bit set by another word lets a hit through that the extension then drops, as it does without
-//! the test; no pair that the extension keeps is lost. A word whose neighbours the test cannot read
-//! (at an end of the scan range or in the last bytes of a subject) goes through untested.
+//! position). The lookup word chooses the element; the word with the letters of each side chooses
+//! three of its bits. A bit set by another word lets a hit through that the extension then drops, as
+//! it does without the test; no pair that the extension keeps is lost. A word whose neighbours the
+//! test cannot read (at an end of the scan range or in the last bytes of a subject) goes through
+//! untested.
 
 use super::x_mb_lookup_par::Words;
 use super::{build_unmasked_ranges, BLAST2NA_MASK};
@@ -54,7 +58,7 @@ pub(crate) struct XFlanks {
 }
 
 /// The three bits of a lookup word with the letters of one side (`side`: 0 left, 1 right). At two
-/// bytes a position about 8 % of the hits beside other letters find all three set by other words
+/// bytes a position about 8 % of the words that the query does not have find all three set on a side
 /// (two bits: 11 %). (`SIDE_MULTIPLIER`: with `MULTIPLIER` the words of one element would differ in
 /// their side's letters only.)
 #[inline(always)]

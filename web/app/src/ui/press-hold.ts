@@ -58,8 +58,10 @@
 // A change just before the press lost it too, in WebKit 27 (line WPUB, 2026-12-31): WebKit turns the pointer into a place in
 // the page before it lays the page out for the press, and its scroll anchoring then scrolls the page, so the press went to
 // what was above the control and the release to the control. So while the pointer is on a control, each change of the
-// document is laid out at once, before a press can come. (A press where the pointer was not yet comes after a move, which
-// lays the page out itself.)
+// document is laid out at once, before a press can come. (A mouse's press where the pointer was not yet comes after a move,
+// which lays the page out itself; a tap's click was right without this.) Not from a press until its click has been handled:
+// the hold keeps the control there, and a layout between the hold's end and the click's own handlers would show, and scroll
+// to, a page that those handlers are about to fill again (the Search tab pressed as a run ended moved down 61 px).
 
 /**
  * The padding and border of an element with `style` across its height (`height`) or across its width: what its box has
@@ -440,12 +442,26 @@ export function holdWhilePressed(
     return true;
   };
   const observer = view?.MutationObserver === undefined ? undefined : new view.MutationObserver(keep);
+  const layOut = (): void => void target.documentElement.getBoundingClientRect();
   /** Lays the page out after each change while the pointer is on a control: a press then finds it where it is shown. */
-  const settle =
-    view?.MutationObserver === undefined ? undefined : new view.MutationObserver(() => void target.documentElement.getBoundingClientRect());
-  const onOver = (event: PointerEvent): void => {
-    if ((event.target as Element | null)?.closest?.(CONTROLS) == null) settle?.disconnect();
+  const settle = view?.MutationObserver === undefined ? undefined : new view.MutationObserver(layOut);
+  /** Whether the pointer is on a control. */
+  let onControl = false;
+  /** Set from the end of a press until its click has been handled: `settle` rests from the press until then. */
+  let resting: ReturnType<typeof setTimeout> | undefined;
+  const settling = (): void => {
+    if (!onControl || pressing || resting !== undefined) settle?.disconnect();
     else settle?.observe(target.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  };
+  const onOver = (event: PointerEvent): void => {
+    onControl = (event.target as Element | null)?.closest?.(CONTROLS) != null;
+    settling();
+  };
+  /** The pointer left the page, or the finger that was the pointer is lifted: no `pointerover` tells it. */
+  const onOut = (event: PointerEvent): void => {
+    if (event.relatedTarget !== null) return;
+    onControl = false;
+    settling();
   };
   const eachFrame = (): void => {
     frame = undefined;
@@ -485,6 +501,13 @@ export function holdWhilePressed(
     }
     if (!pressing) return;
     pressing = false;
+    // In the next task the click of this press has been handled, and what it changed is laid out.
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+      resting = undefined;
+      if (onControl) layOut();
+      settling();
+    }, 0);
     pressed(false);
     for (const listener of pressEnds) listener();
   };
@@ -497,6 +520,7 @@ export function holdWhilePressed(
     unclicked = undefined;
     if (!pressing) {
       pressing = true;
+      settling();
       pressed(true);
     }
     const next = element();
@@ -569,6 +593,7 @@ export function holdWhilePressed(
   target.addEventListener('pointercancel', onCancel, capture);
   target.addEventListener('pointermove', onMove, capture);
   target.addEventListener('pointerover', onOver, capture);
+  target.addEventListener('pointerout', onOut, capture);
   target.addEventListener('keydown', onKey, capture);
   target.addEventListener('scroll', onScroll, capture);
   view?.addEventListener('click', onClick, capture);
@@ -579,13 +604,15 @@ export function holdWhilePressed(
     target.removeEventListener('pointercancel', onCancel, capture);
     target.removeEventListener('pointermove', onMove, capture);
     target.removeEventListener('pointerover', onOver, capture);
-    settle?.disconnect();
+    target.removeEventListener('pointerout', onOut, capture);
     target.removeEventListener('keydown', onKey, capture);
     target.removeEventListener('scroll', onScroll, capture);
     view?.removeEventListener('click', onClick, capture);
     view?.removeEventListener('blur', onBlur);
     down.clear();
     release();
+    clearTimeout(resting);
+    settle?.disconnect();
     restore();
     room = 0;
   };

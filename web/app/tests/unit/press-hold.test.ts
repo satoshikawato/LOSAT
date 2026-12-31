@@ -1136,6 +1136,14 @@ describe('a change before the press', () => {
         Object.defineProperty(event, 'target', { value: { closest: () => (control ? {} : null) } });
         document.dispatchEvent(event);
       },
+      /** The pointer goes from an element to `to`, or out of the page. */
+      out: (to: object | null) => document.dispatchEvent(Object.assign(new Event('pointerout'), { relatedTarget: to })),
+      down: () =>
+        document.dispatchEvent(Object.assign(new Event('pointerdown'), { button: 0, isPrimary: true, pointerId: 1, clientX: 5, clientY: 5 })),
+      up: () => document.dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1, clientX: 5, clientY: 5 })),
+      /** The click of the press: what its own handler changes comes in the same task. */
+      click: () => view.dispatchEvent(new Event('click')),
+      layouts: () => layouts,
       /** The layouts that a change of the document brought. */
       change: () => {
         const before = layouts;
@@ -1157,5 +1165,44 @@ describe('a change before the press', () => {
     p.over(true);
     p.stop();
     expect(p.change()).toBe(0);
+  });
+
+  // No pointerover tells that the pointer left the page, or that the finger of a tap is lifted.
+  it('is not laid out once the pointer has left the page', () => {
+    const p = changing();
+    p.over(true);
+    p.out({});
+    expect(p.change()).toBe(1);
+    p.out(null);
+    expect(p.change()).toBe(0);
+    p.stop();
+  });
+
+  // The Search tab pressed as a run ended moved down 61 px: the page was laid out short, before the click brought the form.
+  it('is not laid out from a press until its click has been handled, and then once', () => {
+    vi.useFakeTimers();
+    try {
+      const p = changing();
+      p.over(true);
+      p.down();
+      const pressed = p.layouts();
+      expect(p.change()).toBe(0);
+      p.up();
+      p.click();
+      expect(p.change()).toBe(0);
+      expect(p.layouts()).toBe(pressed);
+      vi.advanceTimersByTime(0);
+      expect(p.layouts()).toBe(pressed + 1);
+      expect(p.change()).toBe(1);
+      p.down();
+      p.up();
+      p.click();
+      p.out(null);
+      vi.advanceTimersByTime(0);
+      expect(p.change()).toBe(0);
+      p.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

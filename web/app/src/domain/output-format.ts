@@ -247,10 +247,17 @@ export function tickedTags(tags: readonly string[], name: string, ticked: boolea
   return [...own.filter((tag) => next.includes(tag)), ...next.filter((tag) => !own.includes(tag))];
 }
 
-/** The -outfmt value of chosen words (`outfmtWords`): the number, then `delim=` and the columns, or SAM's tags. */
-export function outfmtValue(words: OutfmtWords): string {
+/**
+ * The -outfmt value of chosen words (`outfmtWords`): the number, then `delim=` and the columns, or SAM's tags. A delimiter
+ * that ends in white space (a tab) has the columns named after it, `std` for the format's own: at the value's end it would
+ * be dropped. Undefined where the value would not hold the delimiter, one with a space: the engine and NCBI end it there and
+ * read what follows as columns (`6 delim=, foo` is the delimiter `,` and a column foo).
+ */
+export function outfmtValue(words: OutfmtWords): string | undefined {
   const delimiter = words.delimiter === '' ? [] : [`${DELIMITER_KEY}${words.delimiter}`];
-  return [String(words.number), ...delimiter, ...words.columns, ...words.tags].join(' ');
+  const columns = words.columns.length === 0 && words.delimiter.replace(NCBI_SPACE, '') !== words.delimiter ? [STD_KEYWORD] : words.columns;
+  const value = [String(words.number), ...delimiter, ...columns, ...words.tags].join(' ');
+  return outfmtWords(value)?.delimiter === words.delimiter ? value : undefined;
 }
 
 /** The file extension and media type of each format's file; text for the rest. */

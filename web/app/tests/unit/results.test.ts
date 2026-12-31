@@ -13,7 +13,7 @@ import type { ExtractOptions, SequenceFilesState, SequencesSummary } from '../..
 import { Store } from '../../src/application/store';
 import type { ExtractionRegion } from '../../src/domain/extraction';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
-import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
+import { commandWords, ncbiCommandWords, shellWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
 import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
@@ -666,15 +666,15 @@ describe('commandInputsNote', () => {
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBeUndefined();
     // REV-NCBICMD3 N4: names that are one where case is ignored (Unicode's caseless match: ß is ss) are said as they are.
     expect(ncbiInputsNote(argv('X.fa', 'x.fa'), two)).toBe('The query X.fa and the subject x.fa are two files of one name where case is ignored: copy the subject x.fa to x_1.fa first.');
-    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe('The query ß.fa and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.');
+    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe("The query 'ß.fa' and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.");
     // REV-NCBICMD6 F1: names that are one because the dots and spaces at a name's end are dropped are said with that reason,
     // and with both reasons where they also differ in case; not "where case is ignored", which is false for them.
     expect(ncbiInputsNote(argv('x.fa', 'x.fa.'), two)).toBe(`The query x.fa and the subject x.fa. are two files of one name ${atEnd}: copy the subject x.fa. to x.fa_1. first.`);
-    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject x.fa  are two files of one name ${atEnd}: copy the subject x.fa  to x_1.fa  first.`);
-    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query x.fa. . and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject 'x.fa ' are two files of one name ${atEnd}: copy the subject 'x.fa ' to 'x_1.fa ' first.`);
+    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query 'x.fa. .' and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
     expect(ncbiInputsNote(argv('X.fa', 'x.fa.'), two)).toBe(`The query X.fa and the subject x.fa. are two files of one name ${inBoth}: copy the subject x.fa. to x.fa_1. first.`);
     // One name in two Unicode forms (é composed, and e with its accent) looks the same: the sentence of one name.
-    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject cafe\u0301.fa to cafe\u0301_1.fa first.');
+    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe("The query and the subject are two files of one name: copy the subject 'cafe\u0301.fa' to 'cafe\u0301_1.fa' first.");
     // Two compressed files of one name: the role says which goes to which name.
     // Two compressed files of one name: LOSAT reads them as they are and needs the copy alone.
     expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toBe(
@@ -687,9 +687,9 @@ describe('commandInputsNote', () => {
   // one character to one (`ß` is not `SS` there) and keeps Unicode's two forms of a letter apart (`é`, and `e` with its
   // accent U+0301): each pair below is two files on Windows, though the page copies them as one name.
   it.each([
-    ['ß.fa ', 'SS.fa', `The query ß.fa  and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
-    ['ß.fa', 'ss.fa.', `The query ß.fa and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
-    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query caf\u00e9.fa and the subject cafe\u0301.fa. are two files of one name ${atEnd}: copy the subject cafe\u0301.fa. to cafe\u0301.fa_1. first.`],
+    ['ß.fa ', 'SS.fa', `The query 'ß.fa ' and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
+    ['ß.fa', 'ss.fa.', `The query 'ß.fa' and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
+    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query 'caf\u00e9.fa' and the subject 'cafe\u0301.fa.' are two files of one name ${atEnd}: copy the subject 'cafe\u0301.fa.' to 'cafe\u0301.fa_1.' first.`],
   ])('does not say that Windows takes %j and %j for one name', (query, subject, said) => {
     expect(ncbiInputsNote(argv(query, subject), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } })).toBe(said);
   });
@@ -715,6 +715,22 @@ describe('commandInputsNote', () => {
     // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
     const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];
     expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes a file named results: copy the -in_pssm file results to results_1 first.');
+  });
+
+  // A name with a space, a quote or a letter that a shell needs quoted is in quotes in every sentence, as the commands write
+  // it: a space at a name's end was not seen in "copy the subject x.fa  to x_1.fa  first.".
+  it('writes each file name as the commands write it', () => {
+    const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    const spaced = argv('x.fa', 'x.fa ');
+    expect(shellWords(commandWords(spaced, 0, undefined, two))).toContain("-subject 'x_1.fa '");
+    expect(ncbiInputsNote(spaced, two)).toContain("copy the subject 'x.fa ' to 'x_1.fa ' first.");
+    expect(ncbiInputsNote(argv('my q.fa.gz', "5'.fa.zst"), { query: { plainName: 'my q.fa' }, subject: { plainName: "5'.fa" } })).toBe(
+      "NCBI BLAST+ does not read compressed files: decompress 'my q.fa.gz' to 'my q.fa' and '5'\\''.fa.zst' to '5'\\''.fa' first.",
+    );
+    expect(ncbiInputsNote(files('results ', 's.fa'), {}, CUSTOM_OUTPUT)).toBe(
+      "Both commands write a file named 'results ': copy the query file 'results ' to 'results _1' first.",
+    );
   });
 
   // REV-NCBICMD3 SF2: the steps of one line, made in one folder in their order, leave each command its own files.

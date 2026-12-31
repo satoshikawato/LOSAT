@@ -557,7 +557,7 @@ function clearFilters(): void {
                 <dt>Query file</dt>
                 <!-- Quoted as Run details and the command write it (line WQA's D33, R2 L-d). -->
                 <dd data-testid="results-query-file">
-                  {{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}
+                  <span class="as-typed">{{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}</span>
                 </dd>
               </template>
               <template v-else-if="onlyQuery !== undefined">

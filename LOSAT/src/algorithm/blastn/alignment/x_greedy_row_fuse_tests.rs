@@ -402,12 +402,17 @@ fn assert_same_memory(a: &GreedyNonAffineMem, b: &GreedyNonAffineMem, what: &str
 /// leave the same scratch, in every build the CPU runs.
 #[test]
 fn x_greedy_row_fused_matches_three_passes_on_alignments() {
-    #[allow(unused_mut, reason = "only x86-64 has more builds")]
-    let mut builds = vec![XGreedyRowKernel::Fused];
+    let builds: &[_] = &[XGreedyRowKernel::Fused];
     #[cfg(target_arch = "x86_64")]
-    if x_greedy_row_cpu() {
-        builds.extend([XGreedyRowKernel::FusedAvx2, XGreedyRowKernel::Avx2]);
-    }
+    let builds: &[_] = if x_greedy_row_cpu() {
+        &[
+            XGreedyRowKernel::Fused,
+            XGreedyRowKernel::FusedAvx2,
+            XGreedyRowKernel::Avx2,
+        ]
+    } else {
+        builds
+    };
     let histories: usize = std::env::var("LOSAT_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())

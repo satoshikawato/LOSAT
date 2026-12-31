@@ -167,6 +167,15 @@ fn run_main_entry() -> Result<()> {
         crate::cli::post_errors_in_run();
         std::process::exit(crate::blast_formatter::run(&argv[2..], start));
     }
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:1870
+    // `losat rpsbproc` too.
+    if let Some(start) = started("rpsbproc") {
+        let status = crate::rpsbproc::run(&argv[2..], start);
+        if status == 0 {
+            crate::utils::xexit::write();
+        }
+        std::process::exit(status);
+    }
     // No NCBI counterpart: makes those names (`cli::install_shims`). Read before the top level
     // (`cli::top_level`), which has no options of its own.
     if argv
@@ -208,7 +217,6 @@ fn run_main_entry() -> Result<()> {
     // before opening or creating it, preventing input corruption and endless read loops.
     // The check reads the arguments where it looks at the run's inputs (`checked`), and the run's
     // reader below takes that reading (`ncbi_app::read`).
-    let argv_is_rpsbproc = argv.get(1).is_some_and(|word| word == "rpsbproc");
     let (mut target, checked) = match &start {
         Some(start) => {
             let refusal_name = crate::cli::reader::tool(start.program())
@@ -222,10 +230,6 @@ fn run_main_entry() -> Result<()> {
                 Ok(opened) => opened,
                 Err(reason) => {
                     let message = crate::seqmasks_io::run::unsupported(&reason, refusal_name);
-                    if argv_is_rpsbproc {
-                        exit_rpsbproc(crate::rpsbproc::Outcome::Refused(message.into_bytes()));
-                        return Ok(());
-                    }
                     return Err(anyhow::Error::msg(message));
                 }
             }
@@ -345,10 +349,9 @@ fn run_main_entry() -> Result<()> {
     // `-query`, `-out FILE` not made; line RG item E1b), before LOSAT's refusals (line RG
     // DECISIONS K4i-2b-2 (1)). Its `Info` post is written when the registry's `[DEBUG]`, `[Diag]`,
     // or `[LOG]` settings let it through: LOSAT refuses the settings it refuses in a run with the
-    // same check (line RG DECISIONS E1b-6). rpsbproc has its own `DryRun`, after its `Init`
-    // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments
-    // (`ncbi_environment::dry_run_reads_inputs`).
-    if dryrun && !crate::blastinput::ncbi_environment::dry_run_reads_inputs(start.program()) {
+    // same check (line RG DECISIONS E1b-6). The programs with a `DryRun` of
+    // their own run on `ncbi_app`, above (`Tool::dry_run`, `rpsbproc::TOOL`).
+    if dryrun {
         start.settings().map_err(anyhow::Error::msg)?;
         return Ok(());
     }
@@ -361,37 +364,19 @@ fn run_main_entry() -> Result<()> {
     };
     let command = match command {
         Ok(command) => command,
-        Err(reason) if start.program() == "rpsbproc" => {
-            exit_rpsbproc(crate::rpsbproc::Outcome::Refused(reason.into_bytes()));
-            return Ok(());
-        }
         Err(reason) => return Err(anyhow::Error::msg(reason)),
     };
     let cli = Cli { command };
-    if dryrun {
-        if let Commands::Rpsbproc(args) = cli.command {
-            exit_rpsbproc(crate::rpsbproc::dry_run(
-                args,
-                start.settings(),
-                crate::rpsbproc::Diagnostics::new(target),
-            ));
-        }
-        return Ok(());
-    }
     // The messages of tblastx's, rpsblast's and rpstblastn's runs go where the diagnostics go
     // (`ncbi_environment::run_messages_follow_log`): the standard error becomes the `-logfile`
     // target from here, where NCBI's `Run` makes its handler. LOSAT's refusals above stay on the
-    // terminal's standard error (line RG DECISIONS 32). rpsbproc posts its
-    // diagnostics to the target itself (`rpsbproc::Diagnostics`): its `cerr` lines stay on the
-    // standard error.
-    let mut rpsbproc_target = None;
+    // terminal's standard error (line RG DECISIONS 32).
     match start.program() {
         name if crate::blastinput::ncbi_environment::run_messages_follow_log(name) => {
             if let Err(reason) = target.into_standard_error(name) {
                 return Err(anyhow::Error::msg(reason));
             }
         }
-        "rpsbproc" => rpsbproc_target = Some(target),
         _ => drop(target),
     }
     if startup_trace {
@@ -542,17 +527,7 @@ fn run_main_entry() -> Result<()> {
                 return Err(error);
             }
         }
-        // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:1870
-        // rpsbproc ends with its own status (`exit_rpsbproc`).
-        Commands::Rpsbproc(args) => {
-            let target =
-                rpsbproc_target.unwrap_or(crate::blastinput::ncbi_environment::DiagTarget::Stderr);
-            exit_rpsbproc(crate::rpsbproc::run(
-                args,
-                start.settings(),
-                crate::rpsbproc::Diagnostics::new(target),
-            ));
-        }
+        Commands::Rpsbproc(_) => unreachable!("rpsbproc runs on `ncbi_app`, above"),
         Commands::Tblastn(args) => {
             // NCBI's application layer reads its environment and registry files before
             // tblastn's own code runs (as for BLASTN); LOSAT rejects the settings that change
@@ -608,24 +583,6 @@ fn import_strategy(
         ErrorArchiveTo::CommandLine,
     )
     .map_err(end)
-}
-
-/// Ends `losat rpsbproc` as its `outcome` says: its own status (`Run`'s or `DryRun`'s
-/// `m_app_status`, or the application layer's for an exception; exit status 0 returns), or
-/// LOSAT's refusal, an error (exit 1) written as `main` writes an error, through
-/// `rpsbproc::write_refusal` (the message may quote data bytes).
-fn exit_rpsbproc(outcome: crate::rpsbproc::Outcome) {
-    match outcome {
-        crate::rpsbproc::Outcome::Exit(0) => {}
-        crate::rpsbproc::Outcome::Exit(code) => std::process::exit(code),
-        crate::rpsbproc::Outcome::Refused(message) => {
-            let mut line = b"Error: ".to_vec();
-            line.extend_from_slice(&message);
-            line.push(b'\n');
-            crate::rpsbproc::write_refusal(&line);
-            std::process::exit(1);
-        }
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977 (cited at

@@ -107,7 +107,8 @@ static MAKEBLASTDB: Tool = Tool {
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:64-65
 // rpsbproc's `Init` gives its usage context a short description, which `-h` writes, and a long one,
 // which `-help` writes (RpsbProc 0.5.1, frozen).
-static RPSBPROC: Tool = Tool {
+// Its run is `ncbi_app`'s, which sets the fields of the run (`rpsbproc::TOOL`).
+pub(crate) const RPSBPROC: Tool = Tool {
     short_description: Some(
         "   Process output from offline rpsblast to annotate sequence with conserved\n   domain \
          information\n",

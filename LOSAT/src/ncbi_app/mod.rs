@@ -1,6 +1,8 @@
 //! NCBI's application (`CNcbiApplication::AppMain`, c++/src/corelib/ncbiapp.cpp) for the programs
 //! that NCBI's application starts and runs: `losat blastdbcmd`, `losat dustmasker`, `losat
-//! segmasker`, `losat convert2blastmask`, `losat makembindex` and `losat windowmasker`. Each
+//! segmasker`, `losat convert2blastmask`, `losat makembindex`, `losat windowmasker` and the other
+//! programs of `TOOLS`, and `losat rpsbproc` (`rpsbproc::run`; its arguments are on
+//! `cli::reader`). Each
 //! program is a `Tool` (its name, version, frozen `-help` text; its argument XML is NCBI's) and
 //! a body, its `Run`; `run_with` does what NCBI's application does around it,
 //! in NCBI's order: the diagnostics of `-logfile`, the words taken before the reader (`-version`,
@@ -301,7 +303,12 @@ impl Diag<'_> {
     /// that name NCBI's C++ Toolkit are written in LOSAT's words (`crate::wording::internal_names_bytes`,
     /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
     pub(crate) fn write_text(&mut self, text: &[u8]) {
-        let text = &*crate::wording::internal_names_bytes(text);
+        self.write_text_as_is(&crate::wording::internal_names_bytes(text));
+    }
+
+    /// `write_text` of a text that is in LOSAT's words already or quotes bytes of the input
+    /// (rpsbproc's posts), written as it is.
+    pub(crate) fn write_text_as_is(&mut self, text: &[u8]) {
         // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
         // When `self.stdout` is set (`ToolLog::Stdout`), `-logfile` is `/dev/stdout`, a log file
         // rather than `cerr`, so it does not trigger `cerr`'s tie to `cout`.
@@ -342,7 +349,7 @@ impl Diag<'_> {
     /// streams lose what their buffers hold
     /// (`report::run_files::OpenFiles::end_streams_at_closed_pipe`): NCBI BLAST+ 2.17.0 with
     /// `-logfile /dev/stdout` or `/dev/stderr` on a pipe closed before the start, line RG item T8d
-    /// (rpsbproc's own diagnostics, `rpsbproc::Diagnostics`, end so since item T8b).
+    /// (rpsbproc since item T8b).
     fn write_log_file(&mut self, text: &[u8]) {
         if let Err(error) = self.target.try_write_to_file(text) {
             if self.sigpipe && files::ends_like_sigpipe(&error) {
@@ -449,6 +456,11 @@ impl Diag<'_> {
     /// the standard error a pipe closed before the start and no `-logfile`, line RG item T8c
     /// round 3).
     fn write_stderr(&mut self, text: &[u8], ncbi: bool) {
+        // The command line's bad `cerr` takes no later text of NCBI's; a library run's writer gets
+        // each, so that the call's error holds them.
+        if self.failed && self.sigpipe && ncbi {
+            return;
+        }
         let mut stderr = Noted {
             stream: &mut *self.stderr,
             failed: &mut self.failed,
@@ -487,8 +499,13 @@ impl Diag<'_> {
     /// searches' refusals, line RG DECISIONS 32), exit status 1, also where the standard error is
     /// a closed pipe (`write_stderr`).
     pub(crate) fn refuse(&mut self, reason: &str) -> i32 {
+        self.refuse_bytes(reason.as_bytes())
+    }
+
+    /// `refuse` with a reason that may quote bytes that are not UTF-8.
+    pub(crate) fn refuse_bytes(&mut self, reason: &[u8]) -> i32 {
         if self.before_text(TextPlace::StandardError) {
-            self.write_stderr(format!("Error: {reason}\n").as_bytes(), false);
+            self.write_stderr(&[b"Error: ", reason, b"\n"].concat(), false);
         }
         1
     }
@@ -1143,6 +1160,11 @@ fn run_app_target<'a>(
     // writes none.
     let args = match read(tool, &words, out, &mut diag, xml_help, files, checked) {
         Ok(args) => args,
+        // A help text after a post of the load that the file of `-logfile` did not take ends as a
+        // failed write, as a run that ends well does below (`cli::log_end` in the searches).
+        Err(ReadEnd::Exit(0)) if diag.log_end() == StreamEnd::Failed => {
+            return diag.write_failure()
+        }
         Err(ReadEnd::Exit(status) | ReadEnd::WriteFailed(status)) => return status,
         Err(ReadEnd::Refused(reason)) => return diag.refuse(&reason),
     };

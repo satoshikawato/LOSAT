@@ -30,11 +30,17 @@ mod sites;
 
 pub use args::RpsbprocArgs;
 
+use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufReader, Read, Write};
 
-use crate::blastinput::ncbi_environment::ApplicationSettings;
+use crate::blastinput::ncbi_environment::{ApplicationSettings, ApplicationStart};
+use crate::ncbi_app::args::Args;
+use crate::ncbi_app::files::{standard_output_file, tool_stream, Cin, OutputFile};
+use crate::ncbi_app::{Diag, Tool};
 use crate::ncbi_exception::{err_post_x, err_post_x_bytes, NcbiException};
+use crate::report::ostream::ReportWrite;
+use crate::report::run_files::{Created, OpenFiles, OpenedFile};
 use crate::report::serial::asn_types::read::{Post, PostSink};
 
 use archive::{ArchiveStream, ParamValue, Queries, RequestBody, SeqEntry, Subject};
@@ -80,16 +86,61 @@ fn printed_position(position: impl Into<i64>) -> i64 {
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:338
 const OVERLAPLEADING: u32 = (10_000_000_000u64 % (1u64 << 32)) as u32;
 
-/// How `losat rpsbproc` ends: an exit status, or a refusal (its message, which may quote data
-/// bytes; exit 1).
-pub enum Outcome {
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:924-932
+// NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
+// `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
+/// rpsbproc as NCBI's application runs it (`ncbi_app`): the program of NCBI's argument reader
+/// (`cli::reader`), with its own `DryRun` and the end at a closed pipe
+/// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). They are set here and not in the reader's
+/// table, which LOSAT Web's engine holds: it would carry rpsbproc's `Init` with it.
+static TOOL: Tool = Tool {
+    dry_run: Some(dry_run_body),
+    closed_pipe_ends_run: true,
+    ..crate::cli::reader::RPSBPROC
+};
+
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:1853-1871
+/// Runs `rpsbproc` with `words` (the command line after `losat rpsbproc`), after its application
+/// start `start`, on the process's standard streams; the exit status.
+pub(crate) fn run(words: &[OsString], start: &ApplicationStart) -> i32 {
+    crate::ncbi_app::run(&TOOL, words, start, run_body)
+}
+
+/// The run of one command line with `input` as its standard input, its output on `out` and its
+/// errors on `err`; the exit status. The library API's `run_rpsbproc`.
+pub(crate) fn run_with(
+    words: &[OsString],
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body)
+}
+
+/// How a run of rpsbproc ends.
+enum Outcome {
+    /// With this exit status.
     Exit(i32),
+    /// With LOSAT's refusal: its message, which may quote data bytes (exit status 1).
     Refused(Vec<u8>),
+    /// At a write that met a pipe whose reader has closed it (`Report::go_on`): nothing more is
+    /// read or written. The run's end is `ncbi_app`'s: LOSAT's text of a failed write, exit
+    /// status 6.
+    Closed,
 }
 
 impl Outcome {
     fn refused(message: impl Into<Vec<u8>>) -> Self {
         Outcome::Refused(message.into())
+    }
+
+    /// The exit status of the run, a refusal written on `diag`.
+    fn status(self, diag: &mut Diag) -> i32 {
+        match self {
+            Outcome::Exit(status) => status,
+            Outcome::Refused(message) => diag.refuse_bytes(&message),
+            Outcome::Closed => E_OK,
+        }
     }
 }
 
@@ -101,47 +152,38 @@ fn format_g(value: f64) -> String {
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:366-369
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:484-490
 /// The writer of the report (`m_ostream`): NCBI's stream of standard output (`cout`) or of the
-/// `-o` file (its `ofstream`), the tools' stream (`report::ostream::ReportStream::tool_file`,
-/// `tool_standard_output`: NCBI's buffer of the stream, `cli::NcbiBuffer`, and its state), with
-/// the run's diagnostics (`diag`). Each `insert` is one insertion of NCBI's (a string or a number;
-/// `put`, a `char`); a line ends with `endl`, its line feed put and the stream flushed, where
-/// NCBI's buffer writes what it holds. `cerr` is tied to `cout`: before a text on standard error
-/// the report on standard output writes what NCBI's buffer holds, a report in the `-o` file makes
-/// NCBI's writes so far (`write_stderr_bytes`); before a post to the file of `-logfile`, NCBI's
-/// writes so far are made (`report::ostream::sync_report`). The streams then interleave as
-/// NCBI's do, also in one file (`-o F -logfile F`, `-logfile /dev/stdout`, `2>&1`): NCBI
-/// rpsbproc 0.5.1 with an exception in the middle of the `SESSION` line keeps that part in its
-/// stream, writes the report of the exception at the end of the `-logfile` file and then the rest
-/// at the stream's offset, over the start of the report (line RG E1c review 1, `m_subj_same`). The
-/// buffers are those of NCBI's builds of rpsbproc, which are Linux builds (glibc, GCC 13's
-/// libstdc++): LOSAT keeps their counts on every platform (NCBI's rpsbproc on macOS or Windows is
-/// not measured).
+/// `-o` file (its `ofstream`), as every tool of `ncbi_app` has it (`ncbi_app::files::OutputFile`:
+/// on the command line NCBI's buffer and state of the stream, in a library run the caller's
+/// writer), with the run's diagnostics (`ncbi_app::Diag`). Each `insert` is one insertion of
+/// NCBI's (a string or a number; `put`, a `char`); a line ends with `endl`, its line feed put and
+/// the stream flushed, where NCBI's buffer writes what it holds. `cerr` is tied to `cout`: before
+/// a text on standard error the report on standard output writes what NCBI's buffer holds, a
+/// report in the `-o` file makes NCBI's writes so far; before a post to the file of `-logfile`,
+/// NCBI's writes so far are made (`Diag`). The streams then interleave as NCBI's do, also in one
+/// file (`-o F -logfile F`, `-logfile /dev/stdout`, `2>&1`): NCBI rpsbproc 0.5.1 with an exception
+/// in the middle of the `SESSION` line keeps that part in its stream, writes the report of the
+/// exception at the end of the `-logfile` file and then the rest at the stream's offset, over the
+/// start of the report (line RG E1c review 1, `m_subj_same`). The buffers are those of NCBI's
+/// builds of rpsbproc, which are Linux builds (glibc, GCC 13's libstdc++): LOSAT keeps their
+/// counts on every platform (NCBI's rpsbproc on macOS or Windows is not measured).
 ///
 /// NCBI's rpsbproc sets no exception mask on its stream and never reads its state
 /// (rpsbproc_main.cpp:727-917): a failed write (a full device, a file at its size limit) sets the
 /// stream's bad bit, the later insertions are dropped, the progress lines go on and the run ends
 /// with its own exit status, as LOSAT's stream does (NCBI rpsbproc 0.5.1, both builds, line RG
-/// item T8b, `T/t8b/out`). A write that meets a pipe whose reader has closed ends NCBI's process by
-/// SIGPIPE outside Windows; LOSAT's stream returns that error from NCBI's write that meets it, and
-/// the run ends there at once with LOSAT's text of a failed write and exit status 6
-/// (`closed_end`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, Owner 2026-12-04 Q-RGT-PIPE=A).
-struct Report {
-    stream: crate::report::ostream::ReportStream,
+/// item T8b, `T/t8b/out`); a run that ended well then ends as a failed write (`ncbi_app`). A write
+/// that meets a pipe whose reader has closed ends NCBI's process by SIGPIPE outside Windows;
+/// LOSAT's stream takes nothing after it, and the run ends there (`go_on`).
+struct Report<'r, 'd> {
+    stream: OutputFile<'r>,
     quiet: bool,
-    diag: Diagnostics,
+    diag: &'r mut Diag<'d>,
+    /// Set where a post of the input's reader met a closed pipe: the input ends there
+    /// (`UntilClosed`).
+    closed: &'r Cell<bool>,
 }
 
-impl Report {
-    /// The report written to `stream`, the command line's (tied to `cerr`).
-    fn new(stream: crate::report::ostream::ReportStream, quiet: bool, diag: Diagnostics) -> Self {
-        stream.tie_to_process();
-        Report {
-            stream,
-            quiet,
-            diag,
-        }
-    }
-
+impl Report<'_, '_> {
     /// One insertion of `bytes` (none when empty), a string or a number (`sputn`), without a
     /// flush: a string of the archive or of the data is inserted as it is, also where it ends with
     /// a line feed (a line ends with `endl`); also the report's header (`m_init_msg.str()`,
@@ -152,21 +194,20 @@ impl Report {
     /// and with `-logfile /dev/stdout` on a pipe: line RG `E/e1c/bufprobe`.
     fn insert(&mut self, bytes: &[u8]) {
         if !bytes.is_empty() {
-            ended(std::io::Write::write_all(&mut self.stream, bytes));
+            // The stream keeps a failed write, which `go_on` and the run's end read.
+            let _ = self.stream.write_all(bytes);
         }
     }
 
     /// An insertion of a `char` (`put`: `DELIMIT` and the other characters NCBI inserts).
     fn put(&mut self, byte: u8) {
-        ended(self.stream.put(byte));
+        let _ = self.stream.put(byte);
     }
 
     /// `endl`: the line feed put, then the stream flushed.
     fn endl(&mut self) {
         self.put(b'\n');
-        ended(crate::report::ostream::ReportWrite::ncbi_flush(
-            &mut self.stream,
-        ));
+        let _ = self.stream.ncbi_flush();
     }
 
     fn line(&mut self, parts: &[&[u8]]) {
@@ -176,224 +217,88 @@ impl Report {
         self.endl();
     }
 
+    /// Whether the run goes on: `Err` where a write of the report or of the diagnostics met a
+    /// closed pipe, where NCBI's process ended.
+    fn go_on(&self) -> Result<(), Outcome> {
+        if self.stream.closed() {
+            return Err(Outcome::Closed);
+        }
+        texts_go_on(self.diag)
+    }
+
+    /// A text on standard error (`cerr`).
+    fn cerr(&mut self, text: &[u8]) -> Result<(), Outcome> {
+        self.go_on()?;
+        self.diag.cerr(text);
+        self.go_on()
+    }
+
     /// A progress line on standard error (`cerr`; not with `-q`).
-    fn progress(&mut self, text: &str) {
-        if !self.quiet {
-            cerr_line(text);
+    fn progress(&mut self, text: &str) -> Result<(), Outcome> {
+        if self.quiet {
+            return self.go_on();
         }
+        self.cerr(format!("{text}\n").as_bytes())
     }
 
-    /// Before a post of the diagnostics to the file of `-logfile`, which is not tied to the
-    /// report: NCBI's writes of the report so far are made (a post on `cerr` makes them in
-    /// `write_stderr_bytes`).
-    fn before_post(&mut self) {
-        if !self.diag.is_cerr() {
-            ended(crate::report::ostream::sync_report());
-        }
-    }
-
-    /// A post of the run's diagnostics (`Diagnostics::post`).
-    fn post(&mut self, text: &str) {
-        self.before_post();
+    /// A post of the run's diagnostics (`LOG_POST_X`).
+    fn post(&mut self, text: &str) -> Result<(), Outcome> {
+        self.go_on()?;
         self.diag.post(text);
+        self.go_on()
     }
 
-    /// The end of the stream after the run: the `-o` file's buffer written as the file closes,
-    /// standard output's at the exit. A write that met a closed pipe ends the run there
-    /// (`closed_end`); whether a write of the report or of `-logfile` failed otherwise
-    /// (`WRITE_FAILED`), which the run's end reports (`written_end`).
-    fn finish(&mut self) -> bool {
-        let end = self.stream.finish_tool();
-        if end == crate::report::ostream::StreamEnd::Closed {
-            closed_end();
+    /// Writes what the stream's buffer holds before LOSAT's refusal, which ends the run; the other
+    /// ends leave it to the end of the run's streams (`OpenFiles::finish_streams`).
+    fn finish(&self) {
+        if let OutputFile::Stream(stream) = &self.stream {
+            // The stream keeps how it ended, which the run's end reads again.
+            let _ = stream.finish_tool();
         }
-        end == crate::report::ostream::StreamEnd::Failed
-            || WRITE_FAILED.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255 (cited at
-// `cli::NativeError::write_failure`)
-/// The end of a run `outcome` after its report's stream ended, `failed` where a write of the
-/// report or of `-logfile` failed other than at a closed pipe (`Report::finish`), which NCBI's
-/// rpsbproc ends with exit status 0 and no text: a run that ended well ends with LOSAT's text of
-/// a failed write, "BLAST failed to write output", on standard error, exit status 6 (line RG's
-/// RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run never ends with 0), as the `ncbi_app`
-/// tools end (`ncbi_app::Diag::write_failure`).
-fn written_end(outcome: Outcome, failed: bool) -> Outcome {
-    match outcome {
-        Outcome::Exit(E_OK) if failed => {
-            let failure = crate::cli::NativeError::write_failure();
-            write_stderr_bytes(&failure.text());
-            Outcome::Exit(failure.exit)
-        }
-        outcome => outcome,
+/// Whether the run goes on after a text of `diag`: `Err` where one met a closed pipe
+/// (`Report::go_on`).
+fn texts_go_on(diag: &Diag) -> Result<(), Outcome> {
+    if diag.closed() {
+        Err(Outcome::Closed)
+    } else {
+        Ok(())
     }
 }
 
 /// What NCBI's reader posts while it reads an archive, written when it is posted (the stream's
 /// posts, `ArchiveStream::posts`): before rpsbproc uses the object, also when the object then
 /// fails to read. rpsbproc sets no prefix for the posts (`Post::line`).
-impl PostSink for Report {
+impl PostSink for Report<'_, '_> {
     fn post(&mut self, post: Post) {
-        self.before_post();
-        self.diag.post_bytes(&post.line(None));
-    }
-}
-
-/// Ends the run where an operation of the report's stream or a write to the file of `-logfile`
-/// met a pipe whose reader has closed (`closed_end`); a failed write of another kind left the
-/// stream bad, or dropped the post, and the run goes on, its end reporting it (`WRITE_FAILED`).
-fn ended(result: std::io::Result<()>) {
-    if let Err(error) = result {
-        if crate::report::ostream::ends_like_sigpipe(&error) {
-            closed_end();
-        }
-        WRITE_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-/// Whether a write of the report or to the file of `-logfile` failed other than at a closed pipe
-/// (`ended`), which the run's end reports (`written_end`).
-static WRITE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-// NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
-// `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
-/// The end of the run at NCBI's write that meets a pipe whose reader has closed (the report's,
-/// or one to standard error), where NCBI's process is ended by SIGPIPE (exit status 141 from the
-/// shell, no text): LOSAT's runtime ignores the signal, and LOSAT ends there at once; nothing
-/// more of NCBI's is read, written or reported, and what NCBI's buffers still hold is not
-/// written, as in NCBI's ended process. The end is that of a failed write (`written_end`):
-/// LOSAT's text of it, "BLAST failed to write output", on standard error itself (none where
-/// `cerr` failed before, `CERR_BAD`, nor where standard error is the closed pipe) and exit status
-/// 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; line RG's RGCUT-1, Owner 2026-12-04
-/// Q-RGCUT=A; Owner 2026-12-04 Q-RGT-PIPE=A).
-fn closed_end() -> ! {
-    let failure = crate::cli::NativeError::write_failure();
-    if !CERR_BAD.load(std::sync::atomic::Ordering::Relaxed) {
-        let _ = std::io::stderr().lock().write_all(&failure.text());
-    }
-    std::process::exit(failure.exit)
-}
-
-/// A line that rpsbproc writes to `cerr` (`text` streamed to `cerr`, then `endl`): standard error,
-/// whatever the `-logfile`.
-fn cerr_line(text: &str) {
-    write_stderr(&format!("{text}\n"));
-}
-
-/// Where rpsbproc's diagnostics go: its `LOG_POST_X` messages and the application's posts and
-/// reports of an exception (`ERR_POST_X`, `NCBI_REPORT_EXCEPTION_X`), to standard error or, with
-/// `-logfile`, to that file or nowhere (`ncbi_environment::DiagTarget`, set up by the command
-/// line's entry before the arguments, as NCBI's `SetupDiag`). rpsbproc's `cerr` lines (the
-/// program information, the progress, `DryRun`'s line: `cerr_line`) and LOSAT's own messages stay
-/// on standard error. NCBI's rpsbproc 0.5.1 with `-logfile log.txt` (line RG `E/SURVEY_E1c.md`,
-/// probes `c_log_*`): `Input file does not exist`, `Cannot find data files`, the reports of an
-/// exception in `Init` or `Run` go into the file, the banner and `RPSBlast session 1 done...` to
-/// standard error.
-pub struct Diagnostics(crate::blastinput::ncbi_environment::DiagTarget);
-
-impl Diagnostics {
-    /// The diagnostics of `target`.
-    pub fn new(target: crate::blastinput::ncbi_environment::DiagTarget) -> Self {
-        Diagnostics(target)
-    }
-
-    /// Whether the diagnostics go to `cerr` (no `-logfile`, or one that NCBI could not open).
-    fn is_cerr(&self) -> bool {
-        matches!(
-            self.0,
-            crate::blastinput::ncbi_environment::DiagTarget::Stderr
-        )
-    }
-
-    /// `LOG_POST_X`: rpsbproc's messages are its text alone (the old post format). NCBI's texts
-    /// that name NCBI's C++ Toolkit are written in LOSAT's words
-    /// (`crate::wording::internal_names_text`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
-    fn post(&mut self, text: &str) {
-        self.post_line_bytes(crate::wording::internal_names_text(text).as_bytes());
-    }
-
-    /// `LOG_POST_X` of raw bytes (adds the trailing newline).
-    fn post_line_bytes(&mut self, bytes: &[u8]) {
-        let mut line = Vec::with_capacity(bytes.len() + 1);
-        line.extend_from_slice(bytes);
-        line.push(b'\n');
-        self.post_bytes(&line);
-    }
-
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6685-6699 (the file's handler
-    // writes each post at once and ignores what the write returns)
-    // NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
-    // `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
-    /// Writes `bytes` where the diagnostics go: on standard error as `write_stderr_bytes`
-    /// writes (after `cerr`'s tie), or to the file of `-logfile`, whose failed write is dropped.
-    /// A write that meets a pipe whose reader has closed ends the run there (`closed_end`), as
-    /// NCBI's process is ended by SIGPIPE at that post (NCBI rpsbproc 0.5.1 with `-logfile
-    /// /dev/stdout` on a standard output closed before the start, line RG item T8b fix round 1,
-    /// rows `closed.*.logstdout`).
-    fn post_bytes(&mut self, bytes: &[u8]) {
-        match self.0.place() {
-            crate::blastinput::ncbi_environment::TextPlace::LogFile => {
-                ended(self.0.try_write_to_file(bytes))
-            }
-            _ => self.0.write_text(bytes, &mut Cerr),
+        if self.go_on().is_ok() {
+            self.diag.write_text_as_is(&post.line(None));
+            self.closed.set(self.go_on().is_err());
         }
     }
 }
 
-/// rpsbproc's standard error as a stream (`write_stderr_bytes`).
-struct Cerr;
-
-impl Write for Cerr {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        write_stderr_bytes(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
+/// The input, which ends where a post of its reader met a closed pipe (`Report::closed`): NCBI's
+/// process ended there, and nothing more is read.
+struct UntilClosed<'c, R> {
+    input: R,
+    closed: &'c Cell<bool>,
 }
 
-/// Whether a write to `cerr` failed (its bad bit): a bad `cerr` takes no later text, and its tie
-/// no longer makes standard output write first.
-static CERR_BAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Writes `text` to standard error (`write_stderr_bytes`).
-pub(crate) fn write_stderr(text: &str) {
-    write_stderr_bytes(text.as_bytes());
-}
-
-// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696 (cited at
-// `report::ostream::Cerr`: `cerr` is tied to `cout`)
-/// `bytes` on rpsbproc's `cerr` (a line it writes there, or a post of the diagnostics on
-/// standard error): the report's stream first makes NCBI's writes (`cout` writes what NCBI's
-/// buffer holds, the `-o` file the writes made so far: `report::ostream::tie_standard_output`).
-/// A failed write makes `cerr` bad and the run goes on (NCBI rpsbproc 0.5.1 with standard error
-/// on `/dev/full`, line RG item T8b); a write, or the tie's write, that meets a pipe whose reader
-/// has closed ends the run there (`closed_end`).
-pub(crate) fn write_stderr_bytes(bytes: &[u8]) {
-    use std::sync::atomic::Ordering;
-    if bytes.is_empty() || CERR_BAD.load(Ordering::Relaxed) {
-        return;
-    }
-    ended(crate::report::ostream::tie_standard_output());
-    let mut stderr = std::io::stderr().lock();
-    if let Err(error) = stderr.write_all(bytes) {
-        if crate::report::ostream::ends_like_sigpipe(&error) {
-            closed_end();
+impl<R: Read> Read for UntilClosed<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.closed.get() {
+            return Ok(0);
         }
-        CERR_BAD.store(true, Ordering::Relaxed);
+        self.input.read(buf)
     }
 }
 
-/// LOSAT's refusal `line` on standard error, after `cerr`'s tie (`write_stderr_bytes`): the run
-/// ends with exit status 1 whatever the writes do, so that a refusal never reads as a run that
-/// ended well.
-pub(crate) fn write_refusal(line: &[u8]) {
-    let _ = crate::report::ostream::tie_standard_output();
-    let _ = std::io::stderr().lock().write_all(line);
+/// `LOG_POST_X` of raw bytes, a name of the command line among them (adds the line feed).
+fn post_bytes(diag: &mut Diag, bytes: &[u8]) {
+    diag.write_text_as_is(&[bytes, b"\n"].concat());
 }
 
 /// `NCBI_USE_ERRCODE_X` of ncbiapp.cpp (`Corelib_App`), the error code of the application's
@@ -413,7 +318,7 @@ const CORELIB_APP: u32 = 106;
 // `Error: (106.15) Application's initialization failed (CStringException::eConvert) <message>`
 // (probe 4, data files with numbers that do not convert).)
 fn report_exception(
-    diag: &mut Diagnostics,
+    diag: &mut Diag,
     exception: &NcbiException,
     initialization: bool,
 ) -> i32 {
@@ -422,7 +327,7 @@ fn report_exception(
     } else {
         (16, "Application's execution failed", 3)
     };
-    diag.post_bytes(&exception.report_default_ex(CORELIB_APP, subcode, title));
+    diag.write_text_as_is(&exception.report_default_ex(CORELIB_APP, subcode, title));
     status
 }
 
@@ -498,7 +403,7 @@ fn program_paths() -> (OsString, OsString) {
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:572-643
 // (The registry's `[datafiles]` names, main:535-566, are rejected with every other registry
 // entry that changes the output: `ApplicationStart::settings`.)
-fn find_data_path(diag: &mut Diagnostics, data_path: Option<&OsStr>) -> Option<OsString> {
+fn find_data_path(diag: &mut Diag, data_path: Option<&OsStr>) -> Option<OsString> {
     let found = |path: &OsStr| dir_exists(path) && file_exists(&join(path, "cddid.tbl"));
     match data_path {
         Some(datapath) => {
@@ -515,7 +420,7 @@ fn find_data_path(diag: &mut Diagnostics, data_path: Option<&OsStr>) -> Option<O
             let mut msg = b"Specified data location (".to_vec();
             msg.extend_from_slice(&crate::utils::os_bytes::os_str_bytes(datapath));
             msg.extend_from_slice(b") does not exist or does not contain data files");
-            diag.post_line_bytes(&msg);
+            post_bytes(diag, &msg);
             None
         }
         None => {
@@ -550,8 +455,8 @@ fn find_data_path(diag: &mut Diagnostics, data_path: Option<&OsStr>) -> Option<O
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:74-87 (`VERDEF`)
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:397-406
 // (`m_silent` is still false here: `-q` is read at main:677.)
-fn banner() {
-    write_stderr(&format!(
+fn banner() -> String {
+    format!(
         "{} {}\n\
          -------------------------------------------------------\n\
          Download:\n\
@@ -563,7 +468,7 @@ fn banner() {
          For more information please refer to the README file\n",
         crate::wording::RPSBPROC_TITLE,
         crate::wording::REPORT_VERSION
-    ));
+    )
 }
 
 /// The header of the report.
@@ -657,45 +562,64 @@ fn reader_variable(
 
 /// What rpsbproc's `Init` leaves for `Run` and `DryRun` (`init`): its status (`m_app_status`),
 /// and when that is `e_OK`, what the run reads and writes.
-enum Init {
+enum Init<'i> {
     /// A status other than `e_OK`: `Run` returns it, `DryRun` writes it.
     Failed(i32),
     /// `e_OK`.
-    Ready(Box<Ready>),
+    Ready(Box<Ready<'i>>),
 }
 
 /// What `Run` takes from a successful `Init`.
-struct Ready {
+struct Ready<'i> {
     /// The report's header (`m_init_msg`).
     header: Vec<u8>,
-    input: BufReader<Box<dyn Read>>,
+    input: BufReader<Box<dyn Read + 'i>>,
     /// The first byte of the input that is not white space, read by `Init`.
     first: u8,
     /// The `-o` file; `None`: standard output.
-    out: Option<std::fs::File>,
+    out: Option<OpenedFile>,
     data: CddData,
     /// Whether the input is XML (`first` is `<`): `Run` reads BlastOutput documents.
     xml: bool,
     seq_id_rank_variable: Option<&'static str>,
 }
 
-/// Runs `losat rpsbproc` with `args` (NCBI's `Init` and `Run`), its diagnostics going to `diag`.
-/// `settings` are those of rpsbproc's application start, or LOSAT's refusal of them
-/// (`ApplicationStart::settings`).
-pub fn run(
-    args: RpsbprocArgs,
-    settings: Result<ApplicationSettings, String>,
-    mut diag: Diagnostics,
-) -> Outcome {
-    match init(&args, settings, &mut diag) {
-        Err(outcome) => outcome,
-        Ok(Init::Failed(status)) => Outcome::Exit(status),
-        Ok(Init::Ready(ready)) => run_ready(&args, *ready, diag),
+/// rpsbproc's options of the arguments that NCBI's reader read, or LOSAT's refusal of one.
+fn options(args: &Args) -> Result<RpsbprocArgs, Outcome> {
+    use crate::cli::{reader, Commands};
+    let options = match reader::refusal_after_read(&TOOL, args) {
+        Some(refusal) => Err(refusal),
+        None => reader::options(&TOOL, args),
+    };
+    match options {
+        Ok(Commands::Rpsbproc(options)) => Ok(options),
+        Ok(_) => unreachable!("rpsbproc's arguments are rpsbproc's"),
+        Err(reason) => Err(Outcome::refused(reason)),
+    }
+}
+
+/// rpsbproc's `Init` and `Run` (`ncbi_app::Body`).
+fn run_body(
+    args: &Args,
+    settings: &ApplicationSettings,
+    input: &mut Cin<'_>,
+    out: &mut dyn Write,
+    diag: &mut Diag,
+) -> i32 {
+    let ended = options(args).and_then(|options| {
+        match init(&options, settings, input, args.files(), diag)? {
+            Init::Failed(status) => Err(Outcome::Exit(status)),
+            Init::Ready(ready) => run_ready(&options, *ready, out, args.files(), diag),
+        }
+    });
+    match ended {
+        Ok(()) => E_OK,
+        Err(outcome) => outcome.status(diag),
     }
 }
 
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:924-932
-/// `losat rpsbproc -dryrun` with `args`: rpsbproc's own `DryRun`, which NCBI's application runs
+/// `losat rpsbproc -dryrun` (`Tool::dry_run`): rpsbproc's own `DryRun`, which NCBI's application runs
 /// in place of `Run` after `Init` (ncbiapp.cpp:705-707, cited at `cli::main_entry`). `Init`
 /// runs as for a run (the program information, its messages, the `-i` file opened and read up
 /// to its first byte that is not white space, the `-o` file made empty, the data files loaded),
@@ -707,47 +631,46 @@ pub fn run(
 /// XML input;
 /// `-o out.txt` leaves an empty file; a missing `-i` file with an empty standard input fails
 /// with 5 (the input's), with an archive on it with 3.
-pub fn dry_run(
-    args: RpsbprocArgs,
-    settings: Result<ApplicationSettings, String>,
-    mut diag: Diagnostics,
-) -> Outcome {
-    let status = match init(&args, settings, &mut diag) {
-        Err(outcome) => return outcome,
+fn dry_run_body(
+    args: &Args,
+    settings: &ApplicationSettings,
+    input: &mut Cin<'_>,
+    _out: &mut dyn Write,
+    diag: &mut Diag,
+) -> i32 {
+    let started =
+        options(args).and_then(|options| init(&options, settings, input, args.files(), diag));
+    let status = match started {
+        Err(outcome) => return outcome.status(diag),
         Ok(Init::Failed(status)) => status,
         Ok(Init::Ready(_)) => E_OK,
     };
     if status == E_OK {
-        cerr_line("Dryrun passed, all resources are present and loaded successfully.");
+        diag.cerr(b"Dryrun passed, all resources are present and loaded successfully.\n");
     } else {
-        cerr_line(&format!("Dryrun failed, error subcode = {status}"));
+        diag.cerr(format!("Dryrun failed, error subcode = {status}\n").as_bytes());
     }
-    Outcome::Exit(status)
+    status
 }
 
-/// rpsbproc's `Init` with `args`: LOSAT's checks of the names and the settings that NCBI's
-/// application reads before `DryRun` too (`settings`, those of the application start), the
-/// program information, the input and output files, the data files and the report's header.
-/// `Err` with
-/// how the program ends there, before `Run` or `DryRun`: LOSAT's refusal, or the report of an
-/// exception that leaves `Init` (exit status 2).
-fn init(
+/// rpsbproc's `Init` with `args`, after the settings that NCBI's application reads before it
+/// (`settings`; LOSAT's refusal of them came first): the program information, the input (`-i`,
+/// or the standard input `stdin`) and output files, the data files and the report's header. `Err`
+/// with how the program ends there, before `Run` or `DryRun`: LOSAT's refusal, the report of an
+/// exception that leaves `Init` (exit status 2), or a text that met a closed pipe.
+fn init<'i>(
     args: &RpsbprocArgs,
-    settings: Result<ApplicationSettings, String>,
-    diag: &mut Diagnostics,
-) -> Result<Init, Outcome> {
-    // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044 (cited at the BLAST
-    // programs in `cli::main_entry`): the application layer reads its environment and its
-    // registry files (`rpsbproc.ini`, `.ncbirc`) before `Init`.
-    let settings = match settings {
-        Ok(settings) => settings,
-        Err(reason) => return Err(Outcome::refused(reason)),
-    };
-    banner();
+    settings: &ApplicationSettings,
+    stdin: &'i mut Cin<'_>,
+    files: &OpenFiles,
+    diag: &mut Diag,
+) -> Result<Init<'i>, Outcome> {
+    diag.cerr(banner().as_bytes());
+    texts_go_on(diag)?;
     let mut status = E_OK;
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:447-498
     let mut header: Vec<u8> = b"#Post-RPSBLAST Processing Utility\n\n#Input data file:".to_vec();
-    let mut input: Option<Box<dyn Read>> = None;
+    let mut input: Option<Box<dyn Read + 'i>> = None;
     if let Some(infile) = &args.infile {
         let name = crate::utils::os_bytes::os_str_bytes(infile);
         if file_exists(infile) {
@@ -758,42 +681,45 @@ fn init(
                     header.extend_from_slice(&name);
                 }
                 Err(_) => {
-                    diag.post_line_bytes(&[b"Unable to open input file: ", &name[..]].concat());
+                    post_bytes(diag, &[b"Unable to open input file: ", &name[..]].concat());
                     status = E_INPUT_FILE_OPEN_ERROR;
                 }
             }
         } else {
-            diag.post_line_bytes(&[b"Input file does not exist: ", &name[..]].concat());
+            post_bytes(diag, &[b"Input file does not exist: ", &name[..]].concat());
             status = E_INPUT_FILE_OPEN_ERROR;
         }
     }
-    let input: Box<dyn Read> = match input {
+    texts_go_on(diag)?;
+    let input: Box<dyn Read + 'i> = match input {
         Some(file) => file,
         None => {
             header.extend_from_slice(b"\tstdin");
-            Box::new(std::io::stdin())
+            Box::new(stdin)
         }
     };
     header.extend_from_slice(b"\n#Output data file:");
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:484-498
     // (`m_ostream` is `cout` until the `-o` file opens.)
-    let mut out: Option<std::fs::File> = None;
+    let mut out: Option<OpenedFile> = None;
     if let Some(outfile) = &args.outfile {
         let name = crate::utils::os_bytes::os_str_bytes(outfile);
-        match std::fs::File::create(outfile) {
-            Ok(file) => {
+        match files.create(outfile) {
+            Ok(Created::File(file)) => {
                 out = Some(file);
                 header.push(b'\t');
                 header.extend_from_slice(&name);
             }
-            Err(_) => {
-                diag.post_line_bytes(&[b"Unable to open output file: ", &name[..]].concat());
+            // `Created::Stdout` and `Created::Refused` are LOSAT Web's, which runs no rpsbproc.
+            Ok(Created::Stdout | Created::Refused(_)) | Err(_) => {
+                post_bytes(diag, &[b"Unable to open output file: ", &name[..]].concat());
                 status = E_OUTPUT_FILE_OPEN_ERROR;
             }
         }
     } else {
         header.extend_from_slice(b"\t(stdout)");
     }
+    texts_go_on(diag)?;
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:501-522
     // (`c` is a signed `char`: the bytes from 0x80 are skipped as white space.)
     let mut input = BufReader::with_capacity(1 << 16, input);
@@ -818,6 +744,7 @@ fn init(
     let xml = first == b'<';
     if xml {
         diag.post("Warning: XML format support is deprecated!");
+        texts_go_on(diag)?;
     }
     header.push(b'\n');
     header.extend_from_slice(b"#Annotation data at:");
@@ -840,7 +767,8 @@ fn init(
             match CddData::load(&files) {
                 Ok(loaded) => data = loaded,
                 Err(DataError::Missing(path)) => {
-                    diag.post_line_bytes(
+                    post_bytes(
+                        diag,
                         &[
                             b"Annotation data loading unsuccessful: Data file ".as_slice(),
                             &path,
@@ -858,7 +786,7 @@ fn init(
                 // `Init`; NCBI's rpsbproc printed `Error: (106.6) ...` with the `what()` of
                 // libstdc++, PS16a review oracle A4-1 cases `annot10`, `gen10` and `ct3`.)
                 Err(DataError::Std(what)) => {
-                    diag.post_bytes(
+                    diag.write_text_as_is(
                         err_post_x(
                             CORELIB_APP,
                             6,
@@ -876,6 +804,7 @@ fn init(
             status = E_DATA_LOAD_ERROR;
         }
     }
+    texts_go_on(diag)?;
     header.push(b'\n');
     if status != E_OK {
         return Ok(Init::Failed(status));
@@ -899,29 +828,37 @@ fn init(
 /// (`run_xml_sessions`). LOSAT refuses there, before NCBI's `Run` reads the input, the
 /// environment variables that change how NCBI's object stream reads it (`reader_variable`).
 /// `DryRun` reads no input (`dry_run`).
-fn run_ready(args: &RpsbprocArgs, ready: Ready, diag: Diagnostics) -> Outcome {
+fn run_ready(
+    args: &RpsbprocArgs,
+    ready: Ready,
+    out: &mut dyn Write,
+    files: &OpenFiles,
+    diag: &mut Diag,
+) -> Result<(), Outcome> {
     let Ready {
         header,
         input,
         first,
-        out,
+        out: file,
         data,
         xml,
         seq_id_rank_variable,
     } = ready;
     if let Some(reason) = reader_variable(std::env::vars_os(), xml) {
-        return Outcome::refused(reason);
+        return Err(Outcome::refused(reason));
     }
-    // `Ready` has the `-o` file when the run names one (`init` failed otherwise).
-    let stream = match out {
-        Some(file) => {
-            let stdio = crate::cli::NcbiStdio::of_file(&file);
-            crate::report::ostream::ReportStream::tool_file(Box::new(file), stdio, "rpsbproc")
-        }
-        None => crate::report::ostream::ReportStream::tool_standard_output("rpsbproc"),
+    let closed = Cell::new(false);
+    let mut report = Report {
+        // `Ready` has the `-o` file when the run names one (`init` failed otherwise).
+        stream: match file {
+            Some(file) => OutputFile::Stream(tool_stream(Some(file), files)),
+            None => standard_output_file(out, files),
+        },
+        quiet: args.quiet,
+        diag,
+        closed: &closed,
     };
-    let mut report = Report::new(stream, args.quiet, diag);
-    let outcome = if xml {
+    let ended = if xml {
         run_xml_sessions(
             &mut report,
             &header,
@@ -933,6 +870,10 @@ fn run_ready(args: &RpsbprocArgs, ready: Ready, diag: Diagnostics) -> Outcome {
             args.evalue,
         )
     } else {
+        let input = UntilClosed {
+            input,
+            closed: &closed,
+        };
         run_sessions(
             &header,
             ArchiveStream::new(input, &[first], &mut report),
@@ -943,10 +884,10 @@ fn run_ready(args: &RpsbprocArgs, ready: Ready, diag: Diagnostics) -> Outcome {
             seq_id_rank_variable,
         )
     };
-    // The `-o` file's buffer is written as the file closes (after the run's texts, also before a
-    // refusal's).
-    let failed = report.finish();
-    written_end(outcome, failed)
+    if let Err(Outcome::Refused(_)) = &ended {
+        report.finish();
+    }
+    ended
 }
 
 /// The name of a `Blast4-value` variant.
@@ -967,13 +908,13 @@ fn value_variant(value: &ParamValue) -> &'static str {
 // before anything of that session.
 fn run_sessions<R: Read>(
     header: &[u8],
-    mut stream: ArchiveStream<R, &mut Report>,
+    mut stream: ArchiveStream<R, &mut Report<'_, '_>>,
     data: &CddData,
     mode: DataMode,
     show_families: bool,
     target: TargetData,
     seq_id_rank_variable: Option<&'static str>,
-) -> Outcome {
+) -> Result<(), Outcome> {
     // NCBI's function-static motif positions (`MotifCheck`): one list for the whole run.
     let mut motif_state = MotifState::default();
     // The report is where the stream's posts go (`PostSink for Report`): the stream writes them
@@ -986,10 +927,11 @@ fn run_sessions<R: Read>(
     loop {
         let archive = stream.next_archive();
         let report: &mut Report = stream.posts();
+        report.go_on()?;
         let mut archive = match archive {
             Ok(Some(archive)) => archive,
             Ok(None) => break,
-            Err(refusal) => return Outcome::refused(refusal.message),
+            Err(refusal) => return Err(Outcome::refused(refusal.message)),
         };
         if let RequestBody::QueueSearch(search) = &archive.body {
             if let Queries::BioseqSet(entries) = &search.queries {
@@ -1000,18 +942,18 @@ fn run_sessions<R: Read>(
                     if entries.iter().any(|entry| {
                         matches!(entry, SeqEntry::Seq(query) if query.ids.iter().any(|id| matches!(id, crate::seqid::model::ParsedSeqId::Gi(_))))
                     }) {
-                        return Outcome::refused(format!(
+                        return Err(Outcome::refused(format!(
                             "the environment variable {name}, which changes the Seq-id that NCBI's rpsbproc prints for a query with a gi, is not supported by LOSAT's rpsbproc"
-                        ));
+                        )));
                     }
                 }
             }
         }
-        report.progress(&format!("RPSBlast session {session} start..."));
+        report.progress(&format!("RPSBlast session {session} start..."))?;
         let RequestBody::QueueSearch(search) = &mut archive.body else {
             report
-                .post("Wrong type of request data: CBlast4_request_body::e_Queue_search expected");
-            return Outcome::Exit(E_INPUT_DATA_ERROR);
+                .post("Wrong type of request data: CBlast4_request_body::e_Queue_search expected")?;
+            return Err(Outcome::Exit(E_INPUT_DATA_ERROR));
         };
         session += 1;
         let session_text = session.to_string();
@@ -1032,17 +974,17 @@ fn run_sessions<R: Read>(
                 report.insert(database);
             }
             Subject::Other(name) => {
-                return process_failure(
+                return Err(process_failure(
                     report,
                     choice_selection("NCBI-Blast4", "Blast4-subject", "database", name),
-                );
+                ));
             }
         }
         if search.has_algorithm_options {
             if matches!(search.matrix_name, Some(ParamValue::NullElement)) {
-                return Outcome::refused(
+                return Err(Outcome::refused(
                     "an archive whose algorithm-options reaches a NULL Blast4-parameter before MatrixName (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc",
-                );
+                ));
             }
             if search.matrix_name.is_some() {
                 report.put(b'\t');
@@ -1053,7 +995,7 @@ fn run_sessions<R: Read>(
                     report.insert(name);
                 }
                 Some(other) => {
-                    return process_failure(
+                    return Err(process_failure(
                         report,
                         choice_selection(
                             "NCBI-Blast4",
@@ -1061,13 +1003,13 @@ fn run_sessions<R: Read>(
                             "string",
                             value_variant(other),
                         ),
-                    );
+                    ));
                 }
             }
             if matches!(search.evalue_threshold, Some(ParamValue::NullElement)) {
-                return Outcome::refused(
+                return Err(Outcome::refused(
                     "an archive whose algorithm-options reaches a NULL Blast4-parameter before EvalueThreshold (NCBI stops with a NULL pointer stack trace) is not supported by LOSAT's rpsbproc",
-                );
+                ));
             }
             if search.evalue_threshold.is_some() {
                 report.put(b'\t');
@@ -1078,13 +1020,13 @@ fn run_sessions<R: Read>(
                     report.insert(format_g(*evalue).as_bytes());
                 }
                 Some(ParamValue::Cutoff(archive::Cutoff::RawScore)) => {
-                    return process_failure(
+                    return Err(process_failure(
                         report,
                         choice_selection("NCBI-Blast4", "Blast4-cutoff", "e-value", "raw-score"),
-                    );
+                    ));
                 }
                 Some(other) => {
-                    return process_failure(
+                    return Err(process_failure(
                         report,
                         choice_selection(
                             "NCBI-Blast4",
@@ -1092,34 +1034,35 @@ fn run_sessions<R: Read>(
                             "cutoff",
                             value_variant(other),
                         ),
-                    );
+                    ));
                 }
             }
         }
         report.endl();
+        report.go_on()?;
         let Queries::BioseqSet(entries) = &mut search.queries else {
-            report.post("Wrong type of request data: CBlast4_queries::e_Bioseq_set expected");
-            return Outcome::Exit(E_INPUT_DATA_ERROR);
+            report.post("Wrong type of request data: CBlast4_queries::e_Bioseq_set expected")?;
+            return Err(Outcome::Exit(E_INPUT_DATA_ERROR));
         };
         if let Some(masks) = &archive.results.masks {
             if let Err(error) = check_masks(masks) {
-                return process_failure(report, error);
+                return Err(process_failure(report, error));
             }
         }
         match &archive.results.alignments {
             None => {
                 report.post(
                     "Wrong type of results data: CBlast4_get_search_results_reply::e_alignments expected",
-                );
+                )?;
             }
             Some(aligns) => {
-                report.progress("Calculating....");
+                report.progress("Calculating....")?;
                 let queries = match process_blast_results(entries, aligns, data) {
                     Ok(queries) => queries,
-                    Err(error) => return process_failure(report, error),
+                    Err(error) => return Err(process_failure(report, error)),
                 };
                 for query in &queries {
-                    if let Err(error) = print_dom_query(
+                    let printed = print_dom_query(
                         report,
                         query,
                         &session_text,
@@ -1128,20 +1071,22 @@ fn run_sessions<R: Read>(
                         show_families,
                         target,
                         &mut motif_state,
-                    ) {
-                        return print_failure(report, error);
+                    );
+                    report.go_on()?;
+                    if let Err(error) = printed {
+                        return Err(print_failure(report, error));
                     }
                     queries_done += 1;
                 }
             }
         }
         report.line(&[b"ENDSESSION\t", session_text.as_bytes()]);
-        report.progress(&format!("RPSBlast session {session} done..."));
+        report.progress(&format!("RPSBlast session {session} done..."))?;
     }
     let report: &mut Report = stream.posts();
     report.line(&[b"ENDDATA"]);
-    report.progress(&format!("All done, {queries_done} queries processed\n"));
-    Outcome::Exit(E_OK)
+    report.progress(&format!("All done, {queries_done} queries processed\n"))?;
+    Ok(())
 }
 
 /// The sessions of an XML input: one per BlastOutput document (`Run`'s XML loop), until one does
@@ -1164,19 +1109,20 @@ fn run_xml_sessions<R: Read>(
     show_families: bool,
     target: TargetData,
     evcut: f64,
-) -> Outcome {
+) -> Result<(), Outcome> {
     let mut motif_state = MotifState::default();
     report.insert(header);
     report.line(&[b"DATA"]);
     let mut session = 0usize;
     let mut queries_done = 0usize;
     loop {
+        report.go_on()?;
         let document = match stream.next_document(evcut, data) {
             Ok(Some(document)) => document,
             Ok(None) => break,
-            Err(refusal) => return Outcome::refused(refusal),
+            Err(refusal) => return Err(Outcome::refused(refusal)),
         };
-        report.progress(&format!("RPSBlast session {session} start..."));
+        report.progress(&format!("RPSBlast session {session} start..."))?;
         session += 1;
         let session_text = session.to_string();
         report.insert(b"SESSION");
@@ -1188,23 +1134,23 @@ fn run_xml_sessions<R: Read>(
         report.insert(&document.db);
         report.put(b'\t');
         let Some(matrix) = &document.matrix else {
-            return process_failure(
+            return Err(process_failure(
                 report,
                 unassigned_member("NCBI-BlastOutput", "Parameters", "matrix"),
-            );
+            ));
         };
         report.insert(matrix);
         report.put(b'\t');
         report.insert(format_g(document.expect).as_bytes());
         report.endl();
-        report.progress(&format!("RPSBlast session {session} start..."));
+        report.progress(&format!("RPSBlast session {session} start..."))?;
         for query in document.queries {
-            report.progress("Calculating....");
+            report.progress("Calculating....")?;
             let query = match query {
                 Ok(query) => query,
-                Err(error) => return process_failure(report, error),
+                Err(error) => return Err(process_failure(report, error)),
             };
-            if let Err(error) = print_dom_query(
+            let printed = print_dom_query(
                 report,
                 &query,
                 &session_text,
@@ -1213,17 +1159,19 @@ fn run_xml_sessions<R: Read>(
                 show_families,
                 target,
                 &mut motif_state,
-            ) {
-                return print_failure(report, error);
+            );
+            report.go_on()?;
+            if let Err(error) = printed {
+                return Err(print_failure(report, error));
             }
             queries_done += 1;
         }
         report.line(&[b"ENDSESSION\t", session_text.as_bytes()]);
-        report.progress(&format!("RPSBlast session {session} done..."));
+        report.progress(&format!("RPSBlast session {session} done..."))?;
     }
     report.line(&[b"ENDDATA"]);
-    report.progress(&format!("All done, {queries_done} queries processed\n"));
-    Outcome::Exit(E_OK)
+    report.progress(&format!("All done, {queries_done} queries processed\n"))?;
+    Ok(())
 }
 
 /// How the run ends at an exception of `PrintDomQuery`: a `std::exception` that leaves `Run`
@@ -1243,8 +1191,10 @@ fn print_failure(report: &mut Report, error: PrintError) -> Outcome {
 fn process_failure(report: &mut Report, error: ProcessError) -> Outcome {
     match error {
         ProcessError::Exception(exception) => {
-            report.before_post();
-            Outcome::Exit(report_exception(&mut report.diag, &exception, false))
+            if let Err(closed) = report.go_on() {
+                return closed;
+            }
+            Outcome::Exit(report_exception(report.diag, &exception, false))
         }
         ProcessError::Std(what) => std_exception(report, what.as_bytes()),
         ProcessError::Unsupported(message) => Outcome::refused(message),
@@ -1255,12 +1205,14 @@ fn process_failure(report: &mut Report, error: ProcessError) -> Outcome {
 /// 730-734; PS16b probe 3 and review oracles R6, R20, R21: the line below with `what()` as
 /// bytes, exit 3, the report ends where the exception was thrown).
 fn std_exception(report: &mut Report, what: &[u8]) -> Outcome {
-    report.before_post();
+    if let Err(closed) = report.go_on() {
+        return closed;
+    }
     let mut message = b"Application's execution failed: ".to_vec();
     message.extend_from_slice(what);
     report
         .diag
-        .post_bytes(&err_post_x_bytes(CORELIB_APP, 7, &message));
+        .write_text_as_is(&err_post_x_bytes(CORELIB_APP, 7, &message));
     Outcome::Exit(3)
 }
 
@@ -1321,7 +1273,8 @@ fn print_dom_query(
     }
     report.line(&[b"ENDQUERY"]);
     if !report.quiet {
-        write_stderr_bytes(&[&b"End processing Query "[..], &query.title, b"\n"].concat());
+        // A closed pipe there ends the run at the loop of the queries (`Report::go_on`).
+        let _ = report.cerr(&[&b"End processing Query "[..], &query.title, b"\n"].concat());
     }
     Ok(())
 }

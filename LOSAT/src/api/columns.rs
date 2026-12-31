@@ -2,19 +2,20 @@
 //! among them those that `HspRecord` does not hold: titles, taxonomy, coverage, BTOP, the ids'
 //! other forms.
 //!
-//! The batch's search writes them as ordinary tabular reports into memory, in place of the
+//! The batch's search writes them as an ordinary tabular report into memory, in place of the
 //! default one that it writes to nothing, and each value is cut from its HSP's row. The formatter
 //! stays the one producer of the values: nothing here computes or formats one.
 //!
-//! Every report starts with the `std` fields and has at most one column whose text may hold a tab,
-//! as its last (`may_hold_a_tab`), so each row has one reading: the two ids, which are the
-//! record's, ten fields without a tab, the asked fields, and the rest of the row. (Other programs'
-//! reports could have a delimiter of their own, `delim=`; psiblast's are written with a tab
-//! whatever is asked, `TabularSpec::of_app`.)
+//! A row with a tab between its fields and nowhere else has one reading. A value can hold a tab
+//! too (`may_hold_a_tab`), so where two of the fields may, the search writes the same report with
+//! commas as well (outfmt 10; psiblast ignores another delimiter, `delim=`, `TabularSpec::of_app`).
+//! The two rows of an HSP then have the same bytes but for their delimiters, whatever the values
+//! hold. Such a value is rare, so the comma rows without a tab are not kept (`ReportWriter`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
 #![warn(missing_docs, unused)]
 
+use std::io::{self, Write};
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -93,10 +94,10 @@ impl Column {
         )
     }
 
-    /// Whether the text may hold a tab, the reports' delimiter: a title; an id, which is the
-    /// title's text before its first space (`report::defline::first_word`) where it is not parsed;
-    /// a super kingdom, the rest of its line of the taxonomy database after three tabs
-    /// (`seqdb::taxdb`).
+    /// Whether the text may hold a tab: a title; an id, which is the title's text before its first
+    /// space (`report::defline::first_word`) where it is not parsed; a super kingdom, the rest of
+    /// its line of the taxonomy database after three tabs (`seqdb::taxdb`). The comma report
+    /// writes each of them as the tab report does; it quotes other names (`x_IsCsv`).
     fn may_hold_a_tab(self) -> bool {
         matches!(
             self.0,
@@ -104,6 +105,7 @@ impl Column {
                 | QueryAccession
                 | SubjectSeqId
                 | SubjectAccession
+                | SubjectAccessionVersion
                 | SubjectAllSeqIds
                 | SubjectAllAccessions
                 | SubjectSuperKingdom
@@ -121,18 +123,14 @@ pub struct Columns {
     asked: Vec<Column>,
     /// The asked columns that the records do not hold, in the order asked.
     cut: Vec<Column>,
-    /// The reports that hold `cut`; none where it is empty.
-    formats: Vec<ColumnFormat>,
-}
-
-/// One tabular report of a batch's search that columns are cut from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ColumnFormat {
-    /// The `-outfmt` value.
-    outfmt: Vec<u8>,
-    /// The fields after those of `std`: the place of each in `Columns::cut`; `None` for a field
-    /// that is there for the sake of another (`Columns::formats`).
+    /// The report's fields: the place of each in `cut`, `None` for a field that is there for the
+    /// sake of another (`Columns::report`). Empty where `cut` is.
     fields: Vec<Option<usize>>,
+    /// How many of the last fields may hold a tab.
+    may_hold_tabs: usize,
+    /// The `-outfmt` values of the search: none where `cut` is empty, else the report with tabs
+    /// and, where more than one field may hold a tab, the one with commas.
+    outfmts: Vec<Vec<u8>>,
 }
 
 impl Columns {
@@ -168,12 +166,15 @@ impl Columns {
             .copied()
             .filter(|column| !column.in_record())
             .collect();
-        let formats = Self::formats(&cut);
-        Ok(Columns {
+        let mut columns = Columns {
             asked,
             cut,
-            formats,
-        })
+            fields: Vec::new(),
+            may_hold_tabs: 0,
+            outfmts: Vec::new(),
+        };
+        columns.report();
+        Ok(columns)
     }
 
     /// The columns, in the order asked.
@@ -182,66 +183,69 @@ impl Columns {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1085
-    // (`frames` is set with the counts, whose fields `std` has)
-    /// The reports that hold the columns `cut`: the first with every column that cannot hold a
-    /// tab, and one for each that may, as the last field (of the first report too). What a
-    /// report's fields change in each other's values is the same whatever is asked: `std` is in
-    /// each (without a field of the counts `frames` is `0/0`), and `staxids` stands with
+    // (`frames` is set with the counts, `length` one of them)
+    /// Sets the report that holds `cut`: the fields that cannot hold a tab, then those that may.
+    /// What the fields change in each other's values is the same whatever is asked: `length` is
+    /// always there (without a field of the counts `frames` is `0/0`), and `staxids` stands with
     /// `sscinames` and `scomnames`, which then have an entry for each taxid without a name
-    /// (`report::tabular`'s `RowNames::of`). A search writes the warning about a missing taxonomy
-    /// database for its first report alone, so a super kingdom comes before the other columns
-    /// that may hold a tab, the plural first.
-    fn formats(cut: &[Column]) -> Vec<ColumnFormat> {
-        let (mut last, first): (Vec<usize>, Vec<usize>) =
-            (0..cut.len()).partition(|&at| cut[at].may_hold_a_tab());
-        last.sort_by_key(|&at| match cut[at].0 {
-            SubjectSuperKingdoms => 0,
-            SubjectSuperKingdom => 1,
-            _ => 2,
-        });
-        let mut shared: Vec<(Column, Option<usize>)> =
-            first.iter().map(|&at| (cut[at], Some(at))).collect();
-        let lists_names = |&(column, _): &(Column, Option<usize>)| {
-            matches!(column.0, SubjectSciNames | SubjectCommonNames)
+    /// (`report::tabular`'s `RowNames::of`). `saccver` is always there, so that a subject whose
+    /// load throws ends or passes a batch as it does without columns (`FormatThrow`).
+    fn report(&mut self) {
+        if self.cut.is_empty() {
+            return;
+        }
+        let asked = |field| self.cut.iter().any(|column| column.0 == field);
+        let mut fields = vec![(Column(AlignmentLength), None)];
+        if !asked(SubjectTaxIds) && (asked(SubjectSciNames) || asked(SubjectCommonNames)) {
+            fields.push((Column(SubjectTaxIds), None));
+        }
+        fields.push((Column(SubjectAccessionVersion), None));
+        fields.extend(
+            self.cut
+                .iter()
+                .enumerate()
+                .map(|(at, &cut)| (cut, Some(at))),
+        );
+        fields.sort_by_key(|(column, _)| column.may_hold_a_tab());
+        self.may_hold_tabs = fields
+            .iter()
+            .filter(|(column, _)| column.may_hold_a_tab())
+            .count();
+        let numbers: &[&[u8]] = match self.may_hold_tabs {
+            1 => &[b"6"],
+            _ => &[b"6", b"10"],
         };
-        let has_taxids = |&(column, _): &(Column, Option<usize>)| column.0 == SubjectTaxIds;
-        if shared.iter().any(lists_names) && !shared.iter().any(has_taxids) {
-            shared.push((Column(SubjectTaxIds), None));
-        }
-        let mut last = last.into_iter().map(|at| (cut[at], Some(at)));
-        let mut formats = Vec::new();
-        loop {
-            shared.extend(last.next());
-            if shared.is_empty() {
-                return formats;
-            }
-            let mut outfmt = b"6 std".to_vec();
-            for (column, _) in &shared {
-                outfmt.push(b' ');
-                outfmt.extend_from_slice(column.name().as_bytes());
-            }
-            formats.push(ColumnFormat {
-                outfmt,
-                fields: shared.drain(..).map(|(_, at)| at).collect(),
-            });
-        }
+        self.outfmts = numbers
+            .iter()
+            .map(|number| {
+                let mut outfmt = number.to_vec();
+                for (column, _) in &fields {
+                    outfmt.push(b' ');
+                    outfmt.extend_from_slice(column.name().as_bytes());
+                }
+                outfmt
+            })
+            .collect();
+        self.fields = fields.into_iter().map(|(_, at)| at).collect();
     }
 
     /// A writer for each report; none where the records hold every column asked.
-    pub(super) fn writers(&self) -> Vec<CountingWriter> {
-        self.formats.iter().map(|_| CountingWriter::new()).collect()
+    pub(super) fn writers(&self) -> Vec<ReportWriter> {
+        (0..self.outfmts.len())
+            .map(|report| ReportWriter {
+                kept: CountingWriter::new(),
+                rows_with_tabs: report > 0,
+            })
+            .collect()
     }
 
     /// The search's outputs for the reports, into `writers`.
-    pub(super) fn outputs<'a>(
-        &'a self,
-        writers: &'a mut [CountingWriter],
-    ) -> Vec<FormatOutput<'a>> {
-        self.formats
+    pub(super) fn outputs<'a>(&'a self, writers: &'a mut [ReportWriter]) -> Vec<FormatOutput<'a>> {
+        self.outfmts
             .iter()
             .zip(writers)
-            .map(|(format, writer)| FormatOutput {
-                outfmt: &format.outfmt,
+            .map(|(outfmt, writer)| FormatOutput {
+                outfmt,
                 refusal: FormatRefusal::FailsCall,
                 sink: OutputSink::Writer(writer),
             })
@@ -272,7 +276,7 @@ impl Columns {
     /// fault of the engine: a record without a row, a row that is not its record's.
     pub(super) fn cut(
         &self,
-        writers: Vec<CountingWriter>,
+        writers: Vec<ReportWriter>,
         rows: RowRanges,
         hsps: &[HspRecord],
         lengths: &[usize],
@@ -282,77 +286,105 @@ impl Columns {
         }
         let mut values = self.no_values();
         values.rows = hsps.len();
-        for (at, (format, writer)) in self.formats.iter().zip(writers).enumerate() {
-            let mut records = hsps.iter();
-            let mut found: &[u8] = b"";
-            for (part, &length) in lengths.iter().enumerate() {
-                let ranges = rows.parts.get(part).map_or(&[][..], |formats| &formats[at]);
-                for (index, hsp) in records.by_ref().take(length).enumerate() {
-                    let row = ranges
-                        .get(index)
-                        .cloned()
-                        .flatten()
-                        .and_then(|range| writer.bytes.get(range))
-                        .ok_or_else(|| format!("HSP {} has no row", hsp.index))?;
-                    format
-                        .cut_row(row, hsp, &mut found, &mut values.columns)
-                        .ok_or_else(|| {
-                            format!(
-                                "the row of HSP {} is not its record's: {}",
-                                hsp.index,
-                                String::from_utf8_lossy(row).trim_end()
-                            )
-                        })?;
-                }
+        if self.outfmts.is_empty() {
+            return Ok(values);
+        }
+        let mut row_values: Vec<&[u8]> = Vec::with_capacity(self.fields.len());
+        let mut records = hsps.iter();
+        for (part, &length) in lengths.iter().enumerate() {
+            for (index, hsp) in records.by_ref().take(length).enumerate() {
+                let row = |report: usize| -> Option<&[u8]> {
+                    let range = rows.parts.get(part)?.get(report)?.get(index)?.clone()?;
+                    writers[report].kept.bytes.get(range)?.strip_suffix(b"\n")
+                };
+                let tabs = row(0).ok_or_else(|| format!("HSP {} has no row", hsp.index))?;
+                self.cut_row(tabs, || row(1), hsp, &mut row_values, &mut values.columns)
+                    .ok_or_else(|| {
+                        format!(
+                            "the row of HSP {} is not its record's: {}",
+                            hsp.index,
+                            String::from_utf8_lossy(tabs)
+                        )
+                    })?;
             }
         }
         Ok(values)
     }
-}
 
-impl ColumnFormat {
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:771-797
-    /// Adds the values of `row`, the row of `hsp`, to `columns` (by `Columns::cut`); `None` where
-    /// the row does not have the report's fields. `found` is the `saccver` of the last row that
-    /// showed its record's: a row whose subject's load fails shows it again, or none
-    /// (`report::tabular`'s `failed_row`).
-    fn cut_row<'h>(
+    /// Adds the values of `row`, the row of `hsp` with tabs, to `columns` (by `Columns::cut`);
+    /// `commas` gives the one with commas, for a row with a tab in a value. `None` where the rows
+    /// do not have the report's fields. `values` is the room for the row's values.
+    fn cut_row<'r>(
         &self,
-        row: &[u8],
-        hsp: &'h HspRecord,
-        found: &mut &'h [u8],
+        row: &'r [u8],
+        commas: impl FnOnce() -> Option<&'r [u8]>,
+        hsp: &HspRecord,
+        values: &mut Vec<&'r [u8]>,
         columns: &mut [(Column, ColumnData)],
     ) -> Option<()> {
-        // `qaccver` and `saccver`, which may hold a tab, are the record's ids.
-        let after = |text: &[u8], id: &[u8]| -> Option<usize> {
-            (text.strip_prefix(id)?.first() == Some(&b'\t')).then_some(id.len() + 1)
-        };
-        let row = row.strip_suffix(b"\n")?;
-        let subject = &row[after(row, hsp.query_id.as_bytes())?..];
-        let own = hsp.subject_id.as_bytes();
-        let numbers = match after(subject, own) {
-            Some(end) => {
-                *found = own;
-                &subject[end..]
-            }
-            None => &subject[after(subject, found).or_else(|| after(subject, b""))?..],
-        };
-        let skipped = STD_FIELDS.len() - 2;
-        let mut values = numbers
-            .splitn(skipped + self.fields.len(), |&byte| byte == b'\t')
-            .skip(skipped);
-        let mut last_may_hold_a_tab = false;
-        let mut last: &[u8] = b"";
-        for &field in &self.fields {
-            last = values.next()?;
-            last_may_hold_a_tab = false;
-            if let Some(at) = field {
-                let (column, data) = &mut columns[at];
-                last_may_hold_a_tab = column.may_hold_a_tab();
-                data.push(last)?;
+        values.clear();
+        values.extend(row.splitn(self.fields.len(), |&byte| byte == b'\t'));
+        if self.may_hold_tabs > 1 && values.last()?.contains(&b'\t') {
+            let first = self.fields.len() - self.may_hold_tabs;
+            values.truncate(first);
+            let start: usize = values.iter().map(|value| value.len() + 1).sum();
+            split_as(row.get(start..)?, commas()?, values)?;
+        }
+        // The row of a subject whose load throws has the length 0 (`failed_row`).
+        let length = std::str::from_utf8(values.first()?).ok()?.parse().ok()?;
+        if values.len() != self.fields.len() || (length != hsp.length && length != 0) {
+            return None;
+        }
+        for (&at, value) in self.fields.iter().zip(values) {
+            if let Some(at) = at {
+                columns[at].1.push(value)?;
             }
         }
-        (last_may_hold_a_tab || !last.contains(&b'\t')).then_some(())
+        Some(())
+    }
+}
+
+/// Adds the values of `tabs`, fields with a tab between them, to `values`; `commas` ends with the
+/// same fields with commas between them, after another field. The bytes that differ are the
+/// delimiters. `None` where they differ otherwise.
+fn split_as<'r>(tabs: &'r [u8], commas: &[u8], values: &mut Vec<&'r [u8]>) -> Option<()> {
+    let start = commas.len().checked_sub(tabs.len())?;
+    if commas.get(..start)?.last() != Some(&b',') {
+        return None;
+    }
+    let mut value = 0;
+    for (at, bytes) in tabs.iter().zip(&commas[start..]).enumerate() {
+        match bytes {
+            (tab, comma) if tab == comma => {}
+            (b'\t', b',') => {
+                values.push(&tabs[value..at]);
+                value = at + 1;
+            }
+            _ => return None,
+        }
+    }
+    values.push(&tabs[value..]);
+    Some(())
+}
+
+/// The writer of a report of the columns. The report with commas is read only for a row with a
+/// tab in a value: with `rows_with_tabs`, the other rows are not kept. (The formatter writes a row
+/// at once, `FormatProbe::whole_row`.)
+pub(super) struct ReportWriter {
+    kept: CountingWriter,
+    rows_with_tabs: bool,
+}
+
+impl Write for ReportWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.rows_with_tabs && !data.contains(&b'\t') {
+            return Ok(data.len());
+        }
+        self.kept.write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.kept.flush()
     }
 }
 
@@ -471,11 +503,11 @@ pub(super) struct RowRanges {
 }
 
 impl RowRanges {
-    pub(super) fn new(writers: &[CountingWriter]) -> Self {
+    pub(super) fn new(writers: &[ReportWriter]) -> Self {
         RowRanges {
             positions: writers
                 .iter()
-                .map(|writer| writer.position.clone())
+                .map(|writer| writer.kept.position.clone())
                 .collect(),
             open: vec![None; writers.len()],
             parts: vec![vec![Vec::new(); writers.len()]],

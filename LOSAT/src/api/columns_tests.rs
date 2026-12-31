@@ -6,9 +6,9 @@ const PROTEIN: &[u8] = b"MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAV
 fn outfmts(names: &[&str]) -> Vec<String> {
     Columns::parse(names)
         .unwrap()
-        .formats
+        .outfmts
         .into_iter()
-        .map(|format| String::from_utf8(format.outfmt).unwrap())
+        .map(|outfmt| String::from_utf8(outfmt).unwrap())
         .collect()
 }
 
@@ -34,9 +34,9 @@ fn names_are_read_once_each_and_unknown_ones_are_refused() {
     }
 }
 
-/// Of the 50 fields, 24 are values of the records; the reports hold the others, each in one.
+/// Of the 50 fields, 24 are values of the records; the report holds the others, each once.
 #[test]
-fn every_field_is_in_the_record_or_in_one_report() {
+fn every_field_is_in_the_record_or_in_the_report() {
     let all: Vec<&str> = crate::report::tabular::field_names()
         .map(|(name, _)| name)
         .collect();
@@ -44,36 +44,25 @@ fn every_field_is_in_the_record_or_in_one_report() {
     let columns = Columns::parse(&all).unwrap();
     assert_eq!(columns.asked.len(), 50);
     assert_eq!(columns.cut.len(), 26);
-    let mut held: Vec<usize> = columns
-        .formats
-        .iter()
-        .flat_map(|format| format.fields.iter().flatten().copied())
-        .collect();
+    let mut held: Vec<usize> = columns.fields.iter().flatten().copied().collect();
     held.sort_unstable();
     assert_eq!(held, (0..26).collect::<Vec<usize>>());
 }
 
 #[test]
-fn a_report_has_one_column_that_may_hold_a_tab_as_its_last() {
+fn the_fields_that_may_hold_a_tab_stand_last() {
     assert!(outfmts(&["std", "ppos", "qseq"]).is_empty());
-    assert_eq!(outfmts(&["frames"]), ["6 std frames"]);
+    assert_eq!(outfmts(&["frames"]), ["6 length frames saccver"]);
     assert_eq!(
-        outfmts(&["stitle", "btop", "sscinames", "salltitles"]),
-        ["6 std btop sscinames staxids stitle", "6 std salltitles"]
-    );
-    // The first report has the plural names, whose warning is the run's.
-    assert_eq!(
-        outfmts(&["stitle", "sskingdom", "qcovs", "sskingdoms", "qseqid"]),
+        outfmts(&["stitle", "btop", "sscinames", "sskingdom"]),
         [
-            "6 std qcovs sskingdoms",
-            "6 std sskingdom",
-            "6 std stitle",
-            "6 std qseqid"
+            "6 length staxids btop sscinames saccver stitle sskingdom",
+            "10 length staxids btop sscinames saccver stitle sskingdom"
         ]
     );
     assert_eq!(
         outfmts(&["staxids", "scomnames"]),
-        ["6 std staxids scomnames"]
+        ["6 length staxids scomnames saccver"]
     );
 }
 
@@ -92,10 +81,47 @@ fn psiblasts_reports_have_one_answer_for_a_failed_load() {
         )
     };
     let std = of(b"6");
-    for format in &all.formats {
-        let shown = String::from_utf8_lossy(&format.outfmt);
-        assert_eq!(of(&format.outfmt), std, "{shown}");
+    assert_eq!(all.outfmts.len(), 2);
+    for outfmt in &all.outfmts {
+        let shown = String::from_utf8_lossy(outfmt);
+        assert_eq!(of(outfmt), std, "{shown}");
     }
+}
+
+/// The delimiters are the bytes that differ, whatever tabs and commas the values hold; rows that
+/// differ otherwise are not one row.
+#[test]
+fn the_two_rows_of_an_hsp_split_each_other() {
+    for values in [
+        &[&b"a"[..], b"b"][..],
+        &[b"", b""],
+        &[b"\t", b","],
+        &[b",\t,", b"\t\t", b",,", b""],
+        &[b"\xff\t", b"", b"\t\xff,"],
+    ] {
+        let tabs = values.join(&b'\t');
+        let commas = values.join(&b',');
+        let commas = [b"17,\"x\"\"y\",", &commas[..]].concat();
+        let mut found = Vec::new();
+        split_as(&tabs, &commas, &mut found).unwrap();
+        assert_eq!(found, values);
+        let shorter = &commas[..commas.len() - 1];
+        assert!(split_as(&tabs, shorter, &mut Vec::new()).is_none());
+    }
+    assert!(split_as(b"a\tb", b"1,a;b", &mut Vec::new()).is_none());
+    assert!(split_as(b"a\tb", b"a,b", &mut Vec::new()).is_none());
+}
+
+/// Of the report with commas, only the rows that hold a tab are kept.
+#[test]
+fn the_comma_rows_without_a_tab_are_not_kept() {
+    let mut writers = Columns::parse(["stitle"]).unwrap().writers();
+    for writer in &mut writers {
+        writer.write_all(b"1,a,b\n").unwrap();
+        writer.write_all(b"1,a\t,b\n").unwrap();
+    }
+    assert_eq!(writers[0].kept.bytes, b"1,a,b\n1,a\t,b\n");
+    assert_eq!(writers[1].kept.bytes, b"1,a\t,b\n");
 }
 
 /// An id is the title's text before its first space, so it may hold a tab, as a title may; an
@@ -104,12 +130,14 @@ fn psiblasts_reports_have_one_answer_for_a_failed_load() {
 fn a_tab_in_an_id_or_a_title_moves_no_value() {
     let query = [
         FastaRecord::new("Query_1", b"q\tone two\tthree", PROTEIN),
-        FastaRecord::new("Query_2", b"q2", PROTEIN),
+        FastaRecord::new("Query_2", b"q2,", PROTEIN),
     ];
     let subject = [
         FastaRecord::new("Subject_1", b"s\t57\t1 a\ttitle \xe9", PROTEIN),
         FastaRecord::new("Subject_2", b"", PROTEIN),
         FastaRecord::new("Subject_3", b"s;3 last", PROTEIN),
+        FastaRecord::new("Subject_4", b",\t,\t a,\t\t,b", PROTEIN),
+        FastaRecord::new("Subject_5", b"\t", PROTEIN),
     ];
     let names = [
         "qseqid",
@@ -145,7 +173,7 @@ fn a_tab_in_an_id_or_a_title_moves_no_value() {
                 batch.hsps.iter().map(|hsp| id(hsp).to_vec()).collect()
             };
             assert_eq!(text("qseqid", &values), ids(|hsp| hsp.query_id.as_bytes()));
-            for column in ["sseqid", "sallseqid", "sacc"] {
+            for column in ["sseqid", "sacc"] {
                 let own = ids(|hsp| hsp.subject_id.as_bytes());
                 assert_eq!(text(column, &values), own, "{program} {column}");
             }
@@ -167,20 +195,46 @@ fn a_tab_in_an_id_or_a_title_moves_no_value() {
         assert!(batches.next().is_none());
         assert!(batches.take_columns().is_none());
         assert!(plain[0].hsps.iter().any(|hsp| hsp.query_id == "q\tone"));
-        // `-subject` records' titles: the report of the title alone.
-        let whole = run_collect(&search, inputs, &["6 stitle"]).unwrap();
+        // Each column of the batches is the report of that column alone.
         let mut batches = run_batches(&search, inputs)
             .unwrap()
-            .with_columns(Columns::parse(["stitle"]).unwrap());
-        let mut titles = Vec::new();
+            .with_columns(Columns::parse(names).unwrap());
+        let mut reports = vec![Vec::new(); names.len()];
         while let Some(batch) = batches.next() {
             batch.unwrap();
-            for title in text("stitle", &batches.take_columns().unwrap()) {
-                titles.extend_from_slice(&title);
-                titles.push(b'\n');
+            let values = batches.take_columns().unwrap();
+            for (name, report) in names.iter().zip(&mut reports) {
+                match values.get(Column::from_name(name).unwrap()).unwrap() {
+                    ColumnData::Int(numbers) => {
+                        for number in numbers {
+                            let text = number.map_or("N/A".to_string(), |n| n.to_string());
+                            report.extend_from_slice(text.as_bytes());
+                            report.push(b'\n');
+                        }
+                    }
+                    ColumnData::Text(text) => {
+                        for value in text.iter() {
+                            report.extend_from_slice(value);
+                            report.push(b'\n');
+                        }
+                    }
+                }
             }
         }
-        assert_eq!(titles, whole.reports[0].bytes, "{program}");
+        for (name, report) in names.iter().zip(&reports) {
+            // Alone, `frames` is `0/0`: no field of the counts is there.
+            let outfmt = match *name {
+                "frames" => "6 length frames".to_string(),
+                _ => format!("6 {name}"),
+            };
+            let whole = run_collect(&search, inputs, &[&outfmt]).unwrap();
+            let mut whole = whole.reports[0].bytes.clone();
+            if *name == "frames" {
+                whole = String::from_utf8(whole).unwrap().replace("66\t", "").into();
+            }
+            assert!(!whole.is_empty());
+            assert_eq!(report, &whole, "{program} {name}");
+        }
     }
 }
 

@@ -44,8 +44,6 @@ pub(crate) struct AnchoredSequences<'a> {
     /// The masks that the report shows and the found queries' Bioseqs that the rows read (outfmt
     /// 0's `Rows`).
     pub(crate) rows: &'a Rows<'a>,
-    /// The found queries' records in their subjects' places (`FoundRecords`, outfmt 0's).
-    pub(crate) found: FoundRecords<'a>,
     /// The final hit lists of the report's queries (the subjects' masks of each list).
     pub(crate) hit_lists: &'a [Option<BlastnHitList>],
 }
@@ -174,25 +172,23 @@ impl ReportSequences for AnchoredSequences<'_> {
                 parsed,
                 ..
             } => {
-                let found = self.found.record(q_idx, s_idx);
                 let s_idx = s_idx as usize;
                 database_label(
-                    found
-                        .or_else(|| parsed.get(s_idx).and_then(Option::as_ref))
-                        .map(std::sync::Arc::as_ref),
+                    parsed.get(s_idx).and_then(Option::as_deref),
                     oids.oid(ordinals[s_idx]),
                     out,
                 )
             }
-            // A `-subject` record: the found query's record where the scope of the query finds
-            // one (line RG-XT item X7-6), else its own ids.
             SubjectNames::Records(_) | SubjectNames::Coded(_) => {
-                match self.found.record(q_idx, s_idx) {
-                    Some(found) => found.anchored_label(out),
-                    None => record_label(&self.names.records()[s_idx as usize], self.show_gis, out),
-                }
+                record_label(&self.names.records()[s_idx as usize], self.show_gis, out)
             }
         }
+    }
+
+    /// Every hit is its own sequence, whatever its Seq-ids match
+    /// (`db_subject::ParsedSubject::into_own`): a query's masks lie on the query's row alone.
+    fn rows_match_by_id(&self) -> bool {
+        false
     }
 
     fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_> {

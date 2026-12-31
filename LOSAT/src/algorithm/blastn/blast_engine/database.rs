@@ -901,9 +901,7 @@ impl BlastnDatabase {
             let Some(rank) = hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize) else {
                 continue;
             };
-            if rank >= ordinals.len()
-                || std::mem::replace(&mut read[rank], true)
-            {
+            if rank >= ordinals.len() || std::mem::replace(&mut read[rank], true) {
                 continue;
             }
             taxonomy[rank] = match parsed.get(rank).and_then(Option::as_deref) {
@@ -3184,11 +3182,7 @@ pub(super) fn reported_subjects(
                         load,
                         false,
                         taxdb,
-                        (
-                            ordinal,
-                            lookups,
-                            loads.prefetched_batches(ordinal as usize),
-                        ),
+                        (ordinal, lookups, loads.prefetched_batches(ordinal as usize)),
                         seen_by_scope,
                         database.program,
                     )?;

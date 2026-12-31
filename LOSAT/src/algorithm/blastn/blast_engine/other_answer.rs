@@ -68,9 +68,7 @@ impl OtherAnswerRuns {
             if refusal.refused() {
                 continue;
             }
-            let posts = batch
-                .database
-                .as_answer_run(*index, || batch.posts(format));
+            let posts = batch.database.as_answer_run(*index, || batch.posts(format));
             match posts {
                 Ok(posts) => {
                     for (query, own) in warnings.iter_mut().zip(&posts) {
@@ -116,7 +114,7 @@ impl AnswerBatch<'_> {
         let rows = database::format_rows(Some(format));
         let seq_aligns = database::seq_aligns_of(hit_lists, gapped);
         let read = database::batches_prefetch(prefetch_format, hit_lists, 0, &[], gapped)
-        .report_read(0, start);
+            .report_read(0, start);
         if seq_aligns > 0 && !shared::prefetch_off(prefetch_format, seq_aligns) {
             let queries = shared::PrefetchQueries::without_queries(start, read.batch);
             let loads = database.batch_prefetch(titles, hit_lists, &queries)?;

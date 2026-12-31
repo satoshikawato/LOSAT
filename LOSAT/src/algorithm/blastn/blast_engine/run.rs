@@ -5366,10 +5366,6 @@ struct BlastnReportInputs<'a> {
     /// The pairwise report's name of the subjects (`ShownSubjects::pairwise_name`).
     pairwise_subject_title: &'a [u8],
     queries: &'a [FastaRecord],
-    /// The pairs of `queries` and `-subject`'s records whose Seq-aligns `-subject_loc`'s remap
-    /// keeps at the searched coordinates (`serial::seqalign::subject_remap_kept_pairs`, line WUX
-    /// item D-59-3), which the reports' coordinates read (`Placements::remap_offset`).
-    subject_kept: crate::blastinput::seq_range::KeptSearched,
     /// Under `-parse_deflines`, the scopes of the call's queries, which say how the XML family
     /// formats show each result (`BatchResults::query_scopes`); `None` otherwise.
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
@@ -5385,12 +5381,6 @@ struct BlastnReportInputs<'a> {
     subjects: SubjectLetters<'a>,
     /// Where the searched letters lie in the records (`-query_loc`, `-subject_loc`).
     ranges: &'a ReportRanges<'a>,
-    /// The record that the archive lists in each subject record's place (the run's
-    /// `db_subject::archive_listed`, `ReportSubjects::listing`).
-    subject_listing: &'a crate::report::db_subject::ArchiveListing,
-    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
-    /// NCBI's scope finds as them (`ReportSubjects::found`).
-    found: crate::report::archive::requests::FoundQueries<'a>,
     /// Per query, plus strand: DUST and, with `-lcase_masking`, the input lowercase.
     query_masks: &'a [Vec<MaskedInterval>],
     /// The masks from which outfmt 11 writes each query's `LCaseMask`: the DUST-only masks of
@@ -5460,12 +5450,6 @@ struct BlastnReportInputs<'a> {
     /// their definition lines. Of a subject set, the records whose ids `-parse_deflines` read, by
     /// subject index (`db_subject::parsed_records`).
     database_parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    /// What the XML2 and JSON reports of a database search do at each subject's `Hit`, by rank
-    /// (`database::ReportedSubjects::loads`; every subject loaded for a subject set).
-    database_loads: &'a crate::report::db_subject::HitLoads,
-    /// The query Bioseqs that NCBI's scope finds for the reported sequences of a database search
-    /// (`report::query_bioseq`), by the report's query and the ordinal id.
-    database_seen: crate::report::query_bioseq::FoundFrom<'a>,
     /// The sources from which NCBI makes the empty stored titles of the other reported sequences
     /// of a database search, by rank (`database::ReportedSubjects::sources`; empty without them
     /// and for a subject set).
@@ -5690,8 +5674,6 @@ fn call_batches<'a>(
                 .records
                 .unwrap_or_else(|| report.subjects.records())
         }),
-        subject_listing: report.subject_listing,
-        found: report.found,
         query_masks: report.query_masks,
         dust_masks: report.archive_dust,
         repeat_hits: report.archive_repeats,
@@ -5822,7 +5804,6 @@ fn blastn_xml_stats(
 fn shift_to_records(
     hit_lists: &mut [Option<BlastnHitList>],
     ranges: &ReportRanges<'_>,
-    subject_kept: &crate::blastinput::seq_range::KeptSearched,
     ungapped: bool,
 ) {
     let (queries, subjects) = (&ranges.queries.placements, ranges.subjects.placements);
@@ -5833,8 +5814,7 @@ fn shift_to_records(
         for hsp_list in &mut hit_list.hsplist_array {
             for hsp in &mut hsp_list.hsps {
                 let q_shift = queries.offset(hsp.q_idx as usize);
-                let s_shift =
-                    subjects.remap_offset(subject_kept, hsp.q_idx as usize, hsp.s_idx as usize);
+                let s_shift = subjects.offset(hsp.s_idx as usize);
                 if hsp.seqalign_query_start() < 0 {
                     let start = hsp.record_query_start(q_shift, ungapped);
                     let length =
@@ -5889,7 +5869,7 @@ fn stopped_subject(
     match report.database_ordinals.zip(report.database_reader) {
         Some((ordinals, reader)) => crate::report::tabular::StoppedSubject::database(
             reader.oid_map().oid(ordinals[s_idx]),
-            report.database_loads.thrown(s_idx),
+            None,
             report.database_parsed.get(s_idx).and_then(Option::as_deref),
             false,
         ),
@@ -6118,12 +6098,7 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1619-1636
     // For `-subject`, `left_of_query_refusal` stopped batches with a Seq-align query start below
     // 0; for `-db`, class N HSPs reach the reports and each formatter handles them as NCBI does.
-    shift_to_records(
-        &mut hit_lists,
-        report.ranges,
-        &report.subject_kept,
-        report.ungapped,
-    );
+    shift_to_records(&mut hit_lists, report.ranges, report.ungapped);
     let wants_rows =
         outputs.hits.is_some() || output_formats.iter().any(|format| format.is_pairwise());
     // EXPERIMENT (LOSAT_X_RPTSTREAM): the same masks, made once for every batch.
@@ -6199,7 +6174,6 @@ fn post_process_hits_and_write(
             report_write::subject_names_of(report),
             report.ungapped,
         )
-        .with_found(report.database_seen, report.database_ordinals)
     });
     // The rendered hits of the queries `queries`, under `-html` with their rows' masks in
     // `html_masks` (`pairwise_hits`).
@@ -6249,23 +6223,9 @@ fn post_process_hits_and_write(
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // The caller receives the final result that the formatters of one batch's scope print
-    // (outfmt 0's; in a call that keeps the run's scope apart, outfmt 5 alone prints the run's
-    // finds, `FoundShown::keeps_scopes_apart`; review rv2011b L2): a subject that that scope finds
-    // as a query has that query's id and length (`FormatObserver::found_subjects`).
+    // (outfmt 0's).
     if let (Some(hits_sink), Some(hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref()) {
         hits_sink(Arc::clone(hits));
-        if let (true, Some(rows), Some(observer)) = (
-            report.database_seen.any(),
-            rows.as_ref(),
-            outputs.observer.as_deref_mut(),
-        ) {
-            let subjects = crate::api::local_blast::FoundSubject::of_hits(hits, |q, s| {
-                rows.found_at(q, s as u32).map(|(bioseq, _)| bioseq)
-            });
-            if !subjects.is_empty() {
-                observer.found_subjects(subjects);
-            }
-        }
         if let Some(observer) = outputs.observer.as_deref_mut() {
             if observer.wants_subject_scores() {
                 observer.subject_scores(blastn_subject_scores(report, hits));
@@ -6307,15 +6267,6 @@ fn post_process_hits_and_write(
     // The outfmt 0 descriptions and headings are made from the subjects' title bytes
     // (`report::defline::generate_defline`), by subject index.
     let subject_titles = SubjectTitles::Records(report.subjects.records());
-    // The records that the pairwise report and the query-anchored formats (outfmt 0 to 4) write
-    // in the places of the reported sequences whose Bioseq NCBI's scope finds as a query (line
-    // RG item X7-3, `report_write::found_records`).
-    let found_list = if output_formats.iter().any(|format| format.is_pairwise()) {
-        report_write::found_records(report, &hit_lists)
-    } else {
-        Vec::new()
-    };
-    let found_records = crate::report::pairwise::FoundRecords::new(&found_list);
     // The pairwise formats (outfmt 0 to 4) refuse before any format of the call is written, each
     // format alone (`FormatRefusal`): it fails the call, or that format alone.
     report_write::refuse_pairwise_reports(
@@ -6327,7 +6278,7 @@ fn post_process_hits_and_write(
         subject_titles,
         // The check reads the hits' segments only, not the rows' masks of `-html`'s spans.
         &|queries| rows_of(queries, None),
-        (rows.as_ref(), found_records),
+        rows.as_ref(),
     )?;
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
@@ -6486,7 +6437,6 @@ fn post_process_hits_and_write(
                             rows: rows
                                 .as_ref()
                                 .expect("the rows' inputs are made for outfmt 0 to 4"),
-                            found: found_records,
                             hit_lists: &hit_lists,
                         }
                     });
@@ -6508,8 +6458,8 @@ fn post_process_hits_and_write(
                             sequences as &dyn crate::report::query_anchored::ReportSequences
                         }),
                         masks,
-                        report.database_loads,
-                        found_records,
+                        &crate::report::db_subject::HitLoads::default(),
+                        Default::default(),
                     )
                     // A subject whose load throws may end the run there
                     // (`x_pairwise_par::alignment_end`).
@@ -6552,7 +6502,7 @@ fn post_process_hits_and_write(
                         placements: &report.ranges.queries.placements,
                     },
                     subjects,
-                    (report.ranges.subjects.placements, &report.subject_kept),
+                    report.ranges.subjects.placements,
                     &mut writer,
                     format_warnings
                         .as_mut()
@@ -6570,7 +6520,6 @@ fn post_process_hits_and_write(
                     batches: call_batches(report, query_lengths, unsearched),
                     subjects,
                     subject_placements: report.ranges.subjects.placements,
-                    subject_kept: &report.subject_kept,
                     hit_lists: &hit_lists,
                 };
                 archive::write_blastn_archives(
@@ -6605,16 +6554,7 @@ fn post_process_hits_and_write(
                     &mut writer,
                     format_warnings.as_mut(),
                 )?;
-            } else if let Some(spec) = output_format.tabular_spec().or_else(|| {
-                // A run whose reported sequences the scope finds as queries writes the default
-                // 6 and 7 with the shared writer too, which takes such a row's values from the
-                // query's Bioseq (`TabularSubjects::values_for`).
-                report.database_seen.any().then(|| {
-                    crate::report::tabular::TabularSpec::std(
-                        output_format == BlastnOutputFormat::TabularWithComments,
-                    )
-                })
-            }) {
+            } else if let Some(spec) = output_format.tabular_spec() {
                 // The tabular reports with a field list or a delimiter, and outfmt 10 and 20
                 // (`algorithm::blastn::tabular`); never the default 6 and 7 below.
                 write_custom_tabular(
@@ -6645,7 +6585,7 @@ fn post_process_hits_and_write(
                     &mut writer,
                     query_ids,
                     &subject_ids,
-                    report.database_loads,
+                    &crate::report::db_subject::HitLoads::default(),
                     output_format,
                     query_titles,
                     subject_title,
@@ -6762,12 +6702,7 @@ fn write_custom_tabular(
                 Vec::new()
             },
             if needs.taxonomy {
-                database.tabular_taxonomy(
-                    ordinals,
-                    report.database_parsed,
-                    hit_lists,
-                    report.database_loads,
-                )?
+                database.tabular_taxonomy(ordinals, report.database_parsed, hit_lists)?
             } else {
                 Vec::new()
             },
@@ -6781,6 +6716,8 @@ fn write_custom_tabular(
             .subject_taxdb
             .map(|taxdb| taxdb.report_names(Some(report.app.ncbi_name()))),
     };
+    // Each subject is its own at each report.
+    let every_loaded = crate::report::db_subject::HitLoads::default();
     let subjects = match (report.database_ordinals, report.database_reader) {
         (Some(ordinals), Some(reader)) => TabularSubjects::Database {
             ids: subject_ids,
@@ -6791,17 +6728,15 @@ fn write_custom_tabular(
             sources: report.database_sources,
             lengths: &lengths,
             taxonomy: &taxonomy,
-            loads: report.database_loads,
-            seen: report.database_seen,
+            loads: &every_loaded,
+            seen: Default::default(),
         },
         _ => TabularSubjects::Records {
             ids: subject_ids,
             length: &record_length,
             parsed: report.database_parsed,
             records: report.subjects.records(),
-            // The `-subject` records that the scope finds as a query (line RG-XT item X7-6),
-            // numbered by subject index; none in an ordinary run.
-            seen: report.database_seen,
+            seen: Default::default(),
         },
     };
     // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also
@@ -11131,14 +11066,9 @@ fn run_in_pool(
                 // stream's other refusals of a batch's reported subjects; without it every
                 // report is written after the loop, so the refusal comes before any report.
                 let format = database::prefetch_format(&output_formats);
-                let read = database::batches_prefetch(
-                    format,
-                    &batch_hit_lists,
-                    0,
-                    &[],
-                    !args.ungapped,
-                )
-                .report_read(0, start);
+                let read =
+                    database::batches_prefetch(format, &batch_hit_lists, 0, &[], !args.ungapped)
+                        .report_read(0, start);
                 let prefetch_queries =
                     crate::algorithm::common::database::PrefetchQueries::without_queries(
                         start, read.batch,
@@ -11987,17 +11917,10 @@ fn write_reports_untimed(
         results.repeat_hits.len(),
         query_records.len()
     );
-    // A subject set's subjects are all loaded (`database_loads`).
-    let every_loaded = crate::report::db_subject::HitLoads::default();
     let report_inputs = BlastnReportInputs {
         pairwise_subject_title: &subjects.shown.pairwise_name,
         query_reads: &query_reads,
         queries: query_records,
-        subject_kept: crate::report::serial::seqalign::subject_remap_kept_pairs(
-            query_records,
-            ranges.subjects.records.unwrap_or_default(),
-            ranges.subjects.placements,
-        ),
         query_records: crate::algorithm::blastn::pairwise::QueryRecords::new(
             query_records,
             ranges.queries,
@@ -12006,8 +11929,6 @@ fn write_reports_untimed(
         ),
         subjects: subject_letters,
         ranges,
-        subject_listing: subjects.listing,
-        found: subjects.found,
         query_masks: results.query_masks,
         archive_dust: if x_search_masks {
             archive::DustMasks {
@@ -12062,10 +11983,6 @@ fn write_reports_untimed(
         database_sources: reported
             .as_ref()
             .map_or(&[][..], |reported| reported.sources.as_slice()),
-        database_loads: reported
-            .as_ref()
-            .map_or(&every_loaded, |reported| &reported.loads),
-        database_seen: subjects.seen.numbered_from(written.queries),
         epilog,
         stops: !epilog && !written.continues,
         show_gis: args.show_gis,

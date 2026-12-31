@@ -16,7 +16,7 @@ use super::pairwise::shown_query_masks;
 use super::scoring::ContextKarlin;
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::{KeptSearched, Placements};
+use crate::blastinput::seq_range::Placements;
 use crate::blastinput::value_parsers::{parse_dust_filtering, DustSpec};
 use crate::report::archive::masks::{Frame, MaskEntry};
 use crate::report::archive::options::{Filter, OptionInputs};
@@ -171,12 +171,6 @@ pub(crate) struct CallBatches<'a> {
     pub query_placements: &'a Placements,
     /// `-subject`: every subject record, whole (the Bioseqs of the request).
     pub subject_records: Option<&'a [FastaRecord]>,
-    /// The record that the archive lists in each subject record's place (the run's
-    /// `db_subject::archive_listed`).
-    pub subject_listing: &'a crate::report::db_subject::ArchiveListing,
-    /// The queries whose Bioseqs the archive writes in the places of the `-subject` records that
-    /// NCBI's scope finds as them (line RG-XT item X7-6c); none in an ordinary run.
-    pub found: crate::report::archive::requests::FoundQueries<'a>,
     pub query_masks: &'a [Vec<MaskedInterval>],
     /// The masks from which the archive writes each query's `LCaseMask` (plus strand, in the
     /// searched letters): its DUST masks, with `-window_masker_db` (`window_masker`) the
@@ -292,9 +286,6 @@ pub(crate) struct ArchiveCall<'a> {
     /// The subject names of the Seq-aligns.
     pub subjects: SubjectNames<'a>,
     pub subject_placements: &'a Placements,
-    /// The pairs whose Seq-aligns `-subject_loc`'s remap keeps at the searched coordinates
-    /// (`Placements::remap_offset`, line WUX item D-59-3).
-    pub subject_kept: &'a KeptSearched,
     pub hit_lists: &'a [Option<BlastnHitList>],
 }
 
@@ -319,7 +310,6 @@ struct BlastnAligns<'a> {
     queries: QueryNames<'a>,
     subjects: SubjectNames<'a>,
     subject_placements: &'a Placements,
-    subject_kept: &'a KeptSearched,
     hit_lists: &'a [Option<BlastnHitList>],
     /// The index of the batch's first query in the call.
     first: usize,
@@ -343,7 +333,7 @@ impl<'a> AlignSource for BlastnAligns<'a> {
                 hit_list,
                 self.first + offset,
                 &self.subjects,
-                (self.subject_placements, self.subject_kept),
+                self.subject_placements,
                 &mut subject_records,
                 &mut hsp_records,
             );
@@ -481,9 +471,7 @@ pub(crate) fn for_each_batch(
         call.spans
     };
     // The request without `LCaseMask` parameters: the archive writes its own (above).
-    let requests = call
-        .found
-        .requests(requests(call.subject_records, false).with_listing(call.subject_listing));
+    let requests = requests(call.subject_records, false);
     for span in spans.iter().cloned() {
         if span.is_empty() {
             continue;
@@ -612,7 +600,6 @@ pub(crate) fn write_blastn_archives(
             },
             subjects: call.subjects,
             subject_placements: call.subject_placements,
-            subject_kept: call.subject_kept,
             hit_lists: &call.hit_lists[span.clone()],
             first: span.start,
         };

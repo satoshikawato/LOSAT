@@ -9761,6 +9761,9 @@ Scheduling (each value computed by one thread with the original function; order 
   not sparse, x0.998-1.001. The vector forms on aarch64 (2026-12-31): Linux arm64 runners, one core, wall against the tree
   before them (c025eab275), reports equal (Neoverse-N2; V3 in brackets where it ran): a 300-nt query x the four proteomes
   x0.94, 1.5 kb x0.93 (x0.89), 10 kb x0.95-0.96 (max RSS x1.02, with `=0` too).
+  The vector forms on WebAssembly (2026-12-31; as measured for `LOSAT_X_TBNSCANBYTE`), pieces of E. coli MG1655 x
+  SwissProt `-db`, reports equal: 300 nt (a sparse table) x0.992, 600 nt x0.867, 1 kb x0.889, 2.1 kb x0.900; with `=3`
+  x0.998-1.001. A 10-kb query takes the fused loop there and does not reach the switch.
   Probe: `exp/a7-probe` bf65e9ba (v4-A s7, `DESIGN_A7.md`).
 - `LOSAT_X_BXHITBF=1` (BLASTX, speed; in the strict set from the pull request that added it, 2026-10-20; `=0`
   turns it off) the direct seed loop (`blastx/x_seed_scan.rs`, exactness argument in its

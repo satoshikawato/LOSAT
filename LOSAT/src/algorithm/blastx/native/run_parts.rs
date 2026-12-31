@@ -410,7 +410,7 @@ impl ArchiveBatch<'_> {
                         options.gapped,
                         // The archive reads no title besides the Seq-aligns' (no prefetch;
                         // RPSTBLASTN still stays `Reports`).
-                        (ReportedAsks::of_archive(options), None),
+                        ReportedAsks::of_archive(options),
                         (&mut *diagnostics, Some(handle), &mut |read, diagnostics| {
                             read.write(diagnostics, Some(handle))
                         }),
@@ -427,41 +427,13 @@ impl ArchiveBatch<'_> {
                             false,
                             false,
                             false,
-                            crate::algorithm::common::database::JoinedHits::default(),
                             false,
                             crate::report::tabular::PrintedIds::default(),
                             false,
-                            crate::report::db_subject::ReportRead {
-                                one_by_one: false,
-                                batch: Some(queries_before),
-                                prefetch_fails: false,
-                            },
                             (usize::MAX, false),
-                            (crate::report::db_subject::FormatThrow::Unread, None),
-                            // The archive writes no table.
-                            crate::algorithm::common::database::HolderTables::default(),
-                            &crate::algorithm::common::database::PrefetchQueries::new(
-                                0,
-                                Some(queries_before),
-                                &crate::seqid::relation::QueryIndex::default,
-                            ),
                         )
                         .map_err(reported_error)?,
                     };
-                    if let Some(scopes) = query_scopes.borrow().as_ref() {
-                        reported.refuse_ids_of_queries(
-                            results,
-                            options.gapped,
-                            // NCBI cuts no list of the archive.
-                            (usize::MAX, true),
-                            (
-                                queries_before,
-                                &crate::blastinput::query_batch::BatchQueries::Shown(scopes),
-                            ),
-                            &crate::report::query_bioseq::SeenRun::refused(),
-                            options.app.name(),
-                        )?;
-                    }
                     (
                         seqalign::SeqalignSubjects::database(&reported, &pairwise.definition),
                         reported.records(),

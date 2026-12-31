@@ -994,10 +994,6 @@ fn write_run(
         .iter()
         .map(super::report::FoundFormat::of)
         .collect();
-    // NCBI's scope of the query records at each batch's prefetch (`native::BatchScopes`; under
-    // `-parse_deflines` the run's scopes, `QueryScopes::at_prefetch`).
-    let batch_scopes =
-        super::native::BatchScopes::new(xml, database.as_ref().map(|run| run.database));
     let mut render = |diagnostics: &mut dyn Write,
                       queries: &[FastaRecord],
                       results: &mut Vec<BatchResults>,
@@ -1026,7 +1022,7 @@ fn write_run(
                 search_subjects,
                 results,
                 search_options.gapped,
-                batch_scopes.at_loads(asks, queries, &query_scopes.borrow(), queries_before),
+                asks,
                 (&mut *diagnostics, archive, &mut |read, diagnostics| {
                     let refused = refusals.iter().map(|refusal| refusal.refused());
                     let formats = written_formats(resolved, refused);
@@ -1054,22 +1050,16 @@ fn write_run(
         // A database: the batch's reported sequences, and its hit lists named by their ranks. The
         // posts of the batch's prefetch are written after it, whether it stops or not: which
         // formats write them is known once the batch's checks have refused theirs.
-        let scope = || batch_scopes.of_batch(queries);
         let mut prefetch_posts = Vec::new();
         let batch = match database {
             Some(run) => reported_batch(
                 run.database,
                 search_subjects,
                 titles,
-                (search_options, &found_formats, &mut *refusals),
+                search_options,
                 asks,
                 results,
-                (queries, queries_before, Some(query_records.len())),
-                query_scopes
-                    .borrow()
-                    .as_ref()
-                    .map(|scopes| scopes.numbered_from(queries_before)),
-                &scope,
+                queries_before,
                 &mut prefetch_posts,
             )
             .map(Some),
@@ -1092,7 +1082,6 @@ fn write_run(
             }
         }
         let mut reported = batch?;
-        batch_scopes.reported(queries);
         // `-subject`: the reported pairs whose record the scope finds as a query, which the
         // reports of every format of the call write, else LOSAT's refusal, each format as alone
         // (`native::check_subject_finds`, with the search's options). The archive's finds are

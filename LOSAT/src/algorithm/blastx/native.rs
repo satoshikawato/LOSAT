@@ -848,8 +848,6 @@ fn run_inner(
     .with_held(held.as_ref())
     .with_earlier_records(earlier, query_stream.around)
     .with_subject_finds(id_scope.as_deref(), subject_records.as_ref(), &run_refusals);
-    // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
-    let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
     let asks = ReportedAsks::of(&options);
     let render_batch = |writer: &mut crate::cli::NcbiOstream<'static>,
                         diagnostics: &mut dyn Write,
@@ -967,7 +965,7 @@ fn run_inner(
                 search_subjects,
                 results,
                 options.gapped,
-                batch_scopes.at_loads(asks, queries, &query_scopes.borrow(), queries_before),
+                asks,
                 (&mut posts, None, &mut |read, posts| read.write(posts, None)),
             )
             .inspect_err(drop_held)?,
@@ -981,28 +979,17 @@ fn run_inner(
         let stops = stops_after == Some(queries_before + queries.len());
         match (&database, &pairwise_database) {
             (Some(database), Some(pairwise)) => {
-                let scope = || batch_scopes.of_batch(queries);
                 let reported = reported_batch(
                     database,
                     search_subjects,
                     titles,
-                    (
-                        &options,
-                        &[super::report::FoundFormat::of(&options)],
-                        &mut [crate::api::local_blast::FormatRefusal::FailsCall][..],
-                    ),
+                    &options,
                     asks,
                     results,
-                    (queries, queries_before, scanned_queries),
-                    query_scopes
-                        .borrow()
-                        .as_ref()
-                        .map(|scopes| scopes.numbered_from(queries_before)),
-                    &scope,
+                    queries_before,
                     &mut posts,
                 )
                 .inspect_err(drop_held)?;
-                batch_scopes.reported(queries);
                 report::render_queries(
                     writer,
                     diagnostics,
@@ -1486,7 +1473,7 @@ pub(super) fn batch_titles(
     search_subjects: Subjects<'_>,
     results: &mut [BatchResults],
     gapped: bool,
-    (asks, scope): (ReportedAsks, Option<BatchScope<'_>>),
+    asks: ReportedAsks,
     (diagnostics, archive, write_read): (
         &mut dyn Write,
         Option<&crate::report::archive::ArchiveHandle>,
@@ -1549,15 +1536,8 @@ pub(super) fn batch_titles(
             return Err(reported_error(error));
         }
     };
-    let queries_of = || {
-        scope.map_or_else(Default::default, |(scopes, queries, finds)| {
-            scopes.queries_of(queries, finds)
-        })
-    };
-    let named = scope.is_some_and(|(_, queries, _)| BatchScopes::named(queries));
-    let scope = crate::algorithm::common::database::LoadScope::new(named, &queries_of);
     database
-        .batch_title_posts(aligned, utf8_posted, (asks.titles, &titles), &scope)?
+        .batch_title_posts(aligned, utf8_posted, asks.titles, &titles.subjects)?
         .write(diagnostics, archive)?;
     // RPSTBLASTN's lists of several volumes are cut below by the number of their Seq-aligns'
     // subjects (`BatchResults::cut_lists`): those without one leave after the reads of their ids.
@@ -1852,45 +1832,6 @@ impl BatchPrefetch {
         self.off || self.fails
     }
 
-    /// How the batch's reports read its subjects (`ReportedSubjects::for_batch`, for the walk of
-    /// their loads and their reads' texts): one by one where the prefetch is off, throws at an
-    /// unranged row before it loads anything (`fails`), or fails at a subject of `titles` whose
-    /// lookup throws on the id (`ReportRead::prefetch_fails`: after the subjects that it may have
-    /// loaded); the answer of `common::database::BatchPrefetch` (the one producer, of the batch
-    /// alone; review 1 of line DBID pf7, M2), in the scope of the batch of `queries` (numbered
-    /// `batch`, its first query in the run): a subject that it finds as a query is not looked up.
-    pub(super) fn report_read(
-        &self,
-        titles: &super::database::BatchTitles,
-        batch: usize,
-        queries: &crate::algorithm::common::database::PrefetchQueries<'_>,
-    ) -> crate::report::db_subject::ReportRead {
-        if self.fails {
-            return crate::report::db_subject::ReportRead {
-                one_by_one: true,
-                batch: queries.batch,
-                prefetch_fails: false,
-            };
-        }
-        crate::algorithm::common::database::BatchPrefetch::of(
-            self.format,
-            1,
-            0,
-            &[],
-            |_| self.seq_aligns,
-            |_| {
-                crate::algorithm::common::database::BatchPrefetch::prefetch_fails_in(
-                    titles
-                        .parsed_subjects()
-                        .map(|(ordinal, subject)| (ordinal, Some(subject))),
-                    std::convert::identity,
-                    queries,
-                )
-            },
-        )
-        .report_read(0, batch)
-    }
-
     /// What NCBI's BLAST database data loader loaded for the batch, the run's record
     /// (`ReportedSubjects::note_loaded`): `common::database::batch_loads` of its Seq-aligns (every
     /// subject of its Seq-aligns where its prefetch is on, else what the first format's rows read,
@@ -1907,122 +1848,6 @@ impl BatchPrefetch {
         } else {
             crate::algorithm::common::database::batch_loads(self.format, self.seq_aligns, rows)
         }
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313 (cited at
-// `common::database::stop_lookup_unsure`: the formatter keeps its scope after a batch in outfmt
-// 5 only)
-/// NCBI's scope of the query records at the prefetch of each query batch of a BLASTX run
-/// (`common::database::PrefetchQueries`) with generated ids, whose reader drops each batch once it
-/// is reported: the batch's records (those that the `-query_loc` range skipped included,
-/// `input::shown_ids`; `query_batch::index_of_shown`), and in outfmt 5, whose scope the formatter
-/// keeps, those of the batches before, which the run keeps as they are reported (`reported`)
-/// against a database whose prefetch can stop (`BlastxDatabase::prefetch_can_stop`, asked at the
-/// first batch reported; review 3 of line DBID loadord, M1) or where a lookup gave another
-/// sequence. Under `-parse_deflines` nothing is
-/// kept here: the run's scopes answer (`query_batch::QueryScopes::at_prefetch`). `of_batch`, the
-/// records of one batch, would answer there only for a library call of one batch whose scopes hold
-/// no ids (`QueryScopes::with_batch_scope`), which no run reaches: such a call has no database
-/// (`api::batches`' `run_scopes`), and only a database search asks a prefetch's scope.
-pub(super) struct BatchScopes<'a> {
-    /// The run's database where its reports include outfmt 5.
-    database: Option<&'a BlastxDatabase>,
-    before: std::cell::RefCell<Option<crate::seqid::relation::QueryIndex>>,
-    /// Whether the run keeps the records of the batches before (`reported`), asked once.
-    keeps: std::cell::OnceCell<bool>,
-}
-
-/// The scope of a batch as the loads of its titles ask it (`BatchScopes::queries_of`): the run's
-/// scopes, the batch's records, and under `-parse_deflines` its queries in the run's scopes.
-pub(super) type BatchScope<'s> = (
-    &'s BatchScopes<'s>,
-    &'s [FastaRecord],
-    Option<crate::seqid::relation::FindsAtPrefetch<'s>>,
-);
-
-impl<'a> BatchScopes<'a> {
-    /// The scopes of a run whose reports include outfmt 5 (`xml`) against `database` (none with
-    /// `-subject`).
-    pub(super) fn new(xml: bool, database: Option<&'a BlastxDatabase>) -> Self {
-        Self {
-            database: database.filter(|database| xml && database.parsed_seqids()),
-            before: Default::default(),
-            keeps: Default::default(),
-        }
-    }
-
-    /// The scope at the prefetch of the batch of the records `queries`.
-    pub(super) fn of_batch(&self, queries: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
-        let mut scope = Self::batch_alone(queries);
-        if let Some(before) = self.before.borrow().as_ref() {
-            scope.extend(before);
-        }
-        scope
-    }
-
-    /// The records `queries` alone.
-    fn batch_alone(queries: &[FastaRecord]) -> crate::seqid::relation::QueryIndex {
-        crate::blastinput::query_batch::index_of_shown(super::input::shown_ids(queries))
-    }
-
-    /// The scope of the batch of the records `queries`, the run's queries from `first` on, for the
-    /// loads of its titles (`batch_titles`, beside `asks`); `run`: the run's scopes, the batch
-    /// among them.
-    pub(super) fn at_loads<'s>(
-        &'s self,
-        asks: ReportedAsks,
-        queries: &'s [FastaRecord],
-        run: &'s Option<crate::blastinput::query_batch::QueryScopes>,
-        first: usize,
-    ) -> (ReportedAsks, Option<BatchScope<'s>>) {
-        let finds = run.as_ref().and_then(|scopes| scopes.at_prefetch(first));
-        (asks, Some((self, queries, finds)))
-    }
-
-    /// The scope of the batch of the records `queries` as its loads ask it: under
-    /// `-parse_deflines` what the run's scopes hold (`finds`, `QueryScopes::at_prefetch`), else
-    /// [`BatchScopes::of_batch`], whose batches before are not copied.
-    fn queries_of<'q>(
-        &'q self,
-        queries: &[FastaRecord],
-        finds: Option<crate::seqid::relation::FindsAtPrefetch<'q>>,
-    ) -> crate::blastinput::query_batch::ScopeQueries<'q> {
-        use crate::blastinput::query_batch::ScopeQueries;
-        if let Some(finds) = finds {
-            return ScopeQueries::of_finds(finds);
-        }
-        let before = std::cell::Ref::filter_map(self.before.borrow(), Option::as_ref).ok();
-        ScopeQueries::of_batch(Self::batch_alone(queries)).and(before)
-    }
-
-    /// Whether NCBI's scope holds the records `queries` by their own ids (`-parse_deflines`;
-    /// `query_batch::index_of_shown`'s test, of the first record).
-    fn named(queries: &[FastaRecord]) -> bool {
-        queries
-            .first()
-            .is_some_and(|record| record.believed().is_some())
-    }
-
-    /// The batch of the records `queries` was reported: in outfmt 5 its generated ids stay in the
-    /// scope of the batches after it, where a prefetch of the run can stop or the loads of its
-    /// batches ask the scope (`common::database::LoadScope`). The run's scopes keep the ids of
-    /// `-parse_deflines`.
-    pub(super) fn reported(&self, queries: &[FastaRecord]) {
-        let Some(database) = self.database else {
-            return;
-        };
-        if Self::named(queries)
-            || !database.db.other_given()
-                && !*self.keeps.get_or_init(|| database.prefetch_can_stop())
-        {
-            return;
-        }
-        let batch = Self::batch_alone(queries);
-        let mut before = self.before.borrow_mut();
-        let before = before.get_or_insert_with(Default::default);
-        before.extend(&batch);
-        before.settle();
     }
 }
 
@@ -2066,20 +1891,14 @@ fn xml_report_cut(
     })
 }
 
-pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
+pub(super) fn reported_batch(
     database: &BlastxDatabase,
     search_subjects: Subjects<'_>,
     titles: Option<super::database::BatchTitles>,
-    (options, formats, refusals): (
-        &super::args::ResolvedOptions,
-        &[super::report::FoundFormat],
-        &mut R,
-    ),
+    options: &super::args::ResolvedOptions,
     asks: ReportedAsks,
     results: &mut [BatchResults],
-    (queries, queries_before, run_queries): (&[FastaRecord], usize, Option<usize>),
-    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
-    batch_scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    queries_before: usize,
     prefetch_posts: &mut dyn Write,
 ) -> Result<ReportedSubjects> {
     use super::x_timing::Run as XRun;
@@ -2095,25 +1914,6 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     // alike: a format reads by the other answer only where it prefetches nothing.
     let loads_format = asks.loads.unwrap_or_else(|| LoadsFormat::of(options));
     let loads_prefetch = prefetch.in_format(loads_format.prefetch, results, options.gapped);
-    // Outfmt 5 keeps one scope over the run's batches, another format one for each.
-    let throw = asks.throw.over_batches(
-        queries_before > 0 || run_queries != Some(queries.len()),
-        asks.scopes_apart,
-    );
-    let prefetch_queries = &crate::algorithm::common::database::PrefetchQueries::new(
-        0,
-        Some(queries_before),
-        batch_scope,
-    )
-    .shown_by(query_scopes.and_then(|scopes| scopes.at_prefetch()));
-    // A later format's prefetch that stops its run alone here (`ReportedAsks::later`).
-    if let Some(later) = asks.later {
-        let later = prefetch.in_format(later, results, options.gapped);
-        if !later.loads_one_by_one() {
-            titles.refuse_later_stop(database, results, options.gapped, prefetch_queries)?;
-        }
-    }
-    let read = loads_prefetch.report_read(&titles, queries_before, prefetch_queries);
     let x_t = super::x_timing::lap();
     let reported = ReportedSubjects::for_batch(
         database,
@@ -2126,19 +1926,10 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         asks.pairwise.is_some(),
         asks.structured,
         asks.taxids,
-        asks.joined,
         asks.taxonomy,
         asks.words,
         asks.prefetched && !loads_prefetch.loads_one_by_one(),
-        read,
         (options.shown_lists(), asks.every_list),
-        (
-            throw,
-            // The pairwise report reads the subjects that it shows as its writer reads them.
-            asks.pairwise,
-        ),
-        asks.holder_tables,
-        prefetch_queries,
     );
     super::x_timing::run(XRun::Titles, x_t);
     let mut reported = reported.map_err(reported_error)?;
@@ -2147,93 +1938,6 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     if let Some(mask) = options.db_mask.as_ref().filter(|_| asks.pairwise.is_some()) {
         reported.read_db_masks(database, mask.id)?;
     }
-    // The check of line RG item X7: under `-parse_deflines` the run's scopes; else the generated
-    // ids of the reader batch's records, in outfmt 5, whose scope the formatter keeps, those of
-    // the run's queries (`run_queries`: the batches before and after this one, which the reader
-    // has not read yet; every `Query_N` where the caller has not counted them). A generated id's
-    // refusal is held until after the batch's prefetch (`BatchQueries::held`). Only for a batch
-    // that reports a sequence with parsed Seq-ids (`ReportedSubjects::parsed`). Each format of
-    // the run (`formats`, 1:1 with `refusals`) is judged as its command line alone
-    // (`query_bioseq::per_format`, line RG item X7-2h): a library call's formats are not those of
-    // the search's options alone.
-    let found_refusal = if reported.parsed().is_empty() {
-        None
-    } else {
-        let first = query_scopes.map_or(queries_before, |scopes| scopes.first());
-        let record = |query: usize| {
-            let record = queries.get(query.checked_sub(first)?)?;
-            Some(crate::report::query_bioseq::QueryRecordRef {
-                believed: Some(record.believed()?),
-                local_id: &record.internal_id,
-                title: &record.title,
-                length: record.sequence.len(),
-                letters: &record.sequence,
-                source: None,
-            })
-        };
-        let writers = super::report::found_writers(formats);
-        let ranged = options.query_range.is_some();
-        // The records that the range skips in the scope of the span that starts at this batch.
-        let skipped = |span_first: usize| {
-            if ranged {
-                skipped_records(queries, span_first == first)
-            } else {
-                crate::report::query_bioseq::no_skipped(span_first)
-            }
-        };
-        let known = first..match query_scopes {
-            Some(scopes) if scopes.run().span_of(first).end != usize::MAX => first + queries.len(),
-            _ => usize::MAX,
-        };
-        // The batch's generated ids as its prefetch makes them (`BatchScopes::of_batch`, one
-        // producer). The later batches' generated ids where a format of the call keeps the run's
-        // scope (outfmt 5), as BLASTN's and TBLASTN's scope of the call's formats; a walk of the
-        // formats that keep one batch's does not find them (`query_bioseq::check`, review RV2H-1
-        // F1).
-        let queries = crate::blastinput::query_batch::BatchQueries::of(
-            query_scopes.map(|scopes| scopes.run()),
-            batch_scope,
-            writers
-                .keeps_run_scope()
-                .then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
-            queries_before..queries_before + queries.len(),
-        );
-        // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
-        let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
-                    _: crate::report::query_bioseq::FormatWalk|
-         -> Result<()> {
-            let run = crate::report::query_bioseq::SeenRun {
-                can_show: !ranged && !database.loads_write_texts(),
-                known: known.clone(),
-                record: &record,
-                skipped: &skipped,
-                protein: false,
-                writers: Some(writers),
-                shown: Default::default(),
-                taxdb: database.taxdb_found(),
-                // Its walk loads a found sequence, of which NCBI loads nothing: LOSAT's refusal
-                // stays where that load writes a text (`check`, line RG item X7-3).
-                loads_found: true,
-                load_texts: database.loads_write_texts(),
-                // A nucleotide query is never compared with the protein sequence.
-                found: crate::report::query_bioseq::NOT_COMPARED,
-                other_batches: None,
-            };
-            reported.refuse_ids_of_queries(
-                results,
-                options.gapped,
-                (options.shown_lists(), asks.every_list),
-                (first, &queries),
-                &run,
-                options.app.name(),
-            )
-        };
-        // A refusal of the call is held as the union's was; a format that fails alone
-        // (`FailsAlone`) is dropped at once. A call whose formats have then all failed alone at a
-        // `-parse_deflines` check ends here, before the batch's prefetch (`BatchQueries::held`).
-        let checked = crate::report::query_bioseq::per_format(&writers, &mut *refusals, walk);
-        queries.held(checked, &*refusals)?
-    };
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-291
     // Before the reports of a batch NCBI fetches every subject that the batch
     // reports, and with `taxdb.bti` on the search path the taxonomy database
@@ -2253,33 +1957,26 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     // Outfmt 10 and 20 read the subjects as 6 and 7 do; the rows' own
     // lookups of the taxonomy names come with the rows (`tabular`).
     let prefetch_format = options.prefetch_format();
-    let mut reported = reported;
     if prefetch.fails {
         prefetch_posts.write_all(&database.prefetch_warning(options.app_name()))?;
     }
-    // Where the prefetch fails at a subject with parsed Seq-ids, NCBI writes its warning after
-    // the taxonomy texts (`ReportedSubjects::batch_prefetch`), with or without `taxdb.bti`.
     let taxdb_found = database.taxdb_found();
     let prefetches =
         prefetches_subjects(Some(prefetch_format)) && (taxdb_found || database.parsed_seqids());
     if prefetches && !unfetched {
-        // A lookup that fails on a file stops the run here, after the reports of the batches
-        // before and this batch's reader messages (`shared::batch_prefetch`).
         let messages = reported
             .batch_prefetch(
                 database,
                 results,
                 options.gapped,
-                &prefetch_queries
-                    .where_reports_unchanged_by_load_throws(!asks.changed_by_load_throws),
+                &crate::algorithm::common::database::PrefetchQueries::without_queries(
+                    0,
+                    Some(queries_before),
+                )
+                .where_reports_unchanged_by_load_throws(!asks.changed_by_load_throws),
             )
             .map_err(reported_error)?;
         messages.write(prefetch_posts, None)?;
-    }
-    // The held refusal of a sequence found by a generated id (above), after the prefetch's error
-    // or refusal and its posts, before the batch's reports and their reads.
-    if let Some(refusal) = found_refusal {
-        return Err(refusal);
     }
     if prefetches {
         // Where the batch's reports load the subjects one by one (`read`, the one answer: the
@@ -2289,7 +1986,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         // (`TabularSpec::subject_fetch`): the texts of the reads of the loads that a failed
         // prefetch did not make. Without `taxdb.bti` the reports' fetches look nothing up nor,
         // but where a lookup reads a UTF8String header (`load_read_texts`), post a warning.
-        if read.one_by_one && (taxdb_found || database.db.scope_utf8_seen()) {
+        if loads_prefetch.loads_one_by_one() && (taxdb_found || database.db.scope_utf8_seen()) {
             let rows = options
                 .tabular
                 .map_or(crate::report::tabular::SubjectFetch::Every, |spec| {
@@ -2315,7 +2012,6 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
             // reads them.
             let pairwise = options.pairwise_reading();
             let joins_copies = first_report.is_some_and(ReportFormat::joins_adjacent_copies);
-            let ends_on_throw = throw.ends_on_throw();
             reported.fetch_by_query(
                 database,
                 results,
@@ -2328,7 +2024,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                     options.shown_lists(),
                     options.outfmt == 18,
                     joins_copies,
-                    ends_on_throw,
+                    false,
                 ),
             )?;
             if options.outfmt == 5 {
@@ -2339,21 +2035,6 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
     // The XML2 and JSON formats: the taxonomy of the `Hit`s, after the batch's prefetch or its
     // reports' reads (`ReportedSubjects::read_taxonomy`).
     reported.read_taxonomy(database)?;
-    // The batch's prefetch (or its reports' reads one by one) did not stop: the run's record of
-    // what NCBI's data loader loaded for it, for a later batch's stop
-    // (`ReportedSubjects::note_loaded`, `BatchPrefetch::loads`): the subjects of its Seq-aligns
-    // where its prefetch read them, else those that the rows of the call's formats read
-    // (`LoadsFormat`), of the reports that NCBI writes (outfmt 5: not one that its XML stream cuts
-    // before its hits, which loads nothing; `XmlCuts`, review 6 of line DBID loadord, H2).
-    let loads = loads_prefetch.loads(loads_format.rows);
-    let xml_cut = |query: usize| xml_report_cut(query_scopes, queries, query);
-    reported.note_loaded(
-        (database, queries_before),
-        results,
-        options.gapped,
-        loads,
-        crate::algorithm::common::database::XmlCuts::of(loads_format.xml, &xml_cut),
-    );
     // The values of a custom tabular field list that reads more of the
     // definition lines than the default report (`sall*`) or the taxonomy
     // (`staxid`, `staxids`, the names), read before the batch's first byte so

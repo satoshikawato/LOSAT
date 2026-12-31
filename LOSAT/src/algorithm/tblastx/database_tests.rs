@@ -183,6 +183,33 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     std::fs::remove_dir_all(&cwd).unwrap();
 }
 
+// `lcl|777 ^A gi|777` (`nrefuse_v5` 0) has a Seq-id that NCBI's lookup gives no sequence for, and
+// NCBI BLAST+ 2.17.0 asks for its length at an alignment of the query's minus strand with its plus
+// strand (blast_aux.cpp:1111-1141): it writes `Error pre-fetching sequence data`. TBLASTX reads the
+// hit's own record and has nothing to warn of (BLASTN, which still looks the id up, writes the line:
+// `common::database`'s test of the same database).
+#[test]
+fn the_prefetch_warns_of_no_hit_that_a_lookup_by_id_does_not_find() {
+    let cwd = crate::utils::test_dir::temp_dir();
+    let database = open_with_taxdb("ids/nrefuse_v5", None, &cwd);
+    let mut minus = hit_on(0);
+    minus.hit.query_frame = -1;
+    let ordered = [minus, hit_on(0)];
+    let mut titles = DatabaseTitles::new();
+    read_titles(
+        &database,
+        &ordered,
+        0,
+        Default::default(),
+        (&mut titles, &mut Default::default()),
+    )
+    .unwrap();
+    let scope = crate::seqid::relation::QueryIndex::default;
+    let queries = shared::PrefetchQueries::new(0, None, &scope);
+    let posts = batch_prefetch(&database, &ordered, &titles, &queries).unwrap();
+    assert_eq!(String::from_utf8(posts.text()).unwrap(), "");
+}
+
 // Review 2 of line DBID pfoff-3, L5: TBLASTX's model of what one query's pairwise report reads
 // (`pairwise_read_order` of the query's hits in report order) is the writer's group of the
 // rows that `report::pairwise_hits` makes of those hits (`x_pairwise_par::writer_reads`), for

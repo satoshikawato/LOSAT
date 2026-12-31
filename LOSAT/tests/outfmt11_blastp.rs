@@ -527,9 +527,9 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
     }
 }
 
-/// TBLASTX lists each hit's own record: `pir|AB12|` after `lcl|AB12|gb||AB12`, whose Seq-ids match.
-/// NCBI BLAST+ 2.17.0's archive (`na_tx_nq_ns1.out`) lists the second record in both places; where
-/// the first hit has the name `ZZ12`, which matches no other, NCBI lists that record as
+/// TBLASTX lists each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose Seq-ids match.
+/// NCBI BLAST+ 2.17.0's archive (`na_tx_nq_ns1.out`) lists the first record in both places; where
+/// the second one has the name `ZZ12`, which matches no other, NCBI lists it after the first as
 /// `tests/fasta/outfmt11/na_ns1.fna` holds it (2026-12-31), and nothing else of the archive differs.
 #[test]
 fn tblastx_lists_a_name_alone_record_as_itself() {
@@ -544,7 +544,8 @@ fn tblastx_lists_a_name_alone_record_as_itself() {
         ("title \"name rec\"", "title \"pir rec\""),
     ] {
         assert_eq!(want.matches(found).count(), 2, "{found}");
-        want = want.replacen(found, own, 1);
+        let second = want.rfind(found).unwrap();
+        want.replace_range(second..second + found.len(), own);
     }
     let query = input("na_nq.fna");
     let subject = input("na_ns1.fna");

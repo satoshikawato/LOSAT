@@ -7883,7 +7883,7 @@ impl<'a> NcbiTable<'a> {
                 "JHT00001.2" => &["gb|JHT00001.2|"],
                 "JHT00002.1" => &["gb|JHT00002.1|"],
                 "1ABC_A" => &["pdb|1ABC|A"],
-                "1ABC" => &["pdb|1ABC|"],
+                "1ABC" => &["pdb|1ABC| "],
                 _ => panic!("{}: {shown}", self.name),
             };
         }

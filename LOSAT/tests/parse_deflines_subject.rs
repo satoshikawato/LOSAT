@@ -190,12 +190,13 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
         assert!(stdout.contains("Query= q1"), "{program}");
         // NCBI's one hit: the two records' HSPs under one `>` heading in each program (probes of
         // review 3 of line DBID item s7v, `blastdb-ids-20261021/R/ad122/s7v/rv3b/work/probe/pds/`).
-        // TBLASTX: a hit for each record, under its own title.
+        // TBLASTX: a hit for each record, under its own title; of two equal hits NCBI writes the
+        // later record first (its run of `NP_000001 x` and `NP_000009.1 y`, 2026-12-31).
         let headings: Vec<&str> = (stdout.lines())
             .filter(|line| line.starts_with('>'))
             .collect();
         if program == "tblastx" {
-            assert_eq!(headings, [">NP_000001 x", ">NP_000001.1 y"], "{stdout}");
+            assert_eq!(headings, [">NP_000001.1 y", ">NP_000001 x"], "{stdout}");
         } else {
             assert_eq!(headings.len(), 1, "{program}: {stdout}");
         }
@@ -227,7 +228,7 @@ fn a_pair_with_an_untitled_subject_is_refused_where_a_report_makes_titles() {
             let headings: Vec<&str> = (stdout.lines())
                 .filter(|line| line.starts_with('>'))
                 .collect();
-            assert_eq!(headings, [">NP_000001 x", ">NP_000001.1 "], "{stdout}");
+            assert_eq!(headings, [">NP_000001.1 ", ">NP_000001 x"], "{stdout}");
         } else {
             assert_eq!(status, 1, "{program}: {stderr}");
             assert!(!stdout.contains("Query= "), "{program}: {stdout}");

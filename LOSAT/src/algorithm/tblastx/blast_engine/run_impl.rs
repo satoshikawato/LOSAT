@@ -4889,8 +4889,6 @@ fn run_batch_loop(
             // the batches before (`BatchReports::write_before_refusal`), as the refusals of the
             // titles above and XML2's lookups (`read_taxids`) do; one where NCBI crashes fails
             // the batch (below).
-            // Where the prefetch fails at a subject with parsed Seq-ids, NCBI writes its warning
-            // after those messages (`database::batch_prefetch`), with or without `taxdb.bti`.
             let taxdb_found = database.taxdb_found();
             // A lookup that fails on a file stops the run in the prefetch (`shared::batch_prefetch`),
             // and a load where NCBI crashes in the batch's loads (`shared::batch_loads_error`): after
@@ -4928,14 +4926,12 @@ fn run_batch_loop(
                     // is asked only there, in the batch that fetches: after the reports of the
                     // batches before (the end of this block, `prefetch_failed!`,
                     // `BatchReports::write_before_refusal`).
-                    // The reports load the batch's subjects one by one where its prefetch is off or
-                    // fails at a subject whose lookup throws on the id (the one answer,
-                    // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts,
-                    // then the texts of the reads of the loads that it did not make (review 1 of line
-                    // DBID pf7, H1). Its queries are the run's from `start`.
+                    // The reports load the batch's subjects one by one where its prefetch is off
+                    // (`shared::BatchPrefetch::loads_one_by_one`). Its queries are the run's from
+                    // `start`.
                     let batch_read = super::super::database::batches_prefetch(
                         prefetch_format,
-                        (ordered, &reports.titles.borrow()),
+                        ordered,
                         end - start,
                         &[],
                     )

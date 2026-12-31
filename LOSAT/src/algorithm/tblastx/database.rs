@@ -789,12 +789,14 @@ fn pairwise_scores(hsp: &TblastxHsp) -> crate::report::hit_sort::HspScores {
     crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1111-1141
 /// NCBI's prefetch of the query batch whose reported hits are `ordered` (in report order, by
 /// ordinal id) on standard error (`shared::batch_prefetch`): the taxonomy texts of
-/// [`prefetch_messages`], then the warning where the prefetch fails, at a subject whose lookup
-/// fails or one without a Bioseq with a Seq-align whose first Std-seg has a minus query frame
-/// and a plus subject frame (`CSeq_align::GetSeqStrand` reads the first segment): `ordered`
-/// holds each query's HSPs of a subject in one run, in the order of the Std-segs (`seqalign`).
+/// [`prefetch_messages`], and the warning `Error pre-fetching sequence data` where a file of the
+/// taxonomy database cannot be read. NCBI writes that warning also where its lookup of a hit's
+/// Seq-id throws or finds no sequence; every hit here is read by its place in the database
+/// (`shared::read_own_header`), so no sequence is missing and nothing is written of one.
 pub(crate) fn batch_prefetch(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
@@ -805,35 +807,13 @@ pub(crate) fn batch_prefetch(
         &database.db,
         &database.taxdb,
         std::iter::empty::<(usize, shared::PrefetchSubject<'_>)>(),
-        prefetch_subjects(ordered, titles),
+        ordered.iter().map(|hsp| {
+            let ordinal = hsp.hit.s_idx;
+            shared::PrefetchSubject::unflipped(ordinal, titled_parsed(titles, ordinal as usize))
+        }),
         database.program,
         queries,
     )
-}
-
-/// The sequences that the prefetch of the query batch whose reported hits are `ordered` reads
-/// ([`batch_prefetch`]).
-fn prefetch_subjects<'s>(
-    ordered: &'s [TblastxHsp],
-    titles: &'s DatabaseTitles,
-) -> impl Iterator<Item = shared::PrefetchSubject<'s>> + 's {
-    let mut previous = None;
-    ordered.iter().map(move |hsp| {
-        let ordinal = hsp.hit.s_idx;
-        let parsed = match titles.get(&ordinal) {
-            Some(ReportedHeader::Parsed(subject)) => Some(&**subject),
-            _ => None,
-        };
-        let run = (hsp.hit.q_idx, ordinal);
-        let first = previous.replace(run) != Some(run);
-        let flipped = first && hsp.hit.query_frame < 0 && hsp.subject_frame > 0;
-        shared::PrefetchSubject {
-            ordinal,
-            parsed,
-            flipped,
-            load: None,
-        }
-    })
 }
 
 /// The database sequences that the reports show, by rank (`reported_subjects`).
@@ -974,13 +954,12 @@ pub(crate) fn title_reads(
 /// Whether the batch of each query of the reported hits `ordered` (in report order, by query of
 /// `queries` queries, numbered from 0) of a run of the first format `format` prefetches
 /// (`shared::BatchPrefetch::of`): `spans` are the
-/// queries of each batch, whose Seq-aligns `seq_aligns_of` counts and whose prefetch fails where
-/// one of their subjects' lookup throws on the id (`titles`,
-/// `shared::BatchPrefetch::prefetch_fails_in`). The one producer of the prefetch that the reports'
+/// queries of each batch, whose Seq-aligns `seq_aligns_of` counts. No prefetch fails at a hit's
+/// Seq-id ([`batch_prefetch`]). The one producer of the prefetch that the reports'
 /// loads read (`reported_subjects`; `run_impl`'s reads of a batch, one batch with `spans` empty).
 pub(crate) fn batches_prefetch(
     format: shared::PrefetchFormat,
-    (ordered, titles): (&[TblastxHsp], &DatabaseTitles),
+    ordered: &[TblastxHsp],
     queries: usize,
     spans: &[std::ops::Range<usize>],
 ) -> shared::BatchPrefetch {
@@ -990,15 +969,7 @@ pub(crate) fn batches_prefetch(
         0,
         spans,
         |span| seq_aligns_of(query_hits(ordered, span)),
-        |span: std::ops::Range<usize>| {
-            shared::BatchPrefetch::prefetch_fails_in(
-                query_hits(ordered, span.clone())
-                    .iter()
-                    .map(|hsp| (hsp.hit.s_idx, titled_parsed(titles, hsp.hit.s_idx as usize))),
-                std::convert::identity,
-                &shared::PrefetchQueries::of_finds(Default::default(), span),
-            )
-        },
+        |_| false,
     )
 }
 
@@ -1114,7 +1085,7 @@ pub(crate) fn reported_subjects(
     let mut ordinals: Vec<u32> = ordered.iter().map(|hsp| hsp.hit.s_idx).collect();
     ordinals.sort_unstable();
     ordinals.dedup();
-    let prefetch = batches_prefetch(format, (ordered, titles), queries, spans);
+    let prefetch = batches_prefetch(format, ordered, queries, spans);
     // What the batches read of each subject (`prefetch`: a batch whose Seq-aligns outnumber a
     // positive `PRE_FETCH_SEQS_LIMIT` reads nothing of them before its reports, which read them
     // one by one; `shared::BatchReads::shown`).

@@ -38,7 +38,7 @@ outcome.diagnostics                     # what the command line writes to its st
 
 ## What it runs
 
-`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, and `blast_formatter` ([below](#database-and-masking-tools)). `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
+`pylosat.PROGRAMS` lists `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, and `psiblast`. Top-level functions run `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` ([below](#tools)). `deltablast`, `rpsblast`, `rpstblastn`, and `cleanup-blastdb-volumes.py` are [CLI-only](../installation.md).
 
 ## Options
 
@@ -114,9 +114,11 @@ for batch in batches:
 
 Searches release the GIL. Ctrl-C takes effect between query batches (`batches` and reportless `run`) or when `run` returns (with reports).
 
-## Database and masking tools
+## Tools
 
-`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, and `blast_formatter` take CLI words plus `input=` (text or bytes for stdin: in-memory FASTA databases, `blastdbcmd -entry_batch -`, in-memory masking, [`-outfmt 11` archive reformatting](#re-formatting-a-saved-archive)) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`). `makeblastdb` requires `-title` with stdin.
+`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, and `rpsbproc` take CLI words plus `input=` (text or bytes for stdin) and return `ToolOutput` (the tool's stdout as `.bytes` and `.text`, its stderr as `.diagnostics_bytes` and `.diagnostics`), matching the `losat` command.
+
+Use `input=` for in-memory FASTA databases (`makeblastdb` requires `-title` with stdin), `blastdbcmd -entry_batch -`, in-memory masking, profile file lists (`makeprofiledb -in -`), and [`-outfmt 11` archive reformatting](#re-formatting-a-saved-archive). For `rpsbproc`, omit `-i` to process an `rpsblast` or `rpstblastn` `-outfmt 11` archive in memory; `-d` sets the folder with its domain data files. Without `-full`, `-stride`, `-random`, or `-ends`, `blastdbcheck` checks a random sample of 200 sequences, as on the command line. A database that fails the check raises an error whose `output_bytes` holds the report.
 
 ```python
 pylosat.makeblastdb("-dbtype", "prot", "-title", "proteins", "-out", "proteins", input=fasta_text)
@@ -218,7 +220,7 @@ Merging overlapping or touching intervals counts each covered subject position o
 
 ### Re-formatting a saved archive
 
-Save a BLAST archive (`-outfmt 11`) to generate other formats or column sets later without re-running the search, using [`blast_formatter`](#database-and-masking-tools) ([`blast_formatter` reference](../programs/blast_formatter.md)):
+Save a BLAST archive (`-outfmt 11`) to generate other formats or column sets later without re-running the search, using [`blast_formatter`](#tools) ([`blast_formatter` reference](../programs/blast_formatter.md)):
 
 ```python
 saved = search.run(query, subject, outfmt=["11", "6"])

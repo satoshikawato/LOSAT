@@ -46,7 +46,7 @@ For development, `maturin develop` builds the extension into the active virtual 
 
 ## Programs
 
-`pylosat.PROGRAMS` names the search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` are functions of their own (below). `rpsblast`, `rpstblastn` and `rpsbproc` run only on the command line.
+`pylosat.PROGRAMS` names the search programs: `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`. The tools `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` are functions of their own (below). `rpsblast`, `rpstblastn`, `deltablast` and `cleanup-blastdb-volumes.py` run only on the command line.
 
 ## Options
 
@@ -100,7 +100,7 @@ for batch in batches:
 
 The GIL is released while a search runs, so other Python threads go on. Python cannot stop a thread inside its process, so Ctrl-C takes effect between two query batches, in `batches` and in a `run` without reports. A `run` with reports is one call of the engine, and Ctrl-C takes effect when it returns.
 
-## Databases and masks
+## Tools
 
 ```python
 pylosat.makeblastdb("-dbtype", "prot", "-title", "proteins", "-out", "proteins", input=fasta_text)
@@ -112,7 +112,9 @@ print(pylosat.convert2blastmask("-masking_algorithm", "other", "-masking_options
 print(pylosat.blast_formatter("-archive", "results.asn", "-outfmt", "8").text)
 ```
 
-`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter` take the command line's words and return a `ToolOutput`: what the tool writes to standard output (`bytes`, `text`) and to standard error (`diagnostics_bytes`, `diagnostics`). `input` is what the command line reads as standard input, so a database can be built from FASTA in memory (with `-title`, which makeblastdb needs for standard input), ids given to `blastdbcmd -entry_batch -`, sequences in memory masked, and the lower case letters of FASTA in memory turned into masking information, and the reports of a BLAST archive (`-outfmt 11`) written again.
+`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter` and `rpsbproc` take the command line's words and return a `ToolOutput`: what the tool writes to standard output (`bytes`, `text`) and to standard error (`diagnostics_bytes`, `diagnostics`), with the same results as `losat`.
+
+`input` is what the command line reads as standard input: FASTA in memory for `makeblastdb` (with `-title`), ids for `blastdbcmd -entry_batch -`, sequences or lower-case masked FASTA for the masking tools, a list of profile files for `makeprofiledb -in -`, or an `-outfmt 11` archive for `blast_formatter`. With `rpsbproc`, omit `-i` to process an `rpsblast` or `rpstblastn` `-outfmt 11` archive in memory; `-d` names the folder of its domain data files. Without `-full`, `-stride`, `-random` or `-ends`, `blastdbcheck` checks a random sample of 200 sequences, as on the command line. A database that fails the check raises an error whose `output_bytes` holds the report.
 
 ## Errors
 

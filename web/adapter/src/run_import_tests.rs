@@ -1772,7 +1772,13 @@ fn a_strategy_gives_what_the_argv_does_not_override() {
         ("blastn.db", &["-db", "d"], true, "null", none),
         ("tblastx.sub", &[], true, "null", sequences),
         // The strategy's range is of its own queries, and `-query_loc` takes its place.
-        ("blastn.sub_qloc", &["-subject", "s"], true, "[10,100]", none),
+        (
+            "blastn.sub_qloc",
+            &["-subject", "s"],
+            true,
+            "[10,100]",
+            none,
+        ),
         (
             "blastn.sub_qloc",
             &["-query", "q"],

@@ -2205,7 +2205,7 @@ pub(crate) fn final_hit_order(
             lists.add(q_idx, oid, hsps);
         }
     }
-    lists.finish(filters, true)
+    lists.finish(filters, true, crate::utils::stop::Stop::NONE)
 }
 
 /// The final HSP list of a run with `-culling_limit` (`culling_limit` > 0) in NCBI's order:
@@ -2228,7 +2228,8 @@ pub(crate) fn final_hit_order(
 /// NCBI sorts the results (`sorts_results`: a positive `BlastSeqSrcGetTotLen`,
 /// blast_traceback.c:1768-1772), then cut to `-max_target_seqs` (blast_traceback.c:1777), and each
 /// list's HSPs sorted by e-value. The trees belong to the query's contexts, so the queries are
-/// culled one after another.
+/// culled one after another. Once `stop` was asked the lists that are left stay out
+/// (`HitCollector::finish`).
 pub(crate) fn culled_hit_order(
     hits: Vec<TblastxHsp>,
     hitlist_size: usize,
@@ -2236,6 +2237,7 @@ pub(crate) fn culled_hit_order(
     query_lengths: &[usize],
     filters: &HitFilters<'_>,
     sorts_results: bool,
+    stop: crate::utils::stop::Stop<'_>,
 ) -> Vec<TblastxHsp> {
     use super::hsp_culling::{tblastx_context_lengths, CullingWriter};
     use crate::algorithm::blastn::hsp::{HitList, HitListEntry};
@@ -2256,6 +2258,9 @@ pub(crate) fn culled_hit_order(
         let context_lengths = tblastx_context_lengths(query_lengths[q_idx as usize]);
         let mut writer = CullingWriter::new(prelim_max, context_lengths);
         for (oid, mut hsps) in subjects {
+            if stop.asked() {
+                return ordered;
+            }
             hsps.sort_by(|a, b| crate::common::score_compare_hsps(&a.hit, &b.hit));
             if filters.reap_by_query_coverage(&mut hsps, &context_lengths) {
                 continue;
@@ -2283,6 +2288,9 @@ pub(crate) fn culled_hit_order(
         pipe_lists.sort_by_evalue();
         let mut pipe = CullingWriter::new(i64::from(culling_limit), context_lengths);
         for list in pipe_lists.hsplist_array {
+            if stop.asked() {
+                return ordered;
+            }
             pipe.run(list.hsps, list.oid);
         }
         let mut final_lists: HitList<TblastxHspList> = HitList::new(hitlist_size);
@@ -2305,6 +2313,11 @@ pub(crate) fn culled_hit_order(
         }
         final_lists.prune_by_size(hitlist_size);
         for mut list in final_lists.hsplist_array {
+            if stop.asked() {
+                return ordered;
+            }
+            #[cfg(test)]
+            stop.note("hit lists");
             HitListEntry::sort_by_evalue(&mut list);
             ordered.extend(list.hsps);
         }

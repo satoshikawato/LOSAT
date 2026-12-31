@@ -63,7 +63,7 @@ impl StopSignal {
     /// stop, the write fails, so that a long report ends too. The error's kind is never
     /// `Interrupted`, which `write_all` repeats.
     pub(crate) fn check_write(&self) -> std::io::Result<()> {
-        let stop = Stop(Some(&self.0));
+        let stop = Stop(Some(self));
         if stop.asked() {
             return Err(std::io::Error::other(Stopped));
         }
@@ -141,7 +141,7 @@ impl Signal {
 ///    and Acquire) orders the maker's look before the reader's, and a later look at a flag that is
 ///    only ever set cannot say no.
 #[derive(Clone, Copy, Debug)]
-pub struct Stop<'a>(Option<&'a Signal>);
+pub struct Stop<'a>(Option<&'a StopSignal>);
 
 impl<'a> Stop<'a> {
     /// Nobody can ask.
@@ -149,7 +149,12 @@ impl<'a> Stop<'a> {
 
     /// The looks at `signal`, the call's (`current`).
     pub(crate) fn of(signal: &'a Option<StopSignal>) -> Self {
-        Stop(signal.as_ref().map(|signal| &*signal.0))
+        Stop(signal.as_ref())
+    }
+
+    /// The signal, for a thread that the search starts and that outlives the borrow.
+    pub(crate) fn owned(self) -> Option<StopSignal> {
+        self.0.cloned()
     }
 
     /// Whether the caller asked to stop.
@@ -157,14 +162,14 @@ impl<'a> Stop<'a> {
     pub(crate) fn asked(self) -> bool {
         match self.0 {
             None => false,
-            Some(signal) => signal.look(),
+            Some(signal) => signal.0.look(),
         }
     }
 
     /// The search takes `path`: a test asserts that its input reaches it.
     #[cfg(test)]
     pub(crate) fn note(self, path: &'static str) {
-        if let Some(signal) = self.0 {
+        if let Some(StopSignal(signal)) = self.0 {
             let looks = signal.looks.load(Ordering::SeqCst);
             let mut took = signal.took.lock().expect("the paths");
             took.entry(path).or_insert((looks, 0)).1 += 1;

@@ -7287,6 +7287,7 @@ fn search_query_batch<S: TbxScore>(
             args,
             query_records,
             numbers.link_total > 0,
+            parallel_pool.stop(),
         ))
     } else {
         None
@@ -7860,9 +7861,9 @@ fn search_query_batch<S: TbxScore>(
     bar.finish();
     // The batch's hit lists in report order (`batch_finish::collect_hits`).
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    let hits = batch_finish::collect_hits(writer, local_collector);
+    let hits = batch_finish::collect_hits(writer, local_collector, parallel_pool.stop());
     #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
-    let hits = batch_finish::collect_hits(local_collector);
+    let hits = batch_finish::collect_hits(local_collector, parallel_pool.stop());
     if diag_enabled {
         print_diagnostics_summary(&diagnostics);
     }

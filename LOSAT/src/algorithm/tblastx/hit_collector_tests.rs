@@ -138,7 +138,7 @@ fn collect(
     for &s in order {
         collector.push(s, lists[s].1.clone());
     }
-    collector.finish()
+    collector.finish(crate::utils::stop::Stop::NONE)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:143-150 and c++/src/algo/blast/core/blast_hits.c:3243-3297
@@ -256,6 +256,7 @@ fn culling_limit_culls_the_batch_at_its_end() {
             subject_besthit: false,
         },
         true,
+        crate::utils::stop::Stop::NONE,
     );
     assert!(!want.is_empty());
     let collector = HitCollector::with_options(500, 1, 0, 0.0, query_lengths.clone(), THRESHOLD);

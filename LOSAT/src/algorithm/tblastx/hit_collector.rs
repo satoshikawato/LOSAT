@@ -38,6 +38,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::blast_hits::trim_by_max_hsps;
 
 use crate::core::hspfilter_besthit::BestHitParams;
+use crate::utils::stop::Stop;
 
 use super::args::TblastxArgs;
 use super::besthit::BestHitWriter;
@@ -118,7 +119,13 @@ impl QueryLists {
     /// `-max_hsps`, the lists sorted by e-value (`sorts_results`) or in the traceback's order
     /// where NCBI does not sort them (`HitList::put_in_traceback_order`: a database length of 0 or
     /// of 2^63 or more; the preliminary list's heap order is not the traceback's).
-    pub(super) fn finish(self, filters: &HitFilters<'_>, sorts_results: bool) -> Vec<TblastxHsp> {
+    /// Once `stop` was asked the lists that are left stay out (`HitCollector::finish`).
+    pub(super) fn finish(
+        self,
+        filters: &HitFilters<'_>,
+        sorts_results: bool,
+        stop: Stop<'_>,
+    ) -> Vec<TblastxHsp> {
         let mut ordered = Vec::new();
         let hitlist_size = self.hitlist_size;
         for mut hit_list in self.lists.into_iter().flatten() {
@@ -127,6 +134,9 @@ impl QueryLists {
             }
             if filters.max_hsps > 0 || filters.subject_besthit {
                 for list in &mut hit_list.hsplist_array {
+                    if stop.asked() {
+                        return ordered;
+                    }
                     trim_by_max_hsps(&mut list.hsps, filters.max_hsps);
                     filters.subject_besthit(&mut list.hsps);
                 }
@@ -135,6 +145,11 @@ impl QueryLists {
                 hit_list.sort_by_evalue();
             }
             for mut list in hit_list.hsplist_array {
+                if stop.asked() {
+                    return ordered;
+                }
+                #[cfg(test)]
+                stop.note("hit lists");
                 HitListEntry::sort_by_evalue(&mut list);
                 ordered.extend(list.hsps);
             }
@@ -359,7 +374,13 @@ impl HitCollector {
     /// The batch's HSPs in report order (`report::final_hit_order`'s, or `culled_hit_order`'s
     /// with `-culling_limit`). A subject still waiting (none when every subject of the loop
     /// sent) enters first, in OID order.
-    pub(crate) fn finish(mut self) -> Vec<TblastxHsp> {
+    ///
+    /// Once `stop` was asked the HSPs that are left stay out: a check comes before anything reads
+    /// what this gives.
+    pub(crate) fn finish(mut self, stop: Stop<'_>) -> Vec<TblastxHsp> {
+        if stop.asked() {
+            return Vec::new();
+        }
         for (oid, hits) in std::mem::take(&mut self.waiting) {
             self.add_subject(oid, hits);
         }
@@ -370,8 +391,8 @@ impl HitCollector {
             subject_besthit: self.subject_besthit,
         };
         match self.lists {
-            Lists::Collector(lists) => lists.finish(&filters, self.sorts_results),
-            Lists::BestHit(writer) => writer.finish(&filters, self.sorts_results),
+            Lists::Collector(lists) => lists.finish(&filters, self.sorts_results, stop),
+            Lists::BestHit(writer) => writer.finish(&filters, self.sorts_results, stop),
             Lists::Culling(hits) => report::culled_hit_order(
                 hits,
                 self.hitlist_size,
@@ -379,6 +400,7 @@ impl HitCollector {
                 &self.query_lengths,
                 &filters,
                 self.sorts_results,
+                stop,
             ),
         }
     }

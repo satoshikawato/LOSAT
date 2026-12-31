@@ -5,8 +5,8 @@
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:347-354
 
 use super::stop_support::{
-    collect, part, step, stop_everywhere, stop_in_the_second_batch, stop_while_written, watched,
-    Case, FORMATS,
+    collect, part, step, stop_everywhere, stop_in_the_second_batch, stop_while_written,
+    times_from_a_stop_at, watched, Case, FORMATS,
 };
 use super::support::{fixture_sequence, temp_path};
 use crate::api::{
@@ -92,6 +92,32 @@ fn a_stop_in_a_database_search_leaves_no_trace() {
             }
         }
         let _ = std::fs::remove_dir_all(&folder);
+    });
+}
+
+/// The hit lists that a batch's subjects left, put into report order after its last subject: NCBI's
+/// collector, its culling writer and its best hit writer each stop at the first list. (Sorting 1.4
+/// million HSPs there took more than a second.)
+#[test]
+fn a_stop_in_the_order_of_the_hit_lists_leaves_the_others() {
+    watched("a_stop_in_the_order_of_the_hit_lists", || {
+        let [_, (_, case), _] = cases();
+        for options in [
+            &[][..],
+            &["-culling_limit", "2"],
+            &["-best_hit_overhang", "0.1", "-best_hit_score_edge", "0.1"],
+        ] {
+            // At 1 thread the search's own thread orders them, at 2 the writer thread.
+            for threads in [1, 2] {
+                let search = super::stop_support::search(Program::Tblastx, options, threads);
+                let [[all, ordered]] =
+                    times_from_a_stop_at(&search, &case, "hit lists", ["hit lists"]);
+                assert!(
+                    all > 1 && ordered == 1,
+                    "{options:?}, {threads} threads: {ordered} of {all} lists"
+                );
+            }
+        }
     });
 }
 

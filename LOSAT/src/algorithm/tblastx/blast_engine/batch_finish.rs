@@ -13,10 +13,12 @@
 use super::{x_search_timing, AtomicOrdering, AtomicU64, Instant, TblastxHsp};
 use crate::algorithm::tblastx::hit_collector::HitCollector;
 use crate::algorithm::tblastx::x_link_timing::XLinkTimer;
+use crate::utils::stop::Stop;
 use std::time::Duration;
 
 /// The batch's hit lists in report order: from the writer thread (`writer`, joined here once the
-/// subject loop's senders are dropped), or from the collector the subject loop fed.
+/// subject loop's senders are dropped), or from the collector the subject loop fed. Cut short once
+/// `stop` was asked (`HitCollector::finish`): the search's check comes before anything reads them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1577 (in
 /// `BlastHitList2SeqAlign_OMF`).
@@ -25,6 +27,7 @@ pub(super) fn collect_hits(
         std::thread::JoinHandle<Vec<TblastxHsp>>,
     >,
     local_collector: std::sync::Mutex<Option<HitCollector>>,
+    stop: Stop<'_>,
 ) -> Vec<TblastxHsp> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1569-1577
     // Each traversal ends with the batch's hit lists in report order (tblastx/hit_collector.rs):
@@ -39,7 +42,7 @@ pub(super) fn collect_hits(
             .into_inner()
             .unwrap()
             .expect("a subject loop without a writer thread keeps the collector")
-            .finish(),
+            .finish(stop),
     }
 }
 

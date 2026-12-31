@@ -11,11 +11,9 @@
 
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::{losat_in, Run, TempPath};
 
 /// The sequences of volume `v`, `2v` and `2v + 1` (their accessions `XP_100v00.1` and
 /// `XP_100v01.1`): each a longer flank before one core, so that the length names the sequence.
@@ -45,38 +43,11 @@ const LAST_HITS: [&str; 2] = [
      XP_100100.1 vol1 seq0                                                 65.5    9e-22\n",
 ];
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "index-count-2p31-mixed-{name}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
+/// A new directory with `db/` for the volumes of one database.
+fn scratch(name: &str) -> TempPath {
+    let dir = crate::support::scratch(&format!("index-count-2p31-mixed-{name}"));
     std::fs::create_dir_all(dir.join("db")).unwrap();
     dir
-}
-
-fn losat(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
-    command.env("NCBI_CONFIG_PATH", dir);
-    empty_home(&mut command, dir);
-    command
-        .env("TZ", "UTC")
-        .env("LC_ALL", "C")
-        .env("BLAST_USAGE_REPORT", "false")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn write_file(dir: &Path, rel: &str, contents: &str) {
@@ -115,7 +86,7 @@ fn make_volume(dir: &Path, volume: usize, fasta: &str) {
     let source = format!("v{volume}.fa");
     std::fs::write(dir.join(&source), fasta).unwrap();
     let out = format!("db/v{volume}");
-    let built = losat(
+    let built = losat_in(
         dir,
         &[
             "makeblastdb",
@@ -130,7 +101,7 @@ fn make_volume(dir: &Path, volume: usize, fasta: &str) {
             "4",
         ],
     );
-    assert!(built.status.success(), "{}", text(&built.stderr));
+    assert_eq!(built.code, Some(0), "{}", built.stderr);
 }
 
 /// The count of `expected` sequences of volume `db/v<volume>` written over with `count`.
@@ -152,8 +123,8 @@ fn count_minus_1(dir: &Path, volume: usize) {
 }
 
 /// blastdbcmd `-entry entry` of `db/db` with `FORMAT`.
-fn entry(dir: &Path, entry: &str) -> Output {
-    losat(
+fn entry(dir: &Path, entry: &str) -> Run {
+    losat_in(
         dir,
         &[
             "blastdbcmd",
@@ -176,13 +147,9 @@ fn line(oid: u32, sequence: usize) -> String {
     format!("{oid} XP_100{volume}{i:02}.1 {} {body}\n", body.len())
 }
 
-fn assert_output(output: &Output, code: i32, stdout: &str, stderr: &str, what: &str) {
+fn assert_output(output: &Run, code: i32, stdout: &str, stderr: &str, what: &str) {
     assert_eq!(
-        (
-            output.status.code(),
-            text(&output.stdout),
-            text(&output.stderr)
-        ),
+        (output.code, output.text(), output.stderr.clone()),
         (Some(code), stdout.to_string(), stderr.to_string()),
         "{what}"
     );
@@ -213,7 +180,6 @@ fn a_count_of_2_32_minus_1_in_the_first_volume_starts_the_next_one_at_oid_minus_
         &format!("{MISSING}XP_100100.1\n"),
         "volume 1's accessions",
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// -1 in the last volume (NCBI rows `pul2_*`): the two OIDs of the first volume and the first of
@@ -225,12 +191,12 @@ fn a_count_of_2_32_minus_1_in_the_last_volume_ends_the_oids_one_short() {
     mixed_db(&dir, 2);
     let all = format!("{}{}{}", line(0, 0), line(1, 1), line(2, 2));
     assert_output(&entry(&dir, "all"), 0, &all, "", "entry all (-1 last)");
-    let info = losat(
+    let info = losat_in(
         &dir,
         &["blastdbcmd", "-db", "db/db", "-dbtype", "prot", "-info"],
     );
-    assert_eq!(info.status.code(), Some(0), "{}", text(&info.stderr));
-    let stdout = text(&info.stdout);
+    assert_eq!(info.code, Some(0), "{}", info.stderr);
+    let stdout = info.text();
     assert!(
         stdout.contains("\n\t3 sequences; 318 total residues\n")
             && stdout.contains("\tLongest sequence: 58 residues\n"),
@@ -247,14 +213,10 @@ fn a_count_of_2_32_minus_1_in_the_last_volume_ends_the_oids_one_short() {
         "volume 2's accessions",
     );
     std::fs::write(dir.join("q.faa"), QUERIES).unwrap();
-    let search = losat(&dir, &["blastp", "-db", "db/db", "-query", "q.faa"]);
-    let stderr = text(&search.stderr);
-    assert_eq!(
-        (search.status.code(), stderr.as_str()),
-        (Some(0), ""),
-        "blastp"
-    );
-    let stdout = text(&search.stdout);
+    let search = losat_in(&dir, &["blastp", "-db", "db/db", "-query", "q.faa"]);
+    let stderr = &search.stderr;
+    assert_eq!((search.code, stderr.as_str()), (Some(0), ""), "blastp");
+    let stdout = search.text();
     assert!(
         stdout.contains("\nDatabase: mixdb\n           3 sequences; 318 total letters\n"),
         "{stdout}"
@@ -265,7 +227,6 @@ fn a_count_of_2_32_minus_1_in_the_last_volume_ends_the_oids_one_short() {
             "{stdout}"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// -1 in the middle volume (NCBI rows `pum2_*`): the third volume starts at OID 1, which the
@@ -275,9 +236,9 @@ fn a_count_of_2_32_minus_1_that_makes_two_volumes_share_oids_is_refused() {
     let dir = scratch("middle");
     mixed_db(&dir, 1);
     let output = entry(&dir, "all");
-    let stderr = text(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
+    let stderr = &output.stderr;
+    assert_eq!(output.code, Some(1), "{stderr}");
+    assert!(output.stdout.is_empty(), "{}", output.text());
     assert!(
         stderr.starts_with("Error: ")
             && stderr.ends_with(
@@ -287,7 +248,6 @@ fn a_count_of_2_32_minus_1_that_makes_two_volumes_share_oids_is_refused() {
             ),
         "{stderr}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The 120 residues of the protein of seed `seed` of the probe `probe_uh.py` (line RG item
@@ -373,7 +333,7 @@ fn unheld_db(
 /// blastp `-outfmt "6 std stitle"` of the query S against `db/db`: NCBI's rc 0, its lines `hits`
 /// and its warning of the read of O's header, which the lookup of S's Seq-align id makes.
 fn assert_warns(dir: &Path, hits: &str, what: &str) {
-    let search = losat(
+    let search = losat_in(
         dir,
         &[
             "blastp",
@@ -406,7 +366,6 @@ fn a_lookup_warns_of_the_utf8string_of_a_candidate_that_no_oid_names() {
     let dir = scratch("unheld");
     unheld_db(&dir, "uf", &[&[F1, F2], &[O, F3], &[S, F4]], Some(0), "");
     assert_warns(&dir, S_HIT, "O at OID -1");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// As above, O past the last OID: database `pul` (rows `pul_blastp_*`): volumes `[F1 F2]`, `[S3
@@ -418,7 +377,6 @@ fn a_lookup_warns_of_the_utf8string_of_a_candidate_past_the_last_oid() {
     let dir = scratch("unheld-last");
     unheld_db(&dir, "ul", &[&[F1, F2], &[S3, O], &[F3, F4]], Some(2), "");
     assert_warns(&dir, S_HIT, "O at OID 3");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// As above, O left out by the alias file's OID range: database `prf` (rows `prf_blastp_*`):
@@ -438,7 +396,6 @@ fn a_lookup_warns_of_the_utf8string_of_a_candidate_that_the_alias_range_leaves_o
         "q0\tDUP00001.1\t100.000\t120\t0\t0\t1\t120\t1\t120\t1.63e-95\t258\tsubject record\n\
                 q0\tFIL00001.1\t40.000\t20\t9\t1\t51\t67\t82\t101\t8.3\t12.3\tfiller 1\n";
     assert_warns(&dir, hits, "O out of the alias range");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const EMPTY_DB_WARNINGS: &str =
@@ -449,14 +406,10 @@ const NEGATIVE_OID_LIST_TEXT: &str =
     "unsupported database: an id list or alias filter over a database with a volume of 2^31 \
      sequences or more reaches a negative OID or goes outside the OID bit set";
 
-fn assert_list_refused(output: &Output, what: &str) {
-    let stderr = text(&output.stderr);
-    assert_ne!(output.status.code(), Some(0), "{what}: {stderr}");
-    assert!(
-        output.stdout.is_empty(),
-        "{what}: stdout={}",
-        text(&output.stdout)
-    );
+fn assert_list_refused(output: &Run, what: &str) {
+    let stderr = &output.stderr;
+    assert_ne!(output.code, Some(0), "{what}: {stderr}");
+    assert!(output.stdout.is_empty(), "{what}: stdout={}", output.text());
     assert!(
         stderr.contains(NEGATIVE_OID_LIST_TEXT),
         "{what}: stderr={stderr}"
@@ -473,10 +426,10 @@ fn assert_list_refused(output: &Output, what: &str) {
 /// byte count. Where NCBI returns rc 0 with no memory error (such as `ul2` `[2, 2, -1]` user lists
 /// and alias filters, `u122`/`t232` positive lists at OID `-1` or above, and `b276` `[2, 7, -6]`
 /// slow `IntersectWith`), LOSAT matches NCBI byte-for-byte.
-fn blastp_fmt6(dir: &Path, db: &str, extra: &[&str]) -> Output {
+fn blastp_fmt6(dir: &Path, db: &str, extra: &[&str]) -> Run {
     let mut args = vec!["blastp", "-db", db, "-query", "q.faa", "-outfmt", "6"];
     args.extend_from_slice(extra);
-    losat(dir, &args)
+    losat_in(dir, &args)
 }
 
 fn assert_blastp_refused(dir: &Path, cases: &[(&str, &[&str], &str)]) {
@@ -533,7 +486,6 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
             ("db/al_si", &[], "u122 alias SEQIDLIST"),
         ],
     );
-    let _ = std::fs::remove_dir_all(&dir);
 
     // 2. t232 = [-2, 3, 2] with GIs: OID -2 refused for both -seqidlist and -gilist; OID -1 gives
     //    empty-database warnings; negative seqid/GI lists refused.
@@ -583,7 +535,6 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
         let out = blastp_fmt6(&dir, "db/db", &[flag, file]);
         assert_output(&out, 0, "", EMPTY_DB_WARNINGS, label);
     }
-    let _ = std::fs::remove_dir_all(&dir);
 
     // 3. wf2 = [2^31, 2, 2] (negative signed total): every user list and alias filter refused.
     let dir = scratch("list-wf2");
@@ -605,7 +556,6 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
             ("db/al_range", &[], "wf2 alias range"),
         ],
     );
-    let _ = std::fs::remove_dir_all(&dir);
 
     // 4. ul2 = [2, 2, -1]: `m_AllBits` expands to `[0, 4)` (1 byte = 8 bits), so all user lists
     //    and alias filters stay in bounds and match NCBI BLAST+ 2.17.0 byte-for-byte (including
@@ -687,7 +637,7 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
         "ul2 alias SEQIDLIST OID 3",
     );
     assert_output(
-        &losat(
+        &losat_in(
             &dir,
             &[
                 "blastdbcmd",
@@ -706,7 +656,7 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
         "",
         "ul2 alias SEQIDLIST OID 3 blastdbcmd -entry all",
     );
-    let ul2_range = losat(
+    let ul2_range = losat_in(
         &dir,
         &[
             "blastdbcmd",
@@ -727,7 +677,6 @@ fn lists_over_negative_oids_are_refused_while_oid_minus_1_and_nonnegative_scans_
         "",
         "ul2 alias range",
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn make_sized_volumes(dir: &Path, sizes: &[usize], linear_bodies: bool) {
@@ -771,13 +720,12 @@ fn cut_off_volume_lists_refuse_only_oob_clears_and_bad_alloc() {
         "u5l neg si OID 8 >= 8 OOB",
     );
     let in_bounds = blastp_fmt6(&dir, "db/db", &["-negative_seqidlist", "v0_0.txt"]);
-    assert_eq!(in_bounds.status.code(), Some(0), "u5l neg si OID 0");
+    assert_eq!(in_bounds.code, Some(0), "u5l neg si OID 0");
     assert_eq!(
-        text(&in_bounds.stdout).lines().count(),
+        in_bounds.text().lines().count(),
         12,
         "u5l neg si OID 0 lines"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 
     // 2. b276 = [2, 7, -6]: `m_AllBits` has `[0, 9)` (2 bytes) vs `gilist_oids` `[0, 3)` (1 byte),
     //    taking NCBI's slow `IntersectWith` loop: `-seqidlist` of OID 1 keeps both OID 0 and OID 1
@@ -808,6 +756,4 @@ fn cut_off_volume_lists_refuse_only_oob_clears_and_bad_alloc() {
         &blastp_fmt6(&dir2, "db/al_si", &[]),
         "b298 alias SEQIDLIST bad_alloc",
     );
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::remove_dir_all(&dir2);
 }

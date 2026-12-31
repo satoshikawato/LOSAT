@@ -3,22 +3,7 @@
 //! the makembindex tests), the line ends of the text files its code writes there
 //! (`text_file_as_on_linux`), and the directories those tests run in.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
-/// `fs::canonicalize` without the `\\?\` prefix that Windows puts on its result: a verbatim path
-/// takes `/` as a character of a name (`{O}/B23.out` is not a file of the directory `{O}` then),
-/// and the product prints the paths it lists without the prefix.
-pub(crate) fn canonical(path: &Path) -> PathBuf {
-    let path = fs::canonicalize(path).unwrap();
-    #[cfg(windows)]
-    if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-        if plain.as_bytes().get(1) == Some(&b':') {
-            return PathBuf::from(plain);
-        }
-    }
-    path
-}
+pub(crate) use crate::support::canonical;
 
 /// `text`, NCBI's bytes from Linux with the placeholders `roots` for the directories a test
 /// places there, as NCBI's code writes it on Windows, where the paths of its database messages

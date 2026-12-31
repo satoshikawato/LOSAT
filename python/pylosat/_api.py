@@ -460,7 +460,9 @@ class Outcome:
     that the search replaced by `X`). Two cases of a completed search have neither statistics nor a
     message: a translated query without a valid frame (all `N`, shorter than 3 letters, or masked
     whole) in a query batch that has a query to search, and a query that ends two letters or more
-    before its `query_loc` interval starts."""
+    before its `query_loc` interval starts. rpsblast against a profile
+    database of several volumes (such as CDD) has no message of any query, as NCBI's writes none
+    there."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
 

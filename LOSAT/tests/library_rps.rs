@@ -448,6 +448,19 @@ fn the_records_and_statistics_are_the_reports() {
     }
 }
 
+/// A database of several volumes gives no query message, as NCBI's writes no warning there.
+#[test]
+fn several_volumes_give_no_query_messages() {
+    let databases = Databases::of(&["rps_mini", "rps_mini3v"]);
+    for (db, some) in [("rps_mini", true), ("rps_mini3v", false)] {
+        let case = Case::new("xoj.faa", databases.name(db), &["-comp_based_stats", "0"]);
+        let (records, search) = case.read();
+        let outcome = run_collect(&search, records.database(&case.db), &["6"]).unwrap();
+        assert_eq!(!outcome.query_messages.is_empty(), some, "{db}");
+        assert_eq!(!case.cli("6", &[]).stderr.is_empty(), some, "{db}");
+    }
+}
+
 /// `-num_threads` changes nothing, 0 (a thread for each volume) included, twice in one process.
 #[test]
 fn the_threads_change_nothing() {

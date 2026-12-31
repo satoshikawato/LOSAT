@@ -344,7 +344,8 @@ pub struct Outcome {
     /// statistics nor a message, as NCBI has no message for them: a translated query without a
     /// valid frame (all `N`, shorter than 3 letters, or masked whole) in a query batch that has a
     /// query to search, and a query that ends two letters or more before its `-query_loc` interval
-    /// starts.
+    /// starts. rpsblast against a profile database of several volumes (such as CDD) has no message
+    /// of any query, as NCBI's writes none there.
     ///
     /// The pattern round of a `-phi_pattern` search writes its queries' messages in the report
     /// (outfmt 0 to 4, 6, 7, 10), not in `diagnostics`; its later rounds (`-num_iterations`) write

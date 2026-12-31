@@ -121,6 +121,7 @@ import {
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
 import type { SavedRun } from '../domain/saved-session-runs';
+import { untilAborted } from '../domain/until-aborted';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
@@ -617,13 +618,17 @@ export class Coordinator {
   /**
    * Validates every request and, if all are valid, freezes them as queued runs in order.
    * Two or more requests are one group of separate searches (plan §5.2): they share a
-   * group ID, and `cancelGroup` cancels them together.
+   * group ID, and `cancelGroup` cancels them together. Rejects with the reason of `signal` once that is given (while it
+   * waits for its turn, at that turn), and queues nothing then: a file on a disk that does not answer keeps no later enqueue waiting.
    */
-  async enqueueAll(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {
+  async enqueueAll(requests: readonly SearchRequest[], signal?: AbortSignal): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to search.' };
     // One at a time: a made input is named by its run's number and time, which are known before the argv is built (`inputName`) and
     // must stay the run's own until its snapshot is made.
-    const turn = this.enqueueTurn.then(() => this.enqueueInTurn(requests));
+    const turn = this.enqueueTurn.then(() => {
+      signal?.throwIfAborted();
+      return untilAborted(this.enqueueInTurn(requests, signal), signal);
+    });
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
@@ -793,7 +798,7 @@ export class Coordinator {
     return { ok: true, runIds };
   }
 
-  private async enqueueInTurn(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {
+  private async enqueueInTurn(requests: readonly SearchRequest[], signal?: AbortSignal): Promise<EnqueueAllResult> {
     const prepared: Prepared[] = [];
     const queuedAt = this.deps.now();
     // The engine's description of a program, asked once for the requests of this press (a group has one program).
@@ -908,7 +913,7 @@ export class Coordinator {
     const made: Made = { sources: [], runInputs: [] };
     let result: EnqueueAllResult | undefined;
     try {
-      result = await this.freeze(prepared, made);
+      result = await untilAborted(this.freeze(prepared, made, signal), signal);
       return result;
     } finally {
       for (const sourceId of made.sources) void this.deps.data.dropSource(sourceId).catch(() => undefined);
@@ -916,7 +921,7 @@ export class Coordinator {
     }
   }
 
-  private async freeze(prepared: readonly Prepared[], made: Made): Promise<EnqueueAllResult> {
+  private async freeze(prepared: readonly Prepared[], made: Made, signal?: AbortSignal): Promise<EnqueueAllResult> {
     const snapshots: RunSnapshot[] = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
     for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, strategy, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
@@ -936,11 +941,11 @@ export class Coordinator {
         query =
           prints !== null || request.queryFile !== undefined
             ? await this.noInput(queryName)
-            : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made);
+            : await this.snapshotInput('Query', request.query!, queryName, reader('query'), made, signal);
         subject =
           prints !== null || request.database !== undefined
             ? await this.noInput(subjectName)
-            : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
+            : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made, signal);
       } catch (error) {
         return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: failureText(error).message };
       }
@@ -981,6 +986,11 @@ export class Coordinator {
       }),
     );
     if (refused !== undefined) return { ok: false, reason: 'counts', message: refused };
+    // Cancelled while the counts were read.
+    if (signal?.aborted === true) {
+      for (const { runId } of snapshots) this.releaseCounts(runId);
+      signal.throwIfAborted();
+    }
     // The numbers that the names were made with are taken only now, so that a request that fails leaves no gap.
     this.nextNumber += snapshots.length;
     const numbered = snapshots;
@@ -1615,8 +1625,11 @@ export class Coordinator {
     name: string,
     reader: FastaReader,
     made: Made,
+    signal: AbortSignal | undefined,
   ): Promise<InputSnapshot> {
     try {
+      // A stopped enqueue has let go of what it made (`enqueueInTurn`), and makes nothing more.
+      signal?.throwIfAborted();
       let runInput: Promise<RunInput>;
       let revisionIds: readonly string[];
       let plainName: string | undefined;
@@ -1628,7 +1641,10 @@ export class Coordinator {
         if (!this.runInputs.has(key)) {
           this.runInputs.set(key, runInput);
           made.runInputs.push(key);
-          runInput.catch(() => this.runInputs.delete(key));
+          // A cancelled one can fail when a later search has built the input anew.
+          runInput.catch(() => {
+            if (this.runInputs.get(key) === runInput) this.runInputs.delete(key);
+          });
         }
       } else {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });

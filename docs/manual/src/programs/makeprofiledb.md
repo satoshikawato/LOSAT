@@ -1,4 +1,4 @@
-<!-- description: Build RPS-BLAST and DELTA-BLAST profile databases from CDD or psiblast PSSMs with LOSAT makeprofiledb, supporting -dbtype rps, delta, and multiple volumes. -->
+<!-- description: LOSAT makeprofiledb builds RPS-BLAST databases from CDD or psiblast PSSMs; -dbtype delta for DELTA-BLAST needs weighted frequencies and effective observations. -->
 
 # makeprofiledb
 

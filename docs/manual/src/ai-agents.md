@@ -40,7 +40,7 @@ losat blastn -query query.fna -db subject_db -evalue 1e-5 \
 ## What to rely on and what not
 
 - Options that LOSAT does not run (such as `-remote`, `-entrez_query`, `blast_formatter -rid`, or `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast`, and `rpstblastn`) stop before searching with exit status `1` and an error naming the option. An error is an answer, not a reason to drop the option silently.
-- `losat <program> -help` lists all NCBI options including refused ones unmarked; `losat <program> -xmlhelp` (except `cleanup-blastdb-volumes.py`) omits options LOSAT refuses by name.
+- `losat <program> -help` prints NCBI's help; an option shown there may still be refused by LOSAT, while `-xmlhelp` (except `cleanup-blastdb-volumes.py`) omits options refused by name.
 - Output matches NCBI BLAST+ 2.17.0 `-num_threads 1` at every `-num_threads`, apart from documented differences such as version lines, `LOSAT` error prefixes, `.gz`/`.bz2`/`.zst` FASTA decompression, multi-threaded `-subject`, and `-db_gencode` on local `-subject` in `tblastx` and `tblastn`.
 - Check [What LOSAT refuses](refusals.md) and [Differences from NCBI BLAST+](differences.md) instead of guessing.
 

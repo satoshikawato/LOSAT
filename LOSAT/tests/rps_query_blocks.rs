@@ -52,7 +52,8 @@ struct Run {
 }
 
 /// `losat rpsblast -db <db> -query <query> <args>` with the database of `dir`, in an empty
-/// directory of its own, and the number of its searches (the block search makes one per block).
+/// directory of its own, and the number of its searches that wrote their report to its end (the block
+/// search makes one search per block).
 /// `LOSAT_*`, `NCBI_*` and batch variables come from `vars` alone.
 fn rpsblast(
     dir: &Path,
@@ -198,5 +199,127 @@ fn a_block_holds_four_query_batches_for_each_thread() {
         assert_eq!(run.code, Some(0), "{threads} threads: {}", run.stderr);
         assert_same(&run, &reference, &format!("{threads} threads"));
         assert_eq!(searches, blocks, "{threads} threads: blocks");
+    }
+}
+
+/// Runs a LOSAT tool that makes or reads a database, which must succeed; its standard output.
+fn tool(dir: &Path, args: &[&str]) -> String {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    empty_home(&mut command, dir);
+    let output = command
+        .current_dir(dir)
+        .env_remove("BLASTDB")
+        .args(args)
+        .output()
+        .expect("run LOSAT");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{args:?}: {stderr}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// `rps_mini` of `dir` as the database `name`, with the titles `titles` in place of its profiles'
+/// definition lines: the database that `makeblastdb` makes of the profiles' sequences, with the
+/// profile files of `rps_mini`.
+fn retitled(dir: &Path, name: &str, titles: [&str; 3]) {
+    let args = [
+        "blastdbcmd",
+        "-db",
+        "rps_mini",
+        "-entry",
+        "all",
+        "-outfmt",
+        "%s",
+    ];
+    let sequences = tool(dir, &args);
+    assert_eq!(sequences.lines().count(), 3);
+    let fasta: String = titles
+        .iter()
+        .zip(sequences.lines())
+        .map(|(title, sequence)| format!(">{title}\n{sequence}\n"))
+        .collect();
+    std::fs::write(dir.join("profiles.faa"), fasta).unwrap();
+    let args = [
+        "makeblastdb",
+        "-in",
+        "profiles.faa",
+        "-dbtype",
+        "prot",
+        "-out",
+        name,
+    ];
+    tool(dir, &args);
+    for extension in ["aux", "freq", "loo", "rps"] {
+        std::fs::copy(
+            dir.join(format!("rps_mini.{extension}")),
+            dir.join(format!("{name}.{extension}")),
+        )
+        .unwrap();
+    }
+}
+
+// LOSAT's own refusal of a subject that a later block reports (`blast_engine/x_hand_over.rs`): the
+// search of all queries runs again and ends the run with its error and exit status, and the reports of
+// the blocks before stay in front of the error. The queries are a copy of profile 102, of profile 101
+// and of profile 102 again, one batch each.
+// - Profile 101 with a title of punctuation, of which outfmt 6 makes no id: the search of all queries
+//   refuses before its first byte, the blocks after the first query's rows.
+// - Profile 101 with a definition line without a Seq-id (`ln_a.*`, as the manifest's row
+//   `db.il.rps.ln.a.q2b.b1.rej.6s`), whose `sallacc` is refused inside its row: both write the rows up
+//   to it, once.
+// It fails where the hand-over writes the first block's rows twice or loses them, or gives another
+// message or status.
+#[test]
+fn a_subject_refused_in_a_later_block_ends_the_run_after_the_reports_before() {
+    let dir = databases("rps_query_blocks_refused");
+    let read = |file: &str| std::fs::read_to_string(tests().join("fasta/rps").join(file)).unwrap();
+    let query = dir.join("queries.faa");
+    let first = dir.join("first.faa");
+    let (two, one) = (read("ln2b.faa"), read("ln102.faa"));
+    std::fs::write(&query, format!("{two}{one}")).unwrap();
+    std::fs::write(&first, one).unwrap();
+    retitled(&dir, "punct", [", ,", "p102", "p103"]);
+    retitled(&dir, "plain", ["p101", "p102", "p103"]);
+    let batch = ("BATCH_SIZE", "1");
+    for threads in ["1", "4"] {
+        let args = ["-outfmt", "6", "-num_threads", threads];
+        let what = format!("a title of punctuation, {threads} threads");
+        let rows = |db: &str, query: &Path, block| {
+            rpsblast(&dir, db, query, &args, &[batch, (SWITCH, block)])
+        };
+        let (reference, all) = rows("punct", &query, "0");
+        assert_eq!(reference.code, Some(1), "{what}: {}", reference.stderr);
+        assert!(reference.stdout.is_empty(), "{what}: the search of all");
+        let (run, searches) = rows("punct", &query, "1");
+        assert_eq!(run.code, reference.code, "{what}: {}", run.stderr);
+        assert_eq!(run.stderr, reference.stderr, "{what}: standard error");
+        // A search counts once its report is written: the first block's alone.
+        assert_eq!((searches, all), (1, 0), "{what}: searches");
+        // The same first query on the database whose titles all make ids.
+        let (plain, _) = rows("plain", &first, "0");
+        assert!(!plain.stdout.is_empty(), "{what}: {}", plain.stderr);
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&plain.stdout),
+            "{what}: the rows of the block before"
+        );
+    }
+
+    for extension in ["phr", "pin"] {
+        let mut bytes = Vec::new();
+        let file = tests().join(format!("db_search/rps/ln_a.{extension}.gz"));
+        flate2::read::GzDecoder::new(std::fs::File::open(file).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
+        std::fs::write(dir.join(format!("rps_mini.{extension}")), bytes).unwrap();
+    }
+    for threads in ["1", "4"] {
+        let args = ["-outfmt", "6 qseqid sallacc", "-num_threads", threads];
+        let what = format!("a line without a Seq-id, {threads} threads");
+        let arm = |block| rpsblast(&dir, "rps_mini", &query, &args, &[batch, (SWITCH, block)]);
+        let ((reference, all), (run, searches)) = (arm("0"), arm("1"));
+        assert_eq!(reference.code, Some(1), "{what}: {}", reference.stderr);
+        assert!(!reference.stdout.is_empty(), "{what}: the rows before");
+        assert_same(&run, &reference, &what);
+        assert_eq!((searches, all), (1, 0), "{what}: searches");
     }
 }

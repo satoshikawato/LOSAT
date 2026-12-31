@@ -2311,7 +2311,7 @@ fn check_lmdb_names(volumes: &[(PathBuf, Option<&[u8]>)]) -> Result<(), SeqDbErr
         let lmdb_name = name.unwrap_or_default();
         let base = crate::utils::os_bytes::path_bytes(base);
         let lmdb_path = path_from_bytes(alias::lmdb_path(&base, lmdb_name));
-        if !std::fs::metadata(&lmdb_path).is_ok_and(|meta| meta.is_file()) {
+        if !alias::exists(&lmdb_path) {
             return Err(missing_lmdb_file(&lmdb_path));
         }
     }

@@ -1,9 +1,10 @@
 # Release Procedure
 
-> **The next release (v0.2.1 on) starts at the [release checklist](#release-checklist).** The scope,
-> platforms and order of v0.2.0 are in [docs/release/v0.2.0.md](docs/release/v0.2.0.md) and the
-> [v0.2.0 release test plan](docs/release/v0.2.0_certification_plan.md). The v0.1.0 gate and tag
-> instructions below are a historical reference only.
+> **The next release (v0.3.0 on) starts at the [release checklist](#release-checklist)**; its
+> tests are in the [v0.3.0 release test plan](docs/release/v0.3.0_certification_plan.md). The
+> scope, platforms and order of v0.2.0 are in [docs/release/v0.2.0.md](docs/release/v0.2.0.md) and
+> the [v0.2.0 release test plan](docs/release/v0.2.0_certification_plan.md). The v0.1.0 gate and
+> tag instructions below are a historical reference only.
 
 This file is the short entry point for publishing LOSAT releases. Historical v0.1.0 gate references:
 
@@ -25,18 +26,24 @@ write the release's summary above that line, and commit the changes.
 
 ## Release checklist
 
-For every release from v0.2.1 on. The release's own test plan says which checks its candidate needs;
+For every release from v0.3.0 on. The release's own test plan says which checks its candidate needs;
 these are the steps around them.
 
 1. In `dev`, before the promotion: the new version in the files that carry it (the table's rows
-   "step 1"). `LOSAT/Cargo.toml` and `LOSAT/Cargo.lock` are runtime inputs, which stay as they are
-   from the promotion to the tag.
+   "step 1"), with the release's contract `docs/release/vX.Y.Z_rc_contract.json` (a copy of the
+   last one with an empty lineage; `LOSAT/tests/test_prepare_release_candidate.py` fails without
+   it). `LOSAT/Cargo.toml` and `LOSAT/Cargo.lock` are runtime inputs, which stay as they are from
+   the promotion to the tag. So do these texts, which tests read or the archives hold; they are
+   final here: `docs/manual/src/refusals.md` (it names the version), `docs/agents/`,
+   `docs/product_decisions/`, `docs/evidence/` (but for the release's own folder), `packaging/`,
+   `LICENSE` and `THIRD_PARTY_NOTICES`.
 2. Promote `dev` to `main` (`CONTRIBUTING.md`, "Branches and auto-merge") and keep `main` frozen until
    the tag ("Publish" below).
 3. Before the tag, in `dev` before step 2 or after it by a pull request into `main` that changes
    nothing but documents: the release record, `CHANGELOG.md` and the pages (the table's rows "step
-   3"). `SECURITY.md` waits for step 7. The files at the tag can never be corrected, so the record's
-   status line does not say that the release is not published yet. It is
+   3"), without those of step 1, whose change would need new tests. `SECURITY.md` waits for step 7.
+   The files at the tag can never be corrected, so the record's status line does not say that the
+   release is not published yet. It is
 
    `Status: the record as of the tag; the publication and later corrections are in
    [the record on main](https://github.com/satoshikawato/LOSAT/blob/main/docs/release/vX.Y.Z.md).`
@@ -64,7 +71,7 @@ these are the steps around them.
    not, the session tells the maintainer before the next upload of step 6, with the outputs that the
    job's log names. Otherwise step 6 does not wait for this run. The rows `bioconda:` and `crates:`
    still show the version before this one, with a warning; the first weekly run after those channels
-   have this version checks their new files. Until then the macOS job fails for v0.2.1, in its rows
+   have this version checks their new files. Until then the macOS job fails for v0.3.0, in its rows
    `bioconda:osx-arm64` and `bioconda:osx-64` alone, with `2 failures` each (the output
    `score.blastp.mat.chain.BLOSUM62.6` at 1 and 4 threads): v0.2.0 has frozen files whose names
    differ only in the case of letters, which macOS cannot keep apart.
@@ -87,12 +94,13 @@ Dates are the maintainer's, in Japan time.
 | `LOSAT/Cargo.lock`, `python/Cargo.lock`, `web/adapter/Cargo.lock`, `web/package-lock.json` | the same version, for LOSAT's own packages | `cargo` and `npm`, step 1, in the same commit |
 | `docs/release/vX.Y.Z.md`, line `Status:` | at the tag, the line of step 3; then published, date, tag, commit of `main` | release session, steps 3 and 7 |
 | `CHANGELOG.md` | the section `## [vX.Y.Z] - <date>` | `scripts/changelog_fragments.py collect`, step 3; the date again in step 7 |
-| `README.md`, `LOSAT/README.md` (the page on crates.io), `docs/manual/src/`, `python/README.md`, `web/packages/losat/README.md` | archive names, version lines, "LOSAT vX.Y.Z is published" and links to the tag's files | documentation, step 3 |
+| `docs/manual/src/refusals.md` | "Not part of vX.Y.Z", "Status in vX.Y.Z" | documentation, step 1 |
+| `README.md`, `LOSAT/README.md` (the page on crates.io), the rest of `docs/manual/src/`, `python/README.md`, `web/packages/losat/README.md` | archive names, version lines, "LOSAT vX.Y.Z is published" and links to the tag's files | documentation, step 3 |
 | `SECURITY.md` | the published version and the supported minor version | release session, step 7 |
 
 ## v0.2.0
 
-The [v0.2.0 release record](docs/release/v0.2.0.md) holds the scope, the platform status and the items still open. The [release test plan](docs/release/v0.2.0_certification_plan.md) lists the runs on the candidate commit and their order (section 7); v0.2.0 has its own contract (`docs/release/v0.2.0_rc_contract.json`), assembler (`LOSAT/tests/prepare_release_candidate_v020.py`) and workflow (`.github/workflows/release-readiness-v020.yml`). The v0.1.0 workflow and exact-SHA contract below are historical and must not be presented as a v0.2.0 artifact handoff.
+The [v0.2.0 release record](docs/release/v0.2.0.md) holds the scope, the platform status and the items still open. The [release test plan](docs/release/v0.2.0_certification_plan.md) lists the runs on the candidate commit and their order (section 7); v0.2.0 has its own contract (`docs/release/v0.2.0_rc_contract.json`), assembler (`LOSAT/tests/prepare_release_candidate_v020.py`) and workflow (`.github/workflows/release-readiness-v020.yml`); the last two are at the tag `v0.2.0`, and version-neutral ones took their place for v0.3.0. The v0.1.0 workflow and exact-SHA contract below are historical and must not be presented as a v0.2.0 artifact handoff.
 
 ## v0.1.0 Release Candidate Gate
 
@@ -196,7 +204,7 @@ review. Do not edit an artifact or checksum after the workflow creates it.
 
 ## Release source
 
-From v0.2.1 on, a release's tag is on a commit that `scripts/release_source.py` makes: a child of the
+From v0.3.0 on, a release's tag is on a commit that `scripts/release_source.py` makes: a child of the
 commit of `main` that is released, without the development comments of the packages' Rust source
 (`SOURCE_DIRS` in the script) and with nothing else changed (the maintainer's decision of 2026-12-26,
 `docs/decisions/OWNER_DECISIONS.d/2412.md`). The binaries, the wheels, the crate on crates.io and
@@ -214,16 +222,21 @@ git push origin "$source:refs/heads/release-source/v<version>"
    `rust lint` of `ci.yml`, the unit tests that scan sources, `cargo fmt --check` (a removed comment
    leaves an empty line) and `check_pure_rust_runtime_boundary.py` (it knows `LOSAT/build.rs` by its
    hash). The last two fail on a release source.
-2. The release-candidate workflow of v0.2.1 is still to be written; `release-readiness-v020.yml`
-   refuses a release source. It must run on the branch `release-source/v<version>`, whose head is its
-   candidate: first `python3 scripts/release_source.py verify HEAD`, then its source checks, the
-   certification lineage and `cargo test` on `HEAD^`, and it must build every artifact, the crate
-   included, from the candidate.
-   Each native and Wasm artifact loses its table of function names last
-   (`scripts/strip_release_binary.py`, which `prepare_release_candidate_v020.py` runs when it packs a
-   file). The checks that read the names run before that, on the built file
-   (`LOSAT/tests/check_fp_contract.py`), and the certification's hash is the built file's
-   (`binary.names_removed.input_sha256` in the archive's sidecar).
+2. `.github/workflows/release-candidate.yml` builds the release's files. Dispatch it on the branch
+   `release-source/v<version>`, whose head is its candidate:
+
+   ```bash
+   gh workflow run release-candidate.yml --ref "release-source/v<version>" -f candidate_sha="$source"
+   ```
+
+   It first checks that the candidate is a release source, that its parent changes no runtime input after the
+   tested commit, that every set of tests in the contract still holds, and that the runs and evidence files the
+   contract names are what it says (`LOSAT/tests/prepare_release_candidate.py`). Then it builds the five native archives, the two Wasm archives and the
+   crate from the candidate, and compares the native archives with the frozen outputs: all of them on
+   Linux, the `-subject` and `-db` rows on Windows and macOS.
+   Each native and Wasm file loses its table of function names last (`scripts/strip_release_binary.py`, which the
+   assembler runs when it packs a file). The check that reads the names runs before that, on the built file
+   (`LOSAT/tests/check_fp_contract.py`).
 3. The tag goes on that head as in "Release checklist", step 4. After that the branch can be deleted.
 
 The commit's id depends only on its parent and on the script as it is there, so anyone can make it
@@ -251,8 +264,7 @@ with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names
 so it passes only on that commit; a run started on the tag packages that commit whatever merges into
 `main` later. `main` is frozen from the promotion's merge until the tag: nothing merges into `main`
 then but pull requests that change no runtime input (the paths the release's contract lists as
-runtime inputs; for v0.2.0, rule 3 of the
-[release test plan](docs/release/v0.2.0_certification_plan.md)), such as pull requests for the
+runtime inputs; the release's test plan, "Commits"), such as pull requests for the
 release documents or figures, so that the release-candidate workflow builds the release source of
 `main`'s head after the last of them and the tag goes on that release source, with the certified
 runtime inputs unchanged.

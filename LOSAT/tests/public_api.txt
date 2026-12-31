@@ -412,6 +412,8 @@ pub fn losat::api::InputRecords::database<'a>(&'a self, &'a str) -> losat::api::
 pub fn losat::api::InputRecords::inputs(&self) -> losat::api::Inputs<'_>
 pub fn losat::api::InputRecords::msa<'a>(&'a self, &'a std::path::Path) -> losat::api::Inputs<'a>
 pub fn losat::api::InputRecords::pssm<'a>(&'a self, &'a std::path::Path) -> losat::api::Inputs<'a>
+impl losat::api::InputRecords
+pub fn losat::api::InputRecords::queries(&self) -> losat::api::Queries<'_>
 impl core::clone::Clone for losat::api::InputRecords
 pub fn losat::api::InputRecords::clone(&self) -> losat::api::InputRecords
 impl core::default::Default for losat::api::InputRecords
@@ -520,6 +522,28 @@ impl core::marker::Unpin for losat::api::Parameter
 impl core::marker::UnsafeUnpin for losat::api::Parameter
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Parameter
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Parameter
+pub struct losat::api::Queries<'a>
+impl<'a> losat::api::Queries<'a>
+pub fn losat::api::Queries<'a>::msa(&'a std::path::Path) -> Self
+pub fn losat::api::Queries<'a>::named(self, &'a str) -> Self
+pub fn losat::api::Queries<'a>::new(&'a [losat::api::FastaRecord]) -> Self
+pub fn losat::api::Queries<'a>::packed(&'a losat::api::PackedRecords) -> Self
+pub fn losat::api::Queries<'a>::phi_pattern(self, &'a [u8]) -> Self
+pub fn losat::api::Queries<'a>::pssm(&'a std::path::Path) -> Self
+pub fn losat::api::Queries<'a>::query_end(self, &'a losat::api::QueryEnd) -> Self
+pub fn losat::api::Queries<'a>::subject_rows(self, bool) -> Self
+impl<'a> core::clone::Clone for losat::api::Queries<'a>
+pub fn losat::api::Queries<'a>::clone(&self) -> losat::api::Queries<'a>
+impl<'a> core::fmt::Debug for losat::api::Queries<'a>
+pub fn losat::api::Queries<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for losat::api::Queries<'a>
+impl<'a> core::marker::Freeze for losat::api::Queries<'a>
+impl<'a> core::marker::Send for losat::api::Queries<'a>
+impl<'a> core::marker::Sync for losat::api::Queries<'a>
+impl<'a> core::marker::Unpin for losat::api::Queries<'a>
+impl<'a> core::marker::UnsafeUnpin for losat::api::Queries<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for losat::api::Queries<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for losat::api::Queries<'a>
 pub struct losat::api::QueryError
 impl losat::api::QueryError
 pub fn losat::api::QueryError::message(&self) -> &[u8]
@@ -689,6 +713,23 @@ impl core::marker::Unpin for losat::api::Search
 impl core::marker::UnsafeUnpin for losat::api::Search
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Search
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Search
+pub struct losat::api::Session
+impl losat::api::Session
+pub fn losat::api::Session::batches<'a>(&'a mut self, losat::api::Queries<'a>) -> core::result::Result<losat::api::Batches<'a>, losat::api::Error>
+pub fn losat::api::Session::batches_written<'a>(&'a mut self, losat::api::Queries<'a>) -> core::result::Result<losat::api::Batches<'a>, losat::api::Failed>
+pub fn losat::api::Session::run(&mut self, losat::api::Queries<'_>, &mut [(&str, &mut (dyn std::io::Write + core::marker::Send))], &mut (dyn std::io::Write + core::marker::Send)) -> core::result::Result<(), losat::api::Error>
+pub fn losat::api::Session::run_collect(&mut self, losat::api::Queries<'_>, &[&str]) -> core::result::Result<losat::api::Outcome, losat::api::Error>
+pub fn losat::api::Session::run_collect_written(&mut self, losat::api::Queries<'_>, &[&str]) -> core::result::Result<losat::api::Outcome, losat::api::Failed>
+pub fn losat::api::Session::run_to_file(&mut self, losat::api::Queries<'_>, &str, &std::path::Path, &mut (dyn std::io::Write + core::marker::Send)) -> core::result::Result<(), losat::api::Error>
+impl core::fmt::Debug for losat::api::Session
+pub fn losat::api::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl !core::marker::Freeze for losat::api::Session
+impl core::marker::Send for losat::api::Session
+impl core::marker::Sync for losat::api::Session
+impl core::marker::Unpin for losat::api::Session
+impl core::marker::UnsafeUnpin for losat::api::Session
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Session
+impl core::panic::unwind_safe::UnwindSafe for losat::api::Session
 pub struct losat::api::Strategy
 impl core::fmt::Debug for losat::api::Strategy
 pub fn losat::api::Strategy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -766,6 +807,7 @@ impl core::panic::unwind_safe::UnwindSafe for losat::api::TableRowText
 pub const losat::api::API_OWNED: &[&str]
 pub const losat::api::VERSION: &str
 pub fn losat::api::describe(losat::api::Program) -> losat::api::Description
+pub fn losat::api::open_session(&losat::api::Search, &str, &mut (dyn std::io::Write + core::marker::Send)) -> core::result::Result<losat::api::Session, losat::api::Error>
 pub fn losat::api::read_fasta(losat::api::Program, losat::api::Role, &[u8]) -> core::result::Result<alloc::vec::Vec<losat::api::FastaRecord>, losat::api::Error>
 pub fn losat::api::read_input_file(losat::api::Role, &std::path::Path) -> core::result::Result<alloc::vec::Vec<u8>, losat::api::Error>
 pub fn losat::api::read_input_records(&losat::api::Search, &[u8], &[u8]) -> core::result::Result<losat::api::InputRecords, losat::api::Error>

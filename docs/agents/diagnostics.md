@@ -574,7 +574,7 @@ Value switches: `LOSAT_X_TBXPREFETCH` (2 to
 4,194,304, built-in 256: Ki letters of a subject's largest unit query-group span), `LOSAT_X_TBXQSLICE`
 (2 to 1,073,741,824: letters of a query slice, on every group longer than that; `1` or unset: the
 built-in rule, slices of 131,072 letters where a group's span times the threads reaches 6 Mi
-letters), `LOSAT_X_TBXUNITMASK` (2 to 4,194,304, built-in 256 for `1` or unset: KiB of the largest
+letters on x86-64, or its span 640 Ki letters on aarch64), `LOSAT_X_TBXUNITMASK` (2 to 4,194,304, built-in 256 for `1` or unset: KiB of the largest
 masked unit diagonal table a unit takes for its size alone at eight threads or more),
 `LOSAT_X_BPQBLOCK` (1 or
 more, built-in 50,000: query letters per block; a value that is not a positive number is the
@@ -8635,7 +8635,7 @@ Scheduling (each value computed by one thread with the original function; order 
   brackets the same with this switch at `0`): 0.9 Mb of Sakai x AP027133 x0.74-0.76 (x0.81-0.82) on Neoverse N2 and
   x0.93-0.94 (x0.98) on V3; 3.6 Mb of Sakai x 40 kb of AP027133 x0.83-0.85 (x0.89-0.93) on N2.
 - `LOSAT_X_TBXQSLICE=1` (TBLASTX, speed; a value switch, in the strict set from the pull request that
-  added it, 2026-10-19; x86-64 only; `=0` turns it off) the unit scan of the unit path
+  added it, 2026-10-19; x86-64, and aarch64 with a bound of its own; `=0` turns it off) the unit scan of the unit path
   (`tblastx/x_tbx_qslice.rs`, rule and exactness argument in its header) cuts a long query group into
   slices of consecutive query offsets, each with its own lookup table (the group's chains filtered to
   the slice), and scans the unit's subject chunk once per slice, in slice order, on the unit's one
@@ -8645,10 +8645,12 @@ Scheduling (each value computed by one thread with the original function; order 
   group's span plus the chunk; 7 MB for one frame of Sakai) is read from the L3 or, with 8 or 16
   threads, from memory. Each diagonal sees its hits in the same order, the table ends the same cell
   for cell and the unit's records are the same after the chunk's stable sort, so the reports are
-  those without it. Unset (or `=1`), a group is cut into slices of at most 131,072 letters where its
+  those without it. Unset (or `=1`), on x86-64, a group is cut into slices of at most 131,072 letters where its
   span is longer and its span times the search's threads reaches 6 Mi letters (24 MiB of tables at
   once; for one query, a frame of 1.5 Mi letters at 4 threads, 768 Ki at 8, 384 Ki at 16); below that
   the whole group's scan (with `LOSAT_X_TBXPREFETCH` where the table is large) is as fast or faster.
+  On aarch64 a group is cut into the same slices where its span reaches 640 Ki letters (one query of about
+  2 Mb), whatever the threads; on other targets never.
   `=N` (2 to 2^30) cuts every group of more than N letters into slices of at most N, whatever the
   threads (tuning and tests); at most 64 slices a group. A batch with no cut group runs `scan_unit`,
   whose machine code is the one before the switch (the binary before it, the default and `=0` run the

@@ -179,8 +179,9 @@
 //! path before the switch. Same index, so the same init HSPs.
 //!
 //! `LOSAT_X_TBXQSLICE` (in the strict set, a value switch: on unless it is `0`;
-//! x86-64 only): unset (or `=1`), a context group of more than
-//! 128 Ki letters whose span times the search's threads reaches 6 Mi letters is cut into slices of
+//! x86-64 and aarch64): unset (or `=1`), a context group of more than
+//! 128 Ki letters whose span times the search's threads reaches 6 Mi letters (x86-64), or whose
+//! span reaches 640 Ki letters (aarch64), is cut into slices of
 //! at most 128 Ki consecutive query offsets; `=N` cuts every group of more than N letters into
 //! slices of at most N (at most 64 slices a group). Each slice has its own lookup table, and the
 //! units of a batch with a cut group scan their chunk once per slice on their one diagonal table

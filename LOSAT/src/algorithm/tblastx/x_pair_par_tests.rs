@@ -3344,7 +3344,7 @@ fn wide_groups_of_4_letter_words_equal_build_groups() {
 
 // No NCBI counterpart: LOSAT_X_TBXBAND's memory rule with LOSAT_X_TBXUNITMASK (`x_band_masked`)
 // for a batch whose groups are never cut (words of 4 letters, `x_slices_fit`): where
-// LOSAT_X_TBXQSLICE's rule would cut the group (200,000 letters at 32 threads), `decide` keeps the
+// LOSAT_X_TBXQSLICE's rule would cut the group (700,000 letters at 32 threads), `decide` keeps the
 // guard and `decide_uncut` takes the units, as `prepare` keeps the masked tables of such a batch;
 // `decide_for` chooses by the word length.
 #[test]
@@ -3352,17 +3352,17 @@ fn groups_never_cut_keep_the_masked_rule() {
     let mut rng = Rng(13);
     let (_, mut contexts) = lookup_for(&[frame(1, &random_residues(&mut rng, 216, &aa("ACDEKW")))]);
     contexts.truncate(1);
-    contexts[0].aa_len = 200_000;
+    contexts[0].aa_len = 700_000;
     let query_length = query_length_of(&contexts);
     let diag_array_size = diag_array_size_for(query_length, 40);
-    assert_eq!(diag_array_size, 1 << 18);
+    assert_eq!(diag_array_size, 1 << 20);
     // A subject chunk longer than the table (the first guard fails, `x_band_fits` too).
-    let long = [FastaRecord::new("", b"l", &vec![b'A'; 3 * 300_000])];
+    let long = [FastaRecord::new("", b"l", &vec![b'A'; 3 * 1_100_000])];
     let threads = 32;
     let subjects = crate::algorithm::tblastx::subjects::Subjects::Fasta(&long);
     let starts = group_starts(&contexts, x_groups_wanted(threads, subjects));
-    // The slicing rule (x86-64 only) cuts this group at 32 threads.
-    if !cfg!(target_arch = "x86_64") {
+    // The slicing rule (x86-64 and aarch64) cuts this group at 32 threads.
+    if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
         return;
     }
     assert!(x_tbx_qslice::rule_cuts(&contexts, &starts, threads));

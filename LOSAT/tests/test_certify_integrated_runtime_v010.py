@@ -95,7 +95,7 @@ class IntegratedRuntimeCertificationTests(unittest.TestCase):
         )
 
     def test_output_directory_must_be_fresh_and_under_tmp(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
             root = Path(directory)
             fresh = root / "fresh"
             self.assertEqual(integrated.validate_output_dir(fresh), fresh.resolve())

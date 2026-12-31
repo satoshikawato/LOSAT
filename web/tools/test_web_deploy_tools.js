@@ -35,7 +35,7 @@ const ENGINE_VERSION = '0.0.0';
 /** The release of the page that a host serves before it has the new one. */
 const OLDER_RELEASE = '01de401de401de40';
 /** What the previous version serves at the paths that every release has. */
-const OLDER_FILES = { '/release.json': JSON.stringify({ format: 1, id: OLDER_RELEASE, files: [] }), '/sw.js': 'self.skipWaiting();\n' };
+const OLDER_FILES = { '/release.json': JSON.stringify({ format: 1, id: OLDER_RELEASE, files: [] }), '/sw.js': 'self.skipWaiting();\n', '/robots.txt': '# Cloudflare alone\n' };
 
 const headersToolPromise = import('../app/build/headers.ts');
 const distToolPromise = import('./check_web_dist.mjs');
@@ -894,6 +894,11 @@ test('checkDeployedSite wants the text of robots.txt, whatever Cloudflare puts a
   });
   await withMockSite({ changed: { '/robots.txt': null } }, async (url) => {
     assertErrors((await check(url)).errors, ['/robots.txt: expected HTTP 200, got 404']);
+  });
+  // The version before, for the first request after a deploy.
+  await withMockSite({ olderFiles: { '/robots.txt': 1 } }, async (url, site) => {
+    assert.deepEqual((await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 })).errors, []);
+    assert.equal(site.plainRequests['/robots.txt'], 2);
   });
 });
 

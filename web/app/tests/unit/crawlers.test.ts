@@ -15,6 +15,8 @@ const files: Readonly<Record<string, string>> = {
   'llms.txt': read('public/llms.txt'),
 };
 const HOME = `https://${SITE.domain}/`;
+/** The other hosts that these files may name. */
+const OTHERS = ['github.com', 'satoshikawato.github.io', 'schema.org', 'www.sitemaps.org', 'orcid.org'];
 
 /** The `content` of the `<meta>` whose name or property is `key`. */
 function meta(key: string): string | undefined {
@@ -24,8 +26,7 @@ function meta(key: string): string | undefined {
 describe('what crawlers read', () => {
   it('names the site by the domain of web/deploy/site.ts, wherever it names it', () => {
     for (const [name, text] of Object.entries(files)) {
-      const hosts = [...text.matchAll(/https?:\/\/([\w.-]*losat\.app)\b/g)].map((m) => m[1]);
-      expect(hosts.length, name).toBeGreaterThan(0);
+      const hosts = [...text.matchAll(/https?:\/\/([\w.-]+)/g)].map((m) => m[1]!).filter((host) => !OTHERS.includes(host));
       expect(new Set(hosts), name).toEqual(new Set([SITE.domain]));
     }
     expect(/<link rel="canonical" href="([^"]*)" \/>/.exec(html)?.[1]).toBe(HOME);

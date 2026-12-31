@@ -603,10 +603,12 @@ async function checkServedBuild(context) {
   const robotsPath = '/robots.txt';
   const robotsText = readFileSync(new URL('../app/public/robots.txt', import.meta.url), 'utf8').trim();
   checkedPaths.push(robotsPath);
-  const robots = await getRetrying(context, robotsPath, undefined);
+  // The version before answers 200 too, with Cloudflare's text alone or an older one of ours.
+  const holdsOurs = ({ status, body }) => status === 200 && body.toString('utf8').includes(robotsText);
+  const robots = await getRetrying(context, robotsPath, undefined, (resp) => !holdsOurs(resp));
   if (robots.status !== 200) {
     errors.push(`${robotsPath}: expected HTTP 200, got ${robots.status}${afterAttempts(robots)}`);
-  } else if (!robots.body.toString('utf8').includes(robotsText)) {
+  } else if (!holdsOurs(robots)) {
     errors.push(`${robotsPath}: does not hold the text of web/app/public/robots.txt`);
   }
 

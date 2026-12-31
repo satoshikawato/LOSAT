@@ -917,6 +917,89 @@ describe('SearchDraft inputs', () => {
       expect(inflight).toEqual(['subject|false', 'query|true', 'subject|true']);
     });
 
+    it('keeps a region while -parse_deflines, set or cleared, reads its record again, also by a change of the program', async () => {
+      const { draft, requests } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      draft.setPaste('query', '>q1\nACGTACGTAC\n');
+      draft.addFiles('subject', [file('s.fa', '>s1\nACGTACGTACGTACGT\n>s1\nACGTACGTAC\n')]);
+      await draft.idle();
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], false);
+      await draft.idle();
+      const revision = sourceOf(draft, 'query').base!.revisionId;
+      // The option is typed first: the region is set on the table that its check then drops.
+      draft.setExtra('-parse_deflines');
+      draft.setRegion('query', { start: '2', stop: '8' });
+      draft.setRegion('subject', { start: '3', stop: '9' });
+      const both = [['-query_loc', '2-8'], ['-subject_loc', '3-9']];
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(true);
+      expect(sourceOf(draft, 'query').base!.revisionId).not.toBe(revision);
+      expect(draft.parameters()).toEqual(both);
+      // TBLASTX reads the same kind and has no -parse_deflines in its options.
+      draft.setProgram('tblastx');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(false);
+      expect(draft.parameters()).toEqual(both);
+      draft.setProgram('blastn');
+      await draft.idle();
+      expect(draft.state.get().parseDeflines).toBe(true);
+      expect(draft.parameters()).toEqual(both);
+      expect(await draft.submit()).toMatchObject({ ok: true });
+      expect(requests[0]![0]!.parameters).toEqual(both);
+      // The other record of the file, of the same ID, and a text pasted anew with the same first line, have no region.
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [0], true);
+      draft.setIncluded('subject', sourceOf(draft, 'subject').key, [1], false);
+      draft.setPaste('query', '>q1\nTTTTTTTTTT\n');
+      await draft.idle();
+      expect([draft.region('query'), draft.region('subject')]).toEqual([undefined, undefined]);
+    });
+
+    it('says that Save settings leaves a region out while its record is read again', async () => {
+      const { draft, data } = setup({
+        validate: (argv) => ({ ok: true, dataLoaders: true, parseDeflines: argv.includes('-parse_deflines') }),
+      });
+      draft.setPaste('query', '>q1\nACGTACGTAC\n');
+      draft.addFiles('subject', [file('s.fa', '>s1\nACGTACGTACGTACGT\n>s1\nACGTACGTAC\n')]);
+      await draft.idle();
+      const subject = sourceOf(draft, 'subject').key;
+      draft.setIncluded('subject', subject, [1], false);
+      draft.setRegion('subject', { start: '1', stop: '4' });
+      draft.setIncluded('subject', subject, [1], true);
+      draft.setIncluded('subject', subject, [0], false);
+      draft.setRegion('query', { start: '2', stop: '8' });
+      draft.setRegion('subject', { start: '3', stop: '9' });
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual([]);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const indexSource = data.indexSource.bind(data);
+      data.indexSource = async (sourceId, reader) => {
+        await gate;
+        return indexSource(sourceId, reader);
+      };
+      draft.setExtra('-parse_deflines');
+      await until(() => sourceOf(draft, 'subject').status === 'indexing');
+      expect(draft.settings().options).toEqual(['-parse_deflines']);
+      // Of the file, the region of the record that is left out is not named.
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query is still being read)', '-subject_loc 3-9 (the subject is still being read)']);
+      release();
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual([]);
+      expect(draft.settings().options).toEqual(expect.arrayContaining(['-query_loc', '2-8', '-subject_loc', '3-9']));
+      // A reading that fails has no record either; with another input that gives a record, the region is not in force.
+      data.indexSource = async (sourceId, reader) => {
+        if (sourceId === sourceOf(draft, 'query').sourceId || sourceId === sourceOf(draft, 'subject').sourceId) throw new Error('changed on the disk');
+        return indexSource(sourceId, reader);
+      };
+      draft.setExtra('');
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query could not be read)', '-subject_loc 3-9 (the subject could not be read)']);
+      draft.addFiles('subject', [file('t.fa', '>t1\nACGTACGTAC\n')]);
+      await draft.idle();
+      expect(draft.notInSettings()).toEqual(['-query_loc 2-8 (the query could not be read)']);
+    });
+
     it('keeps parseDeflines and triggers no rescan when a mid-edit argv fails to parse (Finding 3)', async () => {
       const { draft, data } = setup({
         validate: (argv) => {

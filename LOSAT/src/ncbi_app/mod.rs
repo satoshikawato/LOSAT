@@ -10,6 +10,7 @@
 
 pub(crate) mod args;
 pub(crate) mod files;
+pub(crate) mod library;
 
 use std::cell::RefCell;
 use std::ffi::OsString;

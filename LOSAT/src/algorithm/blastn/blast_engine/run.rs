@@ -4454,6 +4454,10 @@ fn context_query<'a>(concat: &'a [u8], ctx: &QueryContext) -> ContextQuery<'a> {
 enum XSpecTraceback<D, G> {
     Dp(D),
     Greedy(G),
+    /// The call met a fence (`x_fence`), so it has no value. The ordered loop marks the sequence
+    /// when it takes this one; for an HSP that it finds contained it does not, as NCBI makes no
+    /// call then and meets no fence.
+    Fenced,
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:356-357
@@ -7320,7 +7324,7 @@ fn open_search_database(
     // open and the output file exists) and before the test for an empty query.
     let database = match args.database_name() {
         Some(name) => {
-            let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
+            let keeps_scope = crate::report::db_subject::FormatThrow::first_keeps_scope(
                 outputs.formats.first().map(|format| format.outfmt),
             );
             // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:276-298
@@ -7347,7 +7351,6 @@ fn open_search_database(
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,
-                separate_xml2,
                 crate::report::db_subject::FormatThrow::record_keeps_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
@@ -8341,9 +8344,7 @@ pub(crate) fn repeat_search_hits(
 
 /// `run_local_database` from the taxid or seqid list on, in the pool `within` when one is given
 /// (`repeat_search_hits`), reading the database of the run `held` (`open_search_database`), to
-/// which it gives the database back after the search, after an error too: what the search
-/// changed in it is given back before the next, but for a later query batch
-/// (`HeldDatabase::open`).
+/// which it gives the database back after the search (`HeldDatabase::search_opened`).
 #[allow(clippy::too_many_arguments)]
 fn search_database(
     mut args: BlastnArgs,
@@ -8383,24 +8384,24 @@ fn search_database(
     .ok_or_else(app::missing_subject_error)?;
     let queries = queries.for_search(&args, query_range.as_ref(), outputs, &output_formats, true);
     let no_placements = Placements::default();
-    let searched = search(
-        args,
-        queries.as_search_queries(),
-        query_end.reading(),
-        Ranges {
-            query: query_range,
-            subjects: SubjectRanges {
-                placements: &no_placements,
-                records: None,
+    held.search_opened(database, |database| {
+        search(
+            args,
+            queries.as_search_queries(),
+            query_end.reading(),
+            Ranges {
+                query: query_range,
+                subjects: SubjectRanges {
+                    placements: &no_placements,
+                    records: None,
+                },
             },
-        },
-        Subjects::Database(&database),
-        outputs,
-        output_formats,
-        within,
-    );
-    held.give_back(database);
-    searched
+            Subjects::Database(database),
+            outputs,
+            output_formats,
+            within,
+        )
+    })
 }
 
 /// The query records of a library call: they hold their letters, or `packed` does
@@ -9627,8 +9628,20 @@ struct BlastnSubjectRef<'a> {
     store: Option<&'a PackedNucleotide>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
-    /// `database::traceback_listed` traces the sequence again whole. `None` otherwise.
+    /// `database::traceback_listed` traces the sequence again on the ranges of all that the
+    /// alignments of its HSPs can read. `None` otherwise.
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
+    /// EXPERIMENT (LOSAT_X_BNTBRANGE): `x_fenced` again where a fence that stops the
+    /// re-evaluation's extension over identical letters counts too
+    /// (`filtering::purge_endpoints::reevaluate_hsp_with_ambiguities_gapped`). `None` where it does
+    /// not: on the ranges of NCBI's own partial fetch, whose fence stops NCBI's extension too
+    /// (NCBI keeps that result), and without ranges.
+    x_walk_fenced: Option<&'a std::sync::atomic::AtomicBool>,
+    /// EXPERIMENT (LOSAT_X_BNTBRANGE): the ranges of NCBI's own partial fetch where the sequence of
+    /// several query lists is traced again on wider ones: an HSP that the re-evaluation's extension
+    /// carries over an end of one of them sets `x_walk_fenced` too
+    /// (`alignment::x_fence::x_walk_crosses`). Empty otherwise.
+    x_walk_ends: &'a [(usize, usize)],
     /// The block of the preliminary stage that a database sequence was read in
     /// (`database::block_subject`), whose masks a search with `-db_soft_mask` reads once for all
     /// its sequences (`database::BlastnDatabase::seq_ranges_into`) and whose data an `-ungapped`
@@ -9717,6 +9730,8 @@ impl<'a> BlastnSubjectRef<'a> {
             blastna: None,
             store: None,
             x_fenced: None,
+            x_walk_fenced: None,
+            x_walk_ends: &[],
             block: None,
         }
     }
@@ -9731,6 +9746,8 @@ impl<'a> BlastnSubjectRef<'a> {
             blastna: None,
             store: Some(store),
             x_fenced: None,
+            x_walk_fenced: None,
+            x_walk_ends: &[],
             block: None,
         }
     }
@@ -12262,9 +12279,7 @@ fn run_in_pool(
                 // formatter does not fetch for the identities, so every row reads them or none
                 // does). NCBI looks the taxonomy up only where it fetches a subject: in such a
                 // report, or in the prefetch of a batch with Seq-aligns (one without them loads
-                // no id, below). The run's refusal of NCBI's taxonomy cache
-                // (`shared::TaxdbRun::cache_collision`) is asked only there, so a run that fetches
-                // no subject is not refused. Where the report stream acts (`x_rpt_stream`), a
+                // no id, below). Where the report stream acts (`x_rpt_stream`), a
                 // later batch's refusal comes after the reports of the batches before, as the
                 // stream's other refusals of a batch's reported subjects; without it every
                 // report is written after the loop, so the refusal comes before any report.

@@ -93,7 +93,7 @@ static RPSTBLASTN: Tool = tool!(
 /// line's run, as SIGPIPE ends NCBI's process there (`Tool::closed_pipe_ends_run`;
 /// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, line RG item T8c round 4), and its build's
 /// posts end it so (`writedb::makeblastdb::Posts`). The other callers of the reader are no such
-/// process (`Diag::ignore_sigpipe`).
+/// process (`Diag::in_a_callers_process`).
 static MAKEBLASTDB: Tool = Tool {
     help_full: Some(include_str!("../writedb/makeblastdb_help_full.txt")),
     closed_pipe_ends_run: true,
@@ -107,7 +107,8 @@ static MAKEBLASTDB: Tool = Tool {
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:64-65
 // rpsbproc's `Init` gives its usage context a short description, which `-h` writes, and a long one,
 // which `-help` writes (RpsbProc 0.5.1, frozen).
-static RPSBPROC: Tool = Tool {
+// Its run is `ncbi_app`'s, which sets the fields of the run (`rpsbproc::TOOL`).
+pub(crate) const RPSBPROC: Tool = Tool {
     short_description: Some(
         "   Process output from offline rpsblast to annotate sequence with conserved\n   domain \
          information\n",
@@ -116,6 +117,19 @@ static RPSBPROC: Tool = Tool {
     ncbi_version: crate::wording::NCBI_RPSBPROC_VERSION,
     ..tool!("rpsbproc", "rpsbproc", include_str!("../rpsbproc/help.txt"))
 };
+
+/// rpsbproc's run of one command line for the library API (`api::run_rpsbproc`), with the caller's
+/// reader and writers as its standard streams; the exit status. The library names it here, beside
+/// rpsbproc's `Tool`: `api` has no reference to rpsbproc's module
+/// (`tests/check_module_edges.py`).
+pub(crate) fn run_rpsbproc_with(
+    words: &[OsString],
+    input: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> i32 {
+    crate::rpsbproc::run_with(words, input, out, err)
+}
 
 /// The programs on this reader, in the order of `Commands`' variants.
 static TOOLS: [&Tool; 11] = [
@@ -301,8 +315,8 @@ pub(crate) fn read_argv(
     let mut out = Vec::new();
     let mut stderr = Vec::new();
     let mut diag = Diag::new(target, &mut stderr, tool);
-    // No caller of this reader is the command line's process, which SIGPIPE ends.
-    diag.ignore_sigpipe();
+    // No caller of this reader is the command line's process.
+    diag.in_a_callers_process();
     let xml_help = match caller {
         Caller::PrintingStart => Some(super::xml_help_text as fn(&str) -> Option<String>),
         Caller::NoStart | Caller::OwnStart => None,

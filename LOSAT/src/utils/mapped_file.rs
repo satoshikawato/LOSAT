@@ -48,11 +48,15 @@ unsafe impl Sync for MappedFile {}
 /// one test of a regular file of the files that NCBI maps (`open_regular_file`) or finds with
 /// `CSeqDBAtlas::DoesFileExist` (`seqdb::alias::exists`), inlined so that each costs its `stat`
 /// alone; the error of a path that is not a regular file is made only where it is given
-/// (`open_regular_file`). The error of a `stat` that fails is its own `io::Error`.
+/// (`open_regular_file`). The error of a `stat` that fails is its own `io::Error`. In a session's
+/// call what it finds is recorded (`files_read`).
 #[inline]
 pub(crate) fn regular_file_len(path: &Path) -> io::Result<Option<u64>> {
-    let metadata = std::fs::metadata(path)?;
-    Ok(metadata.is_file().then_some(metadata.len()))
+    super::files_read::metadata_of(
+        path,
+        || std::fs::metadata(path),
+        |metadata| metadata.is_file().then_some(metadata.len()),
+    )
 }
 
 /// A regular file as NCBI's `CMemoryFile` finds it before it maps it ([`open_regular_file`]).

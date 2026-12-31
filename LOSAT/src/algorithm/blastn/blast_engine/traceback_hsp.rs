@@ -44,16 +44,15 @@ use {
 };
 
 /// Where the traceback of one HSP starts: `(trace_q_start, trace_s_start, start_shift,
-/// adjusted_s_len, trace_s_start_adj, piece)`, the start offsets on the query (NCBI's `Int4` one in the
-/// context, outside it for a greedy HSP from a hit that passes an end of its context) and on the
-/// subject, the subject range that `AdjustSubjectRange` keeps (its first letter and its length)
-/// and the subject start in that range, NCBI's `Int4` values: on a subject of 90000 letters or
-/// more a start more than 3000 letters past the end of its context gives a length below the start
-/// in the range, and one more than 3000 letters before its context a start below 0 in the range
-/// and a shift that can pass the subject's end, with a length below 0 then
-/// (blast_gapalign.c:4163-4191). `piece` is the piece of the subject's letters that holds what the
-/// traceback reads (`TracedLetters::piece_with`): one search for it serves the HSP's start and its
-/// traceback.
+/// adjusted_s_len, trace_s_start_adj, piece)`, the start offsets on the query (NCBI's `Int4` one in
+/// the context, outside it for a greedy HSP from a hit that passes an end of its context) and on
+/// the subject, the subject range that `AdjustSubjectRange` keeps (its first letter and its length)
+/// and the subject start in that range, NCBI's `Int4` values: on a subject of 90000 letters or more
+/// a start more than 3000 letters past the end of its context gives a length below the start in the
+/// range, and one more than 3000 letters before its context a start below 0 in the range and a
+/// shift that can pass the subject's end, with a length below 0 then (blast_gapalign.c:4163-4191).
+/// `piece` is the piece of the subject's letters that holds what the traceback reads
+/// (`TracedLetters::piece_with`): one search for it serves the HSP's start and its traceback.
 pub(super) type TraceStart = (i32, usize, i32, i32, i32, usize);
 
 /// What the dynamic-programming traceback call returns
@@ -245,9 +244,10 @@ pub(super) fn x_trace_read_span(
 }
 
 /// NCBI's `adjusted_subject` and `adjusted_s_length` of the traceback that starts at `start`, on
-/// the letters `s_seq` of the subject from offset `s_first` (`TracedLetters::piece`; `AdjustedSubject`):
-/// the pointer at `start_shift`, which is 0 or `s_offset - max_extension_left > 0` (never below 0,
-/// past the subject's end for a start far before its context), and the signed length.
+/// the letters `s_seq` of the subject from offset `s_first` (`TracedLetters::piece`;
+/// `AdjustedSubject`): the pointer at `start_shift`, which is 0 or `s_offset - max_extension_left >
+/// 0` (never below 0, past the subject's end for a start far before its context), and the signed
+/// length.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:466-469
 #[inline]

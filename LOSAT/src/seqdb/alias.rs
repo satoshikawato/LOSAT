@@ -2019,13 +2019,14 @@ impl Resolver<'_, '_> {
     // spelling, and is the error.
     /// Whether the entry `entry` (`base` with its folder) of the alias file `this_name`, an alias
     /// file being expanded, is the volume beside `this_name` for NCBI too: a relative name of
-    /// `this_name` itself, in the working directory.
+    /// `this_name` itself, in the working directory. The volume is asked for by the entry's own
+    /// spelling, so that a session's record (`utils::files_read`) holds the name.
     fn is_own_volume(&mut self, entry: &[u8], base: &[u8], this_name: &[u8]) -> bool {
         !is_rooted(entry)
             && base_name(entry) == base_name(this_name)
             && same_folder(base, this_name)
             && same_folder(&combine_path(&self.local_dir, base_name(entry)), this_name)
-            && self.exists_recorded(&self.index_path(this_name))
+            && self.exists_recorded(&self.index_path(base))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222

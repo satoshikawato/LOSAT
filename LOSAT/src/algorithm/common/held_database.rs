@@ -195,8 +195,8 @@ impl<D: SearchDatabase> HeldDatabase<D> {
         archive: Option<&ArchiveHandle>,
         fresh: impl FnOnce(&mut RunDiagnostics<'_>, Option<OpenedDatabase>) -> Result<D>,
     ) -> Result<D> {
-        // Taken before `hold_for`, which forgets it for another name.
-        let list_in_held = std::mem::take(&mut self.list_in_held);
+        // Read before `hold_for`, which forgets it for another name.
+        let list_in_held = self.list_in_held;
         self.hold_for(name);
         let later_batch = first_query_ordinal > 0;
         if let Some(opened) = self.opened.as_mut() {

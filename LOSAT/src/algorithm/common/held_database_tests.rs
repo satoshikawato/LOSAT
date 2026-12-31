@@ -202,9 +202,8 @@ fn a_search_whose_list_is_in_the_held_database_opens_no_other() {
         read_again(&mut held);
         search(&mut held, RPT);
         read_again(&mut held);
-        if gone {
-            held.opened = None;
-        }
+        // A search reads the held database and has not given it back.
+        let _read = gone.then(|| open(&mut held, RPT));
         assert!(refused(&mut held, name).contains("internal error"));
         // The next search starts anew.
         read_again(&mut held);

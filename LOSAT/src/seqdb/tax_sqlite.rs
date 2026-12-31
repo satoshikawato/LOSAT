@@ -19,8 +19,9 @@
 //! its cells and free bytes, and hold integer entries in ascending order, between the entries of its
 //! parent page that enclose it. The first query also counts the pages of the two trees, by their
 //! interior pages (0.4 % of NCBI's file): a wrong page number may lead to a sound page that holds a
-//! part of the index only. What does not show is a value changed to another that fits its place and,
-//! in a file that SQLite has changed, a page number that leads to an old copy on a free page.
+//! part of the index only. What does not show is a value changed to another that fits its place, an
+//! index that is sound but does not hold the table's rows and, in a file that SQLite has changed, a
+//! page number that leads to an old copy on a free page.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;

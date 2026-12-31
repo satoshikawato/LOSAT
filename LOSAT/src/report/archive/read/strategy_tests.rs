@@ -232,7 +232,7 @@ fn every_ncbi_strategy_file_builds_the_setters_it_records() {
                     assert_eq!(i64::from(options.query_range.from), int(), "{case}")
                 }
                 (_, "RequiredEnd") => {
-                    assert_eq!(i64::from(options.query_range.to_open), int(), "{case}")
+                    assert_eq!(i64::from(options.query_range.to_open), int() + 1, "{case}")
                 }
                 _ => expected.push((name, recorded_value(value))),
             }
@@ -371,7 +371,7 @@ fn the_crafted_files_of_the_survey_end_as_ncbis() {
                 options.query_range,
                 SeqRange {
                     from: 5000,
-                    to_open: 6000
+                    to_open: 6001
                 }
             ),
             "hsprange_culling" => assert!(options.setters.contains(&Setter::CullingLimit(1))),

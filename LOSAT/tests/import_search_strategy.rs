@@ -634,6 +634,109 @@ impl Drop for TempDir {
     }
 }
 
+/// The strategy file `file` of `ss/` with the positions `start` and `end` (counted from 0, the last
+/// letter's) for its `RequiredStart` and `RequiredEnd`, each left out where it is `None`.
+fn with_query_range(file: &str, start: Option<i32>, end: Option<i32>) -> String {
+    let text = std::fs::read_to_string(fixtures().join("ss").join(file)).expect("a strategy file");
+    let (head, options) = text
+        .rsplit_once("program-options {")
+        .expect("the program options");
+    let field = |name: &str, value: i32| {
+        format!("{{\n        name \"{name}\",\n        value integer {value}\n      }}")
+    };
+    let (first, last) = (
+        options.find("{\n        name \"RequiredStart\"").unwrap(),
+        options.find("name \"RequiredEnd\"").unwrap(),
+    );
+    let last = last + options[last..].find('}').unwrap() + 1;
+    let range: Vec<String> = [("RequiredStart", start), ("RequiredEnd", end)]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| field(name, value)))
+        .collect();
+    format!(
+        "{head}program-options {{{}{}{}",
+        &options[..first],
+        range.join(",\n      "),
+        &options[last..]
+    )
+}
+
+/// A saved query range is searched as it was saved, from its first letter to its last
+/// (`PD-LOSAT-NCBI-DEFECTS` exception #99999; NCBI leaves the last letter out, and searches the
+/// whole query for a range of 1-2): the reports of a strategy with a range are those of the same
+/// strategy with that range as `-query_loc`, whose bytes the rows `I.*.qloc.*` hold as NCBI's.
+#[test]
+fn a_saved_query_range_is_searched_to_its_last_letter() {
+    let dir = TempDir::new("range");
+    let strategy = dir.path().join("strategy.ss");
+    let strategy = strategy.to_str().expect("UTF-8 path");
+    let import = |file: &str, more: &[&str]| {
+        let program = file.split('.').next().unwrap();
+        let case = Case {
+            name: "range".to_string(),
+            program: program.to_string(),
+            args: [&["-import_search_strategy", strategy][..], more]
+                .concat()
+                .iter()
+                .map(|arg| arg.to_string())
+                .collect(),
+            rc: 0,
+            out: "-".to_string(),
+            err: "-".to_string(),
+        };
+        run(&case, None)
+    };
+    let write = |file: &str, start, end| {
+        std::fs::write(strategy, with_query_range(file, start, end)).expect("write the strategy")
+    };
+    // The queries have 480 and 90 letters (blastn), 140 and 45 (blastp, tblastn).
+    for file in ["blastn.sub_qloc.ss", "blastp.qloc.ss", "tblastn.qloc.ss"] {
+        for (start, end, query_loc) in [
+            (Some(9), Some(99), "10-100"),
+            (Some(0), Some(1), "1-2"),
+            (Some(9), Some(10), "10-11"),
+            (Some(9), Some(479), "10-480"),
+            (Some(9), Some(5999), "10-6000"),
+            (Some(9), None, "10-480"),
+            (None, Some(99), "1-100"),
+        ] {
+            write(file, start, end);
+            for outfmt in ["0", "5"] {
+                let own = import(file, &["-outfmt", outfmt]);
+                let given = import(file, &["-outfmt", outfmt, "-query_loc", query_loc]);
+                let context = format!("{file} {start:?} {end:?} -outfmt {outfmt}");
+                assert_eq!(own.status.code(), Some(0), "{context}: {own:?}");
+                assert_eq!(own, given, "{context}");
+            }
+        }
+        // A range of one letter, which `-query_loc` refuses: a run saves it where the range starts
+        // at the first query's last letter. The archive of the import holds the range searched.
+        for at in [0, 9] {
+            write(file, Some(at), Some(at));
+            let own = import(file, &["-outfmt", "11"]);
+            let archive = String::from_utf8_lossy(&own.stdout).into_owned();
+            for name in ["RequiredStart", "RequiredEnd"] {
+                let value = format!("name \"{name}\",\n          value integer {at}\n");
+                assert!(archive.contains(&value), "{file} {at} {name}: {own:?}");
+            }
+        }
+        for (start, end) in [(Some(49), Some(19)), (Some(9), Some(0)), (None, Some(-1))] {
+            write(file, start, end);
+            let own = import(file, &[]);
+            assert_eq!(
+                own.status.code(),
+                Some(1),
+                "{file} {start:?} {end:?}: {own:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&own.stderr)
+                    .contains("a search strategy whose query range ends before its start"),
+                "{file} {start:?} {end:?}: {own:?}"
+            );
+        }
+    }
+}
+
 /// PR #1640 review 4 (5.B1): BLASTN with a negative `WindowSize` on a database containing subjects
 /// shorter than the word size (`dbA`: s1, ten 5-base subjects, s3; `dbB`: s1, s3). Each non-empty
 /// short subject must still exit the carried diagonal table (moving its offset by length plus

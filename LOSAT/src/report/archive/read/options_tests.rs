@@ -506,9 +506,10 @@ fn web_step_number_makes_psiblast_and_its_iterations() {
     assert_eq!(built.options.setters[0], Setter::MbTemplateLength(18));
 }
 
-/// `E.blastn.qrange_out`, `E.blastn.required_start_only`: the range as set, its end open.
+/// `E.blastn.qrange_out`, `E.blastn.required_start_only`: `RequiredEnd` is the last letter's
+/// position (`PD-LOSAT-NCBI-DEFECTS` exception #99999), the range's end one after it.
 #[test]
-fn the_query_range_is_kept_as_set() {
+fn the_query_range_ends_after_its_last_letter() {
     let built = Request::blastn(blastn_options(Vec::new()))
         .with_program(vec![
             ("RequiredStart", int(5000)),
@@ -520,7 +521,7 @@ fn the_query_range_is_kept_as_set() {
         built.options.query_range,
         SeqRange {
             from: 5000,
-            to_open: 6000
+            to_open: 6001
         }
     );
     let built = Request::blastn(blastn_options(Vec::new()))

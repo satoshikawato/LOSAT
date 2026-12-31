@@ -1606,9 +1606,9 @@ fn the_sequences_of_a_strategy_are_those_its_run_reads() {
         for more in [&[][..], &["-parse_deflines"]] {
             let own = [&[program, "-import_search_strategy", &name][..], more].concat();
             let (answer, query, subject) = given_inputs(&own).unwrap();
-            // Saved from a run of `-query_loc 10-100`; `RequiredEnd` 99 is read as an open end.
+            // Saved from a run of `-query_loc 10-100`.
             let (range, location) = match *file == "blastn.sub_qloc" {
-                true => ("[10,99]", &["-query_loc", "10-99"][..]),
+                true => ("[10,100]", &["-query_loc", "10-100"][..]),
                 false => ("null", &[][..]),
             };
             assert_eq!(
@@ -1772,7 +1772,7 @@ fn a_strategy_gives_what_the_argv_does_not_override() {
         ("blastn.db", &["-db", "d"], true, "null", none),
         ("tblastx.sub", &[], true, "null", sequences),
         // The strategy's range is of its own queries, and `-query_loc` takes its place.
-        ("blastn.sub_qloc", &["-subject", "s"], true, "[10,99]", none),
+        ("blastn.sub_qloc", &["-subject", "s"], true, "[10,100]", none),
         (
             "blastn.sub_qloc",
             &["-query", "q"],

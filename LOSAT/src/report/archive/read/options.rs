@@ -434,7 +434,8 @@ pub struct BuiltOptions {
     /// `LCaseMask` values (`Blast4-mask`), those of the algorithm options, else of the program
     /// options (`HaveQueryMasks`, `GetQueryMasks`).
     pub query_masks: Option<Vec<Value>>,
-    /// `GetRestrictedQueryRange()`: `RequiredStart` sets `from`, `RequiredEnd` `to_open`.
+    /// `GetRestrictedQueryRange()`: `RequiredStart` sets `from`, `RequiredEnd`, the position of
+    /// the last letter, `to_open` one after it.
     pub query_range: SeqRange,
 }
 
@@ -931,7 +932,11 @@ impl Builder {
                 true
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_builder.cpp:443-455
-            // `SetFrom` and `SetToOpen` take a `TSeqPos` (`unsigned int`).
+            // `SetFrom` and `SetToOpen` take a `TSeqPos` (`unsigned int`). `RequiredEnd` holds the
+            // last letter's position (`GetStop`: search_strategy.cpp:591-606 and
+            // remote_blast.cpp:1333-1347 write it, 0-based), so the end is set as `SetTo`
+            // (range.hpp:180-183) sets one. NCBI's `SetToOpen` here leaves the last letter of the
+            // saved range out of the search (`PD-LOSAT-NCBI-DEFECTS` exception #99999).
             b'R' => {
                 if p.is(fields::REPEAT_FILTERING) {
                     self.set(Setter::RepeatFiltering(v.boolean()?));
@@ -940,7 +945,7 @@ impl Builder {
                 } else if p.is(fields::REQUIRED_START) {
                     self.out.query_range.from = v.integer()? as u32;
                 } else if p.is(fields::REQUIRED_END) {
-                    self.out.query_range.to_open = v.integer()? as u32;
+                    self.out.query_range.to_open = (v.integer()? as u32).wrapping_add(1);
                 } else {
                     return self.not_found(p);
                 }

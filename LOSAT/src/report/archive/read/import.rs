@@ -1105,8 +1105,8 @@ impl Start {
     /// of `CQueryOptionsArgs`: `None` when the command line gives `-query_loc` (its
     /// `ExtractAlgorithmOptions` sets the range again) or the strategy has none. A range without
     /// a start or an end keeps `kEmptyRange`'s bound, which `record_interval` reads as NCBI's
-    /// reader does; a range whose end comes before its start (NCBI's error at the first query)
-    /// is not modelled.
+    /// reader does; a range whose end comes before its start (NCBI's error at the first query,
+    /// or the letters from the start on where the end is the first letter) is refused.
     fn query_range(
         &self,
         given: Option<&std::ffi::OsStr>,
@@ -1119,27 +1119,21 @@ impl Start {
         if given.is_some() {
             return Ok(None);
         }
-        let range = SequenceRange {
-            from: range.from as usize,
-            to: range.to_open.wrapping_sub(1) as usize,
-        };
-        let from = if range.from == SequenceRange::EMPTY_FROM {
+        let start = if range.from == SeqRange::EMPTY.from {
             0
         } else {
             range.from
         };
-        let to = if range.to == SequenceRange::EMPTY_TO {
-            0
-        } else {
-            range.to
-        };
-        if to > 0 && to < from {
+        if range.to_open <= start {
             return Err(unported(
                 "a search strategy whose query range ends before its start",
                 program,
             ));
         }
-        Ok(Some(range))
+        Ok(Some(SequenceRange {
+            from: range.from as usize,
+            to: (range.to_open - 1) as usize,
+        }))
     }
 
     /// LOSAT's refusal of a setter that the program does not take from a strategy, the option

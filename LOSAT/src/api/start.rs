@@ -913,8 +913,8 @@ impl CallerStart {
 
     /// Where the messages written to `sink` end up (`RunLog::place`): the file of `-logfile`, or
     /// nowhere, where the run's messages go to its target (TBLASTX's, RPSBLAST's, RPSTBLASTN's:
-    /// `run_messages_follow_log`), else the caller's diagnostics. LOSAT Web tells its host where the
-    /// run's messages go (line WQA's sweep, D7, 2026-11-20).
+    /// `run_messages_follow_log`), else the caller's diagnostics. LOSAT Web tells its host where
+    /// the run's messages go (line WQA's sweep, D7, 2026-11-20).
     pub fn messages_place(&self) -> TextPlace {
         self.log.place()
     }

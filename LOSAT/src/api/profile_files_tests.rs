@@ -1,6 +1,6 @@
 //! The profile files of a database that rpsblast or rpstblastn searches more than once, in the
-//! query batches of a call (`api::run_batches`) and in the calls of a session (`api::session`): read
-//! whole and checked once, and again only where one has changed (`rps_search::volumes`).
+//! query batches of a call (`api::run_batches`) and in the calls of a session (`api::session`):
+//! read whole and checked once, and again only where one has changed (`rps_search::volumes`).
 
 use std::io::Read;
 use std::path::Path;

@@ -414,8 +414,8 @@ fn id_list_cases() -> [Case<'static>; 2] {
     ]
 }
 
-/// A masked query: rpsblast's search of a custom table, an archive or a Seq-annot does not count the
-/// identities again (`rps_counts_again`), so a mixed call searches twice, and rpstblastn's hits
+/// A masked query: rpsblast's search of a custom table, an archive or a Seq-annot does not count
+/// the identities again (`rps_counts_again`), so a mixed call searches twice, and rpstblastn's hits
 /// have the engine's count; the records count on the rows whichever search gives them.
 #[test]
 fn a_masked_query_has_the_identities_of_the_rows() {

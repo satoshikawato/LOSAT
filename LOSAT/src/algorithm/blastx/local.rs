@@ -1019,8 +1019,8 @@ fn write_run(
         let batch_finds = batch_take.subject_finds(queries_before);
         // Every format and the hit list read the lists in the order of the reports.
         report::sort_lists(results, SubjectLoc::of_run(database.is_some()));
-        // rpstblastn: the lines of the batch's RPS search, which the run of every format writes, and
-        // those of the scope's first read, below (`native::rps_posts`).
+        // rpstblastn: the lines of the batch's RPS search, which the run of every format writes,
+        // and those of the scope's first read, below (`native::rps_posts`).
         let (rps_posts, scope_reads) = super::native::rps_posts(
             database.as_ref().map(|run| run.database),
             resolved,

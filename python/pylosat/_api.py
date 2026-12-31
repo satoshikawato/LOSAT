@@ -334,8 +334,9 @@ class SubjectHits:
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
     `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. The tables
     of psiblast, rpsblast and rpstblastn have no such columns, and their reports sort nothing
-    (`sorthits` and `sorthsps` change no order): of two HSPs of one bit score the row shows the first in the hit
-    list's order, and a subject of each psiblast round has the values of that round's HSPs.
+    (`sorthits` and `sorthsps` change no order): of two HSPs of one bit score the row shows the
+    first in the hit list's order, and a subject of each psiblast round has the values of that
+    round's HSPs.
     `percent_identity` is of the Seq-align's identities, which in rpsblast and rpstblastn leave out
     the masked letters of the query that `Hsp.num_ident` counts. The PHI-BLAST round of a
     `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of

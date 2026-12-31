@@ -1038,6 +1038,19 @@ class NotRunTests(unittest.TestCase):
                                    f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
         self.assertIn(f"blastp ({diff.NOT_RUN_PROCESS}): 1", diff.summary([], skipped, 0))
 
+    def test_a_program_that_the_mode_leaves_out_is_counted(self):
+        # LOSAT Web's modes search with every program of the library but rpsblast: its rows are counted. A program that
+        # `--programs` leaves out is not.
+        rows = [{**self.ROW, "row_id": f"db.x76.{program}.f0", "program": program, "extra_args": "", "covers": ""}
+                for program in ("rpsblast", "rpstblastn", "blastp", "blastx")]
+        with mock.patch.object(diff.fixtures, "read_manifest", return_value=({}, rows)):
+            cases, skipped = diff.manifest_cases({}, {"blastp"}, known=diff.WEB_PROGRAMS)
+            _, library = diff.manifest_cases({}, {"blastp"})
+        self.assertEqual([case.program for case in cases], ["blastp"])
+        self.assertEqual(skipped, {f"rpsblast ({diff.NOT_RUN_WEB})": 1, f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
+        self.assertEqual(library, {f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
+        self.assertIn(f"rpsblast ({diff.NOT_RUN_WEB}): 1", diff.summary([], skipped, 0))
+
     def test_the_rpsblast_cells_mix_the_two_identity_counts(self):
         cases, skipped = diff.manifest_cases({}, {"rpsblast"}, None)
         self.assertTrue(cases)

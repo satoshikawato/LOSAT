@@ -515,7 +515,7 @@ impl QueryError {
 
     /// The reader's messages about the failing record, which it wrote before the error: the bytes
     /// that [`run`](super::run()) and [`run_to_file`](super::run_to_file) of the records write to
-    /// their diagnostics (tblastx with `-logfile`: to that file) before the error
+    /// their diagnostics (tblastx and rpsblast with `-logfile`: to that file) before the error
     /// ([`search_error`](Self::search_error)), after the messages of the records of that batch.
     /// The error of [`run_collect_written`](super::run_collect_written) holds them the same way
     /// (`Failed::diagnostics`), and the batch that fails leaves them in

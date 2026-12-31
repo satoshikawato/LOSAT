@@ -257,17 +257,21 @@ def lists_of(program: str, row_formats: set[str]) -> list[tuple[str, ...]]:
 
 # Why the library cannot run a row (`not_run`), as the summary counts the rows not run.
 NOT_RUN_PROGRAM = "the library refuses the program"
+NOT_RUN_WEB = "LOSAT Web does not search with the program"
 NOT_RUN_PROCESS = "a run directory (cwd=) or a setting of the formatter's process, which a library call does not read"
 NOT_RUN_INPUT = "a query or side file the library does not take"
 NOT_RUN_IMPORT = "an imported search strategy, which the example does not read as LOSAT Web's adapter does (G2)"
 
 
-def not_run(row: dict[str, str]) -> str | None:
-    """Why the library cannot run `row` (the conditions of `db_search_fixtures.check_row` for `library`), or None. A
+def not_run(row: dict[str, str], known: tuple[str, ...] = PROGRAMS) -> str | None:
+    """Why the library cannot run `row` (the conditions of `db_search_fixtures.check_row` for `library`), or why the
+    run's mode does not (`known`: the programs that the mode searches, `WEB_PROGRAMS` for LOSAT Web's), or None. A
     row with a `cwd=DIR` token is not run (`db_search_fixtures.process_settings`): the library reads no run directory
     and this driver runs every call in LOSAT/, so such a row would fail alone and in the call alike."""
     if row["program"] not in PROGRAMS:
         return NOT_RUN_PROGRAM
+    if row["program"] not in known:
+        return NOT_RUN_WEB
     if fixtures.process_settings(row):
         return NOT_RUN_PROCESS
     xinclude = fixtures.xinclude
@@ -288,15 +292,17 @@ def not_run(row: dict[str, str]) -> str | None:
 
 
 def manifest_cases(env: dict[str, str], programs: set[str],
-                   families: tuple[str, ...] | None = FAMILIES) -> tuple[list[Case], collections.Counter]:
+                   families: tuple[str, ...] | None = FAMILIES,
+                   known: tuple[str, ...] = PROGRAMS) -> tuple[list[Case], collections.Counter]:
     """The cells of the manifest rows of `families` (None: every family) and the count of rows not run, by
-    reason."""
+    reason. A program that the mode does not search (not in `known`) is counted so; one that `--programs` leaves out
+    (in `known`, not in `programs`) is not counted."""
     rows = [row for row in fixtures.read_manifest()[1]
             if (families is None or fixtures.row_family(row["row_id"]) in families) and row["kind"] == "ncbi"]
     cells: dict[tuple[str, str, str, str], dict] = {}
     skipped: collections.Counter = collections.Counter()
     for row in rows:
-        reason = not_run(row)
+        reason = not_run(row, known)
         if reason:
             skipped[f"{row['program']} ({reason})"] += 1
             continue
@@ -1306,7 +1312,7 @@ def main() -> int:
                 parser.error("--matrix needs --calls (web_calls' answer to DIR/argvs.tsv)")
             return matrix.run(example, args.matrix.resolve(), args.calls, args.table, args.fail, args.summary,
                               args.jobs, env, work, args.only, args.limit)
-        manifest, skipped = manifest_cases(env, programs, families_for(args.families, False))
+        manifest, skipped = manifest_cases(env, programs, families_for(args.families, False), known)
         cases = [*manifest, *scope_cases(env, work, programs)]
         cases = [case for case in cases if args.only in case.stem]
         if args.limit:

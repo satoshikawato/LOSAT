@@ -1,9 +1,10 @@
 //! The stages of an rpsblast search (series PR, item PS11a) that differ from blastp's, called
-//! by its driver when the search is RPS-BLAST's (`ResolvedBlastpArgs::rps_search`): the check of the database's frequency ratios, the queries'
-//! contexts, and the whole RPS search (`algorithm::rps_search`) into the final hit lists, whose
-//! subjects are the profiles' consensus sequences of the database. blastp's driver does the rest
-//! (the query batches, the database's statistics, the reports). Every function is out of line
-//! and cold: blastp's default path only tests `rps_search`.
+//! by its driver when the search is RPS-BLAST's (`ResolvedBlastpArgs::rps_search`): the check of
+//! the database's frequency ratios, the queries' contexts, and the whole RPS search
+//! (`algorithm::rps_search`) into the final hit lists, whose subjects are the profiles' consensus
+//! sequences of the database. blastp's driver does the rest (the query batches, the database's
+//! statistics, the reports). Every function is out of line and cold: blastp's default path only
+//! tests `rps_search`.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:129-141
 

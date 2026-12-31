@@ -211,8 +211,8 @@ impl Outcome {
     /// The tables of psiblast and rpsblast have no such columns: their values are those that
     /// `blast_formatter -outfmt 0 -sorthits 0` writes (for each round of psiblast, and a subject
     /// of each round has that round's). `percent_identity` is of the Seq-align's identities, which
-    /// in rpsblast leave out the masked letters of the query that `HspRecord::num_ident` counts. The
-    /// PHI-BLAST round of psiblast's search of a pattern (`Inputs::phi_pattern`, round 1) has a
+    /// in rpsblast leave out the masked letters of the query that `HspRecord::num_ident` counts.
+    /// The PHI-BLAST round of psiblast's search of a pattern (`Inputs::phi_pattern`, round 1) has a
     /// table per pattern occurrence, and a subject the values of its occurrence's table
     /// (`HspRecord::occurrence`), made as that of a round (`blast_formatter` reads no archive of
     /// such a search), also where outfmt 0 writes `No hits found` and no table because the query's

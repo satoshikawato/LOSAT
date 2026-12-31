@@ -766,13 +766,13 @@ fn cuts_of(
 /// engine checks the cuts of a search's formats (`resolve_for_formats`), so that the archive joins
 /// a search only after a format of that search that cuts after the round's PSSM; the formats of
 /// another size are in other searches. This is the one producer of LOSAT Web's searches, and of the
-/// library's before `call_groups` splits rpsblast's (line WUX's WUX-GROUP-ONE): the library took the cuts of all its formats in one list,
-/// and the Web its own grouping of these cuts. Where the sizes differ by the count options, which
-/// put the tabular formats (the archive and the organism report among them) before the pairwise
-/// ones, the cuts are the same either way; they would differ only where the archive comes after
-/// a pairwise format of another size without the count options (an imported strategy's
-/// `HitlistSize`), which no call reaches: psiblast refuses `-import_search_strategy`, rpsblast's
-/// archive never joins, and the other programs cut nothing.
+/// library's before `call_groups` splits rpsblast's (line WUX's WUX-GROUP-ONE): the library
+/// took the cuts of all its formats in one list, and the Web its own grouping of these cuts. Where
+/// the sizes differ by the count options, which put the tabular formats (the archive and the
+/// organism report among them) before the pairwise ones, the cuts are the same either way; they
+/// would differ only where the archive comes after a pairwise format of another size without the
+/// count options (an imported strategy's `HitlistSize`), which no call reaches: psiblast refuses
+/// `-import_search_strategy`, rpsblast's archive never joins, and the other programs cut nothing.
 pub(crate) fn search_groups(
     command: &Commands,
     numbers: &[i32],
@@ -1530,9 +1530,9 @@ fn call_reading(program: Program, inputs: Inputs<'_>, paired: bool) -> CallReadi
 }
 
 /// The searches of a call: `formats` grouped by hit list size, cut and identities (`call_groups`),
-/// the threads of the pool they share, the formats' `-outfmt` numbers, and the query records that the
-/// searches read (`CallQueries::of`). A `-outfmt` value that the command line rejects, and a call
-/// without formats (the engines refuse one), fail here, before any search; the command line's
+/// the threads of the pool they share, the formats' `-outfmt` numbers, and the query records that
+/// the searches read (`CallQueries::of`). A `-outfmt` value that the command line rejects, and a
+/// call without formats (the engines refuse one), fail here, before any search; the command line's
 /// error of a value goes to the `-logfile` file of a program whose run's messages go there
 /// (`run_messages_follow_log`), as there (`RunLog::post`). The records are
 /// checked for the formats after their values, as the command line reads its records after its
@@ -2252,18 +2252,19 @@ pub(super) fn records(
 /// with other formats, may search twice. rpsblast's outfmt 11 and 18 are a search of their own;
 /// of its other formats, those that count the identities again (0 to 7 without a field list, 13
 /// to 16) and those that do not (field lists, 8, 9, 10, 12, 20) are one search each. The HSP
-/// records, the statistics and the search messages are those of the first search (that of the first format above 4 where
-/// `-num_descriptions` or `-num_alignments` is given and the call has one, else the first requested
-/// format's), with their rows and sections in the reports of that search; the reports of another
-/// search give them no span. A search whose outfmt 5 and formats of one query batch's scope read a
-/// later batch's repeat of an earlier query apart (`ReportOutputs::search_spans_apart`) gives the
-/// records of the latter formats, whose rows they mark, with the statistics and the messages of
-/// that search. The diagnostics are the first search's: the command line's standard error for its
-/// first format (the first format above 4 where `-num_descriptions` or `-num_alignments` is given
-/// and the call has one, the first requested format otherwise), which holds the warnings the
-/// command line writes once for the run; then the posts of the `-html` reports of the later
-/// searches (their reads of NCBI's formatter registries), which only their search writes. Each
-/// `-html` report posts what the command line's run of its format alone posts.
+/// records, the statistics and the search messages are those of the first search (that of the
+/// first format above 4 where `-num_descriptions` or `-num_alignments` is given and the call has
+/// one, else the first requested format's), with their rows and sections in the reports of that
+/// search; the reports of another search give them no span. A search whose outfmt 5 and formats of
+/// one query batch's scope read a later batch's repeat of an earlier query apart
+/// (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows they
+/// mark, with the statistics and the messages of that search. The diagnostics are the first
+/// search's: the command line's standard error for its first format (the first format above 4 where
+/// `-num_descriptions` or `-num_alignments` is given and the call has one, the first requested
+/// format otherwise), which holds the warnings the command line writes once for the run; then the
+/// posts of the `-html` reports of the later searches (their reads of NCBI's formatter registries),
+/// which only their search writes. Each `-html` report posts what the command line's run of its
+/// format alone posts.
 ///
 /// Any failure fails the call with the command line's message of one format alone: that of the
 /// first format, in the call's order, that fails alone (`call_steps`). One limit: some errors of

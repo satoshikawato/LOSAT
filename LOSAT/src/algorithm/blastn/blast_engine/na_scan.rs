@@ -435,17 +435,17 @@ fn note_rejected_hit(
     let context_idx = scan.query_context_index.context_for_offset(q_off);
     let cutoff_score = scan.cutoff_scores[context_idx];
     let x_dropoff = scan.x_dropoff_scores[context_idx];
-    let bounded = scan.seed_bound.is_some_and(|bound| match scan.seed_batch {
-        Some(batch) => {
-            let flanks = bound.flanks(x.search_seq_packed, s_off, x.s_len);
-            let query = scan.encoded_query_concat_blastna;
-            let (rejected, reach) = bound.batch_rejects(batch, query, q_off, flanks);
-            rejected || bound.context_rejects(reach, x_dropoff, cutoff_score)
-        }
-        None => {
-            bound.thresholds(x_dropoff, cutoff_score).is_some()
-                && seed_rejected(x, q_off, s_off, context_idx, cutoff_score)
-        }
+    // (The question of `seed_rejected`, which rejects the same seeds as the batch's; not counted.)
+    let bounded = scan.seed_bound.is_some_and(|bound| {
+        bound.below_cutoff(
+            scan.encoded_query_concat_blastna,
+            x.search_seq_packed,
+            q_off,
+            s_off,
+            x.s_len,
+            x_dropoff,
+            cutoff_score,
+        )
     });
     let ungapped = (!bounded).then(|| extend_seed(x, q_off, s_off, context_idx));
     let word_end = s_off + scan.safe_k;

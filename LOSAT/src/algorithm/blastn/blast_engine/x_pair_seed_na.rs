@@ -197,25 +197,21 @@ impl NaInputs<'_> {
     /// No NCBI counterpart: `na_scan::note_rejected_hit` of these inputs, for the rejected `seed`.
     #[cold]
     #[inline(never)]
-    fn note_rejected_hit(
-        &self,
-        batch: Option<(&SeedBound, SeedThresholds)>,
-        seed: &Seed,
-        diag_hash: &mut DiagHashTable,
-    ) {
+    fn note_rejected_hit(&self, seed: &Seed, diag_hash: &mut DiagHashTable) {
         let (q_off, s_off) = (seed.q as usize, seed.s as usize);
         let context_idx = self.query_context_index.context_for_offset(q_off);
         let cutoff = self.cutoff_scores[context_idx];
-        let bounded = match batch {
-            Some((bound, thresholds)) => {
-                let flanks = bound.flanks(self.search_seq_packed, s_off, self.s_len);
-                let query = self.encoded_query_concat_blastna;
-                let (rejected, reach) = bound.batch_rejects(thresholds, query, q_off, flanks);
-                let x_dropoff = self.x_dropoff_scores[context_idx];
-                rejected || bound.context_rejects(reach, x_dropoff, cutoff)
-            }
-            None => self.exact_ungapped && self.seed_rejected(q_off, s_off, context_idx, cutoff),
-        };
+        let bounded = self.seed_bound.is_some_and(|bound| {
+            bound.below_cutoff(
+                self.encoded_query_concat_blastna,
+                self.search_seq_packed,
+                q_off,
+                s_off,
+                self.s_len,
+                self.x_dropoff_scores[context_idx],
+                cutoff,
+            )
+        });
         let ungapped = (!bounded).then(|| self.extend_seed(q_off, s_off, context_idx));
         let word_end = s_off + self.word_length;
         diag_hash.note_rejected(
@@ -468,7 +464,7 @@ fn fold_na<const PT: bool, const HISTORY: bool>(
             // No NCBI counterpart: on a table searched without the one-thread history the check in
             // ordinal order may need the hit (`diag_spec.rs`; no test with `HISTORY`).
             if !HISTORY && diag_hash.asks_rejected(diag as i32, s_off_pos_i32, last_hit) {
-                x.note_rejected_hit(batch, seed, diag_hash);
+                x.note_rejected_hit(seed, diag_hash);
             }
             continue;
         }

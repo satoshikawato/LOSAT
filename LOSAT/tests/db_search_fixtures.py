@@ -1497,7 +1497,7 @@ def counted_stdout(row: dict[str, str], keep: bool = True) -> bytes:
         if number == "7" and line.startswith(b"#"):
             if line.startswith(b"# Fields: "):
                 line = line.removesuffix(b", % identity\n") + b"\n"
-        else:
+        elif comma in line:  # (Not PSI-BLAST's empty line and `Search has CONVERGED!`.)
             line = line.rpartition(comma)[0] + b"\n"
         lines.append(line)
     return b"".join(lines)
@@ -1506,8 +1506,8 @@ def counted_stdout(row: dict[str, str], keep: bool = True) -> bytes:
 def counted_problems(row: dict[str, str]) -> list[str]:
     """The problems of a counted row's frozen files: NCBI's own bytes (<row_id>.out) and `counted_stdout` may differ only
     in rows whose `nident` is NCBI's 0, there only in `nident`, `frames` and `sframe`, and must differ somewhere. The
-    lines that stay NCBI's (`counted_kept`) differ between the two runs, in those fields too, whatever NCBI's count, and
-    the manifest holds the hash of <row_id>.pident.out."""
+    lines that stay NCBI's (`counted_kept`) differ between the two runs, whatever NCBI's count, and the manifest holds
+    the hash of <row_id>.pident.out."""
     number, *fields = row["outfmt"].split()
     if number not in ("6", "7", "10") or "nident" not in fields or "pident" in fields or near_row(row) is not None:
         return ["ncbi-pident needs outfmt 6, 7 or 10 with nident, without pident, and the row's own freeze"]
@@ -1520,18 +1520,26 @@ def counted_problems(row: dict[str, str]) -> list[str]:
     if own == counted or len(own) != len(counted):
         return [f"{row['row_id']}.pident.out gives {len(counted)} lines for NCBI's {len(own)}, or the same bytes"]
     comma, at = b"," if number == "10" else b"\t", fields.index("nident")
-    kept, wide = counted_kept(row), counted_stdout(row, keep=False).splitlines()
-    for line in kept:
+    wide = counted_stdout(row, keep=False).splitlines()
+    for line in counted_kept(row):
         if line > len(own) or own[line - 1] == wide[line - 1]:
             return [f"line {line} stays NCBI's, but the run with pident has the same line"]
-    for line, (one, two) in enumerate(zip(own, wide), 1):
+    for line, (one, two) in enumerate(zip(own, counted), 1):
         if one == two:
             continue
         cells, shown = one.split(comma), two.split(comma)
-        if len(cells) != len(shown) or (cells[at] != b"0" and line not in kept) or any(
+        if len(cells) != len(shown) or cells[at] != b"0" or any(
                 a != b and name not in COUNTED_FIELDS for name, a, b in zip(fields, cells, shown)):
             return [f"line {line}: {one!r} and {two!r} differ in more than the count of NCBI's 0"]
     return []
+
+
+def freeze_counted(row: dict[str, str], got: NcbiRun) -> None:
+    """The run with `pident` of a counted row (`got`; for an `ncbi-own` row with new ids too): its file and hash."""
+    if got.run.returncode != int(row["rc"]):
+        raise SystemExit(f"{row['row_id']}: NCBI's run with pident exited {got.run.returncode}, not {row['rc']}")
+    (FROZEN / f"{row['row_id']}.pident.out").write_bytes(got.out)
+    row["side_sha256"] = counted_cell(row)
 
 
 def copy_row_problems(row: dict[str, str]) -> list[str]:
@@ -1844,6 +1852,10 @@ def freeze(args: argparse.Namespace) -> int:
             continue
         if ncbi_own.own_side(row) is not None:
             freeze_own(row, ncbi_bin, env)
+            if counted_row(row):
+                wide = {**row, "outfmt": f"{row['outfmt']} pident"}
+                side = ncbi_own.own_side(row)
+                freeze_counted(row, own_run(wide, side, own_inputs(wide, side, ncbi_bin, env), ncbi_bin, env))
             continue
         timeout = TIMEOUT
         if under_valgrind(row):
@@ -1855,11 +1867,7 @@ def freeze(args: argparse.Namespace) -> int:
         write_freeze(row, ncbi_row_run(row, command, env, timeout))
         if counted_row(row):
             wide = {**row, "outfmt": f"{row['outfmt']} pident"}
-            got = ncbi_row_run(wide, [*command[:-3], wide["outfmt"], *command[-2:]], env, timeout)
-            if got.run.returncode != int(row["rc"]):
-                raise SystemExit(f"{row['row_id']}: NCBI's run with pident exited {got.run.returncode}, not {row['rc']}")
-            (FROZEN / f"{row['row_id']}.pident.out").write_bytes(got.out)
-            row["side_sha256"] = counted_cell(row)
+            freeze_counted(row, ncbi_row_run(wide, [*command[:-3], wide["outfmt"], *command[-2:]], env, timeout))
         for threads in thread_counts(row["row_id"]):
             freeze_threads(row, ncbi_bin, env, threads)
     # The rows whose expectation is a near input's NCBI run (`near_row`) take that row's columns, after it is

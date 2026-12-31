@@ -484,13 +484,14 @@ class CountedRowTests(unittest.TestCase):
                          ([], b"q\to\t300\nq\tQuery_1\t0\n"))
         for lines in ("1,2", "3"):  # nothing differs; no such line
             self.assertEqual(len(self.problems("6 qseqid sseqid nident", own, wide, kept + lines)[0]), 1, lines)
-        # NCBI's count there may be above 0 (a holder's). A line that is the same in both runs needs no exception, and
-        # another field that differs is a problem there too.
+        # NCBI's count there may be above 0 (a holder's), and its E-value another one with `pident` (a PSSM made of the
+        # subjects as each table's lookups left them). A line that is the same in both runs needs no exception.
         self.assertEqual(self.problems("6 nident", b"0\n2\n", b"3\t9.5\n59\t9.5\n", kept + "2"), ([], b"3\n2\n"))
         self.assertEqual(self.problems("6 nident", b"0\n4\n", b"3\t9.5\n4\t9.5\n", kept + "2")[0],
                          ["line 2 stays NCBI's, but the run with pident has the same line"])
-        own, wide = b"q\t0\nq\t0\n", b"q\t3\t9.5\np\t3\t9.5\n"
-        self.assertEqual(len(self.problems("6 qseqid nident", own, wide, kept + "2")[0]), 1)
+        own, wide = b"0\t1.0\n2\t1e-31\n", b"3\t1.0\t9.5\n59\t3e-45\t9.5\n"
+        self.assertEqual(self.problems("6 nident evalue", own, wide, kept + "2"), ([], b"3\t1.0\n2\t1e-31\n"))
+        self.assertEqual(len(self.problems("6 nident evalue", own, wide)[0]), 1)
 
     def test_the_manifest_holds_the_hash_of_the_run_with_pident(self):
         found, _ = self.problems("6 qseqid nident", b"q\t0\n", b"q\t4\t9.5\n", frozen=b"q\t3\t9.5\n")
@@ -503,7 +504,9 @@ class CountedRowTests(unittest.TestCase):
                 ("10 nident frames", b"0,0/0\n", b"3,1/1,9.5\n", b"3,1/1\n"),
                 ("7 qseqid nident", b"# Fields: query id, identical\n# 1 hits found\nq\t0\n",
                  b"# Fields: query id, identical, % identity\n# 1 hits found\nq\t3\t9.5\n",
-                 b"# Fields: query id, identical\n# 1 hits found\nq\t3\n")]:
+                 b"# Fields: query id, identical\n# 1 hits found\nq\t3\n"),
+                ("6 qseqid nident", b"q\t0\n\nSearch has CONVERGED!\n", b"q\t3\t9.5\n\nSearch has CONVERGED!\n",
+                 b"q\t3\n\nSearch has CONVERGED!\n")]:
             self.assertEqual(self.problems(outfmt, own, wide), ([], shown))
 
     def test_other_differences_and_other_tables_are_problems(self):

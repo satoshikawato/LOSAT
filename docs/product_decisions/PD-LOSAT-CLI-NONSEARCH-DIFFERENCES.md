@@ -817,7 +817,7 @@ BLAST+.
    `makeprofiledb::rps_files::RpsVolume`,
    `writedb::writer::WriteDb::add_sequence_with_cout`,
    `writedb::writer::WriteDb::close_with_cout`, `post_writer`) for makeprofiledb;
-   `rpsbproc::Report`, `rpsbproc::write_stderr_bytes` and `rpsbproc::closed_end` for rpsbproc;
+   `rpsbproc::Report`, `rpsbproc::Report::go_on` and `rpsbproc::texts_go_on` for rpsbproc;
    `ncbi_app::Diag::write_log_file`, `ApplicationStart::config_load` and
    `windowmasker::work::start_genbank_loader` (`OutputFile::ignore_sigpipe`) for the posts to
    `-logfile`; `ncbi_app::Diag::write_stderr`,

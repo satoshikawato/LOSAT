@@ -299,8 +299,9 @@ impl<'a> XDbStream<'a> {
     }
 
     /// The stream with `mapped` at every thread count: TBLASTX's, whose large frames are mapped too
-    /// (`tblastx::translation::x_frames_on_pool`). In the heap nothing would use the room that a long
-    /// sequence's store leaves until the next one's read, and a longer one would not fit in it.
+    /// (`tblastx::translation::x_frames_on_pool`). In the heap a subject with few hits leaves the
+    /// room of a long sequence's store unused until the next one's read, and a longer one would not
+    /// fit in it.
     pub(crate) fn x_mapped_reads(mut self) -> Self {
         self.mapped = true;
         self

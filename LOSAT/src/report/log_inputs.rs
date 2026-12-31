@@ -517,7 +517,11 @@ fn disk_log_candidates(name: Option<&OsStr>, written: Option<&OsStr>) -> Vec<Pat
         let parent_ok = raw
             .parent()
             .is_none_or(|dir| dir.as_os_str().is_empty() || dir.is_dir());
-        if parent_ok && !raw.is_dir() && !candidates.contains(&raw) {
+        // An ordinary name is the application's file by a relative path: one file, compared once.
+        let full = cwd
+            .as_deref()
+            .map_or_else(|| raw.clone(), |cwd| Path::new(cwd).join(&raw));
+        if parent_ok && !raw.is_dir() && !candidates.contains(&full) {
             candidates.push(raw);
         }
     }

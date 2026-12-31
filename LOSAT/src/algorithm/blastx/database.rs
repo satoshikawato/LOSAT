@@ -181,22 +181,25 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, refusal)?;
         // rpstblastn's database is an RPS database (`ProgramName::of`).
         let profiles = if program.upper == super::args::ProgramName::RPSTBLASTN.upper {
             crate::seqdb::SearchProfiles::Rps
         } else {
             crate::seqdb::SearchProfiles::None
         };
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            profiles,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles,
+                program: refusal,
+                app: posts,
+            },
+            None,
             diagnostics,
-            refusal,
-            posts,
         )?;
         Ok(Self {
             db,

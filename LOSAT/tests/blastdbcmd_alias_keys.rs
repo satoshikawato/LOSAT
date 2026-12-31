@@ -638,7 +638,7 @@ const RANGE_REFUSALS: &[(&str, &[&str])] = &[
 /// as it refuses such bytes in a line it prints.
 #[test]
 fn removed_lines_with_bytes_ncbi_reads_as_hash_are_refused() {
-    let config = TestDir::new("hash-refusals");
+    let config = TestDir::new("blastdbcmd-hash-refusals");
     let words = [
         "-db",
         "../db_search/oidmask/ombx",
@@ -665,7 +665,7 @@ fn removed_lines_with_bytes_ncbi_reads_as_hash_are_refused() {
 
 #[test]
 fn ranges_outside_the_bit_array_below_them_are_refused() {
-    let config = TestDir::new("range-refusals");
+    let config = TestDir::new("blastdbcmd-range-refusals");
     for &(id, words) in RANGE_REFUSALS {
         let (stdout, stderr, code) = blastdbcmd(words, &config);
         let stderr = String::from_utf8_lossy(&stderr);
@@ -685,7 +685,7 @@ fn ranges_outside_the_bit_array_below_them_are_refused() {
 /// db.il.bp.lt.*.rej.6).
 #[test]
 fn a_string_tag_that_a_taxid_list_erases_is_refused() {
-    let config = TestDir::new("taxid-string-tag");
+    let config = TestDir::new("blastdbcmd-taxid-string-tag");
     let words = [
         "-db",
         "../db_search/idlist/lt",
@@ -710,7 +710,7 @@ fn a_string_tag_that_a_taxid_list_erases_is_refused() {
 
 #[test]
 fn alias_keys_are_ncbi_s_bytes() {
-    let config = TestDir::new("cases");
+    let config = TestDir::new("blastdbcmd-cases");
     for &(id, words, status) in CASES {
         // A path in the lines is written with the platform's separators, and `-metadata` cuts
         // a name at the platform's separator alone (`blastdbcmd_bytes_on_platform`).

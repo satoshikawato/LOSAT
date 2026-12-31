@@ -172,7 +172,7 @@ fn statuses() -> HashMap<String, String> {
 
 #[test]
 fn batch_files_end_their_lines_as_ncbi_does_on_this_platform() {
-    let dir = TestDir::new("cases");
+    let dir = TestDir::new("blastdbcmd-cases");
     let inputs: HashMap<&str, &[u8]> = INPUTS.iter().copied().collect();
     let statuses = statuses();
     assert_eq!(statuses.len(), CASES.len());

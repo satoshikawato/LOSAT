@@ -302,7 +302,7 @@ const REFUSED: &[(&str, &[&str])] = &[
 
 #[test]
 fn taxonomy_metadata_and_lists_are_ncbi_s_bytes() {
-    let config = TestDir::new("cases");
+    let config = TestDir::new("blastdbcmd-cases");
     for &(id, blastdb, unix_only, words, status) in CASES {
         if unix_only && cfg!(windows) {
             continue;
@@ -335,7 +335,10 @@ fn list_lines_and_alias_warnings_keep_ncbi_s_order_in_one_file() {
     if cfg!(windows) {
         return;
     }
-    let (config, out) = (TestDir::new("merged_config"), TestDir::new("merged_out"));
+    let (config, out) = (
+        TestDir::new("blastdbcmd-merged_config"),
+        TestDir::new("blastdbcmd-merged_out"),
+    );
     let path = out.join("merged.txt");
     let file = fs::File::create(&path).unwrap();
     let words = ["-list", "j/aff", "-list_outfmt", "%f %t %n"];
@@ -354,7 +357,7 @@ fn list_lines_and_alias_warnings_keep_ncbi_s_order_in_one_file() {
 
 #[test]
 fn what_ncbi_does_not_answer_is_refused() {
-    let config = TestDir::new("refused");
+    let config = TestDir::new("blastdbcmd-refused");
     for &(id, words) in REFUSED {
         let (stdout, stderr, code) = blastdbcmd(words, &run_dir(), None, &config);
         let stderr = String::from_utf8_lossy(&stderr);
@@ -373,7 +376,7 @@ fn what_ncbi_does_not_answer_is_refused() {
 /// NCBI's frozen standard error, then LOSAT's refusal of `REFUSED` (item O-4 of line RG-F3).
 #[test]
 fn the_ipg_refusal_comes_after_the_alias_line() {
-    let config = TestDir::new("refused_aff");
+    let config = TestDir::new("blastdbcmd-refused_aff");
     let words = ["-db", "../db_search/idlist/g_sqffn", "-ipg", "1"];
     let (stdout, stderr, code) = blastdbcmd(&words, &run_dir(), None, &config);
     let stderr = String::from_utf8_lossy(&stderr);
@@ -415,7 +418,7 @@ fn make_lsx(dir: &Path) {
 #[cfg(unix)]
 #[test]
 fn the_walk_lists_files_links_and_directories_as_ncbi_s() {
-    let work = TestDir::new("lsx");
+    let work = TestDir::new("blastdbcmd-lsx");
     let lsx = work.join("lsx");
     make_lsx(&lsx);
     let cases: [(&str, &[&str]); 4] = [
@@ -471,7 +474,7 @@ fn check(id: &str, (stdout, stderr, code): (Vec<u8>, Vec<u8>, i32), status: i32)
 // lists the current directory without a prefix (`CDir::GetEntriesPtr`).
 #[test]
 fn input_files_and_the_current_directory_are_read_as_ncbi_s() {
-    let config = TestDir::new("inputs");
+    let config = TestDir::new("blastdbcmd-inputs");
     let words = ["-db", "db/p4", "-entry_batch", "-", "-outfmt", "%o %a"];
     let run = blastdbcmd_input(&words, &run_dir(), None, &config, Some("in/i_p_safe.txt"));
     check("K32", run, 1);
@@ -492,7 +495,7 @@ fn input_files_and_the_current_directory_are_read_as_ncbi_s() {
 // options themselves (usage errors).
 #[test]
 fn an_excluded_db_is_ncbi_s_argument_error() {
-    let dir = TestDir::new("excluded");
+    let dir = TestDir::new("blastdbcmd-excluded");
     let line = "Command line argument error: Argument \"db\". The value is excluded by other \
                 arguments.\n";
     for words in [

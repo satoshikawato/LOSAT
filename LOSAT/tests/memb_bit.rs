@@ -20,7 +20,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::support::temp::empty_home;
-use crate::support::{canonical, copy_tree, losat, scratch, test_file, LosatCommand, TempPath};
+use crate::support::{copy_tree, losat, test_file, LosatCommand, TestDir};
 
 mod thread_freeze_support;
 
@@ -50,14 +50,6 @@ fn cases() -> Vec<Case> {
             }
         })
         .collect()
-}
-
-/// A new directory for one test under the name that the product prints for it, and the value that
-/// removes it.
-fn work_dir(label: &str) -> (TempPath, PathBuf) {
-    let dir = scratch(&format!("losat-memb-bit-{label}"));
-    let path = canonical(&dir);
-    (dir, path)
 }
 
 fn run_losat(root: &Path, cwd: &Path, words: &[String], extra: &[&str]) -> (i32, Vec<u8>, Vec<u8>) {
@@ -121,7 +113,7 @@ fn first_diff(got: &[u8], want: &[u8]) -> String {
 
 #[test]
 fn memb_bit_and_masklist_match_frozen_ncbi_oracle() {
-    let (_dir, root) = work_dir("oracle");
+    let root = TestDir::new("losat-memb-bit-oracle");
     copy_tree(&fixtures().join("db"), &root.join("db"));
     copy_tree(&fixtures().join("in"), &root.join("in"));
 
@@ -169,7 +161,7 @@ fn memb_bit_and_masklist_match_frozen_ncbi_oracle() {
 
 #[test]
 fn memb_bit_past_32_refuses_memberships() {
-    let (_dir, root) = work_dir("gt32");
+    let root = TestDir::new("losat-memb-bit-gt32");
     let db_dir = root.join("db");
     copy_tree(&fixtures().join("db"), &db_dir);
 
@@ -200,7 +192,7 @@ fn memb_bit_past_32_refuses_memberships() {
 
 #[test]
 fn memb_bit_works_in_non_utf8_directory() {
-    let (_dir, root) = work_dir("nonutf8");
+    let root = TestDir::new("losat-memb-bit-nonutf8");
     let bad_dir = root.join(std::ffi::OsStr::from_bytes(b"dir_\xff_mb"));
     copy_tree(&fixtures().join("db"), &bad_dir);
 

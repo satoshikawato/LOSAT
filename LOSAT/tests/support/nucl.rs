@@ -324,12 +324,7 @@ pub fn random_bases(seed: u64, length: usize) -> Vec<u8> {
 pub fn genome_start(name: &str, bases: usize) -> String {
     let (title, letters) = super::records(&fasta(name)).swap_remove(0);
     let mut text = Vec::new();
-    push_record(
-        &mut text,
-        title.as_bytes(),
-        &letters.as_bytes()[..bases],
-        60,
-    );
+    push_record(&mut text, title.as_bytes(), &letters[..bases], 60);
     String::from_utf8(text).expect("ASCII letters")
 }
 

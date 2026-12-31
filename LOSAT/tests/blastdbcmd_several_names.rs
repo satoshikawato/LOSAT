@@ -64,7 +64,7 @@ const CASES: &[(&str, &[&str], i32)] = &[
 
 #[test]
 fn several_names_are_ncbi_s_bytes() {
-    let config = TestDir::new("cases");
+    let config = TestDir::new("blastdbcmd-cases");
     for &(id, words, status) in CASES {
         // A path in the lines is written with the platform's separators, and `-metadata` cuts
         // a name at the platform's separator alone (`blastdbcmd_bytes_on_platform`).
@@ -99,7 +99,7 @@ const REFUSED: &[(&str, &[&str], usize)] = &[
 
 #[test]
 fn what_ncbi_does_not_answer_on_a_list_is_refused() {
-    let config = TestDir::new("refused");
+    let config = TestDir::new("blastdbcmd-refused");
     for &(id, words, lines) in REFUSED {
         let (stdout, stderr, code) = blastdbcmd(words, &config);
         let stderr = String::from_utf8_lossy(&stderr);
@@ -138,7 +138,7 @@ fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 /// refuses the list.
 #[test]
 fn a_date_that_is_not_utf_8_is_written_as_it_is() {
-    let dir = TestDir::new("dates");
+    let dir = TestDir::new("blastdbcmd-dates");
     let source = run_dir().parent().unwrap().join("seqdb");
     let info_date = |stdout: &[u8]| -> Vec<u8> {
         let at = stdout.windows(6).position(|w| w == b"Date: ").unwrap() + 6;

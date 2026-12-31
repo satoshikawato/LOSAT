@@ -154,7 +154,7 @@ const MATCHES: &[(&str, &[&str], i32)] = &[
 
 #[test]
 fn info_and_argument_errors_are_ncbi_s_bytes() {
-    let dir = TestDir::new("match");
+    let dir = TestDir::new("blastdbcmd-match");
     for &(id, words, status) in MATCHES {
         // C04 sends the diagnostics to `/dev/null`; Windows has no such file, so there `-logfile`
         // is "not accessible" and NCBI's answer on Windows is not measured.
@@ -182,7 +182,7 @@ fn info_and_argument_errors_are_ncbi_s_bytes() {
 // error), and appends its diagnostics to the file of `-logfile` (B08 then B38 into one file).
 #[test]
 fn out_and_logfile_take_what_ncbi_writes_there() {
-    let dir = TestDir::new("files");
+    let dir = TestDir::new("blastdbcmd-files");
     let run = |words: &[&str]| blastdbcmd(words, &dir);
     let file = |name: &str| fs::read(dir.join(name)).unwrap();
 
@@ -230,7 +230,7 @@ fn out_and_logfile_take_what_ncbi_writes_there() {
 // NCBI's form with LOSAT's values (line RG item E3); its first line is `-version`'s.
 #[test]
 fn a_full_version_is_printed_before_the_arguments() {
-    let dir = TestDir::new("vfull");
+    let dir = TestDir::new("blastdbcmd-vfull");
     let (stdout, stderr, code) = blastdbcmd(&["-db", "db/p5", "-info", "-version-full"], &dir);
     let stdout = String::from_utf8(stdout).unwrap();
     assert_eq!((stderr, code), (Vec::new(), 0), "{stdout}");
@@ -255,7 +255,7 @@ fn a_full_version_is_printed_before_the_arguments() {
 // blastdbcmd refuses no argument by name, so its XML is NCBI's.
 #[test]
 fn xmlhelp_prints_ncbis_xml() {
-    let dir = TestDir::new("xmlhelp");
+    let dir = TestDir::new("blastdbcmd-xmlhelp");
     let (stdout, stderr, code) = blastdbcmd(&["-db", "db/p5", "-info", "-xmlhelp"], &dir);
     assert_eq!((stderr, code), (Vec::new(), 0));
     // NCBI's XML in LOSAT's words (the version after the description, `losat::wording`).
@@ -269,7 +269,7 @@ fn xmlhelp_prints_ncbis_xml() {
 // critical post, then its abort with exit status 255, before the arguments are read.
 #[test]
 fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
-    let dir = TestDir::new("conffile");
+    let dir = TestDir::new("blastdbcmd-conffile");
     for words in [
         &["-db", "db/p5", "-info", "-conffile", "x.ini"][..],
         &["-conffile=x.ini", "-db", "db/p5", "-info"],
@@ -294,7 +294,7 @@ fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
 // anywhere before `--`, also in the place of a value and before an argument error.
 #[test]
 fn version_is_read_before_the_arguments() {
-    let dir = TestDir::new("version");
+    let dir = TestDir::new("blastdbcmd-version");
     let version = format!(
         "blastdbcmd: 2.17.0+ compatible (LOSAT {0})\n Package: LOSAT {0}, output compatible with \
          blast 2.17.0\n",

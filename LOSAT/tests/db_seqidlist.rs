@@ -7,23 +7,19 @@
 //! dropin-survey-20261029/DI8 (S22, R01-R07, E*).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::support::{losat, scratch, LosatCommand, Run};
-
-fn engine_dir() -> PathBuf {
-    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap()
-}
+use crate::support::{canonical, crate_dir, losat, scratch, LosatCommand, Run};
 
 /// One `losat PROGRAM -db DB -query QUERY words... -outfmt 6 -num_threads 1` in LOSAT/, with
 /// no registry file, no `BLASTDB` and no other NCBI, BLAST or LOSAT variable.
 fn search(program: &str, db: &str, query: &str, words: &[&str]) -> Run {
     losat()
         .env_remove("HOME")
-        .current_dir(engine_dir())
+        .current_dir(canonical(crate_dir()))
         .env(
             "NCBI_CONFIG_PATH",
-            engine_dir().join("tests/db_search/seqidlist"),
+            canonical(crate_dir()).join("tests/db_search/seqidlist"),
         )
         .args([program, "-db", db, "-query", query])
         .args(words)
@@ -177,10 +173,10 @@ const LIST_ERROR_PROGRAMS: [(&str, &str, &str); 5] = [
 fn run_with_out(program: &str, argv: &[&str]) -> Run {
     losat()
         .env_remove("HOME")
-        .current_dir(engine_dir())
+        .current_dir(canonical(crate_dir()))
         .env(
             "NCBI_CONFIG_PATH",
-            engine_dir().join("tests/db_search/seqidlist"),
+            canonical(crate_dir()).join("tests/db_search/seqidlist"),
         )
         .arg(program)
         .args(argv)

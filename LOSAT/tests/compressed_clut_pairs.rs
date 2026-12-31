@@ -22,10 +22,8 @@
 //! (subjects); the nucleotide sequences are the first 30,000 bases of AP027131 (blastx's query)
 //! and the first 60,000 of AP027133 (tblastn's subject).
 
-use std::path::PathBuf;
-
 use crate::support::nucl::RelatedGenomes;
-use crate::support::{counts, losat, LosatCommand, Run};
+use crate::support::{argument, counts, losat, LosatCommand, Run};
 
 const OFF: (&str, &str) = ("LOSAT_X_CLUTPAIRS", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
@@ -56,9 +54,8 @@ fn run(program: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
 #[test]
 fn compressed_table_reports_do_not_depend_on_the_pair_rows() {
     let inputs = RelatedGenomes::new("losat_compressed_clut_pairs");
-    let path = |p: &PathBuf| p.to_str().unwrap().to_owned();
-    let (proteins, subjects) = (path(&inputs.proteins), path(&inputs.subjects));
-    let (genome, subject_genome) = (path(&inputs.genome), path(&inputs.subject_genome));
+    let (proteins, subjects) = (argument(&inputs.proteins), argument(&inputs.subjects));
+    let (genome, subject_genome) = (argument(&inputs.genome), argument(&inputs.subject_genome));
     let cases: Vec<(&str, Vec<&str>)> = vec![
         (
             "blastp",

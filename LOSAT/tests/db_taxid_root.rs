@@ -8,13 +8,8 @@
 //! `db.tf.tbn.root.6` (`tests/db_search/README.md`, "Taxid filtering"). NCBI is not run here.
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
-use crate::support::{fixture, losat, LosatCommand, Run};
-
-fn engine_dir() -> PathBuf {
-    fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap()
-}
+use crate::support::{canonical, crate_dir, fixture, losat, LosatCommand, Run};
 
 /// One `losat PROGRAM -db DB -query QUERY words... -outfmt 6 -num_threads 1` in LOSAT/, with
 /// `BLASTDB=tests/db_search/taxfilter/root`, no registry file (`NCBI_CONFIG_PATH` names that
@@ -22,9 +17,9 @@ fn engine_dir() -> PathBuf {
 fn search(program: &str, db: &str, query: &str, words: &[&str]) -> Run {
     let root = "tests/db_search/taxfilter/root";
     losat()
-        .current_dir(engine_dir())
+        .current_dir(canonical(crate_dir()))
         .env("BLASTDB", root)
-        .env("NCBI_CONFIG_PATH", engine_dir().join(root))
+        .env("NCBI_CONFIG_PATH", canonical(crate_dir()).join(root))
         .arg(program)
         .args(["-db", db, "-query", query])
         .args(words)

@@ -21,17 +21,11 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::support::nucl::Prng;
-use crate::support::rps::{inflate_database, AMINO_ACIDS, RPS_MINI as PROFILES};
+use crate::support::rps::{below, inflate_database, AMINO_ACIDS, RPS_MINI as PROFILES};
 use crate::support::{fixture, losat, LosatCommand, RunDir};
 
 /// The PRNG's seed.
 const SEED: u64 = 1;
-
-/// A number below `n`, from bit 33 of the next number of xorshift64* (the queries' residues, the same
-/// on every host; not the `below` of `Prng`).
-fn below(prng: &mut Prng, n: usize) -> usize {
-    (prng.next() >> 33) as usize % n
-}
 
 /// A copy of a profile in a query: its first residue, the profile, and the residues inserted
 /// (positive) or deleted (negative) after the profile's residue `at`.

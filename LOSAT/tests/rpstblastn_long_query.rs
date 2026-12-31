@@ -28,17 +28,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::support::nucl::Prng;
-use crate::support::rps::{inflate_database, AMINO_ACIDS, BASES, CODE, RPS_MINI as PROFILES};
+use crate::support::rps::{
+    below, inflate_database, AMINO_ACIDS, BASES, CODE, RPS_MINI as PROFILES,
+};
 use crate::support::{fixture, losat, LosatCommand, RunDir};
 
 /// The PRNG's seed (see the module's text).
 const SEED: u64 = 2;
-
-/// A number below `n`, from bit 33 of the next number of xorshift64* (the query's bases, codons and inserted residues, the same
-/// on every host; not the `below` of `Prng`).
-fn below(prng: &mut Prng, n: usize) -> usize {
-    (prng.next() >> 33) as usize % n
-}
 
 /// The query's length: every frame has more than 5,000,000 residues (two chunks, the second from
 /// residue 4,999,900).

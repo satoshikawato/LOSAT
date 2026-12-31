@@ -35,7 +35,7 @@ use std::time::SystemTime;
 
 use crate::makembindex_fixtures::fnv1a64;
 use crate::support::temp::empty_home;
-use crate::support::{canonical, losat, scratch, test_file, LosatCommand, TempPath};
+use crate::support::{losat, test_file, LosatCommand, TestDir};
 
 fn fixtures() -> PathBuf {
     test_file("seqdb/gi_mask_read")
@@ -109,15 +109,13 @@ fn put_database(root: &Path, db: &str) {
     }
 }
 
-/// The root of the runs: the queries, and the databases are put there as the cases need them. The
-/// name is the one that the product prints for it; the first value removes it.
-fn root(label: &str) -> (TempPath, PathBuf) {
-    let dir = scratch(&format!("losat-gimask-read-{label}"));
-    let path = canonical(&dir);
+/// The root of the runs: the queries, and the databases are put there as the cases need them.
+fn root(label: &str) -> TestDir {
+    let dir = TestDir::new(&format!("losat-gimask-read-{label}"));
     for query in ["q.fa", "pq.fa"] {
-        std::fs::copy(fixtures().join("in").join(query), path.join(query)).unwrap();
+        std::fs::copy(fixtures().join("in").join(query), dir.join(query)).unwrap();
     }
-    (dir, path)
+    dir
 }
 
 /// Each file below `dir`: its `/`-separated path relative to it, its size and time of change.
@@ -314,7 +312,7 @@ fn comparable(case: &Case, out: Output) -> Output {
 /// NCBI's `-num_threads 1` output (DB-3).
 #[test]
 fn readers_give_ncbi_s_output_on_ncbi_s_databases() {
-    let (_dir, root) = root("ncbi");
+    let root = root("ncbi");
     let mut problems = Vec::new();
     for case in cases() {
         for db in &case.dbs {
@@ -339,7 +337,7 @@ fn readers_give_ncbi_s_output_on_ncbi_s_databases() {
 /// do, but for their dates.
 #[test]
 fn readers_give_ncbi_s_output_on_losat_s_databases() {
-    let (_dir, root) = root("losat");
+    let root = root("losat");
     let inputs = test_file("seqdb/gi_mask/in");
     let dbs = std::fs::read_to_string(fixtures().join("dbs.tsv")).unwrap();
     for line in dbs.lines() {

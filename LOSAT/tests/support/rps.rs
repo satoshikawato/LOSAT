@@ -4,7 +4,7 @@
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use super::test_file;
+use super::{nucl::Prng, test_file};
 
 /// The sequences of the three profiles of `rps_mini` (CDD:101, CDD:102, CDD:103).
 pub const RPS_MINI: [&str; 3] = [
@@ -17,6 +17,12 @@ pub const RPS_MINI: [&str; 3] = [
 pub const CODE: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
 pub const BASES: &[u8; 4] = b"TCAG";
 pub const AMINO_ACIDS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
+
+/// A number below `end`, from bit 33 of the next number: the frozen NCBI rows of the sequences made
+/// here belong to these numbers, not to those of `Prng::below`.
+pub fn below(prng: &mut Prng, end: usize) -> usize {
+    (prng.next() >> 33) as usize % end
+}
 
 /// The bytes of the database file `name`, such as `rps_mini.rps`.
 #[track_caller]

@@ -30,7 +30,7 @@
 use std::path::PathBuf;
 
 use crate::support::nucl::RelatedGenomes;
-use crate::support::{counts, fasta, letters, losat, write_fasta, LosatCommand, Run};
+use crate::support::{argument, counts, fasta, letters, losat, write_fasta, LosatCommand, Run};
 
 const OFF: (&str, &str) = ("LOSAT_X_CLUTBLOCK", "0");
 
@@ -66,11 +66,10 @@ fn run(program: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
 #[test]
 fn compressed_table_reports_do_not_depend_on_the_block_scan() {
     let inputs = Inputs::new();
-    let path = |p: &PathBuf| p.to_str().unwrap().to_owned();
     let genomes = &inputs.genomes;
-    let (proteins, subjects) = (path(&genomes.proteins), path(&genomes.subjects));
-    let (genome, subject_genome) = (path(&genomes.genome), path(&genomes.subject_genome));
-    let batch = path(&inputs.batch);
+    let (proteins, subjects) = (argument(&genomes.proteins), argument(&genomes.subjects));
+    let (genome, subject_genome) = (argument(&genomes.genome), argument(&genomes.subject_genome));
+    let batch = argument(&inputs.batch);
     let cases: Vec<(&str, Vec<&str>)> = vec![
         (
             "blastx",
@@ -203,11 +202,13 @@ fn block_calls(stderr: &str) -> Option<[u64; 2]> {
 #[test]
 fn the_default_scans_by_blocks_and_zero_does_not() {
     let inputs = Inputs::new();
-    let path = |p: &PathBuf| p.to_str().unwrap().to_owned();
     let genomes = &inputs.genomes;
-    let (proteins, subject_genome) = (path(&genomes.proteins), path(&genomes.subject_genome));
-    let (genome, subjects) = (path(&genomes.genome), path(&genomes.subjects));
-    let batch = path(&inputs.batch);
+    let (proteins, subject_genome) = (
+        argument(&genomes.proteins),
+        argument(&genomes.subject_genome),
+    );
+    let (genome, subjects) = (argument(&genomes.genome), argument(&genomes.subjects));
+    let batch = argument(&inputs.batch);
     let cases: [(&str, [&str; 4]); 3] = [
         ("blastx", ["blastx-fast", &genome, "-subject", &subjects]),
         ("blastx", ["blastx-fast", &batch, "-subject", &subjects]),

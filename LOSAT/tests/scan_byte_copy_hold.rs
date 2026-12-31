@@ -25,7 +25,7 @@
 
 use std::path::PathBuf;
 
-use crate::support::{fasta, first_records, losat, records, scratch, write_fasta};
+use crate::support::{argument, fasta, first_records, losat, records, scratch, write_fasta};
 use crate::support::{LosatCommand, Reach, Run, TempPath};
 
 const OFF: (&str, &str) = ("LOSAT_X_COPYHOLD", "0");
@@ -119,12 +119,13 @@ fn vector_forms() -> bool {
 #[test]
 fn reports_do_not_depend_on_the_held_copy() {
     let inputs = Inputs::new();
-    let path = |p: &PathBuf| p.to_str().unwrap().to_owned();
-    let (queries, subjects) = (path(&inputs.queries), path(&inputs.subjects));
-    let subject_genome = path(&inputs.subject_genome);
-    let (tblastx_query, tblastx_subject) =
-        (path(&inputs.tblastx_query), path(&inputs.tblastx_subject));
-    let (short, long) = (path(&inputs.short), path(&inputs.long));
+    let (queries, subjects) = (argument(&inputs.queries), argument(&inputs.subjects));
+    let subject_genome = argument(&inputs.subject_genome);
+    let (tblastx_query, tblastx_subject) = (
+        argument(&inputs.tblastx_query),
+        argument(&inputs.tblastx_subject),
+    );
+    let (short, long) = (argument(&inputs.short), argument(&inputs.long));
     // (program, arguments, variables of both arms, the switch whose new side shows the scan on
     // presence bytes ran: none for tblastn, whose switch records no side).
     let cases: Vec<(&str, Vec<&str>, Vec<(&str, &str)>, Option<&str>)> = vec![

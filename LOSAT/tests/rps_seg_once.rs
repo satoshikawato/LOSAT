@@ -18,13 +18,14 @@ use std::fs;
 use std::path::Path;
 
 use crate::support::nucl::Prng;
-use crate::support::rps::{inflate_database, AMINO_ACIDS, BASES, CODE, RPS_MINI as PROFILES};
+use crate::support::rps::{
+    below, inflate_database, AMINO_ACIDS, BASES, CODE, RPS_MINI as PROFILES,
+};
 use crate::support::{losat, scratch, LosatCommand};
 
-/// 1,500 random bases: 500 residues of the frame, more than two windows' borders of 200. From bit
-/// 33 of each number of xorshift64* (not the `below` of `Prng`).
+/// 1,500 random bases: 500 residues of the frame, more than two windows' borders of 200.
 fn spacer(prng: &mut Prng) -> Vec<u8> {
-    let base = |_| BASES[(prng.next() >> 33) as usize % 4];
+    let base = |_| BASES[below(prng, 4)];
     (0..1_500).map(base).collect()
 }
 

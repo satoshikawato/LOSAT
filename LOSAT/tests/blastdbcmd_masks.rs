@@ -211,7 +211,7 @@ const CASES: &[(&str, &[&str], i32)] = &[
 
 #[test]
 fn masks_are_ncbi_s_bytes() {
-    let config = TestDir::new("cases");
+    let config = TestDir::new("blastdbcmd-cases");
     for &(id, words, status) in CASES {
         let (stdout, stderr, code) = blastdbcmd(words, &config);
         let (want_out, want_err) = (
@@ -255,7 +255,7 @@ const REFUSED: &[(&str, &[&str])] = &[
 
 #[test]
 fn what_ncbi_does_not_answer_is_refused() {
-    let config = TestDir::new("refused");
+    let config = TestDir::new("blastdbcmd-refused");
     for &(id, words) in REFUSED {
         let (stdout, stderr, code) = blastdbcmd(words, &config);
         let stderr = String::from_utf8_lossy(&stderr);
@@ -301,7 +301,7 @@ fn offsets(numbers: &[u32]) -> Vec<u8> {
 /// (probes M722, M732, M742, M752, M762, M812 and M724, M764, M814), for a damaged index file.
 #[test]
 fn a_damaged_mask_column_is_ncbi_s_error() {
-    let config = TestDir::new("damaged-config");
+    let config = TestDir::new("blastdbcmd-damaged-config");
     let wrong: &[(&str, usize, &[u8], &str)] = &[
         (
             "version",
@@ -335,7 +335,7 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
         ),
     ];
     for &(name, at, bytes, message) in wrong {
-        let dir = TestDir::new(name);
+        let dir = TestDir::new(&format!("blastdbcmd-{name}"));
         let db = copy_of_nm4(&dir);
         let index = dir.join("b.naa");
         let mut data = fs::read(&index).unwrap();
@@ -382,8 +382,8 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
 /// past its data (M992, M994), with NCBI's text.
 #[test]
 fn damaged_metadata_and_masks_are_ncbi_s_errors() {
-    let config = TestDir::new("metadata-config");
-    let dir = TestDir::new("dupkey");
+    let config = TestDir::new("blastdbcmd-metadata-config");
+    let dir = TestDir::new("blastdbcmd-dupkey");
     let db = copy_of_nm4(&dir);
     let index = dir.join("b.naa");
     let data = fs::read(&index).unwrap();
@@ -425,7 +425,7 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     );
     assert_eq!(code, 1);
 
-    let dir = TestDir::new("npairs");
+    let dir = TestDir::new("blastdbcmd-npairs");
     let db = copy_of_nm4(&dir);
     let data_file = dir.join("b.nac");
     let data = fs::read(&data_file).unwrap();
@@ -455,7 +455,7 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
 /// with the big-endian data file alone is read as NCBI reads it (`CASES`, `db/m/bad4/b_big`).
 #[test]
 fn columns_that_ncbi_misreads_are_refused() {
-    let config = TestDir::new("misread-config");
+    let config = TestDir::new("blastdbcmd-misread-config");
     let refused = |db: &str, words: &[&str]| {
         let mut all = vec!["-db", db, "-entry", "all"];
         all.extend_from_slice(words);
@@ -466,7 +466,7 @@ fn columns_that_ncbi_misreads_are_refused() {
         assert_eq!(code, 1, "{all:?}");
     };
 
-    let dir = TestDir::new("nodata");
+    let dir = TestDir::new("blastdbcmd-nodata");
     let db = copy_of_nm4(&dir);
     fs::remove_file(dir.join("b.nab")).unwrap();
     fs::remove_file(dir.join("b.nac")).unwrap();
@@ -481,7 +481,7 @@ fn columns_that_ncbi_misreads_are_refused() {
     );
     assert_eq!(code, 1);
 
-    let dir = TestDir::new("other");
+    let dir = TestDir::new("blastdbcmd-other");
     let db = copy_of_nm4(&dir);
     for ext in ["a", "b", "c"] {
         fs::copy(
@@ -493,7 +493,7 @@ fn columns_that_ncbi_misreads_are_refused() {
     patch(&dir.join("b.naa"), b"BlastDb/MaskData", b"BlastDb/MaskDatX");
     refused(&db, &["-outfmt", "%o %m11"]);
 
-    let dir = TestDir::new("outside");
+    let dir = TestDir::new("blastdbcmd-outside");
     let db = copy_of_nm4(&dir);
     patch(
         &dir.join("b.nac"),

@@ -1,11 +1,11 @@
 //! `losat blastdbcmd` in `tests/blastdbcmd`, the directory of its frozen outputs: the runs, their
 //! directories and NCBI's bytes with the placeholders filled in.
 
-use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{canonical, losat, scratch, test_file, TempPath};
+pub use super::TestDir;
+use super::{canonical, losat, test_file};
 
 /// `LOSAT/tests`, as the product prints it.
 pub fn tests_dir() -> PathBuf {
@@ -15,30 +15,6 @@ pub fn tests_dir() -> PathBuf {
 /// `LOSAT/tests/blastdbcmd`, the current directory of the runs.
 pub fn run_dir() -> PathBuf {
     tests_dir().join("blastdbcmd")
-}
-
-/// A new directory for one test ([`scratch`]) under the name that the product prints for it.
-pub struct TestDir {
-    path: PathBuf,
-    _dir: TempPath,
-}
-
-impl TestDir {
-    pub fn new(label: &str) -> TestDir {
-        let dir = scratch(&format!("losat-blastdbcmd-{label}"));
-        TestDir {
-            path: canonical(&dir),
-            _dir: dir,
-        }
-    }
-}
-
-impl Deref for TestDir {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.path
-    }
 }
 
 /// Standard output, standard error and exit status, all as they are.

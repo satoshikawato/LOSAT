@@ -495,6 +495,36 @@ pub fn canonical(path: &Path) -> PathBuf {
     path
 }
 
+/// A new directory for one test ([`scratch`]) under the name that the product prints for it.
+pub struct TestDir {
+    path: PathBuf,
+    _dir: TempPath,
+}
+
+impl TestDir {
+    pub fn new(label: &str) -> TestDir {
+        let dir = scratch(label);
+        TestDir {
+            path: canonical(&dir),
+            _dir: dir,
+        }
+    }
+}
+
+impl std::ops::Deref for TestDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<OsStr> for TestDir {
+    fn as_ref(&self) -> &OsStr {
+        self.path.as_os_str()
+    }
+}
+
 /// Copies the directory `from` with everything in it to `to`, which is made when it is not there.
 pub fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();

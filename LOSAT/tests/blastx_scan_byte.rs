@@ -7,9 +7,9 @@
 //! `x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables` compares the calls of both forms on
 //! blastx's tables), so a search with it gives the report of the scans before it
 //! (`LOSAT_X_BXSCANBYTE=0`). That reports equal NCBI's is the business of the BLASTX fixtures.
-//! The switch is on by default: the AVX2 forms where the CPU has AVX2 and POPCNT, the plain loops
-//! for sparse tables (at most three tenths of the backbone cells with hits) on every other
-//! CPU; `=2` takes the plain loops for every table and `=3` for
+//! The switch is on by default: the vector forms where the CPU has them (AVX2 and POPCNT, or NEON),
+//! the plain loops for sparse tables (at most three tenths of the backbone cells with hits) on
+//! every other CPU; `=2` takes the plain loops for every table and `=3` for
 //! sparse ones, on any CPU. It acts in the direct loop only, which on x86-64 with AVX2 and POPCNT
 //! scans the subjects of batches with few hits per used cell (a short query) and elsewhere every
 //! batch (also with `LOSAT_X_BXCROSS=0`);
@@ -241,23 +241,23 @@ fn search(inputs: &Inputs, query: &Path, db: bool, outfmt: &str, threads: &str) 
     .to_vec()
 }
 
-/// Whether the CPU has AVX2 and POPCNT, which the AVX2 forms of the scan take (the crate's
-/// `avx2_detected`).
-fn avx2() -> bool {
+/// Whether the CPU has the vector forms of the scan: AVX2 and POPCNT on x86-64, NEON (always there)
+/// on little-endian aarch64 (the crate's `vector_detected`).
+fn vector_forms() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        false
+        cfg!(all(target_arch = "aarch64", target_endian = "little"))
     }
 }
 
 /// The sides the default records for a run whose direct loop scans a table that is `sparse` or
-/// not: every table where the CPU has AVX2 and POPCNT, sparse ones on every other CPU.
+/// not: every table where the CPU has the vector forms, sparse ones on every other CPU.
 fn default_sides(sparse: bool) -> (bool, bool) {
-    if avx2() {
+    if vector_forms() {
         (true, false)
     } else {
         (sparse, !sparse)
@@ -298,14 +298,14 @@ fn the_scan_on_presence_bytes_gives_the_reports_of_the_scans_before() {
                     blastx(&args, &[DIRECT, SPARSE]),
                     Some((sparse, !sparse)),
                 ),
-                // The AVX2 copy without its chain runs (`LOSAT_X_CHAINRUN=0`; the direct arm has
-                // them where the CPU has AVX2 and POPCNT).
+                // The vector copy without its chain runs (`LOSAT_X_CHAINRUN=0`; the direct arm has
+                // them where the CPU has the vector forms).
                 (
                     "direct, no chain runs",
                     blastx(&args, &[DIRECT, ("LOSAT_X_CHAINRUN", "0")]),
                     Some(default_sides(sparse)),
                 ),
-                // The AVX2 candidate stage without its list by masks (`LOSAT_X_LISTSTEP=0`).
+                // The vector candidate stage without its list by masks (`LOSAT_X_LISTSTEP=0`).
                 (
                     "direct, no list masks",
                     blastx(&args, &[DIRECT, ("LOSAT_X_LISTSTEP", "0")]),

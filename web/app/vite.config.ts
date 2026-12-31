@@ -75,6 +75,7 @@ export default defineConfig({
   build: { target: 'es2022', modulePreload: { polyfill: false } },
   test: {
     include: ['tests/unit/**/*.test.ts'],
+    setupFiles: ['tests/unit/support/setup.ts'],
     environment: 'node',
   },
 });

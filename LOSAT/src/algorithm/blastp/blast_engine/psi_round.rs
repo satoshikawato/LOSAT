@@ -89,10 +89,7 @@ pub(super) fn search_rounds(
     // (`write_request_posts`).
     let requests = args.strategy.as_ref().map(|_| {
         crate::algorithm::blastp::archive::requests(
-            subject_source
-                .database()
-                .is_none()
-                .then(|| subject_source.fasta_records()),
+            subject_source.fasta(),
             args.lcase_masking,
             args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
         )
@@ -724,29 +721,7 @@ fn subject_results(
     debug_assert!(searched.phi_call.is_none() && searched.listed_subjects.is_none());
     debug_assert!(searched.titles.is_none() && searched.rps_units.is_none());
     let mut first = searched;
-    let mut subject_sets: Vec<std::borrow::Cow<'_, [super::EncodedProtein]>> =
-        match std::mem::take(&mut first.subject_set) {
-            std::borrow::Cow::Owned(set) => set
-                .into_iter()
-                .map(|subject| std::borrow::Cow::Owned(vec![subject]))
-                .collect(),
-            std::borrow::Cow::Borrowed(set) => set
-                .iter()
-                .map(|subject| std::borrow::Cow::Owned(vec![subject.clone()]))
-                .collect(),
-        };
-    let mut subject_titles: Vec<std::borrow::Cow<'_, [Arc<[u8]>]>> = (0..results)
-        .map(|subject| {
-            std::borrow::Cow::Owned(
-                first
-                    .subject_titles
-                    .get(subject)
-                    .cloned()
-                    .into_iter()
-                    .collect(),
-            )
-        })
-        .collect();
+    let subject_set = first.subject_set;
     // Each query's hit list, by subject: the subject's HSP lists, renumbered as the subject's only
     // (`BlastpHspList::oid`, `BlastpHsp::s_idx`); a query's list of no subject stays absent.
     let queries = first.hit_lists.len();
@@ -793,9 +768,8 @@ fn subject_results(
             query_titles: first.query_titles.clone(),
             query_lengths: first.query_lengths.clone(),
             query_frames: first.query_frames.clone(),
-            subject_set: subject_sets.pop().expect("a subject's set"),
+            subject_set: &subject_set[subject..=subject],
             x_meta: None,
-            subject_titles: subject_titles.pop().expect("a subject's titles"),
             gapped_params: first.gapped_params,
             gapped_gumbel: first.gapped_gumbel,
             contexts: first.contexts.clone(),
@@ -821,11 +795,10 @@ fn subject_results(
             t_search: first.t_search,
             final_traceback_start: first.final_traceback_start,
         });
-        debug_assert_eq!(subject_sets.len(), subject);
+        debug_assert_eq!(hit_lists.len(), subject);
     }
     first.args.subject_finds = finds_of(0);
-    first.subject_set = subject_sets.pop().expect("the first subject's set");
-    first.subject_titles = subject_titles.pop().expect("the first subject's titles");
+    first.subject_set = &subject_set[..1];
     first.hit_lists = hit_lists.pop().expect("the first subject's hit lists");
     calls.push(first);
     calls.reverse();
@@ -1148,7 +1121,8 @@ impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
                         .as_ref()
                         .map_or(&[][..], super::database::HeldTitles::parsed),
                 },
-                _ => SubjectNames::Records(call.call_source.fasta_records()),
+                _ => (call.call_source.fasta())
+                    .map_or(SubjectNames::Records(&[]), SubjectNames::Coded),
             };
             let query_slice = std::slice::from_ref(&self.searched_queries[call.query]);
             let queries = QueryNames {
@@ -1263,7 +1237,7 @@ fn write_delta_batch_archive(
     let pairwise_database =
         database.map(|db| db.pairwise_database_masked(args.db_mask_resolved.as_ref()));
     let db_title = pairwise_database.as_ref().map(|p| p.definition.as_slice());
-    let request_subjects = database.is_none().then(|| subject_source.fasta_records());
+    let request_subjects = subject_source.fasta();
     let found = super::super::archive::FoundQueries {
         archived: args
             .subject_finds
@@ -2285,7 +2259,7 @@ fn search_delta_batch(
                 args,
                 (query_records, searched_queries),
                 batches,
-                (subject_source.database(), &subjects.records),
+                (subject_source.database(), subjects.subjects()),
                 pssm_scope,
             )?;
         }
@@ -2342,11 +2316,13 @@ fn search_delta_batch(
         // (the prefetch's `DeltaResult::first_subject`).
         debug_assert_eq!(held.len() % results, 0);
         held.push((call, pieces.next().expect("a round's first result")));
-        let records = subject_source.fasta_records();
+        let set = subject_source.fasta();
         for (subject, searched) in pieces.enumerate().map(|(at, searched)| (at + 1, searched)) {
             let call = delta_call(
                 subject,
-                BlastpSubjectSource::Fasta(&records[subject..subject + 1]),
+                set.map_or(subject_source, |set| {
+                    BlastpSubjectSource::Fasta(set.one(subject))
+                }),
                 seq_range::Placements(subjects.placements.get(subject).into_iter().collect()),
             );
             debug_assert_eq!(held.len() % results, subject);
@@ -4722,7 +4698,8 @@ pub(super) fn id_records<'a>(
     shown: ShownSubjects<'a>,
 ) -> &'a [FastaRecord] {
     match shown {
-        ShownSubjects::Records(records) if args.parse_deflines => records,
+        ShownSubjects::Listed { .. } => &[],
+        _ if args.parse_deflines => shown.records(),
         _ => &[],
     }
 }
@@ -4790,6 +4767,7 @@ impl<'a> SubjectKeys<'a> {
                     Cow::Owned(ncbistdaa_letters(letters))
                 }
                 Some(ShownLetters::Stored(residues)) => Cow::Borrowed(residues),
+                Some(ShownLetters::Coded(letters)) => letters.to_ncbistdaa(),
                 None => Cow::Borrowed(&[][..]),
             };
             if letters.is_empty() {
@@ -4863,8 +4841,8 @@ impl<'a> SubjectKeys<'a> {
                         format!("gnl|BL_ORD_ID|{}", oids.oid(ordinals[s_idx as usize]).get())
                             .into_bytes()
                     }
-                    (None, ShownSubjects::Records(records)) => {
-                        let Some(record) = records.get(s_idx as usize) else {
+                    (None, ShownSubjects::Set(_) | ShownSubjects::Records(_)) => {
+                        let Some(record) = shown_subjects.records().get(s_idx as usize) else {
                             continue;
                         };
                         let mut id = Vec::new();

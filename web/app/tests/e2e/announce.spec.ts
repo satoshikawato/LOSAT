@@ -6,7 +6,7 @@
 // output texts that scroll are Tab stops, also in WebKit. WA2-AX-13: the hidden file input is not
 // a second button.
 import { expect, type Locator, type Page } from '@playwright/test';
-import { tabForward } from './support/keyboard';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
@@ -132,6 +132,9 @@ test('a cancelled run is told; Cancel leaves the focus on the Results heading, a
   await expect.poll(() => told(page, 'status')).toContainEqual('Run 1 was cancelled. A cancelled run keeps no results.');
   expect((await told(page)).filter((text) => /\d:\d\d/.test(text))).toEqual([]);
   expect(await focused(page)).toBe('results-heading');
+  // In the order of the page: the button on the heading's line (no run can be saved), then the choice of the run.
+  await tabForward(page);
+  expect(await focused(page)).toBe('session-open');
   await tabForward(page);
   expect(await focused(page)).toBe('results-run');
   // The heading can take the focus only while it holds it: once the focus moves on, a click on its text focuses nothing,
@@ -142,7 +145,7 @@ test('a cancelled run is told; Cancel leaves the focus on the Results heading, a
   const box = (await heading.boundingBox())!;
   await page.mouse.click(box.x + 10, box.y + box.height / 2);
   expect.soft(await focused(page), 'the heading clicked').toBe('BODY');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect.soft(await focused(page), 'Shift+Tab after the heading clicked').toBe('tab-results');
 });
 
@@ -233,8 +236,8 @@ for (const place of ['notice', 'alignments'] as const) {
     // Reached with the keyboard, as a keyboard's user reaches it: Firefox shows the keyboard's ring (:focus-visible) on
     // the place that the button leaves the focus to only after the focus moved by a key, not after a focus by script.
     await cancel.focus();
-    await page.keyboard.press('Shift+Tab');
-    await page.keyboard.press('Tab');
+    await tabBack(page);
+    await tabForward(page);
     await expect(cancel).toBeFocused();
     await page.keyboard.press(ids.cancelKey);
     await expect(notice).toHaveAttribute('data-made', 'failed');
@@ -245,7 +248,7 @@ for (const place of ['notice', 'alignments'] as const) {
     // Its keyboard ring is the browser's own, 2 px off its letters.
     const ring = await holder.evaluate((held) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`);
     expect.soft(ring, `the ring of the ${place} that holds the focus`).toBe('auto 2px');
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     expect.soft(await focused(page), 'Tab after Cancel pressed').toBe(ids.retry);
 
     // Try again pressed: the job is queued again, and its Cancel comes in its place.
@@ -255,7 +258,7 @@ for (const place of ['notice', 'alignments'] as const) {
     await expect(cancel).toBeVisible();
     await expect(retry).toHaveCount(0);
     await expect.soft(holder, `Try again pressed (${ids.retryKey})`).toBeFocused();
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     expect.soft(await focused(page), 'Tab after Try again pressed').toBe(ids.cancel);
 
     // The job ends by itself with the focus on its Cancel. The job is a run in the queue of the runs: it is given the time
@@ -265,7 +268,7 @@ for (const place of ['notice', 'alignments'] as const) {
     await expect(notice).toHaveAttribute('data-made', 'ready', { timeout: 120_000 });
     await expect(cancel).toHaveCount(0);
     await expect.soft(holder, 'the job ended').toBeFocused();
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     expect.soft(await focused(page), 'Tab after the job ended').toBe(ids.next);
   });
 }
@@ -299,7 +302,7 @@ test('a click on the made text, in the notice or in the Alignments, focuses noth
   ] as const) {
     await clickText(text);
     expect.soft(await focused(page), `${name}: its text clicked`).toBe('BODY');
-    await page.keyboard.press('Shift+Tab');
+    await tabBack(page);
     expect.soft(await focused(page), `${name}: Shift+Tab after its text clicked`).toBe(before);
   }
 
@@ -321,7 +324,7 @@ test('a click on the made text, in the notice or in the Alignments, focuses noth
       await clickText(text);
       expect.soft(await focused(page), `${name}: its text clicked while it held the focus`).toBe('BODY');
     }
-    await page.keyboard.press('Shift+Tab');
+    await tabBack(page);
     expect.soft(await focused(page), `${name}: ${how} from the focus that it held`).toBe(before);
     await expect.soft(holder, `${name}: text again (${how})`).not.toHaveAttribute('tabindex');
   }
@@ -343,7 +346,7 @@ test('"Clear the filters" leaves with its notice: the focus goes to the tab show
   await expect(filteredOut).toHaveCount(0);
   await expect(page.getByTestId('results-hits')).toBeVisible();
   expect(await focused(page)).toBe('results-view-hits');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('graphic-canvas');
 });
 
@@ -367,8 +370,8 @@ for (const place of ['Download All', 'Outputs'] as const) {
     await expect(madeNotice(page)).toHaveAttribute('data-made', /^(ready|failed)$/, { timeout: 120_000 });
     const ids =
       place === 'Download All'
-        ? { button: 'results-download-all', key: 'Enter', step: 'Tab', next: 'development-build' }
-        : { button: 'export-output', key: 'Space', step: 'Shift+Tab', next: 'outputs-subject-download' };
+        ? { button: 'results-download-all', key: 'Enter', step: tabForward, way: 'Tab', next: 'development-build' }
+        : { button: 'export-output', key: 'Space', step: tabBack, way: 'Shift+Tab', next: 'outputs-subject-download' };
     const button = page.getByTestId(ids.button);
     // outfmt 5, which the run did not store: made from its archive.
     const make = async () => {
@@ -393,8 +396,8 @@ for (const place of ['Download All', 'Outputs'] as const) {
     await page.keyboard.press(ids.key);
     await expect(progress).toHaveCount(0);
     expect.soft(await focused(page), `Cancel pressed (${ids.key})`).toBe(ids.button);
-    await page.keyboard.press(ids.step);
-    expect.soft(await focused(page), `${ids.step} after Cancel pressed`).toBe(ids.next);
+    await ids.step(page);
+    expect.soft(await focused(page), `${ids.way} after Cancel pressed`).toBe(ids.next);
 
     // The output is made with the focus on its Cancel: it is saved, and the line leaves.
     await make();
@@ -405,8 +408,8 @@ for (const place of ['Download All', 'Outputs'] as const) {
     await saved;
     await expect(progress).toHaveCount(0);
     expect.soft(await focused(page), 'the output made').toBe(ids.button);
-    await page.keyboard.press(ids.step);
-    expect.soft(await focused(page), `${ids.step} after the output made`).toBe(ids.next);
+    await ids.step(page);
+    expect.soft(await focused(page), `${ids.way} after the output made`).toBe(ids.next);
   });
 }
 
@@ -443,16 +446,16 @@ for (const place of ['Descriptions', 'Alignments'] as const) {
     /** The Download reached with the keyboard, its first item pressed, and Tab to the Cancel of the file's line there. */
     const ask = async () => {
       await download.focus();
-      await page.keyboard.press('Shift+Tab');
-      await page.keyboard.press('Tab');
+      await tabBack(page);
+      await tabForward(page);
       await expect(download).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(page.getByTestId(`${ids.download}-menu`)).toBeVisible();
-      await page.keyboard.press('Tab');
+      await tabForward(page);
       await expect(page.getByTestId(`${ids.download}-complete`)).toBeFocused();
       await page.keyboard.press('Enter');
       await expect(progress).toBeVisible();
-      await page.keyboard.press('Tab');
+      await tabForward(page);
       await expect(progress.getByTestId('fasta-progress-cancel')).toBeFocused();
     };
     /** The focus is on the Download of the place, with the keyboard's ring. */

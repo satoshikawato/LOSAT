@@ -36,6 +36,9 @@ import { hspTable } from '../../src/domain/hsp-table';
 import { htmlShownText } from '../../src/domain/outfmt0-html';
 import { splitOutfmt6Row } from '../../src/domain/outfmt6';
 import { buildResultIndex } from '../../src/domain/result-index';
+import type { PlacedBlock, SessionRun } from '../../src/domain/saved-session';
+import { BlockChecks } from '../../src/domain/saved-session-blocks';
+import { MANIFEST, RUN_2 } from './saved-session-cases';
 import { ROLE_QUERY, ROLE_SUBJECT, type ReactorAbi } from '../../../packages/losat/src/infra/reactor/abi';
 
 const ENGINE = resolve(import.meta.dirname, '../../../../LOSAT');
@@ -151,6 +154,22 @@ function search(abi: ReactorAbi, fixture: Fixture): Outputs {
     subjectIds: recordKeyList(subject.records).map((r) => r.id),
     ...(together === undefined ? {} : { shownSubjectIds: shownIdList(together.shownIds, 'subject') }),
   };
+}
+
+/** What the engine writes passes the rules of a session file, on saving as on opening (domain/saved-session-blocks.ts). */
+function expectSaved(fixture: Fixture, { streams, records, queryIds, subjectIds }: Outputs): void {
+  const size = (stream: number) => streams.get(stream)?.length ?? 0;
+  const run: SessionRun = { number: 1, program: 'blastn', argv: [], requestedThreads: 1, queuedAt: 0, record: {}, files: [], query: { ...RUN_2.query, records: 1 }, subject: { ...RUN_2.subject, records: 2 },
+    result: { hitCount: records.length, failed: [] }, blocks: { out0: size(0), out6: size(6), out7: size(7), hits: size(1), scores: size(15), diagnostics: 0 } };
+  const table = (ids: readonly string[]) => ({ records: ids.length, ids: 0, lengths: true });
+  const checks = new BlockChecks({ ...MANIFEST, tables: [table(queryIds), table(subjectIds)], runs: [run] });
+  for (const [stream, number] of [['hits', 1], ['scores', 15]] as const) {
+    const placed: PlacedBlock = { name: `run1.${stream}`, block: { kind: 'stream', run: 1, stream }, length: size(number) };
+    expect(() => {
+      checks.take(placed, streams.get(number) ?? new Uint8Array());
+      checks.end(placed);
+    }, fixture.id).not.toThrow();
+  }
 }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -482,6 +501,7 @@ describe.skipIf(reactors === undefined)('HSP records and the rows and sections o
         const fixture = group[0]!;
         const outputs = search(abi, fixture);
         if (outputs.shownSubjectIds !== undefined) summary.parsed++;
+        expectSaved(fixture, outputs);
         for (const frozen of group) summary.frozen[expectFrozen(frozen, outputs)]++;
         const seen = check(fixture, outputs);
         summary.searches++;

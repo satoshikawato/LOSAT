@@ -6,11 +6,17 @@
 # ends: 20 to 60 s in the crashes caught on CI, where a test saw a source stuck "indexing" or a page that stopped
 # answering (line WFL item PH). With a limit of 1 byte the kernel gives up a piped core at once, and Playwright
 # reports the crash ("Target crashed") when it happens.
+#
+# The stack limit is that of a Worker's thread on macOS: 512 kB, where Linux gives a thread that asks for no size the soft
+# limit of the process (8 MB by default). A search that needed more stopped in WebKit on macOS alone ("Maximum call stack
+# size exceeded", line WPUB, 2026-12-30). Here the limit holds for the main thread of each WebKit process too, which has
+# 8 MB on macOS: a test that fails for that alone says nothing about macOS.
+stack=524288
 real=${LOSAT_WEB_WEBKIT_REAL:?LOSAT_WEB_WEBKIT_REAL names the WebKit launcher that this one starts}
 if [ ! -x "$real" ]; then
   echo "webkit-launcher: $real does not exist or cannot run; install WebKit with: npx playwright install webkit" >&2
   exit 127
 fi
-# Where the hard limit is 0, no core is written anyway, and a soft limit of 1 cannot be set.
-[ "$(ulimit -H -c)" = 0 ] && exec "$real" "$@"
-exec prlimit --core=1: -- "$real" "$@"
+# Where the hard core limit is 0, no core is written anyway, and a soft limit of 1 cannot be set.
+[ "$(ulimit -H -c)" = 0 ] && exec prlimit --stack=$stack: -- "$real" "$@"
+exec prlimit --core=1: --stack=$stack: -- "$real" "$@"

@@ -87,7 +87,7 @@ import type { DirectoryFrame } from '../../domain/tool-frames.js';
 import type { InputShare } from './input-share.js';
 import { KeptStore, makeStore, type PiecePut, type PieceRead } from './kept-store.js';
 
-export { AGAIN_BYTES, AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
+export { AHEAD_BYTES, KEEP_BYTES, PAGE_BYTES, STORE_BYTES } from './kept-store.js';
 
 /** The descriptor of the preopened run directory, the first that WASI's C library asks about. */
 export const PREOPEN_FD = 3;
@@ -410,7 +410,7 @@ export class RunDirectory {
     if (writable && shared) {
       throw new Error("a directory whose descriptors the instance's threads share is read-only: a tool runs on the serial instance");
     }
-    this.take(files, files.length === 0 ? undefined : makeStore(options.threads ?? 1, shared));
+    this.take(files, files.length === 0 ? undefined : makeStore(files.map(({ file }) => file.size), options.threads ?? 1, shared));
     this.searchFolders = options.blastdb;
     this.share = options.share;
     this.give = writable ? options.give : undefined;

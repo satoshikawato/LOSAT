@@ -319,9 +319,9 @@ fn hit_list_sort_purges_empty_lists_and_prune_caps_the_size() {
 #[test]
 fn test_blastn_outfmt7_header_matches_ncbi_shape() {
     let hit_lists = vec![None];
-    let query_ids = vec![Arc::<[u8]>::from(&b"query"[..])];
-    let subject_ids = vec![Some(Arc::<[u8]>::from(&b"subject"[..]))];
-    let query_titles = vec![Arc::<[u8]>::from(&b"query full description"[..])];
+    let query_ids = [&b"query"[..]];
+    let subject_ids = vec![Some(std::sync::Arc::<[u8]>::from(&b"subject"[..]))];
+    let query_titles = [std::borrow::Cow::Borrowed(&b"query full description"[..])];
     let mut output = Vec::new();
 
     write_output_blastn_hitlists_to_writer(

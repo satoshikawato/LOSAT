@@ -124,7 +124,8 @@
 //! subject's own table, when that table has it. Both hand over the lengths after them
 //! (`HandOver::After`).
 //!
-//! A worker's long sequence is checked at the merge of its first chunk batch already, when every
+//! A worker's long sequence is checked at the merge of its first chunk batch already (of its
+//! first chunk where the chunks are claimed one by one, LOSAT_X_BNUNITS), when every
 //! sequence before it has been handed over by then (`HandedOver`, `take_over`): the merge goes on
 //! from the one-thread table, as for a subject whose own table has the history, and a chunk that
 //! does not pass is searched again alone. Whether that happens depends on the threads' timing; the
@@ -165,11 +166,21 @@
 //! (`prelim_subject.rs`, `collect_subject_prelim`); a worker's long sequence hands its chunk
 //! batches' chunks over with its own (`append_spec_chunks`) when it did not take the history over
 //! (`take_over`). A second scan and a search again run on the thread that hands over, chunk after
-//! chunk. The one-hit strips folds (`x_pair_seed.rs`, `x_pair_seed_na.rs`, `x_pair_seed_part.rs`)
-//! never see a table without the history: they run only for a subject's owner outside the pool's
-//! tasks (`one_subject_owner`), whose table has it. A window below 0 has its own table
-//! (`neg_window.rs`) and is always searched on one thread (`run.rs` `search`), so that table has
-//! the one-thread history.
+//! chunk. A window below 0 has its own table (`neg_window.rs`) and is always searched on one thread
+//! (`run.rs` `search`), so that table has the one-thread history.
+//!
+//! The one-hit seed stages in strips (`x_pair_seed.rs`, `x_pair_seed_na.rs`; LOSAT_X_BNUNITS) take
+//! such a chunk too, from its start or from where its scan stopped. Their folds take the steps of
+//! the scan's (`decided`, `insert_plain`), so a stage that one thread folds changes the table as the
+//! scan does. A stage split by bucket (`x_pair_seed_part.rs`) gives each partition the table and its
+//! state at the stage's start (`x_begin_part`), and a partition folds the hits of its buckets in the
+//! order of the scan. By item 1 a bucket's chain, its bit in `Spec::several` and its `SpecBucket`
+//! are then those of the scan. `Spec::closed_level` only spares a rejected hit the look at its
+//! bucket: the largest one of the partition's own buckets does that too, as the bucket's own level
+//! decides. The end of the stage puts the partitions' bits and buckets together, takes the largest
+//! `closed_level` and adds the counts (`x_end_part`), so the chunk hands over the scan's words. The
+//! chains do not come back: a stage is the last of its chunk's scan, and the chunk's end, which is
+//! the next to use the table, only empties them. The second scan runs no stage: it looks at few hits.
 //!
 //! Two-hit tables (a window above 0: dc-megablast, and any contiguous word with `-window_size`)
 //! do not use this when the scan ranges of the chunk ascend: which stale cell an insert writes then
@@ -208,8 +219,25 @@
 //! one-thread one; nothing here checks it. (With one hit no step above needs ascending ranges.)
 
 use super::{DiagHashTable, OffsetPair, DIAGHASH_NUM_BUCKETS};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+/// The counters of the summary line `print_summary` (LOSAT_X_STATS): the sequences and chunks that a
+/// hand-over scanned a second time, and those of them that it searched again.
+static X_SECOND_SCANS: AtomicU64 = AtomicU64::new(0);
+static X_SEARCHED_AGAIN: AtomicU64 = AtomicU64::new(0);
+
+/// The summary line `main` prints at exit under LOSAT_X_STATS, when a second scan ran.
+pub(super) fn print_summary() {
+    let scans = X_SECOND_SCANS.load(Ordering::Relaxed);
+    if crate::utils::xstats::on() && scans > 0 {
+        crate::report::ostream::diag_line!(
+            "[X_STATS] DIAGSPEC second_scans={} again={}",
+            scans,
+            X_SEARCHED_AGAIN.load(Ordering::Relaxed)
+        );
+    }
+}
 
 /// The bucket of a diagonal (na_ungapped.c:368, 403; run.rs `retrieve`, `insert_inl`).
 #[inline(always)]
@@ -986,6 +1014,7 @@ impl OrdinalCheck {
         mut search: impl FnMut(&mut S) -> Result<R, E>,
     ) -> Result<Option<R>, E> {
         let first_search = found.counts();
+        X_SECOND_SCANS.fetch_add(1, Ordering::Relaxed);
         table(state).begin_verify(self.lengths.clone(), found);
         let scanned = search(state);
         let (after, second_scan) = table(state).end_verify();
@@ -996,6 +1025,7 @@ impl OrdinalCheck {
             return Ok(None);
         }
         take_back(first_search);
+        X_SEARCHED_AGAIN.fetch_add(1, Ordering::Relaxed);
         self.begin_again(table(state));
         let found = search(state)?;
         self.lengths.take_table(table(state));
@@ -1334,6 +1364,101 @@ impl DiagHashTable {
         }
     }
 
+    /// A partition's table at the start of a one-hit seed stage in strips on `stage`, whose cells it
+    /// has: the state of a table searched without the history too, with no counts of its own; none
+    /// where `stage` has the history (module doc, "Where it is used").
+    pub(super) fn x_begin_part(&mut self, stage: &DiagHashTable) {
+        let Some(from) = stage.spec.as_deref() else {
+            self.spec = None;
+            return;
+        };
+        debug_assert!(from.verify.is_none(), "a seed stage in the second scan");
+        let spec = self.spec.get_or_insert_with(|| Box::new(Spec::new()));
+        spec.several = from.several;
+        if from.several != [0; LANES] {
+            spec.buckets.copy_from_slice(&from.buckets);
+        }
+        spec.closed_level = from.closed_level;
+        spec.counts = ChunkCounts::default();
+    }
+
+    /// The end of a one-hit seed stage in strips on a table searched without the history: takes
+    /// over what the partition `part` (`x_begin_part`) keeps for the check of its buckets (`owns`).
+    /// The chains stay those of the stage's start, for the chunk's end to empty: no insert may
+    /// follow.
+    pub(super) fn x_end_part(&mut self, part: &DiagHashTable, owns: impl Fn(usize) -> bool) {
+        let (Some(spec), Some(found)) = (self.spec.as_deref_mut(), part.spec.as_deref()) else {
+            debug_assert!(false, "a partition or its stage has the history");
+            return;
+        };
+        for (lane, &several) in found.several.iter().enumerate() {
+            let mut left = several;
+            while left != 0 {
+                let bucket = lane * u64::BITS as usize + left.trailing_zeros() as usize;
+                if owns(bucket) {
+                    spec.several[lane] |= left & left.wrapping_neg();
+                    spec.buckets[bucket] = found.buckets[bucket];
+                }
+                left &= left - 1;
+            }
+        }
+        spec.closed_level = spec.closed_level.max(found.closed_level);
+        spec.counts += found.counts;
+    }
+
+    /// Tests: `x_begin_part`, with the counts so far.
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn test_copy_spec(&mut self, from: &DiagHashTable) {
+        self.x_begin_part(from);
+        if let (Some(spec), Some(from)) = (self.spec.as_deref_mut(), from.spec.as_deref()) {
+            spec.counts = from.counts;
+        }
+    }
+
+    /// Tests: of the chunk so far, on a table searched without the history, the buckets with two
+    /// cells or more, and of these the ones with a closed run, with a reach a length can pass, and
+    /// with the one no length passes.
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn test_buckets(&self) -> [usize; 4] {
+        let spec = self.spec.as_deref().expect("a table without the history");
+        let mut found = [0; 4];
+        for (bucket, b) in spec.buckets.iter().enumerate() {
+            if spec.several[bucket / 64] >> (bucket % 64) & 1 != 0 {
+                found[0] += 1;
+                found[1] += usize::from(b.run_made > 0);
+                found[2] += usize::from(b.reach > 0 && b.reach < u32::MAX);
+                found[3] += usize::from(b.reach == u32::MAX);
+            }
+        }
+        found
+    }
+
+    /// Tests: the end of a chunk of `subject_len` letters on a table searched without the history,
+    /// and what it hands over: its words, its ungapped extensions and its scans.
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn test_end_chunk(&mut self, subject_len: usize) -> (Vec<u32>, u64, u64) {
+        self.end_spec_chunk(subject_len);
+        let spec = self
+            .spec
+            .as_deref_mut()
+            .expect("a table without the history");
+        assert_eq!((spec.several, spec.closed_level), ([0; LANES], i32::MIN));
+        let found = std::mem::take(&mut spec.found);
+        (found.words, found.counts.extended, found.counts.scans)
+    }
+
     /// The end of a chunk that never reads the table and is never searched again (one that a
     /// megablast index covers, `mb_index_seeds.rs`), on a table searched without the history: what
     /// it noted (`note_gapped`) belongs to no chunk of `Searched`. Nothing on any
@@ -1387,8 +1512,9 @@ impl DiagHashTable {
     /// rejected hit is noted for the check (`at_rejected_hit`); in the second scan (module doc) the
     /// largest level rejects the hits that are not looked at. `level` itself on any other table.
     ///
-    /// The caller asked once for all its hits: `HISTORY`, that the table has the history (`is_spec`
-    /// is false: no test), and `verify`, whether it is in the second scan (`is_verify`).
+    /// The caller asked before its hits: `HISTORY`, that the table has the history (`is_spec` is
+    /// false: no test), once for a chunk or a batch of pairs, and `verify`, whether it is in the second
+    /// scan (`is_verify`), for the batch or for a subject word (`na_scan::word_hits`).
     #[inline(always)]
     pub(super) fn decided<const HISTORY: bool>(
         &mut self,

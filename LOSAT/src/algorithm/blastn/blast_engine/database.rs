@@ -140,7 +140,7 @@ mod x_db_cut;
 mod x_db_stream;
 
 /// No NCBI counterpart (scheduling only): the heap bytes of a result of the preliminary stage
-/// while it waits for the owner of `x_db_stream.rs`'s window.
+/// while it waits to be handed over in `x_db_stream.rs`'s window.
 #[cfg_attr(
     not(all(
         feature = "parallel",
@@ -316,7 +316,7 @@ impl StageBlock<'_> {
     }
 
     /// Whether a read of the deferred sequence's bytes failed (`record`): asked after a batch of
-    /// chunks on the pool.
+    /// chunks on the pool, and with the claims before a chunk's search and at each merge.
     #[cfg(any(
         test,
         all(
@@ -464,9 +464,9 @@ impl Drop for StageWindow<'_> {
 
 // No NCBI counterpart: counters of the summary line (`x_bn_read_print_summary`, LOSAT_X_STATS):
 // the reads of deferred sequences' bytes (`StageWindow::x_read`, LOSAT_X_BNREAD), and the windows
-// with a buffer at once (at most one a worker: a chunk's search runs no other chunk's job while it
-// waits) with their high, counted only where LOSAT_X_STATS is set (`xstats::on`); they change no
-// value NCBI computes.
+// with a buffer at once (one a worker, as a chunk's search runs no other chunk's job while it
+// waits, and one more for a subject whose merge searches a chunk again) with their high, counted
+// only where LOSAT_X_STATS is set (`xstats::on`); they change no value NCBI computes.
 static X_CHUNK_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static X_CHUNK_BUFS_LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static X_CHUNK_BUFS_HIGH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1062,7 +1062,7 @@ impl BlastnDatabase {
     /// database with its list (`open_restricted`), BLASTN's mixer for its first size
     /// (`shared::open_for_total`). The formatter's opening of each name and its reads are made too
     /// (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
-    #[cfg(test)]
+    #[cfg(any(test, losat_fuzz))]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         let database = Self::open_restricted(
             name.as_ref(),
@@ -1910,6 +1910,9 @@ fn search_block<T, R>(
     let block = x_read_block(&database.db, range, bytes, &extensions).map_err(read_error)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     let stopped = block.stopped_at_negative();
+    // EXPERIMENT (LOSAT_X_BNUNITS): scheduling only; no NCBI counterpart.
+    let of_many = crate::utils::threading::XItemOfMany::here();
+    of_many.set(block.len() > 1);
     for i in 0..block.len() {
         let ordinal = block.range.first_ordinal + i as u32;
         let subject = block_subject(&block, i).map_err(read_error)?;
@@ -2184,6 +2187,12 @@ where
     ))]
     if x_db_stream::x_bn_db_stream() {
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", false);
+        // No driver (one thread, or a database of one sequence): this thread hands each block
+        // over itself, with no owner and no other thread. Only a run that records reads the
+        // switch here.
+        if crate::utils::xreach::recording() && super::x_bnstream::x_bn_hand_any() {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
+        }
     }
     #[cfg(any(
         not(feature = "parallel"),

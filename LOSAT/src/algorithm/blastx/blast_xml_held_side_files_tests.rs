@@ -354,7 +354,7 @@ fn discard_emits_queued_strategy_posts_to_stderr() {
         seq_loc: None,
         defline: std::borrow::Cow::Borrowed(b">q caf\xe9"),
         title: b"q caf\xe9",
-        letters: b"ACGTACGTACGT",
+        letters: crate::report::archive::bioseq::BioseqLetters::Ascii(b"ACGTACGTACGT"),
         protein: false,
         hist: false,
     }];

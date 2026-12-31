@@ -17,7 +17,6 @@
 //! `PrelimBatch` and `TraceBatch`, made once per batch (per subject: `special_subject`'s copies).
 
 use super::batch_setup::BatchCutoffs;
-use super::calculate_blastn_context_statistics;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
 use super::query_batches::{BatchHandOver, BatchHashes, HasHashes};
 use super::traceback_subject::{self, TraceBatch};
@@ -282,8 +281,8 @@ pub(super) struct SubjectPasses<'a> {
 
 impl SubjectPasses<'_> {
     /// The records of a subject set (none for a database). Their count is the number of subjects that
-    /// `search_subjects` searches and the number of lists into which the subject set's traceback pass
-    /// groups the kept HSPs (`prelim_hits_by_subject`); their titles name the subjects in LOSAT's debug
+    /// `search_subjects` searches in the preliminary pass, and its traceback pass groups the kept HSPs by
+    /// them (`prelim_hits_by_subject`); their titles name the subjects in LOSAT's debug
     /// and trace lines (a database's sequences are "unknown" there).
     ///
     /// No NCBI counterpart: an accessor of LOSAT's subject set; NCBI reads each subject through a
@@ -319,6 +318,12 @@ impl SubjectPasses<'_> {
         let (blastn_debug, blastn_trace_enabled) =
             (prelim_batch.blastn_debug, prelim_batch.blastn_trace_enabled);
         let (gap_scratch, subject_scratch) = state;
+        // EXPERIMENT (LOSAT_X_BNUNITS): the subject's search, the level-1 item of every driver
+        // (both arms of LOSAT_X_BNSTREAM, LOSAT_X_BNDBSTREAM and LOSAT_X_BNHANDANY, and the
+        // serial loop), counts its thread busy. Scheduling only; no NCBI counterpart.
+        let _x_busy = prelim_batch
+            .x_idle
+            .map(crate::utils::threading::XIdle::busy);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
         // With no valid context, NCBI does not search.
         if !any_valid_context {
@@ -328,8 +333,10 @@ impl SubjectPasses<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
         let s_len_full = subject.length;
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
-        // Made only for the debug and trace lines, which alone read it.
-        let s_id_trace = if blastn_debug || blastn_trace_enabled {
+        // Made only for the debug and trace lines, which alone read it; in the lib tests also
+        // for the tests' splits of LOSAT_X_BNUNITS, which find their subject by it
+        // (`x_bnunits::test_split`).
+        let s_id_trace = if blastn_debug || blastn_trace_enabled || cfg!(test) {
             self.subject_records().get(s_idx).map_or_else(
                 || "unknown".to_string(),
                 |record| subject_trace_id(record.title()),
@@ -451,6 +458,7 @@ impl SubjectPasses<'_> {
                 cutoff_scores: &cutoffs.0,
                 x_dropoff_scores: &cutoffs.2,
                 reduced_cutoff_scores: &cutoffs.3,
+                seed_batch: ScanBatch::seed_batch_of(scan.seed_bound, &cutoffs.2, &cutoffs.0),
                 ..*scan
             });
             let passes = SubjectPasses {
@@ -478,22 +486,33 @@ impl SubjectPasses<'_> {
     /// (`Blast_HSPResultsInsertHSPList`).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1700-1707
+    /// The traceback visits the subjects with a kept HSP alone (`kept`, by OID), as the database's
+    /// does (`database::traceback_listed`) and as NCBI's reads the lists of its stream.
     /// Each subject's results go to `sink` in OID order, which fills the hit lists as NCBI's
     /// `Blast_HitListUpdate` does, one HSP list at a time. One thread hands each subject over as
     /// soon as it is searched, so only the HSPs the hit lists keep stay in memory. Two or more
     /// threads search all subjects of the batch and then hand them over, or, with
-    /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones;
-    /// the hand-over searches a subject again on the one-thread diagonal table when a worker's
-    /// search of it made other decisions (`OrdinalOwner::search_again`).
+    /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones
+    /// (with `LOSAT_X_BNHANDANY`, one of the threads hands over the results that are there; no
+    /// thread waits for the others' results); the hand-over searches a subject again on the
+    /// one-thread diagonal table when a worker's search of it made other decisions
+    /// (`OrdinalOwner::search_again`).
     fn search_subjects<const UNGAPPED: bool>(
         &self,
-        kept: Option<&[Vec<PrelimHit>]>,
+        kept: Option<&[(u32, Vec<PrelimHit>)]>,
         scan: Option<&ScanBatch<'_>>,
         sink: &mut (dyn FnMut(usize, Option<SubjectHits>, Vec<PrelimHit>) + Send),
     ) {
         let use_parallel = self.prelim_batch.use_parallel;
         let new_state = || self.new_scratch();
-        let search_one = |state: &mut SubjectState, s_idx: usize| {
+        // The pass's items: every subject, or in the traceback those with a kept HSP.
+        let num_items = kept.map_or_else(|| self.subject_records().len(), <[_]>::len);
+        let subject_of = |item: usize| kept.map_or(item, |kept| kept[item].0 as usize);
+        let mut sink = |item: usize, hits: Option<SubjectHits>, prelim: Vec<PrelimHit>| {
+            sink(subject_of(item), hits, prelim);
+        };
+        let search_one = |state: &mut SubjectState, item: usize| {
+            let s_idx = subject_of(item);
             self.search_subject::<UNGAPPED>(
                 s_idx,
                 self.subjects
@@ -502,10 +521,9 @@ impl SubjectPasses<'_> {
                     .subject(s_idx),
                 state,
                 scan,
-                kept.map(|kept| &kept[s_idx]),
+                kept.map(|kept| &kept[item].1),
             )
         };
-        let num_subjects = self.subject_records().len();
         if use_parallel {
             #[cfg(all(
                 feature = "parallel",
@@ -531,15 +549,16 @@ impl SubjectPasses<'_> {
                     state
                 };
                 // A worker's subject with what its search hands over (no chunks on a table with the
-                // history). The first subject is searched on the one-thread table, which is new.
-                let search_worker = |state: &mut SubjectState, s_idx: usize| {
-                    let known = s_idx == 0 && state.1.diag_hashes.begin_first();
-                    let found = search_one(state, s_idx);
+                // history). The first item of a scan pass is its first subject, which is searched on the
+                // one-thread table, which is new (the traceback pass has no scan and no such table).
+                let search_worker = |state: &mut SubjectState, item: usize| {
+                    let known = item == 0 && state.1.diag_hashes.begin_first();
+                    let found = search_one(state, item);
                     (found, state.1.diag_hashes.hand_over(known))
                 };
                 // The hand-over in subject order: a subject whose chunks make other decisions than
                 // the one-thread table's is searched again on that table.
-                let mut hand_over = |s_idx: usize,
+                let mut hand_over = |item: usize,
                                      ((hits, mut prelim), chunks): (
                     (Option<SubjectHits>, Vec<PrelimHit>),
                     BatchHandOver,
@@ -547,25 +566,32 @@ impl SubjectPasses<'_> {
                     // (Only the preliminary stage hands chunks over: `hits` is the traceback's.)
                     owner
                         .search_again(
-                            s_idx,
+                            item,
                             chunks,
                             &mut prelim,
                             self.prelim_batch,
                             || self.new_scratch(),
-                            |state, _| Ok(search_one(state, s_idx).1),
+                            |state, _| Ok(search_one(state, item).1),
                         )
                         .expect("the search of a subject in memory reports no error");
-                    sink(s_idx, hits, prelim);
+                    sink(item, hits, prelim);
                 };
                 if x_bnstream() {
                     crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", true);
                     let threads = self.prelim_batch.parallel_pool.threads().max(1);
                     let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
                     self.prelim_batch.parallel_pool.install(|| {
+                        // `assist` false: the `LOSAT_X_BNHANDANY=0` loop's owner and helpers run
+                        // pending jobs only with the batch's registry (EXPERIMENT
+                        // LOSAT_X_BNUNITS, stage D1); with LOSAT_X_BNHANDANY every thread that
+                        // waits runs pending jobs, as on the `-db` path, and with the registry
+                        // also before it claims a subject while a subject's chunk claims are
+                        // open (`x_bnunits::XUnits::claims_open`).
                         x_bnstream::search_in_order(
-                            num_subjects,
+                            num_items,
                             window,
                             false,
+                            self.prelim_batch.x_units,
                             &new_worker_state,
                             &search_worker,
                             &mut hand_over,
@@ -573,13 +599,13 @@ impl SubjectPasses<'_> {
                     });
                 } else {
                     let results: Vec<_> = self.prelim_batch.parallel_pool.install(|| {
-                        (0..num_subjects)
+                        (0..num_items)
                             .into_par_iter()
                             .map_init(new_worker_state, search_worker)
                             .collect()
                     });
-                    for (s_idx, found) in results.into_iter().enumerate() {
-                        hand_over(s_idx, found);
+                    for (item, found) in results.into_iter().enumerate() {
+                        hand_over(item, found);
                     }
                 }
             }
@@ -593,11 +619,21 @@ impl SubjectPasses<'_> {
         } else {
             if x_bnstream() {
                 crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", false);
+                // No driver (one thread, one subject, or LOSAT_X_BNFEWSUBJ's serial subjects):
+                // this thread hands each subject over itself, with no owner and no other thread.
+                // Only a run that records reads the switch here.
+                #[cfg(all(
+                    feature = "parallel",
+                    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                ))]
+                if crate::utils::xreach::recording() && x_bnstream::x_bn_hand_any() {
+                    crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
+                }
             }
             let mut state = new_state();
-            for s_idx in 0..num_subjects {
-                let (hits, prelim) = search_one(&mut state, s_idx);
-                sink(s_idx, hits, prelim);
+            for item in 0..num_items {
+                let (hits, prelim) = search_one(&mut state, item);
+                sink(item, hits, prelim);
             }
         }
     }
@@ -649,18 +685,16 @@ impl SubjectPasses<'_> {
     ) {
         // The preliminary stage's word cutoffs and spaces (`Blast_HSPListReevaluateUngapped` and the
         // e-values of an ungapped search, blast_engine.c:1492-1497).
+        let batch = self.prelim_batch;
         let &PrelimBatch {
             encoded_query_concat_blastna,
             encoded_query_concat_nomask,
             score_matrix,
-            search_karlin_ref,
-            round_down_evalue_score,
             prelim_reap,
             percent_identity,
-            query_eff_searchsp,
             cutoff_scores,
             ..
-        } = self.prelim_batch;
+        } = batch;
         if hits.is_empty() {
             return;
         }
@@ -691,19 +725,7 @@ impl SubjectPasses<'_> {
                         score_matrix,
                         cutoff_scores,
                         percent_identity,
-                        |prelim| {
-                            let eff_searchsp = query_eff_searchsp
-                                .get(prelim.context_idx as usize)
-                                .copied()
-                                .unwrap_or(0);
-                            calculate_blastn_context_statistics(
-                                prelim.prelim_score,
-                                &search_karlin_ref[prelim.context_idx as usize].gapped,
-                                eff_searchsp,
-                                round_down_evalue_score,
-                            )
-                            .1
-                        },
+                        |prelim| batch.evalue_of(prelim),
                         prelim_reap,
                     );
                     self.x_ungapped_query_coverage(hits);
@@ -1073,6 +1095,12 @@ impl SubjectPasses<'_> {
         &self,
         prelim_lists: PrelimHitLists,
     ) -> Result<Vec<Option<BlastnHitList>>> {
+        // EXPERIMENT (LOSAT_X_BNUNITS): the seed stages have ended, so their scratches are freed
+        // here, as the subject scratches are at the end of the preliminary pass (memory placement
+        // only; no NCBI counterpart).
+        if let Some(units) = self.prelim_batch.x_units {
+            units.folds.clear();
+        }
         let (queries_ref, hitlist_size) = (self.prelim_batch.queries, self.hitlist_size);
         match self.subjects {
             SubjectSource::Prepared(_) => {

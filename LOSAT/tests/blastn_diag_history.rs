@@ -27,8 +27,11 @@
 //! archive LOSAT writes at one thread, its version identifier masked (checked 2026-12-25; the 9 MB
 //! archive is not kept here).
 //!
-//! With the code before the check (dev 276e749556) every test here fails but two, which guard the
-//! check itself: `megablast_partly_indexed_db_...` fails when an indexed chunk leaves its counts for
+//! `megablast_strips_...` can fail when a seed stage in strips folds as on a table with the history
+//! (`HISTORY` in `x_pair_seed.rs`), where such a stage meets a dense part, which depends on when
+//! threads are idle (seen once: 3,877 ungapped extensions at three threads, 3,879 at one). With the
+//! code before the check (dev 276e749556) every other test here fails but two, which guard the check
+//! itself: `megablast_partly_indexed_db_...` fails when an indexed chunk leaves its counts for
 //! the next one (`drop_counts`), `megablast_db_second_scan_that_passes_...` when a second scan
 //! leaves its own.
 //!
@@ -97,14 +100,15 @@ const MEGABLAST: &[&str] = &["-task", "megablast"];
 /// The archive with its version identifier masked (`ident "..."`), and the counts of each query
 /// batch (`[TIMING] <stage>: ...s (calls=N)`: scans, ungapped extensions, gapped extensions), of
 /// the queries in `dir` against `subjects` (`-db` or `-subject` with its file) with the options
-/// `options` and the variables `switches`.
+/// `options` and the variables `switches`; and the chunks whose seed stage ran in strips on several
+/// threads (`[TIMING] x_pairpar_seed: chunks=N`).
 fn search(
     dir: &Path,
     options: &[&str],
     subjects: [&OsStr; 2],
     threads: usize,
     switches: &[(&str, &str)],
-) -> (Vec<u8>, [Vec<u64>; 3]) {
+) -> (Vec<u8>, [Vec<u64>; 3], u64) {
     let out = dir.join(format!("t{threads}.asn"));
     let mut command = losat();
     command
@@ -145,6 +149,11 @@ fn search(
         );
         calls
     });
+    let stages = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("[TIMING] x_pairpar_seed: chunks="))
+        .map(|rest| rest.split(' ').next().unwrap().parse::<u64>().unwrap())
+        .sum();
     let text = String::from_utf8(std::fs::read(&out).unwrap()).unwrap();
     let mut masked = String::with_capacity(text.len());
     let mut rest = text.as_str();
@@ -155,21 +164,24 @@ fn search(
         rest = &tail[tail.find('"').unwrap() + 1..];
     }
     masked.push_str(rest);
-    (masked.into_bytes(), calls)
+    (masked.into_bytes(), calls, stages)
 }
 
 /// The searches at `threads` threads with each of `switches` give one thread's archive and counts.
+/// Returns how many chunks of them had their seed stage in strips on several threads.
 fn matches_one_thread(
     dir: &Path,
     options: &[&str],
     subjects: [&OsStr; 2],
     threads: &[usize],
     switches: &[&[(&str, &str)]],
-) {
-    let (one_archive, one_calls) = search(dir, options, subjects, 1, &[]);
+) -> u64 {
+    let (one_archive, one_calls, _) = search(dir, options, subjects, 1, &[]);
+    let mut all_stages = 0;
     for &threads in threads {
         for switches in switches {
-            let (archive, calls) = search(dir, options, subjects, threads, switches);
+            let (archive, calls, stages) = search(dir, options, subjects, threads, switches);
+            all_stages += stages;
             assert_eq!(
                 calls, one_calls,
                 "scans, ungapped and gapped extensions per batch, {options:?}, at {threads} \
@@ -182,6 +194,7 @@ fn matches_one_thread(
             );
         }
     }
+    all_stages
 }
 
 /// The database's blocks handed over while later ones are searched, and in rounds
@@ -363,6 +376,40 @@ fn megablast_long_sequence_after_a_tiny_one_matches_one_thread() {
             &[2, 4],
             &[&[]],
         );
+    }
+}
+
+/// Two sequences of two chunks each after a tiny one, with one dense sequence each, late in the long
+/// chunk (at a multiple of 512, 17, 18 and 26 letters, as in `long_sequence`): by then the threads
+/// that searched the short chunks are idle and take strips of the long chunk's seed stage, on a
+/// table without the one-thread history. The second sequence's decisions depend on the cells that the
+/// first one leaves. The count asserted is that of all stages in strips: a sequence searched again on
+/// a table with the history runs some too, so it does not show by itself that one ran without.
+#[test]
+fn megablast_strips_without_the_history_match_one_thread() {
+    let dir = unique_dir("losat-diag-history-strips");
+    std::fs::write(dir.join("query.fa"), queries(7_250)).unwrap();
+    let mut prng = Prng(0x8b72_e1f0_5c3d_9a46);
+    let mut sequences = vec![TINY.as_bytes().to_vec()];
+    for (length, dense) in [5_300_000, 5_400_000].iter().zip(dense_sequences()) {
+        let mut letters: Vec<u8> = (0..*length).map(|_| prng.letter()).collect();
+        let at = 512 * 17 * 18 * 26;
+        letters[at..at + dense.len()].copy_from_slice(dense.as_bytes());
+        sequences.push(letters);
+    }
+    let subjects = dir.join("subjects.fa");
+    write_fasta(&subjects, &sequences);
+    let db = dir.join("db");
+    make_database(&subjects, &db, None);
+    for (option, file) in [("-db", &db), ("-subject", &subjects)] {
+        let stages = matches_one_thread(
+            &dir,
+            MEGABLAST,
+            [OsStr::new(option), file.as_os_str()],
+            &[2, 3, 4],
+            &[&[]],
+        );
+        assert!(stages > 0, "{option}: no seed stage ran in strips");
     }
 }
 

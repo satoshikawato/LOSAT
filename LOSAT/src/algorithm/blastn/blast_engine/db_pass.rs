@@ -48,6 +48,7 @@
 //! guess is made after a batch of the largest size only (`Ahead::looks`).
 
 use super::batch_shape::ShapeInputs;
+use super::query_batches::TableBatches;
 use super::x_query_stream::Queries;
 use super::{
     build_unmasked_ranges, check_batch_window, compute_lookup_query_stats,
@@ -506,7 +507,7 @@ impl std::fmt::Display for Holds {
 impl std::error::Error for Holds {}
 
 /// The end of each batch's contexts, for batches that end before the queries `query_ends`.
-pub(super) fn context_ends(contexts: &[QueryContext], query_ends: &[usize]) -> Vec<usize> {
+fn context_ends(contexts: &[QueryContext], query_ends: &[usize]) -> Vec<usize> {
     query_ends
         .iter()
         .map(|&end| contexts.partition_point(|context| (context.query_idx as usize) < end))
@@ -516,7 +517,7 @@ pub(super) fn context_ends(contexts: &[QueryContext], query_ends: &[usize]) -> V
 /// Checks that every batch of a pass has the shape `shape` in a search of its own, from its part of the
 /// pass's contexts, of their masks and of their blocks; `Holds` where one has another. A batch without a
 /// valid context, which is not searched, is not held. (No batch is split: `BatchPass::guesses`.)
-pub(super) fn held_batches(
+fn held_batches(
     contexts: &[QueryContext],
     (masks, karlin): (&[Vec<MaskedInterval>], &[Option<ContextKarlin>]),
     query_ends: &[usize],
@@ -531,8 +532,7 @@ pub(super) fn held_batches(
         let first = contexts[range.start].query_offset.max(0) as usize;
         let alone = BatchShape::of(&ShapeInputs {
             config,
-            approx_table_entries: entries,
-            max_q_off: last.saturating_sub(first),
+            table_stats: (entries, last.saturating_sub(first)),
             diag_container_query_length: diag_container_query_length(&contexts[range.clone()])
                 - first,
             split: false,
@@ -544,6 +544,46 @@ pub(super) fn held_batches(
         }
     }
     Ok(())
+}
+
+/// The shape of the search of `stage` with the contexts `contexts` and their masks: NCBI's for the batch
+/// that `inputs` describe, or for a pass that of its batches (`held_batches`).
+pub(super) fn shape_of(
+    stage: BatchStage<'_>,
+    contexts: &[QueryContext],
+    masks: &[Vec<MaskedInterval>],
+    inputs: &ShapeInputs<'_>,
+) -> anyhow::Result<BatchShape> {
+    let BatchStage::Pass {
+        query_ends, shape, ..
+    } = stage
+    else {
+        return Ok(BatchShape::of(inputs));
+    };
+    held_batches(
+        contexts,
+        (masks, inputs.context_karlin),
+        query_ends,
+        shape,
+        inputs.config,
+    )?;
+    Ok(*shape)
+}
+
+/// The NCBI batches of the lookup table of `stage`'s search: its own batch, or those of a pass.
+pub(super) fn table_batches(
+    stage: BatchStage<'_>,
+    contexts: &[QueryContext],
+    query_concat_length: usize,
+) -> TableBatches {
+    match stage {
+        BatchStage::Pass { query_ends, .. } => TableBatches::new(
+            contexts,
+            &context_ends(contexts, query_ends),
+            query_concat_length,
+        ),
+        _ => TableBatches::of_search(contexts, query_concat_length),
+    }
 }
 
 /// Moves the HSPs of `lists`, a pass's hit lists by query, to the contexts and queries of their own

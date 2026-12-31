@@ -1,8 +1,8 @@
 use super::super::prelim_subject::ErrorCell;
 use super::super::query_batches::{BatchExtensions, TableBatches};
 use super::super::{
-    build_blastna_matrix, x_few_subj, BlastnTiming, PrelimReap, QueryContextIndex, SeqRanges,
-    UngappedData,
+    build_blastna_matrix, x_bnunits, x_few_subj, BlastnTiming, PrelimReap, QueryContextIndex,
+    SeqRanges, UngappedData,
 };
 use super::x_ask::cut_at::CutAt;
 use super::*;
@@ -155,6 +155,18 @@ impl Lists {
         form: Form,
         f: impl FnOnce(&GappedPrelim<'_>, &mut Scratch) -> T + Send,
     ) -> T {
+        self.with_units(pool, form, None, f)
+    }
+
+    /// `with`, the batch with its registry `units` (LOSAT_X_BNUNITS): the loop's helpers run on its
+    /// board.
+    fn with_units<T: Send>(
+        &self,
+        pool: &SearchPool<'_>,
+        form: Form,
+        units: Option<&x_bnunits::XUnits>,
+        f: impl FnOnce(&GappedPrelim<'_>, &mut Scratch) -> T + Send,
+    ) -> T {
         let letters: Vec<&[u8]> = self
             .contexts
             .iter()
@@ -224,6 +236,8 @@ impl Lists {
             requested_parallel: true,
             use_parallel: true,
             num_threads: pool.threads(),
+            x_idle: units.map(x_bnunits::XUnits::idle),
+            x_units: units,
             parallel_pool: pool,
             x_qgroup_batch: true,
             x_ahead_window: form.ahead.then_some(crate::utils::xahead::WINDOW),
@@ -338,7 +352,7 @@ fn kept(list: &[PrelimHit], calls: usize, skipped: usize) -> Kept {
 /// The owner loop over `hits` to its end.
 fn owner_loop(gapped: &GappedPrelim<'_>, scratch: &mut Scratch, hits: &[UngappedHit]) -> Kept {
     let state = scratch.state(gapped);
-    let (calls, skipped, stopped) = gapped_score_list(gapped, hits, x_ask::Ask::NEVER, state);
+    let (calls, skipped, stopped) = gapped_score_list(gapped, hits, 0, x_ask::Ask::NEVER, state);
     assert_eq!(stopped, None);
     kept(&scratch.list, calls, skipped)
 }
@@ -356,14 +370,33 @@ fn cut_loop(
     let mut state = scratch.state(gapped);
     cut.set(at);
     let (mut calls, mut skipped, stopped) = x_ask::with_ask(true, |ask| {
-        gapped_score_list(gapped, &hits, ask, state.reborrow())
+        gapped_score_list(gapped, &hits, 0, ask, state.reborrow())
     });
     assert_eq!(stopped, (at + 1 < hits.len()).then_some(at));
     if stopped.is_some() {
-        let (more_calls, more_skipped) = cut_rest(gapped, &mut hits[at..], state);
+        let (more_calls, more_skipped) = cut_rest(gapped, &mut hits[at..], at, state);
         calls += more_calls;
         skipped += more_skipped;
     }
+    kept(&scratch.list, calls, skipped)
+}
+
+/// The loop over the list in pieces of `piece` hits (LOSAT_X_BNUNITS) cut before hit `at` of the
+/// whole list, and the hits left per query: those of the piece, then those not yet taken.
+fn cut_loop_in_pieces(
+    gapped: &GappedPrelim<'_>,
+    scratch: &mut Scratch,
+    hits: &[UngappedHit],
+    cut: &CutAt,
+    at: usize,
+    piece: usize,
+) -> Kept {
+    let mut hits = hits.to_vec();
+    let last = hits.len() - 1;
+    cut.set(at);
+    let state = scratch.state(gapped);
+    let (calls, skipped, stopped) = gapped_list_in_pieces(gapped, &mut hits, piece, true, state);
+    assert_eq!(stopped, at < last, "a list's last hit is never a stop");
     kept(&scratch.list, calls, skipped)
 }
 
@@ -389,6 +422,7 @@ fn chunk_list(
         x_census: &None,
         x_order: &None,
         x_asks: x_enough_queries(hits, batch.query_contexts, ahead.is_some()),
+        x_piece: x_gapped_piece(batch),
         gapped_start_time: None,
     };
     cut.set(at);
@@ -408,7 +442,8 @@ fn chunk_list(
 fn check_every_cut(lists: &Lists, threads: usize, form: Form) -> Kept {
     let cut = CutAt::hold();
     with_search_pool(threads, "blastn", |pool| {
-        Ok(lists.with(pool, form, |gapped, scratch| {
+        let units = x_bnunits::XUnits::new(threads);
+        let check = |gapped: &GappedPrelim<'_>, scratch: &mut Scratch| {
             let hits = &lists.hits;
             let owner = owner_loop(gapped, scratch, hits);
             let whole = chunk_list(gapped, scratch, hits, &cut, hits.len());
@@ -416,13 +451,23 @@ fn check_every_cut(lists: &Lists, threads: usize, form: Form) -> Kept {
             for at in 0..hits.len() {
                 let what = format!("cut at {at} of {}, {threads} threads, {form:?}", hits.len());
                 assert!(cut_loop(gapped, scratch, hits, &cut, at) == owner, "{what}");
+                for piece in [1, 7, hits.len()] {
+                    assert!(
+                        cut_loop_in_pieces(gapped, scratch, hits, &cut, at, piece) == owner,
+                        "{what}, pieces of {piece}"
+                    );
+                }
                 assert!(
                     chunk_list(gapped, scratch, hits, &cut, at) == whole,
                     "{what}: the chunk's list"
                 );
             }
             owner
-        }))
+        };
+        let owner = lists.with(pool, form, check);
+        // (LOSAT_X_BNUNITS: the list in pieces, the helpers on the batch's board)
+        assert!(lists.with_units(pool, form, Some(&units), check) == owner);
+        Ok(owner)
     })
     .unwrap()
 }
@@ -507,6 +552,59 @@ fn a_long_list_cut_at_any_hit_keeps_the_owner_loops_hsps() {
     };
     let (_, calls, skipped) = check_every_cut(&lists, 2, form);
     assert!(calls >= 24 && skipped >= 50, "{calls} {skipped}");
+}
+
+// No NCBI counterpart (EXPERIMENT LOSAT_X_BNUNITS): a chunk's list of more than one piece has given
+// its memory back when the gapped stage ends, also where the loop ran per query from its first hit
+// (a thread that kept it would hold its pages while the same sequence is searched again), and a
+// shorter one stays the thread's; the chunk's HSPs are the same.
+#[test]
+fn a_long_list_is_freed_after_the_query_tasks() {
+    let lists = Lists::random(0x2545_F491, 12, 300);
+    let form = Form {
+        dp: true,
+        ahead: false,
+        separation: 0,
+    };
+    with_search_pool(4, "blastn", |pool| {
+        lists.with(pool, form, |gapped, scratch| {
+            let mut run = |per_query: PerQuery, piece: usize| {
+                let mut hits = lists.hits.clone();
+                let (census, order, x_asks, _) = sort_ungapped_hits_for_gapped(
+                    &mut hits,
+                    &lists.contexts,
+                    per_query,
+                    None,
+                    &lists.queries,
+                );
+                assert_eq!(order.is_some(), per_query == PerQuery::FromStart);
+                let drive = GappedDrive {
+                    x_census: &census,
+                    x_order: &order,
+                    x_asks,
+                    x_piece: piece,
+                    gapped_start_time: None,
+                };
+                let list = gapped_hsp_list(
+                    gapped,
+                    &drive,
+                    &mut hits,
+                    scratch.state(gapped),
+                    &mut DiagHashTable::new(gapped.batch.window_size as i32),
+                );
+                let list: Vec<String> = list.iter().map(|hit| format!("{hit:?}")).collect();
+                (list, hits.capacity())
+            };
+            let n = lists.hits.len();
+            for per_query in [PerQuery::No, PerQuery::FromStart] {
+                let (whole, kept) = run(per_query, n);
+                assert!(!whole.is_empty() && kept >= n, "{per_query:?}");
+                assert_eq!(run(per_query, n - 1), (whole, 0), "{per_query:?}");
+            }
+        });
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// The queries of the two lists below: query 0's plus strand of 200 letters, whose letters 150 to

@@ -3,9 +3,9 @@
 // The response is the input's records as columns (RecordColumns, from stream 16) and the reader's error of the scan JSON
 // (`reader_error`; its `record_count` checks the columns), and a failure is the parser's error text.
 //
-// Each scan runs on an instance of its own, dropped when it ends, as each inflation and each check does (inflater.ts,
-// checker.ts). On one instance the scans that run together shared its 4 GiB: an input of too many records stopped the instance
-// under the others, which failed with it, and two that each fit did not fit together (line WPUB, 2026-12-22).
+// Each scan runs on an instance of its own, dropped when it ends, as each inflation does (inflater.ts). On one instance the
+// scans that run together shared its 4 GiB: an input of too many records stopped the instance under the others, which failed
+// with it, and two that each fit did not fit together (line WPUB, 2026-12-22).
 import type { FastaReader } from '../../domain/dataset.js';
 import type { RecordScanner, ScanResponse } from '../../ports/scan.js';
 import type { ReactorAbi } from './abi.js';

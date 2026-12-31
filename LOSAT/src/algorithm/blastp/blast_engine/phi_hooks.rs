@@ -530,10 +530,7 @@ impl PhiCall {
     ) {
         let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
         let matrix = args.scoring.matrix;
-        let subject_records = match shown_subjects {
-            super::ShownSubjects::Records(records) => records,
-            super::ShownSubjects::Listed { .. } => &[],
-        };
+        let subject_records = shown_subjects.records();
         for occ_lists in &mut self.occurrence_lists {
             for hit_list in occ_lists.iter_mut().flatten() {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());

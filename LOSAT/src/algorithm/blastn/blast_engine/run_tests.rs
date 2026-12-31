@@ -164,6 +164,7 @@ fn a_masked_subject_without_masks_starts_its_scan_after_the_word_s_head() {
                 &whole,
                 masked,
                 select_mb_scan_kind(lut_word_length, scan_step, masked),
+                (),
                 |start, _, _| starts.push(start),
             );
             starts
@@ -645,6 +646,33 @@ fn a_query_split_merges_hsps_across_the_split_on_either_strand() {
     assert_eq!(combined.len(), 2);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2757-2766,2890-2910
+#[test]
+fn a_merge_that_leaves_nothing_of_the_second_list_sorts_the_first() {
+    let split = HspListSplit::Subject { offset: 5_000 };
+    let order = |hsps: &[PrelimHit]| -> Vec<(i32, usize)> {
+        hsps.iter().map(|h| (h.prelim_score, h.prelim_ss)).collect()
+    };
+    // The HSP across the split point goes to the front for the merge, before a better one.
+    let mut combined = vec![
+        prelim_hit(0, 1, 0, 900, 100, 1_000, 900),
+        prelim_hit(0, 1, 0, 200, 4_880, 5_080, 200),
+    ];
+    let incoming = vec![prelim_hit(0, 1, 120, 300, 5_000, 5_180, 180)];
+    let left = merge_prelim_hit_lists(&mut combined, incoming, split, 100, true).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(order(&combined), [(900, 100), (300, 4_880)]);
+    // The merge raises the score of the second of two HSPs in the strip above the first's.
+    let mut combined = vec![
+        prelim_hit(0, 1, 2_000, 2_250, 4_840, 5_090, 250),
+        prelim_hit(0, 1, 0, 200, 4_880, 5_080, 200),
+    ];
+    let incoming = vec![prelim_hit(0, 1, 120, 300, 5_000, 5_180, 180)];
+    let left = merge_prelim_hit_lists(&mut combined, incoming, split, 100, true).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(order(&combined), [(300, 4_880), (250, 4_840)]);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1526,2991-2995
 // PD-LOSAT-NCBI-DEFECTS 1.21 / 1.122 (rule 3): merging two HSPs whose density-scaled score leaves
 // `Int4` must return `ChunkMergeUndefined` (and a typed `ShortChunkSeedRefusal` naming the OID in
@@ -1053,6 +1081,26 @@ fn the_collector_keeps_prelim_hitlist_size_subjects_per_query() {
     let mut query1 = hit_lists[1].take().unwrap();
     query1.sort_by_evalue();
     assert_eq!(prelim_scores(&query1), vec![(0, vec![90])]);
+}
+
+// The traceback of a subject set reads the subjects with a kept HSP alone, ascending, each with the
+// kept lists of the queries, a query after another. Catches a subject without one in the list (a
+// pass over every subject of the set again) and an entry with another subject's index.
+#[test]
+fn the_traceback_reads_the_subjects_with_kept_hsps_alone() {
+    let subject_hits = vec![
+        Vec::new(),
+        vec![query_prelim_hit(1, 90), query_prelim_hit(0, 30)],
+        Vec::new(),
+        vec![query_prelim_hit(0, 50)],
+        Vec::new(),
+    ];
+    let hit_lists = collect_prelim_hit_lists(subject_hits, 2, 5);
+    let kept: Vec<(u32, Vec<i32>)> = prelim_hits_by_subject(hit_lists, 5)
+        .into_iter()
+        .map(|(oid, hits)| (oid, hits.iter().map(|hit| hit.prelim_score).collect()))
+        .collect();
+    assert_eq!(kept, vec![(1, vec![30, 90]), (3, vec![50])]);
 }
 
 // `LOSAT_X_BNHITGROUP`: the lists made from a subject's HSPs alone equal the lists made with
@@ -2885,6 +2933,67 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
     }
 }
 
+// EXPERIMENT (LOSAT_X_BNUNITS): the gapped loop takes a chunk's list from its best hit on in pieces
+// (`x_give_back_hits`): the pieces put one after the other are the list, each begins at the place
+// it is given with, none is longer than the piece, and the list has given its memory back. Lists
+// of no hit, one piece, one hit more, several pieces and a rest.
+#[test]
+fn the_pieces_of_the_gapped_loop_are_the_list_in_its_order() {
+    let contexts = x_sort_test_contexts(5, 300);
+    for n in [0usize, 1, 99, 100, 101, 200, 1_234] {
+        let mut hits = x_sort_test_hits(n, &contexts, 23, true);
+        let expected = x_sort_test_fields(&hits);
+        let (mut seen, mut calls) = (Vec::new(), 0);
+        let rest = prelim_hsp_list::x_give_back_hits(&mut hits, 100, |taken, first| {
+            assert_eq!(first, seen.len(), "{n} hits: the piece's place");
+            assert!(taken.len() <= 100, "{n} hits: a piece of {}", taken.len());
+            seen.extend(x_sort_test_fields(taken));
+            calls += 1;
+            None
+        });
+        assert_eq!(rest, None);
+        assert!(seen == expected, "{n} hits: the order");
+        assert_eq!(calls, n.div_ceil(100).max(1), "{n} hits: the pieces");
+        if n > 100 {
+            assert_eq!(hits.capacity(), 0, "{n} hits: the list's memory");
+        }
+    }
+    // A mapped list, whose read pages go back to the system piece by piece: none of a hit that is
+    // still to be read.
+    let list = x_sort_test_hits(50_000, &contexts, 31, true);
+    let expected = x_sort_test_fields(&list);
+    let mut hits = Vec::new();
+    crate::utils::x_mapped::x_reserve_mapped(&mut hits, list.len());
+    hits.extend_from_slice(&list);
+    let mut seen = Vec::new();
+    prelim_hsp_list::x_give_back_hits(&mut hits, 7_001, |taken, _| {
+        seen.extend(x_sort_test_fields(taken));
+        None
+    });
+    assert!(seen == expected, "a mapped list: the order");
+    // A stop at a hit (the first, one inside a piece, the last of a piece, the first of the next,
+    // the last of all): the hits before it were run, and the list holds the others in its order.
+    for stop in [0usize, 5_000, 7_000, 7_001, 30_000, 49_999] {
+        for mapped in [true, false] {
+            let mut hits = Vec::new();
+            if mapped {
+                crate::utils::x_mapped::x_reserve_mapped(&mut hits, list.len());
+            }
+            hits.extend_from_slice(&list);
+            let mut seen = Vec::new();
+            let rest = prelim_hsp_list::x_give_back_hits(&mut hits, 7_001, |taken, first| {
+                let at = stop.checked_sub(first).filter(|&at| at < taken.len());
+                seen.extend(x_sort_test_fields(&taken[..at.unwrap_or(taken.len())]));
+                at
+            });
+            let rest = rest.expect("a stop");
+            assert_eq!(seen.len(), stop);
+            seen.extend(x_sort_test_fields(&hits[rest..]));
+            assert!(seen == expected, "stopped at {stop}: the order");
+        }
+    }
+}
+
 // No NCBI counterpart (X_HITS_MAX, decision X-68-3): a list of initial hits stops at the bound
 // (here this thread's bound of 1,000, `XHitsMaxGuard`): pushes past it are dropped with no panic,
 // its capacity never passes it (a doubling that would is cut at it, `x_reserve_ungapped`), and it
@@ -3386,6 +3495,7 @@ fn a_masked_subject_shorter_than_a_word_is_scanned_to_its_range() {
                 &[range],
                 true,
                 select_mb_scan_kind(lut_word_length, 28 - lut_word_length + 1, true),
+                (),
                 |start, end, _| starts.push((start, end)),
             );
             assert_eq!(starts.len(), words, "{range:?} {lut_word_length}");

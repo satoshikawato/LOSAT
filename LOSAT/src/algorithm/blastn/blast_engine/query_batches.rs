@@ -40,14 +40,16 @@
 use super::super::super::extension::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, UngappedData,
 };
-use super::diag_spec::{self, HandOver, HandedOver, OrdinalCheck, Packed};
+use super::diag_spec::{self, ChainLengths, HandOver, HandedOver, OrdinalCheck, Packed};
 use super::prelim_subject::PrelimBatch;
 use super::{
     advance_diag_hash_offset, score_compare_prelim_hits, DiagHashTable, PrelimHit, QueryContext,
     SubjectScratch, UngappedHit,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
-use crate::algorithm::blastn::x_ungap_count::{extend_counted_seed, SeedBound};
+use crate::algorithm::blastn::x_ungap_count::{
+    extend_counted_seed, Flanks, SeedBound, SeedReach, SeedThresholds,
+};
 use crate::algorithm::common::database::PASS_BATCHES;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -168,12 +170,12 @@ impl BatchSet {
     }
 
     #[inline(always)]
-    fn has(self, batch: usize) -> bool {
+    pub(super) fn has(self, batch: usize) -> bool {
         self.0 >> batch & 1 != 0
     }
 
     #[inline(always)]
-    fn first(self) -> usize {
+    pub(super) fn first(self) -> usize {
         self.0.trailing_zeros() as usize
     }
 }
@@ -239,6 +241,18 @@ impl<'a> BatchQuery<'a> {
             x_dropoff,
             cutoff,
         )
+    }
+
+    /// `SeedBound::batch_rejects` for a seed at `q_off`, an offset in the table's concatenated query.
+    #[inline(always)]
+    pub(super) fn batch_rejects(
+        &self,
+        bound: &SeedBound,
+        thresholds: SeedThresholds,
+        q_off: usize,
+        flanks: Option<Flanks>,
+    ) -> (bool, SeedReach) {
+        bound.batch_rejects(thresholds, self.letters, q_off - self.start, flanks)
     }
 
     /// `extend_exact` of a seed (`x_ungap_count::extend_counted_seed`).
@@ -390,7 +404,7 @@ impl<'s, T, const SEVERAL: bool> PairTables<'s, T, SEVERAL> {
 
 /// Batch `batch`'s of `first` and `rest`.
 #[inline(always)]
-fn of_batch<'t, T>(first: &'t mut T, rest: &'t mut [T], batch: usize) -> &'t mut T {
+pub(super) fn of_batch<'t, T>(first: &'t mut T, rest: &'t mut [T], batch: usize) -> &'t mut T {
     if batch > 0 {
         &mut rest[batch - 1]
     } else {
@@ -460,6 +474,17 @@ impl BatchHashes {
     pub(super) fn begin_spec(&mut self) {
         for table in self.tables() {
             table.begin_spec();
+        }
+    }
+
+    /// `DiagHashTable::begin_exact` for every batch.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn begin_exact(&mut self, lengths: &BatchLengths) {
+        for (table, lengths) in self.tables().zip(&lengths.0) {
+            table.begin_exact(lengths);
         }
     }
 
@@ -587,6 +612,25 @@ impl BatchHashes {
         for (table, calls) in self.tables().zip(calls) {
             table.note_gapped(calls.load(Ordering::Relaxed));
         }
+    }
+}
+
+/// The chain lengths of each batch's one-thread table between two chunks.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) struct BatchLengths(Vec<ChainLengths>);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl BatchLengths {
+    /// `ChainLengths::of_table` for each hash.
+    pub(super) fn of_hashes(hashes: &BatchHashes) -> Self {
+        let tables = std::iter::once(&hashes.first).chain(&hashes.rest);
+        Self(tables.map(ChainLengths::of_table).collect())
     }
 }
 

@@ -37,8 +37,7 @@ pub struct BatchShape {
 pub(super) struct ShapeInputs<'a> {
     pub(super) config: &'a TaskConfig,
     /// The batch's table entries and its last unmasked offset (`compute_lookup_query_stats`).
-    pub(super) approx_table_entries: usize,
-    pub(super) max_q_off: usize,
+    pub(super) table_stats: (usize, usize),
     /// `diag_container_query_length` of the batch's contexts.
     pub(super) diag_container_query_length: usize,
     /// `searched_in_chunks` of the batch.
@@ -55,8 +54,8 @@ impl BatchShape {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:62-67
         let lookup = LookupShape::of(
             config.effective_word_size,
-            inputs.approx_table_entries,
-            inputs.max_q_off,
+            inputs.table_stats.0,
+            inputs.table_stats.1,
             config.mb_template_length > 0,
         );
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:455-463

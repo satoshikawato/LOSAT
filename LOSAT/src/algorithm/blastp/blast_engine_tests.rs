@@ -394,7 +394,7 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
             // item T4b-f).
             write_pairwise_prologs(
                 &resolved,
-                BlastpSubjectSource::Fasta(&[]),
+                BlastpSubjectSource::Fasta(SubjectSet::none().subjects()),
                 "",
                 &mut outputs,
                 true,
@@ -402,7 +402,7 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
             .expect("the prolog");
             write_reports_without_queries(
                 &resolved,
-                BlastpSubjectSource::Fasta(&[]),
+                BlastpSubjectSource::Fasta(SubjectSet::none().subjects()),
                 "",
                 &mut outputs,
             )
@@ -431,7 +431,7 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 and
 // c++/src/algo/blast/api/blast_setup_cxx.cpp:919-926 (cited at
-// `blastx::query_setup::unknown_matrix_message[_of]`): the error of a batch whose score block
+// `blastx::query_setup::score_block_message[_of]`): the error of a batch whose score block
 // cannot load the matrix holds each query's error followed by its messages: the O warning of a
 // protein query (positions of its first 20 O) and `Sequence contains no data` of an empty one.
 #[test]
@@ -442,8 +442,9 @@ fn the_unknown_matrix_error_names_each_querys_messages() {
         FastaRecord::new("Query_3", b"c", b"OKVOL"),
         FastaRecord::new("Query_4", b"d", b"MKVL"),
     ];
+    let errors = [crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX.to_vec()];
     assert_eq!(
-        unknown_matrix_message(&records, None, 0),
+        String::from_utf8(score_block_message(&errors, &records, None, 0)).unwrap(),
         "Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 2 \
              Error: Unknown error code -1 Warning: Sequence contains no data \
              Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 0, 3 \

@@ -1609,7 +1609,8 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     let ranges = plan.subject.units()[unit].ranges();
     //
     // EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan on presence bytes, for a table of tblastn's shape
-    // (without AVX2 a sparse one); it writes up to X_SCAN_BYTE_SLACK entries after the capacity.
+    // (without the scan's vector forms a sparse one); it writes up to X_SCAN_BYTE_SLACK entries
+    // after the capacity.
     let scan_byte = crate::algorithm::tblastx::x_scan_byte::x_scan_byte();
     let presence = crate::algorithm::tblastx::x_scan_byte::x_presence(scan_byte, lookup);
     // EXPERIMENT (LOSAT_X_TBNSCANRESUME): a call of the scan on presence bytes that stops on a full

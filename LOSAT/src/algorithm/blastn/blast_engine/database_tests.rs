@@ -1887,3 +1887,51 @@ fn the_run_reads_take_the_batches_numbered_from_the_calls_first_query() {
     assert_eq!(reads(&[]), Some(vec![Loaded, Loaded, SeqAligns]));
     assert_eq!(reads(&[10..12, 12..14]), Some(vec![Loaded, Loaded, Never]));
 }
+
+// EXPERIMENT (LOSAT_X_BNUNITS): the block loop says of its sequences whether they are several, so that
+// a chunk of any of them, the last one too, takes no idle thread at its start (a stage for a last
+// sequence of about 1 kb costs its tables and gains nothing), and says nothing once the block is
+// done. A block of one sequence helps it from its start.
+#[test]
+fn a_block_says_whether_it_has_several_sequences() {
+    use crate::utils::threading::{XHelpers, XIdle};
+    let database = open("nucl_mv");
+    let idle = XIdle::new(2);
+    let _busy = idle.busy();
+    let helped = || XHelpers::new(&idle).top_up(1) == 1;
+    // (the whole volumes, then a block for each sequence)
+    let (mut next, mut max_bytes) = (0u32, u64::MAX);
+    let (mut waited, mut alone) = (0usize, 0usize);
+    loop {
+        let Some(range) = database.db.next_block(next, max_bytes) else {
+            if max_bytes == 1 {
+                break;
+            }
+            (next, max_bytes) = (0, 1);
+            continue;
+        };
+        next = range.end_ordinal();
+        let mut seen = Vec::new();
+        let search = |_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>| Some((ordinal, helped()));
+        search_block(
+            &database,
+            range,
+            &mut Vec::new(),
+            &mut (),
+            &search,
+            &mut |_, one| {
+                seen.push(one);
+            },
+        )
+        .unwrap();
+        assert!(!seen.is_empty());
+        let one = seen.len() == 1;
+        for (ordinal, helped) in seen {
+            assert_eq!(helped, one, "sequence {ordinal}");
+            waited += usize::from(!helped);
+            alone += usize::from(helped);
+        }
+        assert!(helped(), "after the block");
+    }
+    assert!(waited > 1 && alone > 1, "{waited} {alone}");
+}

@@ -334,6 +334,26 @@ pub(super) struct Store {
 }
 
 impl Store {
+    /// The tests' way to a store that holds memory, and to what it holds.
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn room_for_test(&mut self) {
+        self.seeds.reserve(1_000);
+        self.pos.reserve(1_000);
+    }
+
+    #[cfg(all(
+        test,
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn capacity_for_test(&self) -> usize {
+        self.seeds.capacity() + self.pos.capacity()
+    }
+
     /// The regions of `slots` slots of `len` seeds each (the buffers allocated anew when they
     /// are too small).
     #[allow(clippy::type_complexity)]
@@ -700,6 +720,7 @@ pub(super) fn seed_stage_pieces<FP, FF>(
     scan: &FP,
     fold: &FF,
     timed: bool,
+    helpers: Option<&crate::utils::threading::XHelpers<'_>>,
 ) -> PartStats
 where
     FP: Fn(usize, Option<Resume>, &mut PieceSink<'_>) -> Option<Resume> + Sync,
@@ -922,7 +943,7 @@ where
     };
 
     // (the owner's time in scans, in waits and in the ungapped extensions of its folds)
-    let participant = |me: usize, owner: bool| -> (u64, u64, u64) {
+    let participant = |me: usize, owner: bool, late: &dyn Fn(usize)| -> (u64, u64, u64) {
         // A helper job that this thread steals while it waits inside a participant (a nested
         // parallel call) does not join: it could wait for the partition that participant holds.
         if !owner && IN_STAGE.with(Cell::get) {
@@ -986,7 +1007,10 @@ where
                     st.out.strip = i as u64;
                     let t0 = timed.then(std::time::Instant::now);
                     let pause0 = st.scan_pause_ns;
-                    arena.for_each_run(p, |seeds, pos| fold(st, seeds, pos));
+                    arena.for_each_run(p, |seeds, pos| {
+                        st.room_for_keys(seeds.len());
+                        fold(st, seeds, pos);
+                    });
                     if let Some(t0) = t0 {
                         st.fold_ns += t0.elapsed().as_nanos() as u64;
                     }
@@ -1080,6 +1104,11 @@ where
             if did {
                 idle = 0;
                 stall.reset();
+                // (a parked strip goes on with whoever takes it)
+                late(
+                    n.saturating_sub(cursor_hint.load(Ordering::Relaxed))
+                        + parked_n.load(Ordering::Relaxed),
+                );
                 if let Some(t0) = wait_start.take() {
                     wait_ns += t0.elapsed().as_nanos() as u64;
                 }
@@ -1113,7 +1142,8 @@ where
         (scan_ns, wait_ns, pause_ns)
     };
 
-    let (owner_scan_ns, wait_ns, owner_pause_ns) = run_participants(threads, &participant);
+    let (owner_scan_ns, wait_ns, owner_pause_ns) =
+        run_participants(n, threads, helpers, &participant);
 
     let mut states: Vec<PartState> = states
         .into_iter()

@@ -334,6 +334,41 @@ fn chunked_database_sequences_scan_their_soft_ranges_as_ncbi() {
     assert!(failed.is_empty(), "rows differ from NCBI's: {failed:?}");
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:289-307
+/// Masks out of order, as makeblastdb stores them: the last range, from 2,000,100, is a later one
+/// of the second chunk and starts before it. NCBI 2.17.0 gives the rows of its letters there;
+/// LOSAT names the sequence and stops before any output (it used to leave the rows out).
+#[test]
+fn a_later_range_that_starts_before_its_chunk_is_refused() {
+    const EARLY: Masks = &[(1, &[(5_500_000, 5_500_099), (2_000_000, 2_000_099)])];
+    let dir =
+        std::env::temp_dir().join(format!("losat-blastn-db-soft-early-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    write_inputs(&dir, EARLY);
+    let db = make_long(&dir);
+    for (task, threads) in [("megablast", "1"), ("dc-megablast", "4"), ("blastn", "4")] {
+        let output = losat()
+            .arg("blastn")
+            .arg("-query")
+            .arg(dir.join("lq.fna"))
+            .args(["-db", &db, "-db_soft_mask", "11", "-task", task])
+            .args(["-outfmt", "6", "-num_threads", threads])
+            .output()
+            .expect("run losat blastn");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{task}: {stderr}");
+        assert!(output.stdout.is_empty(), "{task}");
+        assert!(
+            stderr.contains(
+                "has masks that leave [2000100, 5600000) to the scan, which reads past the start \
+                 of its chunk at 4999900"
+            ),
+            "{task}: {stderr}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The sequences of the two-volume database, their length range and the volume size limit
 /// (`-max_file_sz`) that cuts them into two volumes.
 const VOLUME_SEQUENCES: usize = 400;

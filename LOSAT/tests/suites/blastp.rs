@@ -78,6 +78,8 @@ mod deltablast_query_loc;
 mod deltablast_refusals;
 #[path = "../deltablast_utf8_once.rs"]
 mod deltablast_utf8_once;
+#[path = "../protein_subject_letters.rs"]
+mod protein_subject_letters;
 #[path = "../psiblast_archive_join.rs"]
 mod psiblast_archive_join;
 #[path = "../psiblast_phi_long.rs"]

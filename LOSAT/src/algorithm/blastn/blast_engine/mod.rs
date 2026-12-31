@@ -16,6 +16,9 @@
 
 mod run;
 
+#[cfg(losat_fuzz)]
+pub(crate) use run::load_index;
+
 // Re-export the main run function
 pub(crate) use run::repeat_search_hits;
 pub use run::run;
@@ -27,11 +30,13 @@ pub(crate) use run::BatchShape;
 // The MegaBLAST index files that the search's loader reads (`report::log_inputs`, line WQA D26).
 pub(crate) use run::{index_volume_names, old_style_names, volume_super_header};
 // LOSAT_X_BNLUTDROP (graduated), EXPERIMENT (LOSAT_X_QGROUPPAR, LOSAT_X_BNQPACK, LOSAT_X_QPREPPAR,
-// LOSAT_X_BNTBRANGELOG, LOSAT_X_BNSORTINPLACE, LOSAT_X_BNREAD, LOSAT_X_DIAGLV): the summary lines
-// `main` prints at exit (no NCBI counterpart).
+// LOSAT_X_BNTBRANGELOG, LOSAT_X_BNSORTINPLACE, LOSAT_X_BNREAD, LOSAT_X_DIAGLV, LOSAT_X_BNUNITS):
+// the summary lines `main` prints at exit (no NCBI counterpart).
 pub use run::x_bn_read_print_summary;
 pub use run::x_bn_sort_print_summary;
+pub use run::x_bnunits_print_summary;
 pub use run::x_diag_lv_print_summary;
+pub use run::x_diag_spec_print_summary;
 pub use run::x_lut_drop_print_summary;
 pub use run::x_qgroup_par_print_summary;
 pub use run::x_query_drop_print_summary;

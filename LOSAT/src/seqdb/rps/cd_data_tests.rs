@@ -154,6 +154,25 @@ fn a_hit_in_a_file_cut_short_is_refused_where_its_segment_is() {
     ));
 }
 
+/// More values than the file holds are refused before memory for them is taken (a damaged `.obsr`
+/// offset asked for 5 GB): the count here is one that no allocation gives.
+#[test]
+fn values_past_the_file_are_refused_before_memory_is_taken_for_them() {
+    let dir = scratch("past");
+    let base = write_files(&dir);
+    let files = CdProfileFiles::open(&base, "DELTABLAST").unwrap();
+    let (data_start, first, next) = files.obsr.profile_offsets(1, "DELTABLAST").unwrap();
+    assert_eq!((first, next), (4, 6));
+    let read = |count| files.obsr.read_u32s(data_start, first, count, "DELTABLAST");
+    assert_eq!(read(2).ok(), Some(vec![7000, 3]));
+    for count in [3, usize::MAX / 4] {
+        let Err(RpsOpenError::Refused(text)) = read(count) else {
+            panic!("{count} values read");
+        };
+        assert!(text.contains("is shorter than its profiles"), "{text}");
+    }
+}
+
 #[test]
 fn a_missing_file_is_ncbis_error() {
     let dir = scratch("missing");

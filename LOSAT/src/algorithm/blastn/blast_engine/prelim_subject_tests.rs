@@ -142,6 +142,77 @@ fn chunk_batches_hold_jobs_of_at_most_ncbi_s_chunk_length() {
     }
 }
 
+// Stage D1 (LOSAT_X_BNUNITS, `x_claim_subject_chunks`): a hard-masked subject's chunks after
+// its first batch, cut at once (`x_cut_rest_jobs`), make the jobs of the batches, in order.
+// Catches a job cut where a batch would end, or chunks out of place in the jobs claimed.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn the_rest_cut_at_once_makes_the_jobs_of_the_batches() {
+    const MAX: usize = MAX_DBSEQ_LEN;
+    let jobs_cut_at_once = |lengths: &[usize], max_jobs: usize| -> Vec<Vec<usize>> {
+        let mut source = lengths
+            .iter()
+            .enumerate()
+            .map(|(index, &length)| SubjectChunk {
+                offset: index,
+                ..chunk(length)
+            });
+        let (mut chunks, mut job_ends, mut kept) = (Vec::new(), Vec::new(), None);
+        if !next_chunk_batch(&mut chunks, &mut job_ends, &mut kept, max_jobs, || {
+            source.next()
+        }) {
+            x_cut_rest_jobs(&mut chunks, &mut job_ends, &mut kept, || source.next());
+        }
+        assert!(kept.is_none() && source.next().is_none(), "{lengths:?}");
+        let order: Vec<usize> = chunks.iter().map(|chunk| chunk.offset).collect();
+        assert_eq!(order, (0..lengths.len()).collect::<Vec<_>>());
+        batch_jobs(&chunks, &job_ends)
+            .iter()
+            .map(|job| job.iter().map(|chunk| chunk.length).collect())
+            .collect()
+    };
+    let batches_jobs = |lengths: &[usize], max_jobs: usize| -> Vec<Vec<usize>> {
+        batches(lengths, max_jobs).into_iter().flatten().collect()
+    };
+    let lengths = [MAX, MAX, MAX - 5, 5, 3, MAX, 7];
+    assert_eq!(
+        jobs_cut_at_once(&lengths, 2),
+        [
+            vec![MAX],
+            vec![MAX],
+            vec![MAX - 5, 5],
+            vec![3],
+            vec![MAX],
+            vec![7]
+        ]
+    );
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound) as usize
+    };
+    for _ in 0..2000 {
+        let lengths: Vec<usize> = (0..1 + next(30))
+            .map(|_| match next(4) {
+                0 => MAX,
+                1 => next(MAX as u64 + 1),
+                _ => next(5_000),
+            })
+            .collect();
+        let max_jobs = 1 + next(6);
+        assert_eq!(
+            jobs_cut_at_once(&lengths, max_jobs),
+            batches_jobs(&lengths, max_jobs),
+            "{lengths:?} {max_jobs}"
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1526
 // PD-LOSAT-NCBI-DEFECTS 1.21 (rule 3): `record_chunk_merge_error` orders cell entries by ordinal
 // id while naming the sequence by its mapped database OID (`OidMap::oid`), so filtered databases
@@ -360,5 +431,44 @@ fn the_error_reported_is_the_first_chunks_at_any_thread_count() {
             .collect();
         assert!(reports.iter().all(|got| *got == reports[0]), "{reports:?}");
         assert_eq!((reports[0].0, reports[0].2), (first, exit));
+    }
+}
+
+/// EXPERIMENT (LOSAT_X_BNUNITS): without the batch's idle count (`=0`, or one thread) a chunk asks
+/// for its seed stage only under the gate before the switch (`!use_parallel &&
+/// reuse_prelim_hits`: one subject's owner searching the chunk by itself), and with it every chunk
+/// asks; the stage's own tests (`wants`) are asked only past the gate and then decide. For every
+/// combination of the idle count, `use_parallel` and `reuse_prelim_hits`. A gate dropped under
+/// `=0` (a chunk task of the pool, or a subject task, taking the strips with every other thread),
+/// or one kept on a pool (a chunk task never asking for idle threads), fails here.
+#[test]
+fn the_stage_gate_without_the_idle_count_is_the_one_subject_gate() {
+    let idle = crate::utils::threading::XIdle::new(4);
+    for pool in [false, true] {
+        for use_parallel in [false, true] {
+            for reuse_prelim_hits in [false, true] {
+                // The gate before the switch (a subject its owner searches), and every chunk on a pool.
+                let before = !use_parallel && reuse_prelim_hits;
+                let expected = pool || before;
+                let what = format!(
+                    "pool {pool} use_parallel {use_parallel} reuse_prelim_hits {reuse_prelim_hits}"
+                );
+                assert_eq!(
+                    x_stage_gate(pool, use_parallel, reuse_prelim_hits),
+                    expected,
+                    "{what}"
+                );
+                let x_idle = pool.then_some(&idle);
+                for wanted in [false, true] {
+                    let mut asked = 0;
+                    let got = x_stage_wanted(x_idle, use_parallel, reuse_prelim_hits, || {
+                        asked += 1;
+                        wanted
+                    });
+                    assert_eq!(got, expected && wanted, "{what} wants {wanted}");
+                    assert_eq!(asked, usize::from(expected), "{what} wants {wanted}");
+                }
+            }
+        }
     }
 }

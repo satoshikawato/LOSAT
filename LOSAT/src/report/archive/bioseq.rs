@@ -18,6 +18,23 @@ use crate::report::serial::bioseq::{
 };
 use crate::report::serial::encoder::Encoder;
 
+/// The letters of a record to write.
+#[derive(Clone, Copy, Debug)]
+pub enum BioseqLetters<'a> {
+    Ascii(&'a [u8]),
+    /// A protein subject's, as its set holds them.
+    Coded(crate::blastinput::coded_subjects::CodedLetters<'a>),
+}
+
+impl BioseqLetters<'_> {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Ascii(letters) => letters.len(),
+            Self::Coded(letters) => letters.len(),
+        }
+    }
+}
+
 /// A record to write as a Bioseq.
 #[derive(Clone, Debug)]
 pub struct BioseqInput<'a> {
@@ -34,7 +51,7 @@ pub struct BioseqInput<'a> {
     pub title: &'a [u8],
     /// The letters as the reader keeps them (lower case where the lower-case mask covers
     /// them; a nucleotide `U` is already `T`).
-    pub letters: &'a [u8],
+    pub letters: BioseqLetters<'a>,
     pub protein: bool,
     /// Whether the Bioseq holds the Seq-hist alignment of `defline`'s first word, as the reader
     /// marked the record's Seq-ids (`fasta_reader::believed::BelievedIds::hist`): one read with the
@@ -320,23 +337,25 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
     }
     let upper: Vec<u8>;
     let packed: Vec<u8>;
-    let data = if bioseq.letters.is_empty() {
-        None
-    } else if bioseq.protein {
-        upper = bioseq
-            .letters
-            .iter()
-            .map(|letter| letter.to_ascii_uppercase())
-            .collect();
-        Some(SeqData::Ncbieaa(&upper))
-    } else {
-        let two_bit;
-        (two_bit, packed) = pack_nucleotides(bioseq.letters);
-        Some(if two_bit {
-            SeqData::Ncbi2na(&packed)
-        } else {
-            SeqData::Ncbi4na(&packed)
-        })
+    let data = match bioseq.letters {
+        _ if bioseq.letters.len() == 0 => None,
+        BioseqLetters::Coded(letters) => {
+            upper = letters.to_ascii();
+            Some(SeqData::Ncbieaa(&upper))
+        }
+        BioseqLetters::Ascii(letters) if bioseq.protein => {
+            upper = letters.to_ascii_uppercase();
+            Some(SeqData::Ncbieaa(&upper))
+        }
+        BioseqLetters::Ascii(letters) => {
+            let two_bit;
+            (two_bit, packed) = pack_nucleotides(letters);
+            Some(if two_bit {
+                SeqData::Ncbi2na(&packed)
+            } else {
+                SeqData::Ncbi4na(&packed)
+            })
+        }
     };
     let inst = SeqInst {
         protein: bioseq.protein,

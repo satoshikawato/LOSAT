@@ -4,7 +4,8 @@
 use super::super::super::x_diag_lv::LvSeeds;
 use super::super::super::{diag_hash_insert_window, DiagHashTable};
 use super::{
-    eq_mask, lt_mask, scalar_mask, DiagLatest, Found, MIN_BITS, MISS, SLOTS, STASH, STASHED,
+    eq_mask, lt_mask, scalar_mask, take_over_live, DiagLatest, Found, Start, MIN_BITS, MISS, SLOTS,
+    STASH, STASHED,
 };
 use std::collections::HashMap;
 
@@ -354,4 +355,80 @@ fn the_lane_masks_are_the_lane_by_lane_masks() {
         assert_eq!(eq_mask(&[v; 8], v), 0xff);
         assert_eq!(lt_mask(&[v; 8], v), 0);
     }
+}
+
+// Module comment (viii): the map that takes over the live cells of NCBI's chains gives, for every
+// diagonal, the latest insert where it is live and something dead where it is not. Inserts at S never
+// decreasing on few diagonals of few buckets (so that cells are overwritten, taken over and
+// appended), with levels from S to past the window; the table is stopped at many S. A take-over in
+// another order than the chains', or one that kept the last cell of a diagonal, fails here.
+#[test]
+fn a_map_takes_over_the_live_inserts_of_the_chains() {
+    let (word_length, window) = (18usize, 40usize);
+    let seeds = LvSeeds::new(true, word_length, window);
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut next = |n: u64| rng.below(n);
+    let (mut live, mut dead, mut older) = (0usize, 0usize, 0usize);
+    for _ in 0..400 {
+        let mut hash = DiagHashTable::new(window as i32);
+        let mut latest = std::collections::BTreeMap::new();
+        let mut s = window as i32 + next(100) as i32;
+        for _ in 0..next(400) {
+            s += next(4) as i32;
+            // (diagonals 512 apart share a bucket)
+            let diag = (next(3) + 512 * next(12)) as i32 - 700;
+            // a seed below its diagonal's level is rejected and inserts nothing
+            if latest.get(&diag).is_some_and(|&(level, _)| s < level) {
+                continue;
+            }
+            let level = s + word_length as i32 + next(60) as i32;
+            let saved = next(2) == 1;
+            hash.insert_plain(diag, level, 0, saved, s, window as i32 + 1);
+            latest.insert(diag, (level, saved));
+        }
+        let s0 = s + next(80) as i32;
+        let bound0 = seeds.bound(s0 as usize);
+        let start = Start {
+            bound0,
+            from_s: Some(s0),
+        };
+        let mut map = DiagLatest::default();
+        map.begin(bound0);
+        take_over_live(&hash, start, |_, cell, s| map.take_over(cell, s, bound0));
+        let mut cells = 0usize;
+        take_over_live(&hash, start, |_, _, _| cells += 1);
+        let mut held = 0usize;
+        for (&diag, &(level, saved)) in &latest {
+            let found = map.find(diag, s0);
+            if level >= bound0 {
+                assert_eq!(
+                    (found.level, found.saved),
+                    (level, saved),
+                    "diagonal {diag}"
+                );
+                held += 1;
+            } else {
+                assert!(
+                    found.level < bound0,
+                    "diagonal {diag}: a dead insert came back"
+                );
+                dead += 1;
+            }
+        }
+        live += held;
+        older += cells - held;
+        // a stage from its chunk's start takes nothing
+        take_over_live(
+            &hash,
+            Start {
+                bound0,
+                from_s: None,
+            },
+            |_, _, _| panic!("a cell taken at the chunk's start"),
+        );
+    }
+    assert!(
+        live > 100 && dead > 100 && older > 0,
+        "{live} live, {dead} dead, {older} older live cells passed over"
+    );
 }

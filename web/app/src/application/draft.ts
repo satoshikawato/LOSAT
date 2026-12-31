@@ -393,6 +393,14 @@ export interface SavedCountsFile {
   readonly origin: CountsOrigin;
 }
 
+/** What the search strategy file of a run that "Edit Search" put into the form did in the run. */
+export interface EditedStrategy {
+  /** The program that searched. */
+  readonly program: ProgramId;
+  /** The user is asked for the sequences that the run searched as its subject, and not for a database that the file names. */
+  readonly asksSubject: boolean;
+}
+
 export interface DraftState extends FormAvailability {
   readonly program: ProgramId;
   readonly query: RoleDraft;
@@ -436,6 +444,11 @@ export interface DraftState extends FormAvailability {
    * the file's (`SearchDraft.giver`), as on the command line.
    */
   readonly supply?: StrategySupply;
+  /**
+   * What the search strategy file did in the run that "Edit Search" put into the form of each program. It counts until the engine has
+   * read the form's own file (`strategyProgram`), and goes when a search with that file starts.
+   */
+  readonly editedStrategies: Readonly<Partial<Record<ProgramId, EditedStrategy | undefined>>>;
   /** The Job Title of the next runs, as typed ('' for none); never part of the argv. */
   readonly title: string;
   readonly threads: number | 'auto';
@@ -632,6 +645,7 @@ export class SearchDraft {
       extra: Object.fromEntries(PROGRAMS.map((program) => [program.id, ''])) as Record<ProgramId, string>,
       conffiles: Object.freeze({}),
       strategies: Object.freeze({}),
+      editedStrategies: Object.freeze({}),
       title: '',
       threads: 'auto',
       fetchSource: 'fastest',
@@ -1186,7 +1200,7 @@ export class SearchDraft {
     if (file === undefined) return;
     const read = this.copyOf(file).then((copy) => {
       if (this.state.get().strategies[program] !== file) return;
-      this.strategiesToShow.add(copy);
+      if (this.state.get().editedStrategies[program]?.asksSubject !== true) this.strategiesToShow.add(copy);
       this.set({ strategies: Object.freeze({ ...this.state.get().strategies, [program]: copy }) });
       this.scheduleValidation();
     });
@@ -1913,8 +1927,10 @@ export class SearchDraft {
       // A copy already, which does not change the Subject: that is the run's now (`showSubjectOf`).
       this.setNamedFile('strategies', strategy);
     }
-    const { values, files, extra, queryFile, subjectSource, database } = this.state.get();
+    const { values, files, extra, queryFile, subjectSource, database, editedStrategies } = this.state.get();
+    const edited = run?.supplied && Object.freeze({ program: run.supplied.program, asksSubject: asked.includes('subject') });
     this.set({
+      editedStrategies: Object.freeze({ ...editedStrategies, [program]: edited }),
       values: { ...values, [program]: plan.values },
       files: { ...files, [program]: plan.files },
       extra: { ...extra, [program]: plan.extra },
@@ -1938,6 +1954,9 @@ export class SearchDraft {
     if (plan.database !== undefined) this.selectSubjectDatabase(plan.database);
     if (plan.filteringDb !== undefined) this.selectFilteringDb(plan.filteringDb);
     if (plan.asksFilteringDb !== undefined) this.askForFilteringDb(plan.asksFilteringDb);
+    // The inputs are read as the run read them, from the start: no validation tells how while the search strategy file is not there.
+    const reader = run?.query.reader ?? run?.subject.reader;
+    this.setReaderSettings(reader?.dataLoaders, reader?.parseDeflines);
     // A run reads one input of each role: files that Separate would search one by one are combined.
     for (const role of kept) if (this.role(role).sources.length > 1) this.setMode(role, 'combined');
     for (const { role, file } of restored) {
@@ -2423,7 +2442,10 @@ export class SearchDraft {
       }
     }
     const result = await this.queue(requests);
-    if (result.ok && strategy !== undefined) this.searchedStrategies.add(strategy);
+    if (result.ok && strategy !== undefined) {
+      this.searchedStrategies.add(strategy);
+      this.set({ editedStrategies: Object.freeze({ ...this.state.get().editedStrategies, [program]: undefined }) });
+    }
     return result;
   }
 
@@ -3534,7 +3556,9 @@ export class SearchDraft {
         // Also from a refused argv whose registry the engine read (line WQA's D13 round 3, L1): the setting does not depend
         // on the option that it refuses.
         if (result.dataLoaders !== undefined) dataLoaders = result.dataLoaders;
-        if (result.parseDeflines !== undefined) parseDeflines = result.parseDeflines;
+        // Of an argv that ends at its search strategy file, which is not there or is not imported, it says how no input is read.
+        const imports = strategyNameOf(state.extra[program]) === undefined || this.supply()?.program !== undefined;
+        if (result.parseDeflines !== undefined && imports) parseDeflines = result.parseDeflines;
       }
     } catch (error) {
       // The chosen file changed or went after it was chosen: the browser no longer reads it. Of two, the one that it refuses is named.
@@ -3783,9 +3807,20 @@ function supplyOf({ program, supply, strategies, extra }: DraftState): StrategyS
   return supply !== undefined && supply.file === strategies[program] && strategyNameOf(extra[program]) !== undefined ? supply : undefined;
 }
 
+/**
+ * The program of the search strategy file, which is the one that searches; until the engine has read the file, that of the run which
+ * "Edit Search" put into the form (`editedStrategies`). Undefined where neither tells it.
+ */
+export function strategyProgram(state: DraftState): ProgramId | undefined {
+  const { program, extra, editedStrategies } = state;
+  const supply = supplyOf(state);
+  if (supply !== undefined) return supply.program;
+  return strategyNameOf(extra[program]) === undefined ? undefined : editedStrategies[program]?.program;
+}
+
 /** The program that reads the form's sequences, as the search does: the search strategy file's, which can be another than the form's. */
 export function readingProgram(state: DraftState): ProgramId {
-  return supplyOf(state)?.program ?? state.program;
+  return strategyProgram(state) ?? state.program;
 }
 
 /** Whether the form can search a database of the kind that the search reads: not with a search strategy file of a program that searches the other kind. */

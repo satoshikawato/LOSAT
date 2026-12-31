@@ -501,6 +501,87 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
     }, 60_000);
   });
 
+  it('reads the sequences of a run whose strategy file is not there as the run did, with their range', async () => {
+    const plain = '-outfmt 6 -import_search_strategy s.ss';
+    const parsed = `-parse_deflines ${plain}`;
+    // `has`: the form has the subject already, and keeps it.
+    for (const [extra, has] of [[plain, false], [plain, true], [parsed, false]] as const) {
+      await form('blastx.sub', 'tblastx', extra);
+      draft.setPaste('subject', PROTEIN);
+      await draft.idle();
+      draft.setRegion('subject', { start: '10', stop: '55' });
+      const { snapshot, rows } = await run();
+      expect(snapshot.argv).toContain('10-55');
+      // The form of another page, which has not searched with the file.
+      await form('blastn.sub', 'tblastx', '');
+      draft.setStrategy(undefined);
+      if (has) draft.setPaste('subject', PROTEIN);
+      await draft.idle();
+      await edit(snapshot);
+      expect(draft.state.get().subject.paste).toBe(has ? PROTEIN : '');
+      const subject = () => [Array.from(draft.state.get().subject.sources[0]!.base!.records.lengths), draft.region('subject')];
+      const left = '-import_search_strategy s.ss (choose the file blastx.sub.ss)';
+      expect([subject(), settings.state.get().message!.notApplied]).toEqual([[[60], { start: '10', stop: '55' }], [left]]);
+      expect(draft.state.get().parseDeflines).toBe(extra === parsed);
+      expect(draft.readiness()).toBe('Choose the file that the search reads as s.ss (-import_search_strategy).');
+      draft.setStrategy(strategyFile('blastx.sub'));
+      await draft.idle();
+      expect(subject()).toEqual([[60], { start: '10', stop: '55' }]);
+      const again = await run();
+      expect(again.snapshot.argv).toContain('10-55');
+      expect(again.rows).toEqual(rows);
+      // Without the file and its option the form's own program searches.
+      draft.setStrategy(undefined);
+      draft.setExtra('-outfmt 6');
+      await draft.idle();
+      expect(subject()).toEqual([[40], undefined]);
+    }
+  }, 60_000);
+
+  it('asks for the subject that a run searched, not for the database that its strategy file names', async () => {
+    await form('blastn.db');
+    draft.setSubjectSource('fasta');
+    draft.setPaste('subject', OWN);
+    const { snapshot } = await run();
+    // Of a session file that was saved without its sequences.
+    const { subject } = snapshot;
+    const opened: RunSnapshot = { ...snapshot, subject: { ...subject, bytes: new Uint8Array(0), notHeld: { size: subject.bytes.length }, revisionIds: [] } };
+    await form('blastn.sub', 'blastn', '');
+    draft.setStrategy(undefined);
+    await draft.idle();
+    await edit(opened);
+    expect(settings.state.get().message!.text).toBe(`Loaded Run ${snapshot.number}. Choose the subject ${subject.plainName ?? subject.name} again.`);
+    draft.setStrategy(strategyFile('blastn.db'));
+    await draft.idle();
+    expect([draft.state.get().subjectSource, draft.readiness()]).toEqual(['fasta', `${NAMES}. To search it, choose Database, or add the subject sequences.`]);
+    draft.setPaste('subject', OWN);
+    const again = (await run()).snapshot;
+    expect([again.supplied, text(again.subject)]).toEqual([snapshot.supplied, text(subject)]);
+    // The search is started, and the next file is the user's own.
+    draft.setPaste('subject', '');
+    draft.setStrategy(renamed(OTHER));
+    await draft.idle();
+    expect(draft.state.get().subjectSource).toBe('database');
+  }, 60_000);
+
+  it('checks a sequence again for each program that comes to search it', async () => {
+    await form('blastx.sub', 'tblastx');
+    // Each program refuses it in its own words.
+    const check = vi.spyOn(session.data, 'checkInput').mockImplementation(({ program }) => Promise.resolve({ ok: false, message: `${program} refuses it` }));
+    draft.addFiles('query', [new File([OWN], 'q.fa')]);
+    await draft.idle();
+    const says = () => draft.state.get().query.sources[0]!.check;
+    expect(says()).toMatchObject({ state: 'refused', message: 'blastx refuses it' });
+    const file = draft.state.get().strategies.tblastx;
+    draft.setStrategy(undefined);
+    await draft.idle();
+    expect(says()).toMatchObject({ message: 'tblastx refuses it' });
+    draft.setStrategy(file);
+    await draft.idle();
+    expect(says()).toMatchObject({ message: 'blastx refuses it' });
+    check.mockRestore();
+  }, 60_000);
+
   it('asks for the strategy file, not for sequences, where the file is what is missing', async () => {
     await form('blastn.sub');
     draft.setStrategy(undefined);
@@ -764,6 +845,14 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
       expect(await summary()).toContain('with BLASTN, task megablast');
       // The program of a file of which the engine takes neither input searches all the same.
       await form(swapped(), 'tblastx');
+      expect(await summary()).toBe('Search protein subjects with BLASTX (translated nucleotide query), the program of the search strategy file.');
+      // Nor is the program unknown while "Edit Search" asks for the file.
+      await form('blastx.sub', 'tblastx');
+      const { snapshot } = await run();
+      await form('blastn.sub', 'tblastx', '');
+      draft.setStrategy(undefined);
+      await draft.idle();
+      await edit(snapshot);
       expect(await summary()).toBe('Search protein subjects with BLASTX (translated nucleotide query), the program of the search strategy file.');
       // One that this program cannot search is not said to be searched.
       await form('blastx.sub', 'tblastx');

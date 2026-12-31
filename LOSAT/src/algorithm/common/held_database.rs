@@ -111,6 +111,9 @@ impl<D> Default for HeldDatabase<D> {
 }
 
 impl<D: SearchDatabase> HeldDatabase<D> {
+    /// The type of the sequences of the program's `-db`.
+    pub(crate) const SEQTYPE: SeqType = D::SEQTYPE;
+
     /// Drops what is held for another `-db` value than `name`, so that the database `name` is
     /// opened. The searches of one run ask for one name (`api::held`).
     fn hold_for(&mut self, name: &[u8]) {

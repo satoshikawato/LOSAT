@@ -46,6 +46,27 @@ impl core::marker::Unpin for losat::api::MessageSeverity
 impl core::marker::UnsafeUnpin for losat::api::MessageSeverity
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::MessageSeverity
 impl core::panic::unwind_safe::UnwindSafe for losat::api::MessageSeverity
+#[non_exhaustive] pub enum losat::api::Molecule
+pub losat::api::Molecule::Nucleotide
+pub losat::api::Molecule::Protein
+impl core::clone::Clone for losat::api::Molecule
+pub fn losat::api::Molecule::clone(&self) -> losat::api::Molecule
+impl core::cmp::Eq for losat::api::Molecule
+impl core::cmp::PartialEq for losat::api::Molecule
+pub fn losat::api::Molecule::eq(&self, &losat::api::Molecule) -> bool
+impl core::fmt::Debug for losat::api::Molecule
+pub fn losat::api::Molecule::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for losat::api::Molecule
+pub fn losat::api::Molecule::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for losat::api::Molecule
+impl core::marker::StructuralPartialEq for losat::api::Molecule
+impl core::marker::Freeze for losat::api::Molecule
+impl core::marker::Send for losat::api::Molecule
+impl core::marker::Sync for losat::api::Molecule
+impl core::marker::Unpin for losat::api::Molecule
+impl core::marker::UnsafeUnpin for losat::api::Molecule
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Molecule
+impl core::panic::unwind_safe::UnwindSafe for losat::api::Molecule
 #[non_exhaustive] pub enum losat::api::Program
 pub losat::api::Program::Blastn
 pub losat::api::Program::Blastp
@@ -623,6 +644,28 @@ impl core::marker::Unpin for losat::api::Report
 impl core::marker::UnsafeUnpin for losat::api::Report
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Report
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Report
+#[non_exhaustive] pub struct losat::api::ResolvedDatabase
+pub losat::api::ResolvedDatabase::alias_files: alloc::vec::Vec<std::path::PathBuf>
+pub losat::api::ResolvedDatabase::files: alloc::vec::Vec<std::ffi::os_str::OsString>
+pub losat::api::ResolvedDatabase::molecule: losat::api::Molecule
+pub losat::api::ResolvedDatabase::name: std::ffi::os_str::OsString
+pub losat::api::ResolvedDatabase::search_path: std::ffi::os_str::OsString
+pub losat::api::ResolvedDatabase::volumes: alloc::vec::Vec<std::path::PathBuf>
+impl core::clone::Clone for losat::api::ResolvedDatabase
+pub fn losat::api::ResolvedDatabase::clone(&self) -> losat::api::ResolvedDatabase
+impl core::cmp::Eq for losat::api::ResolvedDatabase
+impl core::cmp::PartialEq for losat::api::ResolvedDatabase
+pub fn losat::api::ResolvedDatabase::eq(&self, &losat::api::ResolvedDatabase) -> bool
+impl core::fmt::Debug for losat::api::ResolvedDatabase
+pub fn losat::api::ResolvedDatabase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for losat::api::ResolvedDatabase
+impl core::marker::Freeze for losat::api::ResolvedDatabase
+impl core::marker::Send for losat::api::ResolvedDatabase
+impl core::marker::Sync for losat::api::ResolvedDatabase
+impl core::marker::Unpin for losat::api::ResolvedDatabase
+impl core::marker::UnsafeUnpin for losat::api::ResolvedDatabase
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::ResolvedDatabase
+impl core::panic::unwind_safe::UnwindSafe for losat::api::ResolvedDatabase
 pub struct losat::api::Search
 impl losat::api::Search
 pub fn losat::api::Search::argv(&self) -> &[alloc::string::String]
@@ -727,6 +770,7 @@ pub fn losat::api::read_fasta(losat::api::Program, losat::api::Role, &[u8]) -> c
 pub fn losat::api::read_input_file(losat::api::Role, &std::path::Path) -> core::result::Result<alloc::vec::Vec<u8>, losat::api::Error>
 pub fn losat::api::read_input_records(&losat::api::Search, &[u8], &[u8]) -> core::result::Result<losat::api::InputRecords, losat::api::Error>
 pub fn losat::api::read_inputs(&losat::api::Search, &[u8], &[u8]) -> core::result::Result<(alloc::vec::Vec<losat::api::FastaRecord>, alloc::vec::Vec<losat::api::FastaRecord>), losat::api::Error>
+pub fn losat::api::resolve_database(&losat::api::Search, losat::api::Inputs<'_>, &mut (dyn std::io::Write + core::marker::Send)) -> core::result::Result<losat::api::ResolvedDatabase, losat::api::Error>
 pub fn losat::api::run(&losat::api::Search, losat::api::Inputs<'_>, &mut [(&str, &mut (dyn std::io::Write + core::marker::Send))], &mut (dyn std::io::Write + core::marker::Send)) -> core::result::Result<(), losat::api::Error>
 pub fn losat::api::run_batches<'a>(&'a losat::api::Search, losat::api::Inputs<'a>) -> core::result::Result<losat::api::Batches<'a>, losat::api::Error>
 pub fn losat::api::run_batches_written<'a>(&'a losat::api::Search, losat::api::Inputs<'a>) -> core::result::Result<losat::api::Batches<'a>, losat::api::Failed>

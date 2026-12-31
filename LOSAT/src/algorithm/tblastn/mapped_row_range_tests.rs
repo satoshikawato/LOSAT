@@ -148,8 +148,6 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
             &ShownSubjects::Fasta {
                 path: Path::new("subject.fna"),
                 parsed: &[],
-                seen: Default::default(),
-                listing: crate::report::db_subject::ArchiveListing::own(),
             },
             SubjectSetNumbers::default(),
             &mut hitlists,
@@ -190,7 +188,6 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
             &Default::default(),
             None,
             false,
-            &[],
         )
     };
     let error = match result {

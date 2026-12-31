@@ -1584,16 +1584,13 @@ fn search_opened_database(
     query_end: &QueryEnd,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    // `-in_pssm` (the library API's `Inputs::pssm_database`): the query is the PSSM's. No subject
-    // record holds an id (the database's sequences are checked against the query's,
-    // `QueryScopes`).
+    // `-in_pssm` (the library API's `Inputs::pssm_database`): the query is the PSSM's.
     if let Some(psi) = resolved.pssm.clone() {
         return search_pssm_query(
             args,
             resolved,
             &psi,
             outfmts,
-            None,
             &[],
             &crate::blastinput::seq_range::Placements::default(),
             None,

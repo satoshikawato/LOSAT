@@ -112,6 +112,44 @@ pub fn mixed_queries() -> Vec<u8> {
     text
 }
 
+/// 28 queries, each on one line: 24 pieces of LC738874 of 900 to 4,500 letters, every third with a
+/// microsatellite, every fourth with a run of `N`s and lower case letters, then a poly-A query
+/// (`polyA`), a query of two letters (`two`), a short one of 20 letters (`short`) and one of
+/// 300 `N` followed by 400 letters (`mostlyN`).
+pub fn repeat_queries() -> Vec<u8> {
+    let genome = genome("LC738874.fasta");
+    let mut text = Vec::new();
+    let mut put = |title: String, seq: Vec<u8>| {
+        push_record(&mut text, title.as_bytes(), &seq, seq.len());
+    };
+    for i in 0..24usize {
+        let start = i * 11_000 + 137 * i;
+        let len = 900 + (i * 1_531) % 3_600;
+        let mut seq = genome[start..start + len].to_vec();
+        if i % 3 == 0 {
+            let at = len / 3;
+            let unit: &[u8] = [b"CA".as_slice(), b"GAA", b"T", b"ACGGT"][(i / 3) % 4];
+            let run: Vec<u8> = unit.iter().copied().cycle().take(180).collect();
+            seq.splice(at..at, run);
+        }
+        if i % 4 == 0 {
+            let at = len / 2;
+            seq.splice(at..at, std::iter::repeat_n(b'N', 25));
+            for byte in &mut seq[at + 40..at + 140] {
+                *byte = byte.to_ascii_lowercase();
+            }
+        }
+        put(format!("piece{i}"), seq);
+    }
+    put("polyA".into(), vec![b'A'; 700]);
+    put("two".into(), b"AC".to_vec());
+    put("short".into(), b"ACGTACGTACGTTTGACAGT".to_vec());
+    let mut mostly_n = vec![b'N'; 300];
+    mostly_n.extend_from_slice(&genome[5_000..5_400]);
+    put("mostlyN".into(), mostly_n);
+    text
+}
+
 /// `count` pieces of LC738874 and Sakai in turn (200 to 2,599 letters, 50 to 80 letters per line,
 /// every fifth one with a run of N and lower-case letters, number 17 without a title); `after`
 /// gives the text that follows the piece of that number.
@@ -184,14 +222,10 @@ impl ReadsAndWindows {
     }
 }
 
-/// `count` queries cut at even steps from `subject`, `length(i)` letters each: every third one from
+/// `count` queries cut at even steps from LC738868, `length(i)` letters each: every third one from
 /// the other strand, number 7 of each 40 with ten lower-case letters.
-pub fn cut_queries(
-    name: &str,
-    subject: &[u8],
-    count: usize,
-    length: impl Fn(usize) -> usize,
-) -> Vec<u8> {
+pub fn cut_queries(name: &str, count: usize, length: impl Fn(usize) -> usize) -> Vec<u8> {
+    let subject = genome("LC738868.fasta").to_ascii_uppercase();
     let step = (subject.len() - 40) / count;
     let mut text = Vec::new();
     for i in 0..count {

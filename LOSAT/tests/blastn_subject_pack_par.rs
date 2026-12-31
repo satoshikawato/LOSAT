@@ -12,17 +12,10 @@
 //! `LOSAT_X_BNPACKPAR=0`, at one and four threads, and read the `[X_STATS] BNPACKPAR` line to
 //! check where the records were packed.
 
-mod run_local_support;
-mod temp_support;
-
-use std::path::PathBuf;
-use std::process::Command;
-
+use crate::support::run_local::Files;
+use crate::support::temp::expected_losat_bytes;
+use crate::support::{crate_dir, fixture, losat, LosatCommand};
 use losat::api::Program;
-
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// A row of `tests/outfmt0_manifest.tsv` whose subject set keeps its letters: its name, its
 /// options (paths from `LOSAT/`) and the variables that make the CLI keep the letters.
@@ -78,52 +71,24 @@ const CASES: &[Case] = &[
 
 /// The frozen NCBI file `<name>.<ext>` in LOSAT's words (empty when there is none).
 fn frozen(name: &str, ext: &str) -> Vec<u8> {
-    temp_support::expected_losat_bytes(
-        std::fs::read(
-            engine()
-                .join("tests/fixtures/outfmt0")
-                .join(format!("{name}.{ext}")),
-        )
-        .unwrap_or_default(),
+    expected_losat_bytes(
+        std::fs::read(fixture("outfmt0").join(format!("{name}.{ext}"))).unwrap_or_default(),
     )
 }
 
-/// One BLASTN run from `LOSAT/` with `args`, `-num_threads threads`, and `variables` and
-/// `LOSAT_X_STATS` as its only `LOSAT_*` variables, except `LOSAT_BLASTX_WORKER_LOG` (a build
-/// with the worker probe writes to that file as soon as a pool starts, so the caller's value is
-/// kept, or a file of the tests is named). Returns the report, the standard error without the
-/// `[X_STATS]` lines, and the `[X_STATS] BNPACKPAR` line.
+/// One BLASTN run from `LOSAT/` with `args`, `-num_threads threads`, `LOSAT_X_STATS` and
+/// `variables`. Returns the report, the standard error without the `[X_STATS]` lines, and the
+/// `[X_STATS] BNPACKPAR` line.
 fn blastn(args: &[&str], threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, Vec<u8>, String) {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    command.env_remove("BATCH_SIZE").env_remove("OLD_FSC");
-    if std::env::var_os(WORKER_LOG).is_none() {
-        command.env(
-            WORKER_LOG,
-            run_local_support::temp_path("blastn_subject_pack_par_worker.log"),
-        );
-    }
-    let output = command
-        .current_dir(engine())
+    let run = losat()
+        .current_dir(crate_dir())
         .arg("blastn")
         .args(args)
-        .arg("-num_threads")
-        .arg(threads.to_string())
+        .threads(threads)
         .env("LOSAT_X_STATS", "1")
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{args:?} {threads} {variables:?}: {stderr}"
-    );
+        .vars(variables)
+        .ok();
+    let stderr = run.stderr;
     let messages: String = stderr
         .lines()
         .filter(|line| !line.starts_with("[X_STATS]"))
@@ -134,7 +99,7 @@ fn blastn(args: &[&str], threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>
         .filter(|line| line.starts_with("[X_STATS] BNPACKPAR"))
         .collect();
     assert_eq!(stats.len(), 1, "one BNPACKPAR line:\n{stderr}");
-    (output.stdout, messages.into_bytes(), stats[0].to_string())
+    (run.stdout, messages.into_bytes(), stats[0].to_string())
 }
 
 /// The number after `field=` in a `[X_STATS]` line.
@@ -204,13 +169,13 @@ fn records_packed_on_the_pool_give_ncbi_reports() {
 #[test]
 fn run_local_of_records_with_letters_gives_ncbi_report() {
     let case = &CASES[2];
-    let engine = engine();
+    let engine = crate_dir();
     let query = engine.join(case.args[3]);
     let subject = engine.join(case.args[5]);
     // The report names the files as the command line gives them (paths from `LOSAT/`, as NCBI's run).
-    let files = run_local_support::Files {
+    let files = Files {
         names: Some((case.args[3], case.args[5])),
-        ..run_local_support::Files::new(Program::Blastn, &query, &subject)
+        ..Files::new(Program::Blastn, &query, &subject)
     };
     let mut run = files.collect(
         &["0"],

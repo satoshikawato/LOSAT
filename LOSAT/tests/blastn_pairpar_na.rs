@@ -21,66 +21,19 @@
 //! blastn-short has no DUST filter by default).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
-mod reach_support;
+use crate::support::nucl::cut_queries;
+use crate::support::{fasta, losat, LosatCommand, Reach};
 
 const SWITCH: (&str, &str) = ("LOSAT_X_PAIRPARNA", "1");
 const OFF: (&str, &str) = ("LOSAT_X_PAIRPARNA", "0");
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-fn reverse_complement(seq: &[u8]) -> Vec<u8> {
-    seq.iter()
-        .rev()
-        .map(|&b| match b {
-            b'A' => b'T',
-            b'C' => b'G',
-            b'G' => b'C',
-            b'T' => b'A',
-            other => other,
-        })
-        .collect()
-}
-
-/// The letters of the subject fixture LC738868 (306,008 bases, no ambiguity).
-fn subject_letters() -> Vec<u8> {
-    let text = std::fs::read(fixture("LC738868.fasta")).expect("subject fixture");
-    text.split(|&b| b == b'\n')
-        .skip(1)
-        .flatten()
-        .copied()
-        .filter(u8::is_ascii_alphabetic)
-        .map(|b| b.to_ascii_uppercase())
-        .collect()
-}
 
 /// A query file written once per test binary: `count` queries cut from the subject at evenly
 /// spaced offsets, of the lengths `length(i)`, every third one reverse-complemented, and every
 /// fortieth with its first ten letters in lower case.
 fn query_file(name: &str, count: usize, length: impl Fn(usize) -> usize) -> PathBuf {
-    let subject = subject_letters();
-    let step = (subject.len() - 40) / count;
-    let mut text = String::new();
-    for i in 0..count {
-        let len = length(i);
-        let mut seq = subject[i * step..i * step + len].to_vec();
-        if i % 3 == 1 {
-            seq = reverse_complement(&seq);
-        }
-        if i % 40 == 7 {
-            seq[..10].make_ascii_lowercase();
-        }
-        text.push_str(&format!(
-            ">{name}_{i}\n{}\n",
-            String::from_utf8(seq).unwrap()
-        ));
-    }
+    let text = cut_queries(name, count, length);
     // One directory per process: nextest runs each test in a process of its own, and a
     // process that wrote these files again while another one's search read them cut its input.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -113,40 +66,23 @@ fn few_queries() -> &'static PathBuf {
 }
 
 /// One search of `query` against LC738868, `-outfmt 6` on standard output, with the given
-/// variables as its only `LOSAT_*` variables. `LOSAT_BLASTX_WORKER_LOG` stays: a binary built
-/// with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that
-/// file name as soon as a search has more than one thread, and it selects nothing. Returns the
-/// report and the standard error.
+/// variables. Returns the report and the standard error.
 fn blastn(
     query: &Path,
     task_args: &[&str],
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(fixture("LC738868.fasta"))
+        .query(query)
+        .subject(fasta("LC738868.fasta"))
         .args(task_args)
         .args(["-evalue", "0.001", "-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{task_args:?} {switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The `chunks=` count of the stage's `LOSAT_TIMING` line (`[TIMING] x_pairparna_seed:
@@ -183,7 +119,7 @@ fn check(task_args: &[&str]) {
         (4, &no_levels[..]),
         (4, &[OFF][..]),
     ] {
-        let reach = reach_support::Reach::new("pairparna");
+        let reach = Reach::new("pairparna");
         let with_reach = [switches, &[reach.var()]].concat();
         let (report, stderr) = blastn(query, task_args, threads, &with_reach);
         assert!(
@@ -223,7 +159,7 @@ fn word_size_5_gives_the_same_report() {
     let task_args = ["-task", "blastn-short", "-word_size", "5"];
     let (expected, _) = blastn(queries(), &task_args, 1, &[]);
     assert!(!expected.is_empty(), "no hits");
-    let reach = reach_support::Reach::new("pairparna-word5");
+    let reach = Reach::new("pairparna-word5");
     let (report, stderr) = blastn(queries(), &task_args, 4, &[reach.var()]);
     assert!(report == expected, "the report differs at 4 threads");
     assert_eq!(stderr, "");

@@ -480,6 +480,36 @@ pub fn fixture(name: &str) -> PathBuf {
     test_file("fixtures").join(name)
 }
 
+/// The directory of a test's generated inputs: the one that an environment variable names, which
+/// stays (the README files of the fixtures freeze NCBI's reports from it), or a [`scratch`] one.
+pub enum RunDir {
+    Named(PathBuf),
+    Scratch(TempPath),
+}
+
+impl RunDir {
+    pub fn new(variable: &str, label: &str) -> RunDir {
+        match std::env::var_os(variable) {
+            Some(dir) => {
+                std::fs::create_dir_all(&dir).expect("the named directory");
+                RunDir::Named(dir.into())
+            }
+            None => RunDir::Scratch(scratch(label)),
+        }
+    }
+}
+
+impl std::ops::Deref for RunDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        match self {
+            RunDir::Named(dir) => dir,
+            RunDir::Scratch(dir) => dir,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // FASTA text
 // ---------------------------------------------------------------------------------------------

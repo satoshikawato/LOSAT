@@ -56,6 +56,7 @@ import { hspTable, type HspTable } from '../../domain/hsp-table';
 import { OUTPUT_BLOCKS, SESSION_STREAMS, storedBytesOf, type SessionBlocks, type SessionStream } from '../../domain/saved-session';
 import { subjectTable, type SubjectTable } from '../../domain/subject-values';
 import { withUnit } from '../../domain/units';
+import { untilAborted } from '../../domain/until-aborted';
 import { InputTooLargeError, MEMORY_RESULTS_CAPACITY } from '../../ports/data';
 import type {
   ArchiveLoss,
@@ -482,22 +483,23 @@ export class DataService implements DataGateway {
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputVerdict> {
     return withinMemory(async () => {
       const check = async () => {
-        // The list of the ranges to read is the page's too: an entry for each run of included records.
-        const { ranges, parts } = await pageMemory(() => this.assembleRunInput(revisionIds));
-        const revisions = parts.map(({ revision }) => revision);
-        // A source may have been dropped while the line ends between the inputs were read.
-        for (const { revisionId } of revisions) this.revision(revisionId);
-        const running = { revisions, stop: new AbortController() };
+        // Those that the input reads: none after one that the reader ends it in (`assembleRunInput`).
+        const given = revisionIds.map((revisionId) => this.revision(revisionId));
+        const end = given.findIndex(({ readerError }) => readerError !== undefined);
+        const running = { revisions: end < 0 ? given : given.slice(0, end + 1), stop: new AbortController() };
         const { signal } = running.stop;
-        const source = new BlobSource(ranges, this.deps.readBlob);
         this.checks.add(running);
         try {
+          // The list of the ranges to read is the page's too: an entry for each run of included records. A source may be dropped
+          // while the line ends between the inputs are read.
+          const { ranges } = await untilAborted(pageMemory(() => this.assembleRunInput(revisionIds)), signal);
+          const source = new BlobSource(ranges, this.deps.readBlob);
           const ended = await this.deps.checker.check(reader, source, signal).then(
             (checked) => ({ checked }),
             (error: unknown) => ({ error }),
           );
           signal.throwIfAborted();
-          for await (const piece of readPieces(ranges, source.unread)) {
+          for await (const piece of readPieces(ranges, source.unread, signal)) {
             void piece;
             signal.throwIfAborted();
           }
@@ -616,8 +618,8 @@ export class DataService implements DataGateway {
     return this.source(sourceId).head(maxBytes);
   }
 
-  async previewFile(file: File, maxBytes: number): Promise<Uint8Array> {
-    return (await inflateHead(file, this.deps.inflater, maxBytes)) ?? readRange(file, 0, Math.min(file.size, maxBytes));
+  async previewFile(file: File, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array> {
+    return (await inflateHead(file, this.deps.inflater, maxBytes, signal)) ?? readRange(file, 0, Math.min(file.size, maxBytes));
   }
 
   // --- runs -----------------------------------------------------------------------------

@@ -27,21 +27,11 @@
 //! and without `-sum_stats true`), frozen from official NCBI BLAST+ 2.17.0 (`PHI_MERGE_DIR=<dir>`
 //! keeps the inputs).
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `protein_db_hard_long.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+use crate::support::{
+    fixture, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand, TempPath,
+};
 
 /// The query: its pattern `WCAAHW` at 140.
 const QUERY: &[u8] = b"IADGTVITSLEADGTNAQMEEYMITPLMMMQGYPANDGANYTRVRYSKPKIFKVRKESIS\
@@ -86,18 +76,6 @@ fn record(seed: u32, length: usize, copies: &[(usize, &[u8])]) -> Vec<u8> {
     seq
 }
 
-fn write_fasta(path: &Path, records: &[(&str, &[u8])]) {
-    let mut out = String::new();
-    for (name, seq) in records {
-        writeln!(out, ">{name}").unwrap();
-        for line in seq.chunks(80) {
-            out.push_str(std::str::from_utf8(line).unwrap());
-            out.push('\n');
-        }
-    }
-    std::fs::write(path, out).unwrap();
-}
-
 /// Writes `phl_q.faa`, `phl_q2.faa`, `phl_s.faa` and `phl.pat` into `dir`.
 fn write_inputs(dir: &Path) {
     let q2 = query2();
@@ -132,68 +110,39 @@ fn write_inputs(dir: &Path) {
         ("phl_2", record(18, 5_050_000, &[(4_999_810, &q2)])),
         ("phl_b", record(22, 3_000, &[(500, &q2)])),
     ];
-    let refs: Vec<(&str, &[u8])> = subjects
-        .iter()
-        .map(|(name, seq)| (*name, seq.as_slice()))
-        .collect();
-    write_fasta(&dir.join("phl_s.faa"), &refs);
-    write_fasta(&dir.join("phl_q.faa"), &[("phl_q", QUERY)]);
-    write_fasta(&dir.join("phl_q2.faa"), &[("phl_q2", &q2)]);
+    write_fasta(dir.join("phl_s.faa"), &subjects, 80);
+    write_fasta(dir.join("phl_q.faa"), &[("phl_q", QUERY)], 80);
+    write_fasta(dir.join("phl_q2.faa"), &[("phl_q2", &q2)], 80);
     std::fs::write(dir.join("phl.pat"), "PA  W-C-x(2)-H-W\n").unwrap();
 }
 
 fn expected(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/db_search_long")
-        .join(format!("phi_long.{name}.6.out"));
+    let path = fixture("db_search_long").join(format!("phi_long.{name}.6.out"));
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 const OUTFMT: &str =
     "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart send evalue bitscore score nident";
 
-struct RunDir {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl Drop for RunDir {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_dir_all(&self.path);
+/// The directory of a test's inputs: the one that the variable `keep` names, which stays, or a new
+/// one of this run (`scratch`, with its guard).
+fn run_dir(keep: &str, label: &str) -> (PathBuf, Option<TempPath>) {
+    match std::env::var_os(keep) {
+        Some(dir) => (PathBuf::from(dir), None),
+        None => {
+            let dir = scratch(label);
+            (dir.to_path_buf(), Some(dir))
         }
     }
 }
 
 #[test]
 fn phi_pattern_on_subjects_over_5_000_000_residues_and_with_sum_statistics_match_ncbi() {
-    let run_dir = match std::env::var_os("PHI_LONG_DIR") {
-        Some(dir) => RunDir {
-            path: PathBuf::from(dir),
-            keep: true,
-        },
-        None => RunDir {
-            path: std::env::temp_dir()
-                .join(format!("losat-psiblast-phi-long-{}", std::process::id())),
-            keep: false,
-        },
-    };
-    let dir = run_dir.path.as_path();
+    let (dir, _scratch) = run_dir("PHI_LONG_DIR", "losat-psiblast-phi-long");
+    let dir = dir.as_path();
     std::fs::create_dir_all(dir).unwrap();
     write_inputs(dir);
-    let db = dir.join("phl").to_str().unwrap().to_string();
-    let made = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.join("phl_s.faa"))
-        .args(["-dbtype", "prot", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        made.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+    let db = makeblastdb(&dir.join("phl_s.faa"), "prot", &dir.join("phl"), &[]);
     let subject = dir.join("phl_s.faa").to_str().unwrap().to_string();
     let pattern = dir.join("phl.pat").to_str().unwrap().to_string();
     let q1 = dir.join("phl_q.faa").to_str().unwrap().to_string();
@@ -229,7 +178,7 @@ fn phi_pattern_on_subjects_over_5_000_000_residues_and_with_sum_statistics_match
     for &(label, query, target, extra) in cases {
         let want = expected(label);
         for threads in [1, 4] {
-            let output = losat()
+            let run = losat()
                 .args(["psiblast", "-query", query])
                 .args(target)
                 .args([
@@ -241,29 +190,27 @@ fn phi_pattern_on_subjects_over_5_000_000_residues_and_with_sum_statistics_match
                     OUTFMT,
                 ])
                 .args(extra)
-                .args(["-num_threads", &threads.to_string()])
-                .output()
-                .expect("run losat psiblast");
+                .threads(threads)
+                .run();
             // Nothing on the standard error: LOSAT searches `-subject` with the threads asked for
             // and writes no line of NCBI's that it ignores them (docs/manual/src/differences.md).
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if !output.status.success() || !stderr.is_empty() {
+            if run.code != Some(0) || !run.stderr.is_empty() {
                 failed.push(format!(
-                    "{label} t{threads}: status {:?}, stderr {stderr:?}",
-                    output.status.code(),
+                    "{label} t{threads}: status {:?}, stderr {:?}",
+                    run.code, run.stderr,
                 ));
-            } else if output.stdout != want {
+            } else if run.stdout != want {
                 failed.push(format!(
                     "{label} t{threads}: {} bytes vs expected {}:\n{}",
-                    output.stdout.len(),
+                    run.stdout.len(),
                     want.len(),
-                    String::from_utf8_lossy(&output.stdout)
+                    run.text()
                 ));
             }
         }
     }
     // Outfmt 8: NCBI's engine error (exit status 3, no output) once an alignment is found.
-    let output = losat()
+    let run = losat()
         .args(["psiblast", "-query", &q1, "-subject", &subject])
         .args([
             "-phi_pattern",
@@ -273,17 +220,16 @@ fn phi_pattern_on_subjects_over_5_000_000_residues_and_with_sum_statistics_match
             "-outfmt",
             "8",
         ])
-        .output()
-        .expect("run losat psiblast");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if output.status.code() != Some(3)
-        || !output.stdout.is_empty()
-        || stderr != "LOSAT engine error: Program type 'phiblastp' not supported\n"
+        .run();
+    if run.code != Some(3)
+        || !run.stdout.is_empty()
+        || run.stderr != "LOSAT engine error: Program type 'phiblastp' not supported\n"
     {
         failed.push(format!(
-            "outfmt 8: status {:?}, {} bytes, stderr {stderr:?}",
-            output.status.code(),
-            output.stdout.len()
+            "outfmt 8: status {:?}, {} bytes, stderr {:?}",
+            run.code,
+            run.stdout.len(),
+            run.stderr
         ));
     }
     assert!(failed.is_empty(), "mismatches:\n{}", failed.join("\n"));
@@ -319,21 +265,22 @@ const MERGE_BACKGROUND: &[u8] = b"ADEFGIKLMNPQRSTVWY";
 fn write_merge_inputs(dir: &Path) {
     let q2 = [TF3A, TF3A_TAIL].concat();
     let q3 = [&TF3A[..81], &TF3A[164..186]].concat();
-    write_fasta(&dir.join("pz_q1.faa"), &[("pz_q1", TF3A)]);
-    write_fasta(&dir.join("pz_q2.faa"), &[("pz_q2", &q2[..])]);
-    write_fasta(&dir.join("pz_q3.faa"), &[("pz_q3", &q3[..])]);
+    write_fasta(dir.join("pz_q1.faa"), &[("pz_q1", TF3A)], 80);
+    write_fasta(dir.join("pz_q2.faa"), &[("pz_q2", &q2[..])], 80);
+    write_fasta(dir.join("pz_q3.faa"), &[("pz_q3", &q3[..])], 80);
     for (name, at, copy) in [("pz_s", 4_999_771, TF3A), ("pz_r", 4_999_909, &q3[..])] {
         let mut subject = letters_of(MERGE_BACKGROUND, 31, 5_000_300);
         subject[at..at + copy.len()].copy_from_slice(copy);
-        write_fasta(&dir.join(format!("{name}.faa")), &[(name, &subject[..])]);
+        write_fasta(dir.join(format!("{name}.faa")), &[(name, &subject[..])], 80);
         if name == "pz_r" {
             // One residue past `pz_q3` at the end of the subject (`5,000,013`): the merged HSP's
             // edit script runs past the subject's end, so `-subject` triggers NCBI's
             // `s_RemapToSubjectLoc` while `-db` keeps the un-remapped Seq-align.
             let end_len = at + copy.len() + 1;
             write_fasta(
-                &dir.join("pz_r_end.faa"),
+                dir.join("pz_r_end.faa"),
                 &[("pz_r_end", &subject[..end_len])],
+                80,
             );
         }
     }
@@ -363,12 +310,14 @@ fn write_del_end_inputs(dir: &Path) {
         let mut subject = letters_of(MERGE_BACKGROUND, 31, at + ins.len());
         subject[at..].copy_from_slice(ins);
         write_fasta(
-            &dir.join(format!("pz_{tag}_q.faa")),
+            dir.join(format!("pz_{tag}_q.faa")),
             &[(format!("pz_{tag}_q").as_str(), &q[..])],
+            80,
         );
         write_fasta(
-            &dir.join(format!("pz_{tag}_s.faa")),
+            dir.join(format!("pz_{tag}_s.faa")),
             &[(format!("pz_{tag}_s").as_str(), &subject[..])],
+            80,
         );
         std::fs::write(dir.join(format!("pz_{tag}.pat")), pat).unwrap();
     }
@@ -392,18 +341,8 @@ sstart send evalue bitscore score nident positive gaps qcovhsp qcovs btop qseq s
 
 #[test]
 fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
-    let run_dir = match std::env::var_os("PHI_MERGE_DIR") {
-        Some(dir) => RunDir {
-            path: PathBuf::from(dir),
-            keep: true,
-        },
-        None => RunDir {
-            path: std::env::temp_dir()
-                .join(format!("losat-psiblast-phi-merge-{}", std::process::id())),
-            keep: false,
-        },
-    };
-    let dir = run_dir.path.as_path();
+    let (dir, _scratch) = run_dir("PHI_MERGE_DIR", "losat-psiblast-phi-merge");
+    let dir = dir.as_path();
     std::fs::create_dir_all(dir).unwrap();
     write_merge_inputs(dir);
     // The reports name the inputs as given (outfmt 0's database title): relative names in `dir`.
@@ -413,16 +352,10 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
         ("pz_r_end.faa", "pr_end"),
         ("pz_del1_s.faa", "pdel1"),
     ] {
-        let made = losat()
+        losat()
             .current_dir(dir)
             .args(["makeblastdb", "-in", input, "-dbtype", "prot", "-out", db])
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb {input}: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
+            .ok();
     }
     const NONE: &[&str] = &[];
     const SUM_STATS: &[&str] = &["-sum_stats", "true"];
@@ -547,36 +480,32 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
     }
     let mut failed = Vec::new();
     for (label, query, pat, target, outfmt, extra) in cases {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search_long")
-            .join(format!("phi_merge.{label}.out"));
+        let path = fixture("db_search_long").join(format!("phi_merge.{label}.out"));
         let frozen =
             std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         // NCBI's words in LOSAT's (outfmt 0's program and version lines).
         let want = without_posted_date(&losat::wording::losat_output_bytes(&frozen));
         for threads in [1, 4] {
-            let output = losat()
+            let run = losat()
                 .current_dir(dir)
                 .args(["psiblast", "-query", &query])
                 .args(target)
                 .args(["-phi_pattern", pat, "-num_iterations", "1"])
                 .args(["-outfmt", outfmt])
                 .args(extra)
-                .args(["-num_threads", &threads.to_string()])
-                .output()
-                .expect("run losat psiblast");
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if !output.status.success() || !stderr.is_empty() {
+                .threads(threads)
+                .run();
+            if run.code != Some(0) || !run.stderr.is_empty() {
                 failed.push(format!(
-                    "{label} t{threads}: status {:?}, stderr {stderr:?}",
-                    output.status.code(),
+                    "{label} t{threads}: status {:?}, stderr {:?}",
+                    run.code, run.stderr,
                 ));
-            } else if without_posted_date(&output.stdout) != want {
+            } else if without_posted_date(&run.stdout) != want {
                 failed.push(format!(
                     "{label} t{threads}: {} bytes vs expected {}:\n{}",
-                    output.stdout.len(),
+                    run.stdout.len(),
                     want.len(),
-                    String::from_utf8_lossy(&output.stdout)
+                    run.text()
                 ));
             }
         }
@@ -584,28 +513,18 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
     assert!(failed.is_empty(), "mismatches:\n{}", failed.join("\n"));
 }
 
-/// The one record's letters of `path` (as `write_fasta` writes it).
-fn fasta_letters(path: &Path) -> Vec<u8> {
-    let text = std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    text.split(|&byte| byte == b'\n')
-        .skip(1)
-        .flatten()
-        .copied()
-        .collect()
-}
-
 /// `write_merge_inputs`, then `pz_q3`'s letters as `q_kept.faa` (`gb|PZQ3.1|`) and `pz_r_end`'s as
 /// `s_kept.faa` (`gb|PZQ3|`), and with one letter `A` put before them as `s_kept_a.faa`
 /// (`gb|PZQ3|`) and `s_moved_a.faa` (`lcl|pzr`).
 fn write_kept_inputs(dir: &Path) {
     write_merge_inputs(dir);
-    let q3 = fasta_letters(&dir.join("pz_q3.faa"));
-    let end = fasta_letters(&dir.join("pz_r_end.faa"));
+    let q3 = letters(&dir.join("pz_q3.faa")).into_bytes();
+    let end = letters(&dir.join("pz_r_end.faa")).into_bytes();
     let after_a = [b"A".as_slice(), &end].concat();
-    write_fasta(&dir.join("q_kept.faa"), &[("gb|PZQ3.1|", &q3[..])]);
-    write_fasta(&dir.join("s_kept.faa"), &[("gb|PZQ3|", &end[..])]);
-    write_fasta(&dir.join("s_kept_a.faa"), &[("gb|PZQ3|", &after_a[..])]);
-    write_fasta(&dir.join("s_moved_a.faa"), &[("lcl|pzr", &after_a[..])]);
+    write_fasta(dir.join("q_kept.faa"), &[("gb|PZQ3.1|", &q3[..])], 80);
+    write_fasta(dir.join("s_kept.faa"), &[("gb|PZQ3|", &end[..])], 80);
+    write_fasta(dir.join("s_kept_a.faa"), &[("gb|PZQ3|", &after_a[..])], 80);
+    write_fasta(dir.join("s_moved_a.faa"), &[("lcl|pzr", &after_a[..])], 80);
 }
 
 /// Line WUX item D-59-11 (review 8 Low-2 of #2072): `pz_q3`'s merged HSP on `pz_r_end` runs past
@@ -631,18 +550,8 @@ fn write_kept_inputs(dir: &Path) {
 fn phi_hsp_past_the_subjects_end_of_a_pair_the_remap_keeps_matches_ncbi() {
     const KEPT_OUTFMT: &str = "6 qseqid sseqid length gapopen qstart qend sstart send evalue \
 bitscore score gaps qcovhsp qcovs slen";
-    let run_dir = match std::env::var_os("PHI_KEPT_DIR") {
-        Some(dir) => RunDir {
-            path: PathBuf::from(dir),
-            keep: true,
-        },
-        None => RunDir {
-            path: std::env::temp_dir()
-                .join(format!("losat-psiblast-phi-kept-{}", std::process::id())),
-            keep: false,
-        },
-    };
-    let dir = run_dir.path.as_path();
+    let (dir, _scratch) = run_dir("PHI_KEPT_DIR", "losat-psiblast-phi-kept");
+    let dir = dir.as_path();
     std::fs::create_dir_all(dir).unwrap();
     write_kept_inputs(dir);
     const NONE: &[&str] = &[];
@@ -655,32 +564,25 @@ bitscore score gaps qcovhsp qcovs slen";
         ("kept_a 2-5000014", "s_kept_a.faa", LOC_2, "kept"),
         ("moved_a 2-5000014", "s_moved_a.faa", LOC_2, "moved_a"),
     ] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search_long")
-            .join(format!("phi_kept.{frozen}.6.out"));
+        let path = fixture("db_search_long").join(format!("phi_kept.{frozen}.6.out"));
         let want =
             std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         for threads in [1, 4] {
-            let output = losat()
+            let run = losat()
                 .current_dir(dir)
                 .args(["psiblast", "-query", "q_kept.faa", "-subject", subject])
                 .args(location)
                 .args(["-phi_pattern", "zf.pat", "-num_iterations", "1"])
                 .args(["-parse_deflines", "-outfmt", KEPT_OUTFMT])
-                .args(["-num_threads", &threads.to_string()])
-                .output()
-                .expect("run losat psiblast");
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if !output.status.success() || !stderr.is_empty() {
+                .threads(threads)
+                .run();
+            if run.code != Some(0) || !run.stderr.is_empty() {
                 failed.push(format!(
-                    "{label} t{threads}: status {:?}, stderr {stderr:?}",
-                    output.status.code(),
+                    "{label} t{threads}: status {:?}, stderr {:?}",
+                    run.code, run.stderr,
                 ));
-            } else if output.stdout != want {
-                failed.push(format!(
-                    "{label} t{threads}:\n{}",
-                    String::from_utf8_lossy(&output.stdout)
-                ));
+            } else if run.stdout != want {
+                failed.push(format!("{label} t{threads}:\n{}", run.text()));
             }
         }
     }
@@ -691,12 +593,8 @@ bitscore score gaps qcovhsp qcovs slen";
 /// NCBI 2.17.0 shows the query in its place, whose `sallgi` is one `0`, and so does LOSAT.
 #[test]
 fn a_sequence_with_the_id_of_the_query_shows_the_querys_gis() {
-    let run_dir = RunDir {
-        path: std::env::temp_dir().join(format!("losat-psiblast-phi-gis-{}", std::process::id())),
-        keep: false,
-    };
-    let dir = run_dir.path.as_path();
-    std::fs::create_dir_all(dir).unwrap();
+    let scratch_dir = scratch("losat-psiblast-phi-gis");
+    let dir = scratch_dir.path();
     let letters = "YKNTARICGENSIPVEWIAHQKGPGDFYYRFFAAHHGGLMHVHGHPLANQGFKDMLYWAY\
                    MDLNLSMGSSGCKANPAVQNPWARCGYHEI";
     let files = [
@@ -711,10 +609,8 @@ fn a_sequence_with_the_id_of_the_query_shows_the_querys_gis() {
         std::fs::write(dir.join(name), text).unwrap();
     }
     let run = |args: &[&str]| {
-        let output = losat().current_dir(dir).args(args).output().unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(output.status.success(), "{args:?}: {stderr}");
-        String::from_utf8(output.stdout).unwrap()
+        let run = losat().current_dir(dir).args(args).ok();
+        String::from_utf8(run.stdout).unwrap()
     };
     run(&[
         "makeblastdb",

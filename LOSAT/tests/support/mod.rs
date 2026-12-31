@@ -21,6 +21,7 @@ use std::process::{Command, Output, Stdio};
 
 pub mod dbcmd;
 pub mod dbfiles;
+pub mod formats;
 pub mod manifest;
 pub mod nucl;
 #[path = "../reach_support/mod.rs"]

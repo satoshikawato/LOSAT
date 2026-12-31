@@ -196,7 +196,8 @@
 //!   after a tabular or pairwise format shares that format's search, except with outfmt 18 in the
 //!   call, a PHI-BLAST pattern, one round of FASTA queries with `-save_pssm_after_last_round`, or a
 //!   PSSM or alignment query against subject records).
-//! - [`Program::Rpsblast`] searches a database of profiles, so its subject is a database only
+//! - [`Program::Rpsblast`] and [`Program::Rpstblastn`] search a database of profiles, so their
+//!   subject is a database only
 //!   ([`Inputs::database`]): subject records fail with the parser's message, as `-subject` does on
 //!   the command line.
 //! - A PSSM query of psiblast and tblastn (the command line's `-in_pssm`) is an input:

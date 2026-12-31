@@ -1239,8 +1239,8 @@ fn an_argument_error_posts_to_the_calls_logfile() {
         let error = match CallStart::new(
             &Search::unchecked(program, &words),
             match program {
-                // It searches a database only.
-                Program::Rpsblast => Inputs::database(&[], "db"),
+                // They search a database only.
+                Program::Rpsblast | Program::Rpstblastn => Inputs::database(&[], "db"),
                 _ => Inputs::new(&[], &[]),
             },
             &[],

@@ -179,8 +179,8 @@ pub struct HspRecord {
     /// The columns of identical letters (`nident`).
     pub num_ident: usize,
     /// The columns of a positive score (`positive`): the identities in a nucleotide search,
-    /// which has no scoring matrix, and in rpsblast, whose tables have none either (the
-    /// `Positives` of its outfmt 0 are more).
+    /// which has no scoring matrix, and in rpsblast and rpstblastn, whose tables have none either
+    /// (the `Positives` of their outfmt 0 are more).
     pub num_positives: usize,
     /// The columns of different letters (`mismatch`): `length - num_ident - gaps`, as NCBI
     /// computes it. Below zero where a subject's stored gap character faces a gap of the query,
@@ -710,8 +710,8 @@ pub(crate) fn report_counts_of(
 
 /// The cuts by which the output formats `numbers` (the formats of one hit list size, in the order
 /// in which their search writes them) are searched with others (`BlastpApp::search_cuts`:
-/// psiblast's and rpsblast's lists; the other programs' are not cut), the archive's join decided
-/// by the options of `command` (`BlastpArgs::archive_joins`; options that do not convert keep the
+/// psiblast's, rpsblast's and rpstblastn's lists; the other programs' are not cut), the archive's
+/// join decided by the options of `command` (`BlastpArgs::archive_joins`; options that do not convert keep the
 /// archive's own search, which then fails as the formats' searches do) where it may join
 /// (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
 fn cuts_of(
@@ -728,7 +728,11 @@ fn cuts_of(
                     .into_blastp_args()
                     .is_ok_and(|args| args.archive_joins())
         }),
-        Commands::Rpsblast(_) => BlastpApp::Rpsblast.search_cuts(numbers, || false),
+        // rpstblastn's formatter cuts the lists for the same formats
+        // (`blastx::args::ResolvedOptions::shown_lists`).
+        Commands::Rpsblast(_) | Commands::Rpstblastn(_) => {
+            BlastpApp::Rpsblast.search_cuts(numbers, || false)
+        }
         _ => vec![ListCut::Uncut; numbers.len()],
     }
 }
@@ -742,7 +746,7 @@ fn cuts_of(
 /// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise formats (0
 /// to 4) and the tabular ones, and on how the format's formatter cuts the hit lists (`cuts_of`):
 /// psiblast's XML, XML2 and JSON cut each round's results before its PSSM (so its rounds can
-/// differ from the other formats'), and psiblast's and rpsblast's archive and organism report keep
+/// differ from the other formats'), and the archive and organism report of psiblast, rpsblast and rpstblastn keep
 /// the uncut lists; an archive after a format that cuts a copy of the lists after the round's PSSM
 /// shares that format's search, which keeps the uncut lists for it, where the options allow it
 /// (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`). Each format's hit list size is the one that its
@@ -838,11 +842,18 @@ pub(super) fn grouped(
 
 /// Whether the search of the format `outfmt` with the options of `command` counts its identities
 /// again for its reports, where a search takes one answer for all its formats: rpsblast
-/// (`rps_counts_again`). `None` for the other programs.
+/// (`rps_counts_again`) and rpstblastn (`ReportFormat::counts_identities_again`). `None` for the
+/// other programs.
 fn counts_identities_again(command: &Commands, outfmt: &str) -> Option<bool> {
     use crate::algorithm::blastp::{args::BlastpApp, blast_engine::rps_counts_again};
+    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
     match command {
         Commands::Rpsblast(_) => Some(rps_counts_again(BlastpApp::Rpsblast, outfmt)),
+        Commands::Rpstblastn(_) => Some(
+            parse_formatting_string(outfmt.as_bytes()).map_or(true, |choice| {
+                ReportFormat::counts_identities_again(choice.number)
+            }),
+        ),
         _ => None,
     }
 }
@@ -1054,10 +1065,11 @@ pub(crate) fn search_database(
             let args = args.into_blastp_args()?;
             run_local_database_blastp(args, query, end, settings, &mut databases.blastp, outputs)
         }
-        Commands::Deltablast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => {
+        Commands::Rpstblastn(args) => {
+            let args = args.into_blastx_args()?;
+            run_local_database_blastx(args, query, end, settings, &mut databases.blastx, outputs)
+        }
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => {
             unreachable!("Program::parse admits the search programs only")
         }
     }
@@ -2109,7 +2121,10 @@ pub(super) fn records(
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
     let subject_protein = is_protein(program, Role::Subject);
-    let translated_query = matches!(program, Program::Blastx | Program::Tblastx);
+    let translated_query = matches!(
+        program,
+        Program::Blastx | Program::Tblastx | Program::Rpstblastn
+    );
     let translated_subject = matches!(program, Program::Tblastn | Program::Tblastx);
     let mut ranks: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     let mut query_ids = vec![None; inputs.query.len()];
@@ -2154,10 +2169,11 @@ pub(super) fn records(
             let counts = record.query_range_lengths(0);
             // rpsblast's search of a custom table, an archive or a Seq-annot keeps the identities
             // of the searched letters in its hits, which are fewer where the query is masked
-            // (`rps_counts_again`): the record counts them on the rows, as the tables do, whose
-            // positives are the identities.
+            // (`rps_counts_again`), and the hits of both RPS programs have the positives of outfmt
+            // 0: the record counts both on the rows, as the tables do, whose positives are the
+            // identities.
             let on_rows = match (program, &record.query_seq, &record.subject_seq) {
-                (Program::Rpsblast, Some(query), Some(subject)) => {
+                (Program::Rpsblast | Program::Rpstblastn, Some(query), Some(subject)) => {
                     Some(crate::report::tabular::row_counts(
                         query.as_bytes(),
                         subject.as_bytes(),
@@ -2232,7 +2248,9 @@ pub(super) fn records(
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
 /// with other formats, may search twice, and so does rpsblast for a call that mixes the formats
 /// whose search counts the identities again (0 to 7 without a field list, 13 to 16, 18) with
-/// the others (field lists, 8 to 12, 20). The HSP records, the statistics and the
+/// the others (field lists, 8 to 12, 20), and rpstblastn for one that mixes 8, 9, 11 or 12 with
+/// the others. Both also search apart for 11 and 18, which hold the subjects past the hit list
+/// size that a database of several volumes gives. The HSP records, the statistics and the
 /// search messages are those of the first search (that of the first format above 4 where
 /// `-num_descriptions` or `-num_alignments` is given and the call has one, else the first requested
 /// format's), with their rows and sections in the reports of that search; the reports of another

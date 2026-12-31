@@ -14,8 +14,8 @@ fn names_round_trip_and_the_tools_are_named() {
             "{error}"
         );
     }
-    // rpstblastn and deltablast run on the command line only (line PS, PS12a, PS13a).
-    for program in ["rpstblastn", "deltablast"] {
+    // deltablast runs on the command line only (line PS, PS13a).
+    for program in ["deltablast"] {
         let error = Program::parse(program).unwrap_err();
         assert!(
             error.to_string().contains(&format!(

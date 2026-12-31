@@ -94,6 +94,10 @@ pub struct RpstblastnArgs {
     /// of the frames (`RpsSearch::use_sw_tback`); without composition-based statistics it changes
     /// nothing.
     pub use_sw_tback: bool,
+    // No NCBI counterpart: NCBI's application searches all its queries in one run.
+    /// `BlastxArgs::first_query_ordinal`: the number of the first query of the records of a call
+    /// (`run_batches`, whose later batches start above 0); 0 on the command line.
+    pub first_query_ordinal: usize,
 }
 
 impl RpstblastnArgs {
@@ -140,6 +144,7 @@ impl RpstblastnArgs {
             num_threads: args.option_or_default("num_threads")?,
             mt_mode: args.given_option("mt_mode")?,
             use_sw_tback: args.flag("use_sw_tback"),
+            first_query_ordinal: 0,
         })
     }
 }
@@ -270,7 +275,7 @@ impl RpstblastnArgs {
             request_inputs,
             taxdb_setting: None,
             matrix_search: None,
-            first_query_ordinal: 0,
+            first_query_ordinal: self.first_query_ordinal,
             // The command line's `run` makes the file (`RunSetup::open`); only LOSAT Web's
             // records searches take it here, and they do not run RPSTBLASTN.
             strategy: None,

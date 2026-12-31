@@ -43,8 +43,8 @@ pub(super) fn is_protein(program: Program, role: Role) -> bool {
         (Program::Blastp | Program::Psiblast | Program::Rpsblast, _) => true,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
-        (Program::Blastx, Role::Query) => false,
-        (Program::Blastx, Role::Subject) => true,
+        (Program::Blastx | Program::Rpstblastn, Role::Query) => false,
+        (Program::Blastx | Program::Rpstblastn, Role::Subject) => true,
     }
 }
 
@@ -604,10 +604,8 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
         Commands::Blastx(args) => args.parse_deflines,
         Commands::Psiblast(args) => args.parse_deflines,
         Commands::Rpsblast(args) => args.parse_deflines,
-        Commands::Deltablast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => false,
+        Commands::Rpstblastn(args) => args.parse_deflines,
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
     }
 }
 
@@ -618,6 +616,7 @@ fn strand_of(command: &Commands) -> Option<&str> {
         Commands::Blastn(args) => Some(args.strand.as_str()),
         Commands::Blastx(args) => Some(args.strand.as_str()),
         Commands::Tblastx(args) => Some(args.strand.as_str()),
+        Commands::Rpstblastn(args) => Some(args.strand.as_str()),
         _ => None,
     }
 }

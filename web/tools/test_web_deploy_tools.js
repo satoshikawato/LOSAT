@@ -426,6 +426,12 @@ test('checkWebDist wants /engine/* kept for good, /assets/* for a day to a week,
     rmSync(join(distDir, 'other'), { recursive: true });
     assert.deepEqual(errorsWith(source.replace(', immutable', '')), ['dist/_headers must set an immutable Cache-Control rule on /engine/*']);
 
+    // Without no-transform Cloudflare may put a script into the page.
+    const noTransform = ['dist/_headers must give / a Cache-Control with no-transform: Cloudflare may otherwise put a script into the page'];
+    assert.deepEqual(errorsWith(source.replace(', no-transform', '')), noTransform);
+    const withoutPageRule = source.replace(/^\/\n {2}Cache-Control: [^\n]*\n/m, '');
+    assert.deepEqual(errorsWith(withoutPageRule), noTransform);
+
     // A file of public/ keeps its name when it changes, and so do the release's list and the service worker:
     // a browser that may keep such a file would show the old one.
     for (const rel of ['favicon.svg', 'release.json', 'sw.js']) {
@@ -450,7 +456,7 @@ test('checkWebDist wants /engine/* kept for good, /assets/* for a day to a week,
     assert.ok(twoExtensions.errors.some((e) => e.includes('lets browsers keep assets/notes-handbook.tar.gz, but')));
     rmSync(join(distDir, 'assets', 'notes-handbook.tar.gz'));
 
-    writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
+    writeFileSync(join(distDir, '_headers'), withoutPageRule.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
     const everything = checkWebDist(distDir);
     assert.equal(everything.ok, false);
     assert.ok(everything.errors.includes('dist/_headers must not let browsers keep /'));
@@ -1270,7 +1276,10 @@ test('checkDeployedSite wants the files that the page names asked for again at e
   for (const path of ['/', '/favicon.svg']) {
     for (const caching of [forGood, week]) {
       await withMockSite({ changed: { [path]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
-        assert.deepEqual((await check(url)).errors, [`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`]);
+        assert.deepEqual((await check(url)).errors, [
+          ...(path === '/' ? [`/: header Cache-Control expected "public, max-age=0, must-revalidate, no-transform", got ${JSON.stringify(caching)}`] : []),
+          `${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`,
+        ]);
       });
     }
   }

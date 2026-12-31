@@ -14,7 +14,7 @@ use anyhow::{bail, Result};
 
 use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp};
 use crate::algorithm::blastx::args::{ResolvedOptions, RpsTblastnSearch};
-use crate::algorithm::blastx::database::{BlastxDatabase, KeptRpsState};
+use crate::algorithm::blastx::database::BlastxDatabase;
 use crate::algorithm::blastx::input::FastaRecord;
 use crate::algorithm::blastx::native::{engine, BatchRender, QueryBatchReader};
 use crate::algorithm::blastx::parameters::{
@@ -27,8 +27,7 @@ use crate::algorithm::blastx::query_setup::{
 use crate::algorithm::blastx::results::{Hsp, HspList};
 use crate::algorithm::blastx::runtime::BatchResults;
 use crate::algorithm::rps_search::engine::{
-    batch_gapped_k, RpsFrame, RpsFrameSegs, RpsQuery, RpsRun, RpsRunState, RpsSearch, RpsWorkers,
-    NUM_FRAMES,
+    batch_gapped_k, RpsFrame, RpsFrameSegs, RpsQuery, RpsRun, RpsSearch, RpsWorkers, NUM_FRAMES,
 };
 use crate::algorithm::rps_search::scoring::RpsScoring;
 use crate::algorithm::rps_search::volumes::{
@@ -67,14 +66,6 @@ pub(crate) struct TranslatedRpsSearch {
     /// Whether the run writes a BLAST archive or a search strategy, the readers of each batch's
     /// `EffectiveSearchSpace` option (`WindowBatch::request_space`); set by `for_database`.
     pub(crate) strategy: bool,
-}
-
-/// What the searches of a database keep from search to search, in the place that BLASTX's database
-/// has for it (`BlastxDatabase::rps_state`), which this function alone fills.
-fn run_state(kept: &mut KeptRpsState) -> &mut RpsRunState {
-    kept.get_or_insert_with(|| Box::new(RpsRunState::default()))
-        .downcast_mut()
-        .expect("LOSAT internal error: RPSTBLASTN's state of its database has another type")
 }
 
 impl RpsTblastnSearch for TranslatedRpsSearch {
@@ -127,8 +118,7 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
             gap_open: options.gap_open,
             gap_extend: options.gap_extend,
         };
-        let mut kept = database.rps_state();
-        let state = run_state(&mut kept);
+        let mut state = database.rps_state();
         // Another scoring: the `.aux` has changed since the search that made the set-up.
         if (state.setup.as_ref())
             .is_some_and(|setup| !setup.is_of(&self.search.matrix_search, scoring))
@@ -179,9 +169,8 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         // render take the number before it.
         let processed = std::cell::Cell::new(0usize);
         let diagnostics = std::cell::RefCell::new(diagnostics);
-        let mut kept = database.rps_state();
-        let (Some(units), Some(setup)) = (self.units.as_ref(), run_state(&mut kept).setup.as_mut())
-        else {
+        let mut state = database.rps_state();
+        let (Some(units), Some(setup)) = (self.units.as_ref(), state.setup.as_mut()) else {
             bail!("LOSAT internal error: {PROGRAM}'s query batches are searched before its database is set up");
         };
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());

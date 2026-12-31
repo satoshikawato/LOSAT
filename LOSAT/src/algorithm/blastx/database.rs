@@ -33,6 +33,7 @@ use super::subjects::Subjects;
 use super::PROTEIN_SUBJECTS;
 use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
 use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
+use crate::algorithm::rps_search::engine::RpsRunState;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
@@ -72,12 +73,8 @@ pub(crate) struct BlastxDatabase {
     /// `too_long`).
     pub(crate) program: &'static str,
     /// What rpstblastn's searches of this database keep from search to search (`rps_state`).
-    rps_state: std::sync::Mutex<KeptRpsState>,
+    rps_state: std::sync::Mutex<RpsRunState>,
 }
-
-/// What rpstblastn keeps with the database, of its own type (`rpstblastn::search::run_state`):
-/// BLASTX, which it runs in, reads nothing of it.
-pub(crate) type KeptRpsState = Option<Box<dyn std::any::Any + Send>>;
 
 /// The BLASTX database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened by
 /// the call's first search and read by each later one (`BlastxDatabase::open_held`).
@@ -103,9 +100,9 @@ impl SearchDatabase for BlastxDatabase {
     }
 
     /// `program` is the opening's; no field of its own is made again. `rps_state` stays: it holds
-    /// what the volumes' files were when rpstblastn checked them, and each search checks a changed
-    /// one again. What each search sets for
-    /// itself (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
+    /// what the volumes' files were when they were checked, and each search checks a changed one
+    /// again (`RpsVolumeSetup::open_in_pool`). What each search sets for itself
+    /// (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
     /// `local::open_search_database` sets after the opening. The stream of the sequences
     /// (`x_db_stream::XStreamDb`) and the reported subjects (`ReportedSubjects`) are each search's
     /// own.
@@ -122,9 +119,9 @@ impl SearchDatabase for BlastxDatabase {
 }
 
 impl BlastxDatabase {
-    /// What rpstblastn's searches of this database keep from search to search, held by one search
-    /// at a time.
-    pub(crate) fn rps_state(&self) -> std::sync::MutexGuard<'_, KeptRpsState> {
+    /// What rpstblastn's searches of this database keep from search to search (`RpsRunState`),
+    /// held by one search at a time.
+    pub(crate) fn rps_state(&self) -> std::sync::MutexGuard<'_, RpsRunState> {
         self.rps_state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

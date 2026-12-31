@@ -152,14 +152,14 @@ the diagram leaves out also close the cycle: `core` → `common` (`GapEditOp`), 
 | :--- | :--- | :--- | :--- |
 | `blastn` | `blast_engine::run` | `run_local`, `run_local_database` | megablast, blastn, dc-megablast, blastn-short, rmblastn; `blast_engine/run.rs` holds the search |
 | `blastp` | `blast_engine::run` | `run_local`, `run_local_database` | also the driver of psiblast and rpsblast (`args::BlastpApp`) |
-| `blastx` | `BlastxArgs::run` → `native::run` | `local::run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | reads FASTA with `blastinput::fasta_reader`; `input_source.rs` gives each record BLASTX's form and cuts the reader batches of the command line, the library and the Web |
+| `blastx` | `BlastxArgs::run` → `native::run` | `local::run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | reads FASTA with `blastinput::fasta_reader`; `input_source.rs` gives each record BLASTX's form and cuts the reader batches of the command line, the library and the Web; also the driver of rpstblastn (`args::RpsTblastnSearch`) |
 | `tblastn` | `TblastnArgs::run` | `run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | |
 | `tblastx` | `blast_engine::run` | `run_local`, `run_local_database` | `lookup/` is the protein word lookup that the other protein programs also use |
 | `psiblast` | `psiblast::run` → `blastp::run` | through `api` as `Program::Psiblast` | PSSM build and files, rounds, `-in_pssm` |
 | `rpsblast` | `rpsblast::run` → `blastp::run` | the library: through `api` as `Program::Rpsblast`, databases only; LOSAT Web: none | arguments only |
 | `rpstblastn` | `rpstblastn::run` → `blastx::run` | the library: through `api` as `Program::Rpstblastn`, databases only; LOSAT Web: none | arguments, and the RPS search of blastx's query batches (`search.rs`) |
 | `pssm_search` | none | none | the search of a query given as a PSSM, reached from blastp's hooks |
-| `rps_search` | none | none | the search of a profile database, reached from blastp's hooks |
+| `rps_search` | none | none | the search of a profile database, reached from blastp's hooks (rpsblast) and from `rpstblastn/search.rs`; blastp's and blastx's databases keep its set-up (`RpsRunState`) between searches |
 | `common` | none | none | `-db` glue (`database.rs`), masks, tabular helpers, chaining |
 
 The five layered programs are ordered `common < blastn < tblastx < blastp < tblastn < blastx`
@@ -178,6 +178,8 @@ flowchart BT
   subgraph pssm["PSSM programs (outside the layer order)"]
     psiblast --> pssm_search
     rpsblast --> rps_search
+    rpstblastn --> rpsblast
+    rpstblastn --> rps_search
     rps_search --> pssm_search
   end
   pssm_search --> blastp
@@ -187,6 +189,8 @@ flowchart BT
   rps_search --> blastn
   psiblast --> blastp
   rpsblast --> blastp
+  rpstblastn --> blastx
+  blastx --> rps_search
   blastp -.->|cycle| psiblast
   blastp -.->|cycle| pssm_search
   blastp -.->|cycle| rps_search
@@ -208,8 +212,8 @@ types (in `blastp/args.rs`, `blastp/blast_engine.rs` and the hook files `blast_e
 `pssm_hooks.rs` and `rps_hooks.rs`), and they use blastp's kernels and HSP types (`blastp::hsp`,
 `blastp::gapalign`, `blastp::extension`). The cycles are blastp↔psiblast, blastp↔pssm_search and
 blastp↔rps_search. Once they are cut, psiblast and pssm_search join the layer order above blastp
-(`algorithm/mod.rs`, `LOSAT/tests/check_program_edges.py`); neither file places rps_search and
-rpsblast yet.
+(`algorithm/mod.rs`, `LOSAT/tests/check_program_edges.py`); neither file places rps_search,
+rpsblast and rpstblastn yet.
 
 The top-level modules (`lib.rs`) have no layer order. On 2026-12-26, 35 of the 40 formed one cycle.
 `LOSAT/tests/module_edges.tsv` lists every edge between two of them (but not what a module

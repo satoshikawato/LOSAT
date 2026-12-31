@@ -83,6 +83,10 @@ export async function writeDescriptions(
     await writer.text(DESCRIPTIONS_CSV_HEADER);
     let paused = performance.now();
     for (const [i, row] of rows.entries()) {
+      if (performance.now() - paused >= WRITING_MS) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        paused = performance.now();
+      }
       const read = await untilAborted(row.title(), signal);
       if ('missing' in read) {
         const subjects = missing.get(read.missing);
@@ -91,10 +95,6 @@ export async function writeDescriptions(
       }
       await writer.text(descriptionsCsvRecord('title' in read ? read.title : '', row));
       tell(i + 1, rows.length);
-      if (performance.now() - paused < WRITING_MS) continue;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      signal.throwIfAborted();
-      paused = performance.now();
     }
   });
   return { fileName, sequences: rows.length, bytes, notWritten: [...missing].map(([reason, subjects]) => ({ subjects, reason })) };

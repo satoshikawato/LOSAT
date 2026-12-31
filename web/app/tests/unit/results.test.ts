@@ -2,7 +2,8 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
-import { computed, nextTick, ref, shallowRef, type ShallowRef } from 'vue';
+import { computed, createSSRApp, nextTick, ref, shallowRef, type Component, type ComponentPublicInstance, type ShallowRef } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, recordIds, recordKeys, type MessagePlace, type StoredOutput } from 'losat/domain';
 import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
@@ -3059,6 +3060,30 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     ];
     expect(await shownControls({})).toEqual(controls);
     expect(await shownControls({ database: LOCAL_DATABASE, argv: ['blastn', '-query', 'q.fa', '-db', 'nt_small'] })).toEqual(controls);
+  });
+
+  it("has the table's own file above the Descriptions alone, for the marked subjects in the order that the table is sorted in", async () => {
+    const { results } = setup();
+    await results.open('r1');
+    /** What each Download of a component is given. */
+    const given = async (component: Component, props: Record<string, unknown>) => {
+      const found: { descriptions: unknown; sIdxs: unknown }[] = [];
+      const app = createSSRApp(component, { results, state: results.state.get(), files: pageFiles(), ...props });
+      app.mixin({
+        created(this: ComponentPublicInstance) {
+          if (this.$.type !== (FastaDownload as Component)) return;
+          const { descriptions, sIdxs } = this.$props as { descriptions: unknown; sIdxs: unknown };
+          found.push({ descriptions, sIdxs });
+        },
+      });
+      await renderToString(app);
+      return found;
+    };
+    const table = () => given(SubjectTable, { marks: { list: subjectList(results.state.get()), sIdxs: new Map([[0, new Set([1, 2])]]) } });
+    expect(await table()).toEqual([{ descriptions: true, sIdxs: [1, 2] }]);
+    results.setSubjectSort({ key: 'order', descending: true });
+    expect(await table()).toEqual([{ descriptions: true, sIdxs: [2, 1] }]);
+    expect(await given(AlignmentsView, {})).toEqual([{ descriptions: false, sIdxs: [results.state.get().sIdx] }]);
   });
 
   it('asks the file of the shown subject in the Alignments and of the marked subjects in the Descriptions in one way: every HSP of each, as NCBI names its files', async () => {

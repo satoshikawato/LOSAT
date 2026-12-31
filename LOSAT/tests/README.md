@@ -532,8 +532,7 @@ declares it, so a `static` in it is per copy, and a name it makes needs `module_
 
 The files that still start `losat` themselves or declare an older helper directory are the ones that did
 so before `check_support_module.py` (a row of `run_checks.py`, compared with the base commit): it fails
-for any other, a new file or one that goes back. A new file in a suite whose root has no
-`#[path = "../support/mod.rs"] mod support;` yet adds that line there first.
+for any other, a new file or one that goes back.
 
 The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`
 (dustmasker, segmasker, windowmasker, convert2blastmask and blast_formatter) are one per program:

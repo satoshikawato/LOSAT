@@ -926,7 +926,6 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         crate::algorithm::blastn::pairwise::QueryRecords::new(&queries, &query_input, &queries, 0),
         crate::algorithm::blastn::x_subject_store::SubjectLetters::new(&subjects, None),
         &masks,
-        crate::report::record::SubjectNames::Records(&subjects),
         false,
     );
     let rows = pairwise_hits(&hit_lists, &rows, None, None).unwrap();
@@ -1095,7 +1094,6 @@ fn ungapped_query_loc_read_order_matches_writer_for_lifted_and_class_n_hsps() {
         QueryRecords::new(&searched_queries, &query_input, &full_queries, 0),
         SubjectLetters::new(&subjects, None),
         &masks,
-        crate::report::record::SubjectNames::Records(&subjects),
         true,
     );
     let writer_rows = pairwise_hits(&shifted_lists, &rows_builder, None, None).unwrap();
@@ -2209,13 +2207,12 @@ fn the_prefetch_looks_up_the_sequences_with_hsps_once_per_run() {
     );
 }
 
-// Line DBID hr2dl, D-11 and D-13 (NCBI reference at `pairwise::SubjectMasks`): a masked database
-// search's rows show the masks of their Seq-id (`db_mask_search::DbRowMasks`), not each rank's
-// own stored masks: two ranks of one Seq-id both show the later's; a rank whose Seq-align id is
-// no sequence's first Seq-id shows none; a rank alone with its Seq-id shows its own, which the
-// rows read by rank (no (query, rank) entry is kept for it).
+// A masked database search's rows show their own sequence's stored masks
+// (`run::own_mask_keys`; NCBI shows two sequences of one Seq-id the later's, by its map of the
+// masks by Seq-id: `PD-LOSAT-NCBI-DEFECTS`), read by rank (no (query, rank) entry is kept); a rank
+// whose Seq-align id is not its first Seq-id shows none, as in NCBI (line DBID hr2dl, D-11).
 #[test]
-fn database_rows_show_the_masks_of_their_seq_id() {
+fn database_rows_show_their_own_sequences_masks() {
     use crate::algorithm::blastn::pairwise::{pairwise_hits, DisplayMasks, Rows};
     use crate::algorithm::common::db_mask_search::DbRowMasks;
     use crate::blastinput::fasta_reader::FastaRecord;
@@ -2255,8 +2252,10 @@ fn database_rows_show_the_masks_of_their_seq_id() {
             let range = (hsp.internal_s_offset_0, hsp.internal_s_end_0);
             (hsp.q_idx, hsp.s_idx, range)
         });
-    let shown = DbRowMasks::new(stored, ranges, keys);
-    assert_eq!(shown.kept_by_seq_id(), 2);
+    let shown = DbRowMasks::new(stored, ranges, |rank| {
+        super::super::run::own_mask_keys(rank, keys(rank))
+    });
+    assert_eq!(shown.kept_by_seq_id(), 0);
     let masks = DisplayMasks {
         query: &[Vec::new()],
         query_offsets: &placements,
@@ -2268,13 +2267,12 @@ fn database_rows_show_the_masks_of_their_seq_id() {
         crate::algorithm::blastn::pairwise::QueryRecords::new(&queries, &query_input, &queries, 0),
         crate::algorithm::blastn::x_subject_store::SubjectLetters::new(&subjects, None),
         &masks,
-        crate::report::record::SubjectNames::Records(&subjects),
         false,
     );
     let lists = &hit_lists[0].as_ref().unwrap().hsplist_array;
     assert_eq!(
         rows.subject_masks(&lists[0].hsps),
-        [crate::utils::dust::MaskedInterval::new(2, 6)]
+        [crate::utils::dust::MaskedInterval::new(7, 9)]
     );
     assert!(rows.subject_masks(&lists[2].hsps).is_empty());
     let hits = pairwise_hits(&hit_lists, &rows, None, None).unwrap();
@@ -2282,7 +2280,7 @@ fn database_rows_show_the_masks_of_their_seq_id() {
     assert_eq!(
         subject_rows,
         [
-            Some("ACgtacGTTG"),
+            Some("ACGTACGttG"),
             Some("ACgtacGTTG"),
             Some("ACGTACGTTG"),
             Some("ACGTaCGTTG")

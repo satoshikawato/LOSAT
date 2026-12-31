@@ -157,7 +157,7 @@ pub(super) fn write_sam(
         (Some(ordinals), Some(_), Some(reader)) => {
             // A database's sequences are searched whole; the lengths come from its
             // index (no letters).
-            let lengths = reader.sam_lengths(ordinals)?;
+            let lengths = reader.nucleotide_lengths(ordinals)?;
             let cache = database::SamLetterCache::default();
             let letters_of = |rank: usize, from: usize, to: usize| {
                 reader.sam_letters(&cache, ordinals[rank], from, to)

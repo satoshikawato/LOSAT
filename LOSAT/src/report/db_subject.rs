@@ -15207,20 +15207,6 @@ impl HitLoads {
         !self.shown.contains_key(&key) && self.stops_report.contains(&key)
     }
 
-    /// The loads of a run in which the load of subject `key` throws `exception`.
-    /// Built with the tests of the search pool's tables, its only caller.
-    #[cfg(all(
-        test,
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(crate) fn throwing(key: usize, exception: crate::ncbi_exception::NcbiException) -> Self {
-        HitLoads {
-            throws: [(key, exception)].into(),
-            ..HitLoads::default()
-        }
-    }
-
     /// [`HitLoads::stops_report`] in the report `report`: never where the scope of its batch finds
     /// the subject as a query ([`HitLoads::thrown_in`]); the finds are searched only for a throw
     /// that ends a report, as `thrown_in` searches them.

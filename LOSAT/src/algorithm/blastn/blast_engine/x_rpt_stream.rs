@@ -264,9 +264,6 @@ pub(super) struct Written<'a> {
     /// A later call of the stream writes more of the run's reports (a batch's call): a call
     /// without the epilog does not end the run (`BlastnReportInputs::stops`).
     pub(super) continues: bool,
-    /// The call's own SAM documents (outfmt 17) take its records and are not written: the off
-    /// path's call before a batch at which the run stops with no SAM bytes (`SamAtStop::Unwritten`).
-    pub(super) sam_unwritten: bool,
 }
 
 /// What `check` found where the switch acts: the subject values made once (a subject set of a
@@ -414,7 +411,6 @@ impl Stream {
             sam: self.sam.as_mut(),
             xml: self.xml.as_ref(),
             continues: !epilog,
-            sam_unwritten: false,
         };
         let result = write(outputs, written);
         if !epilog {

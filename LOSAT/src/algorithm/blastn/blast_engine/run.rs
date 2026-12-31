@@ -6123,9 +6123,9 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1580-1585
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:154-157
     // The stored masks of the reported sequences of a masked database search, by rank, of which
-    // the displayed rows show those that meet an HSP in lowercase, by NCBI's Seq-id as every
-    // program's database search shows them (`db_mask_search::DbRowMasks`; HSP ranges in the
-    // searched letters, the subject's plus strand).
+    // the displayed rows show those that meet an HSP in lowercase, each row its own sequence's
+    // (`db_mask_search::DbRowMasks`, `own_mask_keys`; HSP ranges in the searched letters, the
+    // subject's plus strand).
     let database_masks = match (
         wants_rows,
         report.database_mask,
@@ -6149,18 +6149,14 @@ fn post_process_hits_and_write(
                     (hsp.q_idx, hsp.s_idx, range)
                 });
             Some(db_mask::DbRowMasks::new(stored, hsps, |rank| {
-                let (mut first, mut alignment) = db_mask::subject_id_keys(
+                let keys = db_mask::subject_id_keys(
                     report
                         .database_parsed
                         .get(rank as usize)
                         .and_then(Option::as_deref),
                     reader.oid_map().oid(ordinals[rank as usize]),
                 );
-                // A sequence's rows show no other sequence's masks: its Seq-ids are its alone.
-                for key in first.iter_mut().chain([&mut alignment]) {
-                    key.extend_from_slice(&rank.to_be_bytes());
-                }
-                (first, alignment)
+                own_mask_keys(rank, keys)
             }))
         }
         _ => None,
@@ -6696,7 +6692,7 @@ fn write_custom_tabular(
     let (lengths, taxonomy) = match (report.database_ordinals, report.database_reader) {
         (Some(ordinals), Some(database)) => (
             if spec.has(crate::report::tabular::TabularField::SubjectLength) {
-                database.tabular_lengths(ordinals, report.database_parsed)?
+                database.nucleotide_lengths(ordinals)?
             } else {
                 Vec::new()
             },
@@ -6846,8 +6842,6 @@ pub fn run(
     mut args: BlastnArgs,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
-    // A `-subject` record that the scope finds as a query with other contents is resolved after
-    // the batch's reads (`run_in_pool`, `query_batch::SubjectFinds`; line RG-XT item X7-6).
     args.id_scope = args
         .parse_deflines
         .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
@@ -8022,7 +8016,7 @@ pub(crate) fn run_local_database(
         packed,
     };
     // Outfmt 5 and the formats of one batch's scope read the queries apart where a later batch
-    // meets an earlier batch's query (line RG-XT item X7-2h V1). Every search reads the call's
+    // meets an earlier batch's query. Every search reads the call's
     // database (`held`), which the mixer's first size opened or the first search opens.
     let held = std::cell::RefCell::new(held);
     outputs.search_spans_apart(
@@ -8482,7 +8476,7 @@ fn make_formatter(
         // opening (line D35-E1 step 3b; before it, at the open, an empty query ended at this
         // refusal in place of `Query is Empty!`). Formats that have all failed alone at it end
         // the call here, before the search, as each one's run alone ended with its refusal
-        // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+        // (`ReportOutputs::end_if_all_failed`).
         crate::algorithm::common::database::check_formats_report_sums(
             || database.pairwise_database(),
             outputs
@@ -10421,12 +10415,9 @@ fn run_in_pool(
                 .collect(),
         );
         // The reports of the batches before a batch at which the run stops (for the first batch,
-        // the prologs that come with them), before the batch's messages and its error (`$ends`).
+        // the prologs that come with them), before the batch's messages and its error.
         macro_rules! write_reports_before {
-            () => {
-                write_reports_before!(SamAtStop::Written, None)
-            };
-            ($sam:expr, $ends:expr) => {{
+            () => {{
                 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the loop builds no table after this, so its keep
                 // frees the `qs` it holds before the reports are written (`Keep::close_qs`;
                 // nothing with the switch off). No NCBI counterpart (memory only).
@@ -10444,7 +10435,6 @@ fn run_in_pool(
                         &report_ranges,
                         outputs,
                         &output_formats,
-                        $sam,
                         BatchResults {
                             hit_lists,
                             warnings: &warnings[..start],
@@ -10460,8 +10450,7 @@ fn run_in_pool(
                         },
                     )
                 };
-                let stop = (start, $ends);
-                write_reports_before_stop(&mut stream, stop, outputs, &output_formats, before)?;
+                write_reports_before_stop(&mut stream, start, outputs, &output_formats, before)?;
             }};
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:145-152
@@ -11196,8 +11185,7 @@ fn run_in_pool(
             })?;
             // Formats that have all failed alone, in this batch's reports or before, end the call
             // here: no later batch is read, searched or prefetched, as each one's run alone ended
-            // with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h, review
-            // RV2H-1 A3).
+            // with its refusal (`ReportOutputs::end_if_all_failed`).
             outputs.end_if_all_failed()?;
         } else {
             // The batch numbers its queries from 0.
@@ -11520,14 +11508,10 @@ struct BatchResults<'a> {
 /// Later, the start of a `-subject` XML2 or JSON document that no call has written yet
 /// (`blast_xml::StartFirst`), as the off path's call writes it. Formats that have all failed alone
 /// in those reports (or their prologs) end the call there, without the batch's messages and error,
-/// as each one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG
-/// item X7-2h, review RV2H-1 A3); but where they did at the batch's own check (its error `ends`
-/// is `FormatsAllFailed`), whose messages each one's run alone wrote
-/// (`ReportOutputs::end_if_all_failed_before`; line RG item X7-2h PR 1, audit of the `-subject`
-/// finds checks).
+/// as each one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`).
 fn write_reports_before_stop<'o>(
     stream: &mut x_rpt_stream::Stream,
-    (start, ends): (usize, Option<&anyhow::Error>),
+    start: usize,
     outputs: &mut ReportOutputs<'o>,
     output_formats: &[BlastnOutputFormat],
     before: impl FnOnce(&mut ReportOutputs<'o>) -> Result<()>,
@@ -11538,13 +11522,15 @@ fn write_reports_before_stop<'o>(
     } else {
         before(outputs)?;
     }
-    outputs.end_if_all_failed_before(ends)
+    outputs.end_if_all_failed()
 }
 
 /// Writes what NCBI has written when a query batch fails, before its error: the reports of
-/// the batches before (`before`, the queries searched so far; without the epilog; the SAM
-/// documents as `sam` says), or, for the first batch, the outfmt 0 prolog of the sinks that write
-/// it with the reports (the others wrote it before the search, `write_pairwise_prologs`).
+/// the batches before (`before`, the queries searched so far; without the epilog), or, for the
+/// first batch, the outfmt 0 prolog of the sinks that write it with the reports (the others wrote
+/// it before the search, `write_pairwise_prologs`). The SAM documents (outfmt 17), whose records
+/// NCBI holds until the end of the run, are written with the records of the batches before: the
+/// error destroys the formatter, which writes them (`blastn_app.cpp:186-327`).
 #[allow(clippy::too_many_arguments)]
 fn write_before_failed_batch(
     args: &BlastnArgs,
@@ -11553,7 +11539,6 @@ fn write_before_failed_batch(
     ranges: &ReportRanges<'_>,
     outputs: &mut ReportOutputs<'_>,
     output_formats: &[BlastnOutputFormat],
-    sam: SamAtStop,
     results: BatchResults<'_>,
 ) -> Result<()> {
     if before.searched.is_empty() {
@@ -11574,30 +11559,10 @@ fn write_before_failed_batch(
             output_formats,
             results,
             false,
-            x_rpt_stream::Written {
-                sam_unwritten: sam == SamAtStop::Unwritten,
-                ..x_rpt_stream::Written::default()
-            },
+            x_rpt_stream::Written::default(),
             None,
         )
     }
-}
-
-/// What the reports written before a batch at which the run stops (`write_before_failed_batch`,
-/// `x_rpt_stream::Stream::finish_sam`) do with the run's SAM documents (outfmt 17), whose records
-/// NCBI holds until the end of the run.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SamAtStop {
-    /// Written: an NCBI error destroys the formatter, which writes the records of the batches
-    /// before (`blastn_app.cpp:186-327`).
-    Written,
-    /// Not written (no SAM bytes): the run stops at a batch's refusal of a `-subject` find
-    /// (`resolve_subject_finds`; line RG-XT item X7-6), such as a query of a later batch that
-    /// NCBI's scope finds for a `-subject` record. Where NCBI goes on, its document names every
-    /// query of the run in its header; where it exits 3 (`CSeqVector_CI`), it writes the records
-    /// of the batches before: no bytes are a prefix of both. (A refusal at the first batch
-    /// writes no SAM bytes either way.)
-    Unwritten,
 }
 
 /// The subjects as the reports read them: what the batches searched, how the reports show
@@ -11723,11 +11688,10 @@ fn write_reports_untimed(
                     .sam_spec()
                     .map(|spec| x_rpt_stream::sam_document(args, spec))
             }));
-            // `Written::sam_unwritten`: the documents take the records and are not written.
             sam_targets.extend(own_sams.iter_mut().map(|document| {
                 document.as_mut().map(|document| SamTarget {
                     document,
-                    finish: !written.sam_unwritten,
+                    finish: true,
                 })
             }));
         }
@@ -13872,6 +13836,20 @@ fn merge_prelim_hit_list(
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;
+
+/// The keys of the sequence `rank` in the map of the shown database masks
+/// (`db_mask_search::DbRowMasks`), from its Seq-ids' (`db_mask_search::subject_id_keys`: its first
+/// Seq-id's, `None` where that is the Seq-align's, and its Seq-align id's): with the rank added
+/// they are its alone, so its rows show no other sequence's masks (`PD-LOSAT-NCBI-DEFECTS`).
+pub(super) fn own_mask_keys(
+    rank: u32,
+    (mut first, mut alignment): (Option<Vec<u8>>, Vec<u8>),
+) -> (Option<Vec<u8>>, Vec<u8>) {
+    for key in first.iter_mut().chain([&mut alignment]) {
+        key.extend_from_slice(&rank.to_be_bytes());
+    }
+    (first, alignment)
+}
 
 /// Whether a report of `output_formats` reads the aligned strings
 /// (`report::query_bioseq::FoundWriters::reads_aligned_rows`).

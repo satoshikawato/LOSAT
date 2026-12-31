@@ -95,7 +95,7 @@ fn plus_strand_rows_follow_the_edit_script() {
     let (q, s) = displayed_rows(
         &hsp(1, (0, 8), (0, 7), Some(ops)),
         whole(query.seq()),
-        (subject.seq().len(), false),
+        subject.seq().len(),
         |from, to| subject.seq()[from..to].to_ascii_uppercase(),
     )
     .unwrap();
@@ -116,7 +116,7 @@ fn minus_strand_rows_are_reverse_complemented() {
     let (q, s) = displayed_rows(
         &hsp(-1, (1, 6), (0, 4), Some(ops)),
         whole(query.seq()),
-        (subject.seq().len(), false),
+        subject.seq().len(),
         |from, to| subject.seq()[from..to].to_ascii_uppercase(),
     )
     .unwrap();
@@ -156,41 +156,23 @@ fn query_letters_past_the_query_end_show_the_gap_character() {
         ),
     ] {
         assert_eq!(hsp.seqalign_query_start(), start);
-        let (q, s) = displayed_rows(
-            &hsp,
-            whole(query.seq()),
-            (subject.seq().len(), false),
-            letters,
-        )
-        .unwrap();
+        let (q, s) =
+            displayed_rows(&hsp, whole(query.seq()), subject.seq().len(), letters).unwrap();
         assert_eq!(
             (q.as_slice(), s.as_slice()),
             (rows.0.as_bytes(), rows.1.as_bytes())
         );
-        // The query's row reads past its record's end (`PastEnd`).
-        assert_eq!(
-            PastEnd::of(&hsp, whole(query.seq()), subject.seq().len()),
-            PastEnd {
-                query: true,
-                subject: false
-            }
-        );
+        assert!(query_past_end(&hsp, whole(query.seq())));
     }
     let left = outside(1, -4, -1, (0, 3), vec![GapEditOp::Sub(3)]);
     assert_eq!(left.seqalign_query_start(), -4);
-    assert!(displayed_rows(
-        &left,
-        whole(query.seq()),
-        (subject.seq().len(), false),
-        letters
-    )
-    .is_err());
+    assert!(displayed_rows(&left, whole(query.seq()), subject.seq().len(), letters).is_err());
     let right_minus = outside(-1, 9, 12, (0, 3), vec![GapEditOp::Sub(3)]);
     assert_eq!(right_minus.seqalign_query_start(), -4);
     assert!(displayed_rows(
         &right_minus,
         whole(query.seq()),
-        (subject.seq().len(), false),
+        subject.seq().len(),
         letters
     )
     .is_err());
@@ -231,13 +213,12 @@ fn query_letters_outside_the_interval_are_the_records() {
         (outside(-1, 7, 10), 0, "GGA"),
     ] {
         assert_eq!(hsp.record_query_start(in_record.offset, true), start);
-        let (q, _) =
-            displayed_rows(&hsp, in_record, (subject.seq().len(), false), letters).unwrap();
+        let (q, _) = displayed_rows(&hsp, in_record, subject.seq().len(), letters).unwrap();
         assert_eq!(q.as_slice(), row.as_bytes());
     }
     let left = outside(1, -4, -1);
     assert_eq!(left.record_query_start(2, true), -2);
-    assert!(displayed_rows(&left, in_record, (subject.seq().len(), false), letters).is_err());
+    assert!(displayed_rows(&left, in_record, subject.seq().len(), letters).is_err());
     // A gapped search's Dense-seg keeps a start below 0 (`CDense_seg::OffsetRow`).
     assert_eq!(outside(1, -2, 1).record_query_start(2, false), -2);
 }
@@ -294,17 +275,11 @@ fn rows_into_reused_buffers_equal_displayed_rows() {
     ] {
         let hsp = hsp(frame, window, (0, 4 + usize::from(frame > 0)), Some(ops));
         let letters = |from: usize, to: usize| subject.seq()[from..to].to_ascii_uppercase();
-        let once = displayed_rows(
-            &hsp,
-            whole(query.seq()),
-            (subject.seq().len(), false),
-            letters,
-        )
-        .unwrap();
+        let once = displayed_rows(&hsp, whole(query.seq()), subject.seq().len(), letters).unwrap();
         displayed_rows_into(
             &hsp,
             whole(query.seq()),
-            (subject.seq().len(), false),
+            subject.seq().len(),
             letters,
             &mut q,
             &mut s,
@@ -312,41 +287,18 @@ fn rows_into_reused_buffers_equal_displayed_rows() {
         .unwrap();
         assert_eq!((q.clone(), s.clone()), once);
         // Rows within their letters: no `-` of them is a residue (`shown_rows_gaps` scans none).
-        assert_eq!(
-            PastEnd::of(&hsp, whole(query.seq()), subject.seq().len()),
-            PastEnd::default()
-        );
+        assert!(!query_past_end(&hsp, whole(query.seq())));
     }
 }
 
-// Review 3 of line DBID hr-2a (L1): only letters that are another sequence's (a holder whose
-// record the writers write) may end before the HSP's subject range; their rows end in gaps. For a
-// subject's own letters that range is an error, as before hr-2.
+// A subject's own letters hold the HSP's subject range: letters that end before it are an error.
 #[test]
-fn a_subject_range_past_the_letters_is_an_error_unless_held() {
+fn a_subject_range_past_the_letters_is_an_error() {
     let query = record(b"AACCGGTT");
-    let holder = record(b"CCG");
+    let subject = record(b"CCG");
     let hsp = hsp(1, (2, 7), (0, 5), Some(vec![GapEditOp::Sub(5)]));
-    let letters = |from: usize, to: usize| holder.seq()[from..to].to_ascii_uppercase();
-    let rows = |held| {
-        displayed_rows(
-            &hsp,
-            whole(query.seq()),
-            (holder.seq().len(), held),
-            letters,
-        )
-    };
-    assert!(rows(false).is_err());
-    let (q, s) = rows(true).unwrap();
-    assert_eq!((q.as_slice(), s.as_slice()), (&b"CCGGT"[..], &b"CCG--"[..]));
-    // The subject's row reads past the holder's end (`PastEnd`).
-    assert_eq!(
-        PastEnd::of(&hsp, whole(query.seq()), holder.seq().len()),
-        PastEnd {
-            query: false,
-            subject: true
-        }
-    );
+    let letters = |from: usize, to: usize| subject.seq()[from..to].to_ascii_uppercase();
+    assert!(displayed_rows(&hsp, whole(query.seq()), subject.seq().len(), letters).is_err());
 }
 
 #[test]
@@ -358,50 +310,9 @@ fn masked_positions_are_lowercase_in_the_row_direction() {
         &mut masks,
         loc_row(&row, &ColumnRuns::new(), (10, 7)),
         &shown,
-        crate::report::query_anchored::NO_ROW,
     );
     masks.lower_row(1, &mut row);
     assert_eq!(row, b"Ac-gT");
-}
-
-// Line RG-KB item dbsm (NCBI 2.17.0, `-db_soft_mask` with `-html`): a found query's row shows `-`
-// past the found letters' end at positions that the Seq-align's row holds (`found_rows_into`).
-// `x_FillLocList` places a mask there on those `-` (`loc_row`: the HSP's range, the edit
-// script's residues), where the rows' letters alone (the old range) gave none, and runs a mask
-// that straddles the letters' end through them, where they closed it at the last letter.
-#[test]
-fn a_mask_past_a_found_row_lies_on_its_gap_characters() {
-    let row = b"CCG--";
-    let found = hsp(1, (0, 5), (0, 5), None);
-    let past_end = PastEnd {
-        query: false,
-        subject: true,
-    };
-    let (query_stored, subject_stored) =
-        shown_rows_gaps(&found, b"CCGTA", row, past_end, (false, false));
-    let columns_of = |runs: &ColumnRuns| runs.columns().collect::<Vec<_>>();
-    assert_eq!(
-        (columns_of(&query_stored), columns_of(&subject_stored)),
-        (vec![], vec![3, 4])
-    );
-    // A row that its builder read within its letters is not scanned.
-    let (unscanned_query, unscanned_subject) =
-        shown_rows_gaps(&found, b"CCGTA", row, PastEnd::default(), (false, false));
-    assert!(unscanned_query.is_empty() && unscanned_subject.is_empty());
-    let columns = |mask: (usize, usize)| {
-        let mut masks = crate::report::query_anchored::HspMasks::default();
-        set_subject_row_masks(
-            &mut masks,
-            loc_row(row, &subject_stored, (1, 5)),
-            &subject_mask_seek([mask].into_iter()),
-            crate::report::query_anchored::NO_ROW,
-        );
-        masks.row(1).map(|(list, _)| list.to_vec())
-    };
-    // Positions 4 and 5 (0-based 3..5) lie past the letters: the columns of their `-`.
-    assert_eq!(columns((3, 5)), Some(vec![(3, 4, 0)]));
-    // Positions 2-4 straddle the letters' end: through the first `-`.
-    assert_eq!(columns((1, 4)), Some(vec![(1, 3, 0)]));
 }
 
 // The rows of a minus-strand HSP are reversed (`displayed_rows_into`), so the segments of its
@@ -416,12 +327,7 @@ fn a_minus_strand_rows_residue_gaps_follow_the_reversed_edit_script() {
         (0, 5),
         Some(vec![GapEditOp::Sub(3), GapEditOp::Del(2)]),
     );
-    let past_end = PastEnd {
-        query: true,
-        subject: true,
-    };
-    let (query_stored, subject_stored) =
-        shown_rows_gaps(&minus, b"--CG-", b"TTG--", past_end, (false, false));
+    let (query_stored, subject_stored) = shown_rows_gaps(&minus, b"--CG-", b"TTG--", true, true);
     assert_eq!(
         (
             query_stored.columns().collect::<Vec<_>>(),
@@ -435,7 +341,7 @@ fn a_minus_strand_rows_residue_gaps_follow_the_reversed_edit_script() {
 // shows `-` inside the subject's range (`NCBI4NA_TO_IUPACNA`), in a column where the query has a
 // gap (BLASTNA scores the gap residue i32::MIN/2 against a letter). The Seq-align holds it as a
 // residue of the subject row, as `x_FillLocList`'s map counts it, though the builder read the row
-// within its letters (`PastEnd` false): the row is scanned because its letters can hold `-`
+// within its letters: the row is scanned because its letters can hold `-`
 // (`SubjectLetters::gap_letters`), so a mask past it lies on the residues' columns, where the edit
 // script alone would close it one column left.
 #[test]
@@ -475,24 +381,24 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
     displayed_rows_into(
         &found,
         whole(b"ACGTACGT"),
-        (subjects.len(0), subjects.held(0)),
+        subjects.len(0),
         |from, to| subjects.upper_letters(0, from, to),
         &mut query_row,
         &mut subject_row,
     )
     .unwrap();
-    let past_end = PastEnd::of(&found, whole(b"ACGTACGT"), subjects.len(0));
+    assert!(!query_past_end(&found, whole(b"ACGTACGT")));
     assert_eq!(
-        (query_row.as_slice(), subject_row.as_slice(), past_end),
-        (&b"ACGT-ACG"[..], &letters[..], PastEnd::default())
+        (query_row.as_slice(), subject_row.as_slice()),
+        (&b"ACGT-ACG"[..], &letters[..])
     );
     // The flag that `Rows::list` passes for the HSP (`subject_row_gap_letters`).
     let (query_stored, subject_stored) = shown_rows_gaps(
         &found,
         &query_row,
         &subject_row,
-        past_end,
-        (false, subject_row_gap_letters(&found, &subjects)),
+        false,
+        subject_row_gap_letters(&found, &subjects),
     );
     assert!(query_stored.is_empty());
     assert_eq!(subject_stored.columns().collect::<Vec<_>>(), vec![4]);
@@ -502,15 +408,13 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
             &mut masks,
             loc_row(&subject_row, stored, (1, 8)),
             &subject_mask_seek([(5, 8)].into_iter()),
-            crate::report::query_anchored::NO_ROW,
         );
         masks.row(1).map(|(list, _)| list.to_vec())
     };
     // Positions 6-8 (0-based 5..8) after the `-` residue at position 5: columns 5-7.
     assert_eq!(columns(&subject_stored), Some(vec![(5, 7, 0)]));
     // Taken for a gap (the row not scanned), the `-` shifts them one column left.
-    let (_, unscanned) =
-        shown_rows_gaps(&found, &query_row, &subject_row, past_end, (false, false));
+    let (_, unscanned) = shown_rows_gaps(&found, &query_row, &subject_row, false, false);
     assert!(unscanned.is_empty());
     assert_eq!(columns(&unscanned), Some(vec![(6, 7, 0)]));
 }
@@ -524,10 +428,9 @@ fn a_callers_query_gap_character_is_a_residue_of_its_row() {
     let plus = hsp(1, (0, 8), (0, 7), Some(ops));
     assert!(query_row_gap_letters(&plus, whole(letters)));
     assert!(!query_row_gap_letters(&plus, whole(b"ACGTAACG")));
-    let gap_letters = (query_row_gap_letters(&plus, whole(letters)), false);
-    let rows = (&letters[..], &b"ACGT-ACG"[..]);
+    let scanned = query_row_gap_letters(&plus, whole(letters));
     let (query_stored, subject_stored) =
-        shown_rows_gaps(&plus, rows.0, rows.1, PastEnd::default(), gap_letters);
+        shown_rows_gaps(&plus, letters, b"ACGT-ACG", scanned, false);
     assert_eq!(query_stored.columns().collect::<Vec<_>>(), vec![4]);
     assert!(subject_stored.is_empty());
     // Only the HSP's letters count, on the minus strand from the record's end: its context offsets
@@ -582,38 +485,46 @@ fn an_all_n_query_has_no_ungapped_block() {
     assert!((acgt.lambda - 0.634).abs() < 5e-4);
 }
 
-// Line RG item X7-2b: the rows of a reported sequence whose Bioseq NCBI's scope finds as a query
-// read that query's letters in the sequence's place (`found_rows_into`): to their end, then gaps
-// (a found query shorter than the sequence), and on the minus strand the rows of those letters
-// reverse-complemented, as for a holder's.
+// A mask lies on its own sequence's row, whatever ids the two have (`PD-LOSAT-NCBI-DEFECTS`): NCBI's
+// `x_FillLocList` places a mask that misses its own row at the other row's columns where the two
+// ids match (showalign.cpp:4299-4326). Here the query and the subject have one id; each has a mask
+// outside its own row whose positions the other row holds, and one that its own row holds.
 #[test]
-fn found_rows_read_the_found_query_letters() {
-    use crate::blastinput::seq_range::QueryInput;
-    let searched = vec![record(b"AACCGGTT")];
-    let input = QueryInput::whole(&searched);
-    let queries = QueryRecords::new(&searched, &input, &[], 0);
-    let (mut q, mut s) = (b"stale".to_vec(), b"stale".to_vec());
-    // The reported subject offsets are those `adjust_blastn_offsets` makes from the searched ones
-    // (a subject searched whole): `subject_record_shift` reads them.
-    let mut plus = hsp(1, (2, 7), (0, 5), Some(vec![GapEditOp::Sub(5)]));
-    (plus.s_start, plus.s_end) = (1, 5);
-    found_rows_into(&plus, queries, b"CCG", &mut q, &mut s).unwrap();
-    assert_eq!((q.as_slice(), s.as_slice()), (&b"CCGGT"[..], &b"CCG--"[..]));
-    let mut minus = hsp(
-        -1,
-        (1, 6),
-        (0, 4),
-        Some(vec![GapEditOp::Ins(1), GapEditOp::Sub(4)]),
+fn masks_of_a_query_and_a_subject_of_one_id_lie_on_their_own_rows() {
+    let letters = b"ACGTACGTTGCAACGTTGCA";
+    let queries = [FastaRecord::new("one", b"one", letters)];
+    let subjects = [FastaRecord::new("one", b"one", letters)];
+    let mut row = hsp(1, (0, 10), (8, 18), None);
+    row.query_length = 20;
+    (row.q_start, row.q_end, row.s_start, row.s_end) = (1, 10, 9, 18);
+    let mut list = BlastnHitList::new(1);
+    list.hsplist_array.push(BlastnHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![row],
+        best_evalue: 0.0,
+    });
+    list.hsplist_count = 1;
+    // Of the query's row (positions 0 to 9) and the subject's (8 to 17): the query's 4-6 and
+    // 12-15, the subject's 2-5 and 10-12.
+    let query_masks = [vec![MaskedInterval::new(4, 6), MaskedInterval::new(12, 15)]];
+    let subject_masks = [vec![MaskedInterval::new(2, 5), MaskedInterval::new(10, 12)]];
+    let placements = crate::blastinput::seq_range::Placements::default();
+    let input = crate::blastinput::seq_range::QueryInput::whole(&queries);
+    let rows = Rows::new(
+        QueryRecords::new(&queries, &input, &queries, 0),
+        SubjectLetters::new(&subjects, None),
+        &DisplayMasks {
+            query: &query_masks,
+            query_offsets: &placements,
+            subject: Some(&subject_masks),
+            database: None,
+        },
+        false,
     );
-    (minus.s_start, minus.s_end) = (4, 1);
-    let found = b"CCGGT";
-    found_rows_into(&minus, queries, found, &mut q, &mut s).unwrap();
-    let held = displayed_rows(
-        &minus,
-        whole(searched[0].seq()),
-        (found.len(), true),
-        |from, to| found[from..to].to_vec(),
-    )
-    .unwrap();
-    assert_eq!((q, s), held);
+    let hits = pairwise_hits(&[Some(list)], &rows, None, None).unwrap();
+    assert_eq!(
+        (hits[0].query_seq.as_deref(), hits[0].subject_seq.as_deref()),
+        (Some("ACGTacGTTG"), Some("TGcaACGTTG"))
+    );
 }

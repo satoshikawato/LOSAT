@@ -204,8 +204,8 @@ impl BlastnOutputFormat {
         }
     }
 
-    /// What the report shows of a reported sequence that NCBI's scope finds as a query
-    /// (`report::query_bioseq::FoundWriter`, line RG item X7).
+    /// The format as `report::query_bioseq` names the writers, by what they read of a sequence
+    /// (`reads_aligned_rows` of the run: whether a report reads the aligned strings).
     pub(crate) fn found_writer(self) -> crate::report::query_bioseq::FoundWriter<'static> {
         use crate::report::query_bioseq::FoundWriter;
         match self {
@@ -222,8 +222,8 @@ impl BlastnOutputFormat {
             BlastnOutputFormat::Xml2(_) => FoundWriter::Structured,
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:90-96
             // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
-            // The scope's Bioseq of the subject gives `@SQ LN:` (`SR`) or the target's trailing
-            // hard clip and, with `SQ`, SEQ's letters (without `SR`).
+            // The subject gives `@SQ LN:` (`SR`) or the target's trailing hard clip and, with
+            // `SQ`, SEQ's letters (without `SR`).
             BlastnOutputFormat::Sam(spec) => FoundWriter::Sam {
                 target_letters: spec.sequence && !spec.subject_as_reference,
             },

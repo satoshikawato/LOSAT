@@ -833,41 +833,15 @@ impl BlastnDatabase {
         self.db.oid_map()
     }
 
-    /// The length in bases of each of the database sequences `ordinals` (outfmt 17: the
-    /// Bioseq's length for `@SQ` and the clips of a record), from the index and the last byte
-    /// of each sequence's packed bases; no letters are read.
-    pub(super) fn sam_lengths(&self, ordinals: &[u32]) -> Result<Vec<usize>> {
+    /// The length in bases of each of the database sequences `ordinals` (the tabular `slen`; for
+    /// outfmt 17 `@SQ` and the clips of a record), from the index and the last byte of each
+    /// sequence's packed bases; no letters are read.
+    pub(super) fn nucleotide_lengths(&self, ordinals: &[u32]) -> Result<Vec<usize>> {
         ordinals
             .iter()
             .map(|&ordinal| {
                 self.db
                     .nucleotide_length(ordinal)
-                    .map_err(|error| database_error(error, self.program))
-            })
-            .collect()
-    }
-
-    /// The tabular `slen` of the reported sequences `ordinals` by rank: the length of the Bioseq
-    /// whose record the rank's row writes (`parsed[rank]`, the holder's where the record writers
-    /// write another sequence's record for it, `report::shown_bioseq`), else of the sequence.
-    pub(super) fn tabular_lengths(
-        &self,
-        ordinals: &[u32],
-        parsed: &[Option<Arc<ParsedSubject>>],
-    ) -> Result<Vec<usize>> {
-        let read = |rank: usize, ordinal: u32| {
-            parsed
-                .get(rank)
-                .and_then(Option::as_deref)
-                .and_then(ParsedSubject::database_sequence)
-                .map_or(ordinal, |sequence| sequence.ordinal())
-        };
-        ordinals
-            .iter()
-            .enumerate()
-            .map(|(rank, &ordinal)| {
-                self.db
-                    .nucleotide_length(read(rank, ordinal))
                     .map_err(|error| database_error(error, self.program))
             })
             .collect()
@@ -3269,8 +3243,8 @@ fn check_overruns_read(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:677-687
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:946-956
-/// The subjects whose bases the reports read through NCBI's data loader (`check_overruns_read`,
-/// and `shared::check_holder_read` of their holders), as `hit_lists` names them, with the parts
+/// The subjects whose bases the reports read through NCBI's data loader (`check_overruns_read`),
+/// as `hit_lists` names them, with the parts
 /// that each of their lists reads (`shared::LoadedParts`): of the queries whose batch prefetches
 /// (`BatchPrefetch::prefetches`), each HSP's subject range, flipped on the query's minus strand
 /// (whose Seq-align has the query row on the minus strand and the subject row on the plus

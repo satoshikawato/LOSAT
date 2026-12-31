@@ -3,18 +3,14 @@
 //! `db.bxfast.abr.6` of `db_search_manifest/blastx.tsv`, the same search with `-query`.
 
 use std::io::Write;
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+use crate::support::{crate_dir, losat};
 
 fn run_with_stdin(args: &[&str], stdin: &[u8]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(root())
+    let mut child = losat()
+        .current_dir(crate_dir())
         .args(args)
-        .env_remove("BLASTDB")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -48,9 +44,9 @@ const ABRICATE: &[&str] = &[
 
 #[test]
 fn abricate_protein_database_call_with_the_query_on_stdin() {
-    let query = std::fs::read(root().join("tests/db_search/bslice_q.fna")).unwrap();
+    let query = std::fs::read(crate_dir().join("tests/db_search/bslice_q.fna")).unwrap();
     let expected =
-        std::fs::read(root().join("tests/fixtures/db_search/db.bxfast.abr.6.out")).unwrap();
+        std::fs::read(crate_dir().join("tests/fixtures/db_search/db.bxfast.abr.6.out")).unwrap();
     assert!(!expected.is_empty(), "the search has hits");
     let omitted = run_with_stdin(ABRICATE, &query);
     let mut args = ABRICATE.to_vec();
@@ -84,7 +80,7 @@ fn an_empty_pipe_is_no_query_and_no_warning() {
 // replaces too: tests/export_search_strategy.rs).
 #[test]
 fn formats_that_read_the_query_twice_take_standard_input() {
-    let query = std::fs::read(root().join("tests/db_search/bslice_q.fna")).unwrap();
+    let query = std::fs::read(crate_dir().join("tests/db_search/bslice_q.fna")).unwrap();
     for format in ["5", "15", "16"] {
         let args = |query: &'static str| {
             vec![
@@ -144,7 +140,7 @@ fn formats_that_read_the_query_twice_take_standard_input() {
 fn a_subject_on_standard_input_reads_as_ncbis_cin() {
     const QUERY: &str = "tests/fixtures/fasta_input/base.q.nuc.fa";
     const SUBJECT: &str = "tests/fixtures/fasta_input/base.s.prot.faa";
-    let subject = std::fs::read(root().join(SUBJECT)).unwrap();
+    let subject = std::fs::read(crate_dir().join(SUBJECT)).unwrap();
     let named = run_with_stdin(
         &[
             "blastx", "-query", QUERY, "-subject", SUBJECT, "-outfmt", "6",
@@ -163,11 +159,11 @@ fn a_subject_on_standard_input_reads_as_ncbis_cin() {
     );
     assert_eq!((piped.stdout, piped.stderr), (named.stdout, named.stderr));
     // Both from standard input, a regular file there: the subjects take all of it.
-    let both = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(root())
+    let both = losat()
+        .current_dir(crate_dir())
         .args(["blastx", "-query", "-", "-subject", "-", "-outfmt", "7"])
         .stdin(Stdio::from(
-            std::fs::File::open(root().join(SUBJECT)).unwrap(),
+            std::fs::File::open(crate_dir().join(SUBJECT)).unwrap(),
         ))
         .output()
         .unwrap();

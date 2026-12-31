@@ -1,6 +1,6 @@
 //! No NCBI counterpart: one distance of the megablast greedy alignment (`x_greedy_row`) in two
-//! passes per block of the band instead of three, for x86-64 CPUs with AVX2/BMI/LZCNT
-//! (`LOSAT_X_GREEDYROWFUSE`; `=0` runs `x_greedy_row_avx2`, the three passes).
+//! passes per block of the band instead of three (`LOSAT_X_GREEDYROWFUSE`; `=0` runs the three
+//! passes, `x_greedy_row_any` or its AVX2 build).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537-553,571-614
 //!
@@ -9,9 +9,10 @@
 //! stores it in an array that pass 3 reads in the order of the diagonals. Here pass 1 also stores
 //! the two load offsets of each diagonal and whether they lie inside both sequences, and the
 //! eight-byte comparison runs as scalar code inside the pass 3 loop, for the surviving diagonals
-//! only. The vector form spent most of its time moving lanes between vector and general registers
-//! (line F s5, probe P6: kernel 17.5 -> 12.3 cycles per cell of the band; the measurements are in
-//! the `LOSAT_X_GREEDYROWFUSE` entry of `docs/agents/diagnostics.md`).
+//! only. In the AVX2 build the vector form spent most of its time moving lanes between vector and
+//! general registers (line F s5, probe P6: kernel 17.5 -> 12.3 cycles per cell of the band); for
+//! the other builds only whole searches were timed. The measurements are in the
+//! `LOSAT_X_GREEDYROWFUSE` entry of `docs/agents/diagnostics.md`.
 //!
 //! Why the result is the same. Pass 3 is the pass 3 of `x_greedy_row_impl` statement by
 //! statement: the same cells written with the same values in increasing `k`, the same
@@ -42,9 +43,9 @@
 //!
 //! So both forms hand pass 3 the same slide length (or -1) for every surviving diagonal, and pass
 //! 3 does the same with it. A dropped diagonal (`start < 0`) never reads the slide length in
-//! either form. The unit tests below compare this function with `x_greedy_row_avx2` and with the
-//! plain build on single distances (every cell of the row, the state, the return value) and on
-//! whole traceback alignments (rows, `max_score`, edit script, seed, lengths, return value).
+//! either form. The unit tests below compare the two forms, in every build the CPU runs, on single
+//! distances (every cell of the row, the state, the return value) and on whole traceback
+//! alignments (rows, `max_score`, edit script, seed, lengths, return value).
 
 #![allow(clippy::too_many_arguments)]
 
@@ -281,11 +282,11 @@ unsafe fn x_greedy_row_fused<const REVERSE: bool>(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
-/// `x_greedy_row_fused` for the C `reverse` argument, compiled for AVX2/BMI (`tzcnt` / `lzcnt`).
+/// `x_greedy_row_fused` for the C `reverse` argument.
 ///
-/// SAFETY: as `x_greedy_row_avx2` (the CPU must support the features).
-#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
-pub(super) unsafe fn x_greedy_row_fused_avx2(
+/// SAFETY: as `x_greedy_row_fused`.
+#[inline(always)]
+pub(super) unsafe fn x_greedy_row_fused_any(
     reverse: bool,
     seq1: *const u8,
     seq2: *const u8,
@@ -325,6 +326,40 @@ pub(super) unsafe fn x_greedy_row_fused_avx2(
             st,
         )
     }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
+/// `x_greedy_row_fused_any` compiled for AVX2/BMI (`tzcnt` / `lzcnt`).
+///
+/// SAFETY: as `x_greedy_row_avx2` (the CPU must support the features).
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
+pub(super) unsafe fn x_greedy_row_fused_avx2(
+    reverse: bool,
+    seq1: *const u8,
+    seq2: *const u8,
+    len1: i32,
+    len2: i32,
+    previous: &[i32],
+    current: &mut [i32],
+    tmp_diag_lower: i32,
+    diag_origin: i32,
+    xdrop_score: i32,
+    st: &mut XGreedyRowState,
+) -> bool {
+    x_greedy_row_fused_any(
+        reverse,
+        seq1,
+        seq2,
+        len1,
+        len2,
+        previous,
+        current,
+        tmp_diag_lower,
+        diag_origin,
+        xdrop_score,
+        st,
+    )
 }
 
 #[cfg(test)]

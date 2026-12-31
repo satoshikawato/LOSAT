@@ -2,55 +2,33 @@
 //! hold. The searches and NCBI's errors are fixture rows (`db_search_manifest`, prefix
 //! `db.tbn.inpssm.`, frozen from NCBI BLAST+ 2.17.0).
 
+#[cfg(target_os = "linux")]
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-mod temp_support;
+use crate::support::{crate_dir, fixture, LosatCommand, Run};
+#[cfg(target_os = "linux")]
+use crate::support::{scratch, temp::expected_losat_bytes};
 
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
-
-/// `losat tblastn -db tests/db_search/tslice -outfmt 6 -num_threads 1 <args>` from `LOSAT/`, without
-/// the variables that change a search.
-fn tblastn(args: &[&str], stdin: Stdio) -> std::process::Output {
+/// `losat tblastn -db tests/db_search/tslice -outfmt 6 -num_threads 1 <args>` from `LOSAT/`.
+fn tblastn(args: &[&str], stdin: Stdio) -> Run {
     tblastn_on(&["-db", "tests/db_search/tslice"], "1", args, stdin)
 }
 
-/// `losat tblastn <subjects> -outfmt 6 -num_threads <threads> <args>` from `LOSAT/`, without the
-/// variables that change a search.
-fn tblastn_on(
-    subjects: &[&str],
-    threads: &str,
-    args: &[&str],
-    stdin: Stdio,
-) -> std::process::Output {
+/// `losat tblastn <subjects> -outfmt 6 -num_threads <threads> <args>` from `LOSAT/`.
+fn tblastn_on(subjects: &[&str], threads: &str, args: &[&str], stdin: Stdio) -> Run {
     losat_tblastn()
         .args(subjects)
         .args(["-outfmt", "6", "-num_threads", threads])
         .args(args)
         .stdin(stdin)
-        .output()
-        .expect("run LOSAT CLI")
+        .run()
 }
 
-/// `losat tblastn` from `LOSAT/`, without the variables that change a search.
+/// `losat tblastn` from `LOSAT/`.
 fn losat_tblastn() -> Command {
-    let mut command = Command::new(BIN);
-    command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .arg("tblastn");
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || name == "LOSAT_TIMING"
-            || name.starts_with("NCBI")
-            || name.starts_with("BLAST")
-            || matches!(
-                name.as_str(),
-                "BATCH_SIZE" | "BL2SEQ_LEGACY" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT" | "OLD_FSC"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
+    let mut command = crate::support::losat();
+    command.current_dir(crate_dir()).arg("tblastn");
     command
 }
 
@@ -59,8 +37,7 @@ fn losat_tblastn() -> Command {
 // `-in_pssm -` reads the PSSM from the standard input, and the default `-query -` is not read.
 #[test]
 fn in_pssm_dash_reads_the_standard_input() {
-    let pssm =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search/db.ps.asn.rnd.6.asn");
+    let pssm = fixture("db_search").join("db.ps.asn.rnd.6.asn");
     let named = tblastn(
         &["-in_pssm", pssm.to_str().unwrap(), "-evalue", "1000"],
         Stdio::null(),
@@ -69,17 +46,17 @@ fn in_pssm_dash_reads_the_standard_input() {
         &["-in_pssm", "-", "-evalue", "1000"],
         std::fs::File::open(&pssm).unwrap().into(),
     );
-    assert_eq!(named.status.code(), Some(0), "{named:?}");
+    assert_eq!(named.code, Some(0), "{named:?}");
     assert!(!named.stdout.is_empty());
     assert_eq!(
-        (piped.status.code(), &piped.stdout, &piped.stderr),
-        (named.status.code(), &named.stdout, &named.stderr)
+        (piped.code, &piped.stdout, &piped.stderr),
+        (named.code, &named.stdout, &named.stderr)
     );
     let empty = tblastn(&["-in_pssm", "-"], Stdio::null());
-    assert_eq!(empty.status.code(), Some(1));
+    assert_eq!(empty.code, Some(1));
     assert_eq!(
         empty.stderr,
-        b"LOSAT query/options error: Unsupported format for PSSM\nPlease refer to the LOSAT user manual.\n"
+        "LOSAT query/options error: Unsupported format for PSSM\nPlease refer to the LOSAT user manual.\n"
     );
 }
 
@@ -90,8 +67,7 @@ fn in_pssm_dash_reads_the_standard_input() {
 // PD-LOSAT-CLI-NONSEARCH-DIFFERENCES). A fixture row cannot hold it: its runner sets `-num_threads`.
 #[test]
 fn mt_mode_1_with_threads_and_a_database_is_refused() {
-    let pssm =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search/db.ps.asn.rnd.6.asn");
+    let pssm = fixture("db_search").join("db.ps.asn.rnd.6.asn");
     let pssm = pssm.to_str().unwrap();
     let db = ["-db", "tests/db_search/tslice"];
     let refused = tblastn_on(
@@ -100,26 +76,24 @@ fn mt_mode_1_with_threads_and_a_database_is_refused() {
         &["-in_pssm", pssm, "-mt_mode", "1"],
         Stdio::null(),
     );
-    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert_eq!(refused.code, Some(1), "{refused:?}");
     assert!(refused.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&refused.stderr)
+    assert!(refused
+        .stderr
         .contains("-mt_mode 1 with -num_threads above 1, -db and -in_pssm, with which"));
     let args = ["-in_pssm", pssm, "-evalue", "1000"];
     let one = tblastn_on(&db, "1", &args, Stdio::null());
     let mut mt1 = args.to_vec();
     mt1.extend(["-mt_mode", "1"]);
     let one_mt1 = tblastn_on(&db, "1", &mt1, Stdio::null());
-    assert_eq!(one.status.code(), Some(0));
-    assert_eq!(
-        (&one_mt1.stdout, one_mt1.status.code()),
-        (&one.stdout, Some(0))
-    );
+    assert_eq!(one.code, Some(0));
+    assert_eq!((&one_mt1.stdout, one_mt1.code), (&one.stdout, Some(0)));
     let subject = ["-subject", "tests/db_search/tslice.fna"];
     let subject_one = tblastn_on(&subject, "1", &args, Stdio::null());
     let subject_mt1 = tblastn_on(&subject, "2", &mt1, Stdio::null());
-    assert_eq!(subject_one.status.code(), Some(0));
+    assert_eq!(subject_one.code, Some(0));
     assert_eq!(
-        (&subject_mt1.stdout, subject_mt1.status.code()),
+        (&subject_mt1.stdout, subject_mt1.code),
         (&subject_one.stdout, Some(0))
     );
 }
@@ -127,12 +101,7 @@ fn mt_mode_1_with_threads_and_a_database_is_refused() {
 /// NCBI 2.17.0's frozen file `name` (tests/fixtures/db_search), as NCBI wrote it.
 #[cfg(target_os = "linux")]
 fn ncbi_file(name: &str) -> Vec<u8> {
-    std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search")
-            .join(name),
-    )
-    .unwrap()
+    std::fs::read(fixture("db_search").join(name)).unwrap()
 }
 
 // NCBI 2.17.0 (probes t.file, t.full, t.full11 of I-D48s2, t.file11 of I-D48t2, line WQA D48,
@@ -147,7 +116,7 @@ fn ncbi_file(name: &str) -> Vec<u8> {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_search() {
-    let dir = temp_support::unique_dir("losat_tblastn_in_pssm_strat_unwound");
+    let dir = scratch("losat_tblastn_in_pssm_strat_unwound");
     let file = dir.join("s.asn");
     let target = file.to_str().unwrap();
     let rows: [(&str, &[&str], &str, &str); 4] = [
@@ -183,22 +152,21 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_search() 
             .args(["-in_pssm", "tests/fixtures/pssm/ps9_xml_dl_ovf.xml"])
             .args(["-num_threads", "1", "-export_search_strategy", target])
             .args(args)
-            .output()
-            .expect("run LOSAT CLI");
+            .run();
         assert_eq!(
-            output.status.code(),
+            output.code,
             Some(255),
             "{target} {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+            output.stderr
         );
         assert_eq!(
             output.stdout,
-            temp_support::expected_losat_bytes(ncbi_file(out)),
+            expected_losat_bytes(ncbi_file(out)),
             "{target} {args:?}"
         );
         assert_eq!(
-            output.stderr,
-            temp_support::expected_losat_bytes(ncbi_file(err)),
+            output.stderr.as_bytes(),
+            expected_losat_bytes(ncbi_file(err)),
             "{target} {args:?}"
         );
         if target != "/dev/full" {
@@ -220,31 +188,30 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_search() 
         losat_tblastn()
             .args(["-db", "tests/db_search/tslice", "-in_pssm", pssm])
             .args(["-num_threads", "1", "-export_search_strategy", target])
-            .output()
-            .expect("run LOSAT CLI")
+            .run()
     };
     let output = unscaled("tests/fixtures/pssm/ps9_xml_dl_ovf_unscaled.xml");
-    assert_eq!(output.status.code(), Some(255));
+    assert_eq!(output.code, Some(255));
     assert_eq!(
         output.stdout,
-        temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out"))
+        expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out"))
     );
     assert_eq!(
-        output.stderr,
-        temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.err"))
+        output.stderr.as_bytes(),
+        expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.err"))
     );
     assert_eq!(
         std::fs::read(&file).unwrap(),
         ncbi_file("db.xml.ps.dl_ovf.strat.asn")
     );
     let output = unscaled("tests/fixtures/pssm/ps9_xml_dl_id7_unscaled.xml");
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.code, Some(1));
     assert_eq!(
         output.stdout,
-        temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out"))
+        expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out"))
     );
     assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
+        output.stderr,
         "Error: a PSSM of frequency ratios from which NCBI's PSSM engine makes no scaled scores (NCBI BLAST+ 2.17.0 does not finish or stops with an error) is not supported by LOSAT's TBLASTN\n"
     );
     assert_eq!(
@@ -259,12 +226,7 @@ fn a_strategy_request_unwound_by_a_failed_read_ends_the_run_before_the_search() 
 /// the same helper).
 #[cfg(target_os = "linux")]
 fn pssm_variant(dir: &Path, name: &str, base: &str, edits: &[(&str, &str)]) -> std::path::PathBuf {
-    let mut text = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/pssm")
-            .join(base),
-    )
-    .unwrap();
+    let mut text = std::fs::read_to_string(fixture("pssm").join(base)).unwrap();
     for (from, to) in edits {
         assert_eq!(text.matches(from).count(), 1, "{base}: {from}");
         text = text.replace(from, to);
@@ -326,7 +288,7 @@ mod b2 {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_refused_or_nucleotide_pssm_query_ends_where_ncbis_request_or_set_up_stops() {
-    let dir = temp_support::unique_dir("losat_tblastn_in_pssm_b2");
+    let dir = scratch("losat_tblastn_in_pssm_b2");
     let file = dir.join("s.asn");
     let inputs = dir.join("in");
     let rows: [(&str, &str, &[(&str, &str)], i32, &str, &str); 6] = [
@@ -387,22 +349,16 @@ fn a_refused_or_nucleotide_pssm_query_ends_where_ncbis_request_or_set_up_stops()
             .args(["-in_pssm", input.to_str().unwrap()])
             .args(["-num_threads", "1", "-export_search_strategy"])
             .arg(&file)
-            .output()
-            .expect("run LOSAT CLI");
-        assert_eq!(
-            output.status.code(),
-            Some(status),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .run();
+        assert_eq!(output.code, Some(status), "{name}: {}", output.stderr);
         assert_eq!(
             output.stdout,
-            temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out")),
+            expected_losat_bytes(ncbi_file("db.xml.tbn.dl_ovf.strat.out")),
             "{name}"
         );
         assert_eq!(
-            output.stderr,
-            temp_support::expected_losat_bytes(ncbi_file(err)),
+            output.stderr.as_bytes(),
+            expected_losat_bytes(ncbi_file(err)),
             "{name}"
         );
         assert_eq!(std::fs::read(&file).unwrap(), ncbi_file(request), "{name}");
@@ -418,7 +374,7 @@ fn a_refused_or_nucleotide_pssm_query_ends_where_ncbis_request_or_set_up_stops()
 #[cfg(target_os = "linux")]
 #[test]
 fn a_query_definition_named_after_its_feature_comes_after_the_request() {
-    let dir = temp_support::unique_dir("losat_tblastn_in_pssm_annot_twin");
+    let dir = scratch("losat_tblastn_in_pssm_annot_twin");
     let file = dir.join("s.asn");
     let input = pssm_variant(
         &dir.join("in"),
@@ -432,19 +388,13 @@ fn a_query_definition_named_after_its_feature_comes_after_the_request() {
         .args(["-num_threads", "1", "-outfmt", "5"])
         .arg("-export_search_strategy")
         .arg(&file)
-        .output()
-        .expect("run LOSAT CLI");
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .run();
+    assert_eq!(output.code, Some(0), "{}", output.stderr);
     assert_eq!(
         output.stdout,
-        temp_support::expected_losat_bytes(ncbi_file("db.xml.tbn.w6b1_annot_twin.out"))
+        expected_losat_bytes(ncbi_file("db.xml.tbn.w6b1_annot_twin.out"))
     );
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.stderr, "");
     assert_eq!(
         std::fs::read(&file).unwrap(),
         ncbi_file("db.xml.tbn.w6b1_annot_twin.strat.asn")

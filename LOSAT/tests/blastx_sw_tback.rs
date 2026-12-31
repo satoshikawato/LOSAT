@@ -22,51 +22,18 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779
 //! NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1465-1474
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn input(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join(name)
-}
-
-struct Run {
-    stdout: String,
-    stderr: String,
-    code: Option<i32>,
-}
+use crate::support::{crate_dir, losat, test_file, LosatCommand, Run};
 
 /// `losat blastx ARGS -num_threads THREADS` with `env` as the only variables that choose a code
 /// path or NCBI's batches.
 fn blastx(args: &[&str], threads: usize, env: &[(&str, &str)]) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        // `LOSAT_BLASTX_WORKER_LOG` is the log file of the build with `--all-features` (its worker
-        // probe), not a code path.
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .envs(env.iter().copied())
+    losat()
+        .current_dir(crate_dir())
+        .vars(env)
         .arg("blastx")
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    Run {
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+        .threads(threads)
+        .run()
 }
 
 /// `blastx -query QUERY -subject SUBJECT -searchsp 1000 -evalue 1e4 -sum_stats false
@@ -78,7 +45,7 @@ fn sw_search(
     threads: usize,
     env: &[(&str, &str)],
 ) -> Run {
-    let (query, subject) = (input(query), input(subject));
+    let (query, subject) = (test_file(query), test_file(subject));
     blastx(
         &[
             "-query",
@@ -124,7 +91,7 @@ fn a_failed_only_match_fails_the_batch() {
         for outfmt in ["6", "7"] {
             let run = sw_search("fasta/x4b2/w.fna", OK_FAIL, outfmt, threads, &[]);
             assert_eq!(run.code, Some(3), "n{threads} {outfmt}: {}", run.stderr);
-            assert_eq!(run.stdout, "", "n{threads} {outfmt}");
+            assert_eq!(run.text(), "", "n{threads} {outfmt}");
             assert_eq!(run.stderr, TRACEBACK_FAILED, "n{threads} {outfmt}");
         }
         // The batch's first query has no hit, tks_W is its second: the same failure.
@@ -147,16 +114,16 @@ fn a_failed_last_match_after_a_kept_first_query_is_refused() {
             assert!(run.stderr.contains(NCBI_CRASHES), "{}", run.stderr);
             if outfmt == "0" {
                 assert!(
-                    run.stdout.starts_with(concat!(
+                    run.text().starts_with(concat!(
                         "BLASTX (LOSAT ",
                         env!("CARGO_PKG_VERSION"),
                         ")"
                     )),
                     "n{threads}"
                 );
-                assert!(!run.stdout.contains("Query="), "n{threads}");
+                assert!(!run.text().contains("Query="), "n{threads}");
             } else {
-                assert_eq!(run.stdout, "", "n{threads}");
+                assert_eq!(run.text(), "", "n{threads}");
             }
         }
         let batches = [("BATCH_SIZE", "1644")];
@@ -168,7 +135,7 @@ fn a_failed_last_match_after_a_kept_first_query_is_refused() {
             &batches,
         );
         assert_eq!(run.code, Some(3), "n{threads}: {}", run.stderr);
-        assert_eq!(row_queries(&run.stdout), ["pre20_nt"], "n{threads}");
+        assert_eq!(row_queries(&run.text()), ["pre20_nt"], "n{threads}");
         assert_eq!(run.stderr, TRACEBACK_FAILED, "n{threads}");
     }
 }
@@ -180,8 +147,8 @@ fn a_failed_last_match_after_a_kept_first_query_is_refused() {
 // every thread count.
 #[test]
 fn a_heap_test_past_the_batch_reads_an_empty_heap() {
-    let subject = input(OK_FAIL);
-    let bslice = input("db_search/bslice.faa");
+    let subject = test_file(OK_FAIL);
+    let bslice = test_file("db_search/bslice.faa");
     // (query, padded query, subject, as-is batch size, padded batch size): tks_W alone (contexts 1
     // to 5 past one heap), q2 one query per batch (each with five pads in a batch of 1720 letters).
     let cases = [
@@ -202,7 +169,7 @@ fn a_heap_test_past_the_batch_reads_an_empty_heap() {
     ];
     for (query, padded, subject, size, padded_size) in cases {
         let run = |query: &str, size: Option<&str>, threads: usize| {
-            let query = input(query);
+            let query = test_file(query);
             let env: Vec<(&str, &str)> =
                 size.map(|size| ("BATCH_SIZE", size)).into_iter().collect();
             blastx(
@@ -224,7 +191,7 @@ fn a_heap_test_past_the_batch_reads_an_empty_heap() {
         let expected = run(padded, padded_size, 1);
         assert_eq!(expected.code, Some(0), "{padded}: {}", expected.stderr);
         assert!(
-            expected.stdout.lines().any(|line| !line.ends_with("\t1")),
+            expected.text().lines().any(|line| !line.ends_with("\t1")),
             "{padded}: a row in a frame other than +1"
         );
         for threads in [1, 4, 8] {
@@ -246,7 +213,7 @@ fn a_heap_test_past_the_batch_reads_an_empty_heap() {
             let run = sw_search(query, OK_FAIL, "6", threads, &[]);
             assert_eq!(run.code, Some(1), "n{threads} {query}: {}", run.stderr);
             assert!(run.stderr.contains(NCBI_CRASHES), "{query}: {}", run.stderr);
-            assert_eq!(run.stdout, "", "n{threads} {query}");
+            assert_eq!(run.text(), "", "n{threads} {query}");
         }
     }
 }
@@ -263,7 +230,7 @@ fn the_endless_redo_is_refused() {
             &[],
         );
         assert_eq!(run.code, Some(1), "n{threads}: {}", run.stderr);
-        assert_eq!(run.stdout, "", "n{threads}");
+        assert_eq!(run.text(), "", "n{threads}");
         assert!(run.stderr.contains(NEVER_ENDS), "{}", run.stderr);
         assert!(run.stderr.contains("LOSAT's BLASTX"), "{}", run.stderr);
     }
@@ -273,9 +240,9 @@ fn the_endless_redo_is_refused() {
 // it searches, a batch without hits too; LOSAT refuses at the first one (probes u.*).
 #[test]
 fn the_ungapped_search_is_refused_at_its_first_batch() {
-    let subject = input(OK_FAIL);
+    let subject = test_file(OK_FAIL);
     for query in ["fasta/x4b2/w.fna", "db_search/bslice_nohit.fna"] {
-        let query = input(query);
+        let query = test_file(query);
         for threads in [1, 4] {
             let run = blastx(
                 &[
@@ -294,7 +261,7 @@ fn the_ungapped_search_is_refused_at_its_first_batch() {
                 &[],
             );
             assert_eq!(run.code, Some(1), "n{threads} {query:?}: {}", run.stderr);
-            assert_eq!(run.stdout, "", "n{threads} {query:?}");
+            assert_eq!(run.text(), "", "n{threads} {query:?}");
             assert!(
                 run.stderr.contains(
                     "-use_sw_tback with -ungapped, on which NCBI BLAST+ 2.17.0's blastx crashes"
@@ -311,7 +278,10 @@ fn the_ungapped_search_is_refused_at_its_first_batch() {
 // composition mode.
 #[test]
 fn the_redo_gives_the_one_thread_result_at_four_threads() {
-    let (query, subject) = (input("fasta/x4b2/q12.fna"), input("db_search/bslice.faa"));
+    let (query, subject) = (
+        test_file("fasta/x4b2/q12.fna"),
+        test_file("db_search/bslice.faa"),
+    );
     for mode in [&["-sum_stats", "false"][..], &[][..]] {
         for cbs in ["0", "1", "2", "3"] {
             let mut args = vec![

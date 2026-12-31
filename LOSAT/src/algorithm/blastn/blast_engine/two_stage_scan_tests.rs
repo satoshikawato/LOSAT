@@ -335,9 +335,9 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     masked,
                 );
                 let mut passing = tiled.clone();
-                passing.retain(|((at, s_range, _), ..)| {
+                passing.retain(|((at, ..), ..)| {
                     flanks
-                        .look(&packed, *at, *s_range)
+                        .look(&packed, *at)
                         .is_none_or(|look| flanks.has(look))
                 });
                 assert_eq!(tested, passing, "{what}: the words that pass");

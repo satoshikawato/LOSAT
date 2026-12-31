@@ -203,11 +203,6 @@ fn check(dir: &TestDir, copies: usize, taken: bool) {
                 report == expected,
                 "{what} threads {threads}: the neighbours' test off differs"
             );
-            assert_eq!(
-                reach.sides(FLANK),
-                (taken, false),
-                "{what} threads {threads}: the neighbours' test's side"
-            );
             if threads == 1 {
                 // one thread scans serially: the tile scan where the table is packed CSR, the
                 // scan of the chains where it is not
@@ -215,6 +210,11 @@ fn check(dir: &TestDir, copies: usize, taken: bool) {
                     reach.sides(SCAN_TILE),
                     (taken, !taken),
                     "{what} threads 1: the tile scan's side"
+                );
+                assert_eq!(
+                    reach.sides(FLANK),
+                    (taken, false),
+                    "{what} threads 1: the neighbours' test's side"
                 );
             }
         }
@@ -310,7 +310,13 @@ fn the_test_of_a_hits_neighbours_changes_no_report() {
     let (mut at, mut n) = (0, 0);
     while at < 2_000_000 {
         let len = 20 + n * 37;
-        records += &format!(">mg{n}\n{}\n", &genome[at..at + len]);
+        // lower case, which `-lcase_masking` masks: every third 90 letters of every second subject
+        // (scan ranges of 180 letters and shorter ones)
+        let mut piece = genome[at..at + len].to_owned();
+        for from in (n % 90..len).step_by(270).filter(|_| n % 2 == 1) {
+            piece[from..(from + 90).min(len)].make_ascii_lowercase();
+        }
+        records += &format!(">mg{n}\n{piece}\n");
         at += len;
         n += 1;
     }
@@ -325,10 +331,10 @@ fn the_test_of_a_hits_neighbours_changes_no_report() {
                 let reach = reach_support::Reach::new("flank");
                 let (report, _) = search_with(&options, &query, subjects, threads, &[reach.var()]);
                 assert!(report == expected, "{options:?} threads {threads}: differs");
-                assert!(
-                    reach.sides(FLANK).0,
-                    "{options:?} threads {threads}: the side"
-                );
+                // (more threads may scan a subject in strips, which do not test)
+                if threads == 1 {
+                    assert!(reach.sides(FLANK).0, "{options:?}: the side");
+                }
             }
         }
     }

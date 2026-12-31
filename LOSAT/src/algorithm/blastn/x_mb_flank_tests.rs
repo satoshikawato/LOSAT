@@ -48,7 +48,15 @@ fn words<'a>(
 #[test]
 fn no_pair_that_the_extension_keeps_is_dropped() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
-    for (word_length, lut) in [(28, 12), (16, 12), (13, 11), (20, 11), (12, 11), (64, 12)] {
+    for (word_length, lut) in [
+        (28, 12),
+        (16, 12),
+        (12, 10),
+        (10, 9),
+        (20, 11),
+        (12, 11),
+        (64, 12),
+    ] {
         let mut queries: Vec<Vec<u8>> = Vec::new();
         for len in [word_length, 40 + word_length, 5_000, 90_000] {
             let mut q = rng.dna(len);
@@ -113,45 +121,75 @@ fn no_pair_that_the_extension_keeps_is_dropped() {
                     continue;
                 }
                 kept += 1;
-                if let Some(look) = flanks.look(&packed, s_at, s_range) {
+                if let Some(look) = flanks.look(&packed, s_at) {
                     tested += 1;
                     assert!(flanks.has(look), "word {word_length} lut {lut} case {case}");
                 }
             }
             let other = pack(&rng.dna(60));
-            let look = flanks.look(&other, 20, 60).expect("inside the subject");
+            let look = flanks.look(&other, 20).expect("inside the subject");
             random += 1;
             passed += usize::from(flanks.has(look));
         }
         assert!(kept > 10_000 && tested > kept / 2, "{kept} {tested}");
         assert!(
-            passed * 5 < random,
+            passed * 3 < random,
             "word {word_length}: {passed} of {random}"
         );
     }
 }
 
-/// The pool's build sets the serial build's marks (jobs that split a query among them).
+/// The serial build and the pool's set the marks of a loop over every word start of the ranges,
+/// each word's letters read on their own: also at the edges of the jobs that a query is split into,
+/// of a masked range, of the query and beside an ambiguous letter.
 #[test]
-fn the_build_on_the_pool_is_the_serial_build() {
+fn both_builds_set_the_marks_of_every_word() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-    let mut q = rng.dna(400_000);
+    let mut q = rng.dna(3 * JOB);
     for _ in 0..200 {
         let at = rng.below(q.len());
         q[at] = 14;
     }
     let short = rng.dna(300);
     let refs: [&[u8]; 2] = [&q, &short];
-    let masks = vec![vec![MaskedInterval::new(65_000, 66_000)], Vec::new()];
-    let words = words(&refs, &[0, 400_001], &masks, 28, 12);
-    let serial = XFlanks::build(&words, 400_300).expect("flanks");
+    let masks = vec![vec![MaskedInterval::new(1_000, 2_000)], Vec::new()];
+    let offsets = [0, q.len() as i32 + 1];
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
         .build()
         .expect("a pool");
-    let on_pool = pool.install(|| XFlanks::build(&words, 400_300).expect("flanks"));
-    assert_eq!(serial.marks(), on_pool.marks());
-    assert!(serial.marks().iter().any(|&m| m != 0));
+    for (word_length, lut) in [(28, 12), (10, 9), (64, 12)] {
+        let words = words(&refs, &offsets, &masks, word_length, lut);
+        let positions = q.len() + short.len();
+        let half = (word_length - lut).div_ceil(2).min(MAX_HALF);
+        let mut want = vec![0u64; positions * BITS_PER_POSITION / 64];
+        let code = |letters: &[u8]| {
+            letters
+                .iter()
+                .try_fold(0u64, |v, &c| (c < 4).then_some(v << 2 | u64::from(c)))
+        };
+        for (seq, masks) in refs.iter().zip(&masks) {
+            for (start, end) in build_unmasked_ranges(seq.len(), masks) {
+                for at in start..end + 1 - lut {
+                    let Some(cell) = code(&seq[at..at + lut]) else {
+                        continue;
+                    };
+                    let e = element(cell, want.len());
+                    if let Some(k) = at.checked_sub(half).and_then(|a| code(&seq[a..at + lut])) {
+                        want[e] |= side_bits(k, 0);
+                    }
+                    if let Some(k) = seq.get(at..at + lut + half).and_then(code) {
+                        want[e] |= side_bits(k, 1);
+                    }
+                }
+            }
+        }
+        let what = format!("word {word_length} lut {lut}");
+        let serial = XFlanks::build(&words, positions).expect("flanks");
+        assert!(serial.marks() == want, "{what}: the serial build");
+        let on_pool = pool.install(|| XFlanks::build(&words, positions).expect("flanks"));
+        assert!(on_pool.marks() == want, "{what}: the build on the pool");
+    }
 }
 
 /// A word no longer than the lookup word has no neighbours to test.

@@ -47,7 +47,7 @@ use super::{
     x_bn_pv_once, x_bn_scan_tile, x_dc_csr, DiagHashTable, DiagStruct, OffsetPair, SmallNaWord,
     SubjectChunk, UngappedHit, COMPRESSION_RATIO, OFFSET_ARRAY_SIZE,
 };
-use crate::algorithm::blastn::lookup::x_mb_flank::{XFlanks, XLook};
+use crate::algorithm::blastn::lookup::x_mb_flank::{self, XFlanks, XLook};
 use crate::algorithm::blastn::lookup::{TwoStageLookup, XHeadFifo};
 use std::mem::MaybeUninit;
 
@@ -617,9 +617,18 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
             // in front of the head's bits (a head of more than 4^11 cells) are the words of
             // non-empty cells either way.
             Some(packed) if x_bn_scan_tile(scan, true) => {
-                let head = packed;
-                // (`x_mb_flank.rs`: the marks are for the extension that compares letters)
+                // EXPERIMENT (LOSAT_X_MBFLANK): of those words only the ones that pass the test of
+                // their neighbours, unless diagnostics are on, which show the words that the
+                // extension drops. (The marks are for the extension that compares letters.)
+                let head = if scan.diagnostics {
+                    packed.x_untested()
+                } else {
+                    packed
+                };
                 debug_assert!(small_na_word.is_none() || head.x_flanks().is_none());
+                if scan.x_reach_recording && x_mb_flank::on() {
+                    crate::utils::xreach::x_reach!("LOSAT_X_MBFLANK", head.x_flanks().is_some());
+                }
                 let mut x_on_word_csr = x_on_word_csr!(head);
                 let mut words = 0usize;
                 x_scan_tiled(
@@ -843,8 +852,9 @@ where
 /// an empty cell costs nothing more. A tile's words of non-empty cells then go to the head's ring in
 /// the scan's order (`XTileHits::hand_on`), and leave it through `emit`, all of them by the end: the
 /// words of `x_scan_csr!`'s scan over the same head (the presence vector, set for every non-empty
-/// cell, keeps no other word), in the same order. `total` counts every word scanned (the debug
-/// summary).
+/// cell, keeps no other word), in the same order. EXPERIMENT (LOSAT_X_MBFLANK): with a head that has
+/// marks, of those words the ones that pass the test of their neighbours (`x_mb_flank.rs`). `total`
+/// counts every word scanned (the debug summary).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1523-1536
 /// (`s_MBScanSubject_Any`: the presence test of each word in the scan's loop, the retrieve only for
@@ -1070,6 +1080,7 @@ impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
         }
     }
 
+    /// No NCBI counterpart (scheduling only): one word to the ring.
     #[inline(always)]
     fn push(&mut self, kmer_start: usize, s_range: usize) {
         let kmer = x_word_at(self.packed, kmer_start, self.lut_word_length);
@@ -1088,7 +1099,7 @@ impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
     fn hand_on_tested(&mut self, flanks: &XFlanks, mask: u64, first: usize, s_range: usize) {
         let mut n = 0;
         for at in x_set_words(mask, first, self.scan_step) {
-            self.waiting[1][n].write((at, s_range, flanks.look(self.packed, at, s_range)));
+            self.waiting[1][n].write((at, s_range, flanks.look(self.packed, at)));
             n += 1;
         }
         self.finish();
@@ -1097,7 +1108,7 @@ impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
         self.waits = n;
     }
 
-    /// The waiting hits that pass the test, to the ring.
+    /// No NCBI counterpart: the waiting hits that pass the test, to the ring.
     #[inline(always)]
     fn finish(&mut self) {
         let Some(flanks) = self.flanks else { return };
@@ -1117,7 +1128,8 @@ impl<E: FnMut((usize, usize, u64), usize)> XTileHits<'_, '_, E> {
     }
 }
 
-/// The starts of a tile's words whose bits are set in `mask`, in the scan's order.
+/// No NCBI counterpart: the starts of a tile's words whose bits are set in `mask`, in the scan's
+/// order.
 #[inline(always)]
 fn x_set_words(mut mask: u64, first: usize, scan_step: usize) -> impl Iterator<Item = usize> {
     std::iter::from_fn(move || {

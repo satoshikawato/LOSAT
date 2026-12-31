@@ -228,10 +228,6 @@ impl Csr {
         self.x_flanks = flanks;
     }
 
-    pub(super) fn x_has_flanks(&self) -> bool {
-        self.x_flanks.is_some()
-    }
-
     /// EXPERIMENT (LOSAT_X_BNCSRPACK): `run` of a head of either form, for the readers outside
     /// the scans (the lookup's answers for one word, checks and tests).
     pub(crate) fn x_run_any(&self, cell: usize) -> &[u32] {
@@ -381,8 +377,8 @@ impl<'a> XPacked<'a> {
         self.flanks
     }
 
-    /// No NCBI counterpart (tests only): the same head without that test.
-    #[cfg(test)]
+    /// No NCBI counterpart: the same head without that test (a scan with diagnostics; tests).
+    #[inline(always)]
     pub(crate) fn x_untested(self) -> Self {
         XPacked {
             flanks: None,

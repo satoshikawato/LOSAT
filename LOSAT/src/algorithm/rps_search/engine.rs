@@ -143,8 +143,10 @@ pub(crate) struct RpsFrame<'a> {
     /// The letters between two sentinels as searched (SEG, lower-case masks,
     /// `Blast_MaskUnsupportedAA`); a frame without letters is two sentinels.
     pub(crate) aa_seq: &'a [u8],
-    /// The letters as read (between two sentinels) where the searched ones differ: the reports'
-    /// identities count on them (`traceback::formatter_identities`).
+    /// The letters as read (between two sentinels) where the searched ones differ and the HSPs'
+    /// identities are counted on them again (`traceback::formatter_identities`): rpsblast's
+    /// reports read that count. rpstblastn gives none: BLASTX's reports, which write its results,
+    /// count the identities on their rows.
     pub(crate) aa_seq_nomask: Option<&'a [u8]>,
     /// Whether its Karlin-Altschul parameters exist (an invalid context gets no HSP: its cutoffs
     /// are `INT4_MAX`, blast_parameters.c:916-919).

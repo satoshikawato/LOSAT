@@ -33,6 +33,22 @@ export const workers = (page: Page, look = false) =>
     return { active: found.active !== null, waiting: found.waiting !== null };
   }, look);
 
+/**
+ * Opens the site with `open` after its tabs were closed, and waits until its new service worker has taken over. A browser may
+ * hold a closed tab for a moment longer (WebKit on macOS): a page opened then belongs to the old service worker, and the
+ * new one waits for that page too. It is closed, and the site opened again a second later.
+ */
+export async function openTakenOver(open: () => Promise<Page>): Promise<Page> {
+  for (let left = 2; ; left--) {
+    const page = await open();
+    const over = expect.poll(() => workers(page)).toEqual({ active: true, waiting: false });
+    if (left === 0) await over;
+    if (await over.then(() => true, () => false)) return page;
+    await page.close();
+    await new Promise((next) => setTimeout(next, 1_000));
+  }
+}
+
 /** Waits for the notice of a new version. */
 export async function offered(page: Page): Promise<void> {
   await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText('A new version of LOSAT is available.', { timeout: KEEP_MS }));

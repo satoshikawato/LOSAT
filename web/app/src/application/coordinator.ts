@@ -124,6 +124,7 @@ import {
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
 import type { SavedRun } from '../domain/saved-session-runs';
+import { untilAborted } from '../domain/until-aborted';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
@@ -133,7 +134,6 @@ import { archiveOf, formatSourceOf, isToolRun, keptOutputOf, type ArchiveProblem
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
-import { untilAborted } from './until-aborted';
 
 /** Files made for a blastdbcmd (`databaseFiles`, `volumeStartFiles`), as files of its directory. */
 const madeFiles = (made: readonly MadeFile[]): DirectoryFile[] => made.map(({ name, bytes }) => ({ name, file: new Blob([bytes]) }));

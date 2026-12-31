@@ -3,27 +3,32 @@
 import type { StartResult } from 'losat/ports';
 import { nextTick, shallowReactive } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { RunSnapshot } from '../../src/domain/run';
+import { InputTooLargeError } from '../../src/ports/data';
+import { told } from '../../src/ui/announcer';
 import StartCancel from '../../src/ui/StartCancel.vue';
 import { runSetup } from './support/component-setup';
 import { DiskFile } from './support/disk-file';
 import { runEnd } from './support/run-end';
 import { settingsForm, type SettingsForm } from './support/settings-form';
-import { settle } from './support/wait';
+import { settle, until } from './support/wait';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const Q = '>q\nMKVLAAGIVGLLLAAACSSQ\n';
 const S = '>s\nMKVLAAGIVGLLLAAACSSQ\n';
 
-const named = (conffile: string): StartResult => ({ ok: true, start: { conffile, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } });
+const named = (conffile: string | null, prints: 'version' | null = null): StartResult => ({ ok: true, start: { conffile, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints, database: false } });
 
 async function form(): Promise<SettingsForm> {
   const form = settingsForm({
-    // The engine reads the -conffile file at each validation, and says its name at the start (the fake one does neither).
-    start: (argv) => (argv.includes('-conffile') ? named('share.ini') : undefined),
+    // The engine reads the -conffile file at each validation, and says at the start its name, and that a run prints the version
+    // (the fake one does neither).
+    start: (argv) => (argv.includes('-conffile') ? named('share.ini') : argv.includes('-version') ? named(null, 'version') : undefined),
     validate: async (_argv, file) => {
       await file?.file.arrayBuffer();
       return { ok: true, dataLoaders: true, parseDeflines: false };
@@ -99,6 +104,146 @@ it.each([
   const next = await draft.submit();
   expect(next).toMatchObject({ ok: true });
   expect(await runEnd(coordinator, next.runIds![0]!)).toMatchObject({ status: 'completed', snapshot: { number: 1 } });
+});
+
+/** What `work` gives; the test fails where it does not end. */
+async function ended<T>(work: Promise<T>): Promise<T> {
+  let done = false;
+  const end = () => (done = true);
+  work.then(end, end);
+  await until(() => done);
+  return work;
+}
+const dead = (name: string, path?: string): DiskFile => {
+  const disk = new DiskFile(S, name);
+  disk.dead = true;
+  if (path !== undefined) Object.defineProperty(disk, 'webkitRelativePath', { value: path });
+  return disk;
+};
+const strategyFile = ({ draft }: SettingsForm) => {
+  draft.setExtra('-import_search_strategy s.ss');
+  draft.setStrategy(dead('s.ss'));
+};
+const databaseFolder = ({ draft }: SettingsForm) => void draft.setSubjectDatabaseFiles([dead('db.pal', 'db/db.pal')]);
+/** A form of BLASTN, whose option for a repeats database has a folder on a disk that does not answer. */
+const repeatsFolder = ({ draft }: SettingsForm) => {
+  draft.setProgram('blastn');
+  draft.setPaste('query', '>q\nACGTACGTACGTACGT\n');
+  draft.setPaste('subject', '>s\nACGTACGTACGTACGT\n');
+  void draft.setFilteringDbFiles([dead('db.nal', 'db/db.nal')]);
+};
+const largeFile = async ({ draft, data }: SettingsForm) => {
+  draft.setPaste('subject', '');
+  vi.spyOn(data, 'addSource').mockRejectedValueOnce(new InputTooLargeError());
+  const reads = vi.spyOn(data, 'previewFile').mockImplementation(() => new Promise(() => undefined));
+  draft.addFiles('subject', [dead('large.fa')]);
+  await until(() => reads.mock.calls.length > 0);
+};
+const deadCheck = async ({ draft, data }: SettingsForm) => {
+  draft.setPaste('subject', '');
+  const checks = vi.spyOn(data, 'checkInput').mockImplementationOnce(() => new Promise(() => undefined));
+  draft.addFiles('subject', [new File([S], 'share.fa')]);
+  await until(() => checks.mock.calls.length > 0);
+};
+const pasted = ({ draft, sources }: SettingsForm) => {
+  draft.removeSource('subject', sources('subject')[0]!.key);
+  draft.setPaste('subject', S);
+};
+
+const NOT_TAKEN: ReadonlyArray<readonly [string, (it: SettingsForm) => unknown, (it: SettingsForm) => void]> = [
+  ['a search strategy file whose words are deleted', strategyFile, ({ draft }) => draft.setExtra('')],
+  ['a search strategy file of another program', strategyFile, ({ draft }) => draft.setProgram('blastp')],
+  ['a database folder under FASTA sequences', databaseFolder, ({ draft }) => draft.setSubjectSource('fasta')],
+  ['a database folder before an Example', databaseFolder, ({ draft }) => draft.useExample('e' as never, Q, new File([S], 'e.fa'))],
+  ['a repeats database of another program', repeatsFolder, ({ draft }) => (draft.setProgram('blastp'), draft.setPaste('query', Q), draft.setPaste('subject', S))],
+  ['a query FASTA under a PSSM', ({ draft }) => (draft.setPaste('query', ''), draft.addFiles('query', [dead('q.fa')])), ({ draft }) => (draft.setQuerySource('pssm'), draft.setQueryFile(new File(['pssm'], 'q.pssm')))],
+  ['a query FASTA beside the word -version', ({ draft }) => (draft.setPaste('query', ''), draft.addFiles('query', [dead('q.fa')])), ({ draft }) => draft.setExtra('-version')],
+  // The form lets go of these, which ends their reading.
+  ['a database folder that is cleared', databaseFolder, ({ draft }) => (draft.clearSubjectDatabase(), draft.setSubjectSource('fasta'), draft.setSubjectSource('database'), draft.setSubjectSource('fasta'))],
+  ['a repeats database, and "Restore default search parameters"', repeatsFolder, ({ draft }) => draft.resetFields(['-filtering_db'])],
+  ['a FASTA file too large to search that is removed', largeFile, pasted],
+  ['a FASTA file whose check does not end and that is removed', deadCheck, pasted],
+];
+
+it.each(NOT_TAKEN)('a file that does not answer and that the search does not take holds no search: %s', async (_name, choose, leave) => {
+  const it = await form();
+  await choose(it);
+  await settle();
+  leave(it);
+  expect(await ended(it.draft.submit())).toMatchObject({ ok: true });
+});
+
+it.each(NOT_TAKEN.slice(0, 7))('a start that waits goes on once the search takes the file no more: %s', async (_name, choose, leave) => {
+  const it = await form();
+  choose(it);
+  await settle();
+  const started = it.draft.submit();
+  await settle();
+  expect(it.draft.state.get().submitting).toBe(true);
+  leave(it);
+  expect(await ended(started)).toMatchObject({ ok: true });
+});
+
+it.each([
+  ['a database folder', databaseFolder, ({ draft }: SettingsForm) => draft.clearSubjectDatabase(), ({ draft }: SettingsForm) => draft.state.get().database.scanning],
+  ['a repeats database', repeatsFolder, ({ draft }: SettingsForm) => draft.clearFilteringDb(), ({ draft }: SettingsForm) => draft.state.get().filteringDb.scanning],
+] as const)('a start that waits for %s ends once that is cleared, and asks for one', async (_name, choose, clear, scanning) => {
+  const it = await form();
+  choose(it);
+  await settle();
+  expect(scanning(it)).toBe('folder');
+  const started = it.draft.submit();
+  await settle();
+  clear(it);
+  expect(await ended(started)).toMatchObject({ ok: false, message: expect.stringMatching(/^Choose /) as string });
+});
+
+it('the check of the options answers once the words name a dead search strategy file no more', async () => {
+  const it = await form();
+  strategyFile(it);
+  await until(() => it.draft.state.get().validation.state === 'checking');
+  it.draft.setExtra('');
+  await until(() => it.draft.state.get().validation.state === 'ok');
+});
+
+it('a repeats database whose folder answers after "Restore default search parameters" does not come back', async () => {
+  const it = await form();
+  it.draft.setProgram('blastn');
+  const file = new DiskFile('TITLE r\nDBLIST r1\n', 'db.nal');
+  Object.defineProperty(file, 'webkitRelativePath', { value: 'db/db.nal' });
+  let answer!: () => void;
+  const read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = () => new Promise((resolve) => (answer = () => resolve(read())));
+  void it.draft.setFilteringDbFiles([file]);
+  await settle();
+  it.draft.resetFields(['-filtering_db']);
+  answer();
+  await settle();
+  expect(it.draft.state.get().filteringDb).toEqual({});
+  expect(it.draft.state.get().values.blastn['-filtering_db']).toBeUndefined();
+});
+
+it('"Edit Search" and "Load settings" wait for no dead file that they do not take, and their signal ends the wait for one that they take', async () => {
+  const it = await form();
+  const { draft, coordinator } = it;
+  const first = await draft.submit();
+  await runEnd(coordinator, first.runIds![0]!);
+  const run = coordinator.state.get().runs[0]!.snapshot as RunSnapshot;
+  databaseFolder(it);
+  draft.setSubjectSource('fasta');
+  draft.addFiles('subject', [dead('s.fa')]);
+  await settle();
+  const settings = draft.settings();
+  const options = { maxThreads: 8, downloading: () => undefined };
+  expect(await ended(draft.applySettings(settings, options))).toMatchObject({ missing: [] });
+  draft.removeSource('subject', it.sources('subject').find(({ name }) => name === 's.fa')!.key);
+  expect(await ended(draft.inputsFor(run, [run], new AbortController().signal))).toMatchObject({ unsearched: [] });
+  const stop = new AbortController();
+  const waits = draft.applySettings({ ...settings, options: ['-db', 'db', ...settings.options] }, { ...options, signal: stop.signal });
+  await settle();
+  stop.abort(new Error('cancelled'));
+  await expect(ended(waits)).rejects.toThrow('cancelled');
+  expect(draft.state.get().subjectSource).toBe('fasta');
 });
 
 /** A start that is cancelled while an input, the query or then the subject, is still being read: `answer` ends that reading. */
@@ -187,6 +332,8 @@ it('Cancel comes once the start has lasted 0.4 s, and goes with it', async () =>
   vi.advanceTimersByTime(1);
   await nextTick();
   expect(state.waited).toBe(true);
+  await nextTick();
+  expect(told.status.value.text).toBe('Starting…');
   now.starting = false;
   await nextTick();
   expect(state.waited).toBe(false);

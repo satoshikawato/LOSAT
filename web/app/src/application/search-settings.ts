@@ -18,6 +18,7 @@ import {
   type SettingsRead,
 } from '../domain/settings-file';
 import { seqdbNameList } from '../domain/list-flags';
+import { untilAborted } from '../domain/until-aborted';
 import type { Downloader } from '../ports/download';
 import type { RunView } from './coordinator';
 import type { CountsLoader } from './counts';
@@ -112,14 +113,14 @@ export class SearchSettingsFiles {
     }
   }
 
-  /** "Load settings": a settings file's conditions into the form; a file that is not one changes nothing. */
-  async load(file: File): Promise<void> {
+  /** "Load settings": a settings file's conditions into the form; a file that is not one changes nothing. `signal` ends its readings. */
+  async load(file: File, signal?: AbortSignal): Promise<void> {
     let stopped: number | undefined;
     await this.work('file', `${file.name} was not loaded: `, async () => {
       const read: SettingsRead =
-        file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await file.arrayBuffer()));
+        file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await untilAborted(file.arrayBuffer(), signal)));
       if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
-      const applied = await this.deps.draft.applySettings(read.settings, this.applyOptions());
+      const applied = await this.deps.draft.applySettings(read.settings, { ...this.applyOptions(), ...(signal === undefined ? {} : { signal }) });
       stopped = applied.stopped;
       this.loaded = { from: 'file', name: file.name, inputs: [], late: [], notApplied: applied.notApplied, stopped: stoppedText(stopped) };
       return loadedMessage(this.loaded);

@@ -351,7 +351,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       >
         <LosatLoader v-if="state.submitting" />{{ buttonLabel }}
       </button>
-      <StartCancel :starting="state.submitting && submittedFrom === 'top'" @cancel="draft.cancelSubmit()" @focus-lost="runTop?.focus()" />
+      <StartCancel :starting="state.submitting && !messageBelow" @cancel="draft.cancelSubmit()" @focus-lost="runTop?.focus()" />
       <p class="search-summary-line" data-testid="search-summary-line">
         <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
       </p>
@@ -455,7 +455,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
           >
             <LosatLoader v-if="state.submitting" />{{ buttonLabel }}
           </button>
-          <StartCancel :starting="state.submitting && submittedFrom === 'bottom'" @cancel="draft.cancelSubmit()" @focus-lost="runBottom?.focus()" />
+          <StartCancel :starting="state.submitting && messageBelow" @cancel="draft.cancelSubmit()" @focus-lost="runBottom?.focus()" />
           <p class="search-summary-line">
             <template v-for="(part, index) in summaryParts" :key="index"><strong v-if="part.strong">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template>
           </p>

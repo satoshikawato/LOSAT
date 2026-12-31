@@ -1,5 +1,6 @@
 import { toError } from 'losat/domain';
 import { INFLATED_TOO_LARGE, type FileInflater, type Inflation } from 'losat/ports';
+import { untilAborted } from '../../domain/until-aborted';
 import { pageMemory } from './input-memory';
 import { SourceFile } from './source-file';
 import { asStorageFull, isStorageFull, type BlockWriter } from './block-store';
@@ -103,7 +104,7 @@ export interface InflateOptions<T> {
   readonly scan?: ((chunks: AsyncIterable<Uint8Array>, signal?: AbortSignal) => Promise<T>) | undefined;
   /** Told, after each range of the file, how many of the file's own bytes have been read, and its size. */
   readonly onRead?: ((read: number, size: number) => void) | undefined;
-  /** Ends the inflation at its next range; the call then rejects with the signal's reason. */
+  /** Ends the inflation, also one that waits for the disk; the call then rejects with the signal's reason. */
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -181,8 +182,11 @@ export async function inflateFile(file: File, inflater: FileInflater, maxBytes =
   return (await inflateAndScan(new SourceFile(file, SLICE_BYTES, true), inflater, { maxBytes }))?.file ?? file;
 }
 
-/** The first `maxBytes` bytes that a compressed file inflates to, reading no more of it than they need; undefined when its name is plain. */
-export async function inflateHead(file: File, inflater: FileInflater, maxBytes: number): Promise<Uint8Array | undefined> {
+/**
+ * The first `maxBytes` bytes that a compressed file inflates to, reading no more of it than they need; undefined when its name is
+ * plain. `signal` ends the inflation, also one that waits for the disk.
+ */
+export async function inflateHead(file: File, inflater: FileInflater, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array | undefined> {
   const head = new Uint8Array(maxBytes);
   let bytes = 0;
   const inflation = await inflater.open(file.name, (chunk) => {
@@ -193,7 +197,7 @@ export async function inflateHead(file: File, inflater: FileInflater, maxBytes: 
   if (inflation === undefined) return undefined;
   try {
     for (let start = 0; start < file.size && bytes < maxBytes; start += PUSH_BYTES) {
-      await inflation.push(new Uint8Array(await file.slice(start, start + PUSH_BYTES).arrayBuffer()));
+      await inflation.push(new Uint8Array(await untilAborted(file.slice(start, start + PUSH_BYTES).arrayBuffer(), signal)));
     }
     // The whole file was read for less than asked for: its last bytes may come at the end.
     if (bytes < maxBytes) await inflation.end();
@@ -239,9 +243,8 @@ export async function inflateToWriter(
     signal?.throwIfAborted();
     writer = await openWriter();
     for (let start = 0; start < file.size; start += SLICE_BYTES) {
-      signal?.throwIfAborted();
       const end = Math.min(start + SLICE_BYTES, file.size);
-      await inflation.push(new Uint8Array(await file.slice(start, end).arrayBuffer()));
+      await inflation.push(new Uint8Array(await untilAborted(file.slice(start, end).arrayBuffer(), signal)));
       checkFailure();
     }
     await inflation.end();

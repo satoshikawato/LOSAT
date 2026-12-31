@@ -179,10 +179,62 @@ test('Cancel beside "Starting…" ends the start of a search whose list lies on 
   await expect(run).toBeFocused();
   await expect(run).toHaveText('Run LOSAT');
   await expect(message(page)).toHaveCount(0);
+  // Cancel is where the start is shown: beside the button above once the options with the one below are closed.
+  await openParameters(page);
+  const bottom = page.getByTestId('run-losat-bottom');
+  await bottom.click();
+  await expect(cancel).toHaveCount(1);
+  await expect(page.getByTestId('announce-status')).toContainText('Starting…');
+  expect((await cancel.boundingBox())!.y).toBeGreaterThan((await page.getByTestId('algorithm-parameters-toggle').boundingBox())!.y);
+  await page.getByTestId('algorithm-parameters-toggle').click();
+  await expect(bottom).toHaveCount(0);
+  await expect(run).toHaveText('Starting…');
+  await cancel.click();
+  await expect(run).toHaveText('Run LOSAT');
   await answer(page);
   await submit(page);
   await waitStatus(page, 1, 'completed');
 });
+
+/** On a share that does not answer: no reading of a file whose name starts with "dead" ends, on the page or in a worker. */
+const DEAD_FILES = `(() => {
+  const dead = new WeakSet();
+  const isDead = (blob) => (blob instanceof File && blob.name.startsWith('dead')) || dead.has(blob);
+  const { arrayBuffer, slice, stream } = Blob.prototype;
+  Blob.prototype.slice = function (...range) { const part = slice.apply(this, range); if (isDead(this)) dead.add(part); return part; };
+  Blob.prototype.arrayBuffer = function () { return isDead(this) ? new Promise(() => {}) : arrayBuffer.call(this); };
+  Blob.prototype.stream = function () { return isDead(this) ? new ReadableStream({}) : stream.call(this); };
+})();`;
+
+// As many as are read at once (MAX_SCANS, MAX_INFLATIONS): each kept its place, and no later file was read before a reload.
+for (const suffix of ['.fa', '.fa.gz']) {
+  test(`eight ${suffix} files and a search strategy file on a share that does not answer hold nothing once the form lets them go`, async ({ page }, info) => {
+    test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine reads no search strategy file');
+    await page.addInitScript(DEAD_FILES);
+    await page.context().route(/\/assets\/data-worker-[^/]*\.js/, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: `${DEAD_FILES}\n${await response.text()}` });
+    });
+    const bytes = suffix === '.fa' ? QUERY : gzipSync(QUERY);
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', QUERY);
+    await page.getByTestId('subject-files').setInputFiles(Array.from({ length: 8 }, (_, i) => write(info, `dead${i}${suffix}`, bytes, 0)));
+    await expect(page.getByTestId('subject-source-7')).toHaveAttribute('data-status', 'indexing');
+    for (let i = 0; i < 8; i++) await page.getByTestId('subject-source-0-remove').click();
+    await expect(page.getByTestId('subject-source-0')).toHaveCount(0);
+    await page.getByTestId('subject-files').setInputFiles(write(info, `local${suffix}`, bytes, 0));
+    await expect(page.getByTestId('subject-source-0')).toHaveAttribute('data-status', 'ready');
+    // Its row goes with the words that name it, and the button to remove it with the row.
+    await openParameters(page);
+    await page.getByTestId('param-extra').fill('-import_search_strategy s.ss');
+    await page.getByTestId('param-strategy-file').setInputFiles(write(info, 'dead.ss', 'x', 0));
+    await page.getByTestId('run-losat').click();
+    await expect(page.getByTestId('run-losat')).toHaveText('Starting…');
+    await page.getByTestId('param-extra').fill('');
+    await waitStatus(page, 1, 'completed');
+  });
+}
 
 const STRATEGIES = join(REPOSITORY, 'LOSAT/tests/fixtures/strategy/import/ss');
 

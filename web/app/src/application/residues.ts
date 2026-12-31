@@ -6,9 +6,9 @@ import { recordMismatch, recordReadings, type FastaReader, type InputRole, type 
 import { databaseRuns } from '../domain/database-letters';
 import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } from '../domain/extraction';
 import { noSequences, searchedProgram, type RunRecord, type RunSnapshot } from '../domain/run';
+import { untilAborted } from '../domain/until-aborted';
 import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
-import { untilAborted } from './until-aborted';
 
 /**
  * The Data worker is given readings of inputs together up to this many bytes, so that one reading at most is copied beyond

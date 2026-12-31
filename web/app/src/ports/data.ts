@@ -213,9 +213,9 @@ export interface DatasetStore {
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
   /**
    * The first `maxBytes` bytes of the text of a file that is no source (one that addSource refused as too large): of a
-   * compressed file, what its start inflates to; no more of the file is read.
+   * compressed file, what its start inflates to; no more of the file is read. Ends with the reason of `signal`.
    */
-  previewFile(file: File, maxBytes: number): Promise<Uint8Array>;
+  previewFile(file: File, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array>;
   /**
    * Forgets a source and every revision of it, giving back their memory; later calls that
    * name them reject as for an unknown id. The caller drops only what no one uses

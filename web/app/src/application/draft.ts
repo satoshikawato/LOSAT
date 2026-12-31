@@ -110,6 +110,7 @@ import { changedFields, describedSections, formControlOf, formParameters, setFie
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
+import { untilAborted } from '../domain/until-aborted';
 import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type InputVerdict, type RunInput, type SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
@@ -122,7 +123,6 @@ import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { chooseDatabaseText, databaseOf, databasesText, firstTitles, strategyAnswer, turnToDatabaseText, type StrategySupply, type SuppliedInput } from './strategy-supply';
 import { Store } from './store';
-import { untilAborted } from './until-aborted';
 
 /** A form's message: what a press of Run LOSAT did, or why it could not. */
 export interface FormMessage {
@@ -269,6 +269,8 @@ export type ApplyOptions = {
   readonly maxThreads: number;
   /** The taxonomy ID whose WindowMasker counts are being downloaded (`CountsLoader.downloading`). */
   readonly downloading: () => number | undefined;
+  /** Ends the wait for the files that the settings name, before the form is changed: the call then rejects with its reason. */
+  readonly signal?: AbortSignal;
 } & (
   | { readonly run?: never; readonly inputs?: never }
   | { readonly run: RunSnapshot; readonly inputs: RunInputs }
@@ -615,9 +617,8 @@ export class SearchDraft {
   private readonly reads = new Map<string, AbortController>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly workers = new Map<string, () => void>();
-  private readonly pending = new Set<Promise<unknown>>();
-  /** The readings of a database's folder or files that have not ended (`trackScan`). */
-  private readonly fileReads = new Set<Promise<void>>();
+  /** The work that has not ended, and the input that it reads (`inputTasks`); none for a question to the engine. */
+  private readonly pending = new Map<Promise<unknown>, string | undefined>();
   /**
    * What askAgain asked the engine again that has not answered yet. While it is on its way, the question reads as
    * asked (the options are described, the input indexing, the validation checking), so a later askAgain, which asks
@@ -877,11 +878,10 @@ export class SearchDraft {
       delete nextFiles[flag];
     }
     const resetFiltering = program === 'blastn' && flags.includes(FILTERING_DB_FLAG);
-    if (resetFiltering) this.deps.databaseMemory?.write('filtering', undefined);
+    if (resetFiltering) this.resetFilteringDbPick();
     this.set({
       values: { ...values, [program]: Object.freeze(next) },
       files: { ...files, [program]: Object.freeze(nextFiles) },
-      ...(resetFiltering ? { filteringDb: Object.freeze({}) } : {}),
       message: undefined,
     });
     this.scheduleValidation();
@@ -1069,7 +1069,7 @@ export class SearchDraft {
     const { subject: kind } = programById(this.state.get().program);
     // The database that the form asks for again is the user's choice of an earlier visit, or that of "Edit Search".
     const picked = remembered === undefined ? before : { ...before, [kind]: remembered.name };
-    const generation = this.nextGeneration('subject-db');
+    const generation = this.nextGeneration(SUBJECT_DB_TASK);
     this.databaseShown = undefined;
     this.set({
       subjectSource: 'database',
@@ -1077,7 +1077,7 @@ export class SearchDraft {
       message: undefined,
     });
     const work = this.scanDatabaseFiles(files, relativeNames).then((outcome) => {
-      if (this.generations.get('subject-db') !== generation) return;
+      if (this.generations.get(SUBJECT_DB_TASK) !== generation) return;
       if (!outcome.ok) {
         this.set({
           database: this.subjectDatabaseWith({}),
@@ -1093,7 +1093,7 @@ export class SearchDraft {
       this.set({ database: this.subjectDatabaseWith(pick, picked), message: undefined });
       this.scheduleValidation();
     });
-    await this.trackRead(this.untilNext('subject-db', work));
+    await this.trackRead(SUBJECT_DB_TASK, work);
   }
 
   /** Selects one discovered database name for `-db`: the choice of the user, or of the settings put into the form. */
@@ -1109,7 +1109,7 @@ export class SearchDraft {
 
   /** Clears the chosen local BLAST database folder/files and any remembered reload notice. */
   clearSubjectDatabase(): void {
-    this.nextGeneration('subject-db');
+    this.nextGeneration(SUBJECT_DB_TASK);
     this.forgetSubjectDb();
     this.set({
       database: this.subjectDatabaseWith({}),
@@ -1189,14 +1189,14 @@ export class SearchDraft {
   async setFilteringDbFiles(files: readonly File[], relativeNames?: readonly string[], options: DatabaseFilesOptions = {}): Promise<void> {
     if (files.length === 0) return;
     const rememberedName = this.state.get().filteringDb.remembered?.name;
-    const generation = this.nextGeneration('filtering-db');
+    const generation = this.nextGeneration(FILTERING_DB_TASK);
     this.set({
       filteringDb: Object.freeze({ scanning: databasePickKind(files) }),
       ...(this.state.get().program === 'blastn' ? { message: undefined } : {}),
     });
     this.setFieldForProgram('blastn', FILTERING_DB_FLAG, true);
     const scan = this.scanDatabaseFiles(files, relativeNames).then((outcome) => {
-      if (this.generations.get('filtering-db') !== generation) return;
+      if (this.generations.get(FILTERING_DB_TASK) !== generation) return;
       const onBlastn = this.state.get().program === 'blastn';
       if (!outcome.ok) {
         this.set({
@@ -1214,7 +1214,7 @@ export class SearchDraft {
       this.set({ filteringDb: pick, ...(onBlastn ? { message: undefined } : {}) });
       this.setFilteringDbField(selected);
     });
-    await this.trackRead(this.untilNext('filtering-db', scan));
+    await this.trackRead(FILTERING_DB_TASK, scan);
   }
 
   /**
@@ -1281,7 +1281,7 @@ export class SearchDraft {
   }
 
   private resetFilteringDbPick(): void {
-    this.nextGeneration('filtering-db');
+    this.nextGeneration(FILTERING_DB_TASK);
     this.deps.databaseMemory?.write('filtering', undefined);
     this.set({ filteringDb: Object.freeze({}) });
   }
@@ -1314,7 +1314,7 @@ export class SearchDraft {
     this.setNamedFile('strategies', file);
     if (file === undefined) this.strategyDisks.delete(program);
     else this.strategyDisks.set(program, file);
-    const task = `strategy:${program}`;
+    const task = strategyTask(program);
     this.nextGeneration(task);
     if (file === undefined) return;
     const copied = this.copyOf(file).then((copy) => {
@@ -1323,10 +1323,10 @@ export class SearchDraft {
       this.set({ strategies: Object.freeze({ ...this.state.get().strategies, [program]: copy }) });
       this.scheduleValidation();
     });
-    const read = this.untilNext(task, copied);
+    const read = this.trackRead(task, copied);
     this.strategyReads.set(file, read);
     // A file that cannot be read stays in the form, and nothing is searched with it (`readSupply`).
-    void this.trackRead(read.catch(() => undefined));
+    read.catch(() => undefined);
   }
 
   /** The page's copy of a search strategy file; one that a search has read already is that search's copy, so that each file is held once. */
@@ -1396,7 +1396,7 @@ export class SearchDraft {
         : [source, ...draft.sources],
     }));
     // The program may change before the pause ends (setProgram then sets the source's kind).
-    this.debounce(`paste:${role}`, () => this.track(this.index(role, PASTE_KEY, file)));
+    this.debounce(`paste:${role}`, () => this.track(this.index(role, PASTE_KEY, file), role));
     this.scheduleValidation();
   }
 
@@ -1456,7 +1456,7 @@ export class SearchDraft {
       excludedKeys: EMPTY_EXCLUDED_KEYS,
     };
     this.updateRole(role, (draft) => ({ ...draft, sources: [...draft.sources, source] }));
-    this.track(this.index(role, key, file));
+    this.track(this.index(role, key, file), role);
   }
 
   removeSource(role: InputRole, key: string): void {
@@ -1537,7 +1537,7 @@ export class SearchDraft {
     this.fetches.set(role, controller);
     const kind = this.kindOf(role);
     this.fetchKinds.set(role, kind);
-    this.track(this.fetchAll(role, accessions, fetchSource, kind, controller.signal));
+    this.track(this.fetchAll(role, accessions, fetchSource, kind, controller.signal), role);
   }
 
   private async fetchAll(
@@ -1628,7 +1628,7 @@ export class SearchDraft {
     const controller = new AbortController();
     this.fetches.set(role, controller);
     this.fetchKinds.set(role, kind);
-    this.track(this.fetchPart(role, accessions, target, source, kind, controller.signal));
+    this.track(this.fetchPart(role, accessions, target, source, kind, controller.signal), role);
   }
 
   private async fetchPart(
@@ -1690,6 +1690,7 @@ export class SearchDraft {
   /** Removes a source; the paste box keeps its text. */
   private dropSource(role: InputRole, key: string): void {
     this.cancelTask(`${role}:${key}`);
+    this.cancelTask(`check:${role}:${key}`);
     if (key === PASTE_KEY) this.cancelTask(`paste:${role}`);
     this.updateRole(role, (draft) => ({ ...draft, sources: draft.sources.filter((source) => source.key !== key) }));
     this.set({ message: undefined });
@@ -2008,7 +2009,9 @@ export class SearchDraft {
     if (!this.described.has(program)) void this.loadDescription(program);
     const description = this.described.get(program) ?? (await this.descriptions.get(program)!);
     // The settings may name a database of the folder that is being read.
-    await this.filesRead();
+    const names = (flag: string) => settings.options.some((word) => word === flag || word.startsWith(`${flag}=`));
+    await this.filesRead({ program, database: names(DB_FLAG), filteringDb: names(FILTERING_DB_FLAG), strategy: names(STRATEGY_FLAG) }, options.signal);
+    options.signal?.throwIfAborted();
 
     // From here to the last change of the form nothing is waited for: what can fail fails before the first one.
     const before = this.state.get();
@@ -2091,12 +2094,14 @@ export class SearchDraft {
     const stops = downloading !== undefined && countsTaxid(own[WINDOW_MASKER_FLAG], own[WINDOW_MASKER_TAXID_FLAG]) !== downloading;
 
     // A subrange belongs to a record as the program's reader gives it: the program or an option (`-parse_deflines`, which the
-    // validation tells) may read the inputs again.
-    await this.sourcesRead();
+    // validation tells) may read the inputs again. These records are waited for, and what the run gave back, which the page holds.
+    const isFasta = (role: InputRole) => taken(this.state.get()).fasta.includes(role);
+    const readsNow = (role: InputRole) => plan.regions[role] !== undefined || restored.some((one) => one.role === role);
+    await this.sourcesRead(() => ROLES.some((role) => isFasta(role) && readsNow(role) && this.role(role).sources.some(({ status }) => status === 'indexing')));
     const notApplied = [...plan.notApplied];
     for (const role of ROLES) {
       const region = plan.regions[role];
-      const fasta = (role === 'query' ? this.state.get().querySource : this.state.get().subjectSource) === 'fasta';
+      const fasta = isFasta(role);
       // What the user put in the place of the run's input while it was read is not what the run's subrange is of.
       const replaced = run !== undefined && !isSame(fastaOf(loaded[role]), fastaOf(this.role(role)));
       const record = fasta ? this.regionRecord(role) : undefined;
@@ -2125,7 +2130,10 @@ export class SearchDraft {
    */
   async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[], signal: AbortSignal, counts?: CountsUse): Promise<RunInputs> {
     // A run that printed the help or the version read no input, so the form keeps its own.
-    await untilAborted(this.filesRead(), signal);
+    await this.filesRead(
+      { program: run.program, database: run.database !== undefined, filteringDb: run.filteringDb !== undefined, strategy: run.strategy !== undefined },
+      signal,
+    );
     if (run.prints !== undefined) {
       const files = await this.filesOf(run, counts, signal);
       return { kept: ROLES, unsearched: this.unsearchedStrategy(run, files.files), ...files, of: inputsOf(this.state.get()) };
@@ -2138,7 +2146,8 @@ export class SearchDraft {
     // A file that is still being read is waited for only where a run read as much; a compressed one can be a little longer than its text.
     const longest = searched.reduce((most, input) => Math.max(most, inputSize(input)), 0) + COMPRESSED_MORE;
     const wanted = ({ status, origin, size }: DraftSource) => status === 'indexing' && (origin === 'paste' || size <= longest);
-    if (ROLES.some((role) => this.role(role).sources.some(wanted))) await untilAborted(this.sourcesRead(), signal);
+    const reads = () => ROLES.some((role) => this.role(role).sources.some(wanted));
+    if (reads()) await this.sourcesRead(reads, signal);
 
     const state = this.state.get();
     const kept: InputRole[] = [];
@@ -2354,10 +2363,14 @@ export class SearchDraft {
     this.set({ filteringDb: Object.freeze({ remembered }) });
   }
 
-  /** Settles once the validation of the argv has run and no input is being read. */
-  private async sourcesRead(): Promise<void> {
-    await this.validationSettled();
-    if (ROLES.some((role) => this.role(role).sources.some((source) => source.status === 'indexing'))) await this.idle();
+  /** Settles once the validation of the argv, which can have the inputs read again, has run, and `reads` says that none of those asked for is being read. */
+  private async sourcesRead(reads: () => boolean, signal?: AbortSignal): Promise<void> {
+    await untilAborted(this.validationSettled(), signal);
+    while (reads()) {
+      this.runTimers();
+      await this.until(() => !reads(), signal);
+      await untilAborted(this.validationSettled(), signal);
+    }
   }
 
   // --- submit -----------------------------------------------------------------------------
@@ -2416,21 +2429,46 @@ export class SearchDraft {
 
   /**
    * Runs the waiting work at once and settles when no indexing, check, validation or
-   * revision is in progress (submit, and tests).
+   * revision is in progress (submit, and tests): with `takes`, none of an input that it names. The form can change
+   * meanwhile, also so that an input is taken no more whose file is on a disk that does not answer: then the wait ends.
    */
-  async idle(): Promise<void> {
+  async idle(takes?: () => readonly string[]): Promise<void> {
     for (;;) {
-      if (this.timers.size > 0) {
-        for (const name of [...this.timers.keys()]) {
-          clearTimeout(this.timers.get(name));
-          this.timers.delete(name);
-          this.runTimer(name);
-        }
-        continue;
-      }
-      if (this.pending.size === 0) return;
-      await Promise.allSettled([...this.pending]);
+      this.runTimers();
+      const works = this.working(takes?.());
+      if (works.length === 0) return;
+      const over = new AbortController();
+      const now = takes?.().join(' ');
+      const other = takes === undefined ? [] : [this.until(() => takes().join(' ') !== now, over.signal)];
+      await Promise.race([Promise.allSettled(works), ...other]).finally(() => over.abort());
     }
+  }
+
+  /** The work that has not ended, but for the readings of inputs that are not among `taken`; all of it without `taken`. */
+  private working(taken?: readonly string[]): readonly Promise<unknown>[] {
+    return [...this.pending].flatMap(([work, input]) => (taken === undefined || input === undefined || taken.includes(input) ? [work] : []));
+  }
+
+  private runTimers(): void {
+    while (this.timers.size > 0) {
+      for (const name of [...this.timers.keys()]) {
+        clearTimeout(this.timers.get(name));
+        this.timers.delete(name);
+        this.runTimer(name);
+      }
+    }
+  }
+
+  /** Settles once `holds` is true of the form; rejects with the reason of `signal` when that is given first. */
+  private async until(holds: () => boolean, signal: AbortSignal | undefined): Promise<void> {
+    if (holds()) return;
+    let end!: () => void;
+    const held = new Promise<void>((resolve) => {
+      end = this.state.subscribe(() => {
+        if (holds()) resolve();
+      });
+    });
+    await untilAborted(held, signal).finally(end);
   }
 
   /** Resolves when the race requests have ended; idle does not wait for them, nor does Run (tests). */
@@ -2461,8 +2499,9 @@ export class SearchDraft {
     if (problem !== undefined) return { ok: false, message: problem };
     // An input that comes just as the work before it ends (an Example, woken by the same answer) is waited for too: the form is
     // read in the step that finds nothing left to wait for.
-    do await this.idle();
-    while (this.timers.size > 0 || this.pending.size > 0);
+    const takes = () => (this.printsText() ? [] : inputTasks(taken(this.state.get())));
+    do await this.idle(takes);
+    while (this.timers.size > 0 || this.working(takes()).length > 0);
     // The form may have changed since a Cancel, and another search be on its way.
     signal.throwIfAborted();
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
@@ -3196,7 +3235,7 @@ export class SearchDraft {
       return Promise.resolve();
     }
     const read = this.index(role, key, source.file, source.sourceId);
-    this.track(read);
+    this.track(read, role);
     return read;
   }
 
@@ -3289,7 +3328,7 @@ export class SearchDraft {
       if (tooLarge) {
         // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
         // the card says what it is.
-        const start = await this.deps.data.previewFile(file, HEAD_BYTES).catch(() => undefined);
+        const start = await reading(this.deps.data.previewFile(file, HEAD_BYTES, stop.signal)).catch(() => undefined);
         if (!current()) return;
         lead = start === undefined ? undefined : inputLead(start, false);
       }
@@ -3343,13 +3382,13 @@ export class SearchDraft {
     const parser = this.parserOf(role);
     if (this.role(role).sources.find((source) => source.key === key)?.tables?.[parser] !== undefined) this.reindex(role, key, parser);
     // The new index holds the data layer's source before this one lets it go (its holder is set synchronously).
-    else this.track(this.index(role, key, file, sourceId));
+    else this.track(this.index(role, key, file, sourceId), role);
     return true;
   }
 
   private scheduleCheck(role: InputRole, key: string, delay?: number): void {
     this.updateSource(role, key, (source) => (source.status === 'ready' ? { ...source, check: { state: 'pending' } } : source));
-    this.debounce(`check:${role}:${key}`, () => this.track(this.check(role, key)), delay);
+    this.debounce(`check:${role}:${key}`, () => void this.checkSource(role, key), delay);
   }
 
   /** Checks a source now, instead of a check of it that waits (askAgain); settles once it is checked. */
@@ -3359,8 +3398,13 @@ export class SearchDraft {
     clearTimeout(this.timers.get(name));
     this.timers.delete(name);
     this.workers.delete(name);
-    const checked = this.check(role, key);
-    this.track(checked);
+    return this.checkSource(role, key);
+  }
+
+  /** The check of a source, which reads its file; nothing waits for it once a newer one begins or the form lets the source go. */
+  private checkSource(role: InputRole, key: string): Promise<void> {
+    const checked = this.untilNext(`check:${role}:${key}`, this.check(role, key));
+    this.track(checked, role);
     return checked;
   }
 
@@ -3608,7 +3652,8 @@ export class SearchDraft {
   private async readSupply(strategy: ChosenFile): Promise<void> {
     const generation = this.generations.get('validate');
     try {
-      await this.strategyReads.get(strategy.file);
+      // Not once the words name the file no more, or another program is chosen: it can be on a disk that does not answer.
+      await this.untilNext('validate', this.strategyReads.get(strategy.file) ?? Promise.resolve());
     } catch (error) {
       const unread = unreadableFile(STRATEGY_FLAG, strategy.name, strategy.file.name, error);
       if (this.generations.get('validate') === generation) {
@@ -3785,7 +3830,8 @@ export class SearchDraft {
       }
     } catch (error) {
       // The chosen file changed or went after it was chosen: the browser no longer reads it. Of two, the one that it refuses is named.
-      const message = isFileReadError(error) ? await this.unreadable(registry, strategy, error) : failureText(error).message;
+      const message = isFileReadError(error) ? await this.untilNext('conffile', this.unreadable(registry, strategy, error)) : failureText(error).message;
+      if (message === undefined) return undefined;
       // A part of LOSAT that could not be loaded is not a refusal of the options (line WQA's sweep, D1).
       if (isUnavailable(error)) unavailable = error;
       validation = unavailable !== undefined ? { state: 'unavailable', message } : { state: 'invalid', message };
@@ -3894,16 +3940,18 @@ export class SearchDraft {
     return generation;
   }
 
-  private track(work: Promise<unknown>): void {
-    this.pending.add(work);
-    void work.finally(() => this.pending.delete(work));
+  /** Keeps `work` until it ends. `input` is what it reads (`inputTasks`): only a search that takes that input waits for it. */
+  private track(work: Promise<unknown>, input?: string): void {
+    this.pending.set(work, input);
+    const done = () => this.pending.delete(work);
+    work.then(done, done);
   }
 
-  /** The reading of a database's folder or files, or of a search strategy file, for which settings wait (`filesRead`). */
-  private trackRead(work: Promise<void>): Promise<void> {
-    this.track(work);
-    this.fileReads.add(work);
-    return work.finally(() => this.fileReads.delete(work));
+  /** The reading of a database's folder or files, or of a search strategy file: the input's task (`untilNext`). */
+  private trackRead(task: string, work: Promise<void>): Promise<void> {
+    const read = this.untilNext(task, work);
+    this.track(read, task);
+    return read;
   }
 
   /**
@@ -3923,9 +3971,11 @@ export class SearchDraft {
     }
   }
 
-  /** Settles once none of these files are being read. */
-  private async filesRead(): Promise<void> {
-    while (this.fileReads.size > 0) await Promise.all(this.fileReads);
+  /** Settles once no database or search strategy file that `takes` names is being read; rejects with the reason of `signal` before. */
+  private async filesRead(takes: Omit<Taken, 'fasta'>, signal: AbortSignal | undefined): Promise<void> {
+    const tasks = inputTasks({ ...takes, fasta: [] });
+    const reads = () => [...this.pending].flatMap(([work, input]) => (input !== undefined && tasks.includes(input) ? [work] : []));
+    while (reads().length > 0) await untilAborted(Promise.allSettled(reads()), signal);
   }
 
   private role(role: InputRole): RoleDraft {
@@ -4143,6 +4193,47 @@ const isSame = (a: readonly unknown[], b: readonly unknown[]): boolean => a.leng
 function inputFile({ bytes, name, plainName }: InputSnapshot): File {
   // The data layer gave the bytes in an ArrayBuffer of their own (never a shared one); the File is the browser's, no copy here.
   return new File([bytes as Uint8Array<ArrayBuffer>], plainName ?? name);
+}
+
+/** The tasks (`nextGeneration`) that read a database's folder or files, and a search strategy file; those of a FASTA are its role's. */
+const SUBJECT_DB_TASK = 'subject-db';
+const FILTERING_DB_TASK = 'filtering-db';
+const strategyTask = (program: ProgramId): string => `strategy:${program}`;
+
+/** Which inputs of the form a search takes. */
+interface Taken {
+  readonly program: ProgramId;
+  /** The roles whose FASTA it reads. */
+  readonly fasta: readonly InputRole[];
+  readonly database: boolean;
+  readonly filteringDb: boolean;
+  readonly strategy: boolean;
+}
+
+/** What the next search takes of the form. An input that the form keeps beside these (a database under FASTA sequences) is not waited for. */
+function taken({ program, querySource, subjectSource, values, extra }: DraftState): Taken {
+  const repeats = program === 'blastn' ? values.blastn[FILTERING_DB_FLAG] : undefined;
+  return {
+    program,
+    fasta: ROLES.filter((role) => (role === 'query' ? querySource : subjectSource) === 'fasta'),
+    database: subjectSource === 'database',
+    filteringDb: repeats !== undefined && repeats !== '',
+    strategy: strategyNameOf(extra[program]) !== undefined,
+  };
+}
+
+/**
+ * The names under which the readings of these inputs are kept (`track`): the one answer to what a search waits for, for "Run LOSAT",
+ * "Edit Search" and "Load settings". A wait belongs to an input that the search takes, and ends with the reading when the form
+ * lets the input go (`untilNext`): a file on a disk that does not answer holds nothing else.
+ */
+function inputTasks({ program, fasta, database, filteringDb, strategy }: Taken): readonly string[] {
+  return [
+    ...fasta,
+    ...(database ? [SUBJECT_DB_TASK] : []),
+    ...(filteringDb ? [FILTERING_DB_TASK] : []),
+    ...(strategy ? [strategyTask(program)] : []),
+  ];
 }
 
 /**

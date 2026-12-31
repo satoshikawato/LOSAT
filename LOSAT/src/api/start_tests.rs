@@ -102,8 +102,10 @@ fn the_dry_run_is_the_argv_s_word() {
 fn a_call_begins_a_diagnostic_stream_of_its_own() {
     let mut diagnostics = Vec::<u8>::new();
     let search = validate(Program::Blastp, &["-evalue", "1"]).unwrap();
-    let first = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
-    let second = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
+    let first =
+        CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
+    let second =
+        CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
     {
         let _first = first.enter();
         crate::ncbi_exception::set_main_diag_failbit();
@@ -125,7 +127,7 @@ fn the_workers_of_a_call_s_pool_have_its_diagnostic_stream() {
     use crate::ncbi_exception::main_diag_failbit;
     let mut diagnostics = Vec::<u8>::new();
     let search = validate(Program::Blastp, &["-evalue", "1"]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
     let failed = || {
         CallStart::with_pool(call.enter(), 3, "test", || {
             crate::utils::threading::with_search_pool(3, "test", |search| {
@@ -150,14 +152,14 @@ fn the_workers_of_a_call_s_pool_have_its_diagnostic_stream() {
 fn every_search_call_starts_at_its_beginning() {
     let mut diagnostics = Vec::<u8>::new();
     let search = validate(Program::Blastp, &["-evalue", "1"]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
     assert!(call.log.is_none());
     assert!(!call.dry_run());
     assert!(diagnostics.is_empty());
     // tblastx's run messages follow the start's target (`run_messages_follow_log`): `cerr`
     // without `-logfile`, which is the call's diagnostics, as for the other programs.
     let search = validate(Program::Tblastx, &["-evalue", "1"]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
     assert!(call.log.is_none());
     assert!(diagnostics.is_empty());
     // With `-conffile` the start loads the file, and its settings are kept for the call.
@@ -165,13 +167,13 @@ fn every_search_call_starts_at_its_beginning() {
     let conffile = dir.join("c.ini");
     std::fs::write(&conffile, "[BLAST]\n").unwrap();
     let search = validate(Program::Blastp, &["-conffile", path_text(&conffile)]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
     // Only tblastx's run messages follow `-logfile` (`run_messages_follow_log`).
     assert!(call.log.is_none());
     assert!(diagnostics.is_empty());
     let log = dir.join("log.txt");
     let search = validate(Program::Tblastx, &["-logfile", path_text(&log)]).unwrap();
-    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], &mut diagnostics).unwrap();
+    let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
     assert!(matches!(call.log, Some(DiagTarget::File(_))));
     assert_eq!(std::fs::read(&log).unwrap(), b"");
 }
@@ -1238,6 +1240,7 @@ fn an_argument_error_posts_to_the_calls_logfile() {
             &Search::unchecked(program, &words),
             Inputs::new(&[], &[]),
             &[],
+            None,
             &mut diagnostics,
         ) {
             Err(Error::Argv(bytes)) => String::from_utf8(bytes).unwrap(),
@@ -1299,8 +1302,13 @@ fn a_run_reads_its_arguments_once() {
         let search = validate(Program::Blastp, &words).unwrap();
         for search in [search.clone(), search.writing_to(&out)] {
             let before = readings();
-            let started =
-                CallStart::new(&search, Inputs::new(&query, &subject), &[], &mut Vec::new());
+            let started = CallStart::new(
+                &search,
+                Inputs::new(&query, &subject),
+                &[],
+                None,
+                &mut Vec::new(),
+            );
             assert!(started.is_ok(), "{words:?}");
             assert_eq!(
                 readings() - before,
@@ -1546,4 +1554,117 @@ fn a_failed_post_to_the_logfile_ends_the_run_with_a_failed_write() {
         start_failed: true,
     };
     assert!(started.end().is_err(), "a failed post of the start");
+}
+
+/// The held start of a call of `search` with `inputs`, which searches nothing.
+fn held_start(search: &Search, inputs: Inputs<'_>) -> HeldStart {
+    let start = CallStart::new(search, inputs, &[], None, &mut Vec::new()).unwrap();
+    start.into_held().expect("a start of the call's own")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:125-148 (cited at
+// `common::held_database::HeldDatabase::open`: one adapter of one `CSeqDB`, which every search of
+// the run reads)
+/// The calls over one held start (`Opening`), of every entry, read the database that the first
+/// opened, also after the batches' iterator, which ends the searches of its call, and each gives
+/// what the call with a start of its own gives. In a child process of its own, which counts the
+/// openings.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_calls_over_a_held_start_open_its_database_once() {
+    use crate::algorithm::common::database::SEARCH_OPENINGS;
+    use crate::api::batches::run_batches_written_in;
+    use crate::api::run::{run_collect_written_in, run_in, run_to_file_in};
+    use crate::seqdb::held::HELD_SEARCHES;
+    use std::sync::atomic::Ordering::Relaxed;
+    let test = "the_calls_over_a_held_start_open_its_database_once";
+    if !crate::lib_child_support::in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let dir = scratch("held-start");
+    let out = dir.join("out.txt");
+    let (query, _) = proteins();
+    let db = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/t5/phd_utf8");
+    let search = validate(Program::Blastp, &["-evalue", "1e6"]).unwrap();
+    // Two calls of other queries: the held database keeps nothing of a call's.
+    let calls = [&query[..], &query[1..]].map(|query| Inputs::database(query, path_text(&db)));
+    let mut held = held_start(&search, calls[0]);
+    let counts = || [SEARCH_OPENINGS.load(Relaxed), HELD_SEARCHES.load(Relaxed)];
+    assert_eq!(counts(), [0, 0], "the start opens no database");
+    let mut over_held = Vec::new();
+    for inputs in calls {
+        let mut report = Vec::<u8>::new();
+        let mut diagnostics = Vec::<u8>::new();
+        run_in(
+            &search,
+            inputs,
+            &mut [("0", &mut report)],
+            &mut diagnostics,
+            Some(&mut held),
+        )
+        .unwrap();
+        let batches: Vec<_> = run_batches_written_in(&search, inputs, Some(&mut held))
+            .unwrap()
+            .collect();
+        let outcome =
+            run_collect_written_in(&search, inputs, &["6", "5"], Some(&mut held)).unwrap();
+        run_to_file_in(
+            &search,
+            inputs,
+            "7",
+            &out,
+            &mut diagnostics,
+            Some(&mut held),
+        )
+        .unwrap();
+        let file = std::fs::read(&out).unwrap();
+        over_held.push((report, batches, outcome, file, diagnostics));
+    }
+    assert_eq!(
+        counts(),
+        [1, 7],
+        "one opening, read by the seven later calls"
+    );
+    for (inputs, over_held) in calls.into_iter().zip(over_held) {
+        let mut report = Vec::<u8>::new();
+        let mut diagnostics = Vec::<u8>::new();
+        run(&search, inputs, &mut [("0", &mut report)], &mut diagnostics).unwrap();
+        let batches: Vec<_> = run_batches(&search, inputs).unwrap().collect();
+        let outcome = run_collect(&search, inputs, &["6", "5"]).unwrap();
+        assert!(!outcome.hsps.is_empty(), "the search finds something");
+        run_to_file(&search, inputs, "7", &out, &mut diagnostics).unwrap();
+        let file = std::fs::read(&out).unwrap();
+        assert_eq!(over_held, (report, batches, outcome, file, diagnostics));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (cited at `HeldStart`)
+/// A call over a held start loads no configuration (the file of `-conffile` is gone, which ends a
+/// call with a start of its own) and opens the file of `-logfile` as every call does.
+#[test]
+fn a_call_over_a_held_start_loads_no_configuration() {
+    let dir = scratch("held-conf");
+    let (conffile, log) = (dir.join("c.ini"), dir.join("log.txt"));
+    std::fs::write(&conffile, "[BLAST]\n").unwrap();
+    let words = [
+        "-conffile",
+        path_text(&conffile),
+        "-logfile",
+        path_text(&log),
+    ];
+    let search = validate(Program::Blastp, &words).unwrap();
+    let (query, subject) = proteins();
+    let inputs = Inputs::new(&query, &subject);
+    let mut held = held_start(&search, inputs);
+    std::fs::remove_file(&conffile).unwrap();
+    std::fs::remove_file(&log).unwrap();
+    let call = |opening: Opening<'_>| {
+        crate::api::run::run_collect_written_in(&search, inputs, &["6"], opening)
+    };
+    let over_held = call(Some(&mut held)).unwrap();
+    assert!(over_held.diagnostics.is_empty());
+    assert_eq!(std::fs::read(&log).unwrap(), b"");
+    let plain = run_collect(&validate(Program::Blastp, &[]).unwrap(), inputs, &["6"]).unwrap();
+    assert_eq!(over_held.reports, plain.reports);
+    assert!(call(None).is_err(), "a start of its own reads the file");
 }

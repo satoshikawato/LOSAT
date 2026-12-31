@@ -14,8 +14,9 @@
 //! With LOSAT_X_BNHANDANY (`x_bnstream.rs`, on unless it is `0`) no thread is the owner: one of
 //! the threads hands over the results of the block at the start of the window and of the blocks
 //! after it that are there, in the same order (the thread that did so last, at first the one that
-//! calls the pass, or another one where half a window is claimed or it finds no block to claim); a
-//! thread with no block left leaves instead of waiting for the others' results.
+//! calls the pass, or another one where it finds the window full, or half a window is claimed and the
+//! window does not reach the last block); a thread with no block left leaves instead of waiting for the others'
+//! results, but the one that holds the hand-over.
 //!
 //! EXPERIMENT (LOSAT_X_BNDBWIDE, a switch of the strict set: on unless it is `0`): the window is
 //! `X_BNDBWIDE_BLOCKS_PER_THREAD` x threads blocks, and it narrows to

@@ -895,9 +895,10 @@ fn units_a_new_item_comes_before_a_pending_job_with_no_claim_open() {
 
 // EXPERIMENT (LOSAT_X_BNUNITS): two threads of a pass with the batch's registry, both searching
 // (items 0 and 1 meet); while item 0 is handed over the other thread searches item 1, claims item
-// 2 or searches it, so neither is idle. With LOSAT_X_BNHANDANY item 2 waits for item 1's hand-over;
-// with `=0` it waits for nothing (its thread may be the owner, which hands item 1 over), and once
-// it has ended a thread may have left the pass: not looked at then.
+// 2 or searches it, so neither is idle. With LOSAT_X_BNHANDANY item 2 waits for that hand-over,
+// unless the thread that calls the pass searches it (which hands item 0 over after it); with `=0` it
+// waits for nothing (its thread may be the owner), and once it has ended a thread may have left the
+// pass: not looked at then.
 // Each search holds its own guard, as a subject's search does. Catches a thread counted
 // idle between two items (its hand-over and its next claim), whose token another thread's stage
 // would take; and a guard kept after the pass.
@@ -914,18 +915,19 @@ fn units_a_thread_between_two_items_is_not_idle() {
     for hand_any in [true, false] {
         for _ in 0..8 {
             let units = super::super::x_bnunits::XUnits::new(2);
-            let (met, handed_1) = (AtomicUsize::new(0), AtomicBool::new(false));
+            let (met, looked) = (AtomicUsize::new(0), AtomicBool::new(false));
             let ended_2 = AtomicBool::new(false);
             let mut in_hand_over = None;
             pool(2).install(|| {
+                let caller = rayon::current_thread_index();
                 let search = |_: &mut (), i: usize| {
                     let _busy = units.idle().busy();
                     if i < 2 {
                         met.fetch_add(1, Ordering::SeqCst);
                         wait_for(&|| met.load(Ordering::SeqCst) == 2);
                     } else {
-                        if hand_any {
-                            wait_for(&|| handed_1.load(Ordering::SeqCst));
+                        if hand_any && rayon::current_thread_index() != caller {
+                            wait_for(&|| looked.load(Ordering::SeqCst));
                         }
                         ended_2.store(true, Ordering::SeqCst);
                     }
@@ -938,9 +940,7 @@ fn units_a_thread_between_two_items_is_not_idle() {
                         // (without `claimable`: item 2 may be unclaimed, and `idle` is then 0)
                         let idle = units.idle().uncounted();
                         in_hand_over = Some((idle, ended_2.load(Ordering::SeqCst)));
-                    }
-                    if i == 1 {
-                        handed_1.store(true, Ordering::SeqCst);
+                        looked.store(true, Ordering::SeqCst);
                     }
                 });
             });
@@ -1240,13 +1240,19 @@ fn the_hand_over_stays_with_its_last_holder_until_half_a_window_is_claimed() {
     assert!(!shared.hand_over_ready(2, &std::sync::Mutex::new(&mut each)));
     assert_eq!(handed, [0]);
     for (ahead, other) in [(0, false), (3, false), (4, true), (7, true)] {
-        assert!(shared.hands_over(1, ahead), "the holder, {ahead} ahead");
+        assert!(
+            shared.hands_over(1, 1 + ahead, 1),
+            "the holder, {ahead} ahead"
+        );
         assert_eq!(
-            shared.hands_over(2, ahead),
+            shared.hands_over(2, 1 + ahead, 1),
             other,
             "another thread, {ahead} ahead"
         );
     }
+    // the window reaches the last item (19) once 12 are handed over: a hand-over opens none
+    assert!(shared.hands_over(2, 18, 11) && !shared.hands_over(2, 19, 12));
+    assert!(shared.hands_over(1, 12, 12));
 }
 
 // EXPERIMENT (LOSAT_X_BNHANDANY, `drive`): the hand-over of a pass starts with the thread that calls
@@ -1308,22 +1314,45 @@ fn a_thread_takes_the_hand_over_after_an_item_half_a_window_ahead() {
     );
 }
 
-// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a thread that finds no item left hands over
-// what is there before it leaves, whoever held the hand-over last (`Claim::Done`).
+// EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): with no item left a thread leaves the pass
+// and what is there to the holder of the hand-over, which hands it over (`Window::leaves`). Catches a
+// hand-over that goes to whichever thread ends last.
 #[test]
-fn a_thread_that_finds_no_item_left_hands_over_before_it_leaves() {
+fn with_no_item_left_only_the_holder_hands_over() {
     let shared = Window::<usize>::new(8, 8, false, None);
     shared.next.0.store(8, Ordering::SeqCst);
     shared.handed.0.store(7, Ordering::SeqCst);
     shared.holder.0.store(1, Ordering::SeqCst);
     *shared.slots[7].lock().unwrap() = Some(7);
     shared.ready[7].store(true, Ordering::SeqCst);
-    assert!(!shared.hands_over(2, 0), "thread 1 holds it");
+    assert!(!shared.hands_over(2, 7, 7), "thread 1 holds it");
     let mut handed = Vec::new();
     let mut each = |i: usize, _: usize| handed.push(i);
     let search = |_: &mut (), i: usize| -> usize { panic!("no item is left, {i} searched") };
     shared.participant(2, &|| (), &search, &std::sync::Mutex::new(&mut each));
+    assert!(shared.ready[7].load(Ordering::SeqCst), "left to thread 1");
+    shared.participant(1, &|| (), &search, &std::sync::Mutex::new(&mut each));
     assert_eq!(handed, [7]);
+}
+
+// EXPERIMENT (LOSAT_X_BNHANDANY, `drive`): a pass whose items all fit in its window is handed over by
+// the thread that calls it alone, also the results of items that end after it found none left (random
+// delays). Catches a hit list that grows in the heaps of several threads.
+#[test]
+fn a_pass_within_its_window_is_handed_over_by_the_thread_that_calls_it() {
+    for (threads, n) in [(2usize, 3usize), (4, 9), (8, 40)] {
+        for seed in 0..8u64 {
+            pool(threads).install(|| {
+                let caller = rayon::current_thread_index();
+                let mut handed = Vec::new();
+                let search = |_: &mut (), i: usize| delay(seed, i);
+                pass(true, n, n, true, None, &|| (), &search, &mut |i, ()| {
+                    handed.push((i, rayon::current_thread_index()));
+                });
+                assert_eq!(handed, (0..n).map(|i| (i, caller)).collect::<Vec<_>>());
+            });
+        }
+    }
 }
 
 // EXPERIMENT (LOSAT_X_BNHANDANY, `Window::participant`): a result does not wait for the holder where

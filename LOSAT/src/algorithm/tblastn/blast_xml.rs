@@ -112,9 +112,9 @@ pub(super) struct PreparedXml<'a> {
     subject_names: Vec<Option<HitNames>>,
     /// By subject index: `Hit_len`, the length of the subject's record.
     subject_lengths: SubjectLengths,
-    /// By rank: the reported database sequences with parsed Seq-ids, or by index the `-subject`
-    /// records whose ids `-parse_deflines` read (empty without them; `parsed_subjects`), which
-    /// show in one `Hit` the subjects that follow each other as `db_subject::joins_in_hit` says.
+    /// By rank: the reported database sequences with parsed Seq-ids, of which one `Hit` shows
+    /// the copies of a record that follow each other (`db_subject::joins_in_hit`); empty for
+    /// `-subject`, whose records are never one `Hit`.
     parsed: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>>,
     /// By query: whether NCBI searched the query's batch (it has a valid context in it).
     /// Only XML2 shows it.
@@ -347,13 +347,8 @@ pub(super) fn prepare<'a>(
     };
     subject_names.resize_with(count, || None);
     let mut subject_lengths = SubjectLengths::zeroed(count);
-    // What the reports do at each subject's `Hit` (`database::ReportedSubjects::loads`, the one
-    // answer; a subject set's records are always loaded).
-    let every_loaded = crate::report::db_subject::HitLoads::default();
-    let loads = match shown {
-        ShownSubjects::Fasta { .. } => &every_loaded,
-        ShownSubjects::Database { reported, .. } => &reported.loads,
-    };
+    // Every subject is loaded as itself.
+    let loads = crate::report::db_subject::HitLoads::default();
     for list in hitlists[..reports]
         .iter()
         .flat_map(KappaResultHitList::lists)
@@ -368,10 +363,8 @@ pub(super) fn prepare<'a>(
         let record = subject_records
             .get(s_idx)
             .context("TBLASTN subject OID out of range")?;
-        // The `Hit` of a subject whose lookup throws has the names of NCBI's `catch` with the
-        // exception, and no names are made for a subject that no report loads (`HitNames::of`).
         subject_names[s_idx] = Some(HitNames::of(
-            loads,
+            &loads,
             s_idx,
             shown.parsed_subject(s_idx),
             None,
@@ -451,7 +444,10 @@ pub(super) fn prepare<'a>(
         stats,
         subject_names,
         subject_lengths,
-        parsed: shown.parsed_subjects().to_vec(),
+        parsed: match shown {
+            ShownSubjects::Fasta { .. } => Vec::new(),
+            ShownSubjects::Database { reported, .. } => reported.parsed.clone(),
+        },
         searched: query_batch_skipped
             .iter()
             .map(|&skipped| !skipped)
@@ -702,17 +698,21 @@ impl PreparedXml<'_> {
                     },
                 );
                 for range in hits {
-                    let first = usize::try_from(lists[range.start].oid)
-                        .context("negative TBLASTN subject OID")?;
-                    let names = self.subject_names[first]
+                    // The names are those of the copy that NCBI's lookup gives first.
+                    let named = (lists[range.clone()].iter())
+                        .filter(|list| !list.hsps.hsps.is_empty())
+                        .map(|list| list.oid as usize)
+                        .min()
+                        .context("a `Hit` without HSPs")?;
+                    let names = self.subject_names[named]
                         .as_ref()
                         .context("names of a subject with hits")?
                         .names()?;
-                    let hit = XmlHit::of(names, self.subject_lengths.get(first));
+                    let hit = XmlHit::of(names, self.subject_lengths.get(named));
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
                     // time (nothing for the other formats).
-                    posts.hit(sink.position(), &hit, first as u32, titles, |texts| {
+                    posts.hit(sink.position(), &hit, named as u32, titles, |texts| {
                         if posting {
                             taxdb_printer.at_names(names, texts)
                         } else {

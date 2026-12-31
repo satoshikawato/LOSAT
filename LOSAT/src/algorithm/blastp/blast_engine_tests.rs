@@ -4388,7 +4388,31 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
     assert_eq!(held_report_maker(&batches, &searched, 1), Some(2));
     // The id the view shows (the earlier record's best) is the next query's: it would join.
     let shown = searched[1].believed().unwrap().best.clone();
-    assert!(same_held_id(&shown, &held_query_id(&searched[2])));
+    assert!(crate::blastinput::query_batch::same_held_id(
+        &shown,
+        &held_query_id(&searched[2])
+    ));
+}
+
+/// The report of a query is made by the next query of its accession and version under another name
+/// or type, which heads a report of its own (`PD-LOSAT-NCBI-DEFECTS #2558`), not by the query after
+/// the two; a repeat joins it.
+#[test]
+fn a_query_of_another_name_or_type_makes_the_held_report() {
+    for (second, maker) in [
+        ("gb|X12345.1|B", 1),
+        ("gb|X12345.1|", 1),
+        ("ref|X12345.1|A", 1),
+        ("gb|X12345.1|a", 2),
+    ] {
+        let fasta = format!(">gb|X12345.1|A a\nMKVLAW\n>{second} b\nMKVL\n>lcl|c c\nMKVLAW\n");
+        let (batches, searched) = scoped_batches(fasta.as_bytes(), &[1, 1, 1]);
+        assert_eq!(
+            held_report_maker(&batches, &searched, 0),
+            Some(maker),
+            "{second}"
+        );
+    }
 }
 
 /// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with deltablast's

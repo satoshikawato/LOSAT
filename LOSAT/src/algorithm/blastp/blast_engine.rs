@@ -7626,18 +7626,12 @@ fn held_query_id(record: &FastaRecord) -> std::borrow::Cow<'_, crate::seqid::Par
     }
 }
 
-/// Whether two queries' Seq-ids match as NCBI's formatter joins their results into one held report
-/// (`CSeq_id::Match`, `seqid::defline_set::compare`).
-fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
-    crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
 /// The searched query whose first result makes the held report of the searched query `query`,
 /// whose report ends its batch (`DroppedRun`), of the run's batches `batches` and searched queries
-/// `searched`: the first searched query after the batch whose Seq-id does not match the Seq-id
-/// (`held_query_id`) of the report's first query (`QueryBatches::held_lead`, NCBI's
+/// `searched`: the first searched query after the batch whose Seq-id does not match
+/// (`query_batch::same_held_id`) the Seq-id (`held_query_id`) of the report's first query (`QueryBatches::held_lead`, NCBI's
 /// `m_AccumulatedResults[0]`), after `ResetScopeHistory` has put that query's batch in NCBI's scope
 /// (`QueryBatches::searched_span`); `None` where no searched query does (the epilog makes it, with
 /// no query in the scope). Under `-parse_deflines`, the scope of the maker's batch alone
@@ -7662,7 +7656,9 @@ fn held_report_maker(
     let maker = searched
         .get(after..batches.searched_done.min(searched.len()))?
         .iter()
-        .position(|record| !same_held_id(&held_query_id(record), &id))?;
+        .position(|record| {
+            !crate::blastinput::query_batch::same_held_id(&held_query_id(record), &id)
+        })?;
     Some(after + maker)
 }
 
@@ -7809,7 +7805,7 @@ fn refuse_rounds_join(
     let lead = batches.held_lead(span.end - 1);
     for query in [span.start, lead] {
         let id = held_query_id(&searched[query]);
-        if same_held_id(&id, &next_id) {
+        if crate::blastinput::query_batch::same_held_id(&id, &next_id) {
             let mut label = Vec::new();
             crate::seqid::label::fasta(&id, &mut label);
             anyhow::bail!(

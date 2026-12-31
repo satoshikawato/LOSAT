@@ -2351,6 +2351,33 @@ struct Label {
 /// borrowed from the batch's records (`HeldIds::lead` takes it at the batch's end).
 type BatchLead<'r> = Option<(usize, Option<&'r crate::seqid::ParsedSeqId>)>;
 
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
+/// Whether two queries' Seq-ids match as NCBI's formatter compares them to head a result and to join
+/// it to the held report (`CSeq_id::Match`, `seqid::defline_set::compare` gives `Sic::Yes`), but for
+/// two of other names or types (`two_handles`).
+pub(crate) fn same_held_id(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
+    crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
+        && !two_handles(a, b)
+}
+
+/// Whether `a` and `b`, which `CSeq_id::Match` takes for one, are two handles of one own key (an
+/// accession and version) or of a name alone, whose own key is its handle. Apart from
+/// `same_held_id`, which asks the queries of a batch one after the other: few match.
+#[cold]
+#[inline(never)]
+fn two_handles(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
+    use crate::seqid::relation::{handle_mark, OwnKeys};
+    let name_alone =
+        |id: &crate::seqid::ParsedSeqId| id.textseq().is_some_and(|text| text.accession.is_none());
+    if a == b {
+        false
+    } else if OwnKeys::of(a).keys() == OwnKeys::of(b).keys() {
+        handle_mark(a) != handle_mark(b)
+    } else {
+        name_alone(a) && name_alone(b)
+    }
+}
+
 impl HeldIds {
     /// Notes the searched query `query` with the Seq-id `id` (`None`: no ids of its own), which
     /// an earlier searched query of its batch may match where `candidate` (its ids meet the scope
@@ -2385,38 +2412,13 @@ impl HeldIds {
         false
     }
 
-    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
-    /// Whether two searched queries' Seq-ids (`None`: no ids of its own) match as NCBI's
-    /// formatter compares them (`CSeq_id::Match`, `seqid::defline_set::compare` gives `Sic::Yes`),
-    /// but for two of other names or types (`two_handles`): the one test of the labels, the joins and
-    /// `rounds_joins`.
+    /// Whether two searched queries' Seq-ids (`None`: no ids of its own) match (`same_held_id`): the
+    /// one test of the labels, the joins and `rounds_joins`.
     fn matches(
         a: Option<&crate::seqid::ParsedSeqId>,
         b: Option<&crate::seqid::ParsedSeqId>,
     ) -> bool {
-        a.zip(b).is_some_and(|(a, b)| {
-            crate::seqid::defline_set::compare(a, b) == crate::seqid::defline_set::Sic::Yes
-                && !Self::two_handles(a, b)
-        })
-    }
-
-    /// Whether `a` and `b`, which `CSeq_id::Match` takes for one, are two handles of one own key (an
-    /// accession and version) or of a name alone, whose own key is its handle. Apart from `matches`,
-    /// which asks the queries of a batch one after the other: few match.
-    #[cold]
-    #[inline(never)]
-    fn two_handles(a: &crate::seqid::ParsedSeqId, b: &crate::seqid::ParsedSeqId) -> bool {
-        use crate::seqid::relation::{handle_mark, OwnKeys};
-        let name_alone = |id: &crate::seqid::ParsedSeqId| {
-            id.textseq().is_some_and(|text| text.accession.is_none())
-        };
-        if a == b {
-            false
-        } else if OwnKeys::of(a).keys() == OwnKeys::of(b).keys() {
-            handle_mark(a) != handle_mark(b)
-        } else {
-            name_alone(a) && name_alone(b)
-        }
+        a.zip(b).is_some_and(|(a, b)| same_held_id(a, b))
     }
 
     /// Notes the end of the batch whose `searched` searched queries start at `batch_start`, of

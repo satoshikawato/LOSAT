@@ -364,7 +364,7 @@ impl BatchPass<'_> {
         let mut rest: Vec<Guess> = rest.into_iter().collect();
         let searched = loop {
             if guesses.is_empty() {
-                let rest = rest.into_iter().rev().map(|guess| guess.found(None));
+                let rest = rest.into_iter().rev().map(|guess| guess.kept(None));
                 self.ahead.found.extend(rest);
                 return None;
             }
@@ -429,9 +429,9 @@ impl BatchPass<'_> {
         let own = next(own, searched.timing);
         for guess in guesses {
             let searched = next(guess.records.len(), String::new());
-            self.ahead.found.push_back(guess.found(Some(searched)));
+            self.ahead.found.push_back(guess.kept(Some(searched)));
         }
-        let rest = rest.into_iter().rev().map(|guess| guess.found(None));
+        let rest = rest.into_iter().rev().map(|guess| guess.kept(None));
         self.ahead.found.extend(rest);
         Some(own)
     }
@@ -439,7 +439,7 @@ impl BatchPass<'_> {
 
 impl Guess {
     /// What the loop takes when it cuts the guess's records.
-    fn found(self, searched: Option<Passed>) -> Found {
+    fn kept(self, searched: Option<Passed>) -> Found {
         Found {
             input: self.input,
             masks: self.masks,
@@ -589,7 +589,7 @@ pub(super) fn table_batches(
 /// Moves the HSPs of `lists`, a pass's hit lists by query, to the contexts and queries of their own
 /// batch: `query_ends` as in `context_ends`.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.h:125-151 (an HSP's `context` and
+/// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-151 (an HSP's `context` and
 /// offsets are those of its search's query)
 pub(super) fn own_places(
     lists: &mut PrelimHitLists,

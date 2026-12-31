@@ -9853,6 +9853,11 @@ struct QueryBatch {
     fetched_utf8: Option<crate::seqdb::SeqLocation>,
 }
 
+/// Gives the sizes of the next query batches the counts of a searched one, `good_init_extends`.
+fn sizes_after(sizes: &mut LoopBatchSizes, good_init_extends: &[u64]) {
+    int4_extensions(good_init_extends).for_each(|count| sizes.searched(count));
+}
+
 /// The `Int4` count of successful initial extensions of each NCBI batch, of `good_init_extends`
 /// (`QueryBatch`).
 fn int4_extensions(good_init_extends: &[u64]) -> impl Iterator<Item = i32> + '_ {
@@ -12565,7 +12570,7 @@ fn run_in_pool(
             }
         }
         // NCBI's `Int4` count of the batch's successful initial extensions.
-        int4_extensions(&batch.good_init_extends).for_each(|count| sizes.searched(count));
+        sizes_after(&mut sizes, &batch.good_init_extends);
         batching.batch_size = sizes.current();
         // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:299-300
         // For a caller that sizes the batches itself (`QueryBatchSizes`).

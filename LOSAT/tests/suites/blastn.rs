@@ -24,6 +24,8 @@ mod blastn_csr_qs_keep;
 mod blastn_db_cut;
 #[path = "../blastn_db_hard_long.rs"]
 mod blastn_db_hard_long;
+#[path = "../blastn_db_pass.rs"]
+mod blastn_db_pass;
 #[path = "../blastn_db_search.rs"]
 mod blastn_db_search;
 #[path = "../blastn_db_soft_long.rs"]

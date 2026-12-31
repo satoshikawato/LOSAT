@@ -40,7 +40,12 @@
 use super::super::super::extension::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, UngappedData,
 };
-use super::diag_spec::{self, ChainLengths, HandOver, HandedOver, OrdinalCheck, Packed};
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+use super::diag_spec::ChainLengths;
+use super::diag_spec::{self, HandOver, HandedOver, OrdinalCheck, Packed};
 use super::prelim_subject::PrelimBatch;
 use super::{
     advance_diag_hash_offset, score_compare_prelim_hits, DiagHashTable, PrelimHit, QueryContext,

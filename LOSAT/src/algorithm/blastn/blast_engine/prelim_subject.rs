@@ -49,13 +49,13 @@ use rayon::prelude::*;
 ))]
 use super::{
     diag_spec::{HandOver, OrdinalCheck},
-    query_batches::{BatchHandOver, BatchLengths},
+    query_batches::{BatchHandOver, BatchLengths, BatchSet},
     x_few_subj, MAX_DBSEQ_LEN,
 };
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
 
 use super::database::{StageBlock, StageLetters, StageWindow};
-use super::query_batches::{BatchExtensions, BatchSet, TableBatches};
+use super::query_batches::{BatchExtensions, TableBatches};
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
     calculate_blastn_context_statistics, database, diag_hash_insert_window,

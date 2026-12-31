@@ -44,16 +44,27 @@ struct Input {
 
 impl Input {
     /// A database of 60 records of 1,500 letters, and `count` queries, each with a piece of 200 letters
-    /// of two records where `hits` says so of its number.
+    /// of two records where `hits` says so of its number, the second one of the other strand.
     fn new(label: &str, count: usize, hits: impl Fn(usize) -> bool) -> Self {
         let dir = unique_dir(label);
         let mut letters = Letters(0x9E37_79B9_7F4A_7C15);
         let subjects: Vec<Vec<u8>> = (0..60).map(|_| letters.take(1_500)).collect();
-        let records: Vec<_> = (0..).map(|s| format!("s{s}")).zip(subjects.clone()).collect();
+        let records: Vec<_> = (0..)
+            .map(|s| format!("s{s}"))
+            .zip(subjects.clone())
+            .collect();
         std::fs::write(dir.path().join("db.fa"), fasta(&records)).unwrap();
         let made = Command::new(env!("CARGO_BIN_EXE_losat"))
             .current_dir(dir.path())
-            .args(["makeblastdb", "-in", "db.fa", "-dbtype", "nucl", "-out", "db"])
+            .args([
+                "makeblastdb",
+                "-in",
+                "db.fa",
+                "-dbtype",
+                "nucl",
+                "-out",
+                "db",
+            ])
             .output()
             .expect("run LOSAT makeblastdb");
         assert!(made.status.success(), "{made:?}");
@@ -63,7 +74,11 @@ impl Input {
                 if hits(query) {
                     for (at, subject) in [(100, query * 7 % 60), (500, query * 11 % 59)] {
                         let from = query * 13 % 1_200;
-                        own[at..at + 200].copy_from_slice(&subjects[subject][from..from + 200]);
+                        let piece = &mut own[at..at + 200];
+                        piece.copy_from_slice(&subjects[subject][from..from + 200]);
+                        if at == 500 {
+                            reverse_complement(piece);
+                        }
                     }
                 }
                 (format!("q{query} title {query}"), own)
@@ -74,6 +89,18 @@ impl Input {
 
     fn write_queries(&self) {
         std::fs::write(self.dir.path().join("q.fa"), fasta(&self.queries)).unwrap();
+    }
+}
+
+fn reverse_complement(letters: &mut [u8]) {
+    letters.reverse();
+    for letter in letters {
+        *letter = match *letter {
+            b'A' => b'T',
+            b'C' => b'G',
+            b'G' => b'C',
+            _ => b'A',
+        };
     }
 }
 
@@ -112,7 +139,11 @@ impl Passes {
         let line = stderr
             .lines()
             .find_map(|line| line.strip_prefix("[X_STATS] BNDBPASS "));
-        for field in line.unwrap_or_default().split(' ').filter(|f| !f.is_empty()) {
+        for field in line
+            .unwrap_or_default()
+            .split(' ')
+            .filter(|f| !f.is_empty())
+        {
             let (name, value) = field.split_once('=').unwrap();
             let value = value.parse().unwrap();
             match name {
@@ -129,7 +160,13 @@ impl Passes {
 
 /// `losat blastn` of `q.fa` against the database in `dir`, with the arguments `extra` and the
 /// environment `env`.
-fn run(dir: &Path, on: bool, threads: usize, extra: &[&str], env: &[(&str, &str)]) -> (Run, Passes) {
+fn run(
+    dir: &Path,
+    on: bool,
+    threads: usize,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> (Run, Passes) {
     let out = dir.join("out");
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir(&out).unwrap();
@@ -185,9 +222,10 @@ fn same(input: &Input, extra: &[&str], env: &[(&str, &str)]) -> (Run, Passes) {
 }
 
 /// The first batch (5,000 letters: 6 queries) and 4 of the largest size (44 queries): the guesses come
-/// true, two passes read the database for the 5 batches.
+/// true, one pass reads the database for the first 4 batches, the most it holds, and the last one, with
+/// none after it, is searched alone.
 const TRUE_GUESSES: Passes = Passes {
-    passes: 2,
+    passes: 1,
     guesses: 3,
     taken: 3,
     refused: 0,
@@ -246,7 +284,10 @@ fn every_option_keeps_its_rows() {
     ] {
         let (run, passes) = same(&input, extra, &env);
         assert_eq!(run.code, Some(0), "{extra:?} {}", run.messages);
-        assert!(passes.passes > 0 && passes.taken > 0, "{extra:?} {passes:?}");
+        assert!(
+            passes.passes > 0 && passes.taken > 0,
+            "{extra:?} {passes:?}"
+        );
         assert!(run.stdout.len() > 1_000, "{extra:?}");
     }
 }

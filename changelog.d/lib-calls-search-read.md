@@ -6,6 +6,6 @@
   the length and the reader's messages about it, before any search. Where the reader refuses a query
   record, `query_error` is the exception that a search raises when it reaches that record. A search of
   another program or `parse_deflines` (with it, also another `strand` for the query) refuses the
-  records with `ArgumentError`, which names the option. With `parse_deflines`, records of two calls
-  are refused (`SearchError`) where a query has the id of a subject with other contents: read both in
-  one call. `reversed` now takes an `HspTable`.
+  records with `ArgumentError`, which names the option. With `parse_deflines`, records of two calls,
+  or records beside `Sequences`, raise `SearchError` where a query has the id of a subject with other
+  contents: read both in one call. `reversed` now takes an `HspTable`.

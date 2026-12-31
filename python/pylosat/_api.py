@@ -770,7 +770,8 @@ class Search:
         `ValueError`.
 
         With `parse_deflines`, read the query and the subject in one call: where a query has the id
-        of a subject with other contents, a search of the records of two calls raises `SearchError`.
+        of a subject with other contents, a search of records of two calls, or of records beside
+        `Sequences`, raises `SearchError`.
 
         `Records` holds a `Record` for each record, with the id that the reports write for it and
         the reader's messages about it. A subject that the reader refuses, or a file that does not

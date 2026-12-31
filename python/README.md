@@ -122,7 +122,7 @@ for evalue in (1e-5, 1e-20):
     other.run_to_file(read.query, read.subject, outfmt="6", path=f"hits_{evalue}.tsv")
 ```
 
-`record.id` is the id that the reports write (`qaccver`, `saccver`), and `record.warnings` holds the reader's messages about the record. Either input can be read alone: `search.read(query).query` goes with a `Database` or into a session. Where the reader refuses a query record, `read.query_error` is the exception that a search raises when it reaches that record. The records fit every search of the same program and `parse_deflines` (with it, also the query's `strand`); another raises `ArgumentError`. With `parse_deflines`, read the query and the subject in one call: a search of the records of two calls raises `SearchError` where a query has the id of a subject with other contents.
+`record.id` is the id that the reports write (`qaccver`, `saccver`), and `record.warnings` holds the reader's messages about the record. Either input can be read alone: `search.read(query).query` goes with a `Database` or into a session. Where the reader refuses a query record, `read.query_error` is the exception that a search raises when it reaches that record. The records fit every search of the same program and `parse_deflines` (with it, also the query's `strand`); another raises `ArgumentError`. With `parse_deflines`, read the query and the subject in one call: a search of records of two calls, or of records beside `Sequences`, raises `SearchError` where a query has the id of a subject with other contents.
 
 ## Searching one database many times
 

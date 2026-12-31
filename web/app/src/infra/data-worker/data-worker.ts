@@ -79,9 +79,11 @@ if (ENGINE_ASSETS === null) {
       compiled = loading;
       loading.then(
         // A worker for the first check starts now: later the site may be gone, or hold another release. Not where this
-        // worker holds no lock: a check's worker would hold none either, and none is kept so (worker-checker.ts).
+        // worker holds no lock: a check's worker would hold none either, and none is kept so (worker-checker.ts). Those of the
+        // readings that look whether files changed start for the same reason.
         () => void session.lock.then((lock) => {
           if (lock !== undefined) checks.prepare();
+          workerComparing.prepare();
         }),
         // A module that failed to load is loaded again by the next use.
         () => {
@@ -116,7 +118,7 @@ if (ENGINE_ASSETS === null) {
 const session = beginDataSession({ token, locks, opfs: opfsAccess });
 const parts = sessionParts(
   session,
-  { scanner, inflater, checker, letters, compare: workerComparing, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
+  { scanner, inflater, checker, letters, compare: workerComparing.compare, compareFirst: workerComparing.compareFirst, digest: sha256Hex, newToken: () => crypto.randomUUID(), estimate: estimateStorage },
   {
     examples: () => opfsExampleStore(heldLocks()),
     counts: (kept) => opfsCountsStore(heldLocks(), kept, workerHashing, estimateStorage),

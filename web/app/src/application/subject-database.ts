@@ -25,15 +25,15 @@ export const SUBJECT_DB_NAME = 'subject_db';
 const STDERR_BYTES = 4096;
 
 /**
- * What the page shows of `Make database`: nothing (`idle`), a database being made of `subject` (`runId` once it is queued,
- * `queued` while its run waits for the engine), or why the last one was not made. The page shows a job only beside the
+ * What the page shows of `Make database`: nothing (`idle`), a database being made of `subject` (`reading` while its file is read
+ * for the run, `runId` once that is queued, `queued` while it waits for the engine), or why the last one was not made. The page shows a job only beside the
  * subject it is for (sameSubject), and says what it waits for from the coordinator's state (`runs`) by ui/run-phase.ts
  * `makeDatabaseWaiting`, as a waiting run and output say it: a run, an output or the descriptions and alignments
  * being made from an archive, or the self-test, while its run is queued and before it has one.
  */
 export type SubjectDatabaseState =
   | { readonly status: 'idle' }
-  | { readonly status: 'making'; readonly subject: SubjectForDatabase; readonly runId?: string; readonly queued?: true }
+  | { readonly status: 'making'; readonly subject: SubjectForDatabase; readonly reading?: true; readonly runId?: string; readonly queued?: true }
   | { readonly status: 'failed'; readonly subject: SubjectForDatabase; readonly message: string };
 
 export interface SubjectDatabaseDeps {
@@ -118,7 +118,12 @@ export class SubjectDatabase {
   private async start(job: Job): Promise<void> {
     let request: ToolRequest;
     try {
-      const [input, description] = await Promise.all([this.deps.draft.subjectDatabaseInput(job.subject), this.deps.describeTool('makeblastdb')]);
+      const [input, description] = await Promise.all([
+        this.deps.draft.subjectDatabaseInput(job.subject, (reading) => {
+          if (this.job === job) this.state.set({ status: 'making', subject: job.subject, ...(reading ? { reading } : {}) });
+        }),
+        this.deps.describeTool('makeblastdb'),
+      ]);
       request = subjectDatabaseRequest(input, job.subject.kind, description);
     } catch (error) {
       this.failIfCurrent(job, error);

@@ -29,8 +29,12 @@ const markName = (name: string): string => normalizeRunPath(name) ?? name;
 
 /** The mark of `file` as it is on the disk now. Rejects where the browser cannot read it any more. */
 export async function markOf(file: File, digest: (bytes: Uint8Array) => Promise<string>): Promise<FileMark> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  return Object.freeze({ name: markName(file.name), size: bytes.length, sha256: await digest(bytes) });
+  return markOfBytes(file.name, new Uint8Array(await file.arrayBuffer()), digest);
+}
+
+/** The mark of a file `name` that holds `bytes`. */
+export async function markOfBytes(name: string, bytes: Uint8Array, digest: (bytes: Uint8Array) => Promise<string>): Promise<FileMark> {
+  return Object.freeze({ name: markName(name), size: bytes.length, sha256: await digest(bytes) });
 }
 
 /** Whether the file of the mark is the one that a run read as `of`. */

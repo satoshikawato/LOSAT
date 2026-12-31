@@ -5,7 +5,7 @@
 // main thread drops messages of an older one.
 import type { RecordKeys, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
-import type { BlockMarks, DirectoryFile, MessagePlace, RegistryFile, RunFile, StrategyFile } from '../../domain/run-files.js';
+import type { DirectoryFile, MessagePlace, RegistryFile, RunFile, StrategyFile } from '../../domain/run-files.js';
 import type { DirectoryFrame, ToolFrame } from '../../domain/tool-frames.js';
 import type { EngineDownloadProgress, EnginePhase, ToolValidation } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
@@ -249,8 +249,6 @@ export interface WorkerToolResult {
   readonly memory: MemoryRecord;
   /** The bytes of the counts file that the instance holds after the run; absent when it holds none. */
   readonly countsBytes?: number;
-  /** `ToolRunResult.marks`; absent when there are none. */
-  readonly marks?: ReadonlyMap<string, BlockMarks>;
 }
 
 export interface WorkerError {

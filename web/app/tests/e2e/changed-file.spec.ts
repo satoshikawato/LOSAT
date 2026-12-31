@@ -161,21 +161,24 @@ async function release(page: Page): Promise<void> {
   await page.getByTestId('run-status-cancel').first().click();
 }
 
-test('"Make database" makes no database of a file that changes while its run waits', async ({ page }, info) => {
-  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine makes no database');
-  await openSearch(page);
-  await holdQueue(page, info);
-  await page.getByTestId('subject-source-0-remove').click();
-  await program(page, 'blastn');
-  await page.getByTestId('subject-files').setInputFiles(write(info, 'subject.fa', QUERY, 0));
-  await settled(page, 'subject');
-  await page.getByTestId('subject-source-0-make-db-button').click();
-  await expect(page.getByTestId('subject-source-0-make-db-status')).toHaveAttribute('data-make-db', 'waiting', { timeout: 60_000 });
-  write(info, 'subject.fa', EDITS['the same names, lengths and size'], 10);
-  await release(page);
-  await waitStatus(page, 2, 'failed');
-  expect(await runMessage(page, 2)).toContain(CHANGED('subject.fa'));
-  await page.getByTestId('tab-search').click();
-  await expect(page.getByTestId('subject-source-0-make-db-error')).toHaveText(`Database not made: ${CHANGED('subject.fa')}`);
-  await expect(page.getByTestId('subject-source-database')).not.toBeChecked();
-});
+// Firefox gives the run a file with one more record cut at its old size: only a reading that ends after the run began finds it.
+for (const edit of ['the same names, lengths and size', 'one more record'] as const) {
+  test(`"Make database" makes no database of a file that changes while its run waits: ${edit}`, async ({ page }, info) => {
+    test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine makes no database');
+    await openSearch(page);
+    await holdQueue(page, info);
+    await page.getByTestId('subject-source-0-remove').click();
+    await program(page, 'blastn');
+    await page.getByTestId('subject-files').setInputFiles(write(info, 'subject.fa', QUERY, 0));
+    await settled(page, 'subject');
+    await page.getByTestId('subject-source-0-make-db-button').click();
+    await expect(page.getByTestId('subject-source-0-make-db-status')).toHaveAttribute('data-make-db', 'waiting', { timeout: 60_000 });
+    write(info, 'subject.fa', EDITS[edit], 10);
+    await release(page);
+    await waitStatus(page, 2, 'failed');
+    expect(await runMessage(page, 2)).toContain(CHANGED('subject.fa'));
+    await page.getByTestId('tab-search').click();
+    await expect(page.getByTestId('subject-source-0-make-db-error')).toHaveText(`Database not made: ${CHANGED('subject.fa')}`);
+    await expect(page.getByTestId('subject-source-database')).not.toBeChecked();
+  });
+}

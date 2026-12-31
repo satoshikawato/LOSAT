@@ -261,13 +261,11 @@ export class EngineRuntime {
       const { refused } = loaded.directory;
       if (refused !== undefined) throw refused;
       loaded.directory.giveWritten();
-      const { marks } = loaded.directory;
       loaded.runs++;
       return {
         status,
         memory: { linearBytesBefore, linearBytesAfter: abi.memoryBytes(), instanceRuns: loaded.runs },
         ...(loaded.counts === undefined ? {} : { countsBytes: loaded.counts.info.size }),
-        ...(marks.size === 0 ? {} : { marks }),
       };
     } catch (error) {
       throw failureOf(loaded.directory, error);

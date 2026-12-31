@@ -750,11 +750,11 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       const router = active.tool;
       if (router === undefined) return;
       active.finishing = true;
-      const { status, memory, countsBytes, marks } = event.result;
+      const { status, memory, countsBytes } = event.result;
       generation.renew = renewalReason(memory, limitsHolding(this.renewal, countsBytes));
       // The result comes once the router has handed every chunk and frame that the worker posted before it to the sinks.
       router.finish().then(
-        (collected) => this.settle(active, undefined, { status, ...collected, ...(marks === undefined ? {} : { marks }) }),
+        (collected) => this.settle(active, undefined, { status, ...collected }),
         (error: unknown) => this.settle(active, toError(error)),
       );
       return;

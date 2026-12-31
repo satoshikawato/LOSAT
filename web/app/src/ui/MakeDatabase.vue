@@ -47,7 +47,8 @@ async function make(): Promise<void> {
   <div ref="root" class="make-db" :data-testid="testid">
     <p v-if="failure !== undefined" class="error" :data-testid="`${testid}-error`">{{ failure }}</p>
     <div v-if="job?.status === 'making'" class="make-db-line">
-      <span v-if="waiting !== undefined" class="muted" :data-testid="`${testid}-status`" data-make-db="waiting">{{ waiting }}…</span>
+      <span v-if="job.reading" class="muted" :data-testid="`${testid}-status`" data-make-db="reading"><LosatLoader />Reading the file…</span>
+      <span v-else-if="waiting !== undefined" class="muted" :data-testid="`${testid}-status`" data-make-db="waiting">{{ waiting }}…</span>
       <span v-else class="muted" :data-testid="`${testid}-status`" data-make-db="making"><LosatLoader />Making the database…</span>
       <button type="button" class="link" :data-testid="`${testid}-cancel`" @click="subjectDatabase.cancel()">Cancel</button>
     </div>

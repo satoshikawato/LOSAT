@@ -121,6 +121,8 @@ export interface DataServiceDeps {
   readonly readChunkBytes?: number;
   /** The reading that tells whether a file of the user's changed (`unchanged`); on this thread by default. */
   readonly compare?: CompareFile;
+  /** The same for the first reading of a file that is not searched (`fileAsRead`), which can be a long one: `compare` does not wait for it. */
+  readonly compareFirst?: CompareFile;
   /** The synchronous read of a source by a `checker` that reads on this thread; FileReaderSync's by default. */
   readonly readBlob?: BlobReader;
   /** Largest range of a source that a check reads at once and holds; BLOB_WINDOW_BYTES by default. */
@@ -431,7 +433,7 @@ export class DataService implements DataGateway {
 
   async unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<readonly string[]> {
     const unchecked: string[] = [];
-    for (const file of this.filesOnDisk(revisionIds)) if ((await file.compared(this.compare, signal)) === undefined) unchecked.push(file.file.name);
+    for (const file of this.filesOnDisk(revisionIds)) if (!(await file.compared(this.compare, signal))) unchecked.push(file.file.name);
     return unchecked;
   }
 
@@ -440,12 +442,14 @@ export class DataService implements DataGateway {
     return [...new Set(revisionIds.map((revisionId) => this.sourceOf(this.revision(revisionId).sourceId).given))].filter(({ onDisk }) => onDisk);
   }
 
-  async fileAsRead(file: File, sourceId?: string): Promise<FileBlocks> {
-    return (sourceId === undefined ? new SourceFile(file, this.chunkBytes, true) : this.sourceOf(sourceId).given).blocksRead;
+  async fileAsRead(file: File, sourceId?: string, signal?: AbortSignal): Promise<FileBlocks | undefined> {
+    const source = sourceId === undefined ? new SourceFile(file, this.chunkBytes, true) : this.sourceOf(sourceId).given;
+    if (source.allBlocks === undefined) await source.compared(this.deps.compareFirst ?? this.compare, signal);
+    return source.allBlocks;
   }
 
-  async compareFile(file: File, { blockBytes, marks }: FileBlocks, signal?: AbortSignal): Promise<readonly string[] | undefined> {
-    return new SourceFile(file, blockBytes, true, marks).compared(this.compare, signal);
+  async compareFile(file: File, { blockBytes, marks }: FileBlocks, signal?: AbortSignal): Promise<readonly string[]> {
+    return (await new SourceFile(file, blockBytes, true, marks).compared(this.compare, signal)) ? [] : [file.name];
   }
 
   /**

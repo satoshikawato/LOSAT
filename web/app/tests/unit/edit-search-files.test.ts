@@ -6,6 +6,7 @@ import { chosenFor, givenOptions } from '../../src/application/draft';
 import { COUNTS_EDGE_BYTES } from 'losat/domain';
 import type { CountsOrigin } from '../../src/domain/counts';
 import type { RunSnapshot, RunStatus } from '../../src/domain/run';
+import { DiskFile } from './support/disk-file';
 import { fasta, folderFile, settingsForm, type SettingsForm, type SettingsFormOptions } from './support/settings-form';
 
 const Q = '>q1\nACGTACGTACGTACGTACGTACGTACGT\n';
@@ -827,4 +828,22 @@ it('a settings file with a subrange puts it on the input that the user opens whi
   expect(form.sources('query').map(({ name }) => name)).toEqual(['mine.fa']);
   expect(message(form)).toMatchObject({ kind: 'info', notApplied: [] });
   expect(form.draft.region('query')).toEqual({ start: '3', stop: '12' });
+});
+
+it('searches with one list or one PSSM share the copy of it, until it changes on the disk', async () => {
+  for (const { form: made, choose } of FILES.filter(({ flag }) => flag === '-in_pssm' || flag === '-taxidlist')) {
+    const form = await made();
+    const file = new DiskFile('9606\n', 'my.txt');
+    choose(form, file);
+    const given = async () => {
+      await form.search();
+      return form.engineRuns.at(-1)!.files!.find(({ name }) => name === 'my.txt')!.file;
+    };
+    const first = await given();
+    expect(await given()).toBe(first);
+    file.now = '10090\n10116\n';
+    const second = await given();
+    expect([await first.text(), await second.text()]).toEqual(['9606\n', '10090\n10116\n']);
+    expect(await given()).toBe(second);
+  }
 });

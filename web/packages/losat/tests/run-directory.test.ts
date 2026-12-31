@@ -1670,25 +1670,6 @@ describe("a user's file that comes with the marks of its blocks", () => {
   const pageRead = (name: string, bytes: Uint8Array, blockBytes = BLOCK): DirectoryFile => ({ name, file: new Blob([bytes as BlobPart]), blocks: marksOf(bytes, blockBytes) });
   const changedAt = (bytes: Uint8Array, at: number) => bytes.map((byte, i) => (i === at ? byte ^ 1 : byte));
 
-  it('gives a block without a mark that of its first reading, which a later one is compared with', () => {
-    // Blocks larger than what a read keeps: the second read of the block goes to the browser again.
-    const size = 1024 * 1024;
-    const bytes = letters(3 * size);
-    const whole = pageRead('a.fa', bytes, size);
-    const file: DirectoryFile = { ...whole, blocks: { blockBytes: size, marks: [whole.blocks!.marks[0], undefined, undefined] } };
-    const disk = diskOf([[file, bytes]]);
-    const directory = new RunDirectory(undefined, disk.reader);
-    directory.open([file]);
-    const g = guest(directory);
-    const { fd } = g.open('a.fa');
-    expect(g.pread(fd, 10, BigInt(size)).errno).toBe(ERRNO.SUCCESS);
-    expect(directory.marks).toEqual(new Map([['a.fa', [whole.blocks!.marks[0], whole.blocks!.marks[1], undefined]]]));
-    g.pread(fd, 10, 0n);
-    disk.put(file, changedAt(bytes, size + 4000));
-    expect(g.pread(fd, 10, BigInt(size + 900_000)).errno).toBe(ERRNO.IO);
-    expect(directory.refused).toMatchObject({ fileName: 'a.fa' });
-  });
-
   /** What the browser gives now for each File: its bytes (or fewer), or the error of its read. */
   function diskOf(given: Array<[DirectoryFile, Uint8Array | DOMException]>) {
     const contents = new Map<Blob, Uint8Array>();
@@ -1716,6 +1697,27 @@ describe("a user's file that comes with the marks of its blocks", () => {
     directory.open([file]);
     return { file, disk, directory, g: guest(directory) };
   }
+
+  it('reads a block once more when its read fails, which can say nothing of the file, and refuses the file at the second failure', () => {
+    const bytes = letters(3 * BLOCK);
+    const file = pageRead('a.fa', bytes);
+    const disk = diskOf([[file, bytes]]);
+    let failures = 0;
+    const noMemory = new DOMException('no memory for the buffer', 'NotReadableError');
+    const directory = new RunDirectory(undefined, (blob, start, end) => {
+      if (failures-- > 0) throw noMemory;
+      return disk.reader(blob, start, end);
+    });
+    directory.open([file]);
+    const g = guest(directory);
+    const { fd } = g.open('a.fa');
+    failures = 1;
+    expect(g.pread(fd, 10, BigInt(BLOCK))).toMatchObject({ errno: ERRNO.SUCCESS, bytes: textOf(bytes.subarray(BLOCK, BLOCK + 10)) });
+    expect(directory.refused).toBeUndefined();
+    failures = 2;
+    expect(g.pread(fd, 10, 0n).errno).toBe(ERRNO.IO);
+    expect(directory.refused).toMatchObject({ fileName: 'a.fa', cause: noMemory });
+  });
 
   it('gives a file that is as the page read it byte for byte, and reads each of its blocks once for reads in order', () => {
     // Blocks larger than the first reads ahead (64, 128 and 256 KiB): each read ahead goes on in the block of the one before.

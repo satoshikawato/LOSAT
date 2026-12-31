@@ -176,15 +176,14 @@ export interface DatasetStore {
    */
   unchanged(revisionIds: readonly string[], signal?: AbortSignal): Promise<readonly string[]>;
   /**
-   * What a run that reads `file` itself is to find in it (`DirectoryFile.blocks`): the marks of the blocks that
-   * were read of the file of the source `sourceId`; none without a source, as the page read nothing of the file. Reads nothing.
+   * What a run that reads `file` itself is to find in it (`DirectoryFile.blocks`): the marks of its blocks, as they were read for
+   * the source `sourceId`. Where some were not (none were without a source), the file is read once, each block compared with its
+   * mark, if it has one, as `unchanged` does; `signal` ends that. Undefined for a file that could not be read, twice, for a reason
+   * that says nothing of it.
    */
-  fileAsRead(file: File, sourceId?: string): Promise<FileBlocks>;
-  /**
-   * Reads `file` once more as `unchanged` does, for a run that reads it itself and was given `blocks` (`fileAsRead`), and gives the
-   * marks of all its blocks, or undefined for a file that could not be checked.
-   */
-  compareFile(file: File, blocks: FileBlocks, signal?: AbortSignal): Promise<readonly string[] | undefined>;
+  fileAsRead(file: File, sourceId?: string, signal?: AbortSignal): Promise<FileBlocks | undefined>;
+  /** `unchanged` of `file`, which a run reads itself and which was read as `blocks` (`fileAsRead`). */
+  compareFile(file: File, blocks: FileBlocks, signal?: AbortSignal): Promise<readonly string[]>;
   /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;

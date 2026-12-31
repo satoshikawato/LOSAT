@@ -87,7 +87,7 @@
 // folders from it, in the same order.
 import { fileReaderSync, type BlobReader } from './input-source.js';
 import { isInstanceOf } from '../../domain/failure.js';
-import type { BlockMarks, DirectoryFile, FileBlocks } from '../../domain/run-files.js';
+import type { DirectoryFile, FileBlocks } from '../../domain/run-files.js';
 import type { DirectoryFrame } from '../../domain/tool-frames.js';
 import { RunFileChangedError } from '../../ports/engine.js';
 import { blockMark } from '../block-mark.js';
@@ -325,8 +325,6 @@ export class RunDirectory {
   private readonly refusal: Int32Array;
   /** The block that this thread read last of a file that has marks (`readBlocks`), by the file's number in the run's list. */
   private block: { readonly file: number; readonly index: number; readonly bytes: Uint8Array } | undefined;
-  /** The marks that this thread's first readings gave to blocks without one, by the file's number, then the block's. */
-  private readonly made = new Map<number, Map<number, string>>();
   /** The file that this thread was refused first, and the browser's error, where it gave one. */
   private refusedBy: { readonly file: DirectoryFile; readonly cause: unknown } | undefined;
   /** Per slot of a writable directory, what its descriptor may do (MODE_*); 0 for a read-only directory's. */
@@ -375,15 +373,6 @@ export class RunDirectory {
     if (file === undefined) return undefined;
     const reason = this.refusedBy?.file === file ? this.refusedBy.cause : undefined;
     return new RunFileChangedError(file.name, reason === undefined ? undefined : { cause: reason });
-  }
-
-  /** The marks of the files that came without some of them, by their names, with those that this thread's readings gave (`readBlocks`). */
-  get marks(): ReadonlyMap<string, BlockMarks> {
-    return new Map(
-      this.files.flatMap(({ name, blocks }, file) =>
-        blocks?.marks.includes(undefined) === true ? [[name, blocks.marks.map((mark, i) => mark ?? this.made.get(file)?.get(i))]] : [],
-      ),
-    );
   }
 
   /**
@@ -527,7 +516,6 @@ export class RunDirectory {
     });
     this.files = files;
     this.block = undefined;
-    this.made.clear();
     this.fileNodes = fileNodes;
     this.dirNodes = dirNodes;
     this.store?.leave();
@@ -710,8 +698,8 @@ export class RunDirectory {
   /**
    * The bytes `start` to `end` of the file number `file` of the run's list, a copy, out of its whole `blocks`: each is read and
    * compared, and the last one stays for the read that goes on in it. A block that `read` does not give, or not as the page
-   * read it (a shorter one has another mark too), refuses the run the file (`refused`), and the read throws. A block without a
-   * mark gets that of this thread's first reading: a tool, whose files may have such blocks, reads on one thread.
+   * read it (a shorter one has another mark too), refuses the run the file (`refused`), and the read throws. A read that fails is
+   * done once more: it can fail for want of memory, which says nothing of the file, and a changed file is refused again.
    */
   private readBlocks(file: number, { blockBytes, marks }: FileBlocks, read: PieceRead, start: number, end: number): Uint8Array {
     const size = this.files[file]!.file.size;
@@ -724,22 +712,19 @@ export class RunDirectory {
         this.block = undefined;
         let bytes: Uint8Array | undefined;
         let cause: unknown;
-        try {
-          bytes = read(from, Math.min(size, from + blockBytes));
-        } catch (error) {
-          // The browser refuses a file that changed, or that is gone.
-          cause = error;
+        for (let reading = 0; bytes === undefined && reading < 2; reading++) {
+          try {
+            bytes = read(from, Math.min(size, from + blockBytes));
+          } catch (error) {
+            cause = error;
+          }
         }
-        const mark = bytes?.length === Math.min(size, from + blockBytes) - from ? blockMark(bytes) : undefined;
-        let made = this.made.get(file);
-        if (bytes === undefined || mark === undefined || mark !== (marks[index] ?? made?.get(index) ?? mark)) {
+        if (bytes === undefined || blockMark(bytes) !== marks[index]) {
           Atomics.compareExchange(this.refusal, 0, 0, file + 1);
+          // The error of a first read, after which the second gave other bytes, is no reason.
+          if (bytes !== undefined) cause = undefined;
           this.refusedBy ??= { file: this.files[file]!, cause };
           throw new RunFileChangedError(this.files[file]!.name, cause === undefined ? undefined : { cause });
-        }
-        if (marks[index] === undefined) {
-          if (made === undefined) this.made.set(file, (made = new Map()));
-          made.set(index, mark);
         }
         this.block = block = { file, index, bytes };
       }

@@ -1,10 +1,10 @@
 import { gzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { blockMark, sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
-import { ChangedFileError, changedFileMessage, currentFile } from '../../src/domain/chosen-file';
-import { DataService } from '../../src/infra/data/data-service';
-import { SourceFile } from '../../src/infra/data/source-file';
+import { ChangedFileError, changedFileMessage, currentBytes } from '../../src/domain/chosen-file';
+import { DataService, type DataServiceDeps } from '../../src/infra/data/data-service';
+import { compareHere, SourceFile } from '../../src/infra/data/source-file';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { DiskFile } from './support/disk-file';
@@ -14,7 +14,7 @@ const decoder = new TextDecoder();
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
 const PARSED: FastaReader = { ...NUCLEOTIDE, parseDeflines: true };
 
-function service(readChunkBytes?: number): DataService {
+function service(readChunkBytes?: number, deps: Partial<DataServiceDeps> = {}): DataService {
   let token = 0;
   return new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
@@ -25,6 +25,7 @@ function service(readChunkBytes?: number): DataService {
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
     ...(readChunkBytes === undefined ? {} : { readChunkBytes }),
+    ...deps,
   });
 }
 
@@ -253,7 +254,7 @@ describe.each([
     for (const now of [gzipSync(CHANGES.longer), new Uint8Array([...packed, 0])]) {
       file.now = now;
       await expect(data.unchanged([revisionId])).rejects.toMatchObject(said);
-      await expect(data.compareFile(file, await data.fileAsRead(file, sourceId))).rejects.toMatchObject(said);
+      await expect(data.compareFile(file, (await data.fileAsRead(file, sourceId))!)).rejects.toMatchObject(said);
     }
   });
 
@@ -276,22 +277,47 @@ describe.each([
     const { sourceId } = await chosen(data, file);
     const size = blockBytes ?? 8 * 1024 * 1024;
     const marks = Array.from({ length: Math.ceil(OLD.length / size) }, (_, i) => blockMark(new TextEncoder().encode(OLD.slice(i * size, (i + 1) * size))));
-    const blocks = await data.fileAsRead(file, sourceId);
+    const blocks = (await data.fileAsRead(file, sourceId))!;
     expect(blocks).toEqual({ blockBytes: size, marks });
     expect(file.streams).toBe(0);
-    expect(await data.compareFile(file, blocks)).toEqual(marks);
-    // One that the page read nothing of (too large to search): as it is now, unless its size is another.
-    const unread = await data.fileAsRead(file);
-    expect(unread).toEqual({ blockBytes: size, marks: marks.map(() => undefined) });
-    file.now = CHANGES['the same names and lengths'];
-    await expect(data.compareFile(file, blocks)).rejects.toMatchObject(refused);
-    expect(await data.compareFile(file, unread)).toHaveLength(marks.length);
-    for (const now of [CHANGES.longer, CHANGES.shorter]) {
+    expect(await data.compareFile(file, blocks)).toEqual([]);
+    // One that the page read nothing of (too large to search) is read once for them.
+    expect(await data.fileAsRead(file)).toEqual(blocks);
+    expect(file.streams).toBe(2);
+    for (const now of [CHANGES['the same names and lengths'], CHANGES.longer, CHANGES.shorter]) {
       file.now = now;
-      await expect(data.compareFile(file, unread)).rejects.toMatchObject(refused);
+      await expect(data.compareFile(file, blocks)).rejects.toMatchObject(refused);
     }
+    // A file of another size than at the choice is refused in the first reading.
+    await expect(data.fileAsRead(file)).rejects.toMatchObject(refused);
     file.refuse = true;
-    await expect(data.compareFile(file, unread)).rejects.toMatchObject(refused);
+    await expect(data.compareFile(file, blocks)).rejects.toMatchObject(refused);
+    await expect(data.fileAsRead(file)).rejects.toMatchObject(refused);
+  });
+
+  it('has no marks when the reading for them fails twice, and is named when that beside the run does', async () => {
+    const data = service(blockBytes);
+    const file = new DiskFile(OLD, 'q.fa');
+    file.busy = 1;
+    const blocks = (await data.fileAsRead(file))!;
+    file.busy = 2;
+    expect(await data.fileAsRead(file)).toBeUndefined();
+    file.busy = 2;
+    expect(await data.compareFile(file, blocks)).toEqual(['q.fa']);
+  });
+
+  it('is read for its marks by a reading of its own, which its signal ends', async () => {
+    const compareFirst = vi.fn(compareHere);
+    const data = service(blockBytes, { compareFirst });
+    const file = new DiskFile(OLD, 'q.fa');
+    const blocks = (await data.fileAsRead(file))!;
+    await data.compareFile(file, blocks);
+    expect(compareFirst).toHaveBeenCalledTimes(1);
+    file.hold = new Promise(() => undefined);
+    const stop = new AbortController();
+    const stopped = data.fileAsRead(file, undefined, stop.signal);
+    stop.abort(new Error('nobody waits for it'));
+    await expect(stopped).rejects.toThrow('nobody waits for it');
   });
 
   it('is said not to be checked when its reading fails twice while the browser still reads it', async () => {
@@ -329,16 +355,14 @@ describe.each([
   });
 });
 
-describe('currentFile', () => {
-  it('is a copy of the whole file as it is now, which a later edit does not reach', async () => {
+describe('currentBytes', () => {
+  it('are those of the whole file as it is now', async () => {
     const file = new DiskFile('P1\nP2\n', 'ids.txt');
     for (const text of ['P1\nP2\n', 'P5\nP6\n', 'P3\nP4\nP5\n', 'P3\n']) {
       file.now = text;
-      const now = await currentFile(file);
-      file.now = 'P9\n';
-      expect([now.name, now.size, now.lastModified, await now.text()]).toEqual(['ids.txt', text.length, 1, text]);
+      expect(decoder.decode(await currentBytes(file))).toBe(text);
     }
     file.refuse = true;
-    await expect(currentFile(file)).rejects.toThrow(changedFileMessage('ids.txt', 'field'));
+    await expect(currentBytes(file)).rejects.toThrow(changedFileMessage('ids.txt', 'field'));
   });
 });

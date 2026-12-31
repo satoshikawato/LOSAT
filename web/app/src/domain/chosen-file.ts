@@ -4,8 +4,10 @@
 // reads what the page read of the file, or the whole file as it is now where the page read none of it, else it stops with
 // `changedFileMessage`. A FASTA file (a .gz itself) is read whole at each "Run LOSAT" and "Make database", also where the run
 // has its bytes already (infra/data/source-file.ts): the run goes on beside that reading, and has no results before its
-// end (Coordinator.checkFiles). Where that reading fails twice, which says nothing of the file, the run keeps its results, with
-// `uncheckedFilesMessage`. The files of a database (`-db`), a counts file of WindowMasker and the
+// end (Coordinator.checkFiles). A file that is too large to search is read whole once it is chosen as well
+// (SearchDraft.markFile). In Firefox, letters added to the file that a "Make database" run reads are found until the reading
+// beside the run ends, not from there to the end of the run. Where that reading fails twice, which says nothing of the file, the
+// run keeps its results, with `uncheckedFilesMessage`. The files of a database (`-db`), a counts file of WindowMasker and the
 // files of the Tools pages are given to the engine as the browser gives them.
 
 /** What to do about a changed file, by where the form keeps it. */
@@ -37,17 +39,15 @@ export class ChangedFileError extends Error {
 }
 
 /**
- * The chosen file as it is now, for a file that the page has not read (a list of -seqidlist): a copy in memory of its bytes,
- * whole. The engine reads it when the run's turn comes, and the file on the disk can change again until then; a browser that
- * still reads such a file cuts it at the size that `file` says. Rejects with a ChangedFileError where the browser refuses to
- * read it.
+ * The bytes of the chosen file as it is now, whole, for a file that the page has not read (a list of -seqidlist). The run is given
+ * a copy of them: the engine reads it when the run's turn comes, and the file on the disk can change again until then; a browser
+ * that still reads such a file cuts it at the size that `file` says. Rejects with a ChangedFileError where the browser refuses
+ * to read it.
  */
-export async function currentFile(file: File): Promise<File> {
-  let bytes: ArrayBuffer;
+export async function currentBytes(file: File): Promise<Uint8Array<ArrayBuffer>> {
   try {
-    bytes = await file.arrayBuffer();
+    return new Uint8Array(await file.arrayBuffer());
   } catch (error) {
     throw new ChangedFileError(file.name, 'field', { cause: error });
   }
-  return new File([bytes], file.name, { type: file.type, lastModified: file.lastModified });
 }

@@ -48,7 +48,6 @@ import {
   type ToolEngine,
   type ToolInputShare,
   type ToolRunOptions,
-  type ToolRunResult,
   type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
@@ -202,6 +201,8 @@ export interface ToolDirectoryFile {
   readonly file: Blob;
   /** What the page read of `file` (`DirectoryFile.blocks`), a file of the user's: a run that finds another file fails with a ChangedFileError. */
   readonly blocks?: FileBlocks;
+  /** Set for a file of the user's that could not be read for `blocks`: the run's results say so (`RunRecord.uncheckedFiles`). */
+  readonly unchecked?: true;
   /** The dataset revisions that the page made `file` of: the run fails likewise where their files are others now. */
   readonly madeOf?: readonly string[];
   readonly origin: ToolFileOrigin;
@@ -574,7 +575,8 @@ export class Coordinator {
    * Read-only directory files of search runs (`-db`, filter lists, `-filtering_db`): held while a run is queued or running,
    * and kept with a completed run that keeps its archive for the outputs made from it (`format`; WUX-3 design §5.2),
    * which read the database, and with every completed `-db` run for the letters of its subjects (`lettersTurn`). They
-   * are `File` references, not copies; any other run lets them go when it ends.
+   * are references: the files of a database to the user's own, a list to the one copy of its bytes that the searches with it
+   * share (`SearchDraft.fileNow`). Any other run lets them go when it ends.
    */
   private readonly runDirectories = new Map<string, readonly DirectoryFile[]>();
   /** The outputs made or being made from runs' archives (`format`), by run and -outfmt value (`madeKey`). */
@@ -788,7 +790,7 @@ export class Coordinator {
       const tokens = requests[index]!.sessionTokens;
       if (tokens !== undefined && tokens.length > 0) this.deps.sessionFiles?.set(`run:${snapshot.runId}`, tokens);
       this.toolDirectories.set(snapshot.runId, directories[index]!);
-      this.checkFiles(snapshot.runId, requests[index]!.directory.flatMap((entry) => this.directoryCheck(entry)));
+      this.checkFiles(snapshot.runId, requests[index]!.directory.flatMap((entry) => this.madeCheck(entry)));
       this.queue.push(snapshot.runId);
     }
     const runIds = snapshots.map((snapshot) => snapshot.runId);
@@ -1621,21 +1623,22 @@ export class Coordinator {
     return { input, check };
   }
 
-  /** The reading of the user's file that a tool run is given, or of the files that the page made its bytes of (`ToolDirectoryFile`). */
-  private directoryCheck({ name, file, blocks, madeOf }: ToolDirectoryFile): readonly InputCheck[] {
-    if (madeOf !== undefined) return [{ check: fileCheck((signal) => this.deps.data.unchanged(madeOf, signal)) }];
-    if (blocks === undefined) return [];
-    const check = fileCheck(async (signal, marks) => {
-      const read = await this.deps.data.compareFile(file as File, blocks, signal);
-      if (read === undefined) return [name];
-      marks.set(name, read);
-      return [];
-    });
-    return [{ check }];
+  /** The reading of the user's files that the page made the bytes of a tool run's file of (`ToolDirectoryFile.madeOf`), of which the run has a copy. */
+  private madeCheck({ name, unchecked, madeOf }: ToolDirectoryFile): readonly InputCheck[] {
+    if (unchecked === true) return [{ check: fileCheck(async () => [name]) }];
+    return madeOf === undefined ? [] : [{ check: fileCheck((signal) => this.deps.data.unchanged(madeOf, signal)) }];
   }
 
   /**
-   * Has a run about to be queued wait for the readings of its files (`FileCheck`): it keeps its results only once they
+   * The reading of the user's file that a tool run reads itself, which begins once the engine starts the run: Firefox gives the
+   * run a file that grew while it waited cut at its old size, and only a later reading finds the rest.
+   */
+  private readCheck({ file, blocks }: DirectoryFile): readonly InputCheck[] {
+    return blocks === undefined ? [] : [{ check: fileCheck((signal) => this.deps.data.compareFile(file as File, blocks, signal)) }];
+  }
+
+  /**
+   * Has a run wait for these readings of its files (`FileCheck`) too: it keeps its results only once they
    * have ended (`filesChecked`), and one that finds a changed file ends the run then, whether it waits for the engine or has it.
    * The files that could not be checked are named in its record.
    */
@@ -1643,12 +1646,14 @@ export class Coordinator {
     if (uses.length === 0) return;
     for (const { check } of uses) check.runs.add(runId);
     const each = uses.map(({ role, check }) => check.ended.catch((error: unknown) => Promise.reject(role === undefined ? toError(error) : inputFailure(role, error))));
-    const ended = Promise.all(each).then((unchecked) => {
+    const before = this.fileChecks.get(runId);
+    const ended = Promise.all([before?.ended ?? [], ...each]).then((unchecked) => {
       checks.done = true;
       const uncheckedFiles = Object.freeze([...new Set(unchecked.flat())]);
       if (uncheckedFiles.length > 0 && this.fileChecks.get(runId) === checks) this.updateFiles(runId, { uncheckedFiles });
+      return uncheckedFiles;
     });
-    const checks: RunFileChecks = { of: uses.map(({ check }) => check), ended, done: false };
+    const checks: RunFileChecks = { of: [...(before?.of ?? []), ...uses.map(({ check }) => check)], ended, done: false };
     this.fileChecks.set(runId, checks);
     ended.catch((error: Error) => {
       const view = this.find(runId);
@@ -1658,23 +1663,14 @@ export class Coordinator {
     });
   }
 
-  /**
-   * Resolves once the files of a run whose engine has ended were read (`checkFiles`), and rejects where one has changed: also
-   * where the run read other bytes than that reading, in the blocks that the page had not read before (`marks`, ToolRunResult's).
-   */
-  private async filesChecked(runId: string, marks: ToolRunResult['marks'] = new Map()): Promise<void> {
+  /** Resolves once the files of a run whose engine has ended were read (`checkFiles`), and rejects where one has changed. */
+  private async filesChecked(runId: string): Promise<void> {
     const checks = this.fileChecks.get(runId);
-    if (checks === undefined) return;
-    if (!checks.done) {
-      const from = this.deps.now();
-      this.updateFiles(runId, { fileWait: { from } });
-      await checks.ended;
-      this.updateFiles(runId, { fileWait: { from, to: this.deps.now() } });
-    }
-    for (const [name, ofRun] of marks) {
-      const read = checks.of.find((check) => check.marks.has(name))?.marks.get(name);
-      if (read !== undefined && ofRun.some((mark, i) => mark !== undefined && mark !== read[i])) throw new ChangedFileError(name, 'card');
-    }
+    if (checks === undefined || checks.done) return;
+    const from = this.deps.now();
+    this.updateFiles(runId, { fileWait: { from } });
+    await checks.ended;
+    this.updateFiles(runId, { fileWait: { from, to: this.deps.now() } });
   }
 
   private updateFiles(runId: string, record: Pick<RunRecord, 'fileWait' | 'uncheckedFiles'>): void {
@@ -1977,6 +1973,7 @@ export class Coordinator {
         const at = this.deps.now();
         if (phase === 'running') {
           runningAt = at;
+          this.checkFiles(runId, directory.flatMap((entry) => this.readCheck(entry)));
           this.updateTool(runId, { status: 'running', record: { phaseTimes: { preparing: startedAt, running: at } } });
         } else {
           this.updateTool(runId, {
@@ -2348,7 +2345,7 @@ export class Coordinator {
         signal: controller.signal,
       });
       const checked = runPromise.then(async (ended) => {
-        await this.filesChecked(job, ended.marks);
+        await this.filesChecked(job);
         return ended;
       });
       const result = await Promise.race([checked, stopped]);
@@ -2577,20 +2574,17 @@ interface Made {
 interface FileCheck {
   /** The names of the files that could not be checked; rejects with a ChangedFileError where one is not the file that was read. */
   readonly ended: Promise<readonly string[]>;
-  /** The marks that it found, by the names of the files that a tool run reads itself (`compareFile`). */
-  readonly marks: ReadonlyMap<string, readonly string[]>;
   readonly stop: AbortController;
   /** The runs that wait for it and have not ended. */
   readonly runs: Set<string>;
 }
 
 /** Begins `read`, which ends with its signal. */
-function fileCheck(read: (signal: AbortSignal, marks: Map<string, readonly string[]>) => Promise<readonly string[]>): FileCheck {
+function fileCheck(read: (signal: AbortSignal) => Promise<readonly string[]>): FileCheck {
   const stop = new AbortController();
-  const marks = new Map<string, readonly string[]>();
-  const ended = read(stop.signal, marks);
+  const ended = read(stop.signal);
   ended.catch(() => undefined);
-  return { ended, marks, stop, runs: new Set() };
+  return { ended, stop, runs: new Set() };
 }
 
 /** The reading of the files of one input of a run, whose role its error names; a tool run's has none. */
@@ -2602,8 +2596,8 @@ interface InputCheck {
 /** The readings of the files of a run (`Coordinator.checkFiles`). */
 interface RunFileChecks {
   readonly of: readonly FileCheck[];
-  /** Resolves once all have ended well; rejects with the first that did not, as the run says it. */
-  readonly ended: Promise<void>;
+  /** The names of the files that could not be checked, once all have ended well; rejects with the first that did not, as the run says it. */
+  readonly ended: Promise<readonly string[]>;
   done: boolean;
 }
 

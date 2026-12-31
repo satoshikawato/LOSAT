@@ -86,8 +86,8 @@ import { inputSize, type DatabaseSnapshot, type InputPart, type InputSnapshot, t
 import { cutText, type SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
-import { currentFile } from '../domain/chosen-file';
-import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunName, isRunOrigin, markOf, runOrigin, type FileMark } from '../domain/run-file';
+import { currentBytes } from '../domain/chosen-file';
+import { databaseMarks, isRunCounts, isRunDatabase, isRunFile, isRunName, isRunOrigin, markOf, markOfBytes, runOrigin, type FileMark } from '../domain/run-file';
 import {
   endsInput,
   duplicateMarks,
@@ -191,6 +191,8 @@ export interface SubjectDatabaseInput {
   readonly file: Blob;
   /** What the page read of the user's file (`ToolDirectoryFile.blocks`). */
   readonly blocks?: FileBlocks;
+  /** The user's file could not be read for `blocks` (`ToolDirectoryFile.unchecked`). */
+  readonly unchecked?: true;
   /** The revisions whose files the page made the bytes of (`ToolDirectoryFile.madeOf`). */
   readonly madeOf?: readonly string[];
   readonly origin: ToolFileOrigin;
@@ -486,6 +488,10 @@ export interface DraftDeps {
 }
 
 const ROLES: readonly InputRole[] = ['query', 'subject'];
+/** How long "Edit Search" waits for the files of the form to be read once more: this, and the time that a slow disk (50 MB/s) needs. */
+const EDIT_READ_MS = 1000;
+const SLOW_DISK_BYTES_PER_MS = 50_000;
+
 /** What to do with an input that is too large to be searched as FASTA (`DraftSource.tooLarge`), and that looks like FASTA. */
 const TOO_LARGE_REMEDY: Readonly<Record<InputRole, string>> = {
   query: 'Split it into smaller files.',
@@ -522,6 +528,10 @@ export class SearchDraft {
   private readonly refs: SourceRefs;
   /** The data layer's sources that the form shows. */
   private formSources: ReadonlySet<string> = new Set();
+  /** The copy of each chosen file that the last search with it took (`fileNow`). */
+  private readonly copies = new WeakMap<File, FileCopy>();
+  /** The readings that give all marks of files of the form for "Make database" (`markFile`), by the key of the source. */
+  private readonly markings = new Map<string, Marking>();
   /** The revisions of each of those sources, whose cached verdicts and selections go with the source. */
   private readonly sourceRevisions = new Map<string, Set<string>>();
   /** The latest request of each asynchronous task; older results are dropped. */
@@ -853,15 +863,13 @@ export class SearchDraft {
    * `-subject` reads (`runInput`), as `subject.fa`, with the revisions they are of. The run looks whether the files changed
    * (`Coordinator.checkFiles`). Refused when the subject is no longer that one, and when several files hold more together than
    * one input may (MAX_FASTA_BYTES), with where their database is made. The sources stay held while their bytes are read, also
-   * when the form lets them go meanwhile.
+   * when the form lets them go meanwhile. `onReading` is told when it begins to wait for the reading of the file, and when that ends.
    */
-  async subjectDatabaseInput(subject: SubjectForDatabase): Promise<SubjectDatabaseInput> {
+  async subjectDatabaseInput(subject: SubjectForDatabase, onReading: (reading: boolean) => void = () => undefined): Promise<SubjectDatabaseInput> {
     const now = subjectForDatabase(this.state.get());
     const same = now !== undefined && sameSubject(now, subject);
     const large = this.role('subject').sources.find((source) => source.tooLarge === true);
-    if (same && large !== undefined) {
-      return { name: large.file.name, file: large.file, blocks: await this.deps.data.fileAsRead(large.file, large.sourceId), origin: { kind: 'picked' } };
-    }
+    if (same && large !== undefined) return this.fileForDatabase(large, onReading);
     const sources = same ? this.inputGroups('subject') : [];
     if (sources.length !== 1) throw new Error('the subject changed');
     const group = sources[0]!;
@@ -871,10 +879,7 @@ export class SearchDraft {
       group.map((source) => source.sourceId!),
     );
     try {
-      if (isFileAsGiven(group)) {
-        const { file, sourceId } = group[0]!;
-        return { name: file.name, file, blocks: await this.deps.data.fileAsRead(file, sourceId), origin: { kind: 'picked' } };
-      }
+      if (isFileAsGiven(group)) return await this.fileForDatabase(group[0]!, onReading);
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
       const { bytes } = await this.deps.runInput(revisionIds).catch((error: unknown) => {
         throw isInputOverLimit(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
@@ -891,6 +896,48 @@ export class SearchDraft {
     } finally {
       this.refs.release(holder);
     }
+  }
+
+  /**
+   * A copy of the chosen `file` as it is now (`currentBytes`). Each run keeps its own for the session: a file that is still the
+   * one that the search before took gives the same copy, so that searches with one list hold it once.
+   */
+  private async fileNow(file: File): Promise<FileCopy> {
+    const bytes = await currentBytes(file);
+    const mark = await markOfBytes(file.name, bytes, this.deps.digest);
+    const before = this.copies.get(file);
+    if (before?.mark.sha256 === mark.sha256) return before;
+    const taken = { copy: new File([bytes], file.name, { type: file.type, lastModified: file.lastModified }), mark };
+    this.copies.set(file, taken);
+    return taken;
+  }
+
+  /** The user's file of a source for `subjectDatabaseInput`. Text that the page holds has no marks: nothing changes it. */
+  private async fileForDatabase(source: DraftSource, onReading: (reading: boolean) => void): Promise<SubjectDatabaseInput> {
+    const { file } = source;
+    const input = { name: file.name, file, origin: { kind: 'picked' } } as const;
+    if (source.inMemory === true) return input;
+    const marking = this.markings.get(source.key) ?? this.markFile(source);
+    // The marks of a file with a record table are there: only one without is read for them.
+    if (!marking.ended && source.status === 'failed') onReading(true);
+    const blocks = await marking.blocks;
+    onReading(false);
+    // The next press tries once more.
+    if (blocks === undefined && this.markings.get(source.key) === marking) this.markings.delete(source.key);
+    return { ...input, ...(blocks === undefined ? { unchecked: true } : { blocks }) };
+  }
+
+  /**
+   * Begins what gives the marks of all blocks of a source's file (`DataGateway.fileAsRead`): a reading of the whole file where the
+   * record table did not read it, which ends when the form no longer has the source (`holdFormSources`).
+   */
+  private markFile({ key, file, sourceId }: DraftSource): Marking {
+    const stop = new AbortController();
+    const marking: Marking = { blocks: this.deps.data.fileAsRead(file, sourceId, stop.signal), stop, ended: false };
+    const end = () => void (marking.ended = true);
+    marking.blocks.then(end, end);
+    this.markings.set(key, marking);
+    return marking;
   }
 
   /**
@@ -2024,10 +2071,19 @@ export class SearchDraft {
       const revisionIds = await Promise.all(searched.map((source) => this.revisionFor(source)));
       const { sha256, filesUnread } = await this.deps.data.buildRunInput(revisionIds);
       if (sha256 !== input.sha256) return false;
-      if (filesUnread === true) await this.deps.data.unchanged(revisionIds);
+      if (filesUnread === true) await this.unchangedSoon(revisionIds, searched);
       return true;
     });
     return held === true;
+  }
+
+  /**
+   * `DataGateway.unchanged` for the revisions of `sources` while the user waits for the form: rejects as well where that takes
+   * longer than a slow disk needs, as with a share that does not answer. The run's own text then comes back in their place.
+   */
+  private async unchangedSoon(revisionIds: readonly string[], sources: readonly DraftSource[]): Promise<void> {
+    const size = sources.reduce((sum, { file }) => sum + file.size, 0);
+    await this.deps.data.unchanged(revisionIds, AbortSignal.timeout(EDIT_READ_MS + Math.ceil(size / SLOW_DISK_BYTES_PER_MS)));
   }
 
   /** What of a role's FASTA none of `inputs`, those of the searches of the session, has, as the question names it. */
@@ -2066,7 +2122,7 @@ export class SearchDraft {
       if (alike.length === 0) continue;
       const input = await ifReadable(async () => {
         const read = await this.deps.runInput([id]);
-        await this.deps.data.unchanged([id]);
+        await this.unchangedSoon([id], [source]);
         return read;
       });
       if (input === undefined) return false;
@@ -2233,13 +2289,14 @@ export class SearchDraft {
 
     // Assemble local BLAST database metadata and read-only run directory files (WQA D12b + RG-D4 W2).
     // The files of the options, the lists of its filters and the query's PSSM or alignment are read as they are on the disk
-    // now (`currentFile`).
+    // now (`fileNow`).
     const snapshotFiles = async (chosen: Readonly<Record<string, File>>) => {
       const files: Record<string, File> = {};
       const marks: OptionFileSnapshot[] = [];
       for (const [flag, file] of Object.entries(chosen)) {
-        const now = (files[flag] = await currentFile(file));
-        marks.push(Object.freeze({ flag, ...(await markOf(now, this.deps.digest)) }));
+        const { copy, mark } = await this.fileNow(file);
+        files[flag] = copy;
+        marks.push(Object.freeze({ flag, ...mark }));
       }
       return { files, marks };
     };
@@ -2251,8 +2308,7 @@ export class SearchDraft {
       optionFiles = await snapshotFiles(this.optionFiles(state));
       filterFiles = await snapshotFiles(this.activeDatabaseFilterFiles(state));
       if (querySource !== 'fasta' && queryFile.file !== undefined) {
-        queryFileNow = await currentFile(queryFile.file);
-        queryFileMark = await markOf(queryFileNow, this.deps.digest);
+        ({ copy: queryFileNow, mark: queryFileMark } = await this.fileNow(queryFile.file));
       }
     } catch (error) {
       return { ok: false, message: failureText(error).message };
@@ -2960,6 +3016,11 @@ export class SearchDraft {
         ...(overLimit ? { overLimit: true } : {}),
         ...(lead === undefined ? {} : { lead }),
       }));
+      // It can only become a database, and an edit from now on is found.
+      const source = this.role(role).sources.find((each) => each.key === key);
+      if (role === 'subject' && tooLarge && lead === undefined && source !== undefined && source.inMemory !== true && !this.markings.has(key)) {
+        this.markFile(source);
+      }
     } finally {
       if (this.reads.get(task) === stop) this.reads.delete(task);
       this.refs.release(holder);
@@ -3416,6 +3477,11 @@ export class SearchDraft {
 
   /** Holds the sources that the form shows; one it no longer shows goes, with the draft's caches of it. */
   private holdFormSources(state: DraftState): void {
+    for (const [key, { stop }] of this.markings) {
+      if (state.subject.sources.some((source) => source.key === key)) continue;
+      this.markings.delete(key);
+      stop.abort();
+    }
     const shown = new Set<string>();
     for (const role of ROLES) {
       for (const source of state[role].sources) if (source.sourceId !== undefined) shown.add(source.sourceId);
@@ -3471,6 +3537,20 @@ function fetchProblem(result: Exclude<FetchResult, { ok: true }>, source: FetchS
         ? `${label} asks to wait (too many requests): fetch again in a moment.`
         : `${label} answered HTTP ${result.status} for ${accession}.`;
   }
+}
+
+/** A copy in memory of a chosen file, and what tells it. */
+interface FileCopy {
+  readonly copy: File;
+  readonly mark: FileMark;
+}
+
+/** A reading for the marks of a file (`SearchDraft.markFile`). */
+interface Marking {
+  /** `DataGateway.fileAsRead`'s. */
+  readonly blocks: Promise<FileBlocks | undefined>;
+  readonly stop: AbortController;
+  ended: boolean;
 }
 
 /** A named file of a validation: the File chosen for `-conffile` or `-import_search_strategy`, under the argv's name. */

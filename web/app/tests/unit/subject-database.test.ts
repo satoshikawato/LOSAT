@@ -15,11 +15,14 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { htmlShownText } from '../../src/domain/outfmt0-html';
+import MakeDatabase from '../../src/ui/MakeDatabase.vue';
 import { makeDatabaseWaiting } from '../../src/ui/run-phase';
 import { DiskFile } from './support/disk-file';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
-import { until } from './support/wait';
+import { renderHtml } from './support/ssr';
+import { settle, until } from './support/wait';
 
 const PROTEIN = '>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p2 second\nMSTNPKPQRKTKRNTNRRPQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n';
 const NUCLEOTIDE = '>n1\nACGTACGTACGTACGTACGTACGT\n>n2\nGGGCCCAAATTTGGGCCCAAATTT\n';
@@ -110,7 +113,7 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, ch
   const service = new SubjectDatabase({
     draft: {
       state: draftState as unknown as SearchDraft['state'],
-      subjectDatabaseInput: (subject) => draft.subjectDatabaseInput(subject),
+      subjectDatabaseInput: (subject, onReading) => draft.subjectDatabaseInput(subject, onReading),
       setSubjectDatabaseFiles: (files, names, options) => draft.setSubjectDatabaseFiles(files, names, options),
     },
     runs: runState,
@@ -241,8 +244,7 @@ describe('Make database: the makeblastdb request', () => {
       expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
       expect(await ctx.service.make()).toBe(true);
       expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', given.name, '-dbtype', 'prot']);
-      // The page read nothing of it: the run's own reading gives the marks.
-      expect(ctx.requests[0]!.directory).toEqual([{ ...(await chosen(given)), blocks: { blockBytes: 8 * 1024 * 1024, marks: [undefined] } }]);
+      expect(ctx.requests[0]!.directory).toEqual([await chosen(given)]);
       expect(ctx.draft.state.get().subjectSource).toBe('database');
       expectNoSubs(ctx);
       // Not beside another input: one database is not made of both.
@@ -778,14 +780,114 @@ describe('a FASTA file that changes on the disk after it was chosen', () => {
     expect(await runEnd(ctx.coordinator, lastRunId(ctx))).toMatchObject({ status: 'completed', record: { uncheckedFiles: ['s.fa'] } });
   });
 
-  it('is made no database of where the run read other bytes than the reading beside it', async () => {
-    const engine = new FakeEngine();
-    const ctx = setup(engine);
-    await subjectOf(ctx, 'blastp', [new DiskFile(PROTEIN, 's.fa')]);
-    const runTool = engine.runTool.bind(engine);
-    vi.spyOn(engine, 'runTool').mockImplementation(async (...args) => ({ ...(await runTool(...args)), marks: new Map([['s.fa', ['another']]]) }));
-    expect(await ctx.service.make()).toBe(false);
+  it('is read beside the run only once the engine has started that, so that letters added while the run waits are found', async () => {
+    const ctx = setup();
+    const file = new DiskFile(PROTEIN, 's.fa');
+    await subjectOf(ctx, 'blastp', [file]);
+    let end!: () => void;
+    const held = ctx.coordinator.withEngine(new AbortController(), () => new Promise<void>((resolve) => (end = resolve)));
+    const making = ctx.service.make();
+    await until(() => 'queued' in ctx.service.state.get());
+    await settle();
+    expect(file.streams).toBe(0);
+    file.now = `${PROTEIN}>added\nMKVL\n`;
+    end();
+    await held;
+    expect(await making).toBe(false);
+    expect(file.streams).toBe(1);
     expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('s.fa', 'card') });
+  });
+
+  describe('that is too large to be searched', () => {
+    /** The form with `file` as its subject, too large for a search; `ctx.draft` is idle while the file is still read. */
+    const largeOf = async (file: DiskFile) => {
+      const ctx = setup(new FakeEngine(), PROTEIN.length - 1);
+      ctx.draft.setProgram('blastp');
+      ctx.draft.addFiles('subject', [file]);
+      await ctx.draft.idle();
+      return ctx;
+    };
+
+    it('is read once when it is chosen, and an edit from then on is found', async () => {
+      const file = new DiskFile(PROTEIN, 's.fa');
+      const ctx = await largeOf(file);
+      await vi.waitFor(() => expect(file.streams).toBe(1));
+      await settle();
+      // Neither another program nor a press reads it for its marks again: the second reading is the one beside the run.
+      ctx.draft.setProgram('blastn');
+      ctx.draft.setProgram('blastp');
+      await ctx.draft.idle();
+      expect(await ctx.service.make()).toBe(true);
+      expect(file.streams).toBe(2);
+      ctx.draft.setSubjectSource('fasta');
+      file.now = PROTEIN.replace('>p2', '>P2');
+      expect(await ctx.service.make()).toBe(false);
+      expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('s.fa', 'card') });
+    });
+
+    it('has "Make database" wait for the rest of that reading, before its run: Cancel ends the wait, the next press goes on with the reading', async () => {
+      const file = new DiskFile(PROTEIN, 's.fa');
+      let answer = (): void => undefined;
+      file.hold = new Promise((resolve) => (answer = resolve));
+      const ctx = await largeOf(file);
+      const cancelled = ctx.service.make();
+      await until(() => 'reading' in ctx.service.state.get());
+      ctx.service.cancel();
+      expect(await cancelled).toBe(false);
+      expectIdleFasta(ctx);
+      const making = ctx.service.make();
+      await until(() => 'reading' in ctx.service.state.get());
+      expect(ctx.coordinator.state.get().runs).toEqual([]);
+      expect(file.streams).toBe(1);
+      const card = await renderHtml(MakeDatabase, { subjectDatabase: ctx.service, offer: offerOf(ctx), testid: 'make-db' });
+      expect(htmlShownText(card).replace(/\s+/g, ' ')).toMatch(/Reading the file… ?Cancel/);
+      answer();
+      expect(await making).toBe(true);
+      expect(ctx.requests).toHaveLength(1);
+      expect(ctx.requests[0]!.directory).toEqual([await chosen(file)]);
+    });
+
+    it('is read no more once it is removed', async () => {
+      const file = new DiskFile(PROTEIN, 's.fa');
+      file.hold = new Promise(() => undefined);
+      const ctx = await largeOf(file);
+      await vi.waitFor(() => expect(file.streams).toBe(1));
+      const making = ctx.service.make();
+      ctx.draft.removeSource('subject', 'file-1');
+      expect(await making).toBe(false);
+      await vi.waitFor(() => expect(file.stopped).toBe(1));
+      expectIdle(ctx);
+    });
+
+    it('is told at the press when it changed while it was read, and named in the record when it could not be read', async () => {
+      const longer = new DiskFile(PROTEIN, 's.fa');
+      longer.now = `${PROTEIN}>added\nMKVL\n`;
+      const changed = await largeOf(longer);
+      expect(await changed.service.make()).toBe(false);
+      expect(changed.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('s.fa', 'card') });
+      expect(changed.requests).toEqual([]);
+
+      const file = new DiskFile(PROTEIN, 's.fa');
+      file.busy = 2;
+      const ctx = await largeOf(file);
+      expect(await ctx.service.make()).toBe(true);
+      expect(await runEnd(ctx.coordinator, lastRunId(ctx))).toMatchObject({ status: 'completed', record: { uncheckedFiles: ['s.fa'] } });
+      // The next press reads it again.
+      ctx.draft.setSubjectSource('fasta');
+      expect(await ctx.service.make()).toBe(true);
+      expect((await runEnd(ctx.coordinator, lastRunId(ctx))).record.uncheckedFiles).toBeUndefined();
+    });
+  });
+
+  it('that is text which the page holds (an Example, the input that Edit Search gave back) is not read again', async () => {
+    const ctx = setup();
+    const file = new DiskFile(PROTEIN, 'example.fa');
+    ctx.draft.setProgram('blastp');
+    ctx.draft.addFiles('subject', [file], true);
+    await ctx.draft.idle();
+    expect(await ctx.service.make()).toBe(true);
+    expect(ctx.requests[0]!.directory).toEqual([{ name: 'example.fa', file, origin: { kind: 'picked' } }]);
+    expect(file.streams).toBe(0);
   });
 
   it.each(['validateTool', 'runTool'] as const)('is made no database of where the engine finds it changed (%s)', async (call) => {

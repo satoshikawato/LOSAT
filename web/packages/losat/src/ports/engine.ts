@@ -7,7 +7,7 @@ import type { OutputFormat } from '../domain/output-format.js';
 import type { ResolvedDefault } from '../domain/parameters.js';
 import type { ProgramId } from '../domain/programs.js';
 import type { CountsFile, CountsUse } from '../domain/counts.js';
-import type { BlockMarks, DirectoryFile, MessagePlace, PrintedKind, RegistryFile, RunFile, StrategyFile } from '../domain/run-files.js';
+import type { DirectoryFile, MessagePlace, PrintedKind, RegistryFile, RunFile, StrategyFile } from '../domain/run-files.js';
 import type { ToolDescription } from '../domain/tool-description.js';
 import type { RunOutputSink } from './run-output.js';
 
@@ -687,11 +687,6 @@ export interface ToolRunResult {
    * that `ToolSinks.onFile` or `ToolSinks.onDirectoryFile` took are not here.
    */
   readonly files: readonly ToolFile[];
-  /**
-   * The marks of the files of `ToolRunOptions.directory` that came with some missing (`DirectoryFile.blocks`), by their names:
-   * the given ones and those of the blocks that the run read, for a caller who reads the file as well.
-   */
-  readonly marks?: ReadonlyMap<string, BlockMarks>;
 }
 
 /** The verdict of `validateTool`: the command line's error text (its standard error, the usage and the error line) for an argv that it refuses. */

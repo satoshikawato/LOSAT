@@ -11,25 +11,25 @@
 #![cfg(unix)]
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 
-mod temp_support;
-use temp_support::{home_and_worker_log, unique_dir, Finished};
+use crate::support::temp::{home_and_worker_log, Finished};
+use crate::support::{clean, scratch, LosatCommand, Run};
 
 const DATABASES: usize = 30;
 
 /// `losat words` in `dir` with at most `limit` open files (the process's own limit for `None`).
-fn losat(dir: &Path, limit: Option<u32>, words: &[&str]) -> Finished<Output> {
+fn losat(dir: &Path, limit: Option<u32>, words: &[&str]) -> Finished<Run> {
     let limit = limit.map_or(String::new(), |limit| format!("ulimit -n {limit} && "));
     let mut command = Command::new("sh");
     command
         .args(["-c", &format!("{limit}exec \"$0\" \"$@\"")])
         .arg(env!("CARGO_BIN_EXE_losat"))
         .args(words)
-        .current_dir(dir)
-        .env_remove("BLASTDB");
+        .current_dir(dir);
+    clean(&mut command);
     let files = home_and_worker_log(&mut command, "db_open_file_limit");
-    Finished::new(command.output().unwrap(), files)
+    Finished::new(command.run(), files)
 }
 
 /// `count` letters of `alphabet`, in the order that `seed` gives.
@@ -67,7 +67,7 @@ fn databases(dir: &Path, dbtype: &str, alphabet: &[u8], options: &[&str], hits: 
         ]
         .concat();
         let made = losat(dir, None, &words);
-        assert!(made.status.success(), "{:?}", *made);
+        assert_eq!(made.code, Some(0), "{:?}", *made);
     };
     make("other", 11);
     make("hit", 22);
@@ -95,7 +95,7 @@ fn databases(dir: &Path, dbtype: &str, alphabet: &[u8], options: &[&str], hits: 
 
 /// The search of `program` over the databases under `limit` open files reports the one hit.
 fn assert_searched_under(limit: u32, program: &str, dbtype: &str, alphabet: &[u8], make: &[&str]) {
-    let dir = unique_dir(&format!("db_open_file_limit_{program}"));
+    let dir = scratch(&format!("db_open_file_limit_{program}"));
     let names = databases(&dir, dbtype, alphabet, make, 1);
     let words = [
         program,
@@ -109,13 +109,9 @@ fn assert_searched_under(limit: u32, program: &str, dbtype: &str, alphabet: &[u8
     for threads in ["1", "4"] {
         let words = [&words[..], &["-num_threads", threads]].concat();
         let run = losat(&dir, Some(limit), &words);
-        let shown = String::from_utf8_lossy(&run.stderr);
-        assert_eq!(run.status.code(), Some(0), "{program}: {shown}");
-        assert_eq!(
-            String::from_utf8_lossy(&run.stdout),
-            "hit\t100.000\t400\n",
-            "{program}: {shown}"
-        );
+        let shown = &run.stderr;
+        assert_eq!(run.code, Some(0), "{program}: {shown}");
+        assert_eq!(run.text(), "hit\t100.000\t400\n", "{program}: {shown}");
     }
     // A limit that the index files keep and the sequence files pass: NCBI's text and exit status.
     assert_fails(
@@ -134,9 +130,9 @@ const TOO_MANY: &str = "Too many open files, please raise the open file limit";
 /// last line of standard error, and writes no row.
 fn assert_fails(dir: &Path, limit: Option<u32>, words: &[&str], code: i32, error: &str) {
     let run = losat(dir, limit, words);
-    let shown = String::from_utf8_lossy(&run.stderr);
+    let shown = &run.stderr;
     assert_eq!(
-        (run.status.code(), shown.lines().last()),
+        (run.code, shown.lines().last()),
         (Some(code), Some(format!("LOSAT {error}").as_str())),
         "{words:?}: {shown}"
     );
@@ -173,7 +169,7 @@ fn a_header_file_past_the_limit_of_open_files_is_ncbis_error() {
         ("blastp", "prot", RESIDUES, &list, 2, &database_error),
         ("tblastx", "nucl", b"ACGT", &list, 3, &engine_error),
     ] {
-        let dir = unique_dir(&format!("db_open_file_limit_headers_{program}"));
+        let dir = scratch(&format!("db_open_file_limit_headers_{program}"));
         let make: &[&str] = match lists {
             [] => &[],
             _ => &["-parse_seqids"],
@@ -196,7 +192,7 @@ fn a_header_file_past_the_limit_of_open_files_is_ncbis_error() {
 /// log opens before the run's files.
 #[test]
 fn a_search_with_threads_ends_with_ncbis_text_under_every_limit_of_open_files() {
-    let dir = unique_dir("db_open_file_limit_pool");
+    let dir = scratch("db_open_file_limit_pool");
     let names = databases(&dir, "nucl", b"ACGT", &[], 1);
     std::fs::write(
         dir.join("hit.faa"),
@@ -222,15 +218,15 @@ fn a_search_with_threads_ends_with_ncbis_text_under_every_limit_of_open_files() 
         ];
         for limit in 40..=80 {
             let run = losat(&dir, Some(limit), &words);
-            let shown = String::from_utf8_lossy(&run.stderr);
+            let shown = &run.stderr;
             let last = shown.lines().last().unwrap_or_default();
-            let ended = match run.status.code() {
+            let ended = match run.code {
                 Some(0) => true,
                 Some(2 | 3) => ends.iter().any(|end| end == last),
                 _ => false,
             };
             if !ended {
-                other.push(format!("{program} {limit}: {:?} {last}", run.status.code()));
+                other.push(format!("{program} {limit}: {:?} {last}", run.code));
             }
         }
     }
@@ -259,7 +255,7 @@ fn a_missing_header_file_under_a_negative_seqid_list_is_ncbis_error() {
             &[("blastn", false), ("blastn", true), ("tblastx", true)],
         ),
     ] {
-        let dir = unique_dir(&format!("db_open_file_limit_missing_{dbtype}"));
+        let dir = scratch(&format!("db_open_file_limit_missing_{dbtype}"));
         let names = databases(&dir, dbtype, alphabet, &["-parse_seqids"], 1);
         std::fs::write(dir.join("other.txt"), "other\n").unwrap();
         let header = format!("d{:02}/hit.{extension}", DATABASES - 1);

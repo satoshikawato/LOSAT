@@ -277,6 +277,19 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(iterationsRows(html)).toBe(1);
   });
 
+  it('lets no settings be saved or loaded while an "Edit Search" reads or asks', async () => {
+    const { draft } = makeHarness();
+    draft.setProgram('psiblast');
+    await vi.waitFor(() => expect(draft.state.get().description?.program).toBe('psiblast'));
+    draft.setField('-evalue', '1e-4');
+    const off = async (state: SearchSettingsState) => {
+      const html = await renderHtml(SearchPanel, { ...searchPanelProps(draft), settings: { state: new Store(state) } });
+      return ['settings-save', 'settings-load'].map((id) => new RegExp(`<button\\b[^>]*data-testid="${id}"[^>]*>`).exec(html)![0].includes('aria-disabled="true"'));
+    };
+    expect(await off({ busy: false })).toEqual([false, false]);
+    expect(await off({ busy: false, asking: true })).toEqual([true, true]);
+  });
+
   it('takes the PHI pattern file (-phi_pattern) in Task Selection, asks for it while its box is checked, reads it from the run directory, and refuses it in Additional options', async () => {
     const { draft, coordinator, seenRequests } = makeHarness();
     draft.setProgram('psiblast');

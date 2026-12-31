@@ -29,36 +29,13 @@
 //! front of masks that LOSAT refuses or that the search reads.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `blastn_db_search.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// xorshift64*: the inputs' letters and mutations, the same on every host.
-struct Prng(u64);
-
-impl Prng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn letter(&mut self) -> u8 {
-        b"ACGT"[(self.next() >> 62) as usize]
-    }
-}
+use crate::support::nucl::Prng;
+use crate::support::{
+    argument, fixture, letters, losat, makeblastdb, scratch, write_fasta, LosatCommand, RunDir,
+    TempPath,
+};
 
 /// The length of the long sequence: two chunks of NCBI's preliminary stage.
 const LONG: usize = 5_600_000;
@@ -136,15 +113,12 @@ fn write_inputs(dir: &Path, masked: Masks) {
         .iter()
         .map(|&length| (0..length).map(|_| prng.letter()).collect())
         .collect();
-    let mut fasta = String::new();
-    for (i, sequence) in sequences.iter().enumerate() {
-        writeln!(fasta, ">long{} soft mask chunk test", i + 1).unwrap();
-        for line in sequence.chunks(80) {
-            fasta.push_str(std::str::from_utf8(line).unwrap());
-            fasta.push('\n');
-        }
-    }
-    std::fs::write(dir.join("long.fna"), fasta).unwrap();
+    let records: Vec<_> = sequences
+        .iter()
+        .enumerate()
+        .map(|(i, sequence)| (format!("long{} soft mask chunk test", i + 1), sequence))
+        .collect();
+    write_fasta(dir.join("long.fna"), &records, 80);
     let mut masks = String::from(
         "Blast-db-mask-info ::= {\n  algo-id 2,\n  algo-program dust,\n  algo-options \"long \
          chunks\",\n  masks {\n    masks {\n",
@@ -183,29 +157,18 @@ fn write_inputs(dir: &Path, masked: Masks) {
 
 /// The frozen NCBI rows of a task.
 fn expected(task: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/db_search_long")
-        .join(format!("dbmask_long.{task}.6.out"));
+    let path = fixture("db_search_long").join(format!("dbmask_long.{task}.6.out"));
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 /// The database of `write_inputs`'s files in `dir`; its name.
 fn make_long(dir: &Path) -> String {
-    let db = dir.join("long").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.join("long.fna"))
-        .args(["-dbtype", "nucl", "-out", &db, "-mask_data"])
-        .arg(dir.join("long_masks.asnt"))
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    db
+    makeblastdb(
+        &dir.join("long.fna"),
+        "nucl",
+        &dir.join("long"),
+        &["-mask_data", &argument(&dir.join("long_masks.asnt"))],
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:243-308
@@ -216,21 +179,13 @@ fn make_long(dir: &Path) -> String {
 #[test]
 fn a_range_past_the_sequence_reads_its_last_byte_by_chunks() {
     let long = LONG as u32;
-    let dir =
-        std::env::temp_dir().join(format!("losat-blastn-db-soft-past-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-blastn-db-soft-past");
     write_inputs(&dir, REPLACED_MASK);
     let db = make_long(&dir);
     // `past`: the sequence's last 55 letters with the 29th changed, and AA: a word of 28 letters,
     // and one that ends two letters past the sequence (two hits on one diagonal for the soft
     // search's window). `end`: the last 100 letters.
-    let fasta = std::fs::read_to_string(dir.join("long.fna")).unwrap();
-    let letters: Vec<u8> = fasta
-        .lines()
-        .skip(1)
-        .take_while(|line| !line.starts_with('>'))
-        .flat_map(str::bytes)
-        .collect();
+    let letters: Vec<u8> = letters(&dir.join("long.fna")).into_bytes();
     assert_eq!(letters.len(), LONG);
     let mut past = letters[LONG - 55..].to_vec();
     past[28] = if past[28] == b'A' { b'C' } else { b'A' };
@@ -273,13 +228,7 @@ fn a_range_past_the_sequence_reads_its_last_byte_by_chunks() {
                 if whole {
                     search.env("LOSAT_X_BNREAD", "0");
                 }
-                let output = search.output().expect("run losat blastn");
-                assert!(
-                    output.status.success() && output.stderr.is_empty(),
-                    "{option} {task} at {threads} threads: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                String::from_utf8(output.stdout).unwrap()
+                String::from_utf8(search.silent().stdout).unwrap()
             };
             let chunks = rows(false);
             let found = |query: &str| chunks.lines().any(|row| row.starts_with(query));
@@ -288,21 +237,15 @@ fn a_range_past_the_sequence_reads_its_last_byte_by_chunks() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
 #[test]
 fn chunked_database_sequences_scan_their_soft_ranges_as_ncbi() {
-    let dir = match std::env::var_os("DBMASK_LONG_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => {
-            std::env::temp_dir().join(format!("losat-blastn-db-soft-long-{}", std::process::id()))
-        }
-    };
-    std::fs::create_dir_all(&dir).unwrap();
-    write_inputs(&dir, MASKS);
-    let db = make_long(&dir);
+    let run_dir = RunDir::new("DBMASK_LONG_DIR", "losat-blastn-db-soft-long");
+    let dir: &Path = &run_dir;
+    write_inputs(dir, MASKS);
+    let db = make_long(dir);
     let mut failed = Vec::new();
     for task in ["megablast", "dc-megablast", "blastn", "blastn-short"] {
         let expected = expected(task);
@@ -317,19 +260,11 @@ fn chunked_database_sequences_scan_their_soft_ranges_as_ncbi() {
             if task == "blastn-short" {
                 search.args(["-evalue", "1e-5"]);
             }
-            let output = search.output().expect("run losat blastn");
-            assert!(
-                output.status.success() && output.stderr.is_empty(),
-                "{task} at {threads} threads: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            let output = search.silent();
             if output.stdout != expected {
                 failed.push(format!("{task} at {threads} threads"));
             }
         }
-    }
-    if std::env::var_os("DBMASK_LONG_DIR").is_none() {
-        std::fs::remove_dir_all(&dir).unwrap();
     }
     assert!(failed.is_empty(), "rows differ from NCBI's: {failed:?}");
 }
@@ -341,9 +276,7 @@ fn chunked_database_sequences_scan_their_soft_ranges_as_ncbi() {
 #[test]
 fn a_later_range_that_starts_before_its_chunk_is_refused() {
     const EARLY: Masks = &[(1, &[(5_500_000, 5_500_099), (2_000_000, 2_000_099)])];
-    let dir =
-        std::env::temp_dir().join(format!("losat-blastn-db-soft-early-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-blastn-db-soft-early");
     write_inputs(&dir, EARLY);
     let db = make_long(&dir);
     for (task, threads) in [("megablast", "1"), ("dc-megablast", "4"), ("blastn", "4")] {
@@ -353,10 +286,9 @@ fn a_later_range_that_starts_before_its_chunk_is_refused() {
             .arg(dir.join("lq.fna"))
             .args(["-db", &db, "-db_soft_mask", "11", "-task", task])
             .args(["-outfmt", "6", "-num_threads", threads])
-            .output()
-            .expect("run losat blastn");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{task}: {stderr}");
+            .run();
+        let stderr = &output.stderr;
+        assert_eq!(output.code, Some(1), "{task}: {stderr}");
         assert!(output.stdout.is_empty(), "{task}");
         assert!(
             stderr.contains(
@@ -366,7 +298,6 @@ fn a_later_range_that_starts_before_its_chunk_is_refused() {
             "{task}: {stderr}"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The sequences of the two-volume database, their length range and the volume size limit
@@ -387,15 +318,12 @@ fn write_volume_inputs(dir: &Path) {
             (0..length).map(|_| prng.letter()).collect()
         })
         .collect();
-    let mut fasta = String::new();
-    for (i, sequence) in sequences.iter().enumerate() {
-        writeln!(fasta, ">v{} volume block test", i + 1).unwrap();
-        for line in sequence.chunks(80) {
-            fasta.push_str(std::str::from_utf8(line).unwrap());
-            fasta.push('\n');
-        }
-    }
-    std::fs::write(dir.join("vols.fna"), fasta).unwrap();
+    let records: Vec<_> = sequences
+        .iter()
+        .enumerate()
+        .map(|(i, sequence)| (format!("v{} volume block test", i + 1), sequence))
+        .collect();
+    write_fasta(dir.join("vols.fna"), &records, 80);
     let mut locations = Vec::new();
     let mut first_masks = vec![None; sequences.len()];
     for (i, sequence) in sequences.iter().enumerate() {
@@ -454,35 +382,19 @@ fn write_volume_inputs(dir: &Path) {
 
 #[test]
 fn masked_searches_of_two_volumes_in_many_blocks_equal_ncbi_at_any_thread_count() {
-    let dir = match std::env::var_os("DBMASK_VOLS_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => {
-            std::env::temp_dir().join(format!("losat-blastn-db-soft-vols-{}", std::process::id()))
-        }
-    };
-    std::fs::create_dir_all(&dir).unwrap();
-    write_volume_inputs(&dir);
-    let db = dir.join("vols").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.join("vols.fna"))
-        .args([
-            "-dbtype",
-            "nucl",
-            "-out",
-            &db,
+    let run_dir = RunDir::new("DBMASK_VOLS_DIR", "losat-blastn-db-soft-vols");
+    let dir: &Path = &run_dir;
+    write_volume_inputs(dir);
+    let db = makeblastdb(
+        &dir.join("vols.fna"),
+        "nucl",
+        &dir.join("vols"),
+        &[
             "-max_file_sz",
             VOLUME_MAX_FILE_SZ,
-        ])
-        .arg("-mask_data")
-        .arg(dir.join("vols_masks.asnt"))
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
+            "-mask_data",
+            &argument(&dir.join("vols_masks.asnt")),
+        ],
     );
     assert!(
         dir.join("vols.01.nsq").exists() && !dir.join("vols.02.nsq").exists(),
@@ -490,9 +402,7 @@ fn masked_searches_of_two_volumes_in_many_blocks_equal_ncbi_at_any_thread_count(
     );
     let mut failed = Vec::new();
     for task in ["megablast", "dc-megablast", "blastn", "blastn-short"] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search_long")
-            .join(format!("dbmask_vols.{task}.6.out"));
+        let path = fixture("db_search_long").join(format!("dbmask_vols.{task}.6.out"));
         let expected =
             std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         for threads in [1, 4, 8] {
@@ -506,34 +416,25 @@ fn masked_searches_of_two_volumes_in_many_blocks_equal_ncbi_at_any_thread_count(
             if task == "blastn-short" {
                 search.args(["-evalue", "1e-5"]);
             }
-            let output = search.output().expect("run losat blastn");
-            assert!(
-                output.status.success() && output.stderr.is_empty(),
-                "{task} at {threads} threads: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            let output = search.silent();
             if output.stdout != expected {
                 failed.push(format!("{task} at {threads} threads"));
             }
         }
-    }
-    if std::env::var_os("DBMASK_VOLS_DIR").is_none() {
-        std::fs::remove_dir_all(&dir).unwrap();
     }
     assert!(failed.is_empty(), "rows differ from NCBI's: {failed:?}");
 }
 
 /// A database of the sequences `lengths`, each with one mask, whose files a test damages.
 struct Damaged {
-    dir: PathBuf,
+    dir: TempPath,
     sequences: Vec<Vec<u8>>,
 }
 
 impl Damaged {
     /// Makes the database `db` in a directory of its own (`name`).
     fn new(name: &str, lengths: &[usize]) -> Self {
-        let dir = std::env::temp_dir().join(format!("losat-blastn-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch(&format!("losat-blastn-{name}"));
         let mut prng = Prng(20_261_227);
         let sequences: Vec<Vec<u8>> = lengths
             .iter()
@@ -555,17 +456,11 @@ impl Damaged {
             masks.join(", ")
         );
         std::fs::write(dir.join("db.asnt"), masks).unwrap();
-        let output = losat()
+        losat()
             .current_dir(&dir)
             .args(["makeblastdb", "-dbtype", "nucl", "-in", "db.fna", "-out"])
             .args(["db", "-mask_data", "db.asnt"])
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            output.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .ok();
         Self { dir, sequences }
     }
 
@@ -621,19 +516,12 @@ impl Damaged {
             .args(["blastn", "-query", "q.fna", "-db", "db"])
             .args(["-outfmt", "6 qseqid sseqid pident length"])
             .args(args)
-            .output()
-            .expect("run losat blastn");
+            .run();
         (
-            output.status.code(),
+            output.code,
             String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8(output.stderr).unwrap(),
+            output.stderr,
         )
-    }
-}
-
-impl Drop for Damaged {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

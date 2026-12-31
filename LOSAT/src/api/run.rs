@@ -773,8 +773,8 @@ fn cuts_of(
 /// put the tabular formats (the archive and the organism report among them) before the pairwise
 /// ones, the cuts are the same either way; they would differ only where the archive comes after
 /// a pairwise format of another size without the count options (an imported strategy's
-/// `HitlistSize`), which no call reaches: psiblast refuses `-import_search_strategy`, rpsblast's
-/// archive never joins, and the other programs cut nothing.
+/// `HitlistSize`), which no call reaches: psiblast refuses `-import_search_strategy`, the
+/// archives of rpsblast and rpstblastn never join, and the other programs cut nothing.
 pub(crate) fn search_groups(
     command: &Commands,
     numbers: &[i32],
@@ -2167,11 +2167,11 @@ pub(super) fn records(
             // The counts of the table (`-outfmt 6`): a Smith-Waterman alignment's end gaps in the
             // query's row are left out; `mismatch` stays.
             let counts = record.query_range_lengths(0);
-            // rpsblast's search of a custom table, an archive or a Seq-annot keeps the identities
-            // of the searched letters in its hits, which are fewer where the query is masked
-            // (`rps_counts_again`), and the hits of both RPS programs have the positives of outfmt
-            // 0: the record counts both on the rows, as the tables do, whose positives are the
-            // identities.
+            // The RPS programs' search of an archive or a Seq-annot, and rpsblast's of a custom
+            // table, keep the identities of the searched letters in the hits, which are fewer
+            // where the query is masked (`counts_identities_again`), and their hits have the
+            // positives of outfmt 0: the record counts both on the rows, as the tables do, whose
+            // positives are the identities.
             let on_rows = match (program, &record.query_seq, &record.subject_seq) {
                 (Program::Rpsblast | Program::Rpstblastn, Some(query), Some(subject)) => {
                     Some(crate::report::tabular::row_counts(

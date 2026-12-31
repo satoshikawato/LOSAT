@@ -53,9 +53,8 @@ fn losat(program: &str, home: &Path) -> Command {
     command
 }
 
-/// An empty directory of the test's own for the PSSM files, and one for HOME: the two are in a
-/// directory that is removed (with the files) when the first value, which the test keeps to its
-/// end, is dropped.
+/// An empty directory of the test's own for the PSSM files, and one for HOME: the two are in the
+/// directory of the first value, which the test keeps to its end.
 fn scratch(tag: &str) -> (TempPath, PathBuf, PathBuf) {
     let base = crate::support::scratch(&format!("losat_psiblast_pssm_{tag}"));
     let (files, home) = (base.join("files"), base.join("home"));

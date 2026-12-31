@@ -4,7 +4,7 @@ name: Dev quick check
 # token may start) when dev's head has no run of this workflow. ci.yml runs on dev's head only every
 # four hours, so a dev that does not build, or that fails clippy, a ratchet or the function-size
 # limit after two pull requests that were each green merged, stayed red for hours (#1543, #1746,
-# #1796). This workflow runs what shows such a red sooner: the source checks that need no build,
+# #1796). This workflow runs what shows such a red sooner: the checks of run_checks.py (no build),
 # the format check, clippy as ci.yml's job rust-lint runs it (every target, every feature, warnings
 # denied), a check build without the default features, and the function-size test. It runs no
 # search and no test other than the function-size one, so a test that fails at run time (#1459) is
@@ -43,32 +43,18 @@ jobs:
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
       # PyYAML for check_github_yaml.py, by version and wheel hash, as ci.yml's job rust-lint
-      # installs it.
+      # installs it; run_checks.py takes it by `--yaml-python`.
       - name: PyYAML for the workflow YAML check
         run: |
           python3 -m venv "$RUNNER_TEMP/github-yaml"
           "$RUNNER_TEMP/github-yaml/bin/python" -m pip install --disable-pip-version-check --require-hashes \
             --only-binary=:all: -r LOSAT/tests/requirements-github-yaml.txt
-      # The checks of ci.yml's job rust-lint that read the tree and need no build, in its order.
-      - name: Ratchets and source checks
-        run: |
-          set -euo pipefail
-          python3 -I LOSAT/tests/check_conflict_markers.py --root .
-          python3 LOSAT/tests/check_pure_rust_runtime_boundary.py --root .
-          python3 LOSAT/tests/check_lint_allow_ratchet.py --root .
-          python3 LOSAT/tests/check_foreign_quotes.py --root .
-          python3 LOSAT/tests/check_program_edges.py --root .
-          python3 LOSAT/tests/check_module_edges.py --root .
-          python3 LOSAT/tests/check_manifest_sizes.py --root .
-          python3 LOSAT/tests/check_crate_test_files.py --root .
-          python3 LOSAT/tests/check_inline_test_modules.py --root .
-          python3 LOSAT/tests/check_tests_in_ci.py --root .
-          "$RUNNER_TEMP/github-yaml/bin/python" -I LOSAT/tests/check_github_yaml.py --root .
-          python3 LOSAT/tests/check_fp_contract.py source
-          python3 -I LOSAT/tests/check_pd_numbers.py --root .
-          python3 -I LOSAT/tests/check_decision_fragments.py --root .
-          python3 LOSAT/tests/ncbi_unit_case_ledger.py check --root .
-          python3 scripts/changelog_fragments.py check
+      # The checks of ci.yml's job rust-lint: the same script and the same table (LOSAT/tests/run_checks.py),
+      # so that the two cannot differ. Run on dev's head, so no base commit: the checks that only compare a
+      # pull request with its base, such as the function-size margin, print `n/a` here (the function-size
+      # limit below is the test).
+      - name: Checks (LOSAT/tests/run_checks.py)
+        run: python3 LOSAT/tests/run_checks.py --ci --yaml-python "$RUNNER_TEMP/github-yaml/bin/python"
       # The same command as ci.yml's job rust-lint; it needs no build, so it runs first.
       - name: cargo fmt
         run: cd LOSAT && cargo fmt --check

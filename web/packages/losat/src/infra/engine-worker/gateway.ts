@@ -155,6 +155,8 @@ interface Generation {
   started: boolean;
   /** Ends the limit of the worker's start (limitStart): called when the worker started or the generation ends. */
   readonly inTime: () => void;
+  /** The checks that it has not answered and that nobody waits for any more (`ToolValidateOptions.signal`). */
+  readonly endedChecks: Set<string>;
 }
 
 interface ActiveRun {
@@ -288,14 +290,19 @@ export class WasmEngine implements EngineGateway, ToolEngine {
    * `options.directory` opened there as for `runTool` (the check reads the run's registry files). It takes its turn in the
    * worker like a run: behind the run in progress, if there is one. It makes the engine no busier: a run may start while it is
    * pending, and it may be asked during a run. When the worker that it went to ends (a cancel, a renewal, a stop), it is posted
-   * again to the next one; a stop of its own instance ends the worker as a run's does (`validated`).
+   * again to the next one; a stop of its own instance ends the worker as a run's does (`validated`). `options.signal` ends the
+   * check, and with it a worker that has not answered it (`leaveEndedChecks`).
    */
   validateTool(argv: readonly string[], options: ToolValidateOptions = {}): Promise<ToolValidation> {
+    const { signal } = options;
+    if (signal?.aborted === true) return Promise.reject(signal.reason as Error);
+    const id = `validate:${crypto.randomUUID()}`;
+    const stop = () => this.endValidation(id, signal!.reason as Error);
     return new Promise<ToolValidation>((resolve, reject) => {
-      const id = `validate:${crypto.randomUUID()}`;
       this.validations.set(id, { id, argv, files: options.directory, resolve, reject, generation: undefined, ends: 0 });
+      signal?.addEventListener('abort', stop, { once: true });
       this.postValidations();
-    });
+    }).finally(() => signal?.removeEventListener('abort', stop));
   }
 
   /**
@@ -453,6 +460,28 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     validation.reject(error);
   }
 
+  /** A check whose caller waits no more (`ToolValidateOptions.signal`). */
+  private endValidation(id: string, reason: Error): void {
+    const validation = this.validations.get(id);
+    if (validation === undefined) return;
+    this.dropValidation(validation, reason);
+    if (this.current === undefined || validation.generation !== this.current.id) return;
+    this.current.endedChecks.add(id);
+    this.leaveEndedChecks();
+  }
+
+  /**
+   * Ends the worker that has not answered a check which nobody waits for: it may be reading a file on a disk that does not
+   * answer, for good, with every other check and run behind it. A run on that worker goes on, and the worker ends after it
+   * (`settle`); one that waits behind the check ends with its own cancel, as any run does.
+   */
+  private leaveEndedChecks(): void {
+    const generation = this.current;
+    if (generation === undefined || generation.endedChecks.size === 0) return;
+    if (this.active?.generation === generation) return;
+    this.retire();
+  }
+
   /**
    * The answer of the worker to a check: its verdict, or its error. A stopped instance ends the worker as it does after a run
    * (`done` with `stopped`, `fail`): the instance of a threaded runtime keeps its thread workers and keeper until the Gateway
@@ -460,6 +489,10 @@ export class WasmEngine implements EngineGateway, ToolEngine {
    * fails with ENGINE_ENDED (it never ran), and the other checks go to the next worker.
    */
   private validated(generation: Generation, event: Extract<EngineEvent, { type: 'tool-validated' | 'tool-validate-failed' }>): void {
+    if (generation.endedChecks.delete(event.id)) {
+      if (event.type === 'tool-validate-failed' && event.error.stopped === true) this.fail(generation, new Error(ENGINE_ENDED), true);
+      return;
+    }
     const validation = this.validations.get(event.id);
     if (validation === undefined || validation.generation !== generation.id) return;
     this.validations.delete(event.id);
@@ -649,6 +682,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       started: false,
       // A request for the script that gets no answer gives no error event.
       inTime: limitStart(() => this.fail(generation, new UnavailableError(ENGINE_NOT_STARTED))),
+      endedChecks: new Set(),
     };
     const unread = () => this.fail(generation, new Error('The browser could not pass a message from the part of LOSAT that runs searches, which can happen when memory runs out'));
     worker.onmessage = (event: MessageEvent<EngineEvent | null>) => (isUnread(event.data) ? unread() : this.receive(generation, event.data));
@@ -886,6 +920,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     // A worker that waits for the page to take bytes goes on (tool-credit.ts): the run is over.
     active.credit?.page.close();
     if (this.active === active) this.active = undefined;
+    this.leaveEndedChecks();
     if (error !== undefined) {
       // A tool run that ends without its status: the sinks of its open files are told.
       void active.tool?.abort(error);

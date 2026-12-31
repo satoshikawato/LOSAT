@@ -567,7 +567,6 @@ fn test_evaluate_and_purge_uses_scaled_lambda_for_spouge() {
 
 #[test]
 fn test_redo_preliminary_blastp_hit_preserves_internal_offsets_with_ranges() {
-    let full_query: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 12]);
     let full_subject: BlastCompoSequenceData = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 11]);
     let query_range = BlastCompoSequenceRange {
         begin: 4,
@@ -579,7 +578,8 @@ fn test_redo_preliminary_blastp_hit_preserves_internal_offsets_with_ranges() {
         end: 11,
         context: 0,
     };
-    let query_data = full_query.slice_range(&query_range);
+    let query_data = test_query_info(&[1u8; 12]);
+    let query_data = query_data.redo_range(&query_range);
     let subject_data = full_subject.slice_range(&subject_range);
     let preliminary_hsp = BlastpPreliminaryHsp {
         query_start: 4,
@@ -631,7 +631,7 @@ fn test_subject_seg_masks_when_enabled_and_not_near_identical() {
     };
     let params = test_redo_align_params();
 
-    let query = BlastCompoSequenceData::from_ncbistdaa(&[2u8; 80]);
+    let query = test_query_info(&[2u8; 80]);
     let query_range = BlastCompoSequenceRange {
         begin: 0,
         end: 80,
@@ -653,7 +653,6 @@ fn test_subject_seg_masks_when_enabled_and_not_near_identical() {
         &subject_range,
         &query,
         &query_range,
-        Some(&build_query_word_hashes(query.data())),
         &align,
         false,
         true,
@@ -680,7 +679,7 @@ fn x_masked_subject_range_carries_the_composition_of_its_bytes() {
         context: 0,
     };
     let params = test_redo_align_params();
-    let query = BlastCompoSequenceData::from_ncbistdaa(&[2u8; 80]);
+    let query = test_query_info(&[2u8; 80]);
     let query_range = subject_range;
     let align = blast_compo_alignment_new(
         80,
@@ -693,7 +692,6 @@ fn x_masked_subject_range_carries_the_composition_of_its_bytes() {
         0,
         None,
     );
-    let words = build_query_word_hashes(query.data());
     let mut cache = BlastpKappaSubjectRangeCache::new(None);
     let get = |cache: &mut BlastpKappaSubjectRangeCache| {
         build_subject_range_data(
@@ -701,7 +699,6 @@ fn x_masked_subject_range_carries_the_composition_of_its_bytes() {
             &subject_range,
             &query,
             &query_range,
-            Some(&words),
             &align,
             false,
             true,
@@ -737,7 +734,7 @@ fn x_seg_store_hit_rebuilds_the_masked_range_of_the_miss() {
         context: 0,
     };
     let params = test_redo_align_params();
-    let query = BlastCompoSequenceData::from_ncbistdaa(&[2u8; 80]);
+    let query = test_query_info(&[2u8; 80]);
     let query_range = subject_range;
     let align = blast_compo_alignment_new(
         80,
@@ -750,14 +747,12 @@ fn x_seg_store_hit_rebuilds_the_masked_range_of_the_miss() {
         0,
         None,
     );
-    let words = build_query_word_hashes(query.data());
     let get = |cache: &mut BlastpKappaSubjectRangeCache, test_identical: bool| {
         build_subject_range_data(
             &matching_seq,
             &subject_range,
             &query,
             &query_range,
-            Some(&words),
             &align,
             test_identical,
             true,
@@ -794,7 +789,7 @@ fn test_subject_seg_skips_exact_near_identical_subject() {
         end: 80,
         context: 0,
     };
-    let query = BlastCompoSequenceData::from_ncbistdaa(&residues);
+    let query = test_query_info(&residues);
     let query_range = BlastCompoSequenceRange {
         begin: 0,
         end: 80,
@@ -818,7 +813,6 @@ fn test_subject_seg_skips_exact_near_identical_subject() {
         &subject_range,
         &query,
         &query_range,
-        Some(&build_query_word_hashes(query.data())),
         &align,
         true,
         true,
@@ -839,7 +833,7 @@ fn test_subject_seg_preserves_prior_not_biased_state() {
         end: 80,
         context: 0,
     };
-    let query = BlastCompoSequenceData::from_ncbistdaa(&residues);
+    let query = test_query_info(&residues);
     let query_range = BlastCompoSequenceRange {
         begin: 0,
         end: 80,
@@ -863,7 +857,6 @@ fn test_subject_seg_preserves_prior_not_biased_state() {
         &subject_range,
         &query,
         &query_range,
-        Some(&build_query_word_hashes(query.data())),
         &align,
         false,
         false,
@@ -882,7 +875,7 @@ fn test_subject_range_slice_has_fresh_leading_sentinel() {
         end: 5,
         context: 0,
     };
-    let query = BlastCompoSequenceData::from_ncbistdaa(&[2u8, 3, 4, 5, 6, 7]);
+    let query = test_query_info(&[2u8, 3, 4, 5, 6, 7]);
     let query_range = BlastCompoSequenceRange {
         begin: 0,
         end: 6,
@@ -906,7 +899,6 @@ fn test_subject_range_slice_has_fresh_leading_sentinel() {
         &subject_range,
         &query,
         &query_range,
-        None,
         &align,
         false,
         true,
@@ -931,7 +923,7 @@ fn test_subject_range_near_identical_uses_original_range_offset() {
         end: 84,
         context: 0,
     };
-    let query = BlastCompoSequenceData::from_ncbistdaa(&[1u8; 80]);
+    let query = test_query_info(&[1u8; 80]);
     let query_range = BlastCompoSequenceRange {
         begin: 0,
         end: 80,
@@ -955,7 +947,6 @@ fn test_subject_range_near_identical_uses_original_range_offset() {
         &subject_range,
         &query,
         &query_range,
-        Some(&build_query_word_hashes(query.data())),
         &align,
         true,
         true,
@@ -971,14 +962,14 @@ fn test_subject_range_near_identical_uses_original_range_offset() {
 #[test]
 #[should_panic(expected = "NCBI blast_kappa.c requires non-negative query_range.begin")]
 fn test_query_range_data_rejects_negative_begin_instead_of_clamping() {
-    let query = BlastCompoSequenceData::from_ncbistdaa(&[2u8, 3, 4, 5, 6, 7]);
+    let query = test_query_info(&[2u8, 3, 4, 5, 6, 7]);
     let query_range = BlastCompoSequenceRange {
         begin: -1,
         end: 3,
         context: 0,
     };
 
-    let _ = build_query_range_data(&query, &query_range);
+    let _ = query.redo_range(&query_range);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1638-1643
@@ -991,7 +982,7 @@ fn test_subject_range_data_rejects_negative_begin_instead_of_clamping() {
         end: 5,
         context: 0,
     };
-    let query = BlastCompoSequenceData::from_ncbistdaa(&[2u8, 3, 4, 5, 6, 7]);
+    let query = test_query_info(&[2u8, 3, 4, 5, 6, 7]);
     let query_range = BlastCompoSequenceRange {
         begin: 0,
         end: 6,
@@ -1015,7 +1006,6 @@ fn test_subject_range_data_rejects_negative_begin_instead_of_clamping() {
         &subject_range,
         &query,
         &query_range,
-        None,
         &align,
         false,
         true,
@@ -1196,6 +1186,19 @@ fn test_blastp_fence_signed_caller_matches_pinned_ncbi() {
             observed,
         )
         .unwrap();
+    }
+}
+
+/// The redo's information of a query of `letters`.
+fn test_query_info(letters: &[u8]) -> BlastCompoQueryInfo {
+    let seq = BlastCompoQuerySequence::from_ncbistdaa(letters);
+    BlastCompoQueryInfo {
+        origin: 0,
+        composition: read_aa_composition(seq.data()),
+        eff_search_space: 1.0,
+        words: Some(build_query_word_hashes(seq.data())),
+        seq,
+        without_selenocysteine: OnceLock::new(),
     }
 }
 

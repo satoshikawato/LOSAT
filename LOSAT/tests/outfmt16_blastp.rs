@@ -16,7 +16,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod short_btd_support;
 mod temp_support;
+use short_btd_support::expected_short_btd;
 use temp_support::{
     expected_losat_bytes, expected_losat_text, home_and_worker_log, Finished, RunFiles,
 };
@@ -421,7 +423,7 @@ fn the_taxdb_rows_match_the_frozen_ncbi_bytes_at_1_4_8_and_16_threads() {
             );
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
-                String::from_utf8_lossy(&err),
+                String::from_utf8_lossy(&expected_short_btd(&err, &output.stderr)),
                 "{id} threads {threads}: stderr"
             );
         }

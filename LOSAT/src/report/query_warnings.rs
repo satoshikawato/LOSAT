@@ -162,6 +162,21 @@ impl SubjectRead {
         self.placed_in(None)
     }
 
+    /// The bytes of the read's text that are NCBI's warning of a UTF8String header
+    /// ([`ReadLoad::lead`]).
+    pub(crate) fn lead(&self) -> usize {
+        self.load.as_ref().map_or(0, |load| load.lead)
+    }
+
+    /// Whether the load writes a text of NCBI's taxonomy database, after its warning of a
+    /// UTF8String header: LOSAT's warning of a short `taxdb.btd` is none, as where it stands
+    /// decides nothing.
+    pub(crate) fn writes_taxonomy_text(&self) -> bool {
+        self.text[self.lead().min(self.text.len())..]
+            .split_inclusive(|&byte| byte == b'\n')
+            .any(|line| !crate::seqdb::taxdb::is_short_btd_line(line))
+    }
+
     /// [`SubjectRead::placed`] with the texts left out in `ledger` where it is given instead of
     /// the run's ([`LoadTexts::left_before`], the model of the writers that walks the writers'
     /// own steps in a ledger of its own).
@@ -181,7 +196,7 @@ impl SubjectRead {
         if let Some(load) = &mut self.load {
             let mut moved = load.in_ledger(left);
             self.text = moved.place(std::mem::take(&mut self.text));
-            (load.lead, load.opening) = (moved.lead, moved.opening);
+            load.lead = moved.lead;
         }
     }
 }
@@ -190,75 +205,26 @@ impl SubjectRead {
 // `TaxdbRun::load`): a load asks the taxonomy database for a taxid that its volume's cache does
 // not hold, and the run's first ask opens it (the static `CTaxDBFileInfo` of `GetTaxNames`).
 /// What the load of a read's subject looks up, as far as it decides the texts: NCBI's lookups write
-/// the texts of opening the taxonomy database at the run's first ask, and the offset error at a
-/// volume's first lookup of the taxid whose record begins past the end of `taxdb.btd`
-/// (`TaxDb::offset_error_taxid`; on a database with a volume whose cache can ask again,
-/// `TaxdbRun::cache_collision`, at each lookup that misses the slot of that taxid), nothing else.
-/// The model of the reads gives each text to the load that makes the ask, assuming every load it
-/// models happens; a load that NCBI does not make (a BLAST XML `Iteration` or `Hit` that the stream
-/// leaves out, `ReadCursor::cut`) leaves its texts to NCBI's next load that makes the same ask
-/// (`LoadTexts`), and is LOSAT's refusal where it takes that slot on such a database
-/// (`cut_refusal`: the model followed the slot through it).
+/// the texts of opening the taxonomy database at the run's first ask, and LOSAT's its one warning
+/// of a `taxdb.btd` shorter than `taxdb.bti` says, nothing else. The model of the reads gives each
+/// text to the load that makes the ask, assuming every load it models happens; a load that NCBI
+/// does not make (a BLAST XML `Iteration` or `Hit` that the stream leaves out, `ReadCursor::cut`)
+/// leaves its texts to NCBI's next load that asks (`LoadTexts`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadLoad {
     /// The run's texts of the loads left out (shared by every read of the run).
     pub texts: std::sync::Arc<LoadTexts>,
-    /// The volume of the loaded blob.
-    pub volume: u32,
     /// Whether the load looks a positive taxid up (so it makes the run's first ask, where no load
     /// before it asked).
     pub looks_up: bool,
-    /// Whether the load looks up the taxid of the offset error.
-    pub offset: bool,
     /// The bytes of the model's text that are NCBI's warning of a UTF8String read for a
     /// VisibleString (its start): the lookup of the load's Seq-align id reads such a header first
     /// (`ParsedSubject::scope_utf8`, before the blob's taxonomy), and the run posts it here.
     pub lead: usize,
-    /// The bytes of the model's text after `lead` that are the texts of opening.
-    pub opening: usize,
     /// Whether the lookup of the load's Seq-align id reads such a header: the load takes the
     /// warning that a load NCBI does not make left (`left_out`).
     pub scope_utf8: bool,
-    /// LOSAT's refusal where NCBI does not make this load (`left_out`), whose lookups take the
-    /// slot of the offset error's taxid on a database whose volume holds that taxid and another of
-    /// its slot (`common::database::TaxdbRun::cache_collision`): the model of the later loads
-    /// followed the slot through this one. `None` for any other load.
-    pub cut_refusal: Option<std::sync::Arc<str>>,
 }
-
-/// LOSAT's refusal of a load that NCBI's BLAST XML stream leaves out where LOSAT's model of the
-/// taxonomy cache's slot followed the slot through it ([`ReadLoad::cut_refusal`]): no error of
-/// NCBI's output stream. It travels as the `io::Error` of the report's writes
-/// ([`CutRefusal::error`]), and a program that turns its report's write errors into NCBI's takes
-/// it out as LOSAT's refusal ([`CutRefusal::of`]), which drops what the run holds.
-#[derive(Debug)]
-pub(crate) struct CutRefusal(std::sync::Arc<str>);
-
-impl CutRefusal {
-    /// The refusal `text` as the error of the report's writes.
-    fn error(text: &std::sync::Arc<str>) -> io::Error {
-        io::Error::new(
-            io::ErrorKind::Unsupported,
-            CutRefusal(std::sync::Arc::clone(text)),
-        )
-    }
-
-    /// The refusal's text, where `error` is a [`CutRefusal`] of the report's writes.
-    pub(crate) fn of(error: &io::Error) -> Option<&str> {
-        error
-            .get_ref()
-            .and_then(|inner| inner.downcast_ref::<CutRefusal>())
-            .map(|refusal| &*refusal.0)
-    }
-}
-
-impl std::fmt::Display for CutRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for CutRefusal {}
 
 impl ReadLoad {
     /// The load of a subject whose Seq-align id's lookup reads a header with a UTF8String where a
@@ -267,33 +233,27 @@ impl ReadLoad {
     pub fn of_scope_utf8(texts: std::sync::Arc<LoadTexts>) -> Self {
         ReadLoad {
             texts,
-            volume: u32::MAX,
             looks_up: false,
-            offset: false,
             lead: 0,
-            opening: 0,
             scope_utf8: true,
-            cut_refusal: None,
         }
     }
 
     /// The text that this load writes where it happens, `own` being the model's: after its
     /// warning of a UTF8String header (`lead`), or where it has none and its lookup reads such a
-    /// header, the one that a load left out (`left_out`), the texts of opening that a load left
-    /// out placed, where this load looks a taxid up, and after it the offset error that a load of
-    /// the same volume left out, where this load looks that taxid up (the texts of a load are its
-    /// lookup's warning, then those of opening, then those of its lookups). They are NCBI's texts
-    /// of this load: the asks that the left-out load made in the model are this load's first.
+    /// header, the one that a load left out (`left_out`), the texts of the taxonomy database that a
+    /// load left out, where this load looks a taxid up. They are NCBI's texts of this load: the
+    /// asks that the left-out load made in the model are this load's first.
     pub fn placed(&self, own: &[u8]) -> Vec<u8> {
         self.with_left_out(own.to_vec()).0
     }
 
     /// `placed` for the model's read of this load (`common::database::subject_read_texts`, a
-    /// batch modelled after a report that left loads out): its text, whose warning and texts of
-    /// opening are then those placed before its own.
+    /// batch modelled after a report that left loads out): its text, whose warning is then the one
+    /// placed before its own.
     pub fn place(&mut self, own: Vec<u8>) -> Vec<u8> {
-        let (text, lead, opening) = self.with_left_out(own);
-        (self.lead, self.opening) = (lead, opening);
+        let (text, lead) = self.with_left_out(own);
+        self.lead = lead;
         text
     }
 
@@ -306,11 +266,11 @@ impl ReadLoad {
         self.place(text)
     }
 
-    /// The text of `placed`, the length of its warning and that of its texts of opening.
-    fn with_left_out(&self, own: Vec<u8>) -> (Vec<u8>, usize, usize) {
+    /// The text of `placed` and the length of its warning.
+    fn with_left_out(&self, own: Vec<u8>) -> (Vec<u8>, usize) {
         let mut pending = self.texts.pending.lock().expect("the texts of the loads");
         if pending.is_empty() {
-            return (own, self.lead, self.opening);
+            return (own, self.lead);
         }
         let (lead, own) = own.split_at(self.lead.min(own.len()));
         let mut text = lead.to_vec();
@@ -319,20 +279,10 @@ impl ReadLoad {
         }
         let lead = text.len();
         if self.looks_up {
-            text.append(&mut pending.opening);
+            text.append(&mut pending.taxonomy);
         }
-        let opening = text.len() - lead + self.opening;
         text.extend_from_slice(own);
-        if self.offset {
-            if let Some(at) = pending
-                .offsets
-                .iter()
-                .position(|(volume, _)| *volume == self.volume)
-            {
-                text.extend(pending.offsets.remove(at).1);
-            }
-        }
-        (text, lead, opening)
+        (text, lead)
     }
 
     /// This load with the texts left out in `texts` instead of the run's ledger
@@ -345,32 +295,13 @@ impl ReadLoad {
     }
 
     /// NCBI does not make this load, whose text in the model is `text`: its warning of a
-    /// UTF8String header goes to the next load whose lookup reads such a header, its texts of
-    /// opening and its offset error to the next load that makes those asks (`placed`). `Err`:
-    /// LOSAT's refusal where the model followed the taxonomy cache's slot through this load
-    /// (`cut_refusal`).
-    pub fn left_out(&self, text: &[u8]) -> io::Result<()> {
-        if let Some(refusal) = &self.cut_refusal {
-            return Err(CutRefusal::error(refusal));
-        }
+    /// UTF8String header goes to the next load whose lookup reads such a header, its texts of the
+    /// taxonomy database to the next load that looks a taxid up (`placed`).
+    pub fn left_out(&self, text: &[u8]) {
         let (lead, text) = text.split_at(self.lead.min(text.len()));
-        let (opening, offset) = text.split_at(self.opening.min(text.len()));
         let mut pending = self.texts.pending.lock().expect("the texts of the loads");
         pending.utf8.extend_from_slice(lead);
-        if !opening.is_empty() {
-            pending.opening.extend_from_slice(opening);
-        }
-        if !offset.is_empty() {
-            match pending
-                .offsets
-                .iter_mut()
-                .find(|(volume, _)| *volume == self.volume)
-            {
-                Some((_, texts)) => texts.extend_from_slice(offset),
-                None => pending.offsets.push((self.volume, offset.to_vec())),
-            }
-        }
-        Ok(())
+        pending.taxonomy.extend_from_slice(text);
     }
 }
 
@@ -453,7 +384,7 @@ impl LoadTexts {
         cut: &dyn Fn(usize) -> bool,
         prefetched: &dyn Fn(usize) -> Option<&'p Posts>,
         query: usize,
-    ) -> io::Result<std::sync::Arc<LoadTexts>> {
+    ) -> std::sync::Arc<LoadTexts> {
         let left = std::sync::Arc::new(LoadTexts::default());
         let mut cursor = ReadCursor::in_ledger(reads, &left);
         // Nothing is written: the model keeps the ledger only.
@@ -470,14 +401,15 @@ impl LoadTexts {
             )
             .expect("a model writes to no stream");
             if cut(before) {
-                // The only error of a model: LOSAT's refusal of a load left out (`left_out`).
-                cursor.cut(before, &mut report, &mut sink)?;
+                cursor
+                    .cut(before, &mut report, &mut sink)
+                    .expect("a model writes to no stream");
             }
         }
         cursor
             .before_query(query, &mut report, &mut sink)
             .expect("a model writes to no stream");
-        Ok(left)
+        left
     }
 }
 
@@ -489,15 +421,13 @@ pub struct LoadTextsMark(PendingTexts);
 struct PendingTexts {
     /// NCBI's warning of a UTF8String header that a left-out load's lookup read (`ReadLoad::lead`).
     utf8: Vec<u8>,
-    /// The texts of opening the taxonomy database (empty: none left out).
-    opening: Vec<u8>,
-    /// By volume, its offset error.
-    offsets: Vec<(u32, Vec<u8>)>,
+    /// The texts of the taxonomy database (empty: none left out).
+    taxonomy: Vec<u8>,
 }
 
 impl PendingTexts {
     fn is_empty(&self) -> bool {
-        self.utf8.is_empty() && self.opening.is_empty() && self.offsets.is_empty()
+        self.utf8.is_empty() && self.taxonomy.is_empty()
     }
 }
 
@@ -749,8 +679,8 @@ impl<'a> ReadCursor<'a> {
         let reads = reads_of(self.reads, query);
         for read in &reads[self.next.min(reads.len())..] {
             match (&read.load, &self.ledger) {
-                (Some(load), Some(ledger)) => load.in_ledger(ledger).left_out(&read.text)?,
-                (Some(load), None) => load.left_out(&read.text)?,
+                (Some(load), Some(ledger)) => load.in_ledger(ledger).left_out(&read.text),
+                (Some(load), None) => load.left_out(&read.text),
                 (None, _) => {}
             }
         }
@@ -2413,6 +2343,11 @@ pub(crate) fn search_messages(messages: &[String]) -> Vec<SearchMessage> {
 pub(crate) struct KeptMessages(Vec<(usize, Vec<String>)>);
 
 impl KeptMessages {
+    /// Whether no query has messages.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Query `query` has the messages `messages`, in place of those it had.
     pub(crate) fn set(&mut self, query: usize, messages: Vec<String>) {
         // The queries come in order; those whose ids repeat an earlier record's come again.

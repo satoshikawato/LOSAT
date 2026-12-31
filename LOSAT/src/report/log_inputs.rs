@@ -38,7 +38,7 @@ use crate::report::run_files::OpenFiles;
 use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, EntryReach, SearchPath, SeqDb, SeqType, TaxonomyRead};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
-use crate::utils::same_file::LogTarget;
+use crate::utils::same_file::{folder_identity, LogTarget};
 use crate::writedb::alias_file;
 
 /// Data files that `rpsbproc` reads from its `-d` directory (default `data`).
@@ -518,8 +518,15 @@ fn disk_log_candidates(name: Option<&OsStr>, written: Option<&OsStr>) -> Vec<Pat
             .parent()
             .is_none_or(|dir| dir.as_os_str().is_empty() || dir.is_dir());
         // An ordinary name is the application's file by a relative path: one file, compared once.
+        // Not where the working directory's path does not lead to it (a folder above it that the
+        // user may not search): the application's name opens nothing there, this one the file.
+        let leads_here = |cwd: &&OsStr| {
+            let folder = folder_identity(Path::new(cwd));
+            folder.is_some() && folder == folder_identity(Path::new("."))
+        };
         let full = cwd
             .as_deref()
+            .filter(leads_here)
             .map_or_else(|| raw.clone(), |cwd| Path::new(cwd).join(&raw));
         if parent_ok && !raw.is_dir() && !candidates.contains(&full) {
             candidates.push(raw);

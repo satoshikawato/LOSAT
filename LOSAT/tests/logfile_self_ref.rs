@@ -1872,6 +1872,52 @@ fn a_logfile_that_only_the_argument_reader_finds_is_refused_where_it_is_an_input
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:490-491
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1388
+// A working directory below a folder that the user may not search: its absolute path, which the
+// application puts before the name, opens nothing, and the name as written opens the input. (As
+// root the folder is not closed; the runs are refused by either name.)
+#[cfg(unix)]
+#[test]
+fn a_logfile_that_is_an_input_is_refused_below_a_folder_that_the_user_may_not_search() {
+    let dir = fresh_dir("closed-above");
+    let cwd = dir.join("top/cwd");
+    fs::create_dir_all(&cwd).unwrap();
+    let profile =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp");
+    fs::copy(&profile, cwd.join("b.smp")).unwrap();
+    fs::write(cwd.join("l.lst"), b"b.smp\n").unwrap();
+    fs::write(cwd.join("p.fa"), PROT_FASTA).unwrap();
+    let words = "makeblastdb -in p.fa -dbtype prot -out db -logfile mk.log";
+    let built = run_in(&cwd, &words.split(' ').collect::<Vec<_>>(), &[]);
+    assert_eq!(built.status.code(), Some(0));
+
+    #[rustfmt::skip]
+    let rows = [
+        ("makeblastdb -in p.fa -dbtype prot -out o -logfile p.fa", "p.fa"),
+        ("makeprofiledb -in l.lst -out o -logfile b.smp", "b.smp"),
+        ("blastdbcheck -db db -dbtype prot -logfile db.psq", "db.psq"),
+    ];
+    for (words, input) in rows {
+        let input = cwd.join(input);
+        let before = snapshot(&input);
+        let script = r#"cd top/cwd && chmod 0 ../../top && exec "$@""#;
+        let mut run = Command::new("sh");
+        in_dir(&mut run, &dir).args(["-c", script, "sh", BIN]);
+        let out = run.args(words.split(' ')).output().unwrap();
+        let mut open = Command::new("chmod");
+        assert!(open
+            .arg("755")
+            .arg(dir.join("top"))
+            .status()
+            .unwrap()
+            .success());
+        assert_refused_and_unchanged(&out, &[(&input, &before)], words);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:844-871
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
 // makeblastdb's messages go where the application's `-logfile` says (the standard error where the

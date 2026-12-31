@@ -18,6 +18,7 @@ use anyhow::Result;
 
 use super::prelim::{chunk_letters, context_chunks, join_chunks, RpsPrelim, RpsPrelimScratch};
 use super::redo::RpsRedoParams;
+use super::shares::{FreeList, ProfileShares, RpsProfileScratch};
 use super::traceback::{
     filter_results, formatter_identities, RpsTraceScratch, RpsTraceback, RpsTraced,
 };
@@ -964,6 +965,10 @@ impl RpsRun<'_> {
             remaining.push(std::sync::atomic::AtomicUsize::new(count));
         }
         first_piece.push(pieces.len());
+        let shares = ProfileShares {
+            pool,
+            free: &workers.profiles,
+        };
         // The rest of a query's search on this volume, run by the worker that searched its last
         // context: its contexts' HSPs concatenated in the context order (`Blast_HSPListAppend`
         // of NCBI's frame loop), the e-values, the reap and the collector (`finish`), then the
@@ -1035,6 +1040,7 @@ impl RpsRun<'_> {
                 query,
                 q_idx as u32,
                 self.gumbel,
+                shares,
                 &mut scratch.trace,
             )?;
             if let Some(hit_list) = traced.hit_list.as_mut() {
@@ -1114,7 +1120,7 @@ impl RpsRun<'_> {
                         let mut hsps: Vec<RpsInitHsp> =
                             ranges.into_iter().flat_map(|(_, hsps)| hsps).collect();
                         prelim_of(q_idx, context).finish_chunk(
-                            &mut scratch.prelim,
+                            shares,
                             &mut hsps,
                             found.overran,
                             subject_seq,
@@ -1153,8 +1159,9 @@ impl RpsRun<'_> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         {
+            // (In the pool also with a single range: its query's profiles are shared out there.)
             let active = pool.threads().min(ranges);
-            if pool.enabled() && active > 1 {
+            if pool.enabled() && active > 0 {
                 use rayon::prelude::*;
                 pool.install(|| {
                     (0..active)
@@ -1165,8 +1172,8 @@ impl RpsRun<'_> {
                 return take_results(refused, results, self.first_valid(), traceback.set_ups);
             }
         }
-        let _ = (pool, ranges);
-        // Without a pool (or with a single range) the caller's thread does everything.
+        let _ = ranges;
+        // Without a pool the caller's thread does everything.
         if !pieces.is_empty() {
             workers.with(work);
         }
@@ -1335,72 +1342,36 @@ fn take_results(
 }
 
 /// The scratch of one worker of an RPS search: its preliminary stage's (the word finder's
-/// diagonal table, buckets and list of words, the gapped kernels' memory) and its traceback's.
+/// diagonal table, buckets and list of words) and its traceback's.
+#[derive(Default)]
 struct RpsScratch {
     prelim: RpsPrelimScratch,
     trace: RpsTraceScratch,
 }
 
-impl RpsScratch {
-    fn new() -> Self {
-        Self {
-            prelim: RpsPrelimScratch::new(),
-            trace: RpsTraceScratch::new(),
-        }
-    }
-}
-
-/// The scratch of a run's workers (series PR, item PS12s, D3): handed out from a free list so
-/// the number of live scratches never exceeds the peak number of threads that search at one time,
-/// kept from volume to volume inside one search where each volume would otherwise allocate and
-/// fault in its own. A scratch holds the diagonal table and the hits of one range of a query
-/// (`RpsRangeSizes`), whatever the volume and the query. A search's values do not depend on what
-/// its scratch held before (`wordfinder.rs`).
+/// The scratches of a run's workers (series PR, item PS12s, D3), of the ranges and of the profiles
+/// apart: handed out from free lists, so that there are never more of each than threads that do
+/// such work at one time, and kept from volume to volume inside one search, where each volume would
+/// otherwise allocate and fault in its own. A worker's holds the diagonal table and the hits of one
+/// range of a query (`RpsRangeSizes`), whatever the volume and the query. A search's values do not
+/// depend on what its scratch held before (`wordfinder.rs`).
 pub(crate) struct RpsWorkers {
-    free: std::sync::Mutex<Vec<RpsScratch>>,
+    ranges: FreeList<RpsScratch>,
+    profiles: FreeList<RpsProfileScratch>,
 }
 
 impl RpsWorkers {
-    /// An empty free list of worker scratches (allocated lazily up to peak concurrent units).
+    /// Empty free lists.
     pub(crate) fn new(_threads: usize) -> Self {
         Self {
-            free: std::sync::Mutex::new(Vec::new()),
+            ranges: FreeList::new(),
+            profiles: FreeList::new(),
         }
     }
 
-    fn take(&self) -> RpsScratch {
-        self.free
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .pop()
-            .unwrap_or_else(RpsScratch::new)
-    }
-
-    fn put(&self, scratch: RpsScratch) {
-        self.free
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(scratch);
-    }
-
-    /// Runs `work` on a scratch taken from the free list, returning it when `work` finishes.
+    /// Runs `work` on a worker's scratch.
     fn with<T>(&self, work: impl FnOnce(&mut RpsScratch) -> T) -> T {
-        struct ReturnGuard<'a> {
-            workers: &'a RpsWorkers,
-            scratch: Option<RpsScratch>,
-        }
-        impl Drop for ReturnGuard<'_> {
-            fn drop(&mut self) {
-                if let Some(scratch) = self.scratch.take() {
-                    self.workers.put(scratch);
-                }
-            }
-        }
-        let mut guard = ReturnGuard {
-            workers: self,
-            scratch: Some(self.take()),
-        };
-        work(guard.scratch.as_mut().expect("held until drop"))
+        work(self.ranges.hold().scratch())
     }
 }
 

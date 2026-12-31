@@ -1201,7 +1201,7 @@ fn a_volumes_hit_lists_leave_exact_and_the_worker_keeps_the_array() {
         )
     };
     let kept = || {
-        let free = workers.free.lock().unwrap();
+        let free = workers.ranges.0.lock().unwrap();
         assert_eq!(free.len(), 1);
         let lists = &free[0].trace.lists;
         assert!(lists.is_empty());

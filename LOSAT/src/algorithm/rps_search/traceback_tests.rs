@@ -90,7 +90,7 @@ fn a_hit_list_leaves_exact_and_its_array_serves_the_next_query() {
             oids(hit_list),
         )
     };
-    let mut scratch = RpsTraceScratch::new();
+    let mut scratch = RpsTraceScratch::default();
     assert_eq!(scratch.lists.capacity(), 0);
     let mut first = BlastpHitList::on_array(500, std::mem::take(&mut scratch.lists));
     for oid in 0..150 {

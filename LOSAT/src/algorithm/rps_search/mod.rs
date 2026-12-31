@@ -21,6 +21,7 @@ pub(crate) mod rescale;
 pub(crate) mod scan;
 pub(crate) mod score_check;
 pub(crate) mod scoring;
+pub(crate) mod shares;
 pub(crate) mod traceback;
 pub(crate) mod volumes;
 pub(crate) mod wordfinder;

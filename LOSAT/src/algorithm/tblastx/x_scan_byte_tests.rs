@@ -462,7 +462,8 @@ fn run_candidates<T: XCand>(
     );
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector {
         assert!(vector_detected(), "vector forms on a CPU without them");
@@ -591,7 +592,8 @@ fn list_forms_equal_the_presence_bytes_at_every_density() {
 // its set bits in ascending order (a walk over the bits), then zeros.
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[test]
 fn mask_positions_are_the_set_bits_of_every_mask() {

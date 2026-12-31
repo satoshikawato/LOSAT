@@ -29,13 +29,14 @@
 //! again only after a cell of more hits), the hits of a cell of up to `AA_HITS_PER_CELL` are
 //! written without the capacity test, as three pairs of one 8-byte store each (by the vector forms
 //! four pairs, 32 bytes: with AVX2 the cell broadcast, one `vpermd`, one `vpblendd` with the
-//! subject offset and one store; with NEON one `ext` and two `zip`s with it and two stores) of
-//! which the first `num_used` count. A cell of more hits, and every candidate met while the block
-//! could fill the array, takes NCBI's test; a larger cell's hits are then written four pairs at a
-//! time from the overflow array. When a word's hits do not fit, `s_range[1]` is that word's
-//! position and the scan returns, so the next call resumes there. The offset pairs and the
-//! `s_range` values of every call are NCBI's (the words after the stop were looked at but not used;
-//! the next call looks at them again, as with the branch-free scan).
+//! subject offset and one store; with NEON one `ext` and two `zip`s with it and two stores; with
+//! simd128 two shuffles with it and two stores) of which the first `num_used` count. A cell of more
+//! hits, and every candidate met while the block could fill the array, takes NCBI's test; a larger
+//! cell's hits are then written four pairs at a time from the overflow array. When a word's hits do
+//! not fit, `s_range[1]` is that word's position and the scan returns, so the next call resumes
+//! there. The offset pairs and the `s_range` values of every call are NCBI's (the words after the
+//! stop were looked at but not used; the next call looks at them again, as with the branch-free
+//! scan).
 //!
 //! EXPERIMENT (LOSAT_X_TBNSCANRESUME): the unit path keeps the block where a call stops (its
 //! indexes, its candidates and the word that did not fit, `XScanHeldOf`), and the next call of the
@@ -70,7 +71,7 @@
 //! bytes of a step and sums them into the step's mask (bit `j` = word `j`), reads the positions of
 //! the mask's set bits from a table of 256 rows (`X_MASK_POS`, 2 KiB), writes the step's eight
 //! entries (the step's first position plus those positions) at once at the entry pointer (as
-//! subject offsets, LOSAT_X_COPYHOLD, one 32-byte store with AVX2 and two of 16 bytes with NEON;
+//! subject offsets, LOSAT_X_COPYHOLD, one 32-byte store with AVX2, two of 16 bytes elsewhere;
 //! as positions one 16-byte store), and moves the pointer on by the count of the mask's set bits:
 //! per step the eight presence loads stay (summed into the mask by adds off the pointer's chain),
 //! and one table load, that store, one count and one pointer add replace eight stores and eight
@@ -80,16 +81,18 @@
 //! of the list (`n`: the copy stage reads `cand[..n]`). Empty `asm!`s (no instruction;
 //! `opaque_entry`, `opaque_bits`) keep every store's address the pointer alone (unrolled, LLVM
 //! folds the adds into the next stores' addresses, which the workstation's Ice Lake cores issue as
-//! two µops instead of one) and the mask two sums of four bytes. The count takes POPCNT on x86-64,
+//! two µops instead of one) and the mask two sums of four bytes (not on WebAssembly, for which
+//! stable Rust has no `asm!`). The count takes POPCNT on x86-64,
 //! which every CPU with AVX2 has (the vector forms run where the CPU has both, `vector_detected`),
-//! and a table of the 256 masks' counts on aarch64 (Neoverse-N2 and V3: less time than NEON's
-//! `cnt`, which takes the mask to a vector register and back). The candidates and their order are
-//! those of `list` (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
+//! `i32.popcnt` on WebAssembly, and a table of the 256 masks' counts on aarch64 (Neoverse-N2 and
+//! V3: less time than NEON's `cnt`, which takes the mask to a vector register and back). The
+//! candidates and their order are those of `list` (unit tests
+//! `list_forms_equal_the_presence_bytes_at_every_density`,
 //! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops keep `list`.
-//! `LOSAT_X_LISTSTEP=0` takes `list` with the vector forms too. Before the mask form (2026-11-23
-//! to 2026-12) the switch wrote a step's words one store and one pointer add each (`list_steps`);
-//! one protein x the human genome (`-db`, one core, ws A/B against dev a46dc6c07b) takes cycles
-//! x0.979 (instructions x0.951) of that form by masks.
+//! `LOSAT_X_LISTSTEP=0` takes `list` with the vector forms too. Before the mask form (2026-11-23 to
+//! 2026-12) the switch wrote a step's words one store and one pointer add each (`list_steps`); one
+//! protein x the human genome (`-db`, one core, ws A/B against dev a46dc6c07b) takes cycles x0.979
+//! (instructions x0.951) of that form by masks.
 //!
 //! EXPERIMENT (LOSAT_X_COPYHOLD): with the vector forms, a block's candidate list holds the words'
 //! subject offsets (`XOff`, a `u32`) instead of their positions in the block (`u16`), in both list
@@ -123,12 +126,12 @@
 //! entry's type (`XScanHeldOf<u16>` or `XScanHeldOf<XOff>`), so no held block is moved or copied,
 //! and each entry's scan is code of its own (`XScanHeldRef`, `x_scan_one_range_held`).
 //!
-//! The vector forms (`x_scan_byte_vector.rs`) are one code for two targets: x86-64 with AVX2 and
-//! POPCNT, and little-endian aarch64 with NEON, which every such CPU has. What differs is in the
+//! The vector forms (`x_scan_byte_vector.rs`) are one code for three targets: x86-64 with AVX2 and
+//! POPCNT, little-endian aarch64 with NEON, which every such CPU has, and WebAssembly built with
+//! simd128, as every build of LOSAT is (`.cargo/config.toml`). What differs is in the
 //! lane operations (`x_scan_byte_lanes.rs`): the instructions, the bytes left past a cell's hits,
-//! which are no part of the result, and the count of a mask's bits, POPCNT or a table of 256 bytes.
-//! Other targets (WebAssembly, big-endian aarch64) and x86-64 CPUs without both run the plain
-//! loops.
+//! which are no part of the result, and the count of a mask's bits, an instruction or a table of
+//! 256 bytes. Other targets (big-endian aarch64) and x86-64 CPUs without both run the plain loops.
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
@@ -155,14 +158,15 @@
 //!
 //! The switch is read once. It is in the strict set (`utils/xswitch.rs`): on unless
 //! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the vector forms of both stages for every table on x86-64
-//! with AVX2 and POPCNT and on little-endian aarch64, and the plain loops for sparse tables on
-//! every other CPU. `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU for every table, `=3`
-//! the plain loops for sparse tables on any CPU. A table of another shape, and without the vector
-//! forms a table that is not sparse, is scanned as before (the branch-free scan of
-//! `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNSCANBYTE units=
-//! calls= vector= runs= steps= holds=` (the units scanned this way, their scan calls, whether the
-//! vector forms ran, and the calls that wrote chains as runs, LOSAT_X_CHAINRUN, listed by masks,
-//! LOSAT_X_LISTSTEP, and listed subject offsets and copied on held pointers, LOSAT_X_COPYHOLD).
+//! with AVX2 and POPCNT, on little-endian aarch64 and on WebAssembly, and the plain loops for
+//! sparse tables on every other CPU. `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU for
+//! every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape, and
+//! without the vector forms a table that is not sparse, is scanned as before (the branch-free scan
+//! of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNSCANBYTE
+//! units= calls= vector= runs= steps= holds=` (the units scanned this way, their scan calls,
+//! whether the vector forms ran, and the calls that wrote chains as runs, LOSAT_X_CHAINRUN, listed
+//! by masks, LOSAT_X_LISTSTEP, and listed subject offsets and copied on held pointers,
+//! LOSAT_X_COPYHOLD).
 //!
 //! EXPERIMENT (LOSAT_X_BXSCANBYTE): blastx's direct seed loop (`blastx/x_seed_scan.rs`) scans its
 //! standard table (word size 3, 5-bit letters: every one `fits`) with `x_scan_one_range_byte` too,
@@ -181,13 +185,15 @@ use std::sync::Arc;
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[path = "x_scan_byte_vector.rs"]
 pub(crate) mod vector;
 #[cfg(not(any(
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 )))]
 mod vector {
     /// No vector forms on this target: they need nothing of a list entry.
@@ -321,7 +327,7 @@ pub(crate) fn x_mode(name: &str) -> XScanByte {
 /// Whether this CPU has the vector forms (`x_scan_byte_vector.rs`): on x86-64 AVX2 and POPCNT
 /// (`list_mask` counts a step's candidates with POPCNT; every CPU with AVX2 has it, so a CPU with
 /// AVX2 and without POPCNT takes the forms of one without AVX2), on little-endian aarch64 always
-/// (NEON), on other targets never.
+/// (NEON), on WebAssembly where the build has simd128, on other targets never.
 pub(crate) fn vector_detected() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
@@ -329,7 +335,10 @@ pub(crate) fn vector_detected() -> bool {
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        cfg!(all(target_arch = "aarch64", target_endian = "little"))
+        cfg!(any(
+            all(target_arch = "aarch64", target_endian = "little"),
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))
     }
 }
 
@@ -984,7 +993,8 @@ fn candidates_any<T: XCand>(
 ) -> usize {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector {
         // SAFETY: the vector forms only when the caller detected them (`vector_detected`); every
@@ -1022,7 +1032,8 @@ unsafe fn copy_any<T: XCand>(
 ) -> (i32, Option<u32>) {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector && run {
         return T::copy_of::<true>(
@@ -1039,7 +1050,8 @@ unsafe fn copy_any<T: XCand>(
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector {
         return T::copy_of::<false>(
@@ -1329,7 +1341,8 @@ unsafe fn write_cell<const VECTOR: bool>(
 ) {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if VECTOR {
         return vector::write_cell_vector(d, cell, s_off);
@@ -1363,7 +1376,8 @@ unsafe fn write_chain<const VECTOR: bool, const RUN: bool>(
     debug_assert!(numhits == (*cell).num_used as usize && numhits > AA_HITS_PER_CELL);
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if VECTOR {
         return vector::write_chain_vector::<RUN>(table, d, cell, numhits, s_off);

@@ -14,6 +14,7 @@
 //! and which pool threads read (the query group tasks of `x_qgroup_par`, the look-ahead helpers,
 //! and the speculative batch's jobs).
 
+use super::traceback_subject::TracedLetters;
 use super::{
     blast_hsp_test_identity_and_length, blastn_trace, calculate_blastn_context_statistics,
     context_query, format_gap_edit_ops_for_trace, hsp_survives_evalue_reap,
@@ -23,7 +24,6 @@ use super::{
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::alignment::x_fence;
-use crate::algorithm::blastn::x_subject_store::TraceLetters;
 
 /// The values of one subject's search that its traceback reads: these two steps, the traceback
 /// loop (`traceback_list`), the traceback of one HSP (`traceback_hsp`) and the subject's side
@@ -39,8 +39,8 @@ pub(super) struct TracebackCtx<'a> {
     /// The subject's index in the batch and its trace id.
     pub(super) s_idx: usize,
     pub(super) s_id: &'a str,
-    /// The subject's letters in blastna.
-    pub(super) s_seq_blastna: TraceLetters<'a>,
+    /// The subject's letters in blastna: all of them, or with `x_fenced` the pieces decoded.
+    pub(super) s_seq_blastna: TracedLetters<'a>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): the subject's fence flag (`alignment::x_fence`), `None`
     /// unless its letters are decoded in ranges.
     pub(super) x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
@@ -103,6 +103,7 @@ pub(super) fn traceback_post_purge(
         s_idx,
         s_id,
         s_seq_blastna,
+        x_fenced,
         x_walk_fenced,
         x_walk_ends,
         encoded_query_concat_blastna,
@@ -172,10 +173,17 @@ pub(super) fn traceback_post_purge(
         // NCBI's `query` and `query_nomask` (c++/src/algo/blast/core/blast_traceback.c:386-389): the context in the
         // concatenated query, with masks and without, read at the HSP's offsets, which lie
         // outside the context for an HSP outside it.
-        let ctx = &query_contexts[context_idx];
-        let query = context_query(encoded_query_concat_blastna, ctx);
-        let query_nomask = context_query(encoded_query_concat_nomask, ctx);
-        let s_seq_eval = s_seq_blastna.around(hit.internal_s_offset_0);
+        let context = &query_contexts[context_idx];
+        let query = context_query(encoded_query_concat_blastna, context);
+        let query_nomask = context_query(encoded_query_concat_nomask, context);
+        // An HSP lies in the letters that its alignment read. Were they not held, the sequence would
+        // be marked and this list dropped.
+        let held = s_seq_blastna.around(hit.internal_s_offset_0, hit.internal_s_end_0);
+        let Some(s_seq_eval) = held else {
+            x_fence::x_fence_set(x_fenced);
+            hit.raw_score = i32::MIN;
+            continue;
+        };
         let reeval_start = if timing_enabled {
             Some(std::time::Instant::now())
         } else {

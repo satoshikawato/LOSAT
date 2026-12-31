@@ -18,6 +18,7 @@
 
 use super::batch_setup::BatchCutoffs;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
+use super::traceback_subject::TracedLetters;
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
     feature = "parallel",
@@ -354,7 +355,7 @@ impl SubjectPasses<'_> {
                 );
                 subject_hits
             };
-            let subject_hits = traceback_subject::trace_record(
+            let subject_hits = traceback_subject::trace_record::<UNGAPPED, _>(
                 subject,
                 kept,
                 trace_batch.query_contexts,
@@ -683,7 +684,7 @@ impl SubjectPasses<'_> {
                 .with_blastna(block, ordinal, self.db_hard_mask, masks, |s_blastna| {
                     ungapped_subject_stage(
                         hits,
-                        |_| (s_blastna, 0),
+                        TracedLetters::whole(s_blastna),
                         encoded_query_concat_blastna,
                         encoded_query_concat_nomask,
                         score_matrix,
@@ -1157,6 +1158,9 @@ impl SubjectPasses<'_> {
                             .map(|hit| (hit.prelim_ss, hit.prelim_se))
                             .collect()
                     },
+                    // EXPERIMENT (LOSAT_X_BNTBRANGE): what the alignment of each kept HSP can
+                    // read: what the buffer of a sequence decoded in ranges holds, and the ranges of
+                    // the second trace of one whose first trace met a fence.
                     &|kept: &Vec<PrelimHit>, length: usize| {
                         let contexts = self.trace_batch.query_contexts;
                         traceback_subject::x_read_spans(kept, contexts, length)

@@ -1,3 +1,5 @@
+<!-- description: Fix common LOSAT errors: unsupported options, missing BLAST databases, shim conflicts, compressed inputs, macOS blocks, Windows shims, and WASI host issues. -->
+
 # Troubleshooting
 
 Common issues in LOSAT v0.2.0. For unlisted problems, see [Where to report a problem](#where-to-report-a-problem).

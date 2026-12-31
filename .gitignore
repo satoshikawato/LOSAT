@@ -3,6 +3,8 @@
 .codex_tmp/
 .tmp/
 artifacts/
+# The user manual built by `mdbook build docs/manual`.
+docs/manual/book/
 
 # Generated comparison output should be stored as release artifacts or scratch
 # unless explicitly documented as canonical fixture data.

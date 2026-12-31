@@ -55,7 +55,7 @@ use super::{
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
 
 use super::database::{StageBlock, StageLetters, StageWindow};
-use super::traceback_subject::x_record_ranges;
+use super::traceback_subject::{x_record_spans, RecordLetters, TracedLetters};
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
@@ -70,7 +70,7 @@ use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::alignment::x_greedy_prelim::{XPrelimChunkCopy, XPrelimSubject};
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
-use crate::algorithm::blastn::x_subject_store::{x_blastna_into, XRangeLetters};
+use crate::algorithm::blastn::x_subject_store::x_blastna_into;
 use crate::blastinput::db_mask::ResolvedMask;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::utils::threading::SearchPool;
@@ -2290,37 +2290,31 @@ pub(super) fn finish_ungapped_prelim(
     // sequence has none here: the preliminary search's caller unpacks it, for
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
-    // EXPERIMENT (LOSAT_X_BNTBRANGE): a long record in the ranges of its HSPs only, which the
-    // re-evaluation and the identities read between the HSPs' ends.
-    let x_ranged = x_record_ranges(&subject, combined_prelim_hits).map(|ranges| {
-        let (store, letters) = (subject.store, subject.letters);
-        XRangeLetters::new(store, letters, subject.length, &ranges, parallel_pool)
-    });
-    let mut x_subject_vec: Vec<u8> = Vec::new();
-    let s_blastna: Option<&[u8]> = match (subject.blastna, subject.store, subject.letters) {
-        (Some(blastna), _, _) => Some(blastna),
-        // (read from `x_ranged` below)
-        _ if x_ranged.is_some() => Some(&[]),
+    // EXPERIMENT (LOSAT_X_BNTBRANGE): a long record in the ranges of its HSPs only; the
+    // re-evaluation and the identity count read inside each HSP.
+    let ranged = x_record_spans(&subject, combined_prelim_hits)
+        .map(|spans| RecordLetters::new(&subject, spans.clone(), spans, parallel_pool));
+    let mut x_subject_vec: Vec<u8>;
+    let s_letters: Option<TracedLetters<'_>> = match (&ranged, subject.store, subject.letters) {
+        (Some(ranged), _, _) => Some(ranged.traced()),
         (None, Some(store), _) => {
+            x_subject_vec = Vec::new();
             x_blastna_into(store, &mut x_subject_vec);
-            Some(x_subject_vec.as_slice())
+            Some(TracedLetters::whole(&x_subject_vec))
         }
         (None, None, Some(letters)) => {
             x_subject_vec = encode_iupac_to_blastna(letters);
-            Some(x_subject_vec.as_slice())
+            Some(TracedLetters::whole(&x_subject_vec))
         }
         (None, None, None) => None,
     };
-    if let Some(s_blastna) = s_blastna {
+    if let Some(s_letters) = s_letters {
         // (`percent_identity` and the cutoffs are the values the traceback
         // (`traceback_subject::traceback_subject`) reads too; the query coverage is reaped by the
         // collector's caller.)
         ungapped_subject_stage(
             combined_prelim_hits,
-            |at| match &x_ranged {
-                Some(ranged) => ranged.range_of(at),
-                None => (s_blastna, 0),
-            },
+            s_letters,
             encoded_query_concat_blastna,
             encoded_query_concat_nomask,
             score_matrix,

@@ -11,6 +11,7 @@ use crate::core::blast_encoding::{
     append_subject_ncbi2na_packed, encode_iupac_to_blastna_into, subject_ncbi2na_packed_len,
 };
 use crate::seqdb::volume::FENCE_SENTRY;
+use crate::seqdb::BasePieces;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
@@ -323,114 +324,54 @@ pub(crate) fn x_blastna_into_pool(
     }
 }
 
-// No NCBI counterpart: LOSAT's speed (`XRangeLetters`).
-/// The bases that `XRangeLetters::new` decodes as one piece: 128 Ki, those of a piece of
-/// `PackedNucleotide::blastna_into_par`.
+// No NCBI counterpart: LOSAT's speed (`x_record_blastna_ranges`).
+/// The bases that `x_record_blastna_ranges` decodes as one piece of work: 128 Ki, those of a piece
+/// of `PackedNucleotide::blastna_into_par`.
 const RANGE_PIECE: usize = 128 * 1024;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
 // NCBI fetches a database's sequence so (`GetAmbigPartialSeq`), and a `-subject` record whole; the
 // letters inside the ranges are the same.
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): the blastna letters of a subject set's record in ranges only
-/// (`[from, to)`, sorted, disjoint and at least two bases apart, within the record:
-/// `common::database::x_partial_ranges`), one range after the other without the bases between.
-/// Each range has `FENCE_SENTRY` before and after it where it does not reach an end of the record,
-/// as the letters of a database's sequence in the same traceback have
-/// (`SequenceBlock::x_nucleotide_blastna_ranges`). The bytes are never more than the whole record's
-/// letters, so they fit where those would.
-pub(crate) struct XRangeLetters {
-    /// The bases of the record.
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): the blastna letters of a subject set's record of `length` bases
+/// in `ranges` only (`[from, to)`, sorted, disjoint, not empty, within the record), from its packed
+/// subject `store` or its `letters`: the bases of `pieces`, one byte each, with `FENCE_SENTRY`
+/// before and after each range that does not reach an end of the record, and zero elsewhere, as
+/// `SequenceBlock::x_nucleotide_blastna_ranges` gives those of a database's sequence. Decoded on the
+/// threads of `pool` (`decode_pieces`). The buffer is never longer than the whole letters; it is an
+/// ordinary allocation, not a mapped one, so it takes the free room where those would lie.
+pub(crate) fn x_record_blastna_ranges(
+    store: Option<&PackedNucleotide>,
+    letters: Option<&[u8]>,
     length: usize,
-    /// What each range's bytes hold: the record's bases `[from, to)`, its fences counted as the
-    /// bases in their places.
-    spans: Vec<(usize, usize)>,
-    /// The place in `letters` of each span's first byte.
-    starts: Vec<usize>,
-    letters: Vec<u8>,
-}
-
-impl XRangeLetters {
-    /// The letters in `ranges` of a record of `length` bases, from its packed subject `store` or its
-    /// `letters`, decoded in pieces of `RANGE_PIECE` bases on the threads of `pool`, or on this
-    /// thread without a pool or when they hold no more than one piece (as
-    /// `PackedNucleotide::blastna_into_par`).
-    pub(crate) fn new(
-        store: Option<&PackedNucleotide>,
-        letters: Option<&[u8]>,
-        length: usize,
-        ranges: &[(usize, usize)],
-        pool: &SearchPool<'_>,
-    ) -> Self {
-        debug_assert!(ranges.windows(2).all(|pair| pair[0].1 + 1 < pair[1].0));
-        if store.is_some() {
-            BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
+    ranges: &[(usize, usize)],
+    pieces: &BasePieces,
+    pool: &SearchPool<'_>,
+) -> Vec<u8> {
+    if store.is_some() {
+        BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
+    }
+    let mut out = vec![0u8; pieces.bases()];
+    for &(from, to) in ranges {
+        if from > 0 {
+            out[pieces.place(from - 1)] = FENCE_SENTRY;
         }
-        let mut spans = Vec::with_capacity(ranges.len());
-        let mut starts = Vec::with_capacity(ranges.len());
-        let mut bytes = 0;
-        for &(from, to) in ranges {
-            let span = (from - usize::from(from > 0), to + usize::from(to < length));
-            starts.push(bytes);
-            bytes += span.1 - span.0;
-            spans.push(span);
-        }
-        let mut out = vec![FENCE_SENTRY; bytes];
-        let mut pieces: Vec<(usize, &mut [u8])> = Vec::with_capacity(ranges.len());
-        let mut rest = out.as_mut_slice();
-        for (&(from, to), &(first, end)) in ranges.iter().zip(&spans) {
-            let (span, after) = std::mem::take(&mut rest).split_at_mut(end - first);
-            let range = &mut span[from - first..to - first];
-            for (index, piece) in range.chunks_mut(RANGE_PIECE).enumerate() {
-                pieces.push((from + index * RANGE_PIECE, piece));
-            }
-            rest = after;
-        }
-        decode_pieces(pieces, store, letters, pool);
-        XRangeLetters {
-            length,
-            spans,
-            starts,
-            letters: out,
+        if to < length {
+            out[pieces.place(to)] = FENCE_SENTRY;
         }
     }
-
-    /// The bytes of the range that holds the record's base `at`, with its fences, and the offset
-    /// in the record of the first of them.
-    pub(crate) fn range_of(&self, at: usize) -> (&[u8], usize) {
-        let index = self.spans.partition_point(|span| span.0 <= at) - 1;
-        let (from, to) = self.spans[index];
-        let start = self.starts[index];
-        (&self.letters[start..start + (to - from)], from)
-    }
-}
-
-/// A subject's blastna letters as its traceback reads them: whole, or in the ranges of its HSPs.
-#[derive(Clone, Copy)]
-pub(crate) enum TraceLetters<'a> {
-    Whole(&'a [u8]),
-    /// EXPERIMENT (LOSAT_X_BNTBRANGE)
-    InRanges(&'a XRangeLetters),
-}
-
-impl<'a> TraceLetters<'a> {
-    /// The bases of the subject.
-    pub(crate) fn len(self) -> usize {
-        match self {
-            TraceLetters::Whole(letters) => letters.len(),
-            TraceLetters::InRanges(ranged) => ranged.length,
+    let mut parts: Vec<(usize, &mut [u8])> = Vec::with_capacity(ranges.len());
+    let (mut rest, mut done) = (out.as_mut_slice(), 0);
+    for &(from, to) in ranges {
+        let start = pieces.place(from);
+        let (_, after) = std::mem::take(&mut rest).split_at_mut(start - done);
+        let (range, after) = after.split_at_mut(to - from);
+        for (index, part) in range.chunks_mut(RANGE_PIECE).enumerate() {
+            parts.push((from + index * RANGE_PIECE, part));
         }
+        (rest, done) = (after, start + (to - from));
     }
-
-    /// The letters that an HSP with the subject offset `at` is read from, and the subject offset
-    /// of the first of them: the whole subject, or the range that holds `at`
-    /// (`XRangeLetters::range_of`).
-    #[inline]
-    pub(crate) fn around(self, at: usize) -> (&'a [u8], usize) {
-        match self {
-            TraceLetters::Whole(letters) => (letters, 0),
-            TraceLetters::InRanges(ranged) => ranged.range_of(at),
-        }
-    }
+    decode_pieces(parts, store, letters, pool);
+    out
 }
 
 /// The blastna letters of each of `pieces` (its first base in the record, and its room), from the

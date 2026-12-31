@@ -7,13 +7,11 @@
 //! (Identity with the previous release over the Stage G matrix is checked by
 //! docs/evidence/losat_web_e1a/capture_outputs.py.)
 
-mod run_local_support;
-
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use crate::support::run_local::{self, cli_out_path, Files, TempFasta};
+use crate::support::{crate_dir, losat, scratch, LosatCommand, TempPath};
 use losat::api::{read_fasta, FastaRecord, Outcome, Program, Role};
-use run_local_support::{cli_out_path, temp_path, Files, TempFasta};
 
 /// The last three are the custom tabular reports of the shared writer (line CLI C2, PR 2).
 const FORMATS: [&str; 13] = [
@@ -33,7 +31,7 @@ const FORMATS: [&str; 13] = [
 ];
 
 fn repository(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path)
+    crate_dir().join("..").join(path)
 }
 
 /// The records of a TBLASTN query file or subject file as the library reads them.
@@ -46,12 +44,14 @@ fn records(path: &Path, role: Role) -> Vec<FastaRecord> {
 struct Inputs {
     query: PathBuf,
     subject: PathBuf,
+    _dir: TempPath,
 }
 
 impl Inputs {
     fn new() -> Self {
+        let dir = scratch("tblastn-run-local");
         let concatenate = |name: &str, parts: &[&str]| {
-            let path = temp_path(&format!("tblastn_{name}"));
+            let path = dir.join(format!("tblastn_{name}"));
             let mut bytes = Vec::new();
             for part in parts {
                 bytes.extend(std::fs::read(repository(part)).expect("fixture"));
@@ -76,6 +76,7 @@ impl Inputs {
                     "docs/evidence/tlosan_stage_d/all_codes_20260925/fixtures/code1.fna",
                 ],
             ),
+            _dir: dir,
         }
     }
 
@@ -86,33 +87,21 @@ impl Inputs {
     }
 }
 
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.query);
-        let _ = std::fs::remove_file(&self.subject);
-    }
-}
-
 /// The CLI output file and standard error of one single-format run.
 fn cli(inputs: &Inputs, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
     let out = cli_out_path(&inputs.query, outfmt);
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+    let run = losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(&inputs.query)
-        .arg("-subject")
-        .arg(&inputs.subject)
+        .query(&inputs.query)
+        .subject(&inputs.subject)
         .args(extra)
         .arg("-outfmt")
         .arg(outfmt)
         .arg("-out")
         .arg(&out)
-        .output()
-        .expect("run LOSAT CLI");
-    assert!(output.status.success(), "CLI failed: {output:?}");
+        .ok();
     let bytes = std::fs::read(&out).expect("CLI output");
-    let _ = std::fs::remove_file(&out);
-    (bytes, output.stderr)
+    (bytes, run.stderr.into_bytes())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:289-301
@@ -173,20 +162,13 @@ fn every_format_of_one_search_matches_the_cli_run_of_that_format() {
 
 /// One CLI run: the exit code, standard output and standard error.
 fn cli_run(query: &Path, subject: &Path, extra: &[&str]) -> (Option<i32>, Vec<u8>, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+    let run = losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(extra)
-        .output()
-        .expect("run LOSAT CLI");
-    (
-        output.status.code(),
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+        .run();
+    (run.code, run.stdout, run.stderr)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-788
@@ -337,7 +319,7 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
         for outfmt in ["0", "6", "7"] {
             let args: Vec<&str> = args.iter().copied().chain(["-outfmt", outfmt]).collect();
             let (code, stdout, stderr) =
-                run_local_support::subject_cli("tblastn", &query, &subject.0, &args, env);
+                run_local::subject_cli("tblastn", &query, &subject.0, &args, env);
             assert_eq!(code, Some(3), "{args:?} {env:?}: {stderr}");
             let invalid = if first_batch {
                 "Warning: [tblastn] Query_1 qx all X: Could not calculate ungapped Karlin-Altschul \
@@ -392,7 +374,7 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
         ] {
             let args: Vec<&str> = args.iter().copied().chain(["-outfmt", outfmt]).collect();
             let (code, stdout, stderr) =
-                run_local_support::subject_cli("tblastn", &query, &subject.0, &args, env);
+                run_local::subject_cli("tblastn", &query, &subject.0, &args, env);
             assert_eq!(code, Some(3), "{args:?} {env:?}: {stderr}");
             assert_eq!(
                 stderr,
@@ -408,7 +390,7 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
         "tblastn_average_one.fna",
         &[("a", &b"ACG"[..]), ("b", &b""[..]), ("c", &b""[..])],
     );
-    let (code, _, stderr) = run_local_support::subject_cli(
+    let (code, _, stderr) = run_local::subject_cli(
         "tblastn",
         &query,
         &one.0,

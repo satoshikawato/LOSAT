@@ -8,8 +8,10 @@
 //! (blast_traceback.c:516-520, 1651-1688). LOSAT's kernels return as before and count the fence
 //! here; a caller compares the count before and after its call (`x_fenced`, `x_fence_count`).
 //! Only a sequence decoded in ranges (`database::traceback_listed`, `traceback_subject::trace_record`)
-//! and a preliminary window have fences. NCBI's extension (blast_hits.c:617-638) stops at the fence of its partial fetch and
-//! sets no `fence_hit`; LOSAT counts that stop and drops the count where NCBI has the same fence.
+//! and a preliminary window have fences; letters that the first one's buffer does not hold count as one
+//! (`TracedLetters::around`). NCBI's extension (blast_hits.c:617-638) stops at the fence of its
+//! partial fetch and sets no `fence_hit`; LOSAT counts that stop and drops the count where NCBI has
+//! the same fence.
 //!
 //! After a fence the sequence is traced again on second ranges. The alignments meet no fence
 //! there; only the extension over identical letters can leave them, and then the sequence is
@@ -25,7 +27,7 @@ thread_local! {
     static X_FENCE_HITS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// An alignment of this thread, or the extension of its HSP, stopped at a fence.
+/// This thread's alignment, or its HSP's extension, met a fence or letters that no piece holds.
 #[cold]
 #[inline(never)]
 pub(crate) fn x_fence_met() {

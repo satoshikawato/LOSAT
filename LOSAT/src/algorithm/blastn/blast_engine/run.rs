@@ -83,7 +83,7 @@ use crate::report::record::QueryNames;
 // EXPERIMENT (LOSAT_X_BNSTORE): the subjects' letters read from the records or from packed subjects.
 use super::super::x_subject_store::{
     x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, PackedRecords,
-    SubjectLetters, XRangeLetters,
+    SubjectLetters,
 };
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
@@ -282,6 +282,7 @@ mod traceback_finish;
 // ungapped search (a child module, so that it uses the private types of this file).
 #[path = "traceback_subject.rs"]
 mod traceback_subject;
+use traceback_subject::TracedLetters;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427 (the loop of
 // `BLAST_PreliminarySearchEngine` on the subjects) and c++/src/algo/blast/core/blast_traceback.c:1521
@@ -3347,8 +3348,7 @@ pub(super) fn x_bn_tb_range() -> bool {
 }
 
 /// No NCBI counterpart: the shortest sequence that LOSAT_X_BNTBRANGE decodes in ranges, 1 Mi
-/// bases (below it the whole BLASTNA is small, and an allocation below glibc's mmap threshold
-/// may come from an arena that writes it); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
+/// bases (below it the whole BLASTNA is small); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
 /// sequence, for the tests: the fixtures' sequences are short).
 pub(super) fn x_tb_range_min() -> usize {
     static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -4593,24 +4593,6 @@ impl QueryContextIndex {
             }
         }
         self.x_context_for_offset_ref(n)
-    }
-
-    /// No NCBI counterpart: EXPERIMENT (LOSAT_X_DCEMITHOIST) the constant-time form as a value
-    /// (`x_ctx_o1::CtxO1::x_view`), `None` without one; for `x_context_with`.
-    fn x_view(&self) -> Option<x_ctx_o1::XView<'_>> {
-        self.x_o1.as_ref().map(x_ctx_o1::CtxO1::x_view)
-    }
-
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219
-    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): `context_for_offset` with the constant-time form `form`
-    /// made once (`x_view`, or `x_ctx_o1::XNone` without one): the form's answer, else the
-    /// out-of-line forms, as `context_for_offset` asks them. The same answer for every `n`.
-    #[inline(always)]
-    fn x_context_with<G: x_ctx_o1::XCtxGet>(&self, form: &G, n: usize) -> usize {
-        match form.get(n) {
-            Some(context) => context,
-            None => self.x_context_for_offset_ref(n),
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:219-243 (BSearchContextInfo)
@@ -9257,8 +9239,8 @@ enum Subjects<'a> {
 /// The steps of NCBI's preliminary stage that finish the HSP list of one subject of an ungapped
 /// (`-ungapped`) search (`Blast_HSPListReevaluateUngapped`, the e-values, the reap by the
 /// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
-/// codes of the subject (`s_letters` of the HSP's subject start: letters that hold the HSP, without
-/// sentinel bytes, and the subject offset of the first of them), the ones below the
+/// codes of the subject (`s_letters`, without sentinel bytes: whole, or pieces that hold every
+/// HSP), the ones below the
 /// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
 /// score again, and the ones above the e-value are deleted. The e-value is `evalue_of` the HSP,
 /// which depends on its context and score only: an HSP that comes out of the re-evaluation with
@@ -9281,9 +9263,9 @@ enum Subjects<'a> {
 /// The identities are counted in the concatenated letters without masks (`query_concat_nomask`,
 /// NCBI's `sequence_nomask`) from the same start (`&query[q_off]`, c++/src/algo/blast/core/blast_hits.c:764).
 #[allow(clippy::too_many_arguments)]
-fn ungapped_subject_stage<'s>(
+fn ungapped_subject_stage(
     hits: &mut Vec<PrelimHit>,
-    s_letters: impl Fn(usize) -> (&'s [u8], usize),
+    s_letters: TracedLetters<'_>,
     query_concat: &[u8],
     query_concat_nomask: &[u8],
     score_matrix: &[i32; 256],
@@ -9295,12 +9277,15 @@ fn ungapped_subject_stage<'s>(
     hits.retain_mut(|hit| {
         let context_idx = hit.context_idx as usize;
         let context_start = hit.query_context_offset as isize;
-        let (s_blastna, s_from) = s_letters(hit.prelim_ss);
+        // The re-evaluation reads and leaves the HSP inside its ends.
+        let (s_blastna, s_first) = s_letters
+            .around(hit.prelim_ss, hit.prelim_se)
+            .expect("the letters hold every HSP");
         let Some(reevaluated) = ungapped::reevaluate_with_ambiguities_ungapped(
             query_concat,
             s_blastna,
             (context_start + hit.prelim_qs as isize) as usize,
-            hit.prelim_ss - s_from,
+            hit.prelim_ss - s_first,
             (hit.prelim_qe - hit.prelim_qs) as usize,
             word_cutoffs[context_idx],
             score_matrix,
@@ -9315,8 +9300,8 @@ fn ungapped_subject_stage<'s>(
         hit.prelim_score = reevaluated.score;
         hit.prelim_qs = (reevaluated.q_offset as isize - context_start) as i32;
         hit.prelim_qe = (reevaluated.q_end as isize - context_start) as i32;
-        hit.prelim_ss = s_from + reevaluated.s_offset;
-        hit.prelim_se = s_from + reevaluated.s_end;
+        hit.prelim_ss = s_first + reevaluated.s_offset;
+        hit.prelim_se = s_first + reevaluated.s_end;
         let align_length = (hit.prelim_qe - hit.prelim_qs) as usize;
         let identities = ungapped::count_identities_ungapped(
             query_concat_nomask,
@@ -9595,16 +9580,14 @@ struct BlastnSubjectRef<'a> {
     /// The letters of a subject set's record: its lowercase masks (`-lcase_masking`) and
     /// the traceback's BLASTNA letters come from them. `None` for a database sequence.
     letters: Option<&'a [u8]>,
-    /// The BLASTNA letters of a database sequence in the traceback
-    /// (`database::traceback_listed`), without sentinel bytes; `None` otherwise.
-    blastna: Option<&'a [u8]>,
+    /// The BLASTNA letters of the traceback, without sentinel bytes, of a database sequence
+    /// (`database::traceback_listed`), or of a subject set's record decoded in the ranges of its
+    /// HSPs only (`traceback_subject::trace_record`); `None` otherwise.
+    blastna: Option<TracedLetters<'a>>,
     /// EXPERIMENT (LOSAT_X_BNSTORE): the packed subject of a subject set's record that keeps
     /// no letters: its lowercase masks and the traceback's BLASTNA letters come from it.
     store: Option<&'a PackedNucleotide>,
-    /// EXPERIMENT (LOSAT_X_BNTBRANGE): a subject set's record decoded for its traceback in the
-    /// ranges of its HSPs only (`traceback_subject::trace_record`), in place of `blastna`.
-    x_ranges: Option<&'a XRangeLetters>,
-    /// EXPERIMENT (LOSAT_X_BNTBRANGE): with the letters decoded in ranges only, set when a
+    /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
     /// `database::traceback_listed` traces the sequence again on the ranges of all that the
     /// alignments of its HSPs can read (a subject set's record: `traceback_subject::trace_record`).
@@ -9707,7 +9690,6 @@ impl<'a> BlastnSubjectRef<'a> {
             packed: SubjectPacked::InBlock(packed),
             letters: Some(record.seq()),
             blastna: None,
-            x_ranges: None,
             store: None,
             x_fenced: None,
             x_walk_fenced: None,
@@ -9724,7 +9706,6 @@ impl<'a> BlastnSubjectRef<'a> {
             packed: SubjectPacked::InBlock(store.packed()),
             letters: None,
             blastna: None,
-            x_ranges: None,
             store: Some(store),
             x_fenced: None,
             x_walk_fenced: None,

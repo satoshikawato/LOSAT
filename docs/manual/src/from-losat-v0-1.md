@@ -1,3 +1,5 @@
+<!-- description: Upgrade from the first LOSAT release: call losat instead of LOSAT; single-dash options still work. See added programs, BLAST databases, speed, and memory. -->
+
 # Coming from LOSAT v0.1.0
 
 v0.1.0 compared FASTA pairs with `blastn`, `blastp`, and `tblastx`. v0.2.0 adds the remaining search programs, BLAST databases and tools, and NCBI output formats.

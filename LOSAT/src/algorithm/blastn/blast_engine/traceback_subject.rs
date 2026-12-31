@@ -20,14 +20,14 @@ use super::traceback_finish::TracebackCtx;
 use super::traceback_hsp::x_trace_read_span;
 use super::{
     adjust_blastn_offsets, calculate_blastn_context_statistics, database, encode_iupac_to_blastna,
-    traceback_list, ungapped, x_blastna_into_pool, x_bn_tb_range, x_tb_range_min, BlastnHsp,
-    BlastnSubjectRef, BlastnTiming, ContextKarlin, GapAlignScratch, PrelimHit, QueryContext,
-    SubjectCtx, SubjectHits, SubjectScratch,
+    traceback_list, ungapped, x_blastna_into_pool, x_bn_tb_range, x_fence, x_tb_range_min,
+    BlastnHsp, BlastnSubjectRef, BlastnTiming, ContextKarlin, GapAlignScratch, PrelimHit,
+    QueryContext, SubjectCtx, SubjectHits, SubjectScratch,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
-use crate::algorithm::blastn::alignment::x_fence;
-use crate::algorithm::blastn::x_subject_store::{TraceLetters, XRangeLetters};
-use crate::algorithm::common::database::x_partial_ranges;
+use crate::algorithm::blastn::x_subject_store::x_record_blastna_ranges;
+use crate::algorithm::common::database::x_partial_ranges_held;
+use crate::seqdb::BasePieces;
 use crate::utils::threading::SearchPool;
 use indicatif::ProgressBar;
 
@@ -113,8 +113,8 @@ pub(super) struct TraceBatch<'a> {
 /// subject's bounds and the traceback of the kept HSPs with the purges and the final list
 /// (`traceback_list::traceback_subject_hits`), its debug line, and the lengths of its edit scripts
 /// and alignments and its time (LOSAT_TIMING). The hits go to `subject_hits`; the progress bar
-/// moves on by one, unless a fence dropped the trace. `subject_ctx` is what `search_subject` read of the call after its early
-/// return without a valid context.
+/// moves on by one, unless a fence dropped the trace. `subject_ctx` is what `search_subject` read of
+/// the call after its early return without a valid context.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1526,1632-1633,1644,1691-1695,1701-1706
 /// (one subject of the loop of `BLAST_ComputeTraceback_MT`, :1521-1713)
@@ -363,9 +363,87 @@ pub(super) fn traceback_subject<const UNGAPPED: bool>(
     }
 }
 
-/// The subject's letters in blastna for its traceback: a database sequence's own, a record's in the
-/// ranges of its HSPs (`trace_record`), or the letters made into `s_seq_blastna_vec`, which the
-/// caller keeps while it reads them.
+/// The subject's BLASTNA letters as its traceback reads them: all of them, or, of a long subject
+/// decoded in the ranges of its kept HSPs (`database::traceback_listed`, `trace_record`), the pieces
+/// of the sequence that hold the ranges and every letter that the alignment of a kept HSP can read
+/// (`traceback_hsp::x_trace_read_span`). The offsets of the traceback are the whole subject's; each
+/// call on the letters takes the piece it reads and that piece's first offset (`piece`, `around`).
+///
+/// No NCBI counterpart: NCBI's partial fetch allocates the whole length and writes the slices
+/// (seqdbvol.cpp:1541-1600), so its pages outside them are never touched; in WebAssembly the
+/// allocator writes every byte it gives.
+#[derive(Clone, Copy)]
+pub(super) struct TracedLetters<'a> {
+    length: usize,
+    letters: &'a [u8],
+    pieces: Option<&'a BasePieces>,
+}
+
+impl<'a> TracedLetters<'a> {
+    pub(super) fn whole(letters: &'a [u8]) -> Self {
+        TracedLetters {
+            length: letters.len(),
+            letters,
+            pieces: None,
+        }
+    }
+
+    /// The `pieces` of a subject of `length` letters, one after another in `letters`.
+    pub(super) fn in_pieces(length: usize, letters: &'a [u8], pieces: &'a BasePieces) -> Self {
+        TracedLetters {
+            length,
+            letters,
+            pieces: Some(pieces),
+        }
+    }
+
+    /// The length of the whole subject.
+    pub(super) fn len(&self) -> usize {
+        self.length
+    }
+
+    /// The number of the piece that holds `[from, to)`; `None` where no piece does: that counts as a
+    /// fence that this thread met (`alignment::x_fence`), and where the result is needed the caller
+    /// marks the sequence as for one. The whole subject is one piece.
+    pub(super) fn piece_with(&self, from: usize, to: usize) -> Option<usize> {
+        let Some(pieces) = self.pieces else {
+            return Some(0);
+        };
+        let held = pieces.piece_with(from, to);
+        if held.is_none() {
+            x_fence::x_fence_met();
+        }
+        held
+    }
+
+    /// As `piece_with`, for a range that `piece` most likely holds (it meets one that `piece`
+    /// holds): no search then.
+    #[inline]
+    pub(super) fn piece_with_from(&self, piece: usize, from: usize, to: usize) -> Option<usize> {
+        match self.pieces {
+            Some(pieces) if !pieces.covers(piece, from, to) => self.piece_with(from, to),
+            _ => Some(piece),
+        }
+    }
+
+    /// The letters of the piece `piece` (`piece_with`) and the subject offset of the first of them.
+    #[inline]
+    pub(super) fn piece(&self, piece: usize) -> (&'a [u8], usize) {
+        match self.pieces {
+            None => (self.letters, 0),
+            Some(pieces) => pieces.letters(self.letters, piece),
+        }
+    }
+
+    /// The letters of the piece that holds `[from, to)` and the subject offset of the first of them
+    /// (`piece_with`, `piece`).
+    pub(super) fn around(&self, from: usize, to: usize) -> Option<(&'a [u8], usize)> {
+        self.piece_with(from, to).map(|piece| self.piece(piece))
+    }
+}
+
+/// The subject's letters in blastna for its traceback: a database sequence's own, a record's
+/// in the ranges of its HSPs (`trace_record`), or the letters made into `s_seq_blastna_vec`, which the caller keeps while it reads them.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1528, 1567-1573
 /// The traceback fetches the uncompressed (blastna) subject of each subject with
@@ -377,18 +455,15 @@ pub(super) fn traceback_subject_blastna<'v>(
     subject: BlastnSubjectRef<'v>,
     parallel_pool: &SearchPool<'_>,
     s_seq_blastna_vec: &'v mut Vec<u8>,
-) -> TraceLetters<'v> {
-    if let Some(ranged) = subject.x_ranges {
-        return TraceLetters::InRanges(ranged);
-    }
-    TraceLetters::Whole(match (subject.blastna, subject.store) {
+) -> TracedLetters<'v> {
+    match (subject.blastna, subject.store) {
         (Some(blastna), _) => blastna,
         // EXPERIMENT (LOSAT_X_BNSTORE): made from the packed subject, on the threads of the
         // pool (one thread decoding a long subject left the others waiting at every batch).
         (None, Some(store)) => {
             *s_seq_blastna_vec = Vec::new();
             x_blastna_into_pool(store, s_seq_blastna_vec, parallel_pool);
-            s_seq_blastna_vec.as_slice()
+            TracedLetters::whole(s_seq_blastna_vec)
         }
         (None, None) => {
             *s_seq_blastna_vec = encode_iupac_to_blastna(
@@ -396,62 +471,126 @@ pub(super) fn traceback_subject_blastna<'v>(
                     .letters
                     .expect("a subject reaches the traceback with its letters"),
             );
-            s_seq_blastna_vec.as_slice()
+            TracedLetters::whole(s_seq_blastna_vec)
         }
-    })
+    }
 }
 
 /// `trace` of one subject whose kept HSPs are `kept` (`traceback_subject` with the values of its
 /// caller).
 ///
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): a record of a subject set of at least `x_tb_range_min` bases is
-/// traced on its letters in the ranges of its kept HSPs only (`x_record_ranges`), after a fence once
+/// traced on its letters in the ranges of its kept HSPs only (`x_record_spans`), after a fence once
 /// more on the ranges of what their alignments can read (`x_read_spans`), and after a fence there on
 /// its whole letters, each time from `kept`: as a database's sequence is where NCBI fetches it whole
 /// (`database::traceback_listed` without `partial`, which also says why a trace that meets no fence
 /// gives what the whole subject gives). So a fence that stops the re-evaluation's extension counts
-/// on both ranges.
+/// on both ranges. The traceback of an `-ungapped` search reads only the HSPs.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688 (the same for a
 /// database's sequence; NCBI has a `-subject` record whole)
-pub(super) fn trace_record<R>(
+pub(super) fn trace_record<const UNGAPPED: bool, R>(
     subject: BlastnSubjectRef<'_>,
     kept: &[PrelimHit],
     query_contexts: &[QueryContext],
     pool: &SearchPool<'_>,
     mut trace: impl FnMut(BlastnSubjectRef<'_>) -> R,
 ) -> R {
-    let Some(ranges) = x_record_ranges(&subject, kept) else {
+    let Some(spans) = x_record_spans(&subject, kept) else {
         return trace(subject);
     };
-    let (store, letters, length) = (subject.store, subject.letters, subject.length);
-    let mut in_ranges = |ranges: &[(usize, usize)]| {
-        let ranged = XRangeLetters::new(store, letters, length, ranges, pool);
+    let length = subject.length;
+    let reads = match UNGAPPED {
+        true => spans.clone(),
+        false => x_read_spans(kept, query_contexts, length),
+    };
+    // The trace on the ranges of `spans`, or `None` after a fence; the ranges, and the bases held.
+    let mut in_ranges = |spans: Vec<(usize, usize)>| {
+        let record = RecordLetters::new(&subject, spans, reads.clone(), pool);
         let fenced = std::sync::atomic::AtomicBool::new(false);
         let traced = trace(BlastnSubjectRef {
-            x_ranges: Some(&ranged),
+            blastna: Some(record.traced()),
             x_fenced: Some(&fenced),
             x_walk_fenced: Some(&fenced),
             ..subject
         });
-        (!fenced.into_inner()).then_some(traced)
+        let traced = (!fenced.into_inner()).then_some(traced);
+        (traced, record.ranges, record.letters.len())
     };
-    let mut traced = in_ranges(&ranges);
-    let again = traced
-        .is_none()
-        .then(|| x_partial_ranges(x_read_spans(kept, query_contexts, length), length));
-    if let Some(again) = &again {
-        traced = in_ranges(again);
+    let (mut traced, ranges, held) = in_ranges(spans);
+    let (mut again, mut held) = (None, [held, 0]);
+    if traced.is_none() {
+        let (second, ranges, bases) = in_ranges(reads.clone());
+        (traced, again, held[1]) = (second, Some(ranges), bases);
     }
     if database::x_tb_range_log() {
-        database::x_tb_range_count(length, &ranges, again.as_deref(), traced.is_none());
+        database::x_tb_range_count(length, &ranges, again.as_deref(), held, traced.is_none());
     }
     traced.unwrap_or_else(|| trace(subject))
 }
 
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): the letters of a subject set's record in the ranges of its HSPs
+/// (`x_record_blastna_ranges`).
+pub(super) struct RecordLetters {
+    length: usize,
+    ranges: Vec<(usize, usize)>,
+    letters: Vec<u8>,
+    pieces: BasePieces,
+}
+
+impl RecordLetters {
+    /// The letters of the record `subject` in the ranges of `spans` (one for each HSP), in pieces
+    /// that hold these and what is read for each HSP (`reads`; `x_partial_ranges_held`).
+    pub(super) fn new(
+        subject: &BlastnSubjectRef<'_>,
+        spans: Vec<(usize, usize)>,
+        reads: Vec<(usize, usize)>,
+        pool: &SearchPool<'_>,
+    ) -> Self {
+        let length = subject.length;
+        let (ranges, held) = x_partial_ranges_held(spans, reads, length);
+        let pieces = BasePieces::new(held, length);
+        let (store, letters) = (subject.store, subject.letters);
+        let letters = x_record_blastna_ranges(store, letters, length, &ranges, &pieces, pool);
+        RecordLetters {
+            length,
+            ranges,
+            letters,
+            pieces,
+        }
+    }
+
+    pub(super) fn traced(&self) -> TracedLetters<'_> {
+        TracedLetters::in_pieces(self.length, &self.letters, &self.pieces)
+    }
+}
+
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): the spans `[from, to)` of the HSPs `hits` on the record `subject`
+/// of a subject set, or `None` where its whole letters are read: a record below `x_tb_range_min`
+/// bases, no HSP, or the switch at `0`. `None` too for a database's sequence, which comes with its
+/// letters or has none here (`database::traceback_listed` and `BlastnDatabase::with_blastna` decode
+/// it).
+pub(super) fn x_record_spans(
+    subject: &BlastnSubjectRef<'_>,
+    hits: &[PrelimHit],
+) -> Option<Vec<(usize, usize)>> {
+    let record = subject.store.is_some() || subject.letters.is_some();
+    if !record || subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
+        return None;
+    }
+    let in_ranges = subject.length >= x_tb_range_min();
+    crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", in_ranges);
+    in_ranges.then(|| {
+        hits.iter()
+            .map(|hit| (hit.prelim_ss, hit.prelim_se))
+            .collect()
+    })
+}
+
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): what the alignment of each of the HSPs `kept` can read of a
-/// subject of `length` bases (`traceback_hsp::x_trace_read_span`), for the second trace of a subject
-/// whose first one met a fence.
+/// subject of `length` bases (`traceback_hsp::x_trace_read_span`): what the buffer of a subject
+/// decoded in ranges holds, and the ranges of the second trace of one whose first trace met a
+/// fence.
 pub(super) fn x_read_spans(
     kept: &[PrelimHit],
     query_contexts: &[QueryContext],
@@ -463,28 +602,6 @@ pub(super) fn x_read_spans(
             x_trace_read_span(hit, query_len, length)
         })
         .collect()
-}
-
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): the ranges of the HSPs `hits` on the record `subject` of a
-/// subject set (`x_partial_ranges`), or `None` where its whole letters are read: a record below
-/// `x_tb_range_min` bases, no HSP, or the switch at `0`. `None` too for a database's sequence, which
-/// comes with its letters or has none here (`database::traceback_listed` and
-/// `BlastnDatabase::with_blastna` decode it).
-pub(super) fn x_record_ranges(
-    subject: &BlastnSubjectRef<'_>,
-    hits: &[PrelimHit],
-) -> Option<Vec<(usize, usize)>> {
-    let record = subject.store.is_some() || subject.letters.is_some();
-    if !record || subject.blastna.is_some() || hits.is_empty() || !x_bn_tb_range() {
-        return None;
-    }
-    let in_ranges = subject.length >= x_tb_range_min();
-    crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", in_ranges);
-    if !in_ranges {
-        return None;
-    }
-    let spans = hits.iter().map(|hit| (hit.prelim_ss, hit.prelim_se));
-    Some(x_partial_ranges(spans, subject.length))
 }
 
 /// The hits of the traceback of an ungapped (`-ungapped`) search on one subject: it aligns
@@ -500,6 +617,7 @@ pub(super) fn ungapped_traceback_hits(
     let &TracebackCtx {
         s_idx,
         s_seq_blastna,
+        x_fenced,
         encoded_query_concat_nomask,
         query_eff_searchsp,
         search_karlin_ref,
@@ -514,12 +632,17 @@ pub(super) fn ungapped_traceback_hits(
         let length = (prelim.prelim_qe - prelim.prelim_qs) as usize;
         // In the concatenated letters from NCBI's start, which an HSP that NCBI keeps outside its
         // context has outside it (`ungapped_subject_stage`).
-        let (s_letters, s_from) = s_seq_blastna.around(prelim.prelim_ss);
+        let Some((s_seq, s_first)) =
+            s_seq_blastna.around(prelim.prelim_ss, prelim.prelim_ss + length)
+        else {
+            x_fence::x_fence_set(x_fenced);
+            continue;
+        };
         let matches = ungapped::count_identities_ungapped(
             encoded_query_concat_nomask,
-            s_letters,
+            s_seq,
             (prelim.query_context_offset as isize + prelim.prelim_qs as isize) as usize,
-            prelim.prelim_ss - s_from,
+            prelim.prelim_ss - s_first,
             length,
         );
         let eff_searchsp = query_eff_searchsp[context_idx];

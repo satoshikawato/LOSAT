@@ -627,17 +627,17 @@ pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -
     )
 }
 
-/// The compiled pattern, or NCBI's error of its compilation; LOSAT's refusal of a pattern is the
-/// plain error (`validate_requested_blastp_support` has made it).
+/// The compiled pattern, or NCBI's error of its compilation in the setup of a batch of `queries`
+/// queries (`batch_error`); LOSAT's refusal of a pattern is the plain error
+/// (`validate_requested_blastp_support` has made it).
 fn compiled_pattern(
     args: &ResolvedBlastpArgs,
+    queries: usize,
 ) -> Result<std::result::Result<&std::sync::Arc<PhiPattern>, String>> {
     let phi = args.phi.as_deref();
     match phi.expect("the setup of a PHI-BLAST search") {
         Ok(pattern) => Ok(Ok(pattern)),
-        Err(PhiError::Ncbi(message)) => {
-            Ok(Err(crate::report::query_warnings::setup_error(message)))
-        }
+        Err(PhiError::Ncbi(message)) => Ok(Err(batch_error(message.as_bytes(), queries))),
         Err(PhiError::Refusal(message)) => anyhow::bail!("{message}"),
     }
 }
@@ -651,13 +651,20 @@ fn pattern_letters(frame: &QueryFrame) -> (&[u8], Vec<(usize, usize)>) {
     (&frame.aa_seq[1..=frame.aa_len], segments)
 }
 
-/// NCBI's text of the error of a query's occurrences; LOSAT's refusal is the plain error.
-fn occurrences_error(error: PhiSetupError) -> Result<String> {
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:223-257
+/// The text of NCBI's error `message` of the pattern in the setup of a batch of `queries` queries,
+/// those without letters too: the message has no query, so NCBI writes it for each of them.
+fn batch_error(message: &[u8], queries: usize) -> String {
+    let text = crate::report::query_warnings::each_query_text(message, queries);
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+/// NCBI's text of the error of a query's occurrences in the setup of its batch, of `queries`
+/// queries (`batch_error`); LOSAT's refusal is the plain error.
+fn occurrences_error(error: PhiSetupError, queries: usize) -> Result<String> {
     match error {
         PhiSetupError::Refusal(message) => anyhow::bail!("{message}"),
-        error => Ok(crate::report::query_warnings::setup_error(
-            &String::from_utf8_lossy(&error.message()),
-        )),
+        error => Ok(batch_error(&error.message(), queries)),
     }
 }
 
@@ -684,7 +691,7 @@ pub(super) fn first_batch(
     args: &ResolvedBlastpArgs,
     frames: &[Vec<QueryFrame>],
 ) -> Result<PhiBatchStart> {
-    let pattern = match compiled_pattern(args)? {
+    let pattern = match compiled_pattern(args, frames.len())? {
         Ok(pattern) => pattern,
         Err(text) => return Ok(PhiBatchStart::Error(text)),
     };
@@ -692,7 +699,10 @@ pub(super) fn first_batch(
     if let Some(frame) = frames.iter().rev().map(|f| &f[0]).find(|f| f.aa_len > 0) {
         let (letters, segments) = pattern_letters(frame);
         if let Err(error) = engine::occurrences(pattern, letters, &segments) {
-            return Ok(PhiBatchStart::Error(occurrences_error(error)?));
+            return Ok(PhiBatchStart::Error(occurrences_error(
+                error,
+                frames.len(),
+            )?));
         }
     }
     Ok(match phi_karlin(args) {
@@ -720,7 +730,12 @@ pub(super) fn phi_start(
     db_length: i64,
     db_num_seqs: i64,
 ) -> Result<PhiStart> {
-    let pattern = match compiled_pattern(args)? {
+    // The number of queries of the batch of query `query`.
+    let batch_queries = |query: usize| {
+        let batch = batches.iter().find(|batch| batch.queries.contains(&query));
+        batch.map_or(1, |batch| batch.queries.len())
+    };
+    let pattern = match compiled_pattern(args, batch_queries(0))? {
         Ok(pattern) => pattern,
         Err(text) => return Ok(PhiStart::EngineError { query: 0, text }),
     };
@@ -757,7 +772,7 @@ pub(super) fn phi_start(
         match set_up {
             Ok(search) => searches.push(search),
             Err(error) => {
-                let text = occurrences_error(error)?;
+                let text = occurrences_error(error, batch_queries(query))?;
                 return Ok(PhiStart::EngineError { query, text });
             }
         }

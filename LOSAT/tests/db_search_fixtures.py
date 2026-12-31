@@ -102,7 +102,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   `freeze_own`). `own-proof` runs plain `ncbi` rows this way and compares with their frozen bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-pident` (`counted_row`): NCBI's `nident`, the only column of the
   alignment, is a 0 that is no count; stdout is compared with NCBI's run with `pident` as a further, last column,
-  <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row.
+  <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row. The SHA-256 of
+  <row_id>.pident.out is in side_sha256. ` | ncbi-pident but lines N[,N...]`: in those lines the 0 stays, as the letters
+  that NCBI counts with `pident` there are another record's (Seq-ids that meet).
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
   memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory; valgrind reports the reads and
   goes on. Where those bytes reach the run, NCBI may crash there or write bytes that the heap's layout decides, which
@@ -1462,17 +1464,36 @@ def subjects_per_query(data: bytes, outfmt: str) -> list[int]:
 COUNTED_FIELDS = ("nident", "frames", "sframe")
 
 
+COUNTED_PART = re.compile(r"ncbi-pident(?: but lines (\d+(?:,\d+)*))?")
+
+
 def counted_row(row: dict[str, str]) -> bool:
     """Whether the covers cell has the part ` | ncbi-pident`: LOSAT's stdout is NCBI's run of the row with `pident` as
     one more, last column (<row_id>.pident.out), without that column."""
-    return any(part.strip() == "ncbi-pident" for part in row["covers"].split(" | ")[1:])
+    return any(COUNTED_PART.fullmatch(part.strip()) for part in row["covers"].split(" | ")[1:])
+
+
+def counted_kept(row: dict[str, str]) -> list[int]:
+    """The lines (from 1) of a counted row that stay NCBI's (`ncbi-pident but lines N[,N...]`)."""
+    parts = [COUNTED_PART.fullmatch(part.strip()) for part in row["covers"].split(" | ")[1:]]
+    return [int(line) for part in parts if part and part[1] for line in part[1].split(",")]
+
+
+def counted_cell(row: dict[str, str]) -> str:
+    """The `side_sha256` cell of a counted row: `.pident.out=<SHA-256>` of its frozen <row_id>.pident.out."""
+    return ".pident.out=" + sha256((FROZEN / f"{row['row_id']}.pident.out").read_bytes())
 
 
 def counted_stdout(row: dict[str, str]) -> bytes:
-    """<row_id>.pident.out without its last column, `pident` (outfmt 7: also without its name in the `# Fields:` line)."""
+    """<row_id>.pident.out without its last column, `pident` (outfmt 7: also without its name in the `# Fields:` line),
+    and with the lines of <row_id>.out that stay NCBI's (`counted_kept`)."""
     number = format_number(row)
-    comma, lines = b"," if number == "10" else b"\t", []
-    for line in (FROZEN / f"{row['row_id']}.pident.out").read_bytes().splitlines(keepends=True):
+    comma, lines, kept = b"," if number == "10" else b"\t", [], counted_kept(row)
+    own = (FROZEN / f"{row['row_id']}.out").read_bytes().splitlines(keepends=True) if kept else []
+    for at, line in enumerate((FROZEN / f"{row['row_id']}.pident.out").read_bytes().splitlines(keepends=True), 1):
+        if at in kept and at <= len(own):
+            lines.append(own[at - 1])
+            continue
         if number == "7" and line.startswith(b"#"):
             if line.startswith(b"# Fields: "):
                 line = line.removesuffix(b", % identity\n") + b"\n"
@@ -1484,17 +1505,23 @@ def counted_stdout(row: dict[str, str]) -> bytes:
 
 def counted_problems(row: dict[str, str]) -> list[str]:
     """The problems of a counted row's frozen files: NCBI's own bytes (<row_id>.out) and `counted_stdout` may differ only
-    in rows whose `nident` is NCBI's 0, there only in `nident`, `frames` and `sframe`, and must differ somewhere."""
+    in rows whose `nident` is NCBI's 0, there only in `nident`, `frames` and `sframe`, and must differ somewhere. The
+    lines that stay NCBI's (`counted_kept`) have that 0, and the manifest holds the hash of <row_id>.pident.out."""
     number, *fields = row["outfmt"].split()
     if number not in ("6", "7", "10") or "nident" not in fields or "pident" in fields or near_row(row) is not None:
         return ["ncbi-pident needs outfmt 6, 7 or 10 with nident, without pident, and the row's own freeze"]
     if not (FROZEN / f"{row['row_id']}.pident.out").is_file():
         return [f"no frozen {row['row_id']}.pident.out"]
+    if row.get("side_sha256", "") != counted_cell(row):
+        return [f"side_sha256 is not the hash of the frozen {row['row_id']}.pident.out"]
     own = (FROZEN / f"{row['row_id']}.out").read_bytes().splitlines()
     counted = counted_stdout(row).splitlines()
     if own == counted or len(own) != len(counted):
         return [f"{row['row_id']}.pident.out gives {len(counted)} lines for NCBI's {len(own)}, or the same bytes"]
     comma, at = b"," if number == "10" else b"\t", fields.index("nident")
+    for line in counted_kept(row):
+        if line > len(own) or own[line - 1].startswith(b"#") or own[line - 1].split(comma)[at:at + 1] != [b"0"]:
+            return [f"line {line} stays NCBI's, but has no 0"]
     for line, (one, two) in enumerate(zip(own, counted), 1):
         if one == two:
             continue
@@ -1830,6 +1857,7 @@ def freeze(args: argparse.Namespace) -> int:
             if got.run.returncode != int(row["rc"]):
                 raise SystemExit(f"{row['row_id']}: NCBI's run with pident exited {got.run.returncode}, not {row['rc']}")
             (FROZEN / f"{row['row_id']}.pident.out").write_bytes(got.out)
+            row["side_sha256"] = counted_cell(row)
         for threads in thread_counts(row["row_id"]):
             freeze_threads(row, ncbi_bin, env, threads)
     # The rows whose expectation is a near input's NCBI run (`near_row`) take that row's columns, after it is

@@ -458,8 +458,10 @@ class ShortBtdTest(unittest.TestCase):
 class CountedRowTests(unittest.TestCase):
     """The judge of the `ncbi-pident` rows (`counted_row`): NCBI's run with `pident` stands for its 0 of `nident` alone."""
 
-    def problems(self, outfmt: str, own: bytes, wide: bytes | None) -> tuple[list[str], bytes | None]:
-        row = {"row_id": "r", "outfmt": outfmt, "covers": "x | ncbi-pident"}
+    def problems(self, outfmt: str, own: bytes, wide: bytes | None, part: str = "ncbi-pident",
+                 frozen: bytes | None = None) -> tuple[list[str], bytes | None]:
+        digest = db_search_fixtures.sha256(frozen or wide or b"")
+        row = {"row_id": "r", "outfmt": outfmt, "covers": f"x | {part}", "side_sha256": f".pident.out={digest}"}
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(db_search_fixtures, "FROZEN", Path(folder)):
             (Path(folder) / "r.out").write_bytes(own)
             if wide is not None:
@@ -469,8 +471,26 @@ class CountedRowTests(unittest.TestCase):
 
     def test_the_marker_is_a_part_of_covers(self):
         for covers, counted in [("x | ncbi-pident", True), ("x | ncbi-pident | y", True), ("ncbi-pident", False),
-                                ("x ncbi-pident", False)]:
+                                ("x ncbi-pident", False), ("x | ncbi-pident but lines 2", True),
+                                ("x | ncbi-pident but lines", False), ("x | ncbi-pident-more", False)]:
             self.assertEqual(db_search_fixtures.counted_row({"covers": covers}), counted)
+        self.assertEqual(db_search_fixtures.counted_kept({"covers": "x | ncbi-pident but lines 2,11 | y"}), [2, 11])
+        self.assertEqual(db_search_fixtures.counted_kept({"covers": "x | ncbi-pident"}), [])
+
+    def test_the_lines_of_another_record_stay_ncbis(self):
+        own, wide = b"q\to\t0\nq\tQuery_1\t0\n", b"q\to\t300\t100.0\nq\tQuery_1\t300\t100.0\n"
+        kept = "ncbi-pident but lines "
+        self.assertEqual(self.problems("6 qseqid sseqid nident", own, wide, kept + "2"),
+                         ([], b"q\to\t300\nq\tQuery_1\t0\n"))
+        for lines in ("1,2", "3"):  # nothing differs; no such line
+            self.assertEqual(len(self.problems("6 qseqid sseqid nident", own, wide, kept + lines)[0]), 1, lines)
+        # A line whose count is not NCBI's 0.
+        self.assertEqual(self.problems("6 nident", b"0\n4\n", b"3\t9.5\n4\t9.5\n", kept + "2")[0],
+                         ["line 2 stays NCBI's, but has no 0"])
+
+    def test_the_manifest_holds_the_hash_of_the_run_with_pident(self):
+        found, _ = self.problems("6 qseqid nident", b"q\t0\n", b"q\t4\t9.5\n", frozen=b"q\t3\t9.5\n")
+        self.assertEqual(found, ["side_sha256 is not the hash of the frozen r.pident.out"])
 
     def test_the_run_with_pident_replaces_the_zeros(self):
         for outfmt, own, wide, shown in [

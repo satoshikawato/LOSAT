@@ -1934,6 +1934,50 @@ fn makeblastdb_sends_its_messages_to_the_logfile_of_the_application() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:95-99,615-621
+// makeblastdb opens its log after the checks of the database's name and title, so a run that ends
+// at them makes no log file, and its error for an empty name has no name part. The messages are
+// NCBI 2.17.0's for the same command lines (up to the search path).
+#[test]
+fn makeblastdb_opens_its_log_after_the_database_names() {
+    let dir = fresh_dir("log-opening");
+    fs::write(dir.join("w.fa"), b">p1\nMKTLL1LLTL\n").unwrap();
+    #[rustfmt::skip]
+    let rows: [(&[&str], i32, &str); 4] = [
+        (&["-in", "w.fa", "-out", "o", "-logfile-file", ""], 1,
+         "Command line argument error: Argument \"logfile\". File is not accessible\n"),
+        (&["-in", "none", "-input_type", "blastdb", "-out", "o", "-logfile-file", "n.log"], 2,
+         "BLAST Database error: No alias or index file found for protein database [none] in search path ["),
+        (&["-in", "w.fa", "-out", "a b", "-logfile-file", "n.log"], 1,
+         "BLAST options error: Please provide a database name using -out\n"),
+        (&["-in", "w.fa", "-out", "o", "-title", "-", "-logfile-file", "n.log"], 1,
+         "BLAST options error: Please provide a title using -title\n"),
+    ];
+    for (words, status, message) in rows {
+        let out = run_in(
+            &dir,
+            &[&["makeblastdb", "-dbtype", "prot"], words].concat(),
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(status), "{words:?}: {stderr}");
+        let message = temp_support::expected_losat_bytes(message.as_bytes().to_vec());
+        if message.ends_with(b"\n") {
+            assert_eq!(out.stderr, message, "{words:?}: {stderr}");
+        } else {
+            assert!(out.stderr.starts_with(&message), "{words:?}: {stderr}");
+        }
+        assert!(out.stdout.is_empty(), "{words:?}");
+        let files: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files, ["w.fa"], "{words:?}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Copies NCBI's strategy exports of `tests/fixtures/strategy/import/ss/` and the databases that
 /// they name (`tests/db_search/<name>.*`) into `dir`, at the paths that the strategies name.
 fn strategy_inputs(dir: &Path, strategies: &[&str], databases: &[&str]) {

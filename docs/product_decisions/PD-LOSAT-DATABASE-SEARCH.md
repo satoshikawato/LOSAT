@@ -610,6 +610,8 @@ Version 5 and the options added to the writer:
 - `-logfile` is read as makeblastdb reads it: the messages go to the file that makeblastdb's
   corelib finds wherever `-logfile` stands in the command line (also as the value of another
   option), the log to the file of makeblastdb's option (until #2572 both went to the option's).
+  The log's file is opened after the checks of the database's name and title, so a run that ends at
+  them makes only the messages' file, if it has one.
 - LMDB's lock files (`NAME.pdb-lock`, `NAME.ptf-lock`) are made as makeblastdb makes them:
   LMDB creates each when it opens its environment, before the data file, with 8192 bytes of a
   lock region that no transaction has used, and the writer removes it when it is destroyed,

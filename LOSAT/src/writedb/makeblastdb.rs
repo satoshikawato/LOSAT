@@ -839,7 +839,7 @@ fn asn_format(args: &MakedbArgs) -> Option<AsnFormat> {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1197
-/// The first steps of `x_BuildDatabase` (`build_database_with_log`), before it opens the log of
+/// The first steps of `x_BuildDatabase`, which `run_in` takes before it opens the log of
 /// `-logfile`: the database version, the checks of the database's name and the title (for
 /// `-input_type blastdb` without `-title`, the title of the input database, which it opens);
 /// `(version, dbname, title)`. LOSAT Web's check takes them too (`Steps::Check`; line NP WW4f,
@@ -928,10 +928,9 @@ fn database_names(
 /// `cerr` is the standard error stream itself where it is not `err` (the diagnostics go to the
 /// file of `-logfile`): the lines of the reader's opens of `-input_type blastdb` go there.
 ///
-/// `logfile_error` is the error of a `-logfile` that could not be opened, raised where
-/// makeblastdb opens the file. `end_messages` gets the messages of `~CBuildDatabase` (no
-/// sequence matched a mask, `-taxid_map` matched no sequence), which makeblastdb posts after
-/// everything else, the error of the build included.
+/// `(version, dbname, title)` are the values of `database_names`. `end_messages` gets the
+/// messages of `~CBuildDatabase` (no sequence matched a mask, `-taxid_map` matched no sequence),
+/// which makeblastdb posts after everything else, the error of the build included.
 ///
 /// The database's folder is checked and made, and its files made, as the run's `files` answer
 /// and place them (`BuildDatabase::new`: LOSAT Web's database outside the run's directory;
@@ -946,7 +945,7 @@ fn build_database_with_log(
     cout: Option<&mut dyn Write>,
     err: &mut dyn Write,
     mut cerr: Option<&mut dyn Write>,
-    logfile_error: Option<MakedbError>,
+    (version, dbname, title): (DbVersion, Vec<u8>, Vec<u8>),
     end_messages: &mut Vec<Vec<u8>>,
     files: &OpenFiles,
 ) -> Result<(), MakedbError> {
@@ -955,10 +954,6 @@ fn build_database_with_log(
     let blastdb_input = args.input_type == "blastdb";
     let asn_format = asn_format(args);
     let input_bytes = crate::utils::os_bytes::os_str_bytes(&args.input);
-    let (version, dbname, title) = database_names(args, settings, &mut cerr, err)?;
-    if let Some(error) = logfile_error {
-        return Err(error);
-    }
     // LOSAT Web's check ends here, at the log's opening, before the writer makes the database's
     // folders and deletes an older database of its name (`BuildDatabase::new`).
     let &Steps::Build {
@@ -1955,23 +1950,29 @@ pub(crate) fn run_in(
     let mut diag = Posts(&mut diagnostics);
     // The standard error itself, where the diagnostics are not it already.
     let mut shared_err = Shared(&err);
-    let cerr: Option<&mut dyn Write> = match target {
+    let mut cerr: Option<&mut dyn Write> = match target {
         Some(DiagTarget::Stderr) => None,
         _ => Some(&mut shared_err),
     };
-    let log = args
-        .logfile
-        .as_deref()
-        .filter(|name| crate::utils::os_bytes::os_str_bytes(name).as_ref() != b"-")
-        .map(|name| {
-            let streams = SharedStreams {
-                out: &out,
-                err: &err,
-            };
-            log_opening(files, name, &steps, streams)
-        });
-    let result = match log {
-        Some(Ok(file)) => {
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1146-1201
+    // The log opens after these checks: a run that ends at them makes no log file.
+    let opened = database_names(args, settings, &mut cerr, &mut diag).and_then(|names| {
+        let log = args
+            .logfile
+            .as_deref()
+            .filter(|name| crate::utils::os_bytes::os_str_bytes(name).as_ref() != b"-")
+            .map(|name| {
+                let streams = SharedStreams {
+                    out: &out,
+                    err: &err,
+                };
+                log_opening(files, name, &steps, streams)
+            });
+        Ok((names, log.transpose()?))
+    });
+    let result = match opened {
+        Err(error) => handed_back(files, Err(error)),
+        Ok((names, Some(file))) => {
             let mut log = LogLines {
                 file,
                 line: Vec::new(),
@@ -1985,7 +1986,7 @@ pub(crate) fn run_in(
                 Some(&mut Shared(&out)),
                 &mut diag,
                 cerr,
-                None,
+                names,
                 &mut end_messages,
                 files,
             );
@@ -1993,7 +1994,7 @@ pub(crate) fn run_in(
             let _ = log.flush();
             result
         }
-        opened => {
+        Ok((names, None)) => {
             let result = build_database_with_log(
                 args,
                 &steps,
@@ -2003,7 +2004,7 @@ pub(crate) fn run_in(
                 None,
                 &mut diag,
                 cerr,
-                opened.and_then(Result::err),
+                names,
                 &mut end_messages,
                 files,
             );
@@ -2027,8 +2028,7 @@ struct SharedStreams<'a, 'w> {
 /// The log's opening of `-logfile` `name` (`AsOutputFile` with `fAppend`): the build opens it
 /// through `files` (`OpenFiles::log_output`); LOSAT Web's check resolves it the same way without
 /// opening it (`OpenFiles::log_output_check`), and its log, which takes no line (the check ends
-/// at the opening), loses what it would get. `Err` with the error that the build raises where it
-/// opens the log (`build_database_with_log`).
+/// at the opening), loses what it would get.
 fn log_opening<'a>(
     files: &'a OpenFiles,
     name: &OsStr,
@@ -2050,13 +2050,15 @@ fn log_opening<'a>(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:615-620
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:95-99,615-621
 /// NCBI's `CArgException` of the log of `-logfile` `name` that does not open (`AsOutputFile`).
 fn log_unopened(name: &OsStr) -> MakedbError {
-    let mut msg = b"Argument \"logfile\". File is not accessible:  `".to_vec();
-    msg.extend_from_slice(&crate::utils::os_bytes::os_str_bytes(name));
-    msg.push(b'\'');
-    MakedbError::Argument(msg)
+    let name = crate::utils::os_bytes::os_str_bytes(name);
+    MakedbError::Argument(crate::ncbi_app::args::arg_message(
+        "logfile",
+        "File is not accessible",
+        &name,
+    ))
 }
 
 // No NCBI counterpart: NCBI's files are where it made them (line NP WW4i, 2026-11-28).

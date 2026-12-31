@@ -132,6 +132,11 @@ export default tseslint.config(
           selector,
           message: 'Tag the test with fakeEngineOnly(reason) (tests/e2e/support/fake-engine.ts): CI runs no other test on the FakeEngine build.',
         })),
+        {
+          // Tab alone passes the buttons by in WebKit on macOS, where only a run by hand has the browser tests.
+          selector: "CallExpression[callee.object.property.name='keyboard'][callee.property.name='press'] > Literal[value=/^(Shift\\+)?Tab$/]",
+          message: 'Move with tabForward or tabBack (tests/e2e/support/keyboard.ts): Tab alone passes buttons by in WebKit on macOS.',
+        },
       ],
     },
   },

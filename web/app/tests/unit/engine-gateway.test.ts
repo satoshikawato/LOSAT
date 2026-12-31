@@ -13,6 +13,7 @@ import {
   type RunOutputSink,
   type RuntimeInfo,
 } from 'losat/ports';
+import { DOWNLOAD_STALL_MS } from '../../../packages/losat/src/infra/reactor/download';
 import { INPUT_PIECE_BYTES } from '../../../packages/losat/src/infra/engine-worker/input-pieces';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineSignals } from '../../../packages/losat/src/infra/engine-worker/signals';
@@ -103,7 +104,7 @@ function setup(renewal?: { maxRuns?: number; highWaterBytes?: number }, extra: P
   const engine = new WasmEngine({
     ...extra,
     assets: ASSETS,
-    control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
+    control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')), strategyInputs: () => Promise.reject(new Error('unused')) },
     hardwareConcurrency: 8,
     ...(renewal === undefined ? {} : { renewal }),
     createWorker: () => {
@@ -655,6 +656,50 @@ describe('WasmEngine', () => {
     await posted(() => workers[1], 1);
     workers[1]!.send({ type: 'done', generation: 2, runId: 'r2', ok: true, result: RESULT });
     expect((await next).runtimeGeneration).toBe(2);
+  });
+
+  // A request for the worker's script that gets no answer gives no error event: the run stayed "Preparing" for good.
+  it('fails the search when the worker does not start in time, and gives the next one a worker and a limit of its own', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { engine, workers } = setup();
+      const failure = engine.run(request('r1'), output(), () => undefined).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      const worker = workers[0]!;
+      expect(worker.runs).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_STALL_MS - 1);
+      expect(worker.terminated).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminated).toBe(true);
+      expect(await failure).toMatchObject({ name: 'UnavailableError', message: ENGINE_NOT_STARTED });
+      const next = engine.run(request('r2'), output(), () => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      const second = workers[1]!;
+      second.send({ type: 'started', generation: 2 });
+      // A search has no limit.
+      await vi.advanceTimersByTimeAsync(10 * DOWNLOAD_STALL_MS);
+      expect(second.terminated).toBe(false);
+      second.send({ type: 'done', generation: 2, runId: 'r2', ok: true, result: RESULT });
+      expect((await next).runtimeGeneration).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves no limit of a worker that a cancel ended before it started', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { engine, workers } = setup();
+      const cancelled = engine.run(request('r1'), output(), () => undefined).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      engine.cancel('r1');
+      expect(await cancelled).toMatchObject({ name: 'RunCancelledError' });
+      expect(workers[0]!.terminated).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Line WQA's sweep, D2 (2026-11-19): a worker that ends without an error event (Worker.terminate(), self.close(), a

@@ -524,6 +524,11 @@ impl SubjectReads {
 /// before their hit lists name the subjects by rank (BLASTN, TBLASTX). A subject that is not
 /// reported keeps no text.
 pub fn reads_by_rank(reads: &[QueryReads], ordinals: &[u32]) -> Vec<QueryReads> {
+    // No query has a read: no list is made for any (`ReadCursor::new` and `reads_of` take the
+    // missing ones as empty).
+    if reads.iter().all(Vec::is_empty) {
+        return Vec::new();
+    }
     reads
         .iter()
         .map(|query| {

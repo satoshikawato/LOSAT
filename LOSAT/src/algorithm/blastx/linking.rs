@@ -4,11 +4,11 @@ use super::{
     args::ResolvedOptions,
     parameters::ContextParameters,
     preliminary::{compare_score, PreliminaryHsp},
-    query_setup::PreparedQueryBatch,
+    query_setup::{PreparedQueryBatch, QueryContext},
 };
 use crate::core::link_hsps::{
-    calculate_link_hsp_cutoffs, even_gap_link_hsps, EvenGapLinkParams, LinkContext, LinkCutoffs,
-    LinkHsp,
+    calculate_link_hsp_cutoffs, even_gap_link_hsps, EvenGapLinkParams, LinkBuffers, LinkContext,
+    LinkCutoffs, LinkHsp,
 };
 use crate::stats::{
     karlin::evalue_from_raw_score_with_log_k,
@@ -209,14 +209,14 @@ fn linked_sum_evalue(
     work: &[WorkHsp],
     head: usize,
     candidate: usize,
-    query_lengths: &[i32],
+    contexts: &[QueryContext],
     lengths: &[ContextParameters],
     subject_length: i32,
     params: &LinkParameters,
 ) -> (f64, f64) {
     let context = work[head].value.hsp.context;
     let adjustment = lengths[context].length_adjustment;
-    let query_eff_length = (query_lengths[context] - adjustment).max(1);
+    let query_eff_length = (contexts[context].length as i32 - adjustment).max(1);
     let subject_eff_length = (subject_length - adjustment).max(1);
     let num = (work[head].value.num + work[candidate].value.num) as i16;
     let sum_score = work[candidate].sum_score + work[head].sum_score;
@@ -255,10 +255,10 @@ fn combine_sets(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1627-1666
 pub fn link_uneven(
     input: &[PreliminaryHsp],
-    query_lengths: &[i32],
+    contexts: &[QueryContext],
     lengths: &[ContextParameters],
     subject_length: i32,
-    gapped_params: &[KarlinParams],
+    karlin: impl Fn(usize) -> KarlinParams,
     gumbel: Option<&BlastGumbelBlk>,
     link: &LinkParameters,
 ) -> Result<LinkedHspList> {
@@ -273,7 +273,7 @@ pub fn link_uneven(
         "BLASTX uneven-gap link parameters required"
     );
     ensure!(
-        query_lengths.len() == lengths.len() && lengths.len() == gapped_params.len(),
+        contexts.len() == lengths.len(),
         "one statistical context per query"
     );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1524-1540
@@ -283,7 +283,7 @@ pub fn link_uneven(
         .map(|(source_index, hsp)| {
             let context = hsp.context;
             let hsp = hsp.clone();
-            let kbp = &gapped_params[context];
+            let kbp = &karlin(context);
             // ln K once for the e-value without a Gumbel block and the sum score below.
             let log_k = kbp.k.glibc_ln();
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1851-1896
@@ -292,7 +292,7 @@ pub fn link_uneven(
                     hsp.score,
                     kbp,
                     gumbel,
-                    query_lengths[context],
+                    contexts[context].length as i32,
                     i64::from(subject_length),
                 )
             } else {
@@ -390,7 +390,7 @@ pub fn link_uneven(
                         &work,
                         current,
                         candidate,
-                        query_lengths,
+                        contexts,
                         lengths,
                         subject_length,
                         link,
@@ -430,30 +430,31 @@ pub fn link_uneven(
 /// The even-gap linking of BLASTX's ungapped search (`BLAST_LinkHsps` with `longest_intron <= 0`,
 /// `core::link_hsps`): the query is translated, so the three frames of a strand link together,
 /// and every context reads its ungapped Karlin block (`sbp->kbp`, `gapped_calculation` false).
-/// The list is then sorted by score (`Blast_HSPListSortByScore`) and its best e-value is the
-/// smallest of its e-values (link_hsps.c:1801-1811).
-pub(crate) fn link_even(
+/// The list, which `linked` takes, is then sorted by score (`Blast_HSPListSortByScore`,
+/// link_hsps.c:1801-1803). `buffers` are the caller's lists for the linking.
+pub(super) fn link_even(
     input: &[PreliminaryHsp],
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],
     subject_length: i32,
     params: &EvenGapLinkParams,
-) -> LinkedHspList {
-    let hsps: Vec<LinkHsp> = input
-        .iter()
-        .map(|h| LinkHsp {
-            context: h.context,
-            subject_frame: 0,
-            query_offset: h.q_start,
-            query_end: h.q_end,
-            subject_offset: h.s_start,
-            subject_end: h.s_end,
-            score: h.score,
-        })
-        .collect();
-    let mut linked: Vec<LinkedHsp> = Vec::with_capacity(input.len());
+    (hsps, buffers): (&mut Vec<LinkHsp>, &mut LinkBuffers),
+    linked: &mut Vec<LinkedHsp>,
+) {
+    hsps.clear();
+    hsps.extend(input.iter().map(|h| LinkHsp {
+        context: h.context,
+        subject_frame: 0,
+        query_offset: h.q_start,
+        query_end: h.q_end,
+        subject_offset: h.s_start,
+        subject_end: h.s_end,
+        score: h.score,
+    }));
+    linked.clear();
+    linked.reserve(input.len());
     even_gap_link_hsps(
-        &hsps,
+        hsps,
         &|context| {
             let p = &parameters[context];
             LinkContext {
@@ -466,6 +467,7 @@ pub(crate) fn link_even(
         },
         subject_length,
         params,
+        buffers,
         &mut |l| {
             linked.push(LinkedHsp {
                 hsp: input[l.index].clone(),
@@ -475,12 +477,7 @@ pub(crate) fn link_even(
             })
         },
     );
-    let mut hsps = linked;
-    hsps.sort_by(|a, b| compare_score(&a.hsp, &b.hsp));
-    // `best_evalue` from the first HSP, lowered by each smaller one (the empty list keeps 0).
-    let best_evalue =
-        crate::core::link_hsps::linked_best_evalue(hsps.iter().map(|h| h.evalue)).unwrap_or(0.0);
-    LinkedHspList { hsps, best_evalue }
+    linked.sort_by(|a, b| compare_score(&a.hsp, &b.hsp));
 }
 
 /// The linking cutoffs of BLASTX's ungapped search with one subject

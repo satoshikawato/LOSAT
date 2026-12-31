@@ -511,6 +511,9 @@ PHI_QUICK_ROWS = {"db.phi.0", "db.phi.6", "db.phi.7", "db.phi.6f", "db.phi.subj.
 # with no pattern line ("PHI pattern not read", exit 1) and one whose pattern is shorter than NCBI's reader takes
 # (its Substring error, exit 255). `missing.pat` is never written.
 PHI_ERROR_FILES = {"not_read.pat": b"ID  X\n", "substr.pat": b"PA\n"}
+# The -subject files of `phi_pattern` with records that NCBI joins into one hit, one row of its description table, and those
+# records (from 0): pdb|1ABC|A and pdb|1ABC| in either order, as a blank chain matches every chain.
+PHI_JOINED_SUBJECTS = {"tests/db_search/hlbpx/sp_pdbae.fa": [[0, 1]], "tests/db_search/hlbpx/sp_pdbea.fa": [[0, 1]]}
 
 
 def phi_pattern(every_row: bool = True) -> list[dict]:
@@ -522,7 +525,8 @@ def phi_pattern(every_row: bool = True) -> list[dict]:
     status 0, but a row of a `device:` mode, whose hash is that of the device, such as standard output and standard
     error in one file); a row of another format (or of 6 or 7 with fields) is a search with that `"outfmt"`, and a row whose run
     fails (NCBI's error or LOSAT's refusal) is a search of its own format with `"expect": "failure"`, compared with the
-    native CLI's run. Left out: the rows with an environment variable (NCBI's BLASTDB, PRE_FETCH_SEQS_LIMIT), which
+    native CLI's run. A search of a file of `PHI_JOINED_SUBJECTS` names its joined records (`"joined"`), whose objects
+    of stream 15 v_abi.js compares with their one row. Left out: the rows with an environment variable (NCBI's BLASTDB, PRE_FETCH_SEQS_LIMIT), which
     LOSAT Web does not have, those of `-export_search_strategy`, whose file the PSW1 section of v_abi.js compares
     (`checkPsiblastAndTblastnPssm`), and those of the PSSM kinds (the manifest's `files`: `pssm`, `pssm-asn`,
     `pssm-both`, whose PSSM files the db_search fixture tool asks for with options the argv does not hold), whose PSSM
@@ -552,6 +556,7 @@ def phi_pattern(every_row: bool = True) -> list[dict]:
             "program": "psiblast", "argv": argv, "cwd": str(REPO / "LOSAT"), "cases": [], "frozen": {},
             ("database" if database else "run_directory"): True, **({"outfmt": own} if own is not None else {}),
             **({"expect": "failure"} if fails else {}),
+            **({"joined": PHI_JOINED_SUBJECTS[target[1]]} if target[1] in PHI_JOINED_SUBJECTS else {}),
             **({"files": True} if own in ("13", "14") else {}), **({"sam": True} if own == "17" else {})})
         search["cases"].append(row["row_id"])
         if row["kind"] == "ncbi" and not fails and own not in ("13", "14", "17") \

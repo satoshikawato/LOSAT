@@ -5,6 +5,7 @@ No NCBI counterpart: LOSAT's own packaging tooling (.github/workflows/losat-whee
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -38,11 +39,12 @@ class Release(unittest.TestCase):
         self.archives = self.root / "archives"
         self.archives.mkdir()
 
-    def archive(self, target: str, executable: bytes, recorded: bytes | None = None, leave_out: str = "") -> Path:
+    def archive(self, target: str, executable: bytes, recorded: bytes | None = None, version: str = VERSION,
+                leave_out: str = "") -> Path:
         """An archive of the release's form, with its line in SHA256SUMS."""
         windows = "windows" in target
         folder = f"LOSAT-{VERSION}-{target}"
-        binary = {"sha256": hashlib.sha256(recorded or executable).hexdigest(), "version": f"losat {VERSION}"}
+        binary = {"sha256": hashlib.sha256(recorded or executable).hexdigest(), "version": f"losat {version}"}
         files = {"losat.exe" if windows else "losat": executable, "README.md": b"readme\n",
                  "RELEASE-METADATA.json": json.dumps({"binary": binary}).encode(),
                  **{name: name.encode() for name in packer.LICENSE_FILES}}
@@ -85,14 +87,26 @@ class PackTests(Release):
             for name in packer.LICENSE_FILES:
                 self.assertIn(f"\nLicense-File: {name}\n", metadata)
             self.assertTrue(metadata.endswith("\n\n# The page\n\n{text}\n"))
-            self.assertIn("\nTag: py3-none-win_amd64\n", bundle.read(f"{info}/WHEEL").decode())
+            self.assertEqual(bundle.read(f"{info}/WHEEL").decode().splitlines()[2:],
+                             ["Root-Is-Purelib: false", "Tag: py3-none-win_amd64"])
 
-    def test_the_same_archives_give_the_same_wheel(self) -> None:
+    def test_record_names_every_file_with_its_hash_and_size(self) -> None:
         self.archive("x86_64-pc-windows-msvc", b"MZ program")
-        first, second = self.pack("x86_64-pc-windows-msvc", "a"), self.pack("x86_64-pc-windows-msvc", "b")
-        self.assertEqual(first.read_bytes(), second.read_bytes())
+        with zipfile.ZipFile(self.pack("x86_64-pc-windows-msvc")) as bundle:
+            record = f"losat-{VERSION}.dist-info/RECORD"
+            expected = [f"{record},,"]
+            for name in set(bundle.namelist()) - {record}:
+                data = bundle.read(name)
+                digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+                expected.append(f"{name},sha256={digest},{len(data)}")
+            self.assertEqual(sorted(bundle.read(record).decode().splitlines()), sorted(expected))
 
-    def test_refuses_an_archive_that_sha256sums_does_not_name(self) -> None:
+    def test_no_entry_has_the_date_of_the_packing(self) -> None:
+        self.archive("x86_64-pc-windows-msvc", b"MZ program")
+        with zipfile.ZipFile(self.pack("x86_64-pc-windows-msvc")) as bundle:
+            self.assertEqual({entry.date_time for entry in bundle.infolist()}, {(1980, 1, 1, 0, 0, 0)})
+
+    def test_refuses_an_archive_with_another_hash_than_sha256sums(self) -> None:
         path = self.archive("x86_64-pc-windows-msvc", b"MZ program")
         path.write_bytes(path.read_bytes() + b"\0")
         with self.assertRaisesRegex(packer.PackError, "SHA256SUMS says"):
@@ -100,8 +114,10 @@ class PackTests(Release):
 
     def test_refuses_another_executable_than_the_metadatas(self) -> None:
         self.archive("x86_64-pc-windows-msvc", b"MZ program", recorded=b"MZ other")
-        with self.assertRaisesRegex(packer.PackError, "describes another executable"):
-            self.pack("x86_64-pc-windows-msvc")
+        self.archive("x86_64-apple-darwin", mach_o(0x24, 0x000A0C00), version="9.8.6")
+        for target in ("x86_64-pc-windows-msvc", "x86_64-apple-darwin"):
+            with self.subTest(target), self.assertRaisesRegex(packer.PackError, "describes another executable"):
+                self.pack(target)
 
     def test_refuses_a_missing_archive_and_a_missing_license(self) -> None:
         self.archive("x86_64-pc-windows-msvc", b"MZ program", leave_out="THIRD_PARTY_LICENSES")

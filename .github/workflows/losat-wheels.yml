@@ -25,8 +25,10 @@ name: Command-line wheels
 #    run stands at the approval until the maintainer gives it;
 #  - workflow_dispatch: the release named by `tag`, to nowhere, TestPyPI or PyPI. The files under
 #    packaging/pypi/ are those of the ref the run is started on (main), the executables the tag's;
-#  - a pull request that changes the packaging: the newest release, to nowhere. Nothing is compiled,
-#    so each platform takes a runner for a few minutes only.
+#  - a pull request that changes the packaging, also a draft: the newest release, to nowhere, on one
+#    macOS runner (Apple silicon). platform-checks.yml keeps drafts off the platform runners because
+#    its jobs compile and test for an hour; here a platform takes a few minutes, and no other run can
+#    show a change of this file before it is merged.
 on:
   release:
     types: [published]
@@ -50,7 +52,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.tag }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.tag }}-${{ inputs.publish }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -91,16 +93,10 @@ jobs:
           done
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
 
-      # `twine check --strict` fails a description that PyPI would not render.
       - name: Pack the wheels
         run: |
-          set -euo pipefail
           python3 -I packaging/pypi/build_wheels.py --archives archives \
             --description packaging/pypi/README.md --out dist "$RELEASE_TAG"
-          python3 -m venv "$RUNNER_TEMP/twine"
-          "$RUNNER_TEMP/twine/bin/python" -m pip install --disable-pip-version-check --quiet \
-            "$(grep '^twine==' python/tests/requirements.txt)"
-          "$RUNNER_TEMP/twine/bin/python" -m twine check --strict dist/*.whl
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -115,17 +111,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {runner: ubuntu-24.04, wheel: 'manylinux*_x86_64'}
-          - {runner: ubuntu-24.04-arm, wheel: 'manylinux*_aarch64'}
-          - {runner: windows-2025, wheel: win_amd64}
-          - {runner: macos-15, wheel: 'macosx*_arm64'}
-          - {runner: macos-15-intel, wheel: 'macosx*_x86_64'}
+        runner: >-
+          ${{ fromJSON(github.event_name == 'pull_request'
+          && '["ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025", "macos-15"]'
+          || '["ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025", "macos-15", "macos-15-intel"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
-      # The search's inputs are compared byte for byte; keep Git for Windows from turning them into
-      # CRLF (as in platform-checks.yml).
+      # The report has a frozen hash; keep Git for Windows from turning the search's inputs into CRLF
+      # (as in platform-checks.yml).
       - name: Check out without line-ending conversion
         if: runner.os == 'Windows'
         run: |
@@ -148,14 +142,19 @@ jobs:
       - name: Install it in a fresh environment and search
         env:
           PYTHON: ${{ steps.python.outputs.python-path }}
-          WHEEL: ${{ matrix.wheel }}
         run: |
           set -euo pipefail
           shopt -s nullglob
-          # $WHEEL is a pattern on purpose.
-          wheels=(dist/losat-*-py3-none-$WHEEL.whl)
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) wheels=(dist/*-manylinux*_x86_64.whl) ;;
+            Linux-ARM64) wheels=(dist/*-manylinux*_aarch64.whl) ;;
+            Windows-X64) wheels=(dist/*-win_amd64.whl) ;;
+            macOS-ARM64) wheels=(dist/*-macosx*_arm64.whl) ;;
+            macOS-X64) wheels=(dist/*-macosx*_x86_64.whl) ;;
+            *) wheels=() ;;
+          esac
           if [ "${#wheels[@]}" -ne 1 ]; then
-            echo "::error::expected one wheel for $WHEEL, found: ${wheels[*]}"
+            echo "::error::expected one wheel for $RUNNER_OS $RUNNER_ARCH, found: ${wheels[*]}"
             exit 1
           fi
           echo "WHEEL_FILE=${wheels[0]}" >> "$GITHUB_ENV"

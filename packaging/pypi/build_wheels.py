@@ -9,12 +9,14 @@ byte, as a script (`losat-<version>.data/scripts/`), which pip puts into the env
 starts as it does from the archive, and one wheel per platform serves every Python 3.
 
 An archive is taken only with the SHA-256 that the release's SHA256SUMS gives it, and its executable
-only with the SHA-256 of the archive's RELEASE-METADATA.json. The platform tag is read from the
-executable, so that pip offers it only to a system that can start it:
+only with the SHA-256 of the archive's RELEASE-METADATA.json. The machine of the platform tag is the
+archive's; the oldest system in it is read from the executable:
 
 - Linux: the newest glibc symbol version it needs (`readelf`): manylinux_2_34 for v0.2.0,
-  manylinux_2_17 (also under its older name manylinux2014) from v0.3.0 on;
-- macOS: the oldest macOS of its load commands; Windows x64: win_amd64.
+  manylinux_2_17 (also under its older name manylinux2014) for an executable that needs glibc 2.17;
+- macOS: the oldest macOS of its load commands.
+
+Windows has one tag, win_amd64, which names no oldest version.
 
 The same archives and description always give the same wheels: fixed order, dates and modes.
 
@@ -47,7 +49,7 @@ TARGETS = {
     "x86_64-pc-windows-msvc": "amd64",
 }
 LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES", "THIRD_PARTY_LICENSES")
-# The libraries that every manylinux platform has (PEP 600's policies) and a LOSAT release may need.
+# The libraries that auditwheel's manylinux policies allow and that a LOSAT release may need.
 LINUX_LIBRARIES = frozenset({
     "libc.so.6", "libm.so.6", "libpthread.so.0", "libdl.so.2", "libgcc_s.so.1",
     "ld-linux-x86-64.so.2", "ld-linux-aarch64.so.1",
@@ -57,7 +59,7 @@ METADATA = """\
 Metadata-Version: 2.4
 Name: losat
 Version: {version}
-Summary: The losat command: a fast, pure-Rust reimplementation of the NCBI BLAST+ programs
+Summary: The losat command: an independent Rust reimplementation of the local search programs and database tools of NCBI BLAST+ 2.17.0
 Keywords: blast,bioinformatics,alignment,genomics
 Classifier: Environment :: Console
 Classifier: Programming Language :: Rust

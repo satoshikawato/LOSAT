@@ -10,8 +10,7 @@ Run it with the Python of the fresh virtual environment that holds the wheel:
 - `losat` is in the environment's folder of commands, the only command the wheel brought, with the
   bytes the wheel holds (which are the release archive's: build_wheels.py), and says its version.
 - A blastp search writes the report and the diagnostics with the frozen hashes of the row
-  `blastp pairwise_default_serial` of docs/evidence/losat_web_e1a/baseline/hashes.tsv, against which
-  ci.yml checks the command line on every pull request.
+  `blastp pairwise_default_serial` of docs/evidence/losat_web_e1a/baseline/hashes.tsv.
 - `losat --install-shims` makes NCBI's program names in that same folder, and the same search
   through the name `blastp` writes the same bytes.
 
@@ -41,25 +40,29 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def frozen_case(repo: Path) -> tuple[list[str], str, str]:
+def frozen_case(repo: Path) -> tuple[list[str], tuple[str, str]]:
     """The frozen search: its words after the program, and the hashes of its report and diagnostics."""
     with open(repo / HASHES, newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
             if (row["program"], row["case_id"]) == CASE:
                 words = [str(repo / FIXTURES / word.split(FIXTURES)[1]) if FIXTURES in word else word
                          for word in json.loads(row["command"])]
-                return words[1:], row["output_sha256"], row["stderr_sha256"]
+                return words[1:], (row["output_sha256"], row["stderr_sha256"])
     raise SystemExit(f"{HASHES}: no row {CASE}")
 
 
-def search(command: list[str], words: list[str], folder: Path) -> tuple[str, str]:
-    """Runs the search and returns the hashes of its report and of its diagnostics."""
-    report = folder / "report.txt"
-    run = subprocess.run([*command, *(str(report) if word == "{OUT}" else word for word in words)],
-                         capture_output=True, timeout=300)
-    if run.returncode != 0:
-        raise SystemExit(f"{command} exited with {run.returncode}: {run.stderr.decode(errors='replace')}")
-    return sha256(report.read_bytes()), sha256(run.stderr)
+def check_search(command: list[str], words: list[str], frozen: tuple[str, str]) -> None:
+    """Runs the search and compares the hashes of its report and of its diagnostics with `frozen`."""
+    # A folder of its own, so that a run that writes no report cannot pass on another run's.
+    with tempfile.TemporaryDirectory() as folder:
+        report = Path(folder) / "report.txt"
+        run = subprocess.run([*command, *(str(report) if word == "{OUT}" else word for word in words)],
+                             capture_output=True, timeout=300)
+        if run.returncode != 0 or not report.is_file():
+            raise SystemExit(f"{command} exited with {run.returncode}: {run.stderr.decode(errors='replace')}")
+        found = sha256(report.read_bytes()), sha256(run.stderr)
+    if found != frozen:
+        raise SystemExit(f"{command}: report and diagnostics {found}, frozen {frozen}")
 
 
 def main() -> int:
@@ -84,16 +87,11 @@ def main() -> int:
     if said != f"losat {version}":
         raise SystemExit(f"{losat} --version says {said!r}, the wheel is {version}")
 
-    words, report, diagnostics = frozen_case(args.repo.resolve())
-    with tempfile.TemporaryDirectory() as folder:
-        found = search([str(losat), "blastp"], words, Path(folder))
-        if found != (report, diagnostics):
-            raise SystemExit(f"losat blastp: report and diagnostics {found}, frozen {(report, diagnostics)}")
-        subprocess.run([losat, "--install-shims"], check=True, capture_output=True, timeout=60)
-        found = search([str(commands / f"blastp{suffix}")], words, Path(folder))
-        if found != (report, diagnostics):
-            raise SystemExit(f"the name blastp: report and diagnostics {found}, frozen {(report, diagnostics)}")
-    print(f"| {platform.python_version()} | {args.wheel.name} | {args.wheel.stat().st_size:,} | {said} | {report[:12]} |")
+    words, frozen = frozen_case(args.repo.resolve())
+    check_search([str(losat), "blastp"], words, frozen)
+    subprocess.run([losat, "--install-shims"], check=True, capture_output=True, timeout=60)
+    check_search([str(commands / f"blastp{suffix}")], words, frozen)
+    print(f"| {platform.python_version()} | {args.wheel.name} | {args.wheel.stat().st_size:,} | {said} | {frozen[0][:12]} |")
     return 0
 
 

@@ -243,12 +243,12 @@ describe('the CSV file of the Descriptions', () => {
     const page = files();
     page.files.describe(LIST, DESCRIBE);
     const many = Array.from({ length: 23 }, (_, i) => `s${i + 1}`);
-    page.end({ ok: true, summary: { ...TABLE, notWritten: [{ subjects: ['x1'], reason: 'No.' }, { subjects: many, reason: 'Not shown.' }] } });
+    page.end({ ok: true, summary: { ...TABLE, notWritten: [{ subjects: ['x1'], reason: 'Text of this subject is not shown.' }, { subjects: many, reason: 'Text of this subject is not shown.' }] } });
     await toldNow();
     const html = await renderHtml(FastaFileStatus, { files: page.files, place: LIST });
     expect([...html.matchAll(/data-testid="fasta-not-written">([^<]*)</g)].map((match) => match[1])).toEqual([
-      'Description of x1: No.',
-      `Descriptions of ${many.slice(0, 20).join(', ')} and 3 more: Not shown.`,
+      'Description of x1: Text of this subject is not shown.',
+      `Descriptions of ${many.slice(0, 20).join(', ')} and 3 more: Text of these subjects is not shown.`,
     ]);
     expect(html).not.toContain('fasta-shorter');
   });

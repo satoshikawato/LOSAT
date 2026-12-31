@@ -655,11 +655,11 @@ export class ResultsBrowser {
   /**
    * What the CSV file of the Descriptions takes of subjects of the shown list, or of the table of a pattern occurrence
    * (`occurrence`), in the order given (application/sequence-files.ts): the texts of their cells as they are now, and their
-   * descriptions, each read when it is asked (`title`), whatever is shown meanwhile. Only the made text needs its run to
-   * stay open until it is made (`madeText`).
+   * descriptions, each read when it is asked (`title`), whatever is shown meanwhile, also another run. One that cannot be
+   * read, or not made for a reason that is not the run's answer (`NotMadeError`: a cancel), rejects.
    */
   descriptions(sIdxs: readonly number[], occurrence?: number): DescriptionsSource {
-    const { loaded, qIdx, round, subjects, occurrences, headings } = this.state.get();
+    const { loaded, qIdx, round, subjects, occurrences } = this.state.get();
     if (loaded === undefined) throw new Error('no run is shown, so it has no Descriptions to take');
     const listed = occurrence === undefined ? subjects : occurrences.find((one) => one.occurrence === occurrence)?.subjects;
     const entries = new Map(listed?.map((entry) => [entry.sIdx, entry]));
@@ -668,18 +668,16 @@ export class ResultsBrowser {
     const token = this.loadToken;
     const reads = this.headingReads;
     let made: Promise<MadeText | { readonly failed: string }> | undefined;
-    // Asked once for the file, whose request makes it again after a failure that is not the run's answer, as a section's.
+    // The shown run's, which a request makes again after a failure that is not the run's answer, as a section's; the file has
+    // its own of a run that is left before it is made.
+    const make = async () => (token === this.loadToken ? await this.madeText(loaded, true) : undefined) ?? (await this.makeText(undefined, loaded))!;
+    // Asked once for the file.
     const madeOnce = () =>
-      (made ??= (token === this.loadToken ? this.madeText(loaded, true) : Promise.resolve(undefined)).then(
-        (text) => {
-          if (text === undefined) throw new Error(`run ${loaded.run.snapshot.number} is no longer shown, and its descriptions were not made yet`);
-          return text;
-        },
-        (error: unknown) => ({ failed: failureText(error).message }),
-      ));
+      (made ??= make().catch((error: unknown) => {
+        if (error instanceof NotMadeError) return { failed: failureText(error).message };
+        throw error;
+      }));
     const title = async (sIdx: number, row: number): Promise<DescriptionTitle> => {
-      const known = headings.get(sIdx);
-      if (known) return { title: headingLine(known) };
       const stored = out0SubjectRange(loaded.index.table, row);
       if (stored !== undefined) return { title: stored[1] > stored[0] ? headingLine(await this.headingRead(loaded, sIdx, stored, undefined, reads)) : '' };
       const text = await madeOnce();
@@ -926,13 +924,9 @@ export class ResultsBrowser {
   private madeText(loaded: LoadedRun, again: boolean): Promise<MadeText | undefined> {
     if (this.madeRead !== undefined) return this.madeRead;
     const before = this.state.get().made;
-    if (before?.phase === 'failed' && (!again || before.final)) return Promise.reject(new Error(before.reason));
+    if (before?.phase === 'failed' && (!again || before.final)) return Promise.reject(new (before.final ? NotMadeError : Error)(before.reason));
     const token = this.loadToken;
-    // A cancel of its job (`Coordinator.cancelFormat`: the Cancel of the notice or the Alignments) is said in words of its
-    // own, not in those of the job's run id (review MAIN N2); it is not the run's answer, so a later request makes it again.
-    const read = this.makeText(token, loaded).catch((error: unknown) => {
-      throw error instanceof RunCancelledError ? new Error(MADE_CANCELLED) : error;
-    });
+    const read = this.makeText(token, loaded);
     this.madeRead = read;
     this.set({ made: { phase: 'making' } });
     if (before?.phase === 'failed') this.refresh();
@@ -959,31 +953,41 @@ export class ResultsBrowser {
     return read;
   }
 
-  private async makeText(token: number, loaded: LoadedRun): Promise<MadeText | undefined> {
-    const made = await this.deps.alignments(loaded.run.snapshot.runId, largestHitList(loaded.index));
+  /** Whether the run that `token` was given for is no longer the loaded one; never without a token. */
+  private isLeft(token: number | undefined): boolean {
+    return token !== undefined && token !== this.loadToken;
+  }
+
+  /** Has the text made and maps it; with `token`, undefined once the run is left. */
+  private async makeText(token: number | undefined, loaded: LoadedRun): Promise<MadeText | undefined> {
+    // A cancel of its job (`Coordinator.cancelFormat`: the Cancel of the notice or the Alignments) is said in words of its
+    // own, not in those of the job's run id (review MAIN N2); it is not the run's answer, so a later request makes it again.
+    const made = await this.deps.alignments(loaded.run.snapshot.runId, largestHitList(loaded.index)).catch((error: unknown) => {
+      throw error instanceof RunCancelledError ? new Error(MADE_CANCELLED) : error;
+    });
     const indexer = new MadeOutfmt0Indexer(flagGiven(loaded.run.snapshot.argv, '-html'));
     const read = (start: number) =>
       start < made.stdoutSize ? this.deps.data.readToolOutputRange(made.id, 'stdout', start, Math.min(made.stdoutSize, start + MADE_PIECE)) : undefined;
     // The Data worker reads the next piece while this one is indexed; every read asked is awaited.
-    let next = token === this.loadToken ? read(0) : undefined;
+    let next = this.isLeft(token) ? undefined : read(0);
     for (let start = 0; next !== undefined; start += MADE_PIECE) {
       const piece = await next;
-      if (token !== this.loadToken) return undefined;
+      if (this.isLeft(token)) return undefined;
       next = read(start + MADE_PIECE);
       indexer.push(piece);
     }
-    if (token !== this.loadToken) return undefined;
+    if (this.isLeft(token)) return undefined;
     const map = mapMadeOutfmt0(indexer.end(), loaded.index);
     const seqIds = made.seqIds === undefined ? undefined : await this.readSeqIds(token, loaded, made.seqIds);
-    if (token !== this.loadToken) return undefined;
+    if (this.isLeft(token)) return undefined;
     return { id: made.id, map, seqIds };
   }
 
   /** Each table row's definition lines from blast_formatter's Seq-id rows (`MadeOutput.seqIds`), read in pieces as the text is. */
-  private async readSeqIds(token: number, loaded: LoadedRun, seqIds: NonNullable<MadeOutput['seqIds']>): Promise<Uint8Array | undefined> {
+  private async readSeqIds(token: number | undefined, loaded: LoadedRun, seqIds: NonNullable<MadeOutput['seqIds']>): Promise<Uint8Array | undefined> {
     const reader = new SeqIdsReader();
     for (let start = 0; start < seqIds.stdoutSize; start += MADE_PIECE) {
-      if (token !== this.loadToken) return undefined;
+      if (this.isLeft(token)) return undefined;
       reader.push(await this.deps.data.readToolOutputRange(seqIds.id, 'stdout', start, Math.min(seqIds.stdoutSize, start + MADE_PIECE)));
     }
     const rows = reader.end();

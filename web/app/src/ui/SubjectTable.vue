@@ -9,8 +9,8 @@
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order. A check box marks a subject, as NCBI's, for the band's "Download": the subjects' sequences as FASTA,
 // which takes every HSP of a marked subject that the table lists, also those that a view filter hides, of a search of
-// FASTA subjects and of a database (-db) alike, or their rows of this table as CSV. In a PHI-BLAST round each pattern occurrence's table has marks and a
-// Download of its own, and its HSPs are the occurrence's.
+// FASTA subjects and of a database (-db) alike, or their rows of this table as CSV. In a PHI-BLAST round each pattern
+// occurrence's table has marks and a Download of its own, and its HSPs are the occurrence's.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { OccurrenceEntry, ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { VALUE_COLUMNS } from '../domain/descriptions-csv';

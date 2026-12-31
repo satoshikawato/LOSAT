@@ -1,8 +1,8 @@
 // The writing of one file of hits, a FASTA file of their letters or the CSV file of their Descriptions, for SequenceFiles
 // (sequence-files.ts), its one caller, which loads this module on the first Download: neither the page's first code nor the
-// Results tab's carries it, nor what only it uses (domain/extraction.ts plans the intervals of the records, residues.ts reads their letters with the engine's
-// reader or, for the subjects of a search of a database, with blastdbcmd, export-writer.ts writes the file). What
-// cannot be written is listed with its reason (`notWritten`), and the rest is written, as it is read, so that neither a
+// Results tab's carries it, nor what only it uses (domain/extraction.ts plans the intervals of the records, residues.ts
+// reads their letters with the engine's reader or, for the subjects of a search of a database, with blastdbcmd,
+// export-writer.ts writes the file). What cannot be written is listed with its reason (`notWritten`), and the rest is written, as it is read, so that neither a
 // file nor a long record is held whole.
 import { isClipped } from '../domain/coordinates';
 import { DESCRIPTIONS_CSV_HEADER, descriptionsCsvRecord } from '../domain/descriptions-csv';

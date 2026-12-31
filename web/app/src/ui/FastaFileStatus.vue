@@ -34,6 +34,9 @@ const placeOf = ({ runNumber, round, hsps }: Pick<NotWritten, 'runNumber' | 'rou
   `Run ${runNumber}, ${round === 0 ? '' : `round ${round}, `}${hsps.length === 1 ? 'HSP' : 'HSPs'} ${listed(hsps)}`;
 const missingOf = (entry: NotWritten | NoDescriptions) =>
   'hsps' in entry ? placeOf(entry) : `${entry.subjects.length === 1 ? 'Description' : 'Descriptions'} of ${listed(entry.subjects)}`;
+/** The reason is a cell's sentence, of one subject. */
+const reasonOf = (entry: NotWritten | NoDescriptions) =>
+  'subjects' in entry && entry.subjects.length > 1 ? entry.reason.replace('this subject', 'these subjects') : entry.reason;
 const range = ({ from, to }: Interval) => `${from} to ${to}`;
 
 useKeepFocus(root, () => emit('focus-lost'));
@@ -54,7 +57,7 @@ useKeepFocus(root, () => emit('focus-lost'));
       <template v-if="summary.notWritten.length > 0">
         <p>Not written:</p>
         <ul>
-          <li v-for="(entry, i) in summary.notWritten.slice(0, LISTED)" :key="i" data-testid="fasta-not-written">{{ missingOf(entry) }}: {{ entry.reason }}</li>
+          <li v-for="(entry, i) in summary.notWritten.slice(0, LISTED)" :key="i" data-testid="fasta-not-written">{{ missingOf(entry) }}: {{ reasonOf(entry) }}</li>
           <li v-if="summary.notWritten.length > LISTED" class="muted">and {{ formatCount(summary.notWritten.length - LISTED) }} more</li>
         </ul>
       </template>

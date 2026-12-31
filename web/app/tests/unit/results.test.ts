@@ -826,10 +826,12 @@ function setup(
       },
       readSubjectTable: async () => subjectTable(run.scores.slice()),
       readOutput: async (_id, format) => (format === 6 ? run.out6.slice() : run.out0.slice()),
-      readOutputRange: (_id, _format, start, end) =>
+      readOutputRange: (id, _format, start, end) =>
         new Promise((resolve, reject) => {
           rangeReads++;
-          const answer = () => (failRanges ? reject(new Error('the stored output is gone')) : resolve(run.out0.slice(start, end)));
+          // Run r3 has the same records with other titles.
+          const out0 = id === 'r3' ? new TextEncoder().encode(new TextDecoder().decode(run.out0).replaceAll('subject number', 'SUBJECT NUMBER')) : run.out0;
+          const answer = () => (failRanges ? reject(new Error('the stored output is gone')) : resolve(out0.slice(start, end)));
           if (hold) pending.push(answer);
           else answer();
         }),
@@ -2929,20 +2931,60 @@ describe('ResultsBrowser: the rows of the CSV file of the Descriptions', () => {
     expect(() => results.descriptions([1], 2)).toThrow('do not list subject 1');
   });
 
-  it('say why a description is not shown, as its cell does, and ask the made text again after a failure that is not the run\'s answer', async () => {
-    const { results, madeAsked, setMade } = setup({ made: new Error('The Data worker stopped') });
+  it("say why a description is not shown, as its cell does, where the run's answer is that there is none", async () => {
+    const { results, madeAsked } = setup({ made: new NotMadeError('blast_formatter refused') });
     await results.open('r1');
-    const [row] = await read(results.descriptions([2]));
-    expect(row).toMatchObject({ missing: 'The description and alignments of this subject are not shown: The Data worker stopped.' });
-    expect(subjectOf(results, 2).noHeading).toBe('missing' in row! ? row.missing : undefined);
-    setMade(madeText());
-    expect(await read(results.descriptions([2, 1]))).toMatchObject([{ title: 's2 subject two, made' }, { title: 's1 subject number 1' }]);
-    expect(madeAsked).toHaveLength(2);
+    // The first request has the answer from the tool, the second from the page.
+    for (const _ of [1, 2]) {
+      const [row] = await read(results.descriptions([2]));
+      expect(row).toMatchObject({ missing: 'The description and alignments of this subject are not shown: blast_formatter refused.' });
+      expect(subjectOf(results, 2).noHeading).toBe('missing' in row! ? row.missing : undefined);
+    }
+    expect(madeAsked).toHaveLength(1);
 
     const unmatched = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
     await unmatched.results.open('r1');
     const [none] = await read(unmatched.results.descriptions([2]));
     expect(none).toEqual(expect.objectContaining({ missing: subjectOf(unmatched.results, 2).noHeading }));
+  });
+
+  it.each([
+    ['a failure of the page', new Error('The Data worker stopped'), 'The Data worker stopped'],
+    ['a cancel of its job', new RunCancelledError('format-1'), "making blast_formatter's text from the run's archive was cancelled"],
+  ])('reject where the made text ended in %s, and ask it again at the next request', async (_name, error, reason) => {
+    const { results, madeAsked, setMade } = setup({ made: error });
+    await results.open('r1');
+    await expect(results.descriptions([2]).rows[0]!.title()).rejects.toThrow(reason);
+    setMade(madeText());
+    expect(await read(results.descriptions([2, 1]))).toMatchObject([{ title: 's2 subject two, made' }, { title: 's1 subject number 1' }]);
+    expect(madeAsked).toHaveLength(2);
+  });
+
+  it("leave a cell's description empty also where another query's list shows that subject's", async () => {
+    // Query 1's outfmt 0 holds subject 2; the made text, which query 0 needs for it, does not match the records.
+    const both = SPECS.concat({ q: 1, s: 2, bits: 50, e: 1e-10, coords: [1, 10, 1, 10] });
+    const { results } = setup({ specs: both, made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await results.open('r1');
+    results.selectQuery(1);
+    results.requestHeadings([2]);
+    await settle();
+    expect(await results.descriptions([2]).rows[0]!.title()).toEqual({ title: 's2 subject number 2' });
+    expect(results.state.get().headings.get(2)).toContain('s2 subject number 2');
+    results.selectQuery(0);
+    const [cell] = await read(results.descriptions([2]));
+    expect(subjectOf(results, 2).noHeading).toContain('not shown');
+    expect(cell).toMatchObject({ missing: subjectOf(results, 2).noHeading });
+  });
+
+  it('are read from the occurrence that outfmt 0 shows, where it was cut from the one before', async () => {
+    const cut = PHI.map((spec) => (spec.s === 0 || (spec.s === 2 && spec.occurrence![0] === 1) ? { ...spec, shown: false } : spec));
+    const { results, madeAsked } = setup({ specs: cut, argv: PHI_ARGV, result: PHI_RESULT });
+    await results.open('r1');
+    results.selectRound(1);
+    expect(await read(results.descriptions([2], 1))).toMatchObject([{ title: 's2 subject number 2' }]);
+    // One that it shows in none has the archive's reason, which is known before anything is asked.
+    expect(await read(results.descriptions([0], 2))).toMatchObject([{ missing: expect.stringContaining(PHI_WHY) as string }]);
+    expect(madeAsked).toEqual([]);
   });
 
   it('reject where a stored description cannot be read, and read it at the next request', async () => {
@@ -2954,27 +2996,35 @@ describe('ResultsBrowser: the rows of the CSV file of the Descriptions', () => {
     expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: 's0 subject number 0' });
   });
 
-  it('are read on while another list is shown, also the stored ones of a run that was left; one not made by then is refused', async () => {
-    const { results, holdMade, releaseMade } = setup({ made: madeText() });
+  it('are read on while another list or another run is shown, and give that run none of their descriptions', async () => {
+    const { results, runs, view, holdMade, releaseMade } = setup({ made: madeText() });
+    runs.set({ runs: [view, { ...view, snapshot: snapshot('r2') }, { ...view, snapshot: snapshot('r3') }] });
     await results.open('r1');
     const source = results.descriptions([1, 2]);
     results.selectQuery(1);
     results.setSubjectSort({ key: 'e_value', descending: true });
     expect(await read(source)).toMatchObject([{ title: 's1 subject number 1' }, { title: 's2 subject two, made' }]);
 
+    // Left before the made text is asked, and while it is made: the file goes on.
     await results.open('r1');
-    const left = results.descriptions([1, 2, 0]);
-    await results.open('r1');
-    expect(await left.rows[0]!.title()).toEqual({ title: 's1 subject number 1' });
-    await expect(left.rows[1]!.title()).rejects.toThrow('run 1 is no longer shown, and its descriptions were not made yet');
-    expect(await left.rows[2]!.title()).toEqual({ title: 's0 subject number 0' });
-    // The same while the text is made.
+    const [asked, unasked] = [results.descriptions([2]), results.descriptions([1, 2, 0])];
     holdMade(true);
-    const making = results.descriptions([2]).rows[0]!.title();
-    await results.open('r1');
+    const making = asked.rows[0]!.title();
+    await results.open('r2');
+    holdMade(false);
     releaseMade();
-    await expect(making).rejects.toThrow('run 1 is no longer shown');
+    expect(await making).toEqual({ title: 's2 subject two, made' });
+    expect(results.state.get().made).toBeUndefined();
+    expect(await read(unasked)).toMatchObject([{ title: 's1 subject number 1' }, { title: 's2 subject two, made' }, { title: 's0 subject number 0' }]);
+
+    // What the file of the run that was left reads is not taken for the shown run's.
+    await results.open('r1');
+    const left = results.descriptions([0]).rows[0]!;
+    await results.open('r3');
+    expect(await left.title()).toEqual({ title: 's0 subject number 0' });
+    expect(await results.descriptions([0]).rows[0]!.title()).toEqual({ title: 's0 SUBJECT NUMBER 0' });
   });
+
 });
 
 // --- NCBI's "Download" of hit sequences as FASTA (SubjectTable, AlignmentsView) ---------------

@@ -2,8 +2,8 @@
 // the press and the release both were. Content that came, grew or went above a control between its press and its
 // release moved the control from under the pointer: the release came beside it, and the press did nothing and said
 // nothing. The query card's warning that its check adds as it ends moved Run LOSAT down 34 px; so did any other line
-// above a control, in every browser (WebKit has no scroll anchoring, and Chromium's and Firefox's do not act at the
-// page's top or for a change between the line they keep and the control). From a press until its click, the page now
+// above a control, in every browser (their scroll anchoring, WebKit's since 27, does not act at the page's
+// top or for a change between the line it keeps and the control). From a press until its click, the page now
 // keeps the pressed control where it was under the pointer (ui/press-hold.ts). The tests force the timing: a warning
 // comes, or goes, above the control between the press and the release.
 import { expect, type Locator, type Page } from '@playwright/test';

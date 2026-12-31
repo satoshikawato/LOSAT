@@ -243,3 +243,64 @@ fn gap_lines_and_a_long_records_buffer_are_read_as_the_whole_records_are() {
         }
     }
 }
+
+// Under `-parse_deflines` each result of a `-subject` set (the first with the whole set, a later
+// one with its record alone) reads the set's parsed records and tabular ids, which are made once
+// for the set: a result borrows its slice of one table, as 477,580 results of 20 queries and
+// 23,879 records would otherwise hold 704 bytes and a heap piece each.
+#[test]
+fn the_parsed_records_and_ids_of_a_set_are_made_once_and_shared_by_its_results() {
+    use crate::blastinput::fasta_reader::ReaderConfig;
+    let config = ReaderConfig::subject("PSIBLAST", true, false).with_parse_deflines(true);
+    let fasta = b">sp|P00042| a\nKLMNPQ\n>sp|P00043.1| b\nKLMNPQ\n>no_bar c\nKLMNPQ\n";
+    let mut source = FastaInputSource::from_bytes(fasta, config);
+    let records: Vec<FastaRecord> = (0..3)
+        .map(|_| source.next_sequence(&mut |_| Ok(())).expect("a record"))
+        .collect();
+    let once = CodedOnce::of_records(false);
+    let set = FastaSubjects::new(&records, &once);
+    let whole = set.parsed(false);
+    assert_eq!(whole.len(), 3);
+    assert!(whole[0].is_some());
+    for (index, record) in whole.iter().enumerate() {
+        let own = set.one(index).parsed(false);
+        assert_eq!(own.len(), 1);
+        // The result's slot is the set's: one record, one `ParsedSubject`.
+        assert!(std::ptr::eq(&own[0], record));
+        assert!(std::ptr::eq(
+            set.parsed(false)[index].as_ref().unwrap(),
+            record.as_ref().unwrap()
+        ));
+    }
+    // `-show_gis` shows other records: its own table.
+    assert!(!std::ptr::eq(set.parsed(true).as_ptr(), whole.as_ptr()));
+    // The ids: made once for the set's parsed records, a result's slice of them, and the first
+    // record of its slice whose ids are refused, by its index among the result's.
+    let made = std::cell::Cell::new(0);
+    let make = |subjects: &[FastaRecord], parsed: &[_]| {
+        made.set(made.get() + 1);
+        assert_eq!((subjects.len(), parsed.len()), (3, 3));
+        ParsedIds {
+            ids: vec![None; 3],
+            accessions: vec![None; 3],
+            problems: vec![(1, "one"), (2, "two")],
+        }
+    };
+    let all = set.parsed_ids(false, make);
+    assert_eq!(all.problem, Some((1, "one")));
+    let (first, second, third) = (
+        set.one(0).parsed_ids(false, make),
+        set.one(1).parsed_ids(false, make),
+        set.one(2).parsed_ids(false, make),
+    );
+    assert_eq!(made.get(), 1);
+    assert_eq!(
+        (first.problem, second.problem, third.problem),
+        (None, Some((0, "one")), Some((0, "two")))
+    );
+    assert!(std::ptr::eq(&second.ids[0], &all.ids[1]));
+    assert!(std::ptr::eq(&third.accessions[0], &all.accessions[2]));
+    // The other `-show_gis` makes its own.
+    set.parsed_ids(true, make);
+    assert_eq!(made.get(), 2);
+}

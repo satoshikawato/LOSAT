@@ -1513,7 +1513,7 @@ impl BlastpPrelimKernel<'_> {
                 args.scoring.gap_open,
                 args.scoring.gap_extend,
                 &mut scratch.chaining_keep,
-                &mut scratch.chaining_nodes,
+                &mut scratch.chaining_scores,
             )
         } else {
             init_hsps

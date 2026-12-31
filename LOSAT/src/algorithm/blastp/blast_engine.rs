@@ -92,6 +92,8 @@ pub(super) use redo_run::{sw_batch_failed, sw_endless, SwErrorText};
 // The kernel of one subject (`BlastpPrelimKernel::search_subject`): its scan and ungapped
 // extensions, then its gapped half, from the subject's letters to its HSP lists.
 mod prelim_kernel;
+// The scores of the chains of a query's ungapped alignments, which the gapped half drops by.
+mod chain_scores;
 // The preliminary stage of a call after its kernel (`run_call`): the choice of the pool and the
 // call's branch (RPS-BLAST, PSSM, query blocks, a database's blocks, a subject set); the close of
 // its stream and the sort of its preliminary lists.
@@ -312,7 +314,7 @@ struct BlastpSubjectScratch {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:216-227
     init_hsps: Vec<InitHSP>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3524-3527
-    chaining_nodes: Vec<BlastpInitHspNode>,
+    chaining_scores: chain_scores::ChainScores,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3628-3633
     chaining_keep: Vec<bool>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3971-4008
@@ -538,7 +540,7 @@ impl BlastpSubjectScratch {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:223-224
             init_hsps: x_ih_pool::own_array(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3524-3527
-            chaining_nodes: Vec::new(),
+            chaining_scores: chain_scores::ChainScores::default(),
             chaining_keep: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3971-3975
             preliminary_hsp_list: Vec::new(),
@@ -579,7 +581,7 @@ impl BlastpSubjectScratch {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:229-235
         self.init_hsps.clear();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3524-3578
-        self.chaining_nodes.clear();
+        self.chaining_scores.clear();
         self.chaining_keep.clear();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3971-3975
         self.preliminary_hsp_list.clear();
@@ -4427,14 +4429,6 @@ fn build_restricted_align_array_into(
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign_priv.h:145-150
-struct BlastpInitHspNode {
-    init_index: usize,
-    best_score: i32,
-    next_index: Option<usize>,
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3468-3499
 fn compare_init_hsps_by_query_offset_score(a: &InitHSP, b: &InitHSP) -> std::cmp::Ordering {
     a.ungapped_data
@@ -4521,7 +4515,7 @@ fn chain_blastp_init_hsps(
     gap_open: i32,
     gap_extend: i32,
     keep: &mut Vec<bool>,
-    nodes: &mut Vec<BlastpInitHspNode>,
+    chain_scores: &mut chain_scores::ChainScores,
 ) -> Vec<InitHSP> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3707-3708
     // A list of one ungapped alignment is chained too: its node keeps its own score
@@ -4557,44 +4551,11 @@ fn chain_blastp_init_hsps(
         }
         let end = i;
 
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3551-3578
-        nodes.clear();
-        nodes.extend((start..end).map(|init_index| BlastpInitHspNode {
-            init_index,
-            best_score: init_hsps[init_index].ungapped_data.score,
-            next_index: None,
-        }));
-
-        for k in (0..nodes.len()).rev() {
-            let self_score = nodes[k].best_score;
-            for j in (k + 1)..nodes.len() {
-                let left = init_hsps[nodes[k].init_index];
-                let right = init_hsps[nodes[j].init_index];
-                let left_len = left.ungapped_data.length;
-                let q_diff = right.ungapped_data.q_start - left.ungapped_data.q_start + left_len;
-                let s_diff = right.ungapped_data.s_start - left.ungapped_data.s_start + left_len;
-                if s_diff < 0 {
-                    continue;
-                }
-
-                let mut new_score = self_score + nodes[j].best_score;
-                new_score += (q_diff.min(s_diff) * 3).min(word_cutoff_scores[context_idx]);
-                new_score -= (q_diff - s_diff).abs().max(1);
-                new_score -= gap_open;
-
-                if new_score > nodes[k].best_score {
-                    nodes[k].best_score = new_score;
-                    nodes[k].next_index = Some(j);
-                }
-            }
-        }
-
-        for node in nodes.iter() {
-            if node.best_score - gap_score + word_cutoff_scores[context_idx] - 1
-                < hit_cutoff_scores[context_idx]
-            {
-                keep[node.init_index] = false;
-            }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3551-3636
+        let word_cutoff = word_cutoff_scores[context_idx];
+        let best_scores = chain_scores.best_scores(&init_hsps[start..end], word_cutoff, gap_open);
+        for (kept, &best_score) in keep[start..end].iter_mut().zip(best_scores) {
+            *kept = best_score - gap_score + word_cutoff > hit_cutoff_scores[context_idx];
         }
     }
 

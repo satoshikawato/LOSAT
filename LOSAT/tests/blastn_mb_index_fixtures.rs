@@ -704,7 +704,7 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
     let relative_first = format!("x/nt {}/y/nt", dir.display());
     let other = "The MegaBLAST database index does not hold every sequence of the database in its \
                  place. Database index will not be used.";
-    let word_size = "MegaBLAST database index requires word size greater than 12. Database index \
+    let word_size = "MegaBLAST database index requires word size greater than 8. Database index \
                      will not be used.";
     let blanks = dir.to_string_lossy().contains(' ');
     let gap = "Index volume 0 not resolved.";
@@ -747,14 +747,14 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
         (
             "x/nt y/noidx",
             None,
-            &["-word_size", "11"],
+            &["-word_size", "7"],
             6,
             Some(word_size),
         ),
     ];
-    for (names, index_names, more, hits, message) in rows {
+    let check = |(names, index_names, more, hits, message): Row<'_>| {
         if blanks && names.contains(&*dir.to_string_lossy()) {
-            continue;
+            return;
         }
         let mut words = vec!["blastn", "-query", "q.fa", "-outfmt", "6", "-db", names];
         words.extend(["-evalue", "1e-50"]);
@@ -777,6 +777,12 @@ fn an_old_style_index_stands_in_the_order_of_the_database() {
             }
             None => assert!(errors.is_empty(), "{words:?}: {errors}"),
         }
+    };
+    for row in rows {
+        check(row);
     }
+    // How many sequences a volume outside the search holds is not known.
+    fs::write(dir.join("z/m.00.nin"), "").unwrap();
+    check(("z/m.01", Some("z/m"), &[], 1, Some(other)));
     let _ = fs::remove_dir_all(&dir);
 }

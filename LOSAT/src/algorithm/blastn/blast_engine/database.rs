@@ -1190,7 +1190,8 @@ impl BlastnDatabase {
     // (PD-LOSAT-NCBI-DEFECTS #2679).
     /// The volumes of the database `name`, in that database's order, each with its number of
     /// sequences and its first OID in this database (`None` for a volume that is not in this one);
-    /// `None` where `name` opens no database, or one of which this database holds no volume.
+    /// `None` where `name` opens no database, or one of which this database holds no volume. A volume
+    /// that is not in this one and whose index file does not open counts as one that never ends.
     pub(super) fn volumes_of_name(&self, name: &[u8]) -> Option<Vec<super::mb_index::Run>> {
         use super::mb_index::Run;
         let path = self.db.search_path()?;
@@ -1207,23 +1208,21 @@ impl BlastnDatabase {
         if held.iter().all(Option::is_none) {
             return None;
         }
-        held.into_iter()
-            .zip(&paths)
-            .map(|(held, vol_name)| {
-                if let Some((_, oids)) = held {
-                    return Some(Run {
-                        start: Some(oids.first()),
-                        len: oids.len(),
-                    });
-                }
-                let vol_name = crate::utils::os_bytes::path_of_bytes(vol_name);
-                let volume = crate::seqdb::Volume::open(&vol_name, SeqType::Nucleotide).ok()?;
-                Some(Run {
-                    start: None,
-                    len: volume.num_oids(),
-                })
-            })
-            .collect()
+        let runs = held.into_iter().zip(&paths).map(|(held, vol_name)| {
+            if let Some((_, oids)) = held {
+                return Run {
+                    start: Some(oids.first()),
+                    len: oids.len(),
+                };
+            }
+            let vol_name = crate::utils::os_bytes::path_of_bytes(vol_name);
+            let volume = crate::seqdb::Volume::open(&vol_name, SeqType::Nucleotide);
+            Run {
+                start: None,
+                len: volume.map_or(u32::MAX, |volume| volume.num_oids()),
+            }
+        });
+        Some(runs.collect())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:453-462

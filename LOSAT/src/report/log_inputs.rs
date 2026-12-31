@@ -2074,7 +2074,7 @@ fn matches_new_style_index(
 /// loader looks for along `search_path` for the value `index_name` (`old_style_names`: every
 /// volume of each name's range, `<base>.NN.idx`, 00 to 99 by default); the loader refuses a range
 /// that it never finishes before it looks for that name's volumes. Also the files that finding the
-/// database of each name checks or reads (`BlastnDatabase::oids_of_name`).
+/// database of each name checks or reads (`BlastnDatabase::volumes_of_name`).
 fn matches_old_style_index(
     candidates: &[LogTarget],
     index_name: &OsStr,

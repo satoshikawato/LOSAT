@@ -403,7 +403,7 @@ fn a_sequence_that_no_lookup_finds_is_itself_beside_outfmt_5() {
     let records = read_records("tests/db_search/ids/nlook.fna".as_ref());
     // The lookup of a version 4 database finds no `nat` id; that of `lcl|300` gives the sequence of
     // `bbs|300` first, whose Bioseq NCBI's scope does not get for it (an empty handle: rows
-    // `db.id.blastn.look.bbs.v4.6.reject` and `db.id.blastn.look.key.lcl.6.reject`).
+    // `db.id.blastn.look.bbs.v4.6` and `db.id.blastn.look.key.lcl.6`).
     for (database, record, own) in [
         ("nlook_v4", 2, "nat|NA000002.1| named annotation track id"),
         ("nlook_v5", 5, "lcl|300 local integer id after bbs|300"),

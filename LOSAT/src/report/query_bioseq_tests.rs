@@ -2021,7 +2021,7 @@ fn the_pairwise_report_writes_blastn_finds() {
     );
     let run = pairwise(vec![FoundWriter::Pairwise, FoundWriter::Structured]);
     // Line RG item X7-2h: `[0, 5]` of BLASTN shows the find as each format alone does (the pairwise
-    // report, `db.x73.bn.own_lcl.mp1d.f0`, the structured report, `db.x7.bn.qid.f5`).
+    // report, `db.x73.bn.own_lcl.mp1d.f0g`, the structured report, `db.x76.blastn.short.f5`).
     assert!(run.shows_shown());
     // The pairwise writer's description lines still read the described titles; the structured
     // writer refuses them on its own (`refuse_display_id_of_a_query`).

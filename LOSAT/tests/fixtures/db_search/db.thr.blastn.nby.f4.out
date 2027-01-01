@@ -18,7 +18,7 @@ Length=360
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-PIG:x001 other query                                                  665     0.0  
+PIG:x001 throwing record                                              665     0.0  
 
 
 
@@ -57,7 +57,7 @@ Length=360
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-PIG:x001 other query                                                  665     0.0  
+PIG:x001 throwing record                                              665     0.0  
 
 
 

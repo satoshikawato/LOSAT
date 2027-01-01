@@ -9663,7 +9663,7 @@ fn a_lookup_holder_that_m_ids_holds_is_loaded_by_its_line_of_the_id() {
     walk.enter(Some(1));
     assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 1));
     // `gb|AAA00001|` of a holder whose second line holds `gb|AAA00001.1|` (row
-    // `db.id.blastn.stream.q25.found.6`): no line holds the id's own handle, and both loads build
+    // `db.ordh.bn.big260.6`): no line holds the id's own handle, and both loads build
     // the Bioseq of the line that holds the id (`DeflineSet::bioseq_defline`).
     let unversioned = {
         let own = sequence(vec![gb_unversioned("AAA00001")], 2);
@@ -10552,7 +10552,7 @@ fn a_read_of_the_length_alone_finds_the_lookups_sequence_where_the_scope_holds_n
     }
 }
 
-// Line DBID hr2c3 (row `db.id.join.blastn.light.slen.6`): a table that reads the subject's length
+// Line DBID hr2c3 (row `db.id.join.blastn.light.slen.pf.6`): a table that reads the subject's length
 // alone joins copies of one record in a `Hit` (`joins_as_copy`); each copy's light read looks its
 // own Seq-align id up, so the copy whose lookup gives the first finds that sequence, not itself.
 #[test]

@@ -5,83 +5,37 @@
 //! NCBI is not run here.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-use crate::ncbi_windows_paths::{canonical, ncbi_paths_on_windows};
-
-fn tests_dir() -> PathBuf {
-    canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"))
-}
-
-/// A directory of its own for one test (the tests of a binary run in parallel), removed at
-/// the end.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_blastdbcmd_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        TestDir(canonical(&dir))
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use crate::ncbi_windows_paths::ncbi_paths_on_windows;
+use crate::support::dbcmd::{self, frozen, tests_dir, TestDir};
 
 /// One run of `losat blastdbcmd words...` in `tests/blastdbcmd`, `{O}` in a word standing for
 /// `out_dir`: stdout, stderr, exit status. No `BLASTDB`, no registry file (`NCBI_CONFIG_PATH`
 /// names `out_dir` alone), no LOSAT variable.
 fn blastdbcmd(words: &[&str], out_dir: &Path) -> (Vec<u8>, Vec<u8>, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text == "BLASTDB" {
-            command.env_remove(&name);
-        }
-    }
     let out_dir = out_dir.to_str().unwrap();
-    let output = command
-        .env("NCBI_CONFIG_PATH", out_dir)
-        .current_dir(tests_dir().join("blastdbcmd"))
-        .arg("blastdbcmd")
-        .args(words.iter().map(|word| word.replace("{O}", out_dir)))
-        .output()
-        .unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
+    dbcmd::outcome(
+        dbcmd::command("blastdbcmd", Path::new(out_dir))
+            .args(words.iter().map(|word| word.replace("{O}", out_dir))),
+    )
 }
 
 /// The frozen NCBI file `name` of `tests/blastdbcmd/expected`, with `{R}` and `{T}` placed, in
 /// LOSAT's words (NCBI's bytes through `losat::wording`, AGENTS.md rule 8).
 fn expected(name: &str) -> Vec<u8> {
-    let tests = tests_dir();
-    let text = fs::read(tests.join("blastdbcmd/expected").join(name)).unwrap();
-    let text = String::from_utf8(text).unwrap();
-    losat::wording::losat_output_bytes(&native_paths(text, &tests)).into_owned()
+    let text = String::from_utf8(frozen(name)).unwrap();
+    dbcmd::placed(native_paths(text).as_bytes())
 }
 
-/// The frozen text with `{R}` and `{T}` placed, its paths written as on the platform of the run
-/// (`ncbi_windows_paths::ncbi_paths_on_windows`).
-fn native_paths(text: String, tests: &Path) -> Vec<u8> {
-    let text = if cfg!(windows) {
+/// The frozen text with its paths written as on the platform of the run
+/// (`ncbi_windows_paths::ncbi_paths_on_windows`), before `{R}` and `{T}` are placed.
+fn native_paths(text: String) -> String {
+    if cfg!(windows) {
         ncbi_paths_on_windows(&text, &["{R}", "{T}"])
     } else {
         text
-    };
-    text.replace("{T}", tests.to_str().unwrap())
-        .replace("{R}", tests.join("blastdbcmd").to_str().unwrap())
-        .into_bytes()
+    }
 }
 
 /// The probe's cases that LOSAT answers as NCBI does: id, words, NCBI's exit status. The
@@ -200,14 +154,14 @@ const MATCHES: &[(&str, &[&str], i32)] = &[
 
 #[test]
 fn info_and_argument_errors_are_ncbi_s_bytes() {
-    let dir = TestDir::new("match");
+    let dir = TestDir::new("blastdbcmd-match");
     for &(id, words, status) in MATCHES {
         // C04 sends the diagnostics to `/dev/null`; Windows has no such file, so there `-logfile`
         // is "not accessible" and NCBI's answer on Windows is not measured.
         if cfg!(windows) && id == "C04" {
             continue;
         }
-        let (stdout, stderr, code) = blastdbcmd(words, &dir.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &dir);
         assert_eq!(
             String::from_utf8_lossy(&stdout),
             String::from_utf8_lossy(&expected(&format!("{id}.stdout"))),
@@ -228,9 +182,9 @@ fn info_and_argument_errors_are_ncbi_s_bytes() {
 // error), and appends its diagnostics to the file of `-logfile` (B08 then B38 into one file).
 #[test]
 fn out_and_logfile_take_what_ncbi_writes_there() {
-    let dir = TestDir::new("files");
-    let run = |words: &[&str]| blastdbcmd(words, &dir.0);
-    let file = |name: &str| fs::read(dir.0.join(name)).unwrap();
+    let dir = TestDir::new("blastdbcmd-files");
+    let run = |words: &[&str]| blastdbcmd(words, &dir);
+    let file = |name: &str| fs::read(dir.join(name)).unwrap();
 
     let (stdout, stderr, code) = run(&["-db", "db/p5", "-info", "-out", "{O}/B23.out"]);
     assert_eq!((stdout, stderr, code), (vec![], vec![], 0), "B23");
@@ -276,8 +230,8 @@ fn out_and_logfile_take_what_ncbi_writes_there() {
 // NCBI's form with LOSAT's values (line RG item E3); its first line is `-version`'s.
 #[test]
 fn a_full_version_is_printed_before_the_arguments() {
-    let dir = TestDir::new("vfull");
-    let (stdout, stderr, code) = blastdbcmd(&["-db", "db/p5", "-info", "-version-full"], &dir.0);
+    let dir = TestDir::new("blastdbcmd-vfull");
+    let (stdout, stderr, code) = blastdbcmd(&["-db", "db/p5", "-info", "-version-full"], &dir);
     let stdout = String::from_utf8(stdout).unwrap();
     assert_eq!((stderr, code), (Vec::new(), 0), "{stdout}");
     assert!(
@@ -301,8 +255,8 @@ fn a_full_version_is_printed_before_the_arguments() {
 // blastdbcmd refuses no argument by name, so its XML is NCBI's.
 #[test]
 fn xmlhelp_prints_ncbis_xml() {
-    let dir = TestDir::new("xmlhelp");
-    let (stdout, stderr, code) = blastdbcmd(&["-db", "db/p5", "-info", "-xmlhelp"], &dir.0);
+    let dir = TestDir::new("blastdbcmd-xmlhelp");
+    let (stdout, stderr, code) = blastdbcmd(&["-db", "db/p5", "-info", "-xmlhelp"], &dir);
     assert_eq!((stderr, code), (Vec::new(), 0));
     // NCBI's XML in LOSAT's words (the version after the description, `losat::wording`).
     let ncbi: &[u8] = include_bytes!("../src/ncbi_xmlhelp/blastdbcmd.xml");
@@ -315,13 +269,13 @@ fn xmlhelp_prints_ncbis_xml() {
 // critical post, then its abort with exit status 255, before the arguments are read.
 #[test]
 fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
-    let dir = TestDir::new("conffile");
+    let dir = TestDir::new("blastdbcmd-conffile");
     for words in [
         &["-db", "db/p5", "-info", "-conffile", "x.ini"][..],
         &["-conffile=x.ini", "-db", "db/p5", "-info"],
         &["-h", "-conffile", "x.ini"],
     ] {
-        let (stdout, stderr, code) = blastdbcmd(words, &dir.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &dir);
         assert_eq!(
             (stdout, String::from_utf8(stderr).unwrap(), code),
             (
@@ -340,7 +294,7 @@ fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
 // anywhere before `--`, also in the place of a value and before an argument error.
 #[test]
 fn version_is_read_before_the_arguments() {
-    let dir = TestDir::new("version");
+    let dir = TestDir::new("blastdbcmd-version");
     let version = format!(
         "blastdbcmd: 2.17.0+ compatible (LOSAT {0})\n Package: LOSAT {0}, output compatible with \
          blast 2.17.0\n",
@@ -351,13 +305,13 @@ fn version_is_read_before_the_arguments() {
         &["-db", "-version"],
         &["-foo", "-version"],
     ] {
-        let (stdout, stderr, code) = blastdbcmd(words, &dir.0);
+        let (stdout, stderr, code) = blastdbcmd(words, &dir);
         assert_eq!(
             (String::from_utf8(stdout).unwrap(), stderr, code),
             (version.clone(), vec![], 0),
             "{words:?}"
         );
     }
-    let (stdout, _, code) = blastdbcmd(&["-db", "db/p5", "-info", "--", "-version"], &dir.0);
+    let (stdout, _, code) = blastdbcmd(&["-db", "db/p5", "-info", "--", "-version"], &dir);
     assert_eq!((stdout, code), (vec![], 1), "-version after --");
 }

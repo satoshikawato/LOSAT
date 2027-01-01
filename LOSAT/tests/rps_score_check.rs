@@ -10,12 +10,11 @@
 //!   three related proteins (serpins). A query of one profile's letters aligns all three, and the
 //!   query that aligns none is a kinase (`q_pk.faa`).
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{empty_home, unique_dir, worker_log_if_unset, TempPath};
+use crate::support::rps::inflated;
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, losat, scratch, test_file, Run, TempPath};
 
 /// Letters that no query here has (NCBIstdaa O and J): scores that no extension reads.
 const UNREAD: [usize; 2] = [26, 27];
@@ -24,10 +23,6 @@ const PROGRAMS: [&str; 3] = ["rpsblast", "rpstblastn", "deltablast"];
 /// `rps_mini` is aligned with gaps; at this one an ungapped score needs NCBI's gap trigger, which
 /// no profile reaches on another's letters.
 const EVALUE: &str = "1e-6";
-
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// The base name of the database that `program` searches.
 fn base_name(program: &str) -> &'static str {
@@ -42,7 +37,7 @@ fn base_name(program: &str) -> &'static str {
 fn file(program: &str, extension: &str) -> Vec<u8> {
     let name = format!("{}.{extension}", base_name(program));
     if program == "deltablast" {
-        return std::fs::read(root().join("tests/db_search/delta").join(name)).unwrap();
+        return std::fs::read(test_file("db_search/delta").join(name)).unwrap();
     }
     inflated(&name)
 }
@@ -69,7 +64,7 @@ type Cell = (usize, usize, usize, i32);
 /// A copy of `program`'s database with `cells` written over in its `.rps` file, in a directory of
 /// its own.
 fn database(program: &str, name: &str, cells: &[Cell]) -> (TempPath, PathBuf) {
-    let dir = unique_dir(&format!("rps_score_check_{program}_{name}"));
+    let dir = scratch(&format!("rps_score_check_{program}_{name}"));
     let base = dir.join(base_name(program));
     let mut extensions = vec!["aux", "freq", "loo", "phr", "pin", "psq", "rps"];
     if program == "deltablast" {
@@ -171,30 +166,21 @@ fn fasta(program: &str, profiles: &[Vec<u8>], which: &[usize]) -> String {
 /// Queries that do not align profile 1 of `program`'s database, as FASTA.
 fn others(program: &str) -> Vec<String> {
     if program == "deltablast" {
-        let kinase = root().join("tests/db_search/delta/q_pk.faa");
+        let kinase = test_file("db_search/delta/q_pk.faa");
         vec![std::fs::read_to_string(kinase).unwrap()]
     } else {
         vec![queries(program, &[0]), queries(program, &[2])]
     }
 }
 
-struct Run {
-    status: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
 /// `program` on the queries `fasta` against `db`.
 fn run(program: &str, db: &Path, fasta: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
     let query = db.with_file_name(format!("{program}.fa"));
     std::fs::write(&query, fasta).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    empty_home(&mut command, root());
-    let _log = worker_log_if_unset(&mut command, "rps_score_check");
+    let mut command = losat();
+    empty_home(&mut command, crate_dir());
     command
-        .current_dir(root())
-        .env_remove("BLASTDB")
-        .env_remove("BATCH_SIZE")
+        .current_dir(crate_dir())
         .envs(env.iter().copied())
         .arg(program)
         .arg("-query")
@@ -212,15 +198,14 @@ fn run(program: &str, db: &Path, fasta: &str, args: &[&str], env: &[(&str, &str)
         .args(args)
         .output()
         .expect("runs losat");
-    Run {
-        status: output.status.code(),
-        stdout: String::from_utf8(output.stdout).unwrap(),
-        stderr: String::from_utf8(output.stderr).unwrap(),
-    }
+    // The reports and the messages are UTF-8.
+    std::str::from_utf8(&output.stdout).expect("a UTF-8 report");
+    std::str::from_utf8(&output.stderr).expect("UTF-8 messages");
+    output.into()
 }
 
 fn assert_refused(run: &Run, refusal: &str, case: &str) {
-    assert_eq!(run.status, Some(1), "{case}: {}", run.stderr);
+    assert_eq!(run.code, Some(1), "{case}: {}", run.stderr);
     assert!(run.stderr.contains(refusal), "{case}: {}", run.stderr);
 }
 
@@ -272,22 +257,22 @@ fn a_profile_whose_scores_can_leave_32_bits_is_refused_where_a_search_meets_it()
         for args in arguments(program) {
             for (index, query) in others(program).iter().enumerate() {
                 let expected = run(program, &plain, query, &args, &[]);
-                assert_eq!(expected.status, Some(0), "{}", expected.stderr);
+                assert_eq!(expected.code, Some(0), "{}", expected.stderr);
                 assert!(!expected.stdout.is_empty(), "{program} {args:?} {index}");
                 for db in [&sum, &low] {
                     let unmet = run(program, db, query, &args, &[]);
                     let case = format!("{program} {args:?} other {index} {}", db.display());
-                    assert_eq!(unmet.status, Some(0), "{case}: {}", unmet.stderr);
+                    assert_eq!(unmet.code, Some(0), "{case}: {}", unmet.stderr);
                     assert_eq!(unmet.stdout, expected.stdout, "{case}");
                 }
             }
             let case = format!("{program} {args:?} own letters");
             let refused = run(program, &sum, &own, &args, &[]);
             assert_sum_refused(&refused, program, 1, &case);
-            assert_eq!(refused.stdout, "", "{case}");
+            assert_eq!(refused.text(), "", "{case}");
             let refused = run(program, &low, &own, &args, &[]);
             assert_refused(&refused, &low_refusal(program, i32::MIN), &case);
-            assert_eq!(refused.stdout, "", "{case}");
+            assert_eq!(refused.text(), "", "{case}");
         }
         // The letters of a related profile meet it too.
         if program == "deltablast" {
@@ -381,12 +366,12 @@ fn the_batches_before_the_refused_one_are_reported() {
             assert_eq!(refused.stdout, first.stdout, "{case}");
             let refused = run(program, &sum, &queries(program, &[1, 0]), &args, &single);
             assert_sum_refused(&refused, program, 1, &case);
-            assert_eq!(refused.stdout, "", "{case}");
+            assert_eq!(refused.text(), "", "{case}");
         }
         let args = ["-num_threads", "1"];
         let refused = run(program, &sum, &queries(program, &[0, 1]), &args, &[]);
         assert_sum_refused(&refused, program, 1, "one batch");
-        assert_eq!(refused.stdout, "", "one batch");
+        assert_eq!(refused.text(), "", "one batch");
     }
 }
 
@@ -406,7 +391,7 @@ fn the_rows_of_the_next_profile_that_a_traceback_reads_are_checked() {
         let (_plain_dir, plain) = database(program, "past_plain", &[]);
         lengthen_profile_0(&plain, 3);
         let expected = without(&plain, "1");
-        assert_eq!(expected.status, Some(0), "{program}: {}", expected.stderr);
+        assert_eq!(expected.code, Some(0), "{program}: {}", expected.stderr);
         assert!(!expected.stdout.is_empty(), "{program}");
         for threads in ["1", "4"] {
             for (row, read) in [(0, true), (1, true), (2, false)] {
@@ -420,9 +405,9 @@ fn the_rows_of_the_next_profile_that_a_traceback_reads_are_checked() {
                 let run = without(&db, threads);
                 if read {
                     assert_refused(&run, &low_refusal(program, i32::MIN), &case);
-                    assert_eq!(run.stdout, "", "{case}");
+                    assert_eq!(run.text(), "", "{case}");
                 } else {
-                    assert_eq!(run.status, Some(0), "{case}: {}", run.stderr);
+                    assert_eq!(run.code, Some(0), "{case}: {}", run.stderr);
                     assert_eq!(run.stdout, expected.stdout, "{case}");
                 }
             }
@@ -436,30 +421,20 @@ fn the_rows_of_the_next_profile_that_a_traceback_reads_are_checked() {
             // (rpsblast's rescale refuses such a score of the profile's own.)
             if program == "rpstblastn" {
                 let each = without(&db, threads);
-                assert_eq!(each.status, Some(0), "{case}: {}", each.stderr);
+                assert_eq!(each.code, Some(0), "{case}: {}", each.stderr);
             }
             lengthen_profile_0(&db, 3);
             let refused = without(&db, threads);
             assert_sum_refused(&refused, program, 0, &case);
-            assert_eq!(refused.stdout, "", "{case}");
+            assert_eq!(refused.text(), "", "{case}");
         }
     }
-}
-
-/// The bytes of the file `name` of `tests/db_search/rps`, which is kept as `name.gz`.
-fn inflated(name: &str) -> Vec<u8> {
-    let path = root().join(format!("tests/db_search/rps/{name}.gz"));
-    let mut bytes = Vec::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
-        .read_to_end(&mut bytes)
-        .unwrap();
-    bytes
 }
 
 /// A copy of `rps_mini3v`, three volumes of one profile each, with `edit` applied to the file
 /// `rps_mini3v.01.EXTENSION`.
 fn three_volumes(name: &str, extension: &str, edit: impl FnOnce(&mut [u8])) -> (TempPath, PathBuf) {
-    let dir = unique_dir(&format!("rps_score_check_3v_{name}"));
+    let dir = scratch(&format!("rps_score_check_3v_{name}"));
     std::fs::write(dir.join("rps_mini3v.pal"), inflated("rps_mini3v.pal")).unwrap();
     for volume in ["00", "01", "02"] {
         for kind in [
@@ -527,11 +502,11 @@ fn the_checks_of_one_volume_do_not_stand_for_another() {
                 let args = ["-num_threads", threads, "-window_size", window];
                 let case = format!("{program} {args:?}");
                 let expected = run(program, &plain, &first, &args, &[]);
-                assert_eq!(expected.status, Some(0), "{case}: {}", expected.stderr);
+                assert_eq!(expected.code, Some(0), "{case}: {}", expected.stderr);
                 assert!(!expected.stdout.is_empty(), "{case}");
                 // The first volume's profile alone is aligned.
                 let unmet = run(program, &low, &first, &args, &[]);
-                assert_eq!(unmet.status, Some(0), "{case}: {}", unmet.stderr);
+                assert_eq!(unmet.code, Some(0), "{case}: {}", unmet.stderr);
                 assert_eq!(unmet.stdout, expected.stdout, "{case}");
                 let refused = run(program, &low, &both, &args, &[]);
                 assert_refused(&refused, &low_refusal(program, i32::MIN), &case);

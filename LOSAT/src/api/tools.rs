@@ -693,6 +693,7 @@ fn makeblastdb_started(
                 env: makeblastdb::MakedbEnv::from_env(&|name| std::env::var_os(name)),
                 now: now.as_ref(),
                 platform: Platform::host(),
+                log_name: log_file(argv),
             }
         }
     };

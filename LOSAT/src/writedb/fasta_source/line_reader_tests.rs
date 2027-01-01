@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// `find_eol` is the first `\n` or `\r` (the byte-by-byte scan it replaced) for every byte at every
 /// place of buffers across the blocks of the search, and on random buffers up to a whole
@@ -19,24 +20,18 @@ fn find_eol_is_the_first_line_end() {
             }
         }
     }
-    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for round in 0..200 {
         let len = match round % 4 {
-            0 => (next() % 100) as usize,
-            1 => (next() % 1000) as usize,
-            _ => (next() % BUFFER_SIZE as u64) as usize,
+            0 => random.below(100),
+            1 => random.below(1000),
+            _ => random.below(BUFFER_SIZE),
         };
         let sparse = [8u64, 80, 4000, u64::MAX][round % 4];
         let bytes: Vec<u8> = (0..len)
-            .map(|_| match next() % sparse {
-                0 => [b'\n', b'\r'][(next() % 2) as usize],
-                _ => next() as u8 | 0x20,
+            .map(|_| match random.next() % sparse {
+                0 => random.pick(b"\n\r"),
+                _ => random.next() as u8 | 0x20,
             })
             .collect();
         for from in [0, len / 3, len / 2] {

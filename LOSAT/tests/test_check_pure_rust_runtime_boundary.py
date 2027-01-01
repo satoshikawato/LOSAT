@@ -466,5 +466,18 @@ libc = { version = "0.2", default-features = false }
         self.assertEqual(changed_evaluation.stale, [reviewed])
 
 
+class RustLiteralBlankingTests(unittest.TestCase):
+    def test_lifetimes_are_not_character_literals(self) -> None:
+        text = "fn f<'a, 'b>(x: &'a str, y: &'b [&'a u8]) { \"s\" } // c"
+        want = "fn f<'a, 'b>(x: &'a str, y: &'b [&'a u8]) { \" \" }     "
+        self.assertEqual(boundary._strip_rust_comments(text, blank_strings=True), want)
+
+    def test_a_long_unicode_escape_is_blanked_like_any_character(self) -> None:
+        text = "matches!(ch, '\\u{001c}'..='\\u{001f}')"
+        want = "matches!(ch, '        '..='        ')"
+        self.assertEqual(boundary._strip_rust_comments(text, blank_strings=True), want)
+        self.assertEqual(boundary._strip_rust_comments(text), text)
+
+
 if __name__ == "__main__":
     unittest.main()

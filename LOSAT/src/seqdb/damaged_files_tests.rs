@@ -16,11 +16,12 @@
 //! The LMDB files (`.pdb`, `.ndb`) are damaged by `corrupt_files_give_errors_not_panics`
 //! (`lmdb_read.rs`), and the index files on the `LOSAT_X_DBIDXREAD=0` path by
 //! `open_gives_the_errors_of_parse` (`x_dbidxread_tests.rs`). The form follows those tests and
-//! `damaged_files_never_panic` (`tax_sqlite.rs`); the generator is the xorshift of
-//! `isam_tests.rs`. The generator, the damage and the temporary directory are shared with
-//! `seqid_taxid_damaged_tests.rs`, the generator and the damage with the tests of the ASN.1 readers
-//! (`report/serial/asn_types/damaged_asn_tests.rs`).
+//! `damaged_files_never_panic` (`tax_sqlite.rs`); the generator is
+//! `Random::xorshift` (`utils/random_tests.rs`). The generator, the damage and the temporary
+//! directory are shared with `seqid_taxid_damaged_tests.rs`, the generator and the damage with the
+//! tests of the ASN.1 readers (`report/serial/asn_types/damaged_asn_tests.rs`).
 
+use crate::utils::random_tests::Random;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
@@ -36,8 +37,8 @@ fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db")
 }
 
-/// Marsaglia's xorshift64, as in `isam_tests.rs`.
-pub(crate) struct Rng(u64);
+/// The generator of the damage.
+pub(crate) type Rng = Random;
 
 impl Rng {
     /// A generator seeded from the bytes of `name`: the v4 and v5 fixtures have files of the
@@ -46,18 +47,7 @@ impl Rng {
         let seed = name.bytes().fold(0x5eed_0000_0000_0001u64, |seed, byte| {
             seed.rotate_left(7) ^ u64::from(byte)
         });
-        Self(seed | 1)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
+        Self::xorshift(seed | 1)
     }
 }
 

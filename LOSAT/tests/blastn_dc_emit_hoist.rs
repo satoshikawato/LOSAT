@@ -16,68 +16,34 @@
 //! This test compares the default with `=0` only and runs no NCBI BLAST+. That the `=0` bytes
 //! equal NCBI's is the business of the fixture suites.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-mod reach_support;
+use crate::support::{fasta, losat, LosatCommand, Reach, Run};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_DCEMITHOIST", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
 /// One dc-megablast search of `query` against `subject` (`-outfmt 6` on standard output) with the
-/// options `options` and the given variables as its only `LOSAT_*` variables. `LOSAT_BLASTX_WORKER_LOG` stays: a binary built
-/// with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file
-/// name as soon as a search has more than one thread, and it selects nothing. Returns `(stdout,
-/// stderr)`.
+/// options `options` and the given variables.
 fn search(
     query: &str,
     subject: &str,
     options: &[&str],
     threads: u32,
     vars: &[(&str, &str)],
-) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+) -> Run {
+    losat()
         .arg("blastn")
         .args(["-task", "dc-megablast"])
-        .arg("-query")
-        .arg(fasta(query))
-        .arg("-subject")
-        .arg(fasta(subject))
+        .query(fasta(query))
+        .subject(fasta(subject))
         .args(["-outfmt", "6"])
         .args(options)
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{query} {vars:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(vars)
+        .ok()
 }
 
-/// The `strips=` count on `[TIMING] x_dc_emit_hoist:` in `stderr`.
-fn hoist_strips(stderr: &str) -> u64 {
-    let line = stderr
-        .lines()
-        .find_map(|line| line.strip_prefix("[TIMING] x_dc_emit_hoist:"))
-        .unwrap_or_else(|| panic!("no x_dc_emit_hoist timing line in:\n{stderr}"));
-    line.split_whitespace()
-        .find_map(|field| field.strip_prefix("strips="))
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("strips= in {line}"))
+/// The `strips=` count on `[TIMING] x_dc_emit_hoist:` in the standard error of `run`.
+fn hoist_strips(run: &Run) -> u64 {
+    run.number("[TIMING] x_dc_emit_hoist:", "strips")
 }
 
 // The default and `=0` give the same report; the default scans the strips of a CSR in blocks
@@ -97,16 +63,18 @@ fn dc_megablast_csr_scan_in_blocks() {
         let at = format!("threads {threads} {vars:?}");
         let mut off_vars = vars.to_vec();
         off_vars.extend([SWITCH_OFF, ("LOSAT_TIMING", "1")]);
-        let (expected, expected_stderr) =
-            search("MG1655.fna", "AP027131.fasta", &[], threads, &off_vars);
-        assert!(!expected.is_empty(), "{at}: no hits");
-        assert_eq!(hoist_strips(&expected_stderr), 0, "{at}: =0 strips");
-        let reach = reach_support::Reach::new("dcemithoist");
+        let expected = search("MG1655.fna", "AP027131.fasta", &[], threads, &off_vars);
+        assert!(!expected.stdout.is_empty(), "{at}: no hits");
+        assert_eq!(hoist_strips(&expected), 0, "{at}: =0 strips");
+        let reach = Reach::new("dcemithoist");
         let mut on_vars = vars.to_vec();
         on_vars.extend([reach.var(), ("LOSAT_TIMING", "1")]);
-        let (report, stderr) = search("MG1655.fna", "AP027131.fasta", &[], threads, &on_vars);
-        assert!(report == expected, "{at}: default differs from =0");
-        assert!(hoist_strips(&stderr) > 0, "{at}: strips == 0");
+        let report = search("MG1655.fna", "AP027131.fasta", &[], threads, &on_vars);
+        assert!(
+            report.stdout == expected.stdout,
+            "{at}: default differs from =0"
+        );
+        assert!(hoist_strips(&report) > 0, "{at}: strips == 0");
         assert!(reach.sides("LOSAT_X_DCCSR").0, "{at}: no CSR table");
         assert!(reach.sides(stage).0, "{at}: {stage} did not run");
         let pieces = threads > 1 && !vars.contains(&("LOSAT_X_SEEDPIECE", "0"));
@@ -144,15 +112,18 @@ fn dc_megablast_chains_scan_in_blocks() {
         };
         let mut off_vars = vars.to_vec();
         off_vars.extend([SWITCH_OFF, ("LOSAT_TIMING", "1")]);
-        let (expected, expected_stderr) = run(&off_vars);
-        assert!(!expected.is_empty(), "{at}: no hits");
-        assert_eq!(hoist_strips(&expected_stderr), 0, "{at}: =0 strips");
-        let reach = reach_support::Reach::new("dcemithoist-chains");
+        let expected = run(&off_vars);
+        assert!(!expected.stdout.is_empty(), "{at}: no hits");
+        assert_eq!(hoist_strips(&expected), 0, "{at}: =0 strips");
+        let reach = Reach::new("dcemithoist-chains");
         let mut on_vars = vars.to_vec();
         on_vars.extend([reach.var(), ("LOSAT_TIMING", "1")]);
-        let (report, stderr) = run(&on_vars);
-        assert!(report == expected, "{at}: default differs from =0");
-        assert!(hoist_strips(&stderr) > 0, "{at}: strips == 0");
+        let report = run(&on_vars);
+        assert!(
+            report.stdout == expected.stdout,
+            "{at}: default differs from =0"
+        );
+        assert!(hoist_strips(&report) > 0, "{at}: strips == 0");
         assert_eq!(
             reach.sides("LOSAT_X_DCCSR"),
             (false, true),
@@ -167,7 +138,7 @@ fn dc_megablast_chains_scan_in_blocks() {
             threads > 1,
             "{at}: seed pieces"
         );
-        reports.push(report);
+        reports.push(report.stdout);
     }
     // (the second template finds more: its chains are walked)
     assert_ne!(reports[0], reports[3], "two templates");

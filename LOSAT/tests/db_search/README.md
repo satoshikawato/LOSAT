@@ -4319,6 +4319,8 @@ out of the range among them, as over `dtie` itself (`db.dlz.rpig.tie.f0`, `.f5`)
 letters back-translated) writes the same order (`db.dlz.rtpig.tie.f0`, `.f5`). dev before the item ended each with
 LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/`, `R/ad129/pigr/` and
 `R/ad130/pigr/`).
+Line LIB-DOMAIN (2026-12-31) adds `qabm.faa`, `lcl|qa`'s sequence with letters 9 to 11 in lower case, against `dpig_r23` with
+`-lcase_masking` (`db.dlz.rpig.lcm.f5`, `.f11`): the HSP of `gnl|PIG|abc` has the Seq-align's identities, 19 of 22.
 
 Review 1 of the item (B1 and S1, 2026-12-24): deltablast's domain search over an alias whose range moves its ordinal ids off
 its OIDs. `dmx2` holds `dm2`'s RPS files (`.aux .freq .loo .obsr .rps .wcounts`, the same bytes) under the sequence ids

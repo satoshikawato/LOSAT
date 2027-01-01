@@ -205,8 +205,6 @@ fn row(
     crate::report::pairwise::PairwiseHit::from(crate::common::Hit {
         identity: 100.0,
         length: s_end + 1 - s_start,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: s_end + 1 - s_start,
         s_start,
@@ -214,7 +212,6 @@ fn row(
         e_value: 1e-10,
         bit_score: 50.0,
         num_ident: s_end + 1 - s_start,
-        query_frame: 0,
         query_length: 400,
         q_idx,
         s_idx,
@@ -224,8 +221,8 @@ fn row(
         sort_subject_offset: s_start - 1,
         sort_subject_end: s_end,
         has_sort_offsets: true,
-        gap_info: None,
         num_positives: s_end + 1 - s_start,
+        ..crate::common::Hit::blank()
     })
 }
 

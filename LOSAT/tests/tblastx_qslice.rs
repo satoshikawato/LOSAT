@@ -2,8 +2,8 @@
 //! `src/algorithm/tblastx/x_tbx_qslice.rs`, module doc) on whole searches.
 //!
 //! The switch is a value switch of the strict set (`src/utils/xswitch.rs`): on unless it is `0`;
-//! its number is the most letters of a slice (`1` gives the built-in). It acts on x86-64 only (on
-//! other targets every search runs the unsliced scan).
+//! its number is the most letters of a slice (`1` gives the built-in). It acts on x86-64 and
+//! aarch64 (on other targets every search runs the unsliced scan).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-516
 //! NCBI scans each subject range once with the whole query's table; the path scans it once per
@@ -42,7 +42,7 @@ fn sliced_units_give_the_same_report() {
             &[SLICES, PREFETCH][..],
             &[][..],
         ] {
-            // `=4096` cuts each group on x86-64; the default cuts nothing on this input.
+            // `=4096` cuts each group on x86-64 and aarch64; the default cuts nothing on this input.
             let reach = Reach::new("slices");
             let mut arm: Vec<(&str, &str)> = switches.to_vec();
             arm.push(reach.var());
@@ -51,7 +51,8 @@ fn sliced_units_give_the_same_report() {
             let sides = reach.sides("LOSAT_X_TBXQSLICE");
             assert_eq!(
                 sides.0,
-                cfg!(target_arch = "x86_64") && switches.contains(&SLICES),
+                cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
+                    && switches.contains(&SLICES),
                 "threads {threads} {switches:?}: sides {sides:?}"
             );
         }

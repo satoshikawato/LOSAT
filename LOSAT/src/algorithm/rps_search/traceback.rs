@@ -223,8 +223,9 @@ pub(super) fn swap_roles(hsp_list: &mut BlastpHspList, query_length: impl Fn(i32
 /// `nident`, `pident` and `mismatch`), so the HSPs of a run whose writer prints the HSP's count
 /// (outfmt 0, the default outfmt 6 and 7) take these; a tabular report with a field list counts on
 /// its rows and keeps the traceback's count, by which NCBI reads the subject for `nident` alone
-/// (`blastp::tabular::needs_rows`, `rps_hooks::rps_search`). The roles are swapped already
-/// (`swap_roles`: query offsets on the user query, subject offsets on the profile).
+/// (`blastp::tabular::needs_rows`, `rps_hooks::rps_search`). The traceback's count stays with the
+/// HSP for its Seq-align's `num_ident` (`BlastpHsp::replace_num_ident`). The roles are
+/// swapped already (`swap_roles`: query offsets on the user query, subject offsets on the profile).
 /// An HSP that the engine handed back uncounted (`BlastpHsp::engine_uncounted`: a list that the
 /// redo hands back raw) keeps its counts of 0: the reports' recount counts its identities and
 /// positives on the letters and its Seq-align keeps 0
@@ -274,7 +275,9 @@ pub(super) fn formatter_identities<'l>(
                 }
             }
             hsp.mismatch += hsp.num_ident as i64 - num_ident as i64;
-            hsp.num_ident = num_ident;
+            if hsp.num_ident != num_ident {
+                hsp.replace_num_ident(num_ident);
+            }
             hsp.identity = if hsp.length > 0 {
                 (num_ident as f64 * 100.0) / (hsp.length as f64)
             } else {

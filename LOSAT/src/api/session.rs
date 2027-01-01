@@ -54,7 +54,8 @@
 //! creation time, the size and the time of the last write; on WASI the size and the time of the
 //! last write, where the host gives one. Not seen are:
 //!
-//! - a file rewritten while a call runs, as `run` does not see it (the next call does);
+//! - a file rewritten while a call runs, as `run` does not see it (the next call does; but a running
+//!   call of rpsblast or rpstblastn can read profile files that have changed);
 //! - a file rewritten so that all of these stay the same: a write of the same size in the same
 //!   tick of the file system's clock as the one before; on Windows and WASI also one that sets the
 //!   old times again.
@@ -72,11 +73,11 @@
 //! The next call then opens the database again. So it does after a call that panics, which drops
 //! the database that its search was reading (`HeldDatabase::open` took it out of its slot).
 //!
-//! While the system refuses a file, one call can differ from `run`: with `-taxids`, `-taxidlist` or
-//! their `-negative_` forms, and without `-no_taxid_expansion`, each call reads
-//! `taxonomy4blast.sqlite3` for the taxids below those given. Where that file cannot be opened the
-//! call has `run`'s warning, but it searches the open database with the list of the opening; `run`
-//! then has no list and searches the whole database.
+//! The list of the database arguments (`-seqidlist`, `-taxids` and their siblings) and
+//! `taxonomy4blast.sqlite3`, which gives the taxids below those given, are read once per opening
+//! (`common::held_database::HeldDatabase::list`). So where the system refuses one of these files
+//! and the file itself is as it was (no descriptor left), a call searches the open database with
+//! the list of the opening, while `run` fails or warns at that moment.
 //!
 //! # What is fixed at the opening
 //!
@@ -205,8 +206,9 @@ impl InputRecords {
 /// A call that finds the database changed on disk since it was opened (rebuilt, moved away, a
 /// volume or an alias file added, an id list edited) opens it again, so its result, or its error,
 /// is that of a search made at that moment. A file rewritten while a call reads it is not seen
-/// before the next call. A call that fails leaves the session usable; where the system refused to
-/// open or to read a file of the database, the next call opens the database again.
+/// before the next call (but a running call of rpsblast or rpstblastn can read profile files that
+/// have changed). A call that fails leaves the session usable; where the system refused to open or
+/// to read a file of the database, the next call opens the database again.
 ///
 /// A relative name of the database stays the one of the opening's working directory. A relative
 /// directory in `BLASTDB` follows the working directory of the process, so after a change of
@@ -384,3 +386,7 @@ mod tests;
 #[cfg(test)]
 #[path = "session_change_tests.rs"]
 mod change_tests;
+
+#[cfg(test)]
+#[path = "profile_files_tests.rs"]
+pub(super) mod profile_files_tests;

@@ -250,7 +250,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   them), and the `losat-gates` skill uses the same
   checkers.
 - `db_search_fixtures.py check --library` (`examples/library_command_line`, the library API): `library-skip` for the
-  rows of rpsblast and rpstblastn, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
+  rows of deltablast, those of `-help`, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
   `-in_pssm`, those with the alignment's master options and no `-in_msa`, those with `-export_search_strategy`, those
   with a standard-input query, and those with `cwd=` or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC): the API's contract
   (`LOSAT/src/api/mod.rs:78-86`) names what a call reads of its process, and these formatter settings are not among

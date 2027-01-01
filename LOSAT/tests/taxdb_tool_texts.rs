@@ -24,11 +24,12 @@
 use std::path::Path;
 use std::process::Stdio;
 
+use crate::support::reports::merged_in_file;
+#[cfg(target_os = "linux")]
+use crate::support::reports::merged_on_pipe;
+use crate::support::reports::short_btd::{expected_short_btd, SHORT_BTD};
 use crate::support::temp::empty_home;
 use crate::support::{fixture, losat, scratch, test_file};
-
-mod short_btd_support;
-use short_btd_support::expected_short_btd;
 
 /// The cases: name (`<case>.<variant>`), taxonomy database (under `tests/seqdb/taxdb`), program,
 /// words, and whether the run writes its diagnostics to a `-logfile` file.
@@ -211,22 +212,17 @@ const REFUSED: &[(&str, &[&str])] = &[
 /// database `taxdb`, standard output and standard error into one file of `dir`: that file's
 /// bytes and the exit status. No LOSAT, NCBI or BLAST variable, no registry file.
 fn merged(dir: &Path, taxdb: &str, program: &str, words: &[&str]) -> (Vec<u8>, i32) {
-    let path = dir.join("merged");
-    let file = std::fs::File::create(&path).unwrap();
     let mut command = losat();
     empty_home(&mut command, dir);
-    let status = command
+    command
         .current_dir(test_file("db_search/t5b"))
         .arg(program)
         .args(words)
         .stdin(Stdio::null())
-        .stdout(Stdio::from(file.try_clone().unwrap()))
-        .stderr(Stdio::from(file))
         .env("BLASTDB", format!("../../seqdb/taxdb/{taxdb}"))
-        .env("NCBI_CONFIG_PATH", dir)
-        .status()
-        .expect("run LOSAT CLI");
-    (std::fs::read(&path).unwrap(), status.code().unwrap())
+        .env("NCBI_CONFIG_PATH", dir);
+    let (status, bytes) = merged_in_file(&mut command, &dir.join("merged"));
+    (bytes, status.unwrap())
 }
 
 fn frozen(name: &str) -> Vec<u8> {
@@ -238,7 +234,7 @@ fn frozen(name: &str) -> Vec<u8> {
 #[test]
 fn one_warning_stands_where_the_first_post_of_a_short_btd_does() {
     let post = |prefix: &str| format!("Error: {prefix}Error: Offset error at end of taxdb file.\n");
-    let warning = |prefix: &str| format!("Warning: {prefix}{}: x\n", short_btd_support::SHORT_BTD);
+    let warning = |prefix: &str| format!("Warning: {prefix}{SHORT_BTD}: x\n");
     let p = "[blastp] ";
     let ncbi = format!("a{}b\n{}c", post(p), post(p));
     let same = |losat: &str, ncbi: &str| {
@@ -663,7 +659,6 @@ fn piped(
     program: &str,
     words: &[&str],
 ) -> (Vec<u8>, Vec<u8>, i32) {
-    use std::io::Read;
     let mode = name.split('.').next().unwrap();
     let mut command = losat();
     // Runs with closed standard streams: no log of a diagnostic build either.
@@ -678,17 +673,9 @@ fn piped(
         .env("NCBI_CONFIG_PATH", dir);
     match mode {
         "pipe" => {
-            let (mut reader, writer) = std::io::pipe().unwrap();
-            command
-                .args(["-out", "/dev/stdout"])
-                .stdout(writer.try_clone().unwrap())
-                .stderr(writer);
-            let mut child = command.spawn().expect("run LOSAT CLI");
-            // The command holds the pipe's writing ends: without them the read ends with the run.
-            drop(command);
-            let mut bytes = Vec::new();
-            reader.read_to_end(&mut bytes).unwrap();
-            (bytes, Vec::new(), child.wait().unwrap().code().unwrap())
+            command.args(["-out", "/dev/stdout"]);
+            let (status, bytes) = merged_on_pipe(command);
+            (bytes, Vec::new(), status.unwrap())
         }
         "closed" => {
             let output = command

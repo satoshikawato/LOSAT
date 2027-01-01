@@ -11,9 +11,8 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::support::dbcmd::{self, frozen, run_dir, TestDir};
-
-mod short_btd_support;
-use short_btd_support::expected_short_btd;
+use crate::support::reports::merged_in_file;
+use crate::support::reports::short_btd::expected_short_btd;
 
 /// One run of `losat blastdbcmd words...` in `cwd`: stdout, stderr, exit status. `BLASTDB` is
 /// `blastdb` (a directory of `tests/blastdbcmd`) or unset; no registry file (`NCBI_CONFIG_PATH`
@@ -340,16 +339,14 @@ fn list_lines_and_alias_warnings_keep_ncbi_s_order_in_one_file() {
         TestDir::new("blastdbcmd-merged_out"),
     );
     let path = out.join("merged.txt");
-    let file = fs::File::create(&path).unwrap();
     let words = ["-list", "j/aff", "-list_outfmt", "%f %t %n"];
-    let status = blastdbcmd_command(&words, &run_dir(), None, &config, None)
-        .stdout(file.try_clone().unwrap())
-        .stderr(file)
-        .status()
-        .unwrap();
-    assert_eq!(status.code(), Some(0), "AF01 merged: exit status");
+    let (status, merged) = merged_in_file(
+        &mut blastdbcmd_command(&words, &run_dir(), None, &config, None),
+        &path,
+    );
+    assert_eq!(status, Some(0), "AF01 merged: exit status");
     assert_eq!(
-        String::from_utf8_lossy(&fs::read(&path).unwrap()),
+        String::from_utf8_lossy(&merged),
         String::from_utf8_lossy(&expected("AF01.merged")),
         "AF01 merged"
     );

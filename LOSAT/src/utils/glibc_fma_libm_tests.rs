@@ -1,5 +1,6 @@
 use super::variants as v;
 use super::{exp, ln, log10, pow};
+use crate::utils::random_tests::Random;
 
 /// (function, x, y, result) as bits, function 0 `exp`, 1 `ln`, 2 `log10`, 3 `pow`: arguments
 /// where glibc 2.35 and 2.39 on x86-64 with FMA give `result` and glibc with its FMA variants
@@ -115,58 +116,51 @@ fn every_target_writes_glibcs_fma_bits_where_other_libms_differ() {
     }
 }
 
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn unif(&mut self, a: f64, b: f64) -> f64 {
-        a + (b - a) * ((self.next() >> 11) as f64 / (1u64 << 53) as f64)
-    }
+/// A number from `a` towards `b` (`Random::unit` of the way).
+fn unif(r: &mut Random, a: f64, b: f64) -> f64 {
+    a + (b - a) * r.unit()
 }
 
 /// Arguments of every range the functions treat apart: (function, x, y).
 /// 2^-4 to 2^-53: the distance from 1 of an argument of `log`'s interval near 1.
-fn near_one(r: &mut Rng) -> f64 {
+fn near_one(r: &mut Random) -> f64 {
     2f64.powi(-4 - (r.next() % 50) as i32)
 }
 
 fn arguments(n: usize) -> Vec<(u8, f64, f64)> {
-    let mut r = Rng(12345);
+    let mut r = Random::splitmix(12345);
     let mut out = Vec::new();
     for _ in 0..n {
         let any = f64::from_bits(r.next());
         out.extend([
-            (0, r.unif(-1.0, 1.0), 0.0),
-            (0, r.unif(-60.0, 0.0), 0.0),
-            (0, r.unif(-745.2, 709.8), 0.0),
-            (0, r.unif(-745.2, -708.0), 0.0),
+            (0, unif(&mut r, -1.0, 1.0), 0.0),
+            (0, unif(&mut r, -60.0, 0.0), 0.0),
+            (0, unif(&mut r, -745.2, 709.8), 0.0),
+            (0, unif(&mut r, -745.2, -708.0), 0.0),
             (0, any, 0.0),
-            (0, r.unif(-1.0, 1.0) * 1e-17, 0.0),
-            (1, r.unif(0.5, 2.0), 0.0),
-            (1, r.unif(0.937, 1.0647), 0.0),
-            (1, 1.0 + r.unif(-1.0, 1.0) * near_one(&mut r), 0.0),
-            (1, r.unif(1.0, 1e7), 0.0),
+            (0, unif(&mut r, -1.0, 1.0) * 1e-17, 0.0),
+            (1, unif(&mut r, 0.5, 2.0), 0.0),
+            (1, unif(&mut r, 0.937, 1.0647), 0.0),
+            (1, 1.0 + unif(&mut r, -1.0, 1.0) * near_one(&mut r), 0.0),
+            (1, unif(&mut r, 1.0, 1e7), 0.0),
             (1, f64::from_bits(r.next() >> 1), 0.0),
             (1, f64::from_bits(r.next() >> 12), 0.0),
             (1, any, 0.0),
             (2, f64::from_bits(r.next() >> 1), 0.0),
             (2, any, 0.0),
-            (3, r.unif(0.0, 10.0), r.unif(-5.0, 5.0)),
+            (3, unif(&mut r, 0.0, 10.0), unif(&mut r, -5.0, 5.0)),
             (3, 10.0, ((r.next() % 700) as i32 - 400) as f64),
-            (3, r.unif(0.999, 1.001), r.unif(-1e6, 1e6)),
-            (3, -r.unif(0.0, 3.0), ((r.next() % 200) as i64 - 100) as f64),
-            (3, f64::from_bits(r.next() >> 1), r.unif(-2.0, 2.0)),
-            (3, f64::from_bits(r.next() >> 12), r.unif(-1.0, 1.0)),
+            (3, unif(&mut r, 0.999, 1.001), unif(&mut r, -1e6, 1e6)),
+            (
+                3,
+                -unif(&mut r, 0.0, 3.0),
+                ((r.next() % 200) as i64 - 100) as f64,
+            ),
+            (3, f64::from_bits(r.next() >> 1), unif(&mut r, -2.0, 2.0)),
+            (3, f64::from_bits(r.next() >> 12), unif(&mut r, -1.0, 1.0)),
             (3, any, f64::from_bits(r.next())),
-            (3, r.unif(1.5, 3.0), r.unif(900.0, 1900.0)),
-            (3, r.unif(0.1, 0.9), r.unif(300.0, 800.0)),
+            (3, unif(&mut r, 1.5, 3.0), unif(&mut r, 900.0, 1900.0)),
+            (3, unif(&mut r, 0.1, 0.9), unif(&mut r, 300.0, 800.0)),
         ]);
     }
     let special = [
@@ -220,25 +214,25 @@ fn the_emulated_fma_way_gives_the_fused_way_bits() {
 
 #[test]
 fn the_emulated_fma_rounds_once() {
-    let mut r = Rng(99);
+    let mut r = Random::splitmix(99);
     for i in 0..1_000_000 {
         let ea = (r.next() % 120) as i32 - 60;
         let eb = (r.next() % 120) as i32 - 60;
-        let sign = |r: &mut Rng| if r.next() & 1 == 0 { 1.0 } else { -1.0 };
-        let a = r.unif(1.0, 2.0) * 2f64.powi(ea) * sign(&mut r);
-        let b = r.unif(1.0, 2.0) * 2f64.powi(eb) * sign(&mut r);
+        let sign = |r: &mut Random| if r.next() & 1 == 0 { 1.0 } else { -1.0 };
+        let a = unif(&mut r, 1.0, 2.0) * 2f64.powi(ea) * sign(&mut r);
+        let b = unif(&mut r, 1.0, 2.0) * 2f64.powi(eb) * sign(&mut r);
         let ph = a * b;
         let c = match i % 5 {
             0 => -ph,
-            1 => -ph + r.unif(-1.0, 1.0) * ph.abs() * 2f64.powi(-((r.next() % 60) as i32)),
-            2 => r.unif(-4.0, 4.0) * 2f64.powi(ea + eb + (r.next() % 140) as i32 - 70),
+            1 => -ph + unif(&mut r, -1.0, 1.0) * ph.abs() * 2f64.powi(-((r.next() % 60) as i32)),
+            2 => unif(&mut r, -4.0, 4.0) * 2f64.powi(ea + eb + (r.next() % 140) as i32 - 70),
             3 => {
                 // ph + c on a midpoint of the sum's precision
-                let s = ph * r.unif(1.0, 3.0);
+                let s = ph * unif(&mut r, 1.0, 3.0);
                 let u = f64::from_bits(s.to_bits() + 1) - s;
                 s - ph + u * 0.5
             }
-            _ => a.mul_add(b, -ph) * r.unif(-3.0, 3.0) - ph * 0.5,
+            _ => a.mul_add(b, -ph) * unif(&mut r, -3.0, 3.0) - ph * 0.5,
         };
         let want = bits(a.mul_add(b, c));
         assert_eq!(

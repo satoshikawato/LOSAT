@@ -11,11 +11,9 @@ fn prelim(query: u32, qs: i32, qe: i32, score: i32) -> BlastpPreliminaryHsp {
         gapped_subject_start: 5,
         raw_score: score,
         query_context: query as i32,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 1000,
         q_idx: query,
-        s_idx: 0,
+        ..BlastpPreliminaryHsp::blank()
     }
 }
 

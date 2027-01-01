@@ -14,7 +14,6 @@ fn hsp(
         identity: 100.0 * idents as f64 / length as f64,
         length,
         mismatch: (length - idents) as i64,
-        gapopen: 0,
         q_start: query.0,
         q_end: query.1,
         s_start: 1,
@@ -23,17 +22,11 @@ fn hsp(
         bit_score: bits,
         num_ident: idents,
         query_frame: 1,
-        query_length: 0,
         q_idx: ids.0,
         s_idx: ids.1,
         raw_score: 25,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
         num_positives: idents,
+        ..Hit::blank()
     })
 }
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastp::gapalign::GapAlignScratch;
+use crate::utils::random_tests::Random;
 
 // No NCBI counterpart: the CPU checks of the tests' rows.
 /// Whether the CPU runs `rows` (the checks `x_rows` makes).
@@ -57,20 +58,6 @@ fn restricted_fast(
             narrow,
             band,
         )
-    }
-}
-
-/// xorshift64*: a fixed generator, so every failure can be replayed.
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
     }
 }
 
@@ -227,7 +214,7 @@ fn check(
 
 /// A random protein over `alphabet` letters (codes 1..=alphabet), with a few gap letters (0)
 /// and stop letters (25) when `odd` is set.
-fn random_seq(rng: &mut Rng, len: usize, alphabet: u64, odd: bool) -> Vec<u8> {
+fn random_seq(rng: &mut Random, len: usize, alphabet: u64, odd: bool) -> Vec<u8> {
     (0..len)
         .map(|_| {
             if odd && rng.below(50) == 0 {
@@ -241,7 +228,7 @@ fn random_seq(rng: &mut Rng, len: usize, alphabet: u64, odd: bool) -> Vec<u8> {
 
 /// `src` with substitutions and insertions / deletions, so that the alignment runs long and
 /// uses gaps.
-fn mutate(rng: &mut Rng, src: &[u8], rate: u64) -> Vec<u8> {
+fn mutate(rng: &mut Random, src: &[u8], rate: u64) -> Vec<u8> {
     let mut out = Vec::with_capacity(src.len() + 16);
     for &c in src {
         match rng.below(100) {
@@ -531,7 +518,7 @@ fn x_bpgap16_falls_back_past_the_16_bit_bound() {
     )
 )]
 fn x_bpgap16_matches_at_the_edges_of_its_costs() {
-    let mut rng = Rng(0x0BAD_5EED_1616_0001);
+    let mut rng = Random::xorshift_star(0x0BAD_5EED_1616_0001);
     let mut scratch = GapAlignScratch::new();
     let (mut taken, mut declined) = (0, 0);
     for round in 0..240 {
@@ -594,7 +581,7 @@ fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
     if !cpu_has_w128() {
         return;
     }
-    let mut rng = Rng(0x1281_2812_8128_1281);
+    let mut rng = Random::xorshift_star(0x1281_2812_8128_1281);
     let mut scratch = GapAlignScratch::new();
     let gaps = [
         (11, 1),
@@ -727,8 +714,8 @@ fn x_bpgap128_layer_operations_match_their_definitions() {
     if !cpu_has_w128() {
         return;
     }
-    let mut rng = Rng(0x5EED_0128_0128_5EED);
-    let lane = |rng: &mut Rng| -> i16 {
+    let mut rng = Random::xorshift_star(0x5EED_0128_0128_5EED);
+    let lane = |rng: &mut Random| -> i16 {
         match rng.below(4) {
             0 => [i16::MIN, i16::MIN + 1, -1, 0, 1, i16::MAX - 1, i16::MAX][rng.below(7) as usize],
             _ => rng.next() as i16,
@@ -781,7 +768,7 @@ fn x_bpgap128_layer_operations_match_their_definitions() {
 
 #[test]
 fn x_bpgap_matches_reference_on_random_problems() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift_star(0x9E37_79B9_7F4A_7C15);
     let mut scratch = GapAlignScratch::new();
     let gaps = [
         (11, 1),
@@ -811,7 +798,7 @@ fn x_bpgap_matches_reference_on_random_problems() {
 #[test]
 fn x_bpgap_matches_reference_on_related_sequences() {
     // Long alignments: wide bands, many rows where a gap opens, scores past 255.
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift_star(0xD1B5_4A32_D192_ED03);
     let mut scratch = GapAlignScratch::new();
     for round in 0..400 {
         let len = 20 + rng.below(if round % 10 == 0 { 3000 } else { 400 }) as usize;
@@ -833,7 +820,7 @@ fn x_bpgap_matches_reference_on_related_sequences() {
 fn x_bpgap_matches_reference_on_ties_and_drop_boundaries() {
     // Two letters with scores that tie often; every X-drop from 0 to 40 meets cells exactly
     // at `best_score - x_dropoff` and best scores reached again later in a row.
-    let mut rng = Rng(0x1234_5678_9ABC_DEF1);
+    let mut rng = Random::xorshift_star(0x1234_5678_9ABC_DEF1);
     let mut scratch = GapAlignScratch::new();
     for x in 0..=40 {
         for _ in 0..40 {
@@ -863,7 +850,7 @@ fn x_bpgap_matches_reference_on_ties_and_drop_boundaries() {
 fn x_bpgap_matches_reference_at_the_ends() {
     // Lengths 1-3, seeds at both ends (sentinels read past the window), subject windows that
     // start inside the subject (the reverse call's `subject_base`), and the gap letter.
-    let mut rng = Rng(0x0F0F_1E1E_2D2D_3C3C);
+    let mut rng = Random::xorshift_star(0x0F0F_1E1E_2D2D_3C3C);
     let mut scratch = GapAlignScratch::new();
     for ql in 1..=4usize {
         for sl in 1..=4usize {
@@ -949,7 +936,7 @@ fn x_bpgap_matches_reference_at_the_ends() {
 fn x_bpgap_reused_scratch_matches_fresh_scratch() {
     // One scratch over problems of very different sizes (stale cells from a longer problem
     // must not leak into a shorter one) against a fresh scratch per problem.
-    let mut rng = Rng(0xAAAA_5555_3333_CCCC);
+    let mut rng = Random::xorshift_star(0xAAAA_5555_3333_CCCC);
     let mut shared = GapAlignScratch::new();
     for round in 0..300 {
         let len = [5usize, 2000, 30, 700, 1][round % 5] + rng.below(20) as usize;
@@ -971,7 +958,7 @@ fn x_bpgap_reused_scratch_matches_fresh_scratch() {
 fn x_bpgapband_reused_scratch_matches_reference() {
     // LOSAT_X_BPGAPBAND: one scratch whose arrays long bands grow, then reused by short bands,
     // by long subjects that an unrelated query leaves after a few cells, and by other costs.
-    let mut rng = Rng(0x0BAD_5EED_1234_4321);
+    let mut rng = Random::xorshift_star(0x0BAD_5EED_1234_4321);
     let mut scratch = GapAlignScratch::new();
     let mut shared = XRestrictedScratch::new();
     let kernels = kernels();
@@ -1033,7 +1020,7 @@ fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
     // they hold the subject's letters); a related pair of 3,000 letters grows them to its
     // band. Both give the reference's result, with every kernel of this machine (the 128-bit
     // rows of LOSAT_X_BPGAP128 use the sixteen-bit arrays only).
-    let mut rng = Rng(0x5E_ED0F_BA4D_0001);
+    let mut rng = Random::xorshift_star(0x5E_ED0F_BA4D_0001);
     let mut scratch = GapAlignScratch::new();
     let m = MATRICES[0];
     let q = random_seq(&mut rng, 300, 20, false);
@@ -1096,7 +1083,7 @@ fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
 #[test]
 fn x_bpgap_column_letters_are_the_reference_reads() {
     // Every window position, including bases and lengths that reach past the subject.
-    let mut rng = Rng(0x7777_1111_2222_9999);
+    let mut rng = Random::xorshift_star(0x7777_1111_2222_9999);
     // Room for `2 + TAIL` past the letters (`band_col`).
     let mut col = vec![0u8; 200 + 2 + TAIL];
     for _ in 0..4000 {
@@ -1194,7 +1181,7 @@ fn x_bpgap_leaves_unusual_problems_to_the_reference() {
 #[test]
 #[ignore]
 fn x_bpgap_time_kernels() {
-    let mut rng = Rng(0x5151_7272_9393_B4B4);
+    let mut rng = Random::xorshift_star(0x5151_7272_9393_B4B4);
     let mut problems = Vec::new();
     for _ in 0..4000 {
         let (ql, sl) = (100 + rng.below(500) as usize, 100 + rng.below(500) as usize);

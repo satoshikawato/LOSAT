@@ -1,21 +1,9 @@
 use super::*;
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// A residue code: mostly 1..=24, sometimes the stop codon 25, a code 26..=31, or (with
 /// `zero`) an inner 0.
-fn code(rng: &mut Rng, zero: bool) -> u8 {
+fn code(rng: &mut Random, zero: bool) -> u8 {
     match rng.below(40) {
         0 => 25,
         1 => 26 + rng.below(6) as u8,
@@ -27,7 +15,7 @@ fn code(rng: &mut Rng, zero: bool) -> u8 {
 /// A six-frame query buffer as `query_setup.rs` lays it out: `[0, frame, 0, frame, .., 0]`,
 /// frames of 1 letter and more, some copied from `subject` with substitutions so that walks
 /// run long.
-fn query_buffer(rng: &mut Rng, subject: &[u8]) -> Vec<u8> {
+fn query_buffer(rng: &mut Random, subject: &[u8]) -> Vec<u8> {
     let mut buffer = vec![0u8];
     for _ in 0..6 {
         let most = if rng.below(4) == 0 { 3 } else { 90 };
@@ -107,7 +95,7 @@ fn two_hit_of_other_matrices_is_the_reference() {
 
 /// The path with the word size `W` against `extend_two_hit` with the same word size.
 fn two_hit_is_the_reference_with<const W: usize>(matrix: ScoringMatrix) {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ matrix as u64 ^ ((W as u64) << 40));
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15 ^ matrix as u64 ^ ((W as u64) << 40));
     let mut compared = 0u64;
     for round in 0..400 {
         let slen = rng.below(if round % 8 == 0 { 4 } else { 120 }) as usize;

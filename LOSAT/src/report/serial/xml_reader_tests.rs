@@ -3,6 +3,7 @@
 
 use super::asn_text_reader::{AsnSource, SliceSource, StreamSource};
 use super::xml_reader::{member, optional, utf8_of, Member, XmlError, XmlReader};
+use crate::utils::random_tests::Random;
 
 const OUTER: [Member; 3] = [member("name"), optional("number"), member("inner")];
 const INNER: [Member; 2] = [optional("real"), member("big")];
@@ -294,13 +295,8 @@ fn character_data_in_runs_is_read_as_one_character_at_a_time() {
         b"<![CDATA[x]y]]z]]]>",
         b"<![CDATA[\r\0\xe9&amp;<a>\n]]>",
     ];
-    let mut seed = 0x2545_f491_4f6c_dd1du64;
-    let mut next = move |bound: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed % bound
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = move |bound: u64| random.below(bound);
     for round in 0..400 {
         let mut text = Vec::new();
         for _ in 0..next(60) {

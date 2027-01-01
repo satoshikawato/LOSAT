@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn fasta_letters_follow_ncbis_one_step_mask_iterator() {
@@ -72,13 +73,8 @@ fn fasta_letters_masked_by_line_equal_the_per_letter_walk() {
     // Lengths around the line and the 64 KiB block, and mask lists sorted, overlapping,
     // unsorted, empty, past the end, inverted and at u32::MAX: the lines masked in place give
     // the bytes of the per-letter walk.
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = |bound: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % bound
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = |bound: u64| random.below(bound);
     for length in [0usize, 1, 59, 60, 61, 119, 120, 121, 1093, 66_000, 70_001] {
         let iupac: Vec<u8> = (0..length).map(|_| b"ACGTN"[next(5) as usize]).collect();
         for case in 0..12 {

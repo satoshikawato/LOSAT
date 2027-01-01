@@ -218,6 +218,7 @@ impl NaInputs<'_> {
             (s_off as isize - q_off as isize) as i32,
             (s_off + self.diag_offset as usize) as i32,
             HitWrites::of(word_end, ungapped.as_ref(), cutoff, self.diag_offset),
+            ungapped.map_or(0, |ungapped| ungapped.length),
             self.diag_hash_window,
         );
     }

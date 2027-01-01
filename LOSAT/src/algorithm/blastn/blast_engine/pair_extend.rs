@@ -288,6 +288,7 @@ impl RejectedHit<'_> {
             (self.s_off as isize - self.q_off as isize) as i32,
             (self.s_off + diag_offset as usize) as i32,
             HitWrites::of(s_end, Some(&ungapped), self.cutoff_score, diag_offset),
+            ungapped.length,
             diag_hash_window,
         );
     }

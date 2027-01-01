@@ -884,6 +884,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
             // Hash-based diagonals persist across chunks; only clear on offset overflow.
             hit_level_array.clear();
             hit_len_array.clear();
+            // No NCBI counterpart (`diag_spec.rs`).
+            diag_hash.spec_chunk_begin(s_len);
         }
 
         if s_len < batch.effective_word_size && !scans_past(subject_seq_ranges, s_len) {

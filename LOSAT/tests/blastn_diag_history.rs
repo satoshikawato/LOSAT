@@ -313,8 +313,8 @@ const TINY: &str = "GCTTAACGGATCCATTGCAGTCAAGGTACCTTGACGATCA";
 
 /// A first sequence without a hit before the two dense ones: the first sequence, whose history is
 /// known, leaves no cell, so the second starts from empty chains and is checked like any other.
-/// Both dense ones have other decisions than one thread's. (Dev bc7b0f199c fails: 3,882 ungapped extensions at two
-/// threads, 3,884 at one.)
+/// Both dense ones have other decisions than one thread's. (Dev bc7b0f199c fails: 3,882 ungapped
+/// extensions at two threads, 3,884 at one.)
 #[test]
 fn megablast_db_after_a_tiny_first_sequence_matches_one_thread() {
     let dense = dense_sequences();

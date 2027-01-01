@@ -1602,7 +1602,7 @@ fn run_participants(
 /// their buckets, `take_over_live`), and the tables are not copied.
 fn rebuild(
     scratch: &mut PartScratch,
-    hash: &DiagHashTable,
+    hash: &mut DiagHashTable,
     parts: usize,
     latest: Option<super::latest::Start>,
 ) {
@@ -1623,7 +1623,7 @@ fn rebuild(
         t.window = hash.window;
         t.max_level.clone_from(&hash.max_level);
         t.x_last.clone_from(&hash.x_last);
-        t.x_begin_part(hash);
+        t.x_begin_part(hash, p, parts);
         #[cfg(debug_assertions)]
         {
             t.x_last_fresh = hash.x_last_fresh;
@@ -1988,8 +1988,8 @@ fn merge(
         return;
     }
     if hash.is_spec() {
-        for (p, st) in states.iter().enumerate() {
-            hash.x_end_part(&st.hash, |bucket| bucket % parts == p);
+        for (p, st) in states.iter_mut().enumerate() {
+            hash.x_end_part(&mut st.hash);
             let bounds = hash.max_level.iter_mut().zip(&st.hash.max_level);
             for (bound, &of_part) in bounds.skip(p).step_by(parts) {
                 *bound = of_part;

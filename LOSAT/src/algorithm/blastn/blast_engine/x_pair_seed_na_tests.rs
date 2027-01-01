@@ -514,6 +514,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 }
                 if !history {
                     h.begin_spec();
+                    // (With room for the notes of all its hits, however many partitions share it.)
+                    h.spec_chunk_begin(1 << 30);
                 }
                 h
             };

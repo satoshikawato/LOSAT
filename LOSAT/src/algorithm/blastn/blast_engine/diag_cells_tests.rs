@@ -124,6 +124,8 @@ fn the_cells_are_those_of_the_linked_chains() {
         let reach = [4, 60, 5000][case / 9 % 3];
         for chunk in 0..3 {
             let at = format!("case {case} chunk {chunk}");
+            // (With room for the notes of all its hits.)
+            table.spec_chunk_begin(1 << 30);
             for step in 0..6000 {
                 let bucket = rng.below(buckets) as i32;
                 let diag = bucket + 512 * (rng.below(per_bucket) as i32 - per_bucket as i32 / 2);

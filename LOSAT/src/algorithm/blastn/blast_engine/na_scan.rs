@@ -453,6 +453,7 @@ fn note_rejected_hit(
         (s_off as isize - q_off as isize) as i32,
         (s_off + x.diag_offset as usize) as i32,
         HitWrites::of(word_end, ungapped.as_ref(), cutoff_score, x.diag_offset),
+        ungapped.map_or(0, |ungapped| ungapped.length),
         scan.diag_hash_window,
     );
 }
@@ -640,7 +641,8 @@ const HASH_SPEC: u8 = 2;
 /// word length as the lookup word length) and the lookup hits of each word (the direct table, else
 /// the na table) with their steps (`word_hits`).
 /// The time of the ungapped extensions is taken off the scan's time (`scan_pause_ns`), which
-/// LOSAT_TIMING adds up at the end.
+/// LOSAT_TIMING adds up at the end; not that of a rejected hit's (`note_rejected_hit`), which stays in it
+/// as in every scan and fold of a table without the one-thread history.
 ///
 /// The loop is compiled for each table and window that a search has: the hash that is checked for the
 /// one-thread decisions (`HASH_SPEC`) takes one hit only (`unordered_hash` in `subject_passes.rs` and

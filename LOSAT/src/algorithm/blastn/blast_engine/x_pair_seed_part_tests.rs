@@ -1306,7 +1306,7 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
                         st.counts.seeds += seeds.len() as u64;
                     };
                     let mut hits = Vec::new();
-                    rebuild(&mut scratch, &hash, threads, None);
+                    rebuild(&mut scratch, &mut hash, threads, None);
                     piece::seed_stage_pieces(
                         strips,
                         threads,

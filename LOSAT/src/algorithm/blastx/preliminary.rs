@@ -89,8 +89,6 @@ fn tree_hsp(h: &PreliminaryHsp, batch: &PreparedQueryBatch) -> TreeHsp {
         subject_offset: h.s_start,
         subject_end: h.s_end,
         score: h.score,
-        query_frame: h.frame as i32,
-        query_length: batch.contexts[h.context].length as i32,
         query_context_offset: batch.contexts[strand_context].offset as i32,
         subject_frame_sign: 0,
     }

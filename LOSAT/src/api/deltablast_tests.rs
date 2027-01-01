@@ -312,7 +312,8 @@ fn a_query_batch_goes_on_with_what_the_batches_before_left() {
             search(&[options, &["-out_ascii_pssm", path]].concat())
         };
         run_collect(&to(&whole), inputs, &["6"]).expect(&case);
-        let batches = run_batches(&to(&apart), inputs).expect(&case);
+        let in_batches = to(&apart);
+        let batches = run_batches(&in_batches, inputs).expect(&case);
         let batches: Vec<Batch> = batches.map(|batch| batch.expect(&case)).collect();
         assert_eq!(batches.len(), names.len(), "{case}");
         let expected = ends

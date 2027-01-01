@@ -61,11 +61,10 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `2
 
 - **Tied domain hits**: stable sorting keeps equal-E-value hits of one domain in domain-search order, whereas NCBI's unstable sort can trim overlaps differently and change the PSSM and results ([Differences from NCBI BLAST+](../differences.md#deltablast-domain-hits-that-tie)).
 - **`-query_loc` with domain hits past the subrange length**: completes the search of the part, where NCBI writes outside its memory and usually crashes ([Differences from NCBI BLAST+](../differences.md#deltablast-a--query_loc-part-that-ncbi-crashes-on)).
-- Command line only: not in LOSAT Web (refused in the browser), the Rust library API, or `pylosat`.
 
 ## What LOSAT refuses
 
-`-outfmt` `17`, `19`, `21`, and `13`/`14` without `-out` give NCBI's errors. Refused inputs (full list on [What LOSAT refuses](../refusals.md#deltablast)):
+Not yet supported: `deltablast` in LOSAT Web and the `losat` npm package (runs on the command line, in the Rust library and in `pylosat`). `-outfmt` `17`, `19`, `21`, and `13`/`14` without `-out` give NCBI's errors. Refused inputs (full list on [What LOSAT refuses](../refusals.md#deltablast)):
 
 - `-remote`, `-entrez_query`, `-import_search_strategy`, and multi-volume `-rpsdb` domain databases.
 - `-use_sw_tback` non-terminating pairs or crashing queries/rounds, including a failed last alignment after keeping one (prior batches/rounds written; [Rare and pathological inputs](../refusals-edge-cases.md#deltablast)).

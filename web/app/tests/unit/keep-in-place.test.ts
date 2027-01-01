@@ -980,9 +980,10 @@ describe('pointedPlace: a row of buttons', () => {
       { style: text.style },
     ) as unknown as HTMLElement;
     const button = { name: 'button' };
-    const row = element(() => ({ top: y - win.scrollY + height(), bottom: y - win.scrollY + height() + 30 }), [button]);
+    const inside: unknown[] = [button];
+    const row = element(() => ({ top: y - win.scrollY + height(), bottom: y - win.scrollY + height() + 30 }), inside);
     stops.push(holdHeight(() => notice), preferPlace(pointedPlace(() => row)));
-    return { text, height, row, button, read: () => y - win.scrollY + height() + 200 };
+    return { text, height, row, button, inside, read: () => y - win.scrollY + height() + 200 };
   }
 
   it('stays under the pointer as the notice above it grows, before the caller’s place, which is not measured', async () => {
@@ -1019,7 +1020,81 @@ describe('pointedPlace: a row of buttons', () => {
     const place = vi.fn(read);
     await keepInPlace(place, () => (text.words = 82));
     expect(place).toHaveBeenCalled();
-    expect(row.isConnected).toBe(true);
+    expect([topOf(row), win.scrollY]).toEqual([120, 1062]);
+  });
+
+  it('is not the reader’s place where a change brought it under the pointer, with the focus in it (a file of Download chosen)', async () => {
+    const { text, row, button, inside } = noticeAndRow(1100);
+    // The open list is in the row's band, its item under the pointer.
+    const item = element(() => ({ top: 195, bottom: 215 }));
+    inside.push(item);
+    act('pointermove', { clientX: 300, clientY: 200, target: item });
+    act('pointerdown', { clientX: 300, clientY: 200, target: item });
+    act('pointerup', { clientX: 300, clientY: 200, target: item });
+    // The choice closes the list and takes the focus to the button.
+    inside.pop();
+    item.isConnected = false;
+    page.activeElement = button;
+    await keepInPlace(NOWHERE, () => (text.words = 93));
+    expect(topOf(row)).toBe(193);
+    // A move of the still pointer, which the page's change sends, is not one to the row.
+    act('pointermove', { clientX: 300, clientY: 200, movementX: 0, movementY: 0, target: button });
+    expect(readerAnchor()).toBeUndefined();
+    await keepInPlace(NOWHERE, () => (text.words = 60));
+    expect([topOf(row), scrolls()]).toEqual([160, []]);
+    // The wheel scrolls the page: what it brings under the pointer is where the reader is.
+    win.scrollY -= 30;
+    act('wheel', { clientX: 300, clientY: 200 });
+    expect(readerAnchor()).toBe(row);
+  });
+
+  it('stays at a key pressed in it with the pointer over it, as the notice gets shorter at the page’s top', async () => {
+    win.scrollY = 0;
+    const { text, height, button } = noticeAndRow(100);
+    act('pointermove', { clientX: 300, clientY: 170, target: button });
+    page.activeElement = button;
+    act('keydown', { key: 'Enter' });
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    act('keydown', { key: 'Enter' });
+    expect(height()).toBe(60);
+    act('pointermove', { clientX: 310, clientY: 20, target: null });
+    expect(height()).toBe(38);
+  });
+
+  /** The plot below the row, which has the focus. */
+  function focusedPlotBelow() {
+    const { canvas, focusable } = plot({ at: 400 });
+    page.activeElement = focusable;
+    return { canvas, focusable };
+  }
+
+  it('the notice held for it gets shorter once the pointer leaves, with the focus in a place below (a subject’s row)', async () => {
+    win.scrollY = 0;
+    const { text, height, button } = noticeAndRow(100);
+    focusedPlotBelow();
+    act('pointermove', { clientX: 300, clientY: 170, target: button });
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    await keepInPlace(NOWHERE, () => undefined);
+    act('pointermove', { clientX: 310, clientY: 175, target: button });
+    expect(height()).toBe(60);
+    act('pointermove', { clientX: 310, clientY: 20, target: null });
+    expect(height()).toBe(38);
+  });
+
+  it('the notice held for a place below with the focus stays held as the pointer comes to the row and leaves it', async () => {
+    win.scrollY = 0;
+    const { text, height, button } = noticeAndRow(100);
+    const { canvas } = focusedPlotBelow();
+    act('keydown', { key: 'ArrowDown' });
+    expect(readerAnchor()).toBe(canvas);
+    await keepInPlace(NOWHERE, () => (text.words = 38));
+    act('pointermove', { clientX: 300, clientY: 170, target: button });
+    await keepInPlace(NOWHERE, () => undefined);
+    act('pointermove', { clientX: 310, clientY: 20, target: null });
+    expect(height()).toBe(60);
+    page.activeElement = body;
+    act('focusin');
+    expect(height()).toBe(38);
   });
 });
 

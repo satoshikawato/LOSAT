@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:212-226
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:819-834
 #[test]
@@ -115,13 +116,8 @@ fn a_kept_scratch_gives_what_a_new_one_gives() {
         input::parse_fasta, parameters::score_block, query_setup::prepare_queries, seed,
         stage_c_tests, traceback::ordinary_traceback_observed,
     };
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut below = move |n: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as usize
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut below = move |n: usize| random.below(n);
     let mut fasta = |letters: usize| {
         let mut fasta = b">q\n".to_vec();
         fasta.extend((0..letters).map(|_| b"ACGT"[below(4)]));

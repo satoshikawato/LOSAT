@@ -179,6 +179,10 @@ In `blastn -use_index true` with a MegaBLAST index and `-db_hard_mask`, LOSAT tr
 
 In `blastn -use_index true` when only some `-db` volumes have a readable MegaBLAST index (e.g. a missing or unreadable `.shd` file) across multiple query batches or split long-query pieces, LOSAT searches the index on every batch with deterministic output across `-num_threads`. After batch 1, NCBI misses alignments or fails with `double free detected` or a crash. Batch 1 and fully indexed databases match NCBI.
 
+### `blastn -use_index true` with old-style indexes
+
+In `blastn -use_index true` with old-style indexes (`makembindex -old_style_index true`), NCBI BLAST+ 2.17.0 can miss hits (exit status 0, no message) or fail in later batches when several `-db` names as typed sort differently from their volumes (e.g. `-db "/data/x/nt ../y/nt"`), or an index holds only part of one or several databases (such as `-db nt -index_name nt,,0,1`, or an index made before sequences were added). An index where every searched sequence already stands in database order is used as in NCBI; otherwise LOSAT searches it in database order, or warns and searches without it when no order holds every sequence in its place. Indexes not named for a database with a searched volume, or holding more sequences than the database of their name, stay as in NCBI. Record: [approved exception #2679](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2679.md).
+
 ### `-db` output does not depend on `-num_threads`
 
 - **Thread independence.** `-db` output equals NCBI's `-num_threads 1` output at every `-num_threads` (NCBI can vary, e.g. `blastp` composition-based statistics batch redos).
@@ -335,6 +339,14 @@ In `windowmasker` (masking or `-mk_counts`) with text-matched `-ids` or `-exclud
 ### `blast_formatter`: queries in a set inside the archive's set of queries
 
 On a hand-made `blast_formatter -archive` input with nested query sets whose query masks name no more queries than top-level entries (including unmasked archives), LOSAT formats every query in order in every output format it writes (refusing archives whose masks name more queries than top-level entries); NCBI crashes (exit status 139). Approved exception 41.
+
+### Alias files that name each other, or themselves, as `./a` or `../x/a`
+
+When alias files (`.pal`, `.nal`) name each other in a ring (`a.pal` holds `DBLIST b`, `b.pal` holds `DBLIST ./a`), every LOSAT program that opens the database ends with `Illegal configuration: DB alias files are mutually recursive.` NCBI BLAST+ compares only the spellings of the names, so it opens the same files again and again under longer names. It ends with that error, with `Too many open files, please raise the open file limit`, with a message that holds a path of about 4,000 letters, or with a crash, depending on the number of files in the ring, the length of the names, the limit of open files and the size of the stack. Run in the folder of a volume with the name of one of the alias files, NCBI BLAST+ can also open such a ring; whether it does depends on how the names are spelled, on the limit of open files and on the length of the folder's path. LOSAT always ends with the error.
+
+An alias file can also name the volume of its own name with a relative folder (`./a`, `../x/a`); an absolute name (`/data/x/a`) gives the error above everywhere, in NCBI BLAST+ too. For example, `blastdb_aliastool -dblist "../x/a ../x/other" -out a`, run in the folder `x`, writes such a file. LOSAT opens it when run in that folder, as NCBI BLAST+ does, and ends with the error above when run elsewhere. Run in another folder, NCBI BLAST+ ends with an error too, or, where that folder holds a volume named `a`, searches that volume instead (another database).
+
+In `x`, LOSAT counts `other` once, as for `DBLIST a other`, unless the alias file itself states a count (below). NCBI BLAST+ counts `other` at each of its hundreds of passes over the alias file, which changes the number of sequences and the E-values; with `./a` it ends with `Too many open files` at the usual limit of 1,024 open files, and with a higher limit counts `other` up to about 2,000 times. For such a file, `blastdbcmd -info` lists the volume `a` where NCBI BLAST+ lists the alias file itself, under a longer name (`x/../x/a.pal` for `../x/a`). `blastdb_aliastool` stores the count in the alias file (`NSEQ` and `LENGTH`), and both programs use the stored values: a file written by the `blastdb_aliastool` of NCBI BLAST+ or of LOSAT 0.2.0 and before keeps its too large count in LOSAT too, until you write the file again. LOSAT's `blastdb_aliastool` now writes the right count. Write the bare name `a` in `-dblist` or `DBLIST`: then both programs give the same result from every folder. Record: [exception #2598](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2598.md).
 
 ### `blastdbcheck`: alias count checks and `-ends` near 2^31
 

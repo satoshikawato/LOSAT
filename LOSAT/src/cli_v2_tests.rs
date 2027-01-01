@@ -2476,28 +2476,34 @@ fn toolkit_file_options_need_an_application_start() {
             );
         }
     }
-    // The programs that the library API does not run: the refusals name the command line alone.
-    for (program, upper) in [("rpsblast", "RPSBLAST"), ("rpstblastn", "RPSTBLASTN")] {
-        let refused = |word: &'static str| {
-            try_parse_from(["losat", program, "-query", "q.fa", "-db", "d", word])
-                .unwrap_err()
-                .to_string()
-        };
-        let error = refused("-dryrun");
-        assert!(
-            error.contains(&format!(
-                "the option -dryrun runs on the command line of LOSAT's {upper} only: the Web engine's ABI v1 runs no NCBI application start, which reads it"
-            )),
-            "{program}: {error}"
-        );
-        let error = refused("-version");
-        assert!(
-            error.contains(&format!(
-                "the option -version runs on the command line of LOSAT's {upper} only: the Web engine does not write NCBI's version text"
-            )),
-            "{program}: {error}"
-        );
-    }
+    let refused = |program: &str, word: &str| {
+        try_parse_from(["losat", program, "-query", "q.fa", "-db", "d", word])
+            .unwrap_err()
+            .to_string()
+    };
+    // A search program of the library API that LOSAT Web does not run: the library's calls make
+    // the start, and give reports, no version.
+    let error = refused("rpsblast", "-dryrun");
+    assert!(
+        error.contains("the option -dryrun runs on the command line and in the library API of LOSAT's RPSBLAST only: the Web engine's ABI v1 runs no NCBI application start, which reads it"),
+        "{error}"
+    );
+    let error = refused("rpsblast", "-version");
+    assert!(
+        error.contains("the option -version runs on the command line of LOSAT's RPSBLAST only: the library API and the Web engine do not write NCBI's version text"),
+        "{error}"
+    );
+    // A program that the library API does not run: the refusals name the command line alone.
+    let error = refused("rpstblastn", "-dryrun");
+    assert!(
+        error.contains("the option -dryrun runs on the command line of LOSAT's RPSTBLASTN only: the Web engine's ABI v1 runs no NCBI application start, which reads it"),
+        "{error}"
+    );
+    let error = refused("rpstblastn", "-version");
+    assert!(
+        error.contains("the option -version runs on the command line of LOSAT's RPSTBLASTN only: the Web engine does not write NCBI's version text"),
+        "{error}"
+    );
 }
 
 #[test]

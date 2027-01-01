@@ -282,6 +282,25 @@ export type SourceCheck =
    */
   | { readonly state: 'error'; readonly message: string; readonly unavailable?: true; readonly tooLarge?: true };
 
+/** The records of a source that are not left out: how many, and the record where it is one. */
+interface GivenRecords {
+  readonly count: number;
+  readonly record?: DatasetRecord;
+}
+
+/**
+ * The subrange that settings give a role ("Load settings", "Edit Search") while its input is still to be read: it is of no record
+ * yet, and the fields show it on the one that the role has (`SearchDraft.region`) until `apply` ends or the user changes it.
+ */
+interface SettingsRegion {
+  /** Absent where the settings have none: the fields are empty. */
+  readonly region?: RegionText;
+  /** The input that it is of (`fastaOf`), for the subrange of a run; that of a settings file is of any input. */
+  readonly of?: readonly unknown[];
+  /** The FASTA reader kind of the settings' program for the role: a program of the other kind has regions of its own (`regions`). */
+  readonly parser: FastaParserKind;
+}
+
 /** A cached record table of a source under one FASTA reader kind. */
 export interface SourceTable {
   readonly base: DatasetRevision;
@@ -309,6 +328,11 @@ export interface DraftSource {
    * until the scan has taken its first range, and once the read has ended (updateSource).
    */
   readonly readPercent?: number;
+  /**
+   * While the source is read again (status 'indexing'): what its last finished reading gave (`recordsGiven`), which stands
+   * until this one ends. Absent while no reading of the source has given records, and once the read has ended (updateSource).
+   */
+  readonly lastRead?: GivenRecords;
   /** The FASTA reader kind of the index (running, failed or its record table), the program's for the role (TD-8). */
   readonly parser: FastaParserKind;
   /** Why the source could not be indexed (the index scan's error). */
@@ -384,6 +408,8 @@ export interface RoleDraft {
    * reads the source with the other kind has other records, and has its own regions).
    */
   readonly regions?: Readonly<Record<string, RegionText>>;
+  /** The subrange of settings that are on their way into the form; while it stands, it is the role's in place of `regions`. */
+  readonly settingsRegion?: SettingsRegion;
 }
 
 export type Validation =
@@ -614,6 +640,8 @@ export class SearchDraft {
   private applying: Promise<unknown> = Promise.resolve();
   /** The search that "Run LOSAT" is starting (submit): settings for the form (applySettings) wait for it. */
   private submission: Promise<unknown> = Promise.resolve();
+  /** Why the search that is being started does not run: settings came into the form meanwhile, and their subrange has no record. */
+  private lostRegion?: { readonly role: InputRole; readonly message: string } | undefined;
   /** Ends the start of a search (`cancelSubmit`). */
   private starting?: AbortController;
 
@@ -1636,7 +1664,8 @@ export class SearchDraft {
       const regions: Record<string, RegionText> = { ...draft.regions };
       if (region === undefined) delete regions[record];
       else regions[record] = region;
-      const { regions: _before, ...rest } = draft;
+      // Settings for a program of the other kind are still named by `apply` as not applied.
+      const { regions: _before, ...rest } = draft.settingsRegion?.parser === this.formParserOf(role) ? withoutSettingsRegion(draft) : draft;
       void _before;
       return Object.keys(regions).length === 0 ? rest : { ...rest, regions };
     });
@@ -1646,29 +1675,42 @@ export class SearchDraft {
 
   // --- derived views ----------------------------------------------------------------------
 
-  /** The record that the role's region applies to: the role's only included record. */
+  /**
+   * The record that the role's region applies to: the role's only included record. While its source is read again, it is the
+   * record of the last reading, so that the fields of the region stay as they are typed in; a search takes `readRecord`.
+   */
   regionRecord(role: InputRole): DatasetRecord | undefined {
     return this.onlyRecord(role)?.record;
   }
 
-  /** The region of the role, if it was chosen on the record that `regionRecord` gives now. */
+  /** `regionRecord` once its source is read: what the argv and the saved settings go by, and what a region is judged by. */
+  readRecord(role: InputRole): DatasetRecord | undefined {
+    const only = this.onlyRecord(role);
+    return only?.source.status === 'ready' ? only.record : undefined;
+  }
+
+  /** The region of the role: that of settings on their way into the form, or the one chosen on the record that `regionRecord` gives now. */
   region(role: InputRole): RegionText | undefined {
     const record = this.regionIdentity(role);
-    return record === undefined ? undefined : this.role(role).regions?.[record];
+    if (record === undefined) return undefined;
+    const draft = this.role(role);
+    const { settingsRegion: given } = draft;
+    if (given !== undefined && given.parser === this.formParserOf(role) && (given.of === undefined || isSame(given.of, fastaOf(draft)))) return given.region;
+    return draft.regions?.[record];
   }
 
   private onlyRecord(role: InputRole): { readonly source: DraftSource; readonly record: DatasetRecord } | undefined {
-    let only: DraftSource | undefined;
-    let count = 0;
+    let only: { readonly source: DraftSource; readonly record: DatasetRecord } | undefined;
+    let total = 0;
     for (const source of this.role(role).sources) {
-      if (source.status !== 'ready' || source.base === undefined) continue;
-      const included = includedCountOf(source);
-      count += included;
-      if (count > 1) return undefined;
-      if (included === 1) only = source;
+      const given = recordsGiven(source);
+      if (given === undefined) return undefined;
+      const { count, record } = given;
+      total += count;
+      if (total > 1) return undefined;
+      if (record !== undefined) only = { source, record };
     }
-    const record = only === undefined ? undefined : includedRecordOf(only, 0);
-    return only === undefined || record === undefined ? undefined : { source: only, record };
+    return only;
   }
 
   /**
@@ -1682,21 +1724,22 @@ export class SearchDraft {
   }
 
   /**
-   * The region that comes back once the role's source is read again, on the one record that has a region and is not left out, and
-   * whether that reading failed; undefined where another source gives a record already. Whether the source has more records is
-   * not known until it is read.
+   * The region that the fields show again once every source is read: that of the one record that has one and is not left out, and
+   * whether its source is failed. Undefined where no source is left to read, or the known ones give more than one record
+   * (`recordsGiven`). How many records the others have is not known until they are read.
    */
   private unreadRegion(role: InputRole): { readonly region: RegionText; readonly failed: boolean } | undefined {
     const { sources, regions } = this.role(role);
-    if (sources.some((source) => source.status === 'ready' && includedCountOf(source) > 0)) return undefined;
-    const kept = sources
-      .filter((source) => source.status !== 'ready')
-      .flatMap((source) => {
-        const from = regionSource(source);
-        return Object.entries(regions ?? {})
-          .filter(([key]) => key.startsWith(from) && !source.excludedKeys.has(key.slice(from.length)))
-          .map(([, region]) => ({ region, failed: source.status === 'failed' }));
-      });
+    const known = sources.reduce((total, source) => total + (recordsGiven(source)?.count ?? 0), 0);
+    if (known > 1 || (known === 1 && sources.every((source) => recordsGiven(source) !== undefined))) return undefined;
+    // One record is known: it is that one's, or none's. Else it can be of a source that is still to be read.
+    const candidates = sources.filter((source) => (known === 1 ? recordsGiven(source)?.count === 1 : source.status !== 'ready'));
+    const kept = candidates.flatMap((source) => {
+      const from = regionSource(source);
+      return Object.entries(regions ?? {})
+        .filter(([key]) => key.startsWith(from) && !source.excludedKeys.has(key.slice(from.length)))
+        .map(([, region]) => ({ region, failed: source.status === 'failed' }));
+    });
     return kept.length === 1 ? kept[0] : undefined;
   }
 
@@ -1739,7 +1782,7 @@ export class SearchDraft {
       if (role === 'query' && querySource !== 'fasta') continue;
       if (role === 'subject' && subjectSource === 'database') continue;
       const region = this.region(role);
-      const record = this.regionRecord(role);
+      const record = this.readRecord(role);
       if (region === undefined || record === undefined) continue;
       if (regionProblem(region, record.length) === undefined) parameters.push([REGION_FLAG[role], regionValue(region)]);
     }
@@ -1896,7 +1939,7 @@ export class SearchDraft {
     }
     for (const role of ROLES) {
       if ((role === 'query' ? querySource : subjectSource) !== 'fasta') continue;
-      const record = this.regionRecord(role);
+      const record = this.readRecord(role);
       const unread = this.unreadRegion(role);
       const region = this.region(role) ?? unread?.region;
       if (region === undefined || (region.start.trim() === '' && region.stop.trim() === '')) continue;
@@ -2010,6 +2053,15 @@ export class SearchDraft {
       this.setMode(role, 'combined');
       this.addFiles(role, [file]);
     }
+    // The fields show the subranges from here on, also while the inputs are read: a search that is started meanwhile takes what
+    // they show, and what the user types in them stays.
+    for (const role of ROLES) {
+      const region = plan.regions[role];
+      this.updateRole(role, (draft) => ({
+        ...draft,
+        settingsRegion: { ...(region === undefined ? {} : { region }), ...(run === undefined ? {} : { of: fastaOf(draft) }), parser: this.formParserOf(role) },
+      }));
+    }
     this.scheduleValidation();
     const loaded = this.state.get();
     const own = loaded.values[program];
@@ -2028,12 +2080,25 @@ export class SearchDraft {
       const fasta = isFasta(role);
       // What the user put in the place of the run's input while it was read is not what the run's subrange is of.
       const replaced = run !== undefined && !isSame(fastaOf(loaded[role]), fastaOf(this.role(role)));
+      const { settingsRegion } = this.role(role);
+      const otherKind = settingsRegion !== undefined && settingsRegion.parser !== this.formParserOf(role);
+      // The user has changed it: that one stays.
+      if (!replaced && settingsRegion === undefined) continue;
       const record = fasta ? this.regionRecord(role) : undefined;
       let problem = region && record && regionProblem(region, record.length)?.replace(/\.$/, '');
+      // A search was started on it: it stays, and the search is refused for it (`problemOf`) rather than run on the whole record.
+      if (!replaced && this.state.get().submitting) problem = undefined;
       if (record === undefined) problem = `the ${role} is not one sequence`;
       if (replaced) problem = `the ${role} was changed meanwhile`;
+      else if (otherKind) problem = 'the program was changed meanwhile';
+      // No field can show it then, so the search that was started on it says why it does not run (`prepareAndEnqueue`).
+      else if (region !== undefined && fasta && record === undefined && this.state.get().submitting) {
+        this.lostRegion = { role, message: `The search was not started: ${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} was not applied (${problem}).` };
+      }
       if (region !== undefined && problem !== undefined) notApplied.push({ text: `${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})` });
-      if (fasta && !replaced) this.setRegion(role, problem === undefined ? region : undefined);
+      if (fasta && !replaced && !otherKind) this.setRegion(role, problem === undefined ? region : undefined);
+      // Not put on a record: there is no single one, or another program reads the input.
+      if (this.role(role).settingsRegion !== undefined) this.updateRole(role, withoutSettingsRegion);
     }
     // What the user chose while the inputs were read is not asked for any more.
     const now = this.state.get();
@@ -2320,6 +2385,7 @@ export class SearchDraft {
   async submit(): Promise<SubmitResult> {
     if (this.state.get().submitting) return { ok: false, message: 'The search is being started already.' };
     const { signal } = (this.starting = new AbortController());
+    this.lostRegion = undefined;
     this.set({ submitting: true, message: undefined });
     try {
       let result: SubmitResult;
@@ -2445,6 +2511,8 @@ export class SearchDraft {
       if (problem?.unavailable !== undefined) throw new UnavailableError(problem.unavailable);
       if (problem !== undefined) return { ok: false, message: problem.message };
     }
+    const { lostRegion } = this;
+    if (lostRegion !== undefined && this.regionRecord(lostRegion.role) === undefined) return { ok: false, message: lostRegion.message };
     const fileProblem = this.fileProblem();
     if (fileProblem !== undefined) return { ok: false, message: fileProblem };
     // Everything from one state, before any wait.
@@ -3081,6 +3149,11 @@ export class SearchDraft {
     return fastaParser(programById(readingProgram(this.state.get())), role);
   }
 
+  /** The reader kind of the form's own program, whatever a search strategy file has the input read as. */
+  private formParserOf(role: InputRole): FastaParserKind {
+    return fastaParser(programById(this.state.get().program), role);
+  }
+
   private kindOf(role: InputRole): SequenceKind {
     return sequenceKind(programById(readingProgram(this.state.get())), role);
   }
@@ -3141,13 +3214,15 @@ export class SearchDraft {
     }
     const kept = fresh ? undefined : tables[parser];
     delete tables[parser];
+    // A source that could not be read can give records this time.
+    const lastRead = source.status === 'failed' ? undefined : recordsGiven(source);
     this.updateSource(role, key, (s) => {
       const next: DraftSource = {
         ...s,
         parser,
         tables,
         ...(kept === undefined
-          ? { status: 'indexing', excluded: [] }
+          ? { status: 'indexing', excluded: [], ...(lastRead === undefined ? {} : { lastRead }) }
           : { status: 'ready', base: kept.base, excluded: excludedIndicesFor(kept.base.records, s.excludedKeys) }),
       };
       if (kept === undefined) delete (next as { base?: unknown }).base;
@@ -3918,14 +3993,14 @@ export class SearchDraft {
     this.set(role === 'query' ? { query: change(this.role(role)) } : { subject: change(this.role(role)) });
   }
 
-  /** Changes a source; one that is no longer read keeps no share read (`readPercent`). */
+  /** Changes a source; one that is no longer read keeps no share read (`readPercent`) and no earlier reading (`lastRead`). */
   private updateSource(role: InputRole, key: string, change: (source: DraftSource) => DraftSource): void {
     this.updateRole(role, (draft) => ({
       ...draft,
       sources: draft.sources.map((source) => {
         if (source.key !== key) return source;
         const next = change(source);
-        return next.status === 'indexing' ? next : withoutReadPercent(next);
+        return next.status === 'indexing' ? next : withoutLastRead(withoutReadPercent(next));
       }),
     }));
   }
@@ -4286,6 +4361,33 @@ function withoutReadPercent(source: DraftSource): DraftSource {
   const next = { ...source };
   delete (next as { readPercent?: unknown }).readPercent;
   return next;
+}
+
+/** The role without the subrange of settings that were on their way into the form (`RoleDraft.settingsRegion`). */
+function withoutSettingsRegion(draft: RoleDraft): RoleDraft {
+  const next = { ...draft };
+  delete (next as { settingsRegion?: unknown }).settingsRegion;
+  return next;
+}
+
+/** The source without what it gave before it was read again (`DraftSource.lastRead`). */
+function withoutLastRead(source: DraftSource): DraftSource {
+  if (source.lastRead === undefined) return source;
+  const next = { ...source };
+  delete (next as { lastRead?: unknown }).lastRead;
+  return next;
+}
+
+/**
+ * The records that a source gives a search: none of one that could not be read, and while it is read again those of its last
+ * reading. Undefined while that is not known: no reading of the source has given records yet.
+ */
+function recordsGiven(source: DraftSource): GivenRecords | undefined {
+  if (source.status === 'failed') return { count: 0 };
+  if (source.status === 'indexing') return source.lastRead;
+  const count = includedCountOf(source);
+  const record = count === 1 ? includedRecordOf(source, 0) : undefined;
+  return record === undefined ? { count } : { count, record };
 }
 
 /** The number of included records of a ready source. */

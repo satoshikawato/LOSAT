@@ -11,9 +11,8 @@ import { browserCompression } from '../../src/infra/browser/compression';
 import type { BlockStore } from '../../src/infra/data/block-store';
 import { DataService, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { BLOCKS, bytesOf, hsp, lines, MANIFEST, RUN_1, RUN_2 } from './saved-session-cases';
-import { NodeInflater } from './support/node-inflater';
+import { numbered, testData } from './support/services';
 
 const STREAMS: Readonly<Record<SessionStream, OutputStream>> = {
   out0: 0, out6: 6, out7: 7, outcustom: CUSTOM_OUTPUT, arch: ARCHIVE_STREAM, hits: HITS_STREAM, scores: SUBJECT_SCORES_STREAM, diagnostics: DIAGNOSTICS_STREAM,
@@ -22,17 +21,7 @@ const textOf = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 const MiB = 1024 * 1024;
 
 function service(store: BlockStore = new MemoryBlockStore(), deps: Partial<DataServiceDeps> = {}): DataService {
-  let token = 0;
-  return new DataService({
-    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-    ...deps,
-  });
+  return testData({ store, newToken: numbered('token'), ...deps });
 }
 
 /** `store` with another `create`. */

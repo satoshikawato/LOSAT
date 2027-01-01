@@ -275,8 +275,6 @@ pub(super) fn trace_hsp_list(
                             subject_offset: p.prelim_ss as i32,
                             subject_end: p.prelim_se as i32,
                             score: p.prelim_score,
-                            query_frame: p.query_frame,
-                            query_length: query_contexts[p.context_idx as usize].len as i32,
                             query_context_offset: p.query_context_offset,
                             subject_frame_sign: 1,
                         };
@@ -333,8 +331,6 @@ pub(super) fn trace_hsp_list(
                     subject_offset: prelim.prelim_ss as i32,
                     subject_end: prelim.prelim_se as i32,
                     score: prelim.prelim_score,
-                    query_frame: prelim.query_frame,
-                    query_length: ctx.len as i32,
                     query_context_offset: prelim.query_context_offset,
                     subject_frame_sign,
                 };

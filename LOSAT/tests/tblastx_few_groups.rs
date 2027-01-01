@@ -11,35 +11,16 @@
 //! The query is cut from AP027131, the subject from the related AP027133 (genetic code 4 for
 //! both).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
 
-mod temp_support;
-use temp_support::TempPath;
+use crate::support::{fasta, losat, scratch, LosatCommand, Reach, TempPath};
 
 const SWITCH: &str = "LOSAT_X_TBXFEWGROUPS";
 const OFF: (&str, &str) = ("LOSAT_X_TBXFEWGROUPS", "0");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_tblastx_few_groups_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
 /// The first `n` bases of the one record of a FASTA file, as FASTA text.
 fn bases(name: &str, n: usize) -> String {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
+    let text = std::fs::read_to_string(fasta(name)).expect("read fixture");
     let mut lines = text.lines();
     let header = lines.next().expect("a header");
     let sequence: String = lines.flat_map(str::chars).take(n).collect();
@@ -49,96 +30,46 @@ fn bases(name: &str, n: usize) -> String {
 
 /// The query and subject files, removed when dropped.
 struct Inputs {
-    dir: PathBuf,
     query: PathBuf,
     subject: PathBuf,
+    _dir: TempPath,
 }
 
 impl Inputs {
     fn new(query_bases: usize, subject_bases: usize) -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = scratch("tblastx-few-groups-inputs");
         let query = dir.join("query.fna");
         let subject = dir.join("subject.fna");
         std::fs::write(&query, bases("AP027131.fasta", query_bases)).unwrap();
         std::fs::write(&subject, bases("AP027133.fasta", subject_bases)).unwrap();
         Inputs {
-            dir,
             query,
             subject,
+            _dir: dir,
         }
     }
 }
 
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The sides of `SWITCH` that a run with `LOSAT_X_REACH=dir` recorded: (new, ref).
-fn reached(dir: &Path) -> (bool, bool) {
-    let (mut new, mut reference) = (false, false);
-    for file in std::fs::read_dir(dir).expect("the reach directory") {
-        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
-        for row in text.lines().skip(1) {
-            let f: Vec<&str> = row.split('\t').collect();
-            if f[0] == SWITCH {
-                new |= f[1] == "1";
-                reference |= f[2] == "1";
-            }
-        }
-    }
-    (new, reference)
-}
-
-/// `tblastx` of the inputs at `threads` with `env`: the report, the sides of `SWITCH` recorded and
-/// the worker log, which goes with the result: the caller drops it after its assertions, and it is
-/// kept when the test panics. `LOSAT_BLASTX_WORKER_LOG` names a file of its own: a binary built
-/// with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file
-/// name as soon as a search has more than one thread, and it selects nothing.
+/// `tblastx` of the inputs at `threads` with `env`: the report and the sides of `SWITCH` recorded
+/// (`LOSAT_X_REACH`): (new, ref).
 fn tblastx(
     inputs: &Inputs,
     threads: u32,
     env: &[(&str, &str)],
     args: &[&str],
-) -> (Vec<u8>, (bool, bool), TempPath) {
-    let dir = TempPath::keep_on_failure(temp_path("reach"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = TempPath::keep_on_failure(temp_path("worker.log"));
-    let output = command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .env("LOSAT_X_REACH", &dir)
-        .envs(env.iter().copied())
+) -> (Vec<u8>, (bool, bool)) {
+    let reach = Reach::new("tblastx-few-groups");
+    let run = losat()
         .arg("tblastx")
-        .arg("-query")
-        .arg(&inputs.query)
-        .arg("-subject")
-        .arg(&inputs.subject)
+        .query(&inputs.query)
+        .subject(&inputs.subject)
         .args(["-query_gencode", "4", "-db_gencode", "4", "-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(args)
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "{env:?} threads {threads}: {stderr}"
-    );
-    let sides = reached(&dir);
-    (output.stdout, sides, log)
+        .vars(&[reach.var()])
+        .vars(env)
+        .ok();
+    (run.stdout, reach.sides(SWITCH))
 }
 
 /// A batch of 12 kb takes fewer groups at one and four threads, with the report of `=0`; with
@@ -147,17 +78,17 @@ fn tblastx(
 fn one_group_gives_the_report_of_the_six() {
     let inputs = Inputs::new(12_000, 12_000);
     for args in [&[][..], &["-matrix", "BLOSUM45"][..]] {
-        let (expected, sides, _log) = tblastx(&inputs, 1, &[OFF], args);
+        let (expected, sides) = tblastx(&inputs, 1, &[OFF], args);
         assert!(!expected.is_empty(), "no hits");
         assert_eq!(sides, (false, false), "=0 records nothing");
-        let (report, sides, _log) = tblastx(&inputs, 1, &[], args);
+        let (report, sides) = tblastx(&inputs, 1, &[], args);
         assert_eq!(report, expected, "{args:?}: one group");
         assert_eq!(
             sides,
             (true, false),
             "{args:?}: the side that one thread took"
         );
-        let (report, sides, _log) = tblastx(&inputs, 4, &[], args);
+        let (report, sides) = tblastx(&inputs, 4, &[], args);
         assert_eq!(report, expected, "{args:?}: four threads");
         assert_eq!(
             sides,
@@ -171,9 +102,9 @@ fn one_group_gives_the_report_of_the_six() {
 #[test]
 fn a_longer_batch_keeps_its_groups() {
     let inputs = Inputs::new(70_000, 6_000);
-    let (expected, _, _log) = tblastx(&inputs, 1, &[OFF], &[]);
+    let (expected, _) = tblastx(&inputs, 1, &[OFF], &[]);
     assert!(!expected.is_empty(), "no hits");
-    let (report, sides, _log) = tblastx(&inputs, 1, &[], &[]);
+    let (report, sides) = tblastx(&inputs, 1, &[], &[]);
     assert_eq!(report, expected);
     assert_eq!(sides, (false, true), "the side that a long batch took");
 }
@@ -196,18 +127,18 @@ fn queries_against_subjects_give_the_same_report() {
     let inputs = Inputs::new(12_000, 6_000);
     std::fs::write(&inputs.query, pieces_of("AP027131.fasta", 12_000, 4)).unwrap();
     std::fs::write(&inputs.subject, pieces_of("AP027133.fasta", 12_000, 8)).unwrap();
-    let (expected, sides, _log) = tblastx(&inputs, 4, &[OFF], &[]);
+    let (expected, sides) = tblastx(&inputs, 4, &[OFF], &[]);
     assert!(!expected.is_empty(), "no hits");
     assert_eq!(sides, (false, false), "=0 records nothing");
-    let (report, sides, _log) = tblastx(&inputs, 4, &[], &[]);
+    let (report, sides) = tblastx(&inputs, 4, &[], &[]);
     assert_eq!(report, expected, "four threads");
     assert_eq!(sides, (true, false), "one group for the subjects");
-    let (report, _, _log) = tblastx(&inputs, 1, &[], &[]);
+    let (report, _) = tblastx(&inputs, 1, &[], &[]);
     assert_eq!(report, expected, "one thread");
     let mut mixed = bases("AP027133.fasta", 12_000);
     mixed.push_str(">short\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n");
     std::fs::write(&inputs.subject, &mixed).unwrap();
-    let (expected, _, _log) = tblastx(&inputs, 4, &[OFF], &[]);
-    let (report, _, _log) = tblastx(&inputs, 4, &[], &[]);
+    let (expected, _) = tblastx(&inputs, 4, &[OFF], &[]);
+    let (report, _) = tblastx(&inputs, 4, &[], &[]);
     assert_eq!(report, expected, "one long subject");
 }

@@ -1353,11 +1353,12 @@ struct RpsScratch {
 }
 
 /// The scratches of a run's workers (series PR, item PS12s, D3), of the ranges and of the profiles
-/// apart: handed out from free lists, so that there are never more of each than threads that do
-/// such work at one time, and kept from volume to volume inside one search, where each volume would
-/// otherwise allocate and fault in its own. A worker's holds the diagonal table and the hits of one
-/// range of a query (`RpsRangeSizes`), whatever the volume and the query. A search's values do not
-/// depend on what its scratch held before (`wordfinder.rs`).
+/// apart: handed out from free lists, so that there are never more of each than the pool has
+/// threads (one that waits for the last profiles of its query may start another range), and kept
+/// from volume to volume inside one search, where each volume would otherwise allocate and fault
+/// in its own. A worker's holds the diagonal table and the hits of one range of a query
+/// (`RpsRangeSizes`), whatever the volume and the query. A search's values do not depend on what
+/// its scratch held before (`wordfinder.rs`).
 pub(crate) struct RpsWorkers {
     ranges: FreeList<RpsScratch>,
     profiles: FreeList<RpsProfileScratch>,

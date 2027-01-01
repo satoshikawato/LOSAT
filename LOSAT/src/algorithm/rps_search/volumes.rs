@@ -1020,6 +1020,8 @@ pub(crate) struct ProfileLetters<'a> {
     first_oid: u32,
     /// The volume's letters, and whether one of them is 28 or more (`profile::has_wide`).
     block: std::sync::OnceLock<(crate::seqdb::SequenceBlock, bool)>,
+    /// Held while the letters are read.
+    reading: std::sync::Mutex<()>,
     /// What the run has checked of the volume (`RpsVolumeSetup::checked`).
     checked: Option<&'a CheckedVolume>,
 }
@@ -1032,6 +1034,7 @@ impl<'a> ProfileLetters<'a> {
             volume,
             first_oid,
             block: std::sync::OnceLock::new(),
+            reading: std::sync::Mutex::new(()),
             checked: setup.checked.get(&recorded_volume_path(volume.base())),
         }
     }
@@ -1078,9 +1081,14 @@ impl<'a> ProfileLetters<'a> {
         Ok(self.block()?.0.protein(oid as usize))
     }
 
-    /// The volume's letters, read once (threads that ask together may each read them; one copy
-    /// stays), with whether one of them is 28 or more.
+    /// The volume's letters, with whether one of them is 28 or more, read once: the threads that
+    /// share out a query's profiles ask for them together, and those that come later wait for the
+    /// first one's read. After a failed read the next one tries again and gets its own error.
     fn block(&self) -> Result<&(crate::seqdb::SequenceBlock, bool)> {
+        if let Some(block) = self.block.get() {
+            return Ok(block);
+        }
+        let _reading = (self.reading.lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(block) = self.block.get() {
             return Ok(block);
         }

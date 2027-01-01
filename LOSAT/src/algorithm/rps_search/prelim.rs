@@ -400,7 +400,9 @@ impl RpsPrelim<'_> {
     /// ranges of any profiles are LOSAT's refusal (`gapped_score_of_tree`). A cutoff of 0 or less (a
     /// very large `-evalue`) also keeps an alignment without letters, whose range starts one past
     /// its end and crosses no middle, so that the tests of the end points can miss it after a split:
-    /// then all profiles share the tree, as in NCBI.
+    /// then all profiles share the tree, as in NCBI. (Such an alignment contains none and can take
+    /// out only others of score 0, so the HSPs kept are the same with a tree for each profile; that
+    /// NCBI's insertion ends, LOSAT's refusal otherwise, is shown for the one tree only.)
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4290-4295
     fn first_shared(&self) -> usize {

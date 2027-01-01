@@ -7,6 +7,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::support::formats::back_translate;
 use crate::support::temp::empty_home;
 use crate::support::{losat, unique_dir, LosatCommand, TempPath};
 
@@ -111,8 +112,9 @@ fn deltablasts_domain_search_is_reported_alike_at_every_thread_count() {
     same_at_every_thread_count(&of_domains);
 }
 
-// The three domains align with each copy of the serpin in the query, so the gapped stage and every
-// form of the traceback have profiles to share out.
+// The three domains align with each copy of the serpin in the query, so the gapped stage and
+// rpsblast's three forms of the traceback have profiles to share out; rpstblastn's threads also share
+// the SEG intervals of the query's frames.
 #[test]
 fn a_query_with_alignments_of_several_profiles_is_reported_alike_at_every_thread_count() {
     let dir = unique_dir("rps_ranges_profiles");
@@ -121,15 +123,23 @@ fn a_query_with_alignments_of_several_profiles_is_reported_alike_at_every_thread
     let letters: String = serpin.lines().skip(1).collect();
     let query = dir.join("copies.faa");
     std::fs::write(&query, format!(">copies\n{}\n", letters.repeat(4))).unwrap();
+    let genes = dir.join("copies.fna");
+    let gene = back_translate(&letters.repeat(4));
+    std::fs::write(&genes, format!(">copies\n{gene}\n")).unwrap();
     let forms = [
-        &["-comp_based_stats", "0"][..],
-        &["-comp_based_stats", "1"],
-        &["-comp_based_stats", "1", "-use_sw_tback"],
+        (&["rpsblast", "-comp_based_stats", "0"][..], &query),
+        (&["rpsblast", "-comp_based_stats", "1"], &query),
+        (
+            &["rpsblast", "-comp_based_stats", "1", "-use_sw_tback"],
+            &query,
+        ),
+        (&["rpstblastn", "-comp_based_stats", "0"], &genes),
+        (&["rpstblastn", "-comp_based_stats", "1"], &genes),
     ];
-    for form in forms {
-        let mut args = vec!["rpsblast", "-db", "tests/db_search/delta/deltatest"];
+    for (form, query) in forms {
+        let mut args = vec![form[0], "-db", "tests/db_search/delta/deltatest"];
         args.extend(["-query", query.to_str().unwrap(), "-outfmt", "6"]);
-        args.extend(form);
+        args.extend(&form[1..]);
         let report = String::from_utf8(same_at_every_thread_count(&args)).unwrap();
         let profiles: std::collections::BTreeSet<&str> = (report.lines())
             .filter_map(|line| line.split('\t').nth(1))
@@ -139,33 +149,28 @@ fn a_query_with_alignments_of_several_profiles_is_reported_alike_at_every_thread
     }
 }
 
-// blast_extend.c:167-178, blast_extend.h:57-60: with this window the second query's hits have offsets
-// above 2^30 in the diagonal table, where NCBI's signed field of 31 bits reads back negative and its
-// two-hit finder drops them: a bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS).
+// blast_extend.c:167-178, blast_extend.h:57-60: with this window the hits of a batch's second search
+// (rpsblast's second query, rpstblastn's frame +2 of its first) have offsets above 2^30 in the diagonal
+// table, where NCBI's signed field of 31 bits reads back negative and its two-hit finder drops them: a
+// bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS). NCBI reports them with the default window.
 #[test]
-fn a_window_just_below_2p29_loses_no_hit_of_a_batchs_second_query() {
+fn a_window_just_below_2p29_loses_no_hit_of_a_batchs_second_search() {
     let (_dir, db) = unpacked("rps_mini", &PARTS, "rps_mini");
-    let of = |window: &str, threads: &str| {
-        let query = "tests/fasta/rps/window_2p29.faa";
-        let db = db.to_str().unwrap();
-        let args = [
-            "rpsblast",
-            "-db",
-            db,
-            "-query",
-            query,
-            "-comp_based_stats",
-            "0",
-            "-outfmt",
-            "6",
-            "-window_size",
-            window,
-        ];
-        String::from_utf8(report(&args, threads)).unwrap()
-    };
-    let default = of("40", "1");
-    assert!(default.lines().any(|line| line.starts_with("far2000\t")));
-    for threads in ["1", "4"] {
-        assert_eq!(of("536870000", threads), default, "{threads} threads");
+    for (program, query, second) in [
+        ("rpsblast", "tests/fasta/rps/window_2p29.faa", "far2000\t"),
+        ("rpstblastn", "tests/fasta/rps/window_2p29.fna", "f2\t"),
+    ] {
+        let of = |window: &str, threads: &str| {
+            let mut args = vec![program, "-db", db.to_str().unwrap(), "-query", query];
+            args.extend(["-comp_based_stats", "0", "-outfmt", "6"]);
+            args.extend(["-window_size", window]);
+            String::from_utf8(report(&args, threads)).unwrap()
+        };
+        let default = of("40", "1");
+        assert!(default.lines().any(|line| line.starts_with(second)));
+        for threads in ["1", "4"] {
+            let wide = of("536870000", threads);
+            assert_eq!(wide, default, "{program} {threads} threads");
+        }
     }
 }

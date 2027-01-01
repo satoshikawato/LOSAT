@@ -51,7 +51,8 @@ use crate::seqdb::rps::{RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
 /// Its 31 bits have no sign here: a query offset plus `diag_offset` stays below 2^31 for every
 /// window that is searched (`RpsUnit::check_engine_length`). From 2^30 on NCBI's signed field reads
 /// back negative, and its two-hit finder drops the pair (a `-window_size` just below 2^29, in every
-/// second query of a batch): a bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS).
+/// second search of a batch: rpsblast's second, fourth, ... query, rpstblastn's frames +2, -1 and -3
+/// of each query): a bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS).
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
 const FLAG: u32 = 1 << 31;

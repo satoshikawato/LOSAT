@@ -141,6 +141,8 @@ impl ProfileShares<'_> {
                 return done.into_iter().map(|(_, result)| result).collect();
             }
         }
+        let _ = self.pool;
+        // Without a pool the caller's thread does every profile.
         share().into_iter().map(|(_, result)| result).collect()
     }
 }

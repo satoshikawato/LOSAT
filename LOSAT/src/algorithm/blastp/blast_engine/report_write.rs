@@ -283,18 +283,14 @@ impl RowMasks<'_> {
             db_mask::row_subject_ranges(rows),
             |rank| stored.get(&rank).map(Vec::as_slice),
             |rank| {
-                let (mut first, mut alignment) = db_mask::subject_id_keys(
+                let keys = db_mask::subject_id_keys(
                     parsed.get(rank as usize).and_then(Option::as_deref),
                     database.oid_map().oid(ordinals[rank as usize]),
                 );
-                // Each hit shows its own sequence's masks, not those of a later one with its
-                // Seq-id (`PD-LOSAT-NCBI-DEFECTS`).
-                if self.args.shows_own_records() {
-                    for key in first.iter_mut().chain([&mut alignment]) {
-                        key.extend_from_slice(&rank.to_be_bytes());
-                    }
+                match self.args.shows_own_records() {
+                    true => db_mask::own_mask_keys(rank, keys),
+                    false => keys,
                 }
-                (first, alignment)
             },
         )))
     }

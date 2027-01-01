@@ -2,6 +2,7 @@ use super::*;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup;
 use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::core::blast_util::BLASTAA_SIZE;
+use crate::utils::random_tests::Random;
 
 /// The initial HSPs (query and subject offset of the word, ungapped alignment) of `word_finder`
 /// with a table of its own: one-hit (`window` 0) or two-hit, those of `word_cutoff` or more. The
@@ -124,13 +125,8 @@ fn a_pssm_word_finder_scans_the_ranges_and_extends_past_them() {
 #[test]
 fn a_pssm_word_finder_finds_the_same_with_one_range_of_the_whole_subject() {
     const QUERY: usize = 60;
-    let mut state = 20_261_231_u64;
-    let mut below = |bound: u64| {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (state >> 33) % bound
-    };
+    let mut random = Random::lcg(20_261_231);
+    let mut below = |bound: u64| random.below(bound);
     let query: Vec<u8> = (0..QUERY).map(|_| 1 + below(20) as u8).collect();
     let mut rows = vec![[0i32; BLASTAA_SIZE]; QUERY];
     for (row, &letter) in rows.iter_mut().zip(&query) {

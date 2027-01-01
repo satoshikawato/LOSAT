@@ -66,8 +66,8 @@
 //!   suits one core; frames of 0.3 M letters gained on N2 and lost 2-4 % on V3.
 //! - other targets (WebAssembly): not measured, never cut.
 //!
-//! No batch is cut whose units may need a masked table (LOSAT_X_TBXUNITMASK), which the slices cannot
-//! use: a batch that the first guard rejects with a subject chunk longer than the reference table
+//! No batch is cut whose units may need a masked table (LOSAT_X_TBXUNITMASK), which the slices
+//! cannot use: a band batch (`x_band`) with a subject chunk longer than the reference table
 //! (`x_unmasked_fits`; a 2 Mb query against one sequence of more than 12.6 Mb) keeps its groups and
 //! their masked tables.
 //!

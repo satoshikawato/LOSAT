@@ -1,4 +1,5 @@
 use super::{OutBuffer, Piece, Stream};
+use crate::utils::random_tests::Random;
 
 /// What NCBI had written at each post of `bytes` (one `piece`) after `before` bytes of the
 /// same kind of call.
@@ -400,23 +401,15 @@ fn a_document_fed_in_parts_after_its_hits_gives_the_writes_of_one_feed() {
     assert_eq!(parts.lines(), lines);
 }
 
-/// The numbers of the tests that draw their cases (xorshift64*, no crate).
-struct Draw(u64);
-
-impl Draw {
-    /// A number below `n` (0 where `n` is 0).
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        ((self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) as usize) % n.max(1)
-    }
+/// A number below `n` (0 where `n` is 0), from the upper half of the next number.
+fn below(random: &mut Random, n: usize) -> usize {
+    (random.next() >> 32) as usize % n.max(1)
 }
 
 /// `bytes` in writes of drawn sizes.
-fn write_drawn(sink: &mut dyn super::PassSink, mut bytes: &[u8], draw: &mut Draw) {
+fn write_drawn(sink: &mut dyn super::PassSink, mut bytes: &[u8], draw: &mut Random) {
     while !bytes.is_empty() {
-        let n = 1 + draw.below(bytes.len());
+        let n = 1 + below(draw, bytes.len());
         std::io::Write::write_all(sink, &bytes[..n]).unwrap();
         bytes = &bytes[n..];
     }
@@ -431,11 +424,11 @@ fn drawn_pass(
     pieces: &[super::BufferPiece],
     object: &[u8],
     cut: Option<u64>,
-    draw: &mut Draw,
+    draw: &mut Random,
 ) {
     let (mut given, mut end, mut written) = (0, 0, 0);
     while given < pieces.len() {
-        let step = 1 + draw.below(pieces.len() - given);
+        let step = 1 + below(draw, pieces.len() - given);
         for piece in &pieces[given..given + step] {
             sink.piece(piece);
             end += piece.size;
@@ -459,19 +452,19 @@ fn drawn_pass(
 #[test]
 fn a_failed_window_keeps_what_the_held_object_gave() {
     use super::{BufferPiece, FailedWindow, HeldPass};
-    let mut draw = Draw(0x9e37_79b9_7f4a_7c15);
+    let mut draw = Random::xorshift_star(0x9e37_79b9_7f4a_7c15);
     for case in 0..4000 {
-        let pieces: Vec<BufferPiece> = (0..draw.below(9))
-            .map(|_| BufferPiece::new(draw.below(24), draw.below(6)))
+        let pieces: Vec<BufferPiece> = (0..below(&mut draw, 9))
+            .map(|_| BufferPiece::new(below(&mut draw, 24), below(&mut draw, 6)))
             .collect();
-        let len = pieces.iter().map(|piece| piece.size).sum::<usize>() + draw.below(12);
-        let object: Vec<u8> = (0..len).map(|_| draw.below(256) as u8).collect();
-        let cut = (draw.below(3) == 0).then(|| draw.below(len + 1) as u64);
+        let len = pieces.iter().map(|piece| piece.size).sum::<usize>() + below(&mut draw, 12);
+        let object: Vec<u8> = (0..len).map(|_| below(&mut draw, 256) as u8).collect();
+        let cut = (below(&mut draw, 3) == 0).then(|| below(&mut draw, len + 1) as u64);
         let mut held = HeldPass::default();
         drawn_pass(&mut held, &pieces, &object, cut, &mut draw);
         let sizes: Vec<usize> = pieces.iter().map(|piece| piece.size).collect();
 
-        let failing = draw.below(pieces.len() + 1);
+        let failing = below(&mut draw, pieces.len() + 1);
         let mut asked = Vec::new();
         let mut fails = |size: usize| {
             asked.push(size);

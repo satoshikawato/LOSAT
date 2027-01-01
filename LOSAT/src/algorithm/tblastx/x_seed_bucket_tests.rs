@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 // No NCBI counterpart: checks the order bookkeeping of the bucketed two-hit stage; it does
 // not compute any value NCBI computes.
@@ -51,20 +52,14 @@ fn saved_items_are_in_scan_order_across_flushes() {
     let mut largest_seq = 0u32;
     let mut scan_position = 0u64;
     // A deterministic stream: 300 scan calls of 0 to 96 hits on scattered diagonals.
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     // The hits buffered since the last flush, in scan order, with their scan position.
     let mut pending: Vec<(u32, u32, u64)> = Vec::new();
     for call in 0..300 {
-        let hits = (next() % 97) as usize;
+        let hits = (random.next() % 97) as usize;
         for _ in 0..hits {
-            let q_off = (next() % (1 << 20)) as u32;
-            let s_off = (next() % (1 << 20)) as u32;
+            let q_off = (random.next() % (1 << 20)) as u32;
+            let s_off = (random.next() % (1 << 20)) as u32;
             buckets.push(q_off, s_off);
             pending.push((q_off, s_off, scan_position));
             scan_position += 1;

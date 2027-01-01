@@ -112,12 +112,8 @@ fn prelim(score: i32, q: (i32, i32), s: (i32, i32), e_value: f64) -> XPrelimHsp 
             gapped_query_start: q.0 + 1,
             gapped_subject_start: s.0 + 1,
             raw_score: score,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
             query_length: 300,
-            q_idx: 0,
-            s_idx: 0,
+            ..BlastpPreliminaryHsp::blank()
         },
         e_value,
     }

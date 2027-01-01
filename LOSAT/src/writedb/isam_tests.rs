@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::seqid::model::{ObjectId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
+use crate::utils::random_tests::Random;
 
 /// A directory of this test, removed when dropped.
 struct Dir(std::path::PathBuf);
@@ -333,22 +334,6 @@ fn string_index_memory_per_sequence() {
     assert_eq!(per_sequence, 60.0);
 }
 
-/// A small generator of test keys (xorshift64*).
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
-
 /// NCBI's order of string records (`CWriteDB_PackedSemiTree`): the first 6 bytes as signed
 /// `char` (NUL-padded), then the rest from byte 6 as `strcmp` (the records hold no NUL).
 fn ncbi_record_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
@@ -373,7 +358,7 @@ fn ncbi_record_order(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
 fn records_keep_ncbi_s_order_through_the_chunk_merge() {
     let dir = Dir::new("merge");
     let mut isam = acc_isam(&dir);
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift_star(0x9e37_79b9_7f4a_7c15);
     let starts: [&[u8]; 6] = [
         b"uniref50_",
         b"lcl|uniref50_",
@@ -390,11 +375,11 @@ fn records_keep_ncbi_s_order_through_the_chunk_merge() {
         if rng.below(3) != 0 {
             oid += 1 + rng.below(40) as u32;
         }
-        let mut key = starts[rng.below(starts.len() as u64) as usize].to_vec();
+        let mut key = rng.pick(&starts).to_vec();
         for _ in 0..rng.below(4) {
-            key.push(b"abc"[rng.below(3) as usize]);
+            key.push(rng.pick(b"abc"));
         }
-        key.extend_from_slice(tails[rng.below(tails.len() as u64) as usize]);
+        key.extend_from_slice(rng.pick(&tails));
         if key.is_empty() || i % 1000 == 0 {
             key.push(b'k');
         }

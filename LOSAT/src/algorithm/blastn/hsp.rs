@@ -6,7 +6,6 @@ use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
 use crate::common::{evalue_comp, GapEditOp, Hit};
 use crate::report::outfmt6::{write_hit_row, HitFields};
-use crate::report::OutputConfig;
 
 use super::tracing as blastn_trace;
 
@@ -987,7 +986,6 @@ pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportW
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
     left_of_record: Option<(&crate::blastinput::seq_range::Placements, bool)>,
 ) -> io::Result<Option<crate::report::tabular::RowStop>> {
-    let config = OutputConfig::ncbi_compat();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // The rows are printed in the order of the final HSP list, so a running count is
     // each row's HSP index.
@@ -1014,7 +1012,6 @@ pub fn write_output_blastn_hitlists_to_writer<W: crate::report::ostream::ReportW
             query_titles,
             subject_title,
             unsearched,
-            &config,
             &mut hsp_index,
             probe.as_deref_mut(),
             &mut read,
@@ -1065,7 +1062,6 @@ pub(crate) fn write_query_rows<W: Write>(
     query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
-    config: &OutputConfig,
     hsp_index: &mut HspIndex,
     mut probe: Option<&mut FormatProbe<'_>>,
     read: crate::report::query_warnings::SubjectReadHook<'_, W>,
@@ -1114,7 +1110,6 @@ pub(crate) fn write_query_rows<W: Write>(
             &hsp_list.hsps,
             query_ids,
             subject_ids,
-            config,
             hsp_index,
             probe.as_deref_mut(),
             left_of_record,
@@ -1152,13 +1147,11 @@ pub(crate) fn write_query_header<W: Write>(
 
 /// One row per HSP of `hsps` (`write_query_rows`' rows of one HSP list, or a run of them).
 /// `hsp_index` counts the rows written so far (the format observer's HSP index).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_hsp_rows<W: Write>(
     writer: &mut W,
     hsps: &[BlastnHsp],
     query_ids: &[&[u8]],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
-    config: &OutputConfig,
     hsp_index: &mut HspIndex,
     mut probe: Option<&mut FormatProbe<'_>>,
     left_of_record: Option<(&crate::blastinput::seq_range::Placements, bool)>,
@@ -1222,10 +1215,9 @@ pub(crate) fn write_hsp_rows<W: Write>(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
         // One printed row is one HSP; the probe marks it without changing it.
         let marks = probe.as_deref_mut().map(|probe| (probe, *hsp_index));
-        write_hit_row(writer, marks, config, || HitFields {
+        write_hit_row(writer, marks, || HitFields {
             query_id,
             subject_id,
-            identity: hsp.identity,
             num_ident: hsp.num_ident,
             length: hsp.length,
             mismatch: hsp.mismatch as i64,

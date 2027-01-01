@@ -1043,7 +1043,22 @@ fn a_load_reads_the_sequence_that_its_lookup_gives() {
     let posts = |count| (count, 17, "zeroQ?QZP");
     let own = |title: &str, letters| (title.to_string(), letters);
     const LIMIT_0: &[(&str, &str)] = &[("PRE_FETCH_SEQS_LIMIT", "0")];
-    for (program, options, zero, x1, aligned) in [("blastn", BLASTN, STORED, HALF_N, Z)] {
+    // BLASTP shows each hit as its own record (PD-LOSAT-NCBI-DEFECTS, line RG-ID): it looks no
+    // subject's Seq-align id up, so `dup` of the first database is no holder of the aligned
+    // `dup`'s load, and each case posts once (NCBI 2.17.0 on 2027-01-01, blastp with `dup` of the
+    // first database written `dux`: 1 post with `dup` and with `z`, with and without a
+    // prefetch, 0 for the title alone; review 2 of PR 2709, N5), with no refusal.
+    for (program, options, zero, x1, aligned, looks_up) in [
+        ("blastn", BLASTN, STORED, HALF_N, Z, true),
+        (
+            "blastp",
+            PROTEIN,
+            "GGGGAGGGGGGDIV",
+            "GGGGGSGGGGKKIHGLDDDG",
+            "HCDWNNHCWKDE",
+            false,
+        ),
+    ] {
         // The first database's x257 takes the slot of x1's record: `dup`, or another id.
         let case = |id: &str, environment| {
             let mut subjects = subjects("GG", (ZERO, x1), (CLEAN, "GG"));
@@ -1058,7 +1073,10 @@ fn a_load_reads_the_sequence_that_its_lookup_gives() {
             }
         };
         let second = [own("y0 f", "GG"), own("dup cleanD", aligned)];
-        for (name, id, count) in [("holder", "dup", 2), ("other", "z", 1)] {
+        for (name, id, count) in [
+            ("holder", "dup", if looks_up { 2 } else { 1 }),
+            ("other", "z", 1),
+        ] {
             let name = format!("{name}_{program}");
             let case = case(id, &[]);
             check_two_volumes(&name, &case, &second, &["Q2 dup"], posts(count), None);
@@ -1066,22 +1084,30 @@ fn a_load_reads_the_sequence_that_its_lookup_gives() {
         // Without a prefetch LOSAT does not model the load, whose slot is the holder's, and refuses
         // Q3's read (NCBI: 2 posts).
         let refusal = NOT_MODELLED.replace("BLASTN", &program.to_uppercase());
+        let refusal = looks_up.then_some(refusal.as_str());
         check_two_volumes(
             &format!("holder_0_{program}"),
             &case("dup", LIMIT_0),
             &second,
             &["Q2 dup"],
             posts(1),
-            Some(&refusal),
+            refusal,
         );
         // The title of the sequence that the lookup gives posts at the load alone (NCBI: 2 posts,
-        // one for each query's batch), also where no row reads the subject: LOSAT refuses it.
+        // one for each query's batch), also where no row reads the subject: LOSAT refuses it. BLASTP
+        // gives the record that was hit, whose title posts nowhere (0 posts).
         let mut case = case("z", &[]);
         case.outfmt = "6 evalue bitscore";
         case.subjects = vec![own("x0 f", "GG"), own("dup zeroQZQZP", "GG")];
         case.queries = vec![aligned.into(), aligned.into()];
         let name = format!("title_{program}");
-        check_two_volumes(&name, &case, &second, &[], posts(0), Some(&refusal));
+        // BLASTP's two rows (NCBI's: e-value and bit score of the aligned HSP of each query).
+        let rows: &[&str] = if looks_up {
+            &[]
+        } else {
+            &["3.00e-09 29.3", "3.00e-09 29.3"]
+        };
+        check_two_volumes(&name, &case, &second, rows, posts(0), refusal);
     }
 }
 
@@ -1302,6 +1328,12 @@ type Scoped = (
     (&'static str, &'static str),
     (&'static str, &'static str, &'static str),
 );
+const SCOPED_BLASTP: Scoped = (
+    "blastp",
+    &["-evalue", "1e4", "-seg", "no", "-parse_deflines"],
+    ("GG", "GGGGGSGGGGKKIHGLDDDG"),
+    ("GGGGAGGGGGGDIV", "HCDWNNHCWKDE", "HCDWNNHCWKDE"),
+);
 const SCOPED_BLASTN: Scoped = (
     "blastn",
     &[
@@ -1329,11 +1361,13 @@ const SCOPED_TBLASTN: Scoped = (
 
 // A subject that the batch's scope finds as a query (Q2, by `-parse_deflines`) loads nothing: not
 // the slot of the sequence that its lookup gives (`slot`: 1 post), nor that one's title (`title`:
-// none). NCBI 2.17.0 on 2026-12-27.
+// none). NCBI 2.17.0 on 2026-12-27; blastp, which shows each hit as its own record (line RG-ID),
+// the same on 2027-01-01 (1 post; none) with the first database's ids written `Q9` and `dux`
+// (review 2 of PR 2709, N5).
 #[test]
 fn a_subject_that_the_scope_finds_as_a_query_loads_nothing() {
     let own = |title: &str, letters| (title.to_string(), letters);
-    for (program, options, (filler, x1), (zero, query, aligned)) in [SCOPED_BLASTN] {
+    for (program, options, (filler, x1), (zero, query, aligned)) in [SCOPED_BLASTN, SCOPED_BLASTP] {
         let mut list = subjects(filler, (ZERO, x1), (CLEAN, filler));
         list[257].0 = format!("Q2 {CLEAN}");
         let mut case = Case {

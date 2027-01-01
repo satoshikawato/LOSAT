@@ -560,45 +560,7 @@ mod approx_context_tests;
 /// - `q_off`, `s_off`: possibly adjusted offsets after masking checks
 ///
 /// Note: reward and penalty parameters are NOT used (NCBI BLAST does not check actual matches)
-///
-/// The return of a table whose words are the whole word (na_ungapped.c:531) is inline: the scan
-/// of a two-stage table of whole words (`pair_extend.rs`) comes here with every hit that passes the
-/// `last_hit` test. The rest is `type_of_longer_word`.
-#[inline(always)]
 pub fn type_of_word<F>(
-    q_off: usize,
-    s_off: usize,
-    has_locations: bool,
-    q_range: usize,
-    s_range: usize,
-    word_length: usize,
-    lut_word_length: usize,
-    check_double: bool,
-    is_seed_masked: &mut F,
-) -> (u8, usize, usize, usize)
-where
-    F: FnMut(usize, usize) -> bool,
-{
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:531
-    if word_length == lut_word_length {
-        return (1, 0, q_off, s_off);
-    }
-    type_of_longer_word(
-        q_off,
-        s_off,
-        has_locations,
-        q_range,
-        s_range,
-        word_length,
-        lut_word_length,
-        check_double,
-        is_seed_masked,
-    )
-}
-
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:533-606
-/// `type_of_word` where the word is longer than the lookup table's.
-fn type_of_longer_word<F>(
     q_off: usize,
     s_off: usize,
     has_locations: bool,
@@ -617,6 +579,11 @@ where
 
     // Initialize the extra extended length output to zero.
     let mut extended = 0;
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:531
+    if word_length == lut_word_length {
+        return (1, 0, q_off, s_off);
+    }
 
     // Compute the initial exclusive end offsets in query and subject by adding `word_length`.
     let mut q_end = q_off + word_length;

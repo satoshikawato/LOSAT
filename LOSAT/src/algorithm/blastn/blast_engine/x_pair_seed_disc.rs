@@ -102,13 +102,11 @@ pub(super) fn arr_on() -> bool {
 
 /// No NCBI counterpart: reads LOSAT_X_FOLDLEAN once (a strict-set switch since 2026-10-22: on
 /// unless it is `0`). With it the strips folds
-/// (`fold_two_hit`, `fold_two_hit_array`) run their `LEAN` instances, with the diagonal-hash insert
-/// inlined (`DiagHashTable::insert_inl`). They also take `type_of_word`'s early return themselves
-/// (`word_length == lut_word_length`, always so in the scope: a discontiguous word has no word
-/// extension), which saves no call: that return is inline in `type_of_word`, so with the switch off
-/// no fold makes a call there either. On the maps of LOSAT_X_DCLATEST the return is a constant of
-/// the instance of LOSAT_X_DCFOLDREG's fold (`TOW`, `x_dc_fold_reg.rs`). The same statements in the
-/// same order, so it does not change any value NCBI computes.
+/// (`fold_two_hit`, `fold_two_hit_array`) run their `LEAN` instances: no call of
+/// `type_of_word` where it returns at once (`word_length == lut_word_length`, always
+/// so in the scope: a discontiguous word has no word extension), and the diagonal-hash insert
+/// inlined (`DiagHashTable::insert_inl`). The same statements in the same order, so it does not
+/// change any value NCBI computes.
 fn lean_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_FOLDLEAN"))

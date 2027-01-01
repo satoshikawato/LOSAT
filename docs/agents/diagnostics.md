@@ -6504,13 +6504,10 @@ Scheduling (each value computed by one thread with the original function; order 
   `seed_stage_array_of::<LEAN>`, so with the switch off on a table without the memo it is the code before the two
   switches (the same instructions apart from the layout: the field offsets of the table, which gained the memo, and
   the partition states' indexing). The `LEAN`
-  instance inlines the diagonal-hash insert
-  (`DiagHashTable::insert_inl`: the statements of `insert_plain`, or of `insert_memo` with the memo) and takes
-  `s_TypeOfWord`'s early return itself (na_ungapped.c:531 `if (word_length == lut_word_length) return 1;`, always so for
-  a discontiguous word: the offsets unchanged and nothing extended). That return saves no call any more: it is inline in
-  `type_of_word`, so with `=0` no fold makes a call there either, and on the diagonal hash the switch now changes only
-  the inlining of the insert (on the maps of `LOSAT_X_DCLATEST` it also selects `TOW`, see `LOSAT_X_DCFOLDREG`; the
-  evidence below is from before). Same statements in the same order. The reference
+  instance takes `s_TypeOfWord`'s early return
+  itself (na_ungapped.c:531 `if (word_length == lut_word_length) return 1;`, always so for a discontiguous word: no call, no
+  arguments, the offsets unchanged and nothing extended) and inlines the diagonal-hash insert
+  (`DiagHashTable::insert_inl`: the statements of `insert_plain`, or of `insert_memo` with the memo). Same statements in the same order. The reference
   fold (`extend_offset_pairs`) is not changed (one-thread searches, and since #2552 subject and chunk tasks,
   reach the strips folds with `LOSAT_X_BNDCONE`).
   Tests: the dc strips stage tests of `x_pair_seed_disc.rs` (both instances on a table with bounds and memo),

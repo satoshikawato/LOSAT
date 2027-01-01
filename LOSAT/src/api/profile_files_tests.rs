@@ -10,8 +10,8 @@ use super::*;
 use crate::algorithm::common::database::SEARCH_OPENINGS;
 use crate::algorithm::rps_search::volumes::CHECKS_BEGUN;
 use crate::api::{
-    open_session, read_fasta, run_batches, run_collect, run_collect_written, validate, Program,
-    Role,
+    open_session, read_fasta, run_batches, run_collect, run_collect_written, validate, HspRecord,
+    Program, Role,
 };
 use crate::lib_child_support::in_child;
 use crate::seqdb::rps::RPS_BACKBONE_SIZE;

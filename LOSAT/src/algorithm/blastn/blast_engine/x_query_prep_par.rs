@@ -33,8 +33,8 @@
 //! `OnceLock` that every caller initialises to the same 256 bytes. The Karlin block of a context
 //! is a function of the context's bytes, `reward` and `penalty` only: `query_ungapped_karlin_blastna`
 //! counts the letters into a local array and builds the score frequency profile as a local; the
-//! block is a function of that profile (`compute_karlin_params_ungapped`), which each thread
-//! computes once per profile and keeps (`query_karlin.rs`), so a kept block has the bits that the
+//! block is a function of that profile (`compute_karlin_params_ungapped`). Each thread keeps the
+//! blocks of the last 32 profiles it met (`query_karlin.rs`), so a kept block has the bits that the
 //! context alone gives. No random generator and no environment-variable path. Every profile is
 //! computed whole by one thread from its own context, in the operation order of the serial code, and the
 //! blocks are collected in context order, so no floating-point operation changes order (the sums

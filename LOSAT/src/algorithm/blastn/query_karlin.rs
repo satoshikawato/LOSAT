@@ -1,10 +1,11 @@
 //! The ungapped Karlin-Altschul block of a blastn query context, from its composition.
 //!
-//! NCBI computes one block per context. With the scores of a match and a mismatch only, the score
-//! probabilities of a query are 1/4 and 3/4 whatever its letters, up to the rounding of their sums,
-//! so the contexts of a search share few score profiles (31,168 cDNAs, 62,336 contexts: 20).
-//! The block is a function of the profile alone: each thread computes it once per profile, with
-//! NCBI's operations, and the contexts after it take the same bits (`Blocks`).
+//! NCBI computes one block per context. The scores of a query of A, C, G, T and N are a match and a
+//! mismatch, with the probabilities 1/4 and 3/4 whatever its letters, up to the rounding of their
+//! sums, so the contexts of a search share few score profiles (31,168 cDNAs, 62,336 contexts: 20).
+//! The block is a function of the profile alone: each thread keeps the blocks of the last profiles
+//! it met, computed with NCBI's operations, and a context with one of them takes the same bits
+//! (`Blocks`).
 
 use crate::stats::{
     compute_karlin_params_ungapped, score_freq_profile_from_probabilities, KarlinParams,
@@ -19,8 +20,8 @@ const BLASTNA_SIZE: usize = 16;
 const BLASTNA_N: usize = 14;
 const BLASTNA_GAP: usize = 15;
 
-/// The profiles a thread keeps; the oldest one makes room for a new one. Queries with ambiguity
-/// codes can have a profile each.
+/// The profiles a thread keeps for one reward and penalty; the oldest one makes room for a new one.
+/// Queries with ambiguity codes can have a profile each.
 const KEPT_PROFILES: usize = 32;
 
 /// The ungapped Karlin-Altschul block of a blastn query context in BLASTNA; `None` when NCBI cannot
@@ -170,29 +171,53 @@ impl ProfileKey {
 
 /// How often each BLASTNA code (the low four bits of a letter) occurs.
 fn letter_counts(blastna: &[u8]) -> [f64; BLASTNA_SIZE] {
-    /// A count within a block fits a byte, which the compiler counts in vectors.
+    /// A count within a block fits a byte, so the compiler can compare and count bytes in vectors.
     const BLOCK: usize = 224;
-    #[inline(always)]
-    fn add(counts: &mut [u64; BLASTNA_SIZE], letters: &[u8]) {
-        let mut counted = 0usize;
-        // Most blocks hold the four bases only.
-        for codes in [0u8..4, 4..BLASTNA_SIZE as u8] {
-            for code in codes {
-                let count: u8 = letters.iter().map(|&b| u8::from(b & 0x0f == code)).sum();
-                counts[usize::from(code)] += u64::from(count);
-                counted += usize::from(count);
-            }
-            if counted == letters.len() {
-                break;
-            }
+    // The code is a constant of each loop: a code in a variable is compared as 32 bits, slower
+    // than counting the letters one by one.
+    fn of_code<const CODE: u8>(block: &[u8; BLOCK]) -> u8 {
+        block.iter().map(|&b| u8::from(b & 0x0f == CODE)).sum()
+    }
+    fn add<const N: usize>(counts: &mut [u64], found: [u8; N]) -> usize {
+        let mut total = 0;
+        for (count, found) in counts.iter_mut().zip(found) {
+            *count += u64::from(found);
+            total += usize::from(found);
         }
+        total
     }
     let mut counts = [0u64; BLASTNA_SIZE];
+    let (bases, others) = counts.split_at_mut(4);
     let (blocks, rest) = blastna.as_chunks::<BLOCK>();
-    for block in blocks {
-        add(&mut counts, block);
+    for b in blocks {
+        let found = [
+            of_code::<0>(b),
+            of_code::<1>(b),
+            of_code::<2>(b),
+            of_code::<3>(b),
+        ];
+        // Most blocks hold the four bases only.
+        if add(bases, found) < BLOCK {
+            let found = [
+                of_code::<4>(b),
+                of_code::<5>(b),
+                of_code::<6>(b),
+                of_code::<7>(b),
+                of_code::<8>(b),
+                of_code::<9>(b),
+                of_code::<10>(b),
+                of_code::<11>(b),
+                of_code::<12>(b),
+                of_code::<13>(b),
+                of_code::<14>(b),
+                of_code::<15>(b),
+            ];
+            add(others, found);
+        }
     }
-    add(&mut counts, rest);
+    for &b in rest {
+        counts[usize::from(b & 0x0f)] += 1;
+    }
     counts.map(|count| count as f64)
 }
 

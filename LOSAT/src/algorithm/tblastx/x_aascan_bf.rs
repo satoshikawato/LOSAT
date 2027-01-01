@@ -46,7 +46,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(crate) const X_BLOCK: usize = 256;
 
 /// Offset-array entries needed after `array_size` (a cell's
-/// hits are written as `AA_HITS_PER_CELL` pairs, also when the array is full).
+/// hits are written as `AA_HITS_PER_CELL` pairs, also when the array is full; the scan of a compacted
+/// table writes one pair more, for cells of one hit or more: `x_scan_bf.rs` `x_copy_block`).
 pub(crate) const X_SCAN_BF_SLACK: usize = AA_HITS_PER_CELL;
 
 // No NCBI counterpart: LOSAT_X_STATS counters that tell which scan ran; they do not change any
@@ -312,16 +313,19 @@ pub(crate) unsafe fn x_block_candidates<C: XCell, B: XScanBase>(
 ) -> usize {
     let (word_length, charsize) = (cells.word_length(), cells.charsize());
     // tblastn's and blastx's table (word size 3, 5-bit letters) with the shifts and the mask as
-    // constants.
-    // SAFETY: the caller's contract is that of the three candidate loops, each called for the
+    // constants, the other tables of two to four 5-bit letters with the shifts.
+    // SAFETY: the caller's contract is that of the candidate loops, each called for the
     // table shape it reads (`x_candidates_w3c5` only when `cells.mask()` is `X_MASK_W3C5`).
     unsafe {
         if word_length == 3 && charsize == 5 && cells.mask() == X_MASK_W3C5 {
             x_candidates_w3c5(subject, cells, block, index, cand, base)
-        } else if word_length == 3 && charsize == 5 {
-            x_candidates::<3, 5, C, B>(subject, cells, block, index, cand, base)
         } else {
-            x_candidates::<0, 0, C, B>(subject, cells, block, index, cand, base)
+            match (word_length, charsize) {
+                (2, 5) => x_candidates::<2, 5, C, B>(subject, cells, block, index, cand, base),
+                (3, 5) => x_candidates::<3, 5, C, B>(subject, cells, block, index, cand, base),
+                (4, 5) => x_candidates::<4, 5, C, B>(subject, cells, block, index, cand, base),
+                _ => x_candidates::<0, 0, C, B>(subject, cells, block, index, cand, base),
+            }
         }
     }
 }

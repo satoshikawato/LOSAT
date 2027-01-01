@@ -28,11 +28,12 @@
 //! candidates from the same presence vector, and the cell of a candidate's index found by the
 //! rank of its presence bit. The reference frame loop's table keeps its full backbone.
 //!
-//! LOSAT_X_TBXCELLCOPY (in the strict set; always, wherever a compacted table is scanned): the
-//! scan branched, for every candidate, on whether the cell's hits are its own entries or a run of
-//! the overflow array; the sizes of the cells of a short query's table make that branch hard to
-//! predict. `x_copy_block` copies a block's hits in two steps without it: the four integers of
-//! every candidate's cell, then the runs of those with more than `AA_HITS_PER_CELL` hits.
+//! LOSAT_X_TBXCELLCOPY (in the strict set; always, wherever a compacted table is scanned; the
+//! reference frame loop's tables are not): the scan branched, for every candidate, on whether the
+//! cell's hits are its own entries or a run of the overflow array; the sizes of the cells of a
+//! short query's table make that branch hard to predict. `x_copy_block` copies a block's hits in
+//! two steps without it: the four integers of every candidate's cell, then the runs of those with
+//! more than `AA_HITS_PER_CELL` hits.
 //!
 //! LOSAT_X_TBXSCANBF is read once; it is in the strict set (`utils/xswitch.rs`: on by default,
 //! `=0` turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
@@ -638,12 +639,13 @@ fn x_scan_one_range_compact<const COPY: bool>(
 /// `totalhits`; returns the subject offset of the first candidate whose hits do not fit
 /// `array_size`, where it stops.
 ///
-/// Two steps, neither of which branches on a cell's size. The first writes the four integers of
-/// every candidate's cell as four pairs, its entries and then its count, and lists where the pairs
-/// of a cell of more than `AA_HITS_PER_CELL` hits start. For a cell with its own entries these are
-/// its pairs (the next cell's overwrite the rest). A longer cell has four pairs or more, so what the
-/// first step wrote is still there in the second, which reads the cursor of the run, its length and
-/// the subject offset from it and writes the run's pairs in their place.
+/// Two steps, without a branch on whether a cell's hits are its own entries or a run of the
+/// overflow array (a run of more than eight hits takes a loop over its length). The first writes
+/// the four integers of every candidate's cell as four pairs, its entries and then its count, and
+/// lists where the pairs of a cell of more than `AA_HITS_PER_CELL` hits start. For a cell with its
+/// own entries these are its pairs (the next cell's overwrite the rest). A longer cell has four
+/// pairs or more, so what the first step wrote is still there in the second, which reads the cursor
+/// of the run, its length and the subject offset from it and writes the run's pairs in their place.
 ///
 /// # Safety
 /// The first `n` entries of `cand` are written; `cell_of` gives a readable cell with one hit or

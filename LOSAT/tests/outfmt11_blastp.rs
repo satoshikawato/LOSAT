@@ -370,16 +370,12 @@ fn query_blocks_do_not_change_the_archives() {
 }
 
 /// A `-parse_deflines -outfmt 11` run of line RG-KB item 12i-d3 that LOSAT still refuses (exit
-/// status 1, a message holding `words` and naming the program) where NCBI BLAST+ 2.17.0 writes
-/// the archives frozen in `tests/fixtures/outfmt11/na_<name>.out` (its `-num_threads 1` run from
-/// `LOSAT/` with `env`; standard error empty). Standard output holds NCBI's first `written`
-/// archives (LOSAT's bytes of them): those of the batches before the one LOSAT refuses.
+/// status 1, a message holding `words` and naming the program, nothing on standard output) where
+/// NCBI BLAST+ 2.17.0 writes the archive frozen in `tests/fixtures/outfmt11/na_<name>.out` (its
+/// `-num_threads 1` run from `LOSAT/` with `env`; standard error empty).
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
 /// searches other than blastp and tblastx, whose archives list every record as itself
 /// (`report::db_subject::archive_listed`).
-/// `ONE_SEQUENCE`: a query and a `-subject` record of one Seq-id, which another rule refuses at
-/// the batch of that query (`b20_qqn_s3a`: the query of the second batch, after the first batch's
-/// archive). rpsblast takes no `-subject`, so its refusal cannot be reached.
 struct Kept {
     name: &'static str,
     program: &'static str,
@@ -389,13 +385,9 @@ struct Kept {
     /// Arguments after `-parse_deflines`.
     extra: &'static [&'static str],
     words: &'static str,
-    /// How many of NCBI's archives LOSAT writes before its refusal: those of the batches before
-    /// the batch that it refuses.
-    written: usize,
 }
 
 const UNSURE_FIND: &str = "only by a name alone on the line of the Bioseq";
-const ONE_SEQUENCE: &str = "a query and a subject record have the Seq-id";
 
 const fn kept(
     name: &'static str,
@@ -413,30 +405,10 @@ const fn kept(
         subject,
         extra: &[],
         words,
-        written: 0,
     }
 }
 
 const KEPT_REFUSALS: &[Kept] = &[
-    kept(
-        "qna_s1",
-        "blastp",
-        &[],
-        "na_qna.faa",
-        "na_s1.faa",
-        ONE_SEQUENCE,
-    ),
-    Kept {
-        written: 1,
-        ..kept(
-            "b20_qqn_s3a",
-            "blastp",
-            &[BATCH_OF_ONE],
-            "na_qqn.faa",
-            "na_s3a.faa",
-            ONE_SEQUENCE,
-        )
-    },
     kept(
         "ps_q_s1",
         "psiblast",
@@ -496,13 +468,6 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
             "{}: NCBI's archive is frozen",
             kept.name
         );
-        let ncbi = crate::outfmt11_blastx::expected_losat_bytes(ncbi);
-        let starts: Vec<usize> = (0..ncbi.len())
-            .filter(|&at| ncbi[at..].starts_with(b"Blast4-archive ::="))
-            .collect();
-        let written = &ncbi[..*starts
-            .get(kept.written)
-            .unwrap_or_else(|| panic!("{}: NCBI writes a refused archive", kept.name))];
         let query = input(kept.query);
         let subject = input(kept.subject);
         let mut args = vec!["-query", &query, "-subject", &subject, "-parse_deflines"];
@@ -512,17 +477,63 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
             let output = run_program(kept.program, kept.env, &args, threads);
             let label = format!("{} threads {threads}", kept.name);
             assert_eq!(output.status.code(), Some(1), "{label}: exit status");
-            assert!(
-                output.stdout == written,
-                "{label}: NCBI's first {} archives on standard output",
-                kept.written
-            );
+            assert!(output.stdout.is_empty(), "{label}: standard output");
             let stderr = String::from_utf8_lossy(&output.stderr);
             let program = format!("not supported by LOSAT's {}", kept.program.to_uppercase());
             assert!(
                 stderr.contains(kept.words) && stderr.contains(&program),
                 "{label}: the refusal: {stderr}"
             );
+        }
+    }
+}
+
+/// BLASTP writes each hit as its own record where a query's Seq-id is also a `-subject` record's:
+/// the archives hold the record that was hit (PD-LOSAT-NCBI-DEFECTS, line RG-ID). NCBI BLAST+
+/// 2.17.0's archives of the same searches, with ids that meet no query (`tests/fasta/outfmt11/
+/// na_qna.faa` against `na_s1.faa`, and at `BATCH_SIZE=20` `na_qqn.faa` against `na_s3a.faa`, with
+/// the subject ids `lcl|AB12|gb||AB12`, `pir|AB12|` and `gb|AB34|NAMEX` written `lcl|ZZ12|gb||ZZ12`,
+/// `pir|YY12|` and `gb|ZZ34|ZZNAMEX`, and those names put back in its output), are frozen in
+/// `tests/fixtures/outfmt11/na_own_<name>.out` (review 2 of PR 2709, N3, 2027-01-01). NCBI's run
+/// with the ids as they are lists the first record for both hits (`na_<name>.out`).
+#[test]
+fn blastp_writes_the_record_that_was_hit_where_a_query_has_its_id() {
+    for (name, env, query, subject) in [
+        ("qna_s1", &[][..], "na_qna.faa", "na_s1.faa"),
+        (
+            "b20_qqn_s3a",
+            &[BATCH_OF_ONE][..],
+            "na_qqn.faa",
+            "na_s3a.faa",
+        ),
+    ] {
+        let ncbi = std::fs::read(
+            engine()
+                .join("tests/fixtures/outfmt11")
+                .join(format!("na_own_{name}.out")),
+        )
+        .unwrap();
+        assert!(ncbi.starts_with(b"Blast4-archive ::="), "{name}");
+        let want = crate::outfmt11_blastx::expected_losat_bytes(ncbi);
+        let (query, subject) = (input(query), input(subject));
+        let args = [
+            "-query",
+            &query,
+            "-subject",
+            &subject,
+            "-parse_deflines",
+            "-outfmt",
+            "11",
+        ];
+        for threads in ["1", "4"] {
+            let output = run_program("blastp", env, &args, threads);
+            assert_eq!(output.status.code(), Some(0), "{name} threads {threads}");
+            assert!(
+                output.stdout == want,
+                "{name} threads {threads}:\n{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(output.stderr.is_empty(), "{name} threads {threads}");
         }
     }
 }

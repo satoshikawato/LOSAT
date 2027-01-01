@@ -661,8 +661,10 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_blastp_and_tblastx() {
 // query is the second batch's (`x7r/r4qna.fa`: qn without hits, then qa, whose database copy
 // lcl|Query_2 NCBI's scope finds as that query), whose prefetch loads lcl|other3 (taxid 9606).
 // NCBI writes batch 1's texts, then that load's text of the damaged `bad_magic`, before it formats
-// the batch. Under X7-2b BLASTP's table (`-outfmt "6 qseqid sseqid stitle"`) writes NCBI's bytes
-// (`second.blastp.txt`, exit 0) with that prefetch text on stderr, and under X7-2c BLASTP
+// the batch. BLASTP writes the record that was hit (`lcl|Query_2`'s own title), so its table
+// (`-outfmt "6 qseqid sseqid stitle"`) writes NCBI's bytes of a database whose `lcl|Query_2` is
+// `lcl|Quexx_2` (`second.blastp.txt`: that run's rows with the id put back; NCBI 2.17.0, review 2
+// of PR 2709, N3, 2027-01-01), exit 0, with that prefetch text on stderr once, and under X7-2c
 // `-outfmt 5` too (its bytes are row `db.x7.bp.tax.n2.f5`'s), while TBLASTN
 // (`tblastn::database::HeldBatch`) writes that text and then its refusal (exit 1).
 #[test]

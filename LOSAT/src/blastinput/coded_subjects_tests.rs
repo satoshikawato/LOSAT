@@ -330,7 +330,11 @@ fn the_ids_of_a_set_of_own_records_are_made_from_its_one_table() {
             parsed[1].as_ref().unwrap(),
             table[1].as_ref().unwrap()
         ));
-        ParsedIds::default()
+        ParsedIds {
+            ids: vec![None; 2],
+            accessions: vec![None; 2],
+            problems: vec![],
+        }
     };
     set.parsed_ids((false, true), make);
     assert_eq!(seen.get(), Some(table.as_ptr()));

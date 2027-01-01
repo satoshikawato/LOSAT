@@ -971,7 +971,10 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
     let options = ["-parse_deflines"];
     let found = ["lcl|kfound".to_string()];
     for case in cases() {
-        if matches!(case.program, Program::Tblastn | Program::Tblastx) {
+        if matches!(
+            case.program,
+            Program::Blastn | Program::Tblastn | Program::Tblastx
+        ) {
             continue;
         }
         let name = case.program.name();

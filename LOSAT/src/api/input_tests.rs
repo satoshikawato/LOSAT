@@ -316,7 +316,8 @@ fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
 // makes one raw Bioseq of both: one reading runs them (before: `read_inputs` refused the query, as
 // its reader marked the gap apart from its run), so do two readings, and its scope finds no other
 // record. A gap of another length is another record, refused by both in one text (two readings:
-// the end of the call's query records at that query, `call_refusal`).
+// the end of the call's query records at that query, `call_refusal`), but not in BLASTN, whose
+// hits are their own records (`hits_are_own_records`).
 #[test]
 fn a_gap_and_its_run_are_one_record() {
     use crate::blastinput::app::output_format::TABULAR;
@@ -356,7 +357,7 @@ fn a_gap_and_its_run_are_one_record() {
         }
         let one = read_inputs(&search, gapped, other).map(|_| ());
         let one = one.map_err(|error| (error.to_string(), Some(0)));
-        assert!(one.is_err(), "{program}");
+        assert_eq!(one.is_ok(), program == Program::Blastn, "{program}");
         assert_eq!(two(gapped, other), one, "{program}");
     }
 }

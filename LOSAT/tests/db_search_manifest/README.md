@@ -58,8 +58,10 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   size 1073741798; for exception 27 the database with the short mask dropped and its bases stored as `N`; for
   exception 31 a PSSM file's gapped Lambda of 8e-9, in outfmt 7, which prints no Lambda; for exception 37 the letters
   of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter; for exception 39
-  `-max_hsps 1` in outfmt 18 for a sequence with a definition line without a Seq-id), where NCBI's own
-  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31, 35, 37 and 39);
+  `-max_hsps 1` in outfmt 18 for a sequence with a definition line without a Seq-id; for exception #2724 the same
+  queries in one query chunk), where NCBI's own
+  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31, 35, 37, 39
+  and #2724);
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
   the row's own names, and runs nothing.
 - `kind ncbi` with a part ` | ncbi-own: SIDE` of covers: the row's ids meet (two database records, or a query and a
@@ -170,31 +172,31 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   expectation is made from NCBI's run on the oracle query file PATH (relative to LOSAT/) in place of the row's query
   file. With unified P-values (`blastp -comp_based_stats 1u`, `2u`, `3u`) NCBI BLAST+ 2.17.0 adjusts a query's E-values
   with the values of the next query of its batch and, for a batch's last query, with bytes past its array that change
-  from run to run. In PATH each query that ends a query batch of LOSAT's run is followed by a copy of itself (its
-  residues under an id that starts with `COPY`: `>COPY`, `>COPY2`), and only the copies end the oracle run's batches
-  (a batch takes queries while the sum of their lengths is below BATCH_SIZE, 10000 for BLASTP; the query that brings it
-  there ends it); so each original's report is NCBI's with its own values. The `NAME=VALUE` words set the oracle run's
-  environment in place of the row's words of those names (BATCH_SIZE). Each batch of both runs is searched in one
-  chunk: NCBI splits a batch of L residues into L / (CHUNK_SIZE - OVERLAP_CHUNK_SIZE) chunks when that is 2 or more
-  (10000 and 100 by default, so from 19,800 residues), the copy would move the split, and the split can change the
-  preliminary hits. The loader checks both files (`copy_oracle_problems`). `freeze` runs NCBI `-num_threads 1` on PATH
-  (exit 0 and a stderr that names no copy, or it stops; such a stderr is a warning of the arguments that NCBI writes for
-  the row's own query file too, for example the advice to examine 5 or more matches under `-max_target_seqs 1`, and
-  is frozen as `<row_id>.err`), keeps the whole stdout unchanged as `<row_id>.copies.out` and writes as `<row_id>.out`
-  (and the row's cells; rc 0) the cut of it by a fixed rule (`cut_copies`):
+  from run to run; LOSAT uses the query's own (`PD-LOSAT-NCBI-DEFECTS #2724`). In PATH each query is followed by a copy
+  of itself (its residues under an id that starts with `COPY`: `>COPY`, `>COPY2`), whose values are the query's own, so
+  each original's report is NCBI's with its own values. The batches of the oracle run without the copies are those of
+  LOSAT's run, and each ends with a copy (a batch takes queries while the sum of their lengths is below BATCH_SIZE,
+  10000 for BLASTP; the query that brings it there ends it). The `NAME=VALUE` words set the oracle run's environment in
+  place of the row's words of those names (BATCH_SIZE). Each batch of both runs is searched in one chunk: NCBI splits a
+  batch of L residues into L / (CHUNK_SIZE - OVERLAP_CHUNK_SIZE) chunks when that is 2 or more (10000 and 100 by
+  default, so from 19,800 residues), the copies would move the split, and the split can change the preliminary hits. The
+  loader checks both files (`copy_oracle_problems`). `freeze` runs NCBI `-num_threads 1` on PATH (exit 0, or it stops),
+  keeps the whole stdout unchanged as `<row_id>.copies.out`, writes its stderr without the copies' warnings as
+  `<row_id>.err` (`cut_copies_stderr`: the warnings `Query_N TITLE: ...` of the original queries are counted again) and
+  writes as `<row_id>.out` (and the row's cells; rc 0) the cut of the stdout by a fixed rule (`cut_copies`):
   - outfmt 6: the lines whose first field (the query id) starts with `COPY` are left out;
   - outfmt 7: each copy's block (its `# BLASTP 2.17.0+` line up to the next such line or the final line) is left out,
-    and the final line `# BLAST processed N queries` gets N lowered by the number of copies: **the one place where a
-    byte of NCBI's output is rewritten**;
+    and the final line `# BLAST processed N queries` gets N lowered by the number of copies;
   - outfmt 0: each copy's report (its `Query= COPY` line up to the next `Query= ` line or, for the last query, up to
     the final `  Database: ` block) is left out;
-  - outfmt 5: the copy's `<Iteration>` element is left out; the one copy must be the oracle file's last query (the
-    iteration numbers of later queries would change);
+  - outfmt 5: each copy's `<Iteration>` element is left out, and the elements kept are numbered from 1 again
+    (`<Iteration_iter-num>`, and the `Query_N` of `<Iteration_query-ID>` and of `<Iteration_message>`, a warning of the
+    query);
   - any other outfmt, a custom field list, another program or kind: the loader refuses the row.
 
-  The copies' own reports are those of a batch's last query and change from run to run; a later `freeze` keeps the
-  frozen `<row_id>.copies.out` when its cut is the new run's cut (so a freeze of an unchanged expectation leaves the
-  files as they are).
+  Those numbers are the only bytes of NCBI's output that the cut rewrites. The report of a copy that ends a batch
+  changes from run to run; a later `freeze` keeps the frozen `<row_id>.copies.out` when its cut is the new run's cut (so a
+  freeze of an unchanged expectation leaves the files as they are).
 
   A hit list that fills does not limit a copy row (`-max_target_seqs`, `-num_descriptions` and `-num_alignments` are
   allowed). NCBI's composition-based redo takes the matches in the order of their queries and ends the remaining ones

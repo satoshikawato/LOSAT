@@ -3272,7 +3272,9 @@ for (const [what, testid] of [
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const after = await drawnBoxTop(button);
     expect(Math.abs(after - before), `the button drawn at ${before} px, then at ${after} px`).toBeLessThanOrEqual(0.5);
-    // A notice that got shorter keeps its height until the pointer leaves the buttons.
+    // A notice that got shorter keeps its height until the pointer leaves the buttons and the focus the chosen subject's row.
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    expect(await notices(), 'the height is kept').toEqual(heights);
     await page.mouse.move(1, 1);
     await expect.poll(notices, 'the notice has another height').not.toEqual(heights);
   });

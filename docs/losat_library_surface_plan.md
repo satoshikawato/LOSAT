@@ -691,6 +691,7 @@ API は決まっていない。測った数字を保守者に示し、足すか�
 | `rpsbproc` | `run_rpsbproc`。形は `run_blast_formatter` と同じ。ドメインのデータファイルはディスクから読む | `rpsbproc` | `rpsbproc_main.cpp:1870`（RpsbProc 0.5.1）の `main` | 標準出力、標準エラー、`-o` の file、失敗の文が、同じ commit のコマンドラインと一致する |
 | `rpsblast` | `Program::Rpsblast`。検索の入口（`run`、`run_collect`、`run_batches`、`run_to_file`、セッション、`describe`、`validate`）は他のプログラムと同じ。`Program::ALL` は配列をやめてスライスにする | `Search("rpsblast")` | `rpsblast_app.cpp:324` の `main` | 各 `-outfmt` の出力、標準エラー、失敗の文が、同じ commit のコマンドラインと一致する。HSP の値は表の列と一致する |
 | `rpstblastn` | `Program::Rpstblastn`。検索の入口は `rpsblast` と同じ。クエリーは塩基配列で、6 つの読み枠を検索する | `Search("rpstblastn")` | `rpstblastn_app.cpp:319` の `main` | `rpsblast` と同じ |
+| `deltablast` | `Program::Deltablast`。検索の入口は `psiblast` と同じ。ドメインの DB（`-rpsdb`）は 1 回の呼び出しで 1 度だけ開き、セッションでは開いたままにする。ドメイン検索のヒットは出力だけにあり、HSP の値には入らない | `Search("deltablast")` | `deltablast_app.cpp:599` の `main` | `rpsblast` と同じ |
 
 LOSAT Web には足さない。
 

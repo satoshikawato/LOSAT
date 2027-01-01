@@ -1346,7 +1346,7 @@ pub(super) fn with_padded_first_record(fixture: &str, letter: u8, pad: usize) ->
 /// to the second batch and failed with that batch's prefetch error, which the Web showed in place
 /// of 0's refusal. The first query (padded past its batch with `pad`) holds the letters of
 /// `pdbnorm`'s 1AB8 (record_letters(pdup, 2) of `make_pdbchain.py`; chain 200, no Bioseq), whose
-/// description line `-show_gis` refuses (rows `db.pdbchain.norm.blastp.0gs`); the second query is
+/// description line `-show_gis` refuses; the second query is
 /// `q_dualx` (`pdbdualx`'s X, whose prefetch stops at the dual record, row
 /// `db.pdbchain.pf9b.blastp.on.6slen`). `program`'s query is back-translated where it is
 /// nucleotide (`make_pdbchain.py` BACK), and its databases the nucleotide twins where they are.
@@ -1607,7 +1607,7 @@ pub(super) fn fixture_letters(path: &str) -> Vec<u8> {
 }
 
 /// The letters of `pdbnorm`'s 1AB8 (record_letters(pdup, 2) of `make_pdbchain.py`; chain 200, no
-/// Bioseq), whose description line `-show_gis` refuses (rows `db.pdbchain.norm.blastp.0gs`).
+/// Bioseq), whose description line `-show_gis` refuses.
 pub(super) fn pdbnorm_1ab8_letters() -> Vec<u8> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let text =

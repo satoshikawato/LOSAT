@@ -6935,7 +6935,7 @@ pub(crate) fn description_line_refusal(
 /// load each sequence whose description line they print (`HitLoads`, `PairwiseReads::subjects`),
 /// and NCBI's application ends at a report's load that throws, so a sequence that only the reports
 /// after it describe has no line (line RG-XT item X7-2h-U12, a twin of U10G's KNOWN 1; row
-/// `db.runend.bp.lng.0`). The `-subject` records go
+/// `db.runend.bn.lng.0`). The `-subject` records go
 /// through the same refusals (`refuse_described_records`). `protein`: whether the lines are those
 /// of a protein program's subjects (`description_line_refusal`); `program`: the name in the
 /// refusal (the running application's, also where it runs another program's strategy).
@@ -8287,8 +8287,8 @@ pub(crate) enum RankReads {
     /// or seqid list, an id list of the volume's alias, a `MEMB_BIT`, an `OID_MASK_TYPE`), whose
     /// reads by the traceback it does not model ([`check_reported_title`]; under a taxid list that
     /// applies, `-no_taxid_expansion`, the CLI test
-    /// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run` and the
-    /// row `db.runend.bp.nva.6s` tell the two apart).
+    /// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run` tells the
+    /// two apart).
     Never,
     /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
     /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the

@@ -2671,7 +2671,7 @@ pub(crate) fn generated_number(id: &ParsedSeqId) -> Option<usize> {
 
 /// The letters, in any case, before the number `N` of a generated id `Query_N`
 /// ([`generated_number`]).
-pub(crate) const GENERATED_ID_PREFIX: &[u8] = b"query_";
+const GENERATED_ID_PREFIX: &[u8] = b"query_";
 
 /// [`generated_number`] of the local string id with the letters `text`.
 pub(crate) fn generated_text_number(text: &[u8]) -> Option<usize> {

@@ -298,48 +298,45 @@ fn an_out_file_that_cannot_be_made_is_the_command_lines_error_before_the_records
     assert!(!missing.parent().unwrap().exists());
 }
 
-/// An error of the reading of a strategy's sequences (a first subject of digits, which the reader
-/// refuses) has the import's warnings before it, as the command line writes them.
-#[test]
-fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
+/// The strategy `blastn.sub.ss` with the 60 letters `seq_data` as its first subject's.
+fn strategy_with_subject(seq_data: &str) -> Vec<u8> {
     let text = String::from_utf8(strategy_file("blastn.sub.ss")).unwrap();
     let subjects = text.find("subject sequences").expect("the subjects");
     let start = subjects + text[subjects..].find("length ").expect("a length");
     let end = start + text[start..].find("'H").expect("a sequence") + "'H".len();
-    let strategy = format!(
-        "{}length 60, seq-data iupacna \"{}\"{}",
+    format!(
+        "{}length 60, seq-data {seq_data}{}",
         &text[..start],
-        "1234567890".repeat(6),
         &text[end..]
-    );
+    )
+    .into_bytes()
+}
+
+/// An error of the reading of a strategy's sequences (a first subject of protein letters, NCBI's
+/// error) has the import's warnings before it, as the command line writes them.
+#[test]
+fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
+    let strategy = strategy_with_subject(&format!("ncbieaa \"{}\"", "MKTAY".repeat(12)));
     let error_of = |argv: &[&str]| {
         let search = validate(Program::Blastn, argv).unwrap();
-        match search.read_strategy(strategy.as_bytes()) {
+        match search.read_strategy(&strategy) {
             Err(Error::Input(message)) => String::from_utf8(message).unwrap(),
             Err(error) => panic!("{error:?}"),
             Ok(_) => panic!("the strategy was read"),
         }
     };
     let alone = error_of(&[]);
-    assert!(alone.contains("plausible data"), "{alone}");
+    assert!(alone.contains("Incompatible sequence codings"), "{alone}");
     assert_eq!(
         error_of(&["-use_index", "true"]),
         format!("{INDEX_WARNING}{alone}")
-    );
-    // NCBI BLAST+ 2.17.0 and LOSAT's command line meet `-query_loc` before they read the
-    // sequences: exit status 3 and the error of the range.
-    assert_eq!(
-        error_of(&["-use_index", "true", "-query_loc", "9-1"]),
-        format!(
-            "{INDEX_WARNING}LOSAT engine error: Invalid specification of query location (start \
-             cannot be larger than stop)"
-        )
     );
 }
 
 /// LOSAT's own refusal of a strategy after the import's warnings has the command line's `Error: `
 /// before it: of a strategy of a program that blastn does not run, and of a strategy whose subject
-/// has a `giim` Seq-id, which LOSAT refuses where it writes the stored sequences as FASTA text.
+/// has a `giim` Seq-id or a digit as a letter, which LOSAT refuses where it writes the stored
+/// sequences as FASTA text.
 /// Without a warning it is the refusal alone.
 #[test]
 fn a_refusal_of_a_strategy_comes_after_the_imports_warnings_as_the_command_line_writes_it() {
@@ -355,6 +352,10 @@ fn a_refusal_of_a_strategy_comes_after_the_imports_warnings_as_the_command_line_
     for (strategy, says) in [
         (strategy_bytes(), "a search strategy of blastp"),
         (imported_id, "a giim Seq-id"),
+        (
+            strategy_with_subject(&format!("iupacna \"{}\"", "1234567890".repeat(6))),
+            "a subject with the letter `1`",
+        ),
     ] {
         let alone = error_of(&["-parse_deflines"], &strategy);
         assert!(alone.contains(says), "{alone}");

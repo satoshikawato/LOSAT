@@ -1480,8 +1480,8 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
 #[test]
 fn an_occurrence_reads_the_throws_of_its_own_query() {
     use crate::report::db_subject::{
-        AfterThrow, FoundInstead, LoadsBefore, ReportKeys, ReportRead, RunLoads, RunThrow,
-        NO_HOLDER_LINES,
+        AfterThrow, CallReads, FoundInstead, HitLoads, LoadsBefore, ReportKeys, ReportRead,
+        RunThrow, NO_HOLDER_LINES,
     };
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
@@ -1517,15 +1517,17 @@ fn an_occurrence_reads_the_throws_of_its_own_query() {
             ReportKeys::Entries(vec![Some(0)]),
         )
     };
-    let loads = RunLoads::new(Some(RunThrow::every_row(AfterThrow::WritesRow))).loads(
-        (
-            LoadsBefore::none(),
-            [(0, 0)].into_iter().collect(),
-            NO_HOLDER_LINES,
-        ),
+    let call = CallReads {
+        found: [(0, 0)].into_iter().collect(),
+        ..CallReads::default()
+    };
+    let loads = HitLoads::of_call(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesRow)),
         (0..2).map(report),
         |key| parsed.get(key).and_then(Option::as_deref),
         |_, _| 0,
+        (&call, NO_HOLDER_LINES),
     );
     let mut seen = FoundShown::default();
     let query = QueryRecordRef {

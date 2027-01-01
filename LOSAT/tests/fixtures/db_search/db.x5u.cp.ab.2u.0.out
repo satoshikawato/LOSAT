@@ -28,7 +28,7 @@ Length=114
 Sequences producing significant alignments:                          (Bits)  Value
 
 BDT63516.1 wsv143-like protein [Pasiphaea japonica whispovirus]       28.5    0.036
-BDT63559.1 hypothetical protein [Pasiphaea japonica whispovirus]      18.1    0.47 
+BDT63559.1 hypothetical protein [Pasiphaea japonica whispovirus]      18.1    0.48 
 BDT63542.1 wsv313-like protein [Pasiphaea japonica whispovirus]       23.9    1.2  
 BDT63510.1 wsv045-like protein [Pasiphaea japonica whispovirus]       23.5    1.3  
 BDT63508.1 wsv001-like protein [Pasiphaea japonica whispovirus]       13.1    2.0  
@@ -51,7 +51,7 @@ Sbjct  157  KKKPQRKVPRYKNKTKDTPPKKQSRKTFRNDEPSTSQGS--KNKTQPKKKN  205
 >BDT63559.1 hypothetical protein [Pasiphaea japonica whispovirus]
 Length=106
 
- Score = 18.1 bits (35),  Expect = 0.47, Method: Compositional matrix adjust.
+ Score = 18.1 bits (35),  Expect = 0.48, Method: Compositional matrix adjust.
  Identities = 15/44 (34%), Positives = 22/44 (50%), Gaps = 6/44 (14%)
 
 Query  48   GGKKNPERSPVASKNKNKPAPPLRARRPTPGKQKAAGGRWSFFK  91

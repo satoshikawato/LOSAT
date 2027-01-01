@@ -1,5 +1,5 @@
 #!/bin/bash
-# Evidence of PD-LOSAT-NCBI-DEFECTS exception 16 and of the rule-2 items of version 1.54:
+# Evidence of PD-LOSAT-NCBI-DEFECTS exceptions 16 and #2724:
 # BLASTP unified P-values (-comp_based_stats 1u, 2u, 3u) in NCBI BLAST+ 2.17.0.
 #
 # usage: probe.sh NCBI_BIN REPO WORK [LOSAT]
@@ -46,7 +46,6 @@ write('QM_copy_QS.fa', [qm, copy(qm), qs])
 write('QS_QM.fa', [qs, qm])
 write('QS_len.fa', [qs, ('>LEN another protein of the length of ' + qm[0][1:].split()[0], other[1][:len(qm[1])])])
 write('QS_copy.fa', [qs, copy(qs)])
-write('QS_QM_copy.fa', [qs, qm, copy(qm)])
 write('QS_allx.fa', [qs, ('>ALLX fifty X', 'X' * 50)])
 print('QS', qs[0][1:].split()[0], len(qs[1]), 'QM', qm[0][1:].split()[0], len(qm[1]))
 PY
@@ -110,8 +109,9 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
     paja G.alone.r$i.out "$F/x5/c.faa";   record G.full_list_last_query.QC r$i 1 G.alone.r$i.out $QC
 done
 
-# E. LOSAT: the last query of a batch as NCBI's report with a copy; a query with a next query
-#    as NCBI's; in case G's search, C as NCBI's report with the copy.
+# E. LOSAT: every query as NCBI's report of it with a copy after it, whatever query follows
+#    (cases B and C), also one without a search space; in case G's search, C as NCBI's report
+#    with the copy.
 if [ -n "$L" ]; then
     losat() {  # out threads query-file options...
         local out=$1 t=$2 q=$3; shift 3
@@ -123,12 +123,9 @@ if [ -n "$L" ]; then
         losat E.two.t$t.out $t QS_QM.fa $U;   record E.losat.QS_then_QM.QS r1 $t E.two.t$t.out $QS
         record E.losat.QS_then_QM.QM r1 $t E.two.t$t.out $QM
     done
-    ncbi E.ncbi.out 1 QS_QM_copy.fa $U
-    record E.ncbi.QS_QM_copy.QS r1 1 E.ncbi.out $QS
-    record E.ncbi.QS_QM_copy.QM r1 1 E.ncbi.out $QM
-    losat E.allx.out 1 QS_allx.fa $U
-    printf 'E.losat.next_has_no_search_space\texit status\t1\t%s\t%s\n' "$(cat E.allx.out.rc)" "$(wc -l < E.allx.out)" >> results.tsv
+    losat E.allx.out 1 QS_allx.fa $U; record E.losat.next_has_no_search_space.QS r1 1 E.allx.out $QS
     losat E.ssp.out 1 QS_allx.fa $U -searchsp 100000000; record E.losat.next_has_no_search_space.searchsp_1e8.QS r1 1 E.ssp.out $QS
+    ncbi E.ssp.copy.out 1 QS_copy.fa $U -searchsp 100000000; record E.ncbi.with_copy.searchsp_1e8.QS r1 1 E.ssp.copy.out $QS
     for t in 1 8; do
         cap "$L" blastp -db "$GD" -query "$F/x5/c.faa" -outfmt 6 -num_threads "$t" $GU > G.losat.t$t.out 2> G.losat.t$t.out.err
         echo $? > G.losat.t$t.out.rc
@@ -136,5 +133,5 @@ if [ -n "$L" ]; then
     done
 fi
 bad=$(cat ./*.rc | grep -vc '^0$' || true)
-echo "runs with a non-zero exit status: $bad (LOSAT's refusal in case E is one)"
+echo "runs with a non-zero exit status: $bad"
 echo PROBE_END

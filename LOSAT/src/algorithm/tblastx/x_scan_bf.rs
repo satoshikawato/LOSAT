@@ -28,8 +28,15 @@
 //! candidates from the same presence vector, and the cell of a candidate's index found by the
 //! rank of its presence bit. The reference frame loop's table keeps its full backbone.
 //!
-//! The switch is read once; it is in the strict set (`utils/xswitch.rs`: on by default, `=0`
-//! turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
+//! LOSAT_X_TBXCELLCOPY (in the strict set; always, wherever a compacted table is scanned; the
+//! reference frame loop's tables are not): the scan branched, for every candidate, on whether the
+//! cell's hits are its own entries or a run of the overflow array; the sizes of the cells of a
+//! short query's table make that branch hard to predict. `x_copy_block` copies a block's hits in
+//! two steps without it: the four integers of every candidate's cell, then the runs of those with
+//! more than `AA_HITS_PER_CELL` hits.
+//!
+//! LOSAT_X_TBXSCANBF is read once; it is in the strict set (`utils/xswitch.rs`: on by default,
+//! `=0` turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
 //! and of the reference frame loop (`blast_engine/word_finder.rs`).
 
 use super::blast_aascan::{
@@ -41,12 +48,34 @@ use super::lookup::{
 };
 use super::x_aascan_bf::{x_block_candidates, x_scan_one_range_bf_at, X_BLOCK, X_SCAN_BF_SLACK};
 use std::mem::MaybeUninit;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // No NCBI counterpart: reads LOSAT_X_TBXSCANBF once (a switch of the strict set).
 /// EXPERIMENT (LOSAT_X_TBXSCANBF): whether TBLASTX scans with `x_scan_subject_bf`.
 pub(crate) fn x_tbx_scan_bf() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXSCANBF"))
+}
+
+// No NCBI counterpart: reads LOSAT_X_TBXCELLCOPY once (a switch of the strict set).
+/// LOSAT_X_TBXCELLCOPY: whether the scan of a compacted table copies with `x_copy_block`.
+fn x_tbx_cell_copy() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXCELLCOPY"))
+}
+
+// No NCBI counterpart: a LOSAT_X_STATS counter that tells which scan ran; it does not change a
+// result.
+/// Scan calls of compacted tables with `x_copy_block`.
+static COPY_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// The `[X_STATS] TBXCELLCOPY` line (printed by `main` at exit) with `LOSAT_X_STATS`, when a search
+/// scanned a compacted table with `x_copy_block`.
+pub fn print_summary() {
+    let calls = COPY_CALLS.load(Ordering::Relaxed);
+    if calls > 0 {
+        crate::report::ostream::diag_line!("[X_STATS] TBXCELLCOPY calls={calls}");
+    }
 }
 
 // No NCBI counterpart: the length of LOSAT's offset array (NCBI allocates `array_size` entries,
@@ -340,11 +369,42 @@ pub(crate) fn x_scan_subject_compact(
     s_range: &mut [i32; 3],
     base: u32,
 ) -> i32 {
+    let scan = if x_tbx_cell_copy() {
+        if crate::utils::xstats::on() {
+            COPY_CALLS.fetch_add(1, Ordering::Relaxed);
+        }
+        x_scan_subject_compact_by::<true>
+    } else {
+        x_scan_subject_compact_by::<false>
+    };
+    scan(
+        lookup,
+        rank,
+        subject,
+        seq_ranges,
+        offset_pairs,
+        array_size,
+        s_range,
+        base,
+    )
+}
+
+/// `x_scan_subject_compact` with LOSAT_X_TBXCELLCOPY on or off (`COPY`), in the form for this CPU.
+fn x_scan_subject_compact_by<const COPY: bool>(
+    lookup: &BlastAaLookupTable,
+    rank: &[u32],
+    subject: &[u8],
+    seq_ranges: &[(i32, i32)],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: u32,
+) -> i32 {
     #[cfg(target_arch = "x86_64")]
     if x_popcnt() {
         // SAFETY: the CPU has popcnt (`x_popcnt`).
         return unsafe {
-            x_scan_subject_compact_popcnt(
+            x_scan_subject_compact_popcnt::<COPY>(
                 lookup,
                 rank,
                 subject,
@@ -356,7 +416,7 @@ pub(crate) fn x_scan_subject_compact(
             )
         };
     }
-    x_scan_subject_compact_in(
+    x_scan_subject_compact_in::<COPY>(
         lookup,
         rank,
         subject,
@@ -371,7 +431,7 @@ pub(crate) fn x_scan_subject_compact(
 /// `x_scan_subject_compact_in` compiled with popcnt.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "popcnt")]
-unsafe fn x_scan_subject_compact_popcnt(
+unsafe fn x_scan_subject_compact_popcnt<const COPY: bool>(
     lookup: &BlastAaLookupTable,
     rank: &[u32],
     subject: &[u8],
@@ -381,7 +441,7 @@ unsafe fn x_scan_subject_compact_popcnt(
     s_range: &mut [i32; 3],
     base: u32,
 ) -> i32 {
-    x_scan_subject_compact_in(
+    x_scan_subject_compact_in::<COPY>(
         lookup,
         rank,
         subject,
@@ -395,7 +455,7 @@ unsafe fn x_scan_subject_compact_popcnt(
 
 /// The ranges of `x_scan_subject_compact`, as `x_scan_subject_bf` walks them.
 #[inline(always)]
-fn x_scan_subject_compact_in(
+fn x_scan_subject_compact_in<const COPY: bool>(
     lookup: &BlastAaLookupTable,
     rank: &[u32],
     subject: &[u8],
@@ -409,7 +469,7 @@ fn x_scan_subject_compact_in(
     let mut totalhits: i32 = 0;
     while determine_scanning_offsets(seq_ranges, word_length, word_length, s_range) {
         let s_last = s_range[2];
-        totalhits += x_scan_one_range_compact(
+        totalhits += x_scan_one_range_compact::<COPY>(
             lookup,
             rank,
             subject,
@@ -429,9 +489,10 @@ fn x_scan_subject_compact_in(
 // tblastx/x_aascan_bf.rs)
 /// `x_scan_one_range_bf` on a compacted table: the candidates are the same words (the presence
 /// vector is the table's), and the cell of a candidate's index is found through `rank`. The same
-/// checks of the range and the table as `x_scan_one_range_bf`, once per call.
+/// checks of the range and the table as `x_scan_one_range_bf`, once per call. `COPY`:
+/// LOSAT_X_TBXCELLCOPY.
 #[inline(always)]
-fn x_scan_one_range_compact(
+fn x_scan_one_range_compact<const COPY: bool>(
     lookup: &BlastAaLookupTable,
     rank: &[u32],
     subject: &[u8],
@@ -470,6 +531,20 @@ fn x_scan_one_range_compact(
         index = (index << charsize) | ch;
     }
 
+    // The cell of a candidate's index `ix`.
+    // SAFETY: `ix <= table.mask()` (a candidate's masked index), so its word `ix >> 5` is below
+    // `pv.len()` (`XScanCells::new`), which is `rank.len()` (asserted above). Its bit is set, so
+    // its rank is below the number of bits set, the number of kept cells (`x_compact`, and the
+    // compacted builders of `lookup/x_pair_lut.rs`); this scan reads the cell without a check per
+    // hit (debug builds check it).
+    let cell_of = |ix: usize| unsafe {
+        let word = ix >> PV_ARRAY_BTS;
+        let below = *pv.add(word) & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
+        let at = *rank.add(word) as usize + below.count_ones() as usize;
+        debug_assert!(at < kept, "rank {at} past the {kept} kept cells");
+        cells.add(at)
+    };
+
     let mut cand = [MaybeUninit::<u64>::uninit(); X_BLOCK];
     let mut totalhits: i32 = 0;
     let mut block_first = s_first;
@@ -487,23 +562,36 @@ fn x_scan_one_range_compact(
                 base,
             )
         };
+        if COPY {
+            // SAFETY: the first `n` candidates were written above and `cell_of` gives their cells,
+            // of one hit or more (a compacted table keeps no other); the array has
+            // `X_SCAN_BF_SLACK` entries after `array_size` (asserted above).
+            let stop = unsafe {
+                x_copy_block(
+                    &cand,
+                    n,
+                    cell_of,
+                    &lookup.overflow,
+                    dest,
+                    &mut totalhits,
+                    array_size,
+                )
+            };
+            if let Some(s_off) = stop {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
+                s_range[1] = (s_off - base) as i32;
+                return totalhits;
+            }
+            block_first = block_last + 1;
+            continue;
+        }
         for c in &cand[..n] {
             // SAFETY: the first `n` candidates were written above.
             let c = unsafe { c.assume_init() };
             let s_off = (c >> 32) as u32;
             let ix = (c & 0xffff_ffff) as usize;
-            // SAFETY: `ix <= table.mask()` (a candidate's masked index), so its word `ix >> 5`
-            // is below `pv.len()` (`XScanCells::new`), which is `rank.len()` (asserted above).
-            // Its bit is set, so its rank is below the number of bits set, the number of kept
-            // cells (`x_compact`, and the compacted builders of `lookup/x_pair_lut.rs`); this
-            // scan reads the cell without a check per hit (debug builds check it).
-            let cell = unsafe {
-                let word = ix >> PV_ARRAY_BTS;
-                let below = *pv.add(word) & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
-                let at = *rank.add(word) as usize + below.count_ones() as usize;
-                debug_assert!(at < kept, "rank {at} past the {kept} kept cells");
-                &*cells.add(at)
-            };
+            // SAFETY: `ix` is a candidate's index.
+            let cell = unsafe { &*cell_of(ix) };
             let numhits = cell.num_used;
             if numhits > array_size - totalhits {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:118-123
@@ -542,6 +630,165 @@ fn x_scan_one_range_compact(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:125-127
     s_range[1] = (s_last + 1) as i32;
     totalhits
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:93-123 (the same pairs in the same order,
+// and the same stop)
+/// LOSAT_X_TBXCELLCOPY: writes the pairs of the first `n` candidates of `cand` (subject offset in
+/// the high half, index in the low half) from `dest[*totalhits]` on and adds their number to
+/// `totalhits`; returns the subject offset of the first candidate whose hits do not fit
+/// `array_size`, where it stops.
+///
+/// Two steps, without a branch on whether a cell's hits are its own entries or a run of the
+/// overflow array (a run of more than eight hits takes a loop over its length). The first writes
+/// the four integers of every candidate's cell as four pairs, its entries and then its count, and
+/// lists where the pairs of a cell of more than `AA_HITS_PER_CELL` hits start. For a cell with its
+/// own entries these are its pairs (the next cell's overwrite the rest). A longer cell has four
+/// pairs or more, so what the first step wrote is still there in the second, which reads the cursor
+/// of the run, its length and the subject offset from it and writes the run's pairs in their place.
+///
+/// # Safety
+/// The first `n` entries of `cand` are written; `cell_of` gives a readable cell with one hit or
+/// more for each; the cursor of a cell of more than `AA_HITS_PER_CELL` hits starts a run of that
+/// many in `overflow`; `dest` is valid for `array_size + X_SCAN_BF_SLACK` pairs, and
+/// `0 <= *totalhits <= array_size`.
+#[inline(always)]
+unsafe fn x_copy_block(
+    cand: &[MaybeUninit<u64>; X_BLOCK],
+    n: usize,
+    cell_of: impl Fn(usize) -> *const BackboneCell,
+    overflow: &[i32],
+    dest: *mut BlastOffsetPair,
+    totalhits: &mut i32,
+    array_size: i32,
+) -> Option<u32> {
+    let mut long = [MaybeUninit::<u32>::uninit(); X_BLOCK];
+    let mut longs = 0usize;
+    let mut total = *totalhits;
+    let mut stop = None;
+    for c in &cand[..n] {
+        // SAFETY: (caller) written.
+        let c = unsafe { c.assume_init() };
+        let s_off = (c >> 32) as u32;
+        let cell = cell_of((c & 0xffff_ffff) as usize);
+        // SAFETY: (caller) a readable cell.
+        let numhits = unsafe { (*cell).num_used };
+        debug_assert!(numhits > 0);
+        if numhits > array_size - total {
+            stop = Some(s_off);
+            break;
+        }
+        // SAFETY: the four integers of the cell. `total + numhits <= array_size` and
+        // `numhits >= 1`, so the four pairs end at most `X_SCAN_BF_SLACK` after `array_size`.
+        // `longs` is at most the number of candidates before this one, below `X_BLOCK`.
+        unsafe {
+            x_put4::<true>(dest.add(total as usize), cell.cast(), s_off);
+            long.get_unchecked_mut(longs).write(total as u32);
+        }
+        longs += usize::from(numhits > AA_HITS_PER_CELL as i32);
+        total += numhits;
+    }
+    *totalhits = total;
+    for at in &long[..longs] {
+        // SAFETY: the first `longs` were written above. Each is the start of the pairs of a cell of
+        // four hits or more, all below `array_size`; the first step's later writes start after
+        // them, so the first four still hold the cell's entries and its count. The run lies in
+        // `overflow` (caller) and has four hits or more, so every `from + 4 <= numhits` and each
+        // load and store stays inside the run and the cell's pairs.
+        unsafe {
+            let d = dest.add(at.assume_init() as usize);
+            let s_off = (*d).s_off;
+            let numhits = (*d.add(AA_HITS_PER_CELL)).q_off as usize;
+            let cursor = BackboneCell::x_cursor_from((*d).q_off, (*d.add(1)).q_off);
+            debug_assert!(numhits > AA_HITS_PER_CELL && cursor + numhits <= overflow.len());
+            let src = overflow.as_ptr().add(cursor);
+            // The first four, then the four that end at the last hit or at the eighth (the same
+            // four again when there are four).
+            x_put4::<false>(d, src, s_off);
+            let second = numhits.min(8) - 4;
+            x_put4::<false>(d.add(second), src.add(second), s_off);
+            let mut i = 8;
+            while i < numhits {
+                let from = i.min(numhits - 4);
+                debug_assert!(from + 4 <= numhits);
+                x_put4::<false>(d.add(from), src.add(from), s_off);
+                i += 4;
+            }
+        }
+    }
+    stop
+}
+
+// `x_put4` writes four pairs: with the one hit a kept cell has at least, three past `array_size`. A
+// cell is its count and its three entries.
+const _: () = assert!(
+    X_SCAN_BF_SLACK >= 3
+        && AA_HITS_PER_CELL == 3
+        && std::mem::size_of::<BackboneCell>() == 16
+        && std::mem::offset_of!(BackboneCell, num_used) == 0
+);
+
+// No NCBI counterpart: four turns of the copy loop of `s_BlastAaScanSubject`
+// (blast_aascan.c:112-116).
+/// Writes the pairs of the four integers at `src` with the subject offset `s_off` to `d`. `CELL`:
+/// `src` is a cell (`BackboneCell`), whose first integer, the count, goes last.
+///
+/// # Safety
+/// Four integers at `src` are readable and initialised, four pairs at `d` writable; the two do not
+/// overlap.
+#[inline(always)]
+unsafe fn x_put4<const CELL: bool>(d: *mut BlastOffsetPair, src: *const i32, s_off: u32) {
+    // SAFETY: the caller's contract; the loads and stores are the unaligned ones of 16 bytes, two
+    // pairs each, and their instructions belong to the target (the `cfg` of each block).
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        let mut q = _mm_loadu_si128(src.cast());
+        if CELL {
+            q = _mm_shuffle_epi32::<0b00_11_10_01>(q);
+        }
+        let s = _mm_set1_epi32(s_off as i32);
+        _mm_storeu_si128(d.cast(), _mm_unpacklo_epi32(q, s));
+        _mm_storeu_si128(d.add(2).cast(), _mm_unpackhi_epi32(q, s));
+    }
+    // SAFETY: as above.
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    unsafe {
+        use std::arch::aarch64::*;
+        let mut q = vld1q_s32(src);
+        if CELL {
+            q = vextq_s32::<1>(q, q);
+        }
+        let s = vdupq_n_s32(s_off as i32);
+        vst1q_s32(d.cast(), vzip1q_s32(q, s));
+        vst1q_s32(d.add(2).cast(), vzip2q_s32(q, s));
+    }
+    // SAFETY: as above.
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    unsafe {
+        use std::arch::wasm32::*;
+        let mut q = v128_load(src.cast());
+        if CELL {
+            q = i32x4_shuffle::<1, 2, 3, 0>(q, q);
+        }
+        let s = u32x4_splat(s_off);
+        v128_store(d.cast(), i32x4_shuffle::<0, 4, 1, 5>(q, s));
+        v128_store(d.add(2).cast(), i32x4_shuffle::<2, 6, 3, 7>(q, s));
+    }
+    // SAFETY: the caller's contract.
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
+    )))]
+    unsafe {
+        for i in 0..4 {
+            *d.add(i) = BlastOffsetPair {
+                q_off: *src.add(if CELL { (i + 1) % 4 } else { i }) as u32,
+                s_off,
+            };
+        }
+    }
 }
 
 #[cfg(test)]

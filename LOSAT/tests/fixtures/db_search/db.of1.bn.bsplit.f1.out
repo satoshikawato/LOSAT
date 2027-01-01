@@ -1,0 +1,74 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/of1/bsplit.fa).
+           1 sequences; 856 total letters
+
+
+
+Query= KM500001.1 the record
+
+Length=1156
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KM500001.1 the record                                                 526     1e-153
+
+
+
+KM500001.1  1     GTGTCTGCGATATAATCGCCCTATAATTCTCGTCTCACTTAGAACTAACCTACTCGGCCT  60
+KM500001.1  805   ....................A...T...............G......G........A...  864
+KM500001.1  301   ............................................................  360
+
+KM500001.1  61    TTTAGACGATTTAGTGGCGCGGGAGGTGCGATTTTATGGCGACCCTCGTCAACGCGCCGT  120
+KM500001.1  865   ......T.......A.A...T....A..........C....................TT.  924
+KM500001.1  361   ............................................................  422
+                                                          \                   
+                                                          |                   
+                                                         AC
+
+KM500001.1  121   CTCATCCCTCGGTCGATAACGCTGTTATGAAGAAAATTAGGAGAGCTGTCCAAAGCAGTT  180
+KM500001.1  925   ...TG........G.............C....T..............T...T..A.....  984
+KM500001.1  423   ............................................................  482
+
+KM500001.1  181   GCACGTTTATTCTGTAACAGGCTTGCAGCTCCTGGGCCTAGAACCGAGTGTAGTCTGAGT  240
+KM500001.1  985   .G...C...A...A........G.....................T.G..........T..  1044
+KM500001.1  483   ............................................................  544
+                                      \                                       
+                                      |                                       
+                                     AC
+
+KM500001.1  241   CGGCCCTAGAGATTATGCGGCTGATGGCGCTTTTGTTGTAAGCTAGTTAGATTGAGCACT  300
+KM500001.1  1045  .T..........................................................  1106
+                                      \                                       
+                                      |                                       
+                                     AC
+KM500001.1  545   ............................................................  604
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 243072
+
+
+  Database: User specified sequence set (Input: tests/db_search/of1/bsplit.fa).
+    Posted date:  Unknown
+  Number of letters in database: 856
+  Number of sequences in database:  1
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

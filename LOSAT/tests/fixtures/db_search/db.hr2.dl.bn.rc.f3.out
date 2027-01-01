@@ -18,21 +18,21 @@ Length=240
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000001.1 X copy in Y                                               444     3e-129
+XX_000001.1 X protein                                                 444     3e-129
 
 
 
 Query_1      1    CAGATCCATTTTATGCCAATCCTGCGGCGGAGAACAATGATGAGCAGCATCCGGCAGTTC  60
-XX_000001.1  240  ------------------------------------------------------------  181
+XX_000001.1  240  ............................................................  181
 
 Query_1      61   CGGTTCCCAATCAGCCAGGGTAATCATTTTATCAACCTGTTTACGATCAGCAGACAGAAT  120
-XX_000001.1  180  ------------------------------------------------------------  121
+XX_000001.1  180  ............................................................  121
 
 Query_1      121  GGTATGCCAACGCATACGAGCGTAAATATGACAACAATCGGTAGCGTAACCGTAACGCGG  180
-XX_000001.1  120  ------------------------------------------------------------  61
+XX_000001.1  120  ............................................................  61
 
 Query_1      181  GTAACAAACATCAAACAGACGTTCACCGTAAGAGGTACCATGCCAGGTACGACGAACACG  240
-XX_000001.1  60   ------------------------------------------------------------  1
+XX_000001.1  60   ............................................................  1
 
 
 Lambda      K        H

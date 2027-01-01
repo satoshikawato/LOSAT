@@ -77,185 +77,49 @@ pub fn fasta_sam_id(record: &crate::blastinput::fasta_reader::FastaRecord) -> Se
     }
 }
 
-/// The Seq-id that SAM names the `-subject` record `record` (subject index `s_idx`) by, and the
-/// key of the reference that it is: its own (`fasta_sam_id`, `SamKey::Own` of its index), or,
-/// where the scope finds a query's Bioseq `found` for its Seq-align id (`report::query_bioseq::
-/// FoundShown` by the subject index, line RG-XT item X7-6), the Seq-id that `GetAccVer` gives from
-/// that Seq-align id and the found Bioseq's ids, listed by that Bioseq (`SamKey::Found`), as
-/// [`database_reference`] names a database sequence; `own_number` is the index where that Seq-id
-/// is the record's own SAM id.
-/// Only a record read with `-parse_deflines` is found as a query. Its ids are shown
-/// (`seq_loc_believed`), a generated `lcl|Subject_N` too (`>` with no id): such a record found as
-/// the query of that id is the found Bioseq's reference, named by its own id (`own_number` its
-/// index).
+/// The Seq-id that SAM names a database sequence by: an id of its Bioseq where it has parsed Seq-ids
+/// (`ParsedSubject::sam_id`), else its `BL_ORD_ID` (the OID of `ordinal`).
 ///
-/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132, :179-187, :445-452
-pub fn record_reference<'a>(
-    record: &'a crate::blastinput::fasta_reader::FastaRecord,
-    found: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
-    s_idx: usize,
-) -> (SeqId<'a>, SamKey<'a>) {
-    let number = s_idx as u64;
-    match (record.seq_loc_believed(), found) {
-        (Some(ids), Some(found)) => {
-            let id = crate::report::db_subject::forced_accession(
-                &ids.best,
-                &found.record.bioseq_defline().ids,
-            );
-            let own = crate::report::db_subject::forced_accession(&ids.best, &ids.ids);
-            let own_number = (std::ptr::eq(id, own) || id == own).then_some(number);
-            let bioseq = std::ptr::from_ref(found) as usize;
-            (SeqId::Db(id), SamKey::Found { bioseq, own_number })
-        }
-        _ => (fasta_sam_id(record), SamKey::Own(number)),
-    }
-}
-
-/// The Seq-id that SAM names a database sequence by, and the key of the reference that it is
-/// (`SamKey`): an id of its Bioseq where it has parsed Seq-ids (`ParsedSubject::sam_id`), else its
-/// `BL_ORD_ID` (the OID of `ordinal`); the sequence's own reference, keyed by `ordinal`. Where
-/// the scope finds a query's Bioseq `found` for its Seq-align id (`report::query_bioseq::FoundShown`,
-/// by the query's own, weak or generated id: line RG item X7-2b, decision XT-X7-2b-10),
-/// `GetAccVer` still answers the Seq-align id itself where that is an accession with a version,
-/// else reads the found Bioseq's ids, else keeps the Seq-align id
-/// (`ParsedSubject::sam_id_found_as`): never the found record's own Seq-align id. That reference is
-/// the found Bioseq, listed under that Seq-id's `CSeq_id_Handle` in the single run-wide handle
-/// set (`SamKey::Found`, decision XT-X7-2b-15). Where the scope finds no query's Bioseq and gets
-/// none of the sequence's own for its Seq-align id (`ParsedSubject::empty_handle`, line DBID item
-/// pdbblank), the reference is that empty handle (`SamKey::Empty`).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132, :179-187, :445-452
-/// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2735-2763
-pub fn database_reference<'a>(
+/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:122-132
+pub fn database_sam_id<'a>(
     subject: Option<&'a crate::report::db_subject::ParsedSubject>,
-    found: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
     oids: crate::seqdb::OidMap<'_>,
     ordinal: u32,
-) -> (SeqId<'a>, SamKey<'a>) {
-    let number = u64::from(ordinal);
-    match (subject, found) {
-        (Some(subject), Some(found)) => {
-            let id = subject.sam_id_found_as(&found.record);
-            let own = subject.sam_id();
-            let own_number = (std::ptr::eq(id, own) || id == own).then_some(number);
-            let bioseq = std::ptr::from_ref(found) as usize;
-            (SeqId::Db(id), SamKey::Found { bioseq, own_number })
-        }
-        (Some(subject), None) => {
-            let key = if subject.empty_handle() {
-                SamKey::Empty(EmptyHandle {
-                    subject,
-                    oid: oids.oid(ordinal),
-                })
-            } else {
-                SamKey::Own(number)
-            };
-            (SeqId::Db(subject.sam_id()), key)
-        }
-        // Only a sequence with parsed Seq-ids is found as a query (`FoundShown::note` and
-        // `note_generated_find` read its `ParsedSubject`).
-        (None, _) => (SeqId::BlOrdId(oids.oid(ordinal)), SamKey::Own(number)),
+) -> SeqId<'a> {
+    match subject {
+        Some(subject) => SeqId::Db(subject.sam_id()),
+        None => SeqId::BlOrdId(oids.oid(ordinal)),
     }
 }
 
-/// What tells two references of a document apart (`CSAM_CIGAR_Formatter::AddRow`'s set of the
-/// Bioseqs of a call, then `CSAM_Formatter`'s list of the handles of the run's references: a
-/// reference is listed in `@SQ` where its Bioseq is new in the call and its Seq-id's handle new in
-/// the run).
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
-#[derive(Clone, Copy, Debug)]
-pub enum SamKey<'a> {
-    /// A sequence whose Bioseq and handle are its own: a query by its number in the run, a
-    /// database sequence by its ordinal id, a `-subject` record by its index.
-    Own(u64),
-    /// A database sequence or a `-subject` record whose Seq-align id the scope finds a query's
-    /// Bioseq for: that Bioseq (the address of its `FoundBioseq`, one per found query and batch)
-    /// and, where the Seq-id SAM writes for it is the sequence's own SAM id, its ordinal id or
-    /// subject index (`own_number`, fallback only when the parsed Seq-id has no handle key of its
-    /// own).
-    Found {
-        bioseq: usize,
-        own_number: Option<u64>,
-    },
-    /// A database sequence whose Bioseq handle NCBI's formatter gets empty for its Seq-align id
-    /// ([`EmptyHandle`]): no Bioseq of its own, so never listed in `@SQ`. The variant fits beside
-    /// `Found`'s niche: a key keeps dev's 24 bytes and a [`SamSequence`] dev's size (88 on 64-bit
-    /// targets).
-    Empty(EmptyHandle<'a>),
-}
-
-/// The references that a document has listed in `@SQ` ([`SamKey`]):
-/// - `numbers`: sequence keys (`SamKey::Own`, and the fallback for generated local / ordinal ids
-///   or parsed ids without a handle key of their own);
+/// The references that a document has listed in `@SQ`:
+/// - `numbers`: the keys (`SamSequence::key`) of sequences with generated local or ordinal ids, or
+///   parsed ids without a handle key of their own, and of every `SR` reference;
 /// - `seen_handles`: the `CSeq_id_Handle`s of parsed reference Seq-ids (`SeqId::Db`) already
-///   listed in `@SQ` (`CSAM_Headers::AddSequence`), shared by own and found references alike, two
-///   handles one only where NCBI's are (`relation::HandleSet` compares their bytes, not a hash of
-///   them; line RG-XT item X7-2k); empty when references have only generated local or ordinal ids;
-/// - `call_bioseqs`: the found Bioseqs already listed in the current query call
-///   (`CSAM_CIGAR_Formatter::AddRow`'s `m_KnownRefSeqs`).
+///   listed in `@SQ` (`CSAM_Headers::AddSequence`), two handles one only where NCBI's are
+///   (`relation::HandleSet` compares their bytes, not a hash of them; line RG-XT item X7-2k);
+///   empty when references have only generated local or ordinal ids.
 #[derive(Default)]
 struct Listed {
     numbers: HashSet<u64>,
     seen_handles: HandleSet,
-    call_bioseqs: Vec<usize>,
 }
 
 impl Listed {
-    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, :445-452
-    // `AddRow` lists a reference whose Bioseq its call has not listed (`m_KnownRefSeqs`) and
-    // whose `CSeq_id_Handle` the run has not (`CSAM_Headers::AddSequence`). Both own and found
-    // references read and write `seen_handles` for parsed Seq-ids (`SeqId::Db`). Generated local
-    // ids (`Query_N`, `Subject_N`) and database ordinal ids (`BL_ORD_ID`) are already distinct
-    // per `number`. When `HandleSet::insert` returns `None` (`with_handle_key`):
-    // - `Ok(None)` (`Textseq-id` with neither accession nor name): NCBI's `CSeq_id_Textseq_Tree`
-    //   allocates a fresh `CSeq_id_Handle` on every call (`seq_id_tree.cpp:1187-1198`), so
-    //   references with distinct numbers never deduplicate;
-    // - `Err(TreeHandle::Giim)` (`giim` id, `seq_id_tree.cpp:2926-2941`): its handle depends on
-    //   process-wide `GiimTree` state and falls back to `numbers` (or is listed for a found
-    //   reference whose Seq-id is not the subject's own).
-    /// Whether `reference` is new: listed now. `Err`: its Bioseq handle is empty (`SamKey::Empty`),
-    /// whose length the `@SQ` line reads (NCBI's null pointer exception, before the handle is kept
-    /// as known: every listing of it throws), with nothing listed.
-    fn first<'r>(
-        &mut self,
-        reference: &SamSequence<'r>,
-        subject_as_reference: bool,
-    ) -> Result<bool, EmptyHandle<'r>> {
-        match reference.key {
-            SamKey::Own(number) => Ok(self.first_own(reference, number, subject_as_reference)),
-            SamKey::Empty(empty) => Err(empty),
-            SamKey::Found { bioseq, own_number } => {
-                if self.call_bioseqs.contains(&bioseq) {
-                    return Ok(false);
-                }
-                self.call_bioseqs.push(bioseq);
-                Ok(match reference.record.id() {
-                    SeqId::Db(parsed) => match self.seen_handles.insert(parsed) {
-                        Some(new) => new,
-                        None => own_number.is_none_or(|number| self.numbers.insert(number)),
-                    },
-                    SeqId::Local(_) | SeqId::BlOrdId(_) => {
-                        own_number.is_none_or(|number| self.numbers.insert(number))
-                    }
-                })
-            }
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
     // `CSAM_Headers::AddSequence` skips a reference whose `CSeq_id_Handle` is already listed
     // across the whole run (for example two query records with one parsed Seq-id in one batch
     // or across batches). Generated local ids (`Query_N`, `Subject_N`) and database ordinal
     // ids (`BL_ORD_ID`) are already distinct per `number`. When `HandleSet::insert` returns `None`
-    // (`Ok(None)` empty `Textseq-id` or `Err(TreeHandle::Giim)` `giim`), non-`SR` mode falls back
-    // to `numbers` (`SR` mode already checked `numbers` above).
-    fn first_own(
-        &mut self,
-        reference: &SamSequence<'_>,
-        number: u64,
-        subject_as_reference: bool,
-    ) -> bool {
+    // non-`SR` mode falls back to `numbers` (`SR` mode already checked `numbers` above):
+    // - `Ok(None)` (`Textseq-id` with neither accession nor name): NCBI's `CSeq_id_Textseq_Tree`
+    //   allocates a fresh `CSeq_id_Handle` on every call (`seq_id_tree.cpp:1187-1198`), so
+    //   references with distinct numbers never deduplicate;
+    // - `Err(TreeHandle::Giim)` (`giim` id, `seq_id_tree.cpp:2926-2941`): its handle depends on
+    //   process-wide `GiimTree` state.
+    /// Whether `reference` is new: listed now.
+    fn first(&mut self, reference: &SamSequence<'_>, subject_as_reference: bool) -> bool {
+        let number = reference.key;
         match reference.record.id() {
             SeqId::Db(parsed) => {
                 if subject_as_reference && !self.numbers.insert(number) {
@@ -273,7 +137,6 @@ impl Listed {
     fn clear(&mut self) {
         self.numbers.clear();
         self.seen_handles.clear();
-        self.call_bioseqs.clear();
     }
 }
 
@@ -283,50 +146,14 @@ pub struct SamSequence<'a> {
     /// The Seq-id and the searched length (`QueryRecord`, `SubjectRecord`) that the Dense-seg
     /// is made from.
     pub record: SamId<'a>,
-    /// What tells the references listed in `@SQ` apart, in every call of a run.
-    pub key: SamKey<'a>,
+    /// What tells the references listed in `@SQ` apart, in every call of a run: a query's number in
+    /// the run, a database sequence's ordinal id, a `-subject` record's index.
+    pub key: u64,
     /// The sequence's index for [`SamLetters`].
     pub index: usize,
     /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched;
     /// [`SubjectPos`]: NCBI's `TSeqPos`, widened for subjects of 2^32 letters or more).
     pub length: SubjectPos,
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
-/// A subject whose Bioseq handle is empty (`ParsedSubject::empty_handle`, line DBID item
-/// pdbblank), the key of its reference (`SamKey::Empty`, made by [`database_reference`]): as the
-/// target, `AddRow` writes no clip after its range (it reads no `GetBioseqLength`) and, with `SQ`,
-/// an `N` for each letter of its range; as the reference (`SR`), NCBI stops with a null pointer
-/// exception where `AddRow` lists it in `@SQ` (`refseq.GetBioseqLength()` of the empty handle),
-/// which LOSAT refuses after the records before it ([`SamDocument::query`]).
-#[derive(Clone, Copy, Debug)]
-pub struct EmptyHandle<'a> {
-    /// The subject's parsed Seq-ids.
-    pub subject: &'a crate::report::db_subject::ParsedSubject,
-    /// Its OID, for LOSAT's refusal.
-    pub oid: crate::seqdb::Oid,
-}
-
-impl EmptyHandle<'_> {
-    /// LOSAT's refusal where the records name this subject as a reference (`SR`) of `program`.
-    fn reference_refusal(self, program: &str) -> anyhow::Error {
-        crate::report::tabular::row_stop_refusal(
-            crate::report::tabular::RowStop {
-                subject: 0,
-                kind: crate::report::tabular::RowStopKind::Refused(
-                    crate::report::tabular::RowRefusal::EmptyHandleReference,
-                ),
-                lineless: false,
-            },
-            crate::report::tabular::failed_database_subject(
-                self.oid,
-                None,
-                Some(self.subject),
-                false,
-            ),
-            program,
-        )
-    }
 }
 
 /// The Seq-id, searched length and range start of a query or a subject.
@@ -371,46 +198,6 @@ pub trait SamLetters {
         to: usize,
         out: &mut Vec<u8>,
     ) -> Result<()>;
-}
-
-/// What BLASTN's SAM (`blastn::sam::add_blastn_sam`) and TBLASTX's
-/// (`tblastx::sam::write_tblastx_sam`) read of the scope's finds (line RG item X7-2b).
-pub(crate) struct SamFinds<'a, 's> {
-    /// The query Bioseq that NCBI's scope finds for a reported database sequence or `-subject`
-    /// record, by the call's query and the subject's index (`report::query_bioseq::FoundFrom::of`
-    /// of the ordinal id, or of the subject index: `record_reference`).
-    pub of: &'a dyn Fn(usize, usize) -> Option<&'s crate::report::shown_bioseq::FoundBioseq>,
-}
-
-/// The letters of a query's SAM records where the scope finds a query for some of its subjects:
-/// those subjects' are the found queries' (`FoundBioseq::letters`), the others' are `letters`'.
-pub(crate) struct FoundLetters<'l, 'f> {
-    pub letters: &'l mut dyn SamLetters,
-    /// By subject index: the Bioseq that the scope finds for it.
-    pub found: &'l [(usize, &'f crate::report::shown_bioseq::FoundBioseq)],
-}
-
-impl SamLetters for FoundLetters<'_, '_> {
-    fn letters(
-        &mut self,
-        row: SamRow,
-        index: usize,
-        from: usize,
-        to: usize,
-        out: &mut Vec<u8>,
-    ) -> Result<()> {
-        match self.found.iter().find(|(s_idx, _)| *s_idx == index) {
-            Some((_, bioseq)) if row == SamRow::Subject => {
-                // `from` and `to` lie within the found query's length (`SamDocument::query`).
-                let letters = bioseq.letters().get(from..to).ok_or_else(|| {
-                    anyhow::anyhow!("a SAM record lies outside its found query's letters")
-                })?;
-                out.extend_from_slice(letters);
-                Ok(())
-            }
-            _ => self.letters.letters(row, index, from, to, out),
-        }
-    }
 }
 
 /// No letters (the specification has no `SQ`).
@@ -627,8 +414,6 @@ impl SamDocument {
         hsps: &[HspRecord<'_>],
         letters: &mut dyn SamLetters,
     ) -> Result<usize> {
-        // NCBI's `CSAM_CIGAR_Formatter` of the call: its set of the Bioseqs listed.
-        self.listed.call_bioseqs.clear();
         if hsps.is_empty() {
             return Ok(0);
         }
@@ -667,7 +452,6 @@ impl SamDocument {
         aligns: &[SamAlign<'_>],
         letters: &mut dyn SamLetters,
     ) -> Result<bool> {
-        self.listed.call_bioseqs.clear();
         if aligns.is_empty() {
             return Ok(true);
         }
@@ -775,9 +559,7 @@ impl SamDocument {
     /// `SortHspByMasterStartAscending`), each record's reference listed in `@SQ` the first time it
     /// is seen. A record that threw (`Rendered::stop`, an index into `stops`) ends the query there
     /// with its exception, after its reference is listed (`AddRow` lists it before it reads the
-    /// letters): the records before it stay in the document. With `SR` a
-    /// reference whose Bioseq handle is empty (`EmptyHandle`) ends the query in the same way before
-    /// it is listed (LOSAT's refusal of NCBI's null pointer exception).
+    /// letters): the records before it stay in the document.
     fn add_rows(
         &mut self,
         query: &SamSequence<'_>,
@@ -800,12 +582,12 @@ impl SamDocument {
                 .sort_by(|a, b| start_order((a.start, a.evalue), (b.start, b.evalue)));
         }
         if !self.spec.subject_as_reference && !scratch.rows.is_empty() {
-            self.list_reference(query, &mut scratch.name)?;
+            self.list_reference(query, &mut scratch.name);
         }
         for row in &scratch.rows {
             let stop = row.stop().map(|stop| stops.swap_remove(stop));
             if self.spec.subject_as_reference {
-                self.list_reference(&subjects[row.subject], &mut scratch.name)?;
+                self.list_reference(&subjects[row.subject], &mut scratch.name);
             }
             if let Some(stop) = stop {
                 return Err(stop);
@@ -815,18 +597,12 @@ impl SamDocument {
         Ok(())
     }
 
-    /// Lists `reference` in `@SQ` the first time it is seen ([`SamKey`]). A reference whose
-    /// Bioseq handle is empty (`SamKey::Empty`) is LOSAT's refusal of NCBI's null pointer
-    /// exception, with nothing listed.
+    /// Lists `reference` in `@SQ` the first time it is seen (`Listed::first`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-187, :445-452
-    fn list_reference(&mut self, reference: &SamSequence<'_>, name: &mut Vec<u8>) -> Result<()> {
-        // `AddRow` reads the length of the reference's Bioseq for its `@SQ` line before it makes
-        // the record: the null pointer of an empty handle (`EmptyHandle`).
-        match self.listed.first(reference, self.spec.subject_as_reference) {
-            Ok(true) => {}
-            Ok(false) => return Ok(()),
-            Err(empty) => return Err(empty.reference_refusal(self.program_name)),
+    fn list_reference(&mut self, reference: &SamSequence<'_>, name: &mut Vec<u8>) {
+        if !(self.listed).first(reference, self.spec.subject_as_reference) {
+            return;
         }
         name.clear();
         reference.record.name(name);
@@ -835,7 +611,6 @@ impl SamDocument {
         self.sq.extend_from_slice(b"\tLN:");
         push_int(&mut self.sq, reference.length);
         self.sq.push(b'\n');
-        Ok(())
     }
 
     /// Renders the record of one Seq-align into `scratch` (`CSAM_CIGAR_Formatter::AddRow` after
@@ -1033,8 +808,6 @@ impl SamDocument {
             (subject, query)
         };
         let target_length = target.length;
-        // An empty handle (`SamKey::Empty`): no clip after the range, `N` letters.
-        let empty_handle = matches!(target.key, SamKey::Empty(_));
         let mut clip_front: Option<i64> = None;
         let mut clip_back: Option<i64> = None;
         if tgt_range.0 > 0 {
@@ -1044,7 +817,7 @@ impl SamDocument {
                 clip_front = Some(tgt_range.0);
             }
         }
-        if !empty_handle && tgt_range.1 < target_length {
+        if tgt_range.1 < target_length {
             if reverse {
                 clip_front = Some(target_length - tgt_range.1);
             } else {
@@ -1061,12 +834,7 @@ impl SamDocument {
         // `length - to` wraps past the stop and nothing is (an empty SEQ, not `*`).
         let want_letters = self.spec.sequence;
         scratch.letters.clear();
-        if want_letters && empty_handle {
-            // An empty handle: NCBI writes one `N` for each position of the target's range
-            // (sam_formatter.cpp:222-233); the range of an aligned target is never empty.
-            let count = (tgt_range.1 - tgt_range.0).max(0) as usize;
-            scratch.letters.resize(count, b'N');
-        } else if want_letters {
+        if want_letters {
             let row = if subject_ref {
                 SamRow::Query
             } else {

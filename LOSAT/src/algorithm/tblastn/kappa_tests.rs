@@ -4,8 +4,8 @@ use crate::algorithm::tblastn::stage_d_linking::{
 };
 use crate::algorithm::tblastn::trace_tests::{
     alignment_hsp, assert_alignment_row, assert_linked_rows, assert_prelim_rows,
-    assert_redo_params, compo_query_info, context_row, default_local_parameters, edit_ops,
-    link_rows_by_oid, retained_lists, slices, to_ncbistdaa, Folder,
+    assert_redo_params, assert_same_list, compo_query_info, context_row, default_local_parameters,
+    edit_ops, link_rows_by_oid, retained_lists, slices, to_ncbistdaa, Folder,
 };
 use crate::common::GapEditOp;
 use crate::utils::genetic_code::GeneticCode;
@@ -236,10 +236,19 @@ fn code32_local_api_subject_translation_redo_and_scores_match_ncbi() {
     assert_eq!(adjusted.matrix_adjust_rule as i32, result.get(3));
     assert_eq!(adjusted.lambda_ratio.to_bits(), result.bits(4));
     let matrix = comp_trace.first("K_ADJUSTED\t1").matrix();
-    assert_eq!(
-        adjusted.adjusted_matrix.scores, matrix,
-        "code32 adjusted matrix"
-    );
+    for (row, (scores, expected)) in adjusted
+        .adjusted_matrix
+        .scores
+        .iter()
+        .zip(&matrix)
+        .enumerate()
+    {
+        assert_same_list(
+            &format!("code32 adjusted matrix row {row} column"),
+            scores,
+            expected,
+        );
+    }
     let mut scratch = GapAlignScratch::new();
     let mut workspace = BlastCompositionWorkspace::new_blosum62();
     let redone = redo_preliminary_match(
@@ -996,18 +1005,7 @@ fn test_tblastn_fence_signed_caller_matches_pinned_ncbi() {
         let edits = if script.is_empty() {
             "-".to_owned()
         } else {
-            script
-                .iter()
-                .map(|op| {
-                    let kind = match op {
-                        GapEditOp::Sub(_) => 3,
-                        GapEditOp::Del(_) => 0,
-                        GapEditOp::Ins(_) => 6,
-                    };
-                    format!("{kind}:{}", op.num())
-                })
-                .collect::<Vec<_>>()
-                .join(",")
+            edit_ops(script).join(",")
         };
         let payload = format!("{score}\t{qs}\t{qe}\t{ss}\t{se}\t{edits}");
         assert_eq!(
@@ -1034,12 +1032,8 @@ fn test_tblastn_fence_signed_caller_matches_pinned_ncbi() {
 // and not in the search (E/X -1). Both strands.
 #[test]
 fn report_counts_compare_an_ambiguous_codon_as_the_rows_show_it() {
-    use crate::utils::matrix::aa_char_to_ncbistdaa;
     let code = GeneticCode::try_from_id(1).unwrap();
-    let query: Vec<u8> = b"MXEXM"
-        .iter()
-        .map(|&aa| aa_char_to_ncbistdaa(aa))
-        .collect();
+    let query = to_ncbistdaa(b"MXEXM");
     for (subject, frame) in [
         (&b"ATGRATSARNNNATG"[..], 1i8),
         (&b"CATNNNYTSATYCAT"[..], -1i8),
@@ -1078,9 +1072,8 @@ fn report_counts_compare_an_ambiguous_codon_as_the_rows_show_it() {
 // on the negative `s_end - s_start` span.
 #[test]
 fn report_converted_stats_handles_single_column_nullb_start() {
-    use crate::utils::matrix::aa_char_to_ncbistdaa;
     let code = GeneticCode::try_from_id(1).unwrap();
-    let query: Vec<u8> = b"MKT".iter().map(|&aa| aa_char_to_ncbistdaa(aa)).collect();
+    let query = to_ncbistdaa(b"MKT");
     let subject = b"ATGAAAACGATGAAA"; // 15 nt -> 5 aa, trailing NULLB at offset 5
     let converted = ConvertedKappaHsp {
         context: 0,

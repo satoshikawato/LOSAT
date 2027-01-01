@@ -3,8 +3,8 @@ use crate::algorithm::blastp::encoding::ncbistdaa_to_ascii;
 use crate::algorithm::common::translated_chunks::unmasked_translated_chunks;
 use crate::algorithm::tblastn::search_gapped::{preliminary_stages, scan_profile};
 use crate::algorithm::tblastn::trace_tests::{
-    assert_same_list, frame_call, hex, long_chunk_call, long_subject, query_contexts, slices,
-    Folder, FRAMES,
+    assert_same_list, atg_around, frame_call, hex, long_chunk_call, long_subject, query_contexts,
+    slices, Folder, FRAMES,
 };
 use crate::sequence::packed_subject::SubjectNt;
 use crate::utils::random_tests::Random;
@@ -673,18 +673,13 @@ fn long_subject_every_candidate_matches_ncbi_in_chunk_order() {
         let folder = Folder::stage_c(fixture);
         let query = folder.query();
         let mut subject = if early_hit {
-            let mut nt = b"ATG".repeat(4_998_450);
-            nt.extend_from_slice(&plus1);
+            let mut nt = atg_around(&plus1, 4_998_450, 0);
             nt.push(b'A');
-            nt.extend_from_slice(&b"ATG".repeat(10_000_050 - 4_998_450 - 121));
-            nt.extend_from_slice(&plus1);
+            nt.extend(atg_around(&plus1, 10_000_050 - 4_998_450 - 121, 250));
             nt
         } else {
-            let mut nt = b"ATG".repeat(10_000_050);
-            nt.extend_from_slice(&plus1);
-            nt
+            atg_around(&plus1, 10_000_050, 250)
         };
-        subject.extend_from_slice(&b"ATG".repeat(250));
         assert_eq!(subject.len(), 30_001_262);
         subject[14_997_000..30_000_000].make_ascii_lowercase();
         let trace = ordered.trace(&format!("{fixture}.stderr"));

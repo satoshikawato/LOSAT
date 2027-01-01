@@ -124,7 +124,7 @@ fn saved_code1_link_lists_match_ncbi_score_order_num_and_double_evalue() {
             .map(|&(length, _)| length as i32)
             .collect();
         let actual = defaults.link(&before, &query_lengths, subject_nt_length as i32);
-        assert_stage_d_link_list_matches_trace(&actual, &trace, 0);
+        assert_stage_d_link_list_matches_trace(&actual, &trace, 0, path);
         if subject_nt_length == 6377 {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676: one of 21 preliminary HSPs has
             // E-value 50.221... > prelim_evalue 50 and is removed in place.
@@ -169,7 +169,7 @@ fn scaled_postredo_relink_and_reap_match_ncbi_trace() {
             &defaults.parameters.link.unwrap(),
         )
         .unwrap();
-        assert_stage_d_link_list_matches_trace(&actual, &trace, link_event);
+        assert_stage_d_link_list_matches_trace(&actual, &trace, link_event, "multi_query");
         let reap_before_best = actual.best_evalue.to_bits();
         reap_by_evalue(&mut actual, 10.0);
         let kept = trace.rows(&format!("D_HSP\t{reap_event}\treap_after"));

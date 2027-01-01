@@ -412,7 +412,6 @@ export LOSAT_X_BNTABPAR=1
 export LOSAT_X_BNTBRANGE=1
 export LOSAT_X_BPCELL128=1
 export LOSAT_X_BPCLUT=1
-export LOSAT_X_BPCLUTSCANBF=1
 export LOSAT_X_BPDBCUT=1
 export LOSAT_X_BPDBKEEP=1
 export LOSAT_X_BPDBWIDE=1
@@ -467,7 +466,6 @@ export LOSAT_X_BXUNITCAP=8
 export LOSAT_X_BXW4CAP=1
 export LOSAT_X_CHAINRUN=1
 export LOSAT_X_CLUTBLOCK=1
-export LOSAT_X_CLUTPAIRS=1
 export LOSAT_X_COPYHOLD=1
 export LOSAT_X_CSRQSKEEP=1
 export LOSAT_X_DBIDXREAD=1
@@ -2801,9 +2799,10 @@ Rebuilding less:
   flat table declines, past its builder's bound on the appends (`XFlatBuild::TooLarge`); exact blastp builds no compressed
   table and records nothing since #2389) the compressed lookup table (`CompressedAaLookupTable`) is
   built flat in three passes (`tblastx/lookup/x_clut_direct.rs`, exactness argument in its header): a count pass
-  makes the reference builder's appends in its order (the words of `add_word_hits`, the neighbors' last letter
-  taken as a prefix of the sorted row) and records the cell of each append; a layout pass places each cell's hits
-  in one slice of one array (an array of starts, and the reference's PV array and longest chain from the counts);
+  makes the reference builder's appends, a query offset's in another order (the words of `add_word_hits`, the
+  neighbors' last two letters taken as a prefix of the row of their pair, CLUTPAIRS) and records the cell of each
+  append; a layout pass places each cell's hits in one slice of one array (an array of starts, and the reference's PV
+  array and longest chain from the counts);
   a fill pass writes the hits in the order of their appends and then moves the hits of each cell of more than 5
   to NCBI's scan order (`x_emission_position`: the first three, the overflow cell filled last, then the older
   cells newest first). The overflow cells take as many banks as the words need, as the reference's (approved
@@ -2840,101 +2839,16 @@ Rebuilding less:
   at 1 thread and 31.2 -> 5.9 s at 16. At one thread without and with the flat table (without -> with
   `BPCLUT`; four jobs run at once on four cores): human x yeast 110.9 -> 94.3 s and 103 -> 68 MB,
   Arabidopsis x zebrafish 366.9 -> 352.7 s and 96 -> 88 MB.
-- `LOSAT_X_BPCLUTSCANBF=1` (BLASTP `-task blastp-fast`, speed; in the strict set from the pull request that
-  added it, 2026-10-23, line v4-G #11; `=0` turns it off; acts in the two-hit fused loop on the flat
-  compressed table of `LOSAT_X_BPCLUT`, on every table since 2026-11-02, class always: it records nothing in
-  `LOSAT_X_REACH`, its sides are `LOSAT_X_BPCLUT`'s; the reference compressed table keeps its scan, and so do
-  `-window_size 0` (the one-hit `scan_subject` in `blastp/blast_engine.rs`) and a subject with lower case under
-  `-lcase_masking` (`x_soft_subject::x_scan_two_hit_ranges`), which scan the flat table with the reference scan) the flat table's scan (`tblastx/lookup/x_clut_direct.rs`
-  `for_each_cell::<true, _>`) writes every subject offset that reaches `PV_TEST` at the end of its list and
-  advances the list's length by the presence bit, the form of the standard table's `x_scan_cells_bf` (BPSCANBF). The
-  offsets, their indices and their order are those of the loop with the branch, so the cells visited and the
-  report are the same (the lib test `flat_scans_give_the_reference_scans_hits` compares both lists with the
-  reference scan, `the_flat_loop_is_the_fused_loop_on_the_reference_table` both instances of the fused loop with
-  the reference table's loop, and `tests/blastp_fast_scan_bf.rs` the reports with `=0`'s). Every flat table takes
-  the branch-free list: until 2026-11-02 natively a table with fewer than 500 used cells per 10,000
-  (`LOSAT_X_BPCLUTSCANBFMIN`, built-in 500, 0 on wasm32; the table counted its cells with hits) kept the loop with
-  the branch, a break-even measured in #437 when the list was `for_each_cell::<true, _>` with the branchy test
-  (branch-free / branch cycles 1.071 at 2.3 % of the cells used, 1.001 at 4.4 %, 0.956 at 7.3 %, 0.845 at 14.9 %,
-  0.800 at 22.6 %); the list that the loops after it use now (`x_list_pairs_lean`, two offsets per step, with the
-  staged test) wins at every density, so the rule, the variable and the count are gone. Measured 2026-11-02 on
-  the workstation (node 0, one thread, `cycles:u`, 6 rounds, dev 995281681 with the rule forced both ways, every
-  report identical; UniRef50 2026_03 volume 00 `-db`): on the tables that kept the branch, forcing the list took
-  x0.676 the cycles of the search with 42 residues, x0.637 with 357 residues, x0.602 with 2 proteins (739
-  residues) and x0.678-0.684 with 10, 20 and 30 residues, 6 of 6 rounds below 1, user instructions x0.64-0.67;
-  forcing the branch on the tables that take the list cost x1.18-1.98 (3 proteins x1.725, 5 proteins x1.975, 10
-  proteins x1.608, OrthoFinder's 1/10 of the Arabidopsis proteins x the zebrafish proteome x1.266, the human
-  proteins x the yeast proteome x1.184). blastp-fast's compressed table has words of 5 letters only in LOSAT (6 and
-  7 are refused), so its presence bits are one per cell (NCBI's coarser shift needs a backbone of more than 8 x
-  262,144 cells), and `x_pairs_fit` fails only for subjects shorter than a word. The switch has no rule of its
-  own, so `LOSAT_X_REACH` records nothing for it. The branch-free instance (`blastp/x_seed_fused_clut.rs`
-  `x_scan_flat_bf`) is out of line with a closure of its own type, so the instance with the branch (`=0`) is
-  compiled as without it. In WebAssembly the loop with the branch was the slower one at every density measured
-  (the serial WASI command in Node 26, one instance per search in one process, 3 rounds, workstation node 0:
-  branch-free / branch time 0.81 at 1.2 %, 0.80 at 2.3 %, 0.70 at 7.3 %, 0.81 at 31.6 %; the 357-residue protein
-  13.33 -> 10.62 s, 10 proteins 51.87 -> 42.10 s). The forms that put the scan in a function of its own, or both
-  lists inline before one visit loop,
-  ran 0.5-10 % more cycles with the branch. Timed 2026-10-23 on the workstation (node 0 CPUs 8-11; dev cd8e0f89
-  and this change's code at 4cd3b735 in turn, its arms `LOSAT_X_BPSCANBF=0` (the branch, at 4cd3b735 still that
-  switch) and `LOSAT_X_BPSCANBFMIN=0` (the branch-free list) standing for the list the built-in 500 then chose; 3
-  rounds, one output hash per case; UniRef50 2026_03 volume 00 `-db`, `-evalue 1e-5`): one thread, a 42-residue
-  protein (1.2 % of the cells used) 7.37 -> 7.26 s and the 357-residue protein (2.3 %) 8.35 -> 8.18 s (the branch;
-  that instance runs 6 G fewer instructions than dev's), 3 proteins of 1,005 residues (7.3 %) 10.33 -> 9.68 s, 10
-  proteins of 4,639 residues (31.6 %) 34.27 -> 27.95 s (branch misses 1.18 G -> 0.55 G); 100 proteins of 58,139
-  residues at 4 threads (two blocks, 91 % and 23 %) 70.92 -> 66.84 s; max RSS unchanged. In the strict set from
-  its first pull request (no measured case slower; AGENTS.md "Speed-up switches").
-- `LOSAT_X_CLUTPAIRS=1` (BLASTP `-task blastp-fast` or a `-word_size` above 4, BLASTX and TBLASTN with a compressed
-  table (`-word_size` 5 to 7; their `-fast` tasks' 5), speed; in the strict set from the pull request that added it,
-  2026-11-17, line v4-BPF s14-s15; `=0` turns it off; acts in the serial builders and the pool's; class always: it
-  records nothing in `LOSAT_X_REACH`, its sides are `LOSAT_X_BPCLUT`'s) takes the cells of the two innermost
-  positions of a query word's neighbouring words from a row per pair of query letters, instead of the two innermost
-  loops of NCBI's `s_CompressedAddWordHitsCore` (`tblastx/lookup/x_clut_direct.rs` `XPairTable`, `XPairRow`,
-  `XWords::neighbors_paired` for positions w - 2 and w - 1, `neighbors_below_last_paired` for w - 3 and w - 2 of the
-  pool's waves; the exactness argument is in that file's header). The structural cause: at each node of the last two
-  positions the reference loops over the sorted letters of position w - 2 with a bound test per letter, and for each
-  over those of w - 1, a short pair of loops (blastp-fast, human x yeast proteomes `-db`: 643.9 M nodes,
-  964.7 M appends, 2.6 appends per node) whose tests and missed branches took about 33 cycles per append (line v4-BPF
-  s13). A row holds the pairs (i, j) of ranks in the two letters' sorted rows, in the order of the sum descending and
-  then of k = i * A + j (the stable sort by sum), as i16 sums and one-byte codes `char_a[i] + A * char_b[j]` in
-  groups of 16; the pairs a node reaches are a prefix of the row (sum >= threshold - (score - row_max[b])), which
-  `XPairRow::emit` counts 16 at a time without a branch, and their cells are `partial + code * A^(w-2)`. It holds
-  for every input: a query offset gets the loops' cells, each once, in another order within the offset, and every
-  test of the passes (the count chunks, the refusal, the bucket and piece cuts) runs at the end of an offset, so the
-  table is the same. A row is made when first read, 16 pairs at a time, by a merge of the two sorted rows that keeps
-  the key of each candidate row's next pair (`XPairRow::make`). The table depends only on the matrix and the
-  alphabet: the builds that run at once share one (BLASTX's query batches on the pool's tasks,
-  `LOSAT_X_BXCHUNKFLOW`'s flow across chunks), freed when the last of them ends; memory about 1 KiB per row read, at most 0.52 MiB and
-  12.25 KiB of `OnceLock`s (a table of each build had kept 184 tables' rows at 16 threads in blastx-fast, 800
-  queries: max RSS +5.2 MiB; one kept for the process kept its rows during the search: UniRef50, one thread, +292 KiB).
-  Tests: the lib tests `pair_tables_hold_every_matrix` (every NCBI matrix and compressed alphabet: the rows' order is
-  the stable sort's, and `emit` gives a scan's cells at every key, the ends of i32 included) and
-  `paired_cells_are_the_loops_cells` (word sizes 5 to 7, every matrix, thresholds from all words to few, letters
-  outside the alphabet, the waves' letter ranges: the same cells, each once), and `tests/compressed_clut_pairs.rs`
-  (common suite: blastp-fast, blastx-fast, blastx `-word_size 6`, tblastn-fast and tblastn `-word_size 6` at 1 and 2
-  threads, the default's reports and messages equal `=0`'s). With `LOSAT_X_STATS`, `main` prints `[X_STATS] CLUTPAIRS
-  tables= rows= groups=` (tables made, rows made, groups of 16 pairs made). Instructions, ws node 0 (2026-11-17, one
-  thread, dev d49e8e388 / this build with `=0` / this build, one run each, `perf stat -e instructions:u`): blastp-fast
-  human x yeast `-db` x0.935, 2,388 human queries x yeast x0.936, 2,763 Arabidopsis queries x zebrafish x0.986, 20
-  queries x WSSV `-subject` x0.814, one 318-letter human protein x WSSV x0.996 (BLOSUM45 x0.941),
-  UniRef50 `-db` with 3 and 10 queries x1.000 and x0.9999; blastx-fast 800 and 50 cDNAs x yeast `-db` x0.902 and x0.906, one cDNA x WSSV x0.909; tblastn-fast 30
-  C. elegans proteins x its genome x0.998, one x1.000; exact blastp (no compressed table) x1.000; outputs identical
-  in every arm (NCBI BLAST+ 2.17.0's bytes where it ran). Time, ws node 1 (2026-11-17, 16 cores, siblings idle, 8
-  rounds, arm order rotating, max RSS in the same runs), `-outfmt 6 -num_threads 16`, dev / `=0` / this build:
-  blastp-fast human x yeast `-subject` 4.388 / 4.389 / 4.280 s (x0.975, 8/8 rounds faster), its first 3,000 queries
-  0.416 / 0.416 / 0.401 s (x0.963, 7/8), the same pair `-db` 4.784 / 4.784 / 4.659 s (x0.974, 8/8), blastx-fast 800
-  cDNAs x yeast `-db` 1.157 / 1.163 / 1.093 s (x0.945, 8/8); the median per-round max RSS difference to dev -2.0,
-  +1.2, -1.0 and +1.5 MiB (108, 77, 98, 83 MiB); runs of tens of milliseconds within the null arm's spread (one cDNA
-  x WSSV, 40 rounds, mean 45.8 / 44.9 / 45.2 ms; one protein x WSSV, 24 rounds, 35.3 / 35.7 / 36.0 ms, CPU time
-  51.3 / 51.9 / 50.7 ms). WebAssembly (the serial WASI module, one core, 4 rounds, `=0` / this build): 2,388 human
-  queries x yeast x0.978, 3 queries x UniRef50 `-db` x0.960, 20 queries x WSSV x0.932. At one thread (ws node 1, one
-  core, sibling idle, dev / `=0` / this build): human x yeast `-db` 56.999 / 57.248 / 55.028 s (x0.965, 3/3 rounds),
-  2,388 human queries x yeast 5.670 / 5.670 / 5.446 s (x0.961, 8/8), 2,763 Arabidopsis queries x zebrafish 20.309 /
-  20.367 / 20.123 s (x0.991, 4/4), 20 queries x WSSV 1.048 / 1.050 / 0.930 s (x0.887, 8/8), blastx-fast 800 cDNAs x
-  yeast 14.250 / 14.354 / 13.578 s (x0.953, 4/4), max RSS -0.1 to +1.0 MiB of dev (at most +1.1 %); the runs of a
-  few queries (UniRef50 `-db` 3 and 10 queries, tblastn-fast 30 C. elegans proteins and one, one protein or cDNA x
-  WSSV) x0.984 to x1.007 of dev with the null arm x0.977 to x1.004, and the max RSS of `=0` in runs whose
-  environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
-  KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
+- BPCLUTSCANBF (graduated 2027-01-01; no variable, no previous path): the two-hit loop of `blastp-fast` (and of `blastp`
+  with `-word_size` 5 to 7) lists the subject's words with hits in the flat compressed table without a branch on the presence bit
+  (`tblastx/lookup/x_clut_direct.rs` `for_each_cell`, `x_list_pairs_lean`). The loop after the list:
+  `LOSAT_X_BPFFILL`'s entry.
+- CLUTPAIRS (graduated 2027-01-01; no variable, no previous path): the flat compressed tables of `LOSAT_X_BPCLUT`
+  (blastp, blastx and tblastn) take the cells of a neighbouring word's two innermost positions from a row per pair of
+  query letters, not from two loops (`tblastx/lookup/x_clut_direct.rs` `XPairTable`, `XPairRow`; positions w - 2 and
+  w - 1 in `XWords::neighbors`, w - 3 and w - 2 in `neighbors_below_last`, which the waves of word sizes 6 and 7 run).
+  With `LOSAT_X_STATS`, `main` prints `[X_STATS] CLUTPAIRS tables= rows= groups=` (tables made, rows made, groups of 16
+  pairs made).
 - `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
   line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, since 2026-12-31
   little-endian aarch64 (NEON) and since 2027-01-01 wasm32 with simd128; `tblastx/lookup/x_clut_scan.rs`
@@ -3061,22 +2975,19 @@ Rebuilding less:
   The loop after the list. Until 2026-11-02 three more strict-set switches, `LOSAT_X_BPFSEED`,
   `LOSAT_X_BPFSTAGE` and `LOSAT_X_BPFLEAN`, chose its form; they were folded into it (line SF S3, family
   bpf-seed-loop) and select nothing now: no variable is read, so `=0` and `=1` give the same run. What runs, in
-  `blastp/x_seed_fused_clut.rs`: on a table that takes the branch-free list (every flat table), a subject
-  where `XHitBf::fits` holds (`1 <= wordsize < window`, `0 <= diag_offset` and `diag_offset + length + 2 window <
-  2^30`) runs `x_scan_flat_lean` if `XFlatCompressedLookup::x_pairs_fit` holds (a subject of a word or more, which
+  `blastp/x_seed_fused_clut.rs`: a subject where `XHitBf::fits` holds (`1 <= wordsize < window`, `0 <= diag_offset`
+  and `diag_offset + length + 2 window < 2^30`) runs `x_scan_flat_lean` if `XFlatCompressedLookup::x_pairs_fit` holds (a subject of a word or more, which
   keeps its sentinel, with the 15-letter alphabet and words of 2 to 6 letters), else `x_scan_flat_fseed_loop`; a
   subject where `XHitBf::fits` fails runs `x_scan_flat_bf` (wasm32 too since 2026-11-18; until then it ran
-  `x_scan_flat_bf` on every subject). Only
-  `LOSAT_X_BPCLUTSCANBF=0` keeps the loop with the branch (`x_scan_flat_in::<false, _>`). With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints
-  `[X_STATS] BPFLAT lean=N fseed=N bf=N branch=N` at exit when one of them is not zero: the subjects that
+  `x_scan_flat_bf` on every subject). With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints
+  `[X_STATS] BPFLAT lean=N fseed=N bf=N` at exit when one of them is not zero: the subjects that
   `x_scan_flat_lean` (a subject of a word or more), `x_scan_flat_fseed_loop` (a subject shorter than a
-  word), `x_scan_flat_bf` (past `XHitBf::fits`) and the loop with the branch (only
-  `=0`) scanned; `tests/blastp_fast_scan_bf.rs` reads it. `x_scan_flat_fseed_loop`
+  word) and `x_scan_flat_bf` (past `XHitBf::fits`) scanned; `tests/blastp_fast_scan_bf.rs` reads it. `x_scan_flat_fseed_loop`
   gives each hit to blastp's branch-free two-hit test (`XHitBf::test`) first, a flag-1 entry or a candidate on to
   `x_test_hit`, and reads no diagonal entry ahead; `x_scan_flat_lean` makes the list two offsets per step in a loop
   of its own (`x_list_pairs_lean`, `x_pairs_loop`), stages each cell's hits in runs of 8 (`x_lean_copy`, 1,024
   places) and tests them in order in an out-of-line loop (`x_stage_test`), with the hits, their order, the tests,
-  the entries and the calls of `x_scan_flat_fseed_loop`, so the report is the same as with the loop with the branch
+  the entries and the calls of `x_scan_flat_fseed_loop`, so the report is the same as with the reference table
   (lib tests `the_flat_loop_is_the_fused_loop_on_the_reference_table`, `the_lean_loop_is_the_branch_free_test_loop`,
   `the_lean_loop_copies_the_last_cell_of_the_hits`, `the_fused_loop_takes_either_loop_with_the_same_outcomes`;
   `tests/blastp_fast_scan_bf.rs` the reports). Why they were folded: each `=0` was slower on every input measured
@@ -3346,10 +3257,9 @@ Rebuilding less:
   `0 <= diag_offset` and `diag_offset + length + 2 window < 2^30` (otherwise the loop without the test runs: a
   window equal to the word size, or a subject of about 2^29 letters or a `-window_size` near 2^29). The
   AVX2 batches of `LOSAT_X_BPDIAG` (the x86-64 default) and blastp-fast's loop on the reference compressed
-  table keep their own tests; blastp-fast's loop on the flat table with the branch-free list takes the test always, natively
-  (`x_scan_flat_fseed_loop`; `LOSAT_X_BPHITBF=0` does not turn it off there). With `LOSAT_X_BPDIAG=0` 72-74 % of the hits of WSSV x
-  PajaWSV and of 300 yeast
-  proteins x the fly proteome are too far, 18.6-18.8 % overlap, 2.5-3.7 % meet a flag-1 entry and 4.7-5.3 %
+  table keep their own tests; blastp-fast's loop on the flat table takes the test wherever the rule above holds, on
+  every target, also with `LOSAT_X_BPHITBF=0` (`x_scan_flat_fseed_loop`). With `LOSAT_X_BPDIAG=0` 72-74 % of the
+  hits of WSSV x PajaWSV and of 300 yeast proteins x the fly proteome are too far, 18.6-18.8 % overlap, 2.5-3.7 % meet a flag-1 entry and 4.7-5.3 %
   are candidates (v4-A10 probe bp1). With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints
   `[X_STATS] BPHITBF subjects=N` at exit when N is not zero (N: the subjects this loop scanned).
   Measured 2026-10-20 on the workstation (node 0, one physical core, its HT sibling idle, warmed 3 s before

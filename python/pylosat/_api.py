@@ -372,9 +372,10 @@ class SubjectHits:
     them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
     `gb|X00001.1|`; in blastx and tblastx only copies of one database record). A subject whose HSPs
-    are in more than one row has the first of them. The tables of psiblast and rpsblast have no such columns, and their reports sort nothing (`sorthits` and
-    `sorthsps` change no order): of two HSPs of one bit score the row shows the first in the hit
-    list's order, and a subject of each psiblast round has the values of that round's HSPs.
+    are in more than one row has the first of them. The tables of psiblast and rpsblast have no
+    such columns, and their reports sort nothing (`sorthits` and `sorthsps` change no order): of two
+    HSPs of one bit score the row shows the first in the hit list's order, and a subject of each
+    psiblast round has the values of that round's HSPs.
     `percent_identity` is of the Seq-align's identities, which in rpsblast leave out the masked
     letters of the query that `Hsp.num_ident` counts. The PHI-BLAST round of a
     `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
@@ -391,8 +392,9 @@ class SubjectHits:
     `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
     there. Where the table shows in one row subjects whose Seq-ids match but which are not one
     FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`; not in
-    blastx and tblastx), each of them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that
-    cover on the rows of the first and `N/A` on those of the later ones.
+    blastx and tblastx), each of them has that row's values, with the cover of the HSPs of all of
+    them, where `qcovs` gives that cover on the rows of the first and `N/A` on those of the later
+    ones.
 
     `None`: where the search was not asked for them, and where NCBI's table has no row for the
     subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is

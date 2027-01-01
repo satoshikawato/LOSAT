@@ -231,9 +231,9 @@ impl Outcome {
     /// length 0, which gives no defined value). Only the PHI-BLAST round has hits under such a
     /// record, where it comes before the query searched (`HspRecord::q_idx`). Where the table
     /// shows in one row subjects whose Seq-ids match but which are not one FASTA id (`-subject`
-    /// records under `-parse_deflines`, such as `emb||X` and `gb||X`; not in blastx and tblastx), each of them has the row's
-    /// cover, of the HSPs of all of them, where `qcovs` writes that cover on the rows of the first
-    /// and `N/A` on those of the later ones.
+    /// records under `-parse_deflines`, such as `emb||X` and `gb||X`; not in blastx and tblastx),
+    /// each of them has the row's cover, of the HSPs of all of them, where `qcovs` writes that
+    /// cover on the rows of the first and `N/A` on those of the later ones.
     ///
     /// `None`: where the call does not ask for them; where NCBI's table has no row for the subject,
     /// as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is empty or

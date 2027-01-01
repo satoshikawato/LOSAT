@@ -288,6 +288,9 @@ test('a command with no-break spaces in a file name and in the delimiter is copi
   expect(await copied(own)).toBe(`losat ${command}`);
   // The line of a command with the words before it.
   expect(await copied(ncbi)).toBe(`NCBI BLAST+: ${command}`);
+  // A triple click on the last command, as a user selects it: in Chromium the selection ends past the hidden Tools.
+  await page.getByTestId('run-command-ncbi').click({ clickCount: 3 });
+  expect((await pasted()).trim()).toBe(`NCBI BLAST+: ${command}`);
   // Part of a command: the file's name.
   await page.locator(own).evaluate((code, name) => {
     const texts = document.createNodeIterator(code, NodeFilter.SHOW_TEXT);

@@ -6,10 +6,9 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552
 //! In the reference loop most hits end in one of these two `continue`s (on AP027131 x AP027133,
 //! 80 % too far and 16 % overlap), and which one is taken depends on the data: the too-far test
-//! was mispredicted 0.14 times per hit there (v4-R6 REPORT, workstation). `x_hits_bf` computes
-//! both tests from one subtraction and writes the cell's next value, chosen without a branch:
-//! `s + window` (too far) or the value it read (overlap: the same value back). A flag-1 cell or a
-//! hit that passes both tests (a candidate) goes to the per-hit body of the scan (`x_hit`, or
+//! was mispredicted 0.14 times per hit there (v4-R6 REPORT, workstation). `x_hits_bf` writes the
+//! cell's next value, chosen without a branch: `s + window` (too far) or the value it read
+//! (overlap: the same value back). A flag-1 cell or a hit that passes both tests (a candidate) goes to the per-hit body of the scan (`x_hit`, or
 //! `x_hit_batched`), a branch that is rarely taken. The loop walks the batch by pointer, and the
 //! prefetch of LOSAT_X_TBXPREFETCH (`PF`) reads the entry `X_PREFETCH_AHEAD` ahead without a bound
 //! test (the offset-pair vector has that many entries more; `scan_unit_hits`).
@@ -62,9 +61,8 @@
 //! the probes of LOSAT_TIMING / LOSAT_X_STATS run the
 //! reference loop (they count every outcome).
 //!
-//! LOSAT_X_TBXHITSTEP (in the strict set; `=0` runs the loop before it, `x_hits_before`): the loop
-//! runs as `x_hits_steps`. A function `x_hits_run` takes the hits by `x_hit_step`, two a step, up to
-//! the first one for the per-hit body and returns it; the caller runs the per-hit body on it and
+//! A function `x_hits_run` takes the hits by `x_hit_step`, two a step, up to the first one for the
+//! per-hit body and returns it; the caller (`x_hits_bf`) runs the per-hit body on it and
 //! goes on after it, so the per-hit body is called from one place. `x_hit_step` writes a flag-0
 //! cell's next value before the candidate test: with the raw word L and s both in [0, 2^29),
 //! `s >= raw` (unsigned) is d >= 0, so the value is `s + window` (too far) or the word read; a
@@ -75,23 +73,15 @@
 //! (`fits`, `XScratch::table`), so as an i32 `lo` is that exact value, and q - s - lo in exact
 //! integers is the cell the 32-bit wrapping gives, in [0, width); the table's address minus `lo`
 //! cells, plus q - s, is the cell's address (`x_entry`; on wasm32 `isize` has 32 bits, q - s does
-//! not wrap and the address wraps to the same place). Each cell gets the same reads and writes, and
-//! the per-hit body the same calls in the same order, so the same states and calls as above. On the
-//! workstation's Ice Lake cores the hit loop is issue-bound: the cell's address in 32 bits (two
-//! instructions more), the candidate compare that the select could not share (LLVM repeats it in
-//! the block after the branch) and the loop's count and branch once per hit took about 4 of 20
-//! issue slots per hit.
+//! not wrap and the address wraps to the same place). On the workstation's Ice Lake cores the hit
+//! loop is issue-bound: the cell's address in 32 bits costs two instructions more, a candidate
+//! compare before the write is repeated by LLVM after the branch, and one hit a step has the loop's
+//! count and branch for every hit.
 //!
-//! On wasm32 (LOSAT Web) the loop before LOSAT_X_TBXHITSTEP runs as `x_hits_bf_split`: a function
-//! of its own, `x_hits_bf_run`, takes the hits up to the first one for the per-hit body (flag 1 or
-//! a candidate) and returns it with its cell not written; the caller runs the per-hit body on it
-//! and goes on after it. The same reads and writes of the cells and the same calls of the per-hit
-//! body, in the same order (the caller reads that hit and computes its cell a second time), so the
-//! same states and calls as above. V8's optimized code (TurboFan) kept the table, the bounds and
-//! the loop pointer of the one loop in stack slots (the inlined per-hit body needs every register)
-//! and read or wrote six of them for every hit; no value of `x_hits_bf_run`'s loop lives across a
-//! call. Native builds keep the one loop there (`x_hits_one`). `x_hits_run` is such a function on
-//! wasm32 too, and inlined natively.
+//! On wasm32 (LOSAT Web) `x_hits_run` is a function of its own: with the per-hit body inlined into
+//! the same loop, which needs every register, V8's optimized code (TurboFan) kept the table, the
+//! bounds and the loop pointer in stack slots and read or wrote six of them for every hit; no value
+//! of `x_hits_run`'s loop lives across a call. Natively it is inlined.
 
 use super::x_tbx_qslice::XSliced;
 use super::*;
@@ -138,21 +128,12 @@ pub(super) fn x_reach_not_taken() {
     }
 }
 
-// No NCBI counterpart: which form of the branch-free loop runs (scheduling only). Read once per
-// process, as `on`, and per unit by the dispatches below.
-/// LOSAT_X_TBXHITSTEP: a strict-set switch (`utils/xswitch.rs`).
-fn steps_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXHITSTEP"))
-}
-
-/// LOSAT_X_TBXHITSTEP: the hits of a step of `x_hits_run` (one bound and one loop branch a step).
+/// The hits of a step of `x_hits_run` (one bound and one loop branch a step).
 const X_HIT_STEP: usize = 2;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (module doc)
-// The hit loop of `scan_unit` over one batch: with `STEP` `x_hits_steps` (LOSAT_X_TBXHITSTEP),
-// else the loop before it (`x_hits_before`). `STEP` is a parameter of the scan's instance, chosen
-// per unit (`scan_unit_or_bf` and the other dispatches below), so that each instance holds one loop.
+// The hit loop of `scan_unit` over one batch: runs of `x_hit_step` (`x_hits_run`, two hits a step),
+// and `rare` for the hit a run stopped at.
 /// The two-hit test of the `n` hits at `pairs` on the unit table at `diag_ptr` (cell of a hit
 /// (q, s): `cells.cell(q, s)`, q - s - lo or, with LOSAT_X_TBXUNITMASK, that masked), with
 /// `rare(cell, q, s)` for a hit whose cell has flag 1 or that passes the test; `PF` prefetches the
@@ -168,82 +149,7 @@ const X_HIT_STEP: usize = 2;
 /// loop keeps no cell value across a call).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) unsafe fn x_hits_bf<C: XCells, const PF: bool, const STEP: bool>(
-    diag_ptr: *mut DiagStruct,
-    pairs: *const OffsetPair,
-    n: usize,
-    cells: C,
-    width: usize,
-    window: i32,
-    wordsize: i32,
-    rare: impl FnMut(usize, u32, u32),
-) {
-    if STEP {
-        // SAFETY: the caller's bounds, passed on.
-        unsafe { x_hits_steps::<C, PF>(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }
-    } else {
-        // SAFETY: as above.
-        unsafe { x_hits_before::<C, PF>(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }
-    }
-}
-
-// No NCBI counterpart (scheduling only): the loop of `x_hits_bf` before LOSAT_X_TBXHITSTEP
-// (`LOSAT_X_TBXHITSTEP=0`): natively the one loop `x_hits_one`.
-/// `x_hits_bf` with the loop before LOSAT_X_TBXHITSTEP.
-///
-/// SAFETY: as `x_hits_bf`.
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-unsafe fn x_hits_before<C: XCells, const PF: bool>(
-    diag_ptr: *mut DiagStruct,
-    pairs: *const OffsetPair,
-    n: usize,
-    cells: C,
-    width: usize,
-    window: i32,
-    wordsize: i32,
-    rare: impl FnMut(usize, u32, u32),
-) {
-    // SAFETY: the caller's bounds, passed on.
-    unsafe { x_hits_one::<C, PF>(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }
-}
-
-// No NCBI counterpart (scheduling only): the loop of `x_hits_bf` before LOSAT_X_TBXHITSTEP
-// (`LOSAT_X_TBXHITSTEP=0`) on wasm32 (LOSAT Web): `x_hits_bf_split`.
-/// `x_hits_bf` with the loop before LOSAT_X_TBXHITSTEP.
-///
-/// SAFETY: as `x_hits_bf`.
-#[cfg(target_arch = "wasm32")]
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-unsafe fn x_hits_before<C: XCells, const PF: bool>(
-    diag_ptr: *mut DiagStruct,
-    pairs: *const OffsetPair,
-    n: usize,
-    cells: C,
-    width: usize,
-    window: i32,
-    wordsize: i32,
-    rare: impl FnMut(usize, u32, u32),
-) {
-    // SAFETY: the caller's bounds, passed on.
-    unsafe { x_hits_bf_split(diag_ptr, pairs, n, cells, width, window, wordsize, rare) }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (module doc)
-// The loop of `x_hits_bf` before LOSAT_X_TBXHITSTEP, native builds: the cell of each hit as there
-// (the raw diagonal minus the unit's lowest one), the too-far and overlap outcomes of the flag-0
-// branch from one subtraction with the cell's next value selected (module doc), and `rare` for a
-// flag-1 cell or a candidate. One constant (`k`) besides the window, so that both can stay in
-// registers.
-/// `x_hits_bf` as one loop (same arguments, same safety conditions).
-///
-/// SAFETY: as `x_hits_bf`.
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-unsafe fn x_hits_one<C: XCells, const PF: bool>(
+pub(super) unsafe fn x_hits_bf<C: XCells, const PF: bool>(
     diag_ptr: *mut DiagStruct,
     pairs: *const OffsetPair,
     n: usize,
@@ -255,78 +161,6 @@ unsafe fn x_hits_one<C: XCells, const PF: bool>(
 ) {
     let window_u = window as u32;
     // window - wordsize, at least 1 (`fits`): the length of the candidate range of diff - wordsize.
-    let k = window.wrapping_sub(wordsize) as u32;
-    let mut p = pairs;
-    // SAFETY: the caller's bound (n entries).
-    let end = unsafe { pairs.add(n) };
-    while p < end {
-        // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead,
-        // computed as below; past the batch the entry is a stale one and the address is only
-        // prefetched (no architectural effect, `wrapping_add`).
-        if PF {
-            // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the n).
-            let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
-            let cell = cells.cell(ahead.q_off, ahead.s_off);
-            crate::utils::x_hint::prefetch(diag_ptr.wrapping_add(cell));
-        }
-        // SAFETY: p < end.
-        let OffsetPair {
-            q_off: query_offset,
-            s_off: subject_offset,
-        } = unsafe { p.read() };
-        // SAFETY: p < end, so p + 1 <= end.
-        p = unsafe { p.add(1) };
-        // Map the hit diagonal (`query_offset` minus `subject_offset`) into the unit table.
-        // Unit cell: the raw diagonal minus the unit's lowest one (`XUnmasked`: no mask;
-        // LOSAT_X_TBXUNITMASK's `XMasked`: masked to the table).
-        let cell = cells.cell(query_offset, subject_offset);
-        debug_assert!(cell < width, "unit diagonal outside its table");
-        // SAFETY: cell < width (the caller's bound; a masked cell is at most the mask, width - 1).
-        let entry = unsafe { diag_ptr.add(cell) };
-        // SAFETY: as above.
-        let raw = unsafe { (*entry).raw_bits() };
-        // s - L and diff - wordsize for a flag-0 cell (module doc); any values for a flag-1 cell,
-        // which goes to `rare` below.
-        let d = subject_offset.wrapping_sub(raw) as i32;
-        let candidate = (d as u32).wrapping_add(k) < k;
-        // Dispatch flagged cells or hits passing both distance tests to `rare`.
-        if ((raw as i32) < 0) | candidate {
-            rare(cell, query_offset, subject_offset);
-            continue;
-        }
-        // Update `last_hit` when outside the window, or keep the existing entry on an overlapping hit.
-        let next = if d >= 0 {
-            subject_offset.wrapping_add(window_u)
-        } else {
-            raw
-        };
-        // SAFETY: as above.
-        unsafe { (*entry).set_raw_bits(next) };
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-552 (module doc)
-// LOSAT_X_TBXHITSTEP: the loop of `x_hits_bf` as runs of `x_hit_step` (`x_hits_run`, two hits a
-// step) and this loop, which calls `rare` for the hit a run stopped at and goes on after it (the
-// form of `x_hits_bf_split`).
-/// `x_hits_bf` (same arguments, same safety conditions): the same reads and writes of the cells
-/// and the same calls of `rare`, in the same order (module doc).
-///
-/// SAFETY: as `x_hits_bf`.
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-unsafe fn x_hits_steps<C: XCells, const PF: bool>(
-    diag_ptr: *mut DiagStruct,
-    pairs: *const OffsetPair,
-    n: usize,
-    cells: C,
-    width: usize,
-    window: i32,
-    wordsize: i32,
-    mut rare: impl FnMut(usize, u32, u32),
-) {
-    let window_u = window as u32;
-    // window - wordsize, at least 1 (`fits`), as in the loop before.
     let k = window.wrapping_sub(wordsize) as u32;
     // The table's address minus the unit's lowest diagonal, in cells (`x_entry`).
     let base = diag_ptr.wrapping_offset(cells.lowest_diagonal().wrapping_neg());
@@ -359,14 +193,14 @@ unsafe fn x_hits_steps<C: XCells, const PF: bool>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552 (module doc)
-// LOSAT_X_TBXHITSTEP: the hits from `p` by `x_hit_step`, `X_HIT_STEP` a step, up to the first one
-// for `rare` (`x_hits_steps`). On wasm32 (LOSAT Web) a function of its own, as `x_hits_bf_run`, so
-// that no value of its loop lives across a call; natively inlined.
+// The hits from `p` by `x_hit_step`, `X_HIT_STEP` a step, up to the first one for `rare`
+// (`x_hits_bf`). On wasm32 (LOSAT Web) a function of its own, so that no value of its loop lives
+// across a call; natively inlined.
 /// From `p` up to `end`: `x_hit_step` on each hit. Returns the first hit whose cell has flag 1 or
 /// that passes the test, its cell holding the word it held, or `end`.
 ///
 /// SAFETY: `x_hits_bf`'s conditions for the hits from `p` to `end` (`p <= end`, `base` and `stop` as
-/// in `x_hits_steps`, `window_u` the window, `k` = window - wordsize).
+/// there, `window_u` the window, `k` = window - wordsize).
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
@@ -409,14 +243,14 @@ unsafe fn x_hits_run<C: XCells, const PF: bool>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552 (module doc)
-// LOSAT_X_TBXHITSTEP: one hit of `x_hits_bf`, the flag-0 cell's next value written before the
-// candidate test (module doc).
+// One hit of `x_hits_bf`, the flag-0 cell's next value written before the candidate test (module
+// doc).
 /// The hit at `p`: false for a flag-1 cell (not written) or a candidate (its cell given the word it
 /// held); else true, its cell given its next value (`s + window` too far, the word it held on an
 /// overlap). `PF` prefetches the cell of the hit `X_PREFETCH_AHEAD` entries ahead.
 ///
 /// SAFETY: `x_hits_bf`'s conditions for the hit at `p` (with `PF`, `X_PREFETCH_AHEAD` initialized
-/// entries after the batch), `base` as in `x_hits_steps`, `window_u` the window, `k` = window -
+/// entries after the batch), `base` as in `x_hits_bf`, `window_u` the window, `k` = window -
 /// wordsize.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
@@ -429,8 +263,8 @@ unsafe fn x_hit_step<C: XCells, const PF: bool>(
     window_u: u32,
     k: u32,
 ) -> bool {
-    // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead, as in
-    // the loop before (a stale entry past the batch is only prefetched).
+    // EXPERIMENT (LOSAT_X_TBXPREFETCH): the cell of the hit X_PREFETCH_AHEAD entries ahead; past the
+    // batch the entry is a stale one and the address is only prefetched (no architectural effect).
     if PF {
         // SAFETY: the caller's bound (X_PREFETCH_AHEAD initialized entries after the batch).
         let ahead = unsafe { p.add(X_PREFETCH_AHEAD).read() };
@@ -487,117 +321,12 @@ fn x_entry<C: XCells>(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:510-552 (as `x_hits_bf`)
-// No NCBI counterpart for the function boundary (scheduling of the statements of `x_hits_one`
-// only): on wasm32 (LOSAT Web) the loop before LOSAT_X_TBXHITSTEP runs as `x_hits_bf_run`, a
-// function of its own that takes the hits up to the first one for `rare`, and this loop, which
-// calls `rare` for that hit and goes on after it. In the one loop, V8's optimized code (TurboFan)
-// kept the table, the bounds and the loop pointer in stack slots and read or wrote six of them for
-// every hit, as the inlined per-hit body (`x_hit`, its extension and its calls) needs every
-// register. No value of `x_hits_bf_run`'s loop lives across a call: V8 inlines it into this loop and
-// unrolls it, without stack slots. Native builds keep the one loop (`x_hits_one`).
-/// `x_hits_bf` (same arguments, same safety conditions, without `PF`): the same reads and writes of
-/// the cells and the same calls of `rare`, in the same order.
-#[cfg(any(target_arch = "wasm32", test))]
-#[allow(clippy::too_many_arguments)]
-#[inline(always)]
-unsafe fn x_hits_bf_split<C: XCells>(
-    diag_ptr: *mut DiagStruct,
-    pairs: *const OffsetPair,
-    n: usize,
-    cells: C,
-    width: usize,
-    window: i32,
-    wordsize: i32,
-    mut rare: impl FnMut(usize, u32, u32),
-) {
-    let window_u = window as u32;
-    // window - wordsize, at least 1 (`fits`), as in `x_hits_one`.
-    let k = window.wrapping_sub(wordsize) as u32;
-    // SAFETY: the caller's bound (n entries).
-    let end = unsafe { pairs.add(n) };
-    let mut p = pairs;
-    loop {
-        // SAFETY: pairs <= p <= end (the bounds `x_hits_bf_run` keeps).
-        p = unsafe { x_hits_bf_run(diag_ptr, p, end, cells, width, window_u, k) };
-        if p == end {
-            break;
-        }
-        // SAFETY: p < end: a hit `x_hits_bf_run` left for `rare` (its cell neither read into a
-        // value kept nor written).
-        let OffsetPair {
-            q_off: query_offset,
-            s_off: subject_offset,
-        } = unsafe { p.read() };
-        // SAFETY: p < end, so p + 1 <= end.
-        p = unsafe { p.add(1) };
-        // Map the hit diagonal (`query_offset` minus `subject_offset`) into the unit table.
-        let cell = cells.cell(query_offset, subject_offset);
-        debug_assert!(cell < width, "unit diagonal outside its table");
-        // Dispatch flagged cells or hits passing both distance tests to `rare`.
-        rare(cell, query_offset, subject_offset);
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552 (module doc)
-// The flag-0 branch's too-far and overlap outcomes of `x_hits_one`, statement for statement, up to
-// the first hit that goes to `rare` (`x_hits_bf_split`).
-/// From `p` up to `end`: each hit whose cell has flag 0 and that does not pass the test gets the
-/// cell's next value (`s + window`, or the word it read), as in `x_hits_one`. Returns the first hit
-/// whose cell has flag 1 or that passes the test, its cell not written, or `end`.
-///
-/// SAFETY: `x_hits_bf`'s conditions for the hits from `p` to `end` (`p <= end`, `window_u` the
-/// window, `k` = window - wordsize).
-#[cfg(any(target_arch = "wasm32", test))]
-#[inline(never)]
-unsafe fn x_hits_bf_run<C: XCells>(
-    diag_ptr: *mut DiagStruct,
-    mut p: *const OffsetPair,
-    end: *const OffsetPair,
-    cells: C,
-    width: usize,
-    window_u: u32,
-    k: u32,
-) -> *const OffsetPair {
-    while p < end {
-        // SAFETY: p < end.
-        let OffsetPair {
-            q_off: query_offset,
-            s_off: subject_offset,
-        } = unsafe { p.read() };
-        // Map the hit diagonal (`query_offset` minus `subject_offset`) into the unit table.
-        let cell = cells.cell(query_offset, subject_offset);
-        debug_assert!(cell < width, "unit diagonal outside its table");
-        // SAFETY: cell < width (the caller's bound; a masked cell is at most the mask, width - 1).
-        let entry = unsafe { diag_ptr.add(cell) };
-        // SAFETY: as above.
-        let raw = unsafe { (*entry).raw_bits() };
-        // s - L and diff - wordsize for a flag-0 cell (module doc).
-        let d = subject_offset.wrapping_sub(raw) as i32;
-        let candidate = (d as u32).wrapping_add(k) < k;
-        // Return to the caller (`rare`) on flagged cells or hits passing both distance tests.
-        if ((raw as i32) < 0) | candidate {
-            return p;
-        }
-        // Update `last_hit` when outside the window, or keep the existing entry on an overlapping hit.
-        let next = if d >= 0 {
-            subject_offset.wrapping_add(window_u)
-        } else {
-            raw
-        };
-        // SAFETY: as above.
-        unsafe { (*entry).set_raw_bits(next) };
-        // SAFETY: p < end, so p + 1 <= end.
-        p = unsafe { p.add(1) };
-    }
-    end
-}
-
 impl<M: TbxScore> XPairPar<M> {
     // EXPERIMENT (LOSAT_X_TBXHITBF): dispatch of the units without probes (`run_unit`,
-    // `run_unit_compact`) by the switch and `fits`; LOSAT_X_TBXHITSTEP: by `steps_on`, between the
-    // instances of `scan_unit_bf` (`STEP`), so that each keeps the loop of its form in its
-    // registers.
+    // `run_unit_compact`) by the switch and `fits`. EXPERIMENT (LOSAT_X_TBXUNGAPSENT): the
+    // branch-free loop's units by `x_unit_sent`, between the instances of `scan_unit_bf` (`SENT`:
+    // the search's word length, the walks `TbxScore::sent_two_hit_of` of 2 or 3 letters, or 0),
+    // so that the instance without the switch keeps the code it had before it.
     /// `scan_unit` without probes, or its branch-free hit loop.
     #[inline(always)]
     pub(super) fn scan_unit_or_bf<S: XInitSink, const PF: bool>(
@@ -608,55 +337,35 @@ impl<M: TbxScore> XPairPar<M> {
         init_hsps: &mut S,
     ) {
         if unit_bf(on(), unit.chunk.length, inp.window, inp.wordsize) {
-            if steps_on() {
-                self.scan_unit_bf_of::<S, PF, true>(unit, inp, scratch, init_hsps);
+            if self.x_unit_sent(unit, inp) {
+                // The walks of the search's word length (`XPairPar::sent`: 2 or 3 letters); 2
+                // only in another instance than BLOSUM62's (whose words have 3).
+                if !M::BLOSUM62 && self.sc.word() == 2 {
+                    self.scan_unit_bf::<S, PF, 2>(unit, inp, scratch, init_hsps);
+                } else {
+                    assert!(M::BLOSUM62 || self.sc.word() == 3);
+                    self.scan_unit_bf::<S, PF, 3>(unit, inp, scratch, init_hsps);
+                }
             } else {
-                self.scan_unit_bf_of::<S, PF, false>(unit, inp, scratch, init_hsps);
+                self.scan_unit_bf::<S, PF, 0>(unit, inp, scratch, init_hsps);
             }
         } else {
             self.scan_unit::<S, XNoProbe, PF>(unit, inp, scratch, init_hsps, &mut XNoProbe);
         }
     }
 
-    // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): the branch-free loop's units by `x_unit_sent`, between the
-    // instances of `scan_unit_bf` (`SENT`: the search's word length, the walks
-    // `TbxScore::sent_two_hit_of` of 2 or 3 letters, or 0), so that the instance without the switch
-    // keeps the code it had before it.
-    /// `scan_unit_bf` with the hit loop `STEP` (LOSAT_X_TBXHITSTEP) and the walks of the unit.
-    #[inline(always)]
-    fn scan_unit_bf_of<S: XInitSink, const PF: bool, const STEP: bool>(
-        &self,
-        unit: &XUnit,
-        inp: &XSubject<'_>,
-        scratch: &mut XScratch,
-        init_hsps: &mut S,
-    ) {
-        if self.x_unit_sent(unit, inp) {
-            // The walks of the search's word length (`XPairPar::sent`: 2 or 3 letters); 2
-            // only in another instance than BLOSUM62's (whose words have 3).
-            if !M::BLOSUM62 && self.sc.word() == 2 {
-                self.scan_unit_bf::<S, PF, STEP, 2>(unit, inp, scratch, init_hsps);
-            } else {
-                assert!(M::BLOSUM62 || self.sc.word() == 3);
-                self.scan_unit_bf::<S, PF, STEP, 3>(unit, inp, scratch, init_hsps);
-            }
-        } else {
-            self.scan_unit_bf::<S, PF, STEP, 0>(unit, inp, scratch, init_hsps);
-        }
-    }
-
     // EXPERIMENT (LOSAT_X_TBXHITBF): its own function, so that the loop gets its own registers; the
     // units outside the switch run the instance of `scan_unit` without it.
-    /// `scan_unit` with the branch-free hit loop (`STEP`: LOSAT_X_TBXHITSTEP's form).
+    /// `scan_unit` with the branch-free hit loop.
     #[inline(never)]
-    fn scan_unit_bf<S: XInitSink, const PF: bool, const STEP: bool, const SENT: usize>(
+    fn scan_unit_bf<S: XInitSink, const PF: bool, const SENT: usize>(
         &self,
         unit: &XUnit,
         inp: &XSubject<'_>,
         scratch: &mut XScratch,
         init_hsps: &mut S,
     ) {
-        self.scan_unit_hits::<S, XNoProbe, PF, true, STEP, SENT>(
+        self.scan_unit_hits::<S, XNoProbe, PF, true, SENT>(
             unit,
             inp,
             scratch,
@@ -666,7 +375,7 @@ impl<M: TbxScore> XPairPar<M> {
     }
 
     // EXPERIMENT (LOSAT_X_TBXHITBF): dispatch of the batched scan (LOSAT_X_TBXEXTBATCH) by the
-    // switch and `fits`; LOSAT_X_TBXHITSTEP: by `steps_on`, as `scan_unit_or_bf`.
+    // switch and `fits`, and by `x_unit_sent` (LOSAT_X_TBXUNGAPSENT), as `scan_unit_or_bf`.
     /// `scan_unit_batched` with full batches, or its branch-free hit loop.
     #[inline(always)]
     pub(super) fn scan_unit_batched_or_bf<S: XInitSink, const PF: bool>(
@@ -677,51 +386,34 @@ impl<M: TbxScore> XPairPar<M> {
         init_hsps: &mut S,
     ) {
         if unit_bf(on(), unit.chunk.length, inp.window, inp.wordsize) {
-            if steps_on() {
-                self.scan_unit_batched_bf_of::<S, PF, true>(unit, inp, scratch, init_hsps);
+            if self.x_unit_sent(unit, inp) {
+                // The walks of the search's word length (`XPairPar::sent`: 2 or 3 letters); 2
+                // only in another instance than BLOSUM62's (whose words have 3).
+                if !M::BLOSUM62 && self.sc.word() == 2 {
+                    self.scan_unit_batched_bf::<S, PF, 2>(unit, inp, scratch, init_hsps);
+                } else {
+                    assert!(M::BLOSUM62 || self.sc.word() == 3);
+                    self.scan_unit_batched_bf::<S, PF, 3>(unit, inp, scratch, init_hsps);
+                }
             } else {
-                self.scan_unit_batched_bf_of::<S, PF, false>(unit, inp, scratch, init_hsps);
+                self.scan_unit_batched_bf::<S, PF, 0>(unit, inp, scratch, init_hsps);
             }
         } else {
             self.scan_unit_batched::<S, PF>(unit, inp, scratch, init_hsps, x_tbx_extbatch::BATCH);
         }
     }
 
-    // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): by `x_unit_sent`, as `scan_unit_bf_of`.
-    /// `scan_unit_batched_bf` with the hit loop `STEP` and the walks of the unit.
-    #[inline(always)]
-    fn scan_unit_batched_bf_of<S: XInitSink, const PF: bool, const STEP: bool>(
-        &self,
-        unit: &XUnit,
-        inp: &XSubject<'_>,
-        scratch: &mut XScratch,
-        init_hsps: &mut S,
-    ) {
-        if self.x_unit_sent(unit, inp) {
-            // The walks of the search's word length (`XPairPar::sent`: 2 or 3 letters); 2
-            // only in another instance than BLOSUM62's (whose words have 3).
-            if !M::BLOSUM62 && self.sc.word() == 2 {
-                self.scan_unit_batched_bf::<S, PF, STEP, 2>(unit, inp, scratch, init_hsps);
-            } else {
-                assert!(M::BLOSUM62 || self.sc.word() == 3);
-                self.scan_unit_batched_bf::<S, PF, STEP, 3>(unit, inp, scratch, init_hsps);
-            }
-        } else {
-            self.scan_unit_batched_bf::<S, PF, STEP, 0>(unit, inp, scratch, init_hsps);
-        }
-    }
-
     // EXPERIMENT (LOSAT_X_TBXHITBF): its own function, as `scan_unit_bf`.
-    /// `scan_unit_batched` with full batches and the branch-free hit loop (`STEP` as there).
+    /// `scan_unit_batched` with full batches and the branch-free hit loop.
     #[inline(never)]
-    fn scan_unit_batched_bf<S: XInitSink, const PF: bool, const STEP: bool, const SENT: usize>(
+    fn scan_unit_batched_bf<S: XInitSink, const PF: bool, const SENT: usize>(
         &self,
         unit: &XUnit,
         inp: &XSubject<'_>,
         scratch: &mut XScratch,
         init_hsps: &mut S,
     ) {
-        self.scan_unit_batched_hits::<S, PF, true, STEP, SENT>(
+        self.scan_unit_batched_hits::<S, PF, true, SENT>(
             unit,
             inp,
             scratch,
@@ -731,7 +423,7 @@ impl<M: TbxScore> XPairPar<M> {
     }
 
     // EXPERIMENT (LOSAT_X_TBXHITBF): dispatch of the scan in slices (LOSAT_X_TBXQSLICE) by the
-    // switch and `fits`; LOSAT_X_TBXHITSTEP: by `steps_on`, as `scan_unit_or_bf`.
+    // switch and `fits`, and by `x_unit_sent` (LOSAT_X_TBXUNGAPSENT), as `scan_unit_or_bf`.
     /// `scan_unit_sliced` (batched extensions with `B`, the prefetch with `PF`), or its
     /// branch-free hit loop.
     #[inline(always)]
@@ -744,53 +436,27 @@ impl<M: TbxScore> XPairPar<M> {
         init_hsps: &mut S,
     ) {
         if unit_bf(on(), unit.chunk.length, inp.window, inp.wordsize) {
-            if steps_on() {
-                self.scan_unit_sliced_bf_of::<S, B, PF, true>(group, unit, inp, scratch, init_hsps);
+            if self.x_unit_sent(unit, inp) {
+                // The walks of the search's word length (`XPairPar::sent`: 2 or 3 letters); 2
+                // only in another instance than BLOSUM62's (whose words have 3).
+                if !M::BLOSUM62 && self.sc.word() == 2 {
+                    self.scan_unit_sliced_bf::<S, B, PF, 2>(group, unit, inp, scratch, init_hsps);
+                } else {
+                    assert!(M::BLOSUM62 || self.sc.word() == 3);
+                    self.scan_unit_sliced_bf::<S, B, PF, 3>(group, unit, inp, scratch, init_hsps);
+                }
             } else {
-                self.scan_unit_sliced_bf_of::<S, B, PF, false>(
-                    group, unit, inp, scratch, init_hsps,
-                );
+                self.scan_unit_sliced_bf::<S, B, PF, 0>(group, unit, inp, scratch, init_hsps);
             }
         } else {
             self.scan_unit_sliced::<S, B, PF>(group, unit, inp, scratch, init_hsps);
         }
     }
 
-    // EXPERIMENT (LOSAT_X_TBXUNGAPSENT): by `x_unit_sent`, as `scan_unit_bf_of`.
-    /// `scan_unit_sliced_bf` with the hit loop `STEP` and the walks of the unit.
-    #[inline(always)]
-    fn scan_unit_sliced_bf_of<S: XInitSink, const B: bool, const PF: bool, const STEP: bool>(
-        &self,
-        group: &XSliced,
-        unit: &XUnit,
-        inp: &XSubject<'_>,
-        scratch: &mut XScratch,
-        init_hsps: &mut S,
-    ) {
-        if self.x_unit_sent(unit, inp) {
-            // The walks of the search's word length (`XPairPar::sent`: 2 or 3 letters); 2
-            // only in another instance than BLOSUM62's (whose words have 3).
-            if !M::BLOSUM62 && self.sc.word() == 2 {
-                self.scan_unit_sliced_bf::<S, B, PF, STEP, 2>(group, unit, inp, scratch, init_hsps);
-            } else {
-                assert!(M::BLOSUM62 || self.sc.word() == 3);
-                self.scan_unit_sliced_bf::<S, B, PF, STEP, 3>(group, unit, inp, scratch, init_hsps);
-            }
-        } else {
-            self.scan_unit_sliced_bf::<S, B, PF, STEP, 0>(group, unit, inp, scratch, init_hsps);
-        }
-    }
-
     // EXPERIMENT (LOSAT_X_TBXHITBF): its own function, as `scan_unit_bf`.
-    /// `scan_unit_sliced` with the branch-free hit loop (`STEP` as in `scan_unit_bf`).
+    /// `scan_unit_sliced` with the branch-free hit loop.
     #[inline(never)]
-    fn scan_unit_sliced_bf<
-        S: XInitSink,
-        const B: bool,
-        const PF: bool,
-        const STEP: bool,
-        const SENT: usize,
-    >(
+    fn scan_unit_sliced_bf<S: XInitSink, const B: bool, const PF: bool, const SENT: usize>(
         &self,
         group: &XSliced,
         unit: &XUnit,
@@ -798,9 +464,7 @@ impl<M: TbxScore> XPairPar<M> {
         scratch: &mut XScratch,
         init_hsps: &mut S,
     ) {
-        self.scan_unit_sliced_hits::<S, B, PF, true, STEP, SENT>(
-            group, unit, inp, scratch, init_hsps,
-        );
+        self.scan_unit_sliced_hits::<S, B, PF, true, SENT>(group, unit, inp, scratch, init_hsps);
     }
 }
 

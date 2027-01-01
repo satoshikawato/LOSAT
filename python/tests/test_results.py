@@ -151,7 +151,7 @@ def test_bytes_that_are_no_table_are_refused():
 
 
 def test_a_damaged_stream_is_refused_or_read(blastp):
-    """One flipped bit in each byte of a table's stream: `ValueError`, or a table that can be used."""
+    """One flipped bit in each byte of a table's stream: `ValueError`, or a table of other values."""
     stream = blastp.hsps[:2].__reduce__()[1][0]
     refused = 0
     for at in range(len(stream)):
@@ -162,7 +162,10 @@ def test_a_damaged_stream_is_refused_or_read(blastp):
         except ValueError:
             refused += 1
         else:
-            assert len([repr(hsp) for hsp in table]) == len(table)
+            assert pickle.loads(pickle.dumps(table)) == table
+            for hsp in table:
+                assert repr(hsp) and isinstance(hsp.query_range, slice)
+                assert len([hsp[name] for name in table.columns]) == len(blastp.hsps.columns)
     assert 0 < refused < len(stream)
 
 

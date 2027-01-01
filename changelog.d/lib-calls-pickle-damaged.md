@@ -1,2 +1,2 @@
-- Python (`pylosat`): reading a damaged pickle of an `HspTable` raises `ValueError`. Some damaged
-  pickles raised `PanicException`, which `except Exception` does not catch.
+- Python (`pylosat`): some damaged pickles of an `HspTable` raised `PanicException`, which
+  `except Exception` does not catch. They now raise `ValueError`, as other damaged tables do.

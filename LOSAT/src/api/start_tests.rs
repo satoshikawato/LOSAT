@@ -1698,11 +1698,13 @@ fn the_commands_of_a_call_share_its_domain_database() {
         crate::api::read_fasta(Program::Psiblast, crate::api::Role::Query, &bytes).unwrap()
     };
     let (query, subject) = (read("q_serpin.faa"), read("subj_serpin.faa"));
-    let (settings, databases) = (ApplicationSettings::default(), HeldDatabases::default());
+    // `validate` refuses deltablast, so the start is blastp's with deltablast's arguments.
+    let blastp = validate(Program::Blastp, &[]).unwrap();
+    let inputs = Inputs::new(&query, &subject);
+    let mut start = CallStart::new(&blastp, inputs, &[], None, &mut Vec::new()).unwrap();
+    start.command.0 = parse("deltablast");
     let search = || {
-        let mut command = parse("deltablast");
-        give_domain_run(&mut command, &settings, &databases.domain);
-        let Commands::Deltablast(mut args) = command else {
+        let Commands::Deltablast(mut args) = start.command() else {
             panic!("deltablast's arguments");
         };
         args.rpsdb = format!("{delta}/deltatest").into();
@@ -1740,8 +1742,7 @@ fn the_commands_of_a_call_share_its_domain_database() {
     assert!(!first.is_empty());
     assert_eq!(search(), first);
     assert_eq!(SEARCH_OPENINGS.load(Relaxed) - before, 1);
-    let mut command = parse("psiblast");
-    let argv = format!("{command:?}");
-    give_domain_run(&mut command, &settings, &databases.domain);
-    assert_eq!(format!("{command:?}"), argv);
+    start.command.0 = parse("psiblast");
+    let argv = format!("{:?}", start.command_ref());
+    assert_eq!(format!("{:?}", start.command()), argv);
 }

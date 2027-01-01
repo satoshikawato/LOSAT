@@ -54,13 +54,6 @@ pub(crate) struct DeltaRun {
     /// The application's settings (`set_settings`), which the domain database is opened with.
     settings: Mutex<Option<ApplicationSettings>>,
     side: Mutex<Option<Arc<DomainSide>>>,
-    /// `-show_domain_hits`: the domain database's report (`PairwiseDatabase`), which the outfmt 0
-    /// prolog and epilog show before `-db`'s (`open_shown_database`).
-    shown_database: Mutex<Option<Arc<PairwiseDatabase>>>,
-    /// `-show_domain_hits`: whether NCBI's scope has a data loader of the domain database's own
-    /// (`open_shown_database`: `-rpsdb` does not name `-db`), which it asks before `-db`'s
-    /// (`DeltaRun::scope_domain`).
-    own_loader: std::sync::atomic::AtomicBool,
     /// Whether the run looks the names of its subjects' taxids up (`looks_tax_names_up`), which the
     /// domain database does with `-show_domain_hits` (`open_side`).
     looks_tax_names_up: std::sync::atomic::AtomicBool,
@@ -93,6 +86,18 @@ struct HeldDomain {
     /// What the run has shown so far for the ids that its scope asked for ([`DomainSide::answers`]),
     /// for its next query batch, whose asks join those of the batches before; no other search's.
     answers: database::LoaderAnswers,
+    /// `-show_domain_hits`: what the run opened for its report (`DeltaRun::open_shown_database`).
+    shown: Option<ShownDomain>,
+}
+
+/// `-show_domain_hits`: the domain database as the run's formatter shows it
+/// (`DeltaRun::open_shown_database`).
+struct ShownDomain {
+    /// Its report, which the outfmt 0 prolog and epilog show before `-db`'s.
+    report: Arc<PairwiseDatabase>,
+    /// Whether NCBI's scope has a data loader of its own for it (`-rpsdb` does not name `-db`),
+    /// which the scope asks before `-db`'s (`DeltaRun::scope_domain`).
+    own_loader: bool,
 }
 
 /// Its name only: it is the run's state, not an option of it (`cli::reader::options_tests`).
@@ -117,13 +122,17 @@ impl DomainRun {
     }
 
     /// A new run on the held database: a session's call after another
-    /// (`api::start::HeldStart::begin_call`).
+    /// (`api::start::HeldStart::begin_call`), or a query batch after one that panicked
+    /// ([`DeltaRun`]'s `drop`).
     pub(crate) fn begin_run(&self) {
-        self.held().opened_in_run = false;
+        let mut held = self.held();
+        held.opened_in_run = false;
+        held.answers = Default::default();
+        held.shown = None;
     }
 
-    /// The held database. A search that panicked left none in it ([`DeltaRun`]'s `drop`), so the
-    /// state after a panic is good.
+    /// The run's state. A search that panics drops the database that it reads and starts the run
+    /// anew ([`DeltaRun`]'s `drop`), so the state after a panic is good.
     fn held(&self) -> std::sync::MutexGuard<'_, HeldDomain> {
         self.held
             .lock()
@@ -264,7 +273,7 @@ impl std::fmt::Debug for DeltaRun {
 // No NCBI counterpart: NCBI's deltablast is one search.
 /// The end of the search gives its domain database to the run's next one ([`DomainRun`]), after an
 /// error too. A search that panics drops it, as it drops the database of `-db`
-/// (`common::held_database::HeldDatabase`).
+/// (`common::held_database::HeldDatabase`), and a query batch after it starts as a run's first.
 impl Drop for DeltaRun {
     fn drop(&mut self) {
         let side = self
@@ -272,7 +281,11 @@ impl Drop for DeltaRun {
             .get_mut()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        let Some(side) = side.filter(|_| !std::thread::panicking()) else {
+        if std::thread::panicking() {
+            self.options.domain_run.begin_run();
+            return;
+        }
+        let Some(side) = side else {
             return;
         };
         let side = Arc::try_unwrap(side);
@@ -436,8 +449,6 @@ impl DeltaRun {
             old_fsc,
             settings: Mutex::new(None),
             side: Mutex::new(None),
-            shown_database: Mutex::new(None),
-            own_loader: std::sync::atomic::AtomicBool::new(false),
             looks_tax_names_up: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -475,13 +486,16 @@ impl DeltaRun {
     /// database is the search's (its lines are the search's), and reads the domain sections'
     /// subjects through it, so the open's other lines never come (probe O4-11 of line RG-F3:
     /// `-db dt_sqffn -rpsdb dt_sqffn` 3 lines, `-rpsdb ./dt_sqffn` 4).
-    /// A later query batch of the library opens the database for its report again, as every call
-    /// makes its prolog; the lines that wait are those that the run's first batch left.
+    /// Once a run: a later query batch of the library shows what the batches before it opened
+    /// (`HeldDomain::shown`), and the lines that wait are those that they left.
     pub(super) fn open_shown_database(
         &self,
         search_db: Option<&[u8]>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<()> {
+        if self.first_query_ordinal > 0 && self.options.domain_run.held().shown.is_some() {
+            return Ok(());
+        }
         let settings = self.settings()?;
         let Some(name) = self.options.domain.db.as_deref() else {
             return Ok(());
@@ -500,31 +514,20 @@ impl DeltaRun {
         read.map_err(|error| {
             crate::algorithm::common::database::database_error(error, "DELTABLAST")
         })?;
-        if self.first_query_ordinal == 0 {
-            let scope_cerr = db.take_search_cerr();
-            *self
-                .options
-                .domain_run
-                .scope_lines
-                .0
-                .lock()
-                .expect("deltablast's scope lines") = if search_db == Some(name) {
-                Vec::new()
-            } else {
-                scope_cerr
-            };
-        }
-        self.own_loader.store(
-            search_db != Some(name),
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        *self
-            .shown_database
-            .lock()
-            .expect("deltablast's domain database report") = Some(Arc::new(
-            crate::algorithm::common::database::pairwise_database(&db),
-        ));
+        let own_loader = search_db != Some(name);
+        let scope_cerr = db.take_search_cerr();
+        let run = &self.options.domain_run;
+        *run.scope_lines.0.lock().expect("deltablast's scope lines") =
+            if own_loader { scope_cerr } else { Vec::new() };
+        let report = Arc::new(crate::algorithm::common::database::pairwise_database(&db));
+        run.held().shown = Some(ShownDomain { report, own_loader });
         Ok(())
+    }
+
+    /// `-show_domain_hits` with a domain loader of the scope's own (`ShownDomain::own_loader`).
+    fn own_loader(&self) -> bool {
+        self.options.show_domain_hits
+            && (self.options.domain_run.held().shown.as_ref()).is_some_and(|shown| shown.own_loader)
     }
 
     /// Whether the run reports each query's domain search (`-show_domain_hits`).
@@ -539,9 +542,7 @@ impl DeltaRun {
     /// it, and where `-rpsdb` names `-db` (the scope then takes `-db`'s loader,
     /// `open_shown_database`).
     pub(super) fn scope_domain(&self) -> Option<Arc<DomainSide>> {
-        if !self.options.show_domain_hits
-            || !self.own_loader.load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if !self.own_loader() {
             return None;
         }
         self.opened_side()
@@ -558,18 +559,15 @@ impl DeltaRun {
     /// `-show_domain_hits` with a domain loader of the scope's own (`scope_domain`): the lines that
     /// its first ask posts ([`ScopeLines`]), for the main report's batches.
     pub(super) fn scope_lines(&self) -> Option<&ScopeLines> {
-        (self.options.show_domain_hits
-            && self.own_loader.load(std::sync::atomic::Ordering::Relaxed))
-        .then_some(&*self.options.domain_run.scope_lines)
+        self.own_loader()
+            .then_some(&*self.options.domain_run.scope_lines)
     }
 
     /// `-show_domain_hits`: the domain database's report for the outfmt 0 prolog and epilog
     /// (`open_shown_database`); `None` without the option.
     pub(crate) fn shown_database(&self) -> Option<Arc<PairwiseDatabase>> {
-        self.shown_database
-            .lock()
-            .expect("deltablast's domain database report")
-            .clone()
+        let held = self.options.domain_run.held();
+        held.shown.as_ref().map(|shown| Arc::clone(&shown.report))
     }
 
     /// `-show_domain_hits`: the domain sections' calls of a batch whose domain search gave

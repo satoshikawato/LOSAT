@@ -93,10 +93,21 @@ class ArgumentError(LosatError): ...
 class InputError(LosatError): ...
 class SearchError(LosatError): ...
 
+class TableColumns:
+    """The names of a `columns=`, checked for a call that writes the reports `formats`."""
+
+    def __new__(cls, names: list[str], formats: list[str]) -> TableColumns: ...
+
 class Hsp:
-    """One HSP: a row of its table, with the field names of LOSAT's `HspRecord`."""
+    """One HSP: a row of its table, with the field names of LOSAT's `HspRecord`. A field whose
+    column the table was not asked for (`columns=` of `Search.run`) raises `AttributeError`.
+
+    `hsp["stitle"]` is the row's value of a column, by the column's name (`HspTable.columns`): the
+    way to the columns that no field has."""
 
     def __new__(cls, table: HspTable, row: int) -> Hsp: ...
+    def __getitem__(self, name: str) -> str | int | float | None:
+        """The value of the column `name`; `KeyError` for one that the table does not have."""
     @property
     def index(self) -> int:
         """0-based position in the final, sorted hit list: the key of `Report.spans`."""
@@ -194,10 +205,11 @@ class Hsp:
     @property
     def query_aligned(self) -> str | None:
         """`qseq`: the aligned query row, `-` for gaps. In blastn, blastx, tblastn, tblastx and
-        rpstblastn its masked letters are in lower case, as in outfmt 0."""
+        rpstblastn its masked letters are in lower case, as in outfmt 0; the `qseq` of a report has
+        upper case."""
     @property
     def subject_aligned(self) -> str | None:
-        """`sseq`: the aligned subject row, `-` for gaps."""
+        """`sseq`: the aligned subject row, as `query_aligned`."""
     @property
     def query_range(self) -> slice:
         """The query interval as a 0-based slice on the record's plus strand."""
@@ -210,11 +222,12 @@ class HspTable:
 
     Any Arrow consumer reads a table without a copy: `pyarrow.table(hsps)`,
     `polars.DataFrame(hsps)`, `pandas.DataFrame.from_arrow(hsps)`. The columns have the names of
-    `-outfmt`, the default report's first.
+    `-outfmt`, the default report's first; `columns=` of `Search.run` chooses them.
 
     The ids (`qaccver`, `saccver`) are text, with one U+FFFD per maximal ill-formed subpart of
     their bytes, as `bytes.decode("utf-8", "replace")` gives; the exact bytes are those of the
-    HSP's row in a report, `report.bytes[report.spans[hsp.index]]`.
+    HSP's row in a report, `report.bytes[report.spans[hsp.index]]`. The text columns that only
+    `columns=` gives (titles, names, other forms of the ids) follow the same rule.
     """
 
     def __new__(
@@ -365,6 +378,7 @@ class Batches:
         subject: _Subject,
         phi_pattern: bytes | None = None,
         subject_rows: bool = False,
+        columns: TableColumns | None = None,
     ) -> Batches: ...
     @property
     def query_count(self) -> int: ...
@@ -391,6 +405,7 @@ class Session:
         formats: list[str],
         phi_pattern: bytes | None = None,
         subject_rows: bool = False,
+        columns: TableColumns | None = None,
     ) -> _OutcomeRow: ...
     def run_to_file(
         self, query: _Query, outfmt: str, path: str, phi_pattern: bytes | None = None
@@ -399,7 +414,11 @@ class Session:
         self, query: _Query, outfmt: str, output: object, phi_pattern: bytes | None = None
     ) -> bytes: ...
     def batches(
-        self, query: _Query, phi_pattern: bytes | None = None, subject_rows: bool = False
+        self,
+        query: _Query,
+        phi_pattern: bytes | None = None,
+        subject_rows: bool = False,
+        columns: TableColumns | None = None,
     ) -> Batches: ...
     def close(self) -> None: ...
 
@@ -422,6 +441,7 @@ def run(
     formats: list[str],
     phi_pattern: bytes | None = None,
     subject_rows: bool = False,
+    columns: TableColumns | None = None,
 ) -> _OutcomeRow: ...
 def run_to_file(
     program: str,

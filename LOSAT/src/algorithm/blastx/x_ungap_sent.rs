@@ -1,4 +1,4 @@
-//! EXPERIMENT (LOSAT_X_BXUNGAPSENT / LOSAT_X_BXUNGAPSENTSHADOW): the BLASTX two-hit ungapped
+//! EXPERIMENT (LOSAT_X_BXUNGAPSENT): the BLASTX two-hit ungapped
 //! extension of the seed loops (the fused loop of `x_seed_diag.rs` and the direct loop of
 //! `x_seed_scan.rs`) as blastp's LOSAT_X_BPUNGAPSENT makes it (`blastp/x_ungapped_sent.rs`): the
 //! walks stopped by the sentinels instead of a bound, the checks made once per query batch and
@@ -33,7 +33,7 @@
 //!   parameters, which the batch does not hold; a candidate outside takes the reference, out of
 //!   line). A batch or a subject that fails a check runs the reference.
 //!
-//! The word size (item SC9b-1 of line NP). `W` is a const of the walk's instance (`two_hit::<_, W>`,
+//! The word size (item SC9b-1 of line NP). `W` is a const of the walk's instance (`two_hit::<W>`,
 //! `two_hit_in::<1, u8, W>`) for the word sizes 2, 3 and 4, and the seed loops (`x_seed_diag.rs`,
 //! `x_seed_scan.rs`) take the instance `options.word_size` names once per subject, never per
 //! candidate; the loops' own statements still read the run-time word size, so the instance for 3
@@ -61,7 +61,7 @@
 //!   `M * len` for the largest score `M` (11, or at most 31 for another matrix), the word loop's
 //!   below `M * W`, and `M * (len + 4)` bounds all of them for `W <= 4` (within the bound of
 //!   `x_ungapped_sent.rs`, `M * (len + MAX_WORD_SIZE)` for its words of up to 7 letters).
-//! * The reference (the candidate outside `1..=127`, the shadow) is called with the same `W`
+//! * The reference (the candidate outside `1..=127`) is called with the same `W`
 //!   ([`XSent::two_hit`] passes it on to `extend_two_hit`'s `word_size`).
 //!
 //! Another matrix than BLOSUM62 (item SC6b of line NP, `XSent<MatrixBx>`, [`query_fits_of`]) takes
@@ -70,8 +70,8 @@
 //! largest score is at most 31; the argument above then holds with 31 for BLOSUM62's 11 (blastp's
 //! module comment), so such a batch is on the path with at most `i32::MAX / 32` letters, and a
 //! word of at most 4 letters is within blastp's bound of the word loop (`127 / M` letters, at
-//! least 4 for `M <= 31`). Its reference (a candidate whose X-drop is outside `1..=127`, and the
-//! shadow's comparison) is the matrix's (`extend_two_hit`).
+//! least 4 for `M <= 31`). Its reference (a candidate whose X-drop is outside `1..=127`) is
+//! the matrix's (`extend_two_hit`).
 
 use super::BxScoring;
 use crate::algorithm::blastp::extension::{
@@ -81,7 +81,6 @@ use crate::algorithm::blastp::x_ungapped_sent::{
     blosum62_keys, keys_of, two_hit_in, KeyTable, XSentSubject,
 };
 use crate::config::ScoringMatrix;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// Codes below this index the table (`q << 5 | s`).
@@ -99,8 +98,8 @@ const MAX_QUERY_LEN: usize = (i32::MAX / 16) as usize;
 const MAX_QUERY_LEN_OF: usize = crate::algorithm::blastp::x_ungapped_sent::MAX_BLOCK_LEN_OF;
 
 struct State {
-    /// 0 = off, 1 = LOSAT_X_BXUNGAPSENT, 2 = LOSAT_X_BXUNGAPSENTSHADOW (both, compared).
-    mode: u8,
+    /// LOSAT_X_BXUNGAPSENT.
+    on: bool,
     /// BLOSUM62's keys for the walks (`x_ungapped_sent::KeyTable`).
     keys: Option<Box<KeyTable>>,
 }
@@ -108,27 +107,19 @@ struct State {
 fn state() -> &'static State {
     static STATE: OnceLock<State> = OnceLock::new();
     STATE.get_or_init(|| {
-        // `LOSAT_X_BXUNGAPSENT` is a strict-set switch; the shadow variable is read first, as
-        // "set to any value", and implies the switch.
-        let mode = if std::env::var_os("LOSAT_X_BXUNGAPSENTSHADOW").is_some() {
-            2
-        } else if crate::utils::xswitch::on("LOSAT_X_BXUNGAPSENT") {
-            1
-        } else {
-            0
-        };
+        let on = crate::utils::xswitch::on("LOSAT_X_BXUNGAPSENT");
         State {
-            mode,
-            keys: if mode != 0 { blosum62_keys() } else { None },
+            on,
+            keys: if on { blosum62_keys() } else { None },
         }
     })
 }
 
-/// Whether the switch (or its shadow) is on.
+/// Whether the switch is on.
 // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
 #[inline]
 pub(crate) fn on() -> bool {
-    state().mode != 0
+    state().on
 }
 
 /// Whether a query batch is on the path (computed once per batch, `query_setup.rs`): the switch
@@ -140,7 +131,7 @@ pub(crate) fn query_fits(buffer: &[u8], word_size: i32, window_size: i32) -> boo
     on() && word_size_on_path(word_size) && window_size > 0 && query_on_path(buffer)
 }
 
-/// Whether the walks have an instance for the word size (`two_hit::<_, W>`, module header).
+/// Whether the walks have an instance for the word size (`two_hit::<W>`, module header).
 // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
 #[inline(always)]
 fn word_size_on_path(word_size: i32) -> bool {
@@ -180,7 +171,7 @@ fn query_on_path_within(buffer: &[u8], max_len: usize) -> bool {
 }
 
 /// Runs `$body` with the const `$w` set to the word size `$word` (2, 3 or 4), the instance of the
-/// walks (`two_hit::<_, W>`) that a seed loop takes for a subject: the seed loops use it once per
+/// walks (`two_hit::<W>`) that a seed loop takes for a subject: the seed loops use it once per
 /// subject, outside their candidate loops (module header, item SC9b-1). A word size that
 /// [`query_fits`] does not take cannot reach it (`XSent` exists only for a batch that passed).
 // No NCBI counterpart: chooses between instances of one LOSAT code path with the same result.
@@ -205,23 +196,6 @@ macro_rules! by_word_size {
 }
 pub(crate) use by_word_size;
 
-static SHADOW_SUBJECTS: AtomicU64 = AtomicU64::new(0);
-static SHADOW_COMPARED: AtomicU64 = AtomicU64::new(0);
-
-/// The summary line (printed by `main` at exit), only in shadow mode and after a subject took the
-/// path: `subjects=` counts the pairs of a query batch and a subject made ready for the path,
-/// `compared=` the extensions compared.
-// No NCBI counterpart: prints a counter; it does not change any value NCBI computes.
-pub(crate) fn print_shadow_stats() {
-    let subjects = SHADOW_SUBJECTS.load(Ordering::Relaxed);
-    if subjects > 0 && state().mode == 2 {
-        crate::report::ostream::diag_line!(
-            "[X_SHADOW] BXUNGAPSENT subjects={subjects} compared={} (two-hit ungapped extensions identical)",
-            SHADOW_COMPARED.load(Ordering::Relaxed)
-        );
-    }
-}
-
 /// One subject of one query batch made ready for [`XSent::two_hit`], with the matrix of the walks
 /// as a type (`BxScoring`): BLOSUM62's (`Blosum62Bx`, no bytes) or another matrix's (`MatrixBx`,
 /// item SC6b), whose reference walks a candidate off the path ([`XSent::reference`]).
@@ -232,7 +206,6 @@ pub(crate) struct XSent<'a, S: BxScoring> {
     /// `[0, residues.., 0]`.
     subject: XSentSubject<'a>,
     keys: &'static KeyTable,
-    shadow: bool,
     scoring: S,
 }
 
@@ -247,33 +220,24 @@ impl<'a, S: BxScoring> XSent<'a, S> {
         let state = state();
         let keys = if S::BLOSUM62 {
             state.keys.as_deref()?
-        } else if state.mode == 0 {
+        } else if !state.on {
             return None;
         } else {
             keys_of(scoring.matrix())?
         };
         let subject = XSentSubject::new(with_sentinels)?;
-        if state.mode == 2 {
-            SHADOW_SUBJECTS.fetch_add(1, Ordering::Relaxed);
-        }
         Some(Self {
             query,
             subject,
             keys,
-            shadow: state.mode == 2,
             scoring,
         })
     }
 
-    /// A pair for the tests of the seed loops, with or without the shadow's comparison, with the
-    /// keys of `scoring`'s matrix (one that has them).
+    /// A pair for the tests of the seed loops, with the keys of `scoring`'s matrix (one that has
+    /// them).
     #[cfg(test)]
-    pub(crate) fn for_test(
-        scoring: S,
-        query: &'a [u8],
-        with_sentinels: &'a [u8],
-        shadow: bool,
-    ) -> Self {
+    pub(crate) fn for_test(scoring: S, query: &'a [u8], with_sentinels: &'a [u8]) -> Self {
         static KEYS: OnceLock<Box<KeyTable>> = OnceLock::new();
         let keys: &'static KeyTable = if S::BLOSUM62 {
             assert!(query_on_path(query));
@@ -286,26 +250,17 @@ impl<'a, S: BxScoring> XSent<'a, S> {
             query,
             subject: XSentSubject::new(with_sentinels).expect("a subject on the path"),
             keys,
-            shadow,
             scoring,
         }
-    }
-
-    /// LOSAT_X_BXUNGAPSENTSHADOW: run the reference extension too and compare (the callers
-    /// take `two_hit::<true>`).
-    #[inline]
-    pub(crate) fn shadow(&self) -> bool {
-        self.shadow
     }
 
     /// `extend_two_hit_blosum62(query, subject, ..)` (with another matrix, `extend_two_hit` with it)
     /// for the reference's sequences (the buffers without their first byte) and the word size `W`
     /// (2 to 4; the caller's instance for `options.word_size`, chosen once per subject): the
-    /// sentinel walks for an X-drop in `1..=127`, the reference otherwise; with `SHADOW` both,
-    /// compared (a difference stops the run).
+    /// sentinel walks for an X-drop in `1..=127`, the reference otherwise.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1155 `s_BlastAaExtendTwoHit` (module header).
     #[inline(always)]
-    pub(crate) fn two_hit<const SHADOW: bool, const W: usize>(
+    pub(crate) fn two_hit<const W: usize>(
         &self,
         s_left_off: i32,
         s_right_off: usize,
@@ -318,7 +273,7 @@ impl<'a, S: BxScoring> XSent<'a, S> {
         // SAFETY: the dropoff is in 1..=127 (above); the query buffer passed `query_fits` and
         // the subject buffer `XSentSubject::new` (sentinels at both ends, the lengths); `W` is
         // the word size that `query_fits` took, 2 to 4.
-        let got = unsafe {
+        unsafe {
             two_hit_in::<1, u8, W>(
                 self.keys,
                 self.query,
@@ -328,21 +283,12 @@ impl<'a, S: BxScoring> XSent<'a, S> {
                 q_right_off,
                 dropoff,
             )
-        };
-        if SHADOW {
-            let expected = self.reference::<W>(s_left_off, s_right_off, q_right_off, dropoff);
-            assert_eq!(
-                got, expected,
-                "[X_SHADOW] BXUNGAPSENT two-hit mismatch: s_left_off={s_left_off} s_right_off={s_right_off} q_right_off={q_right_off} dropoff={dropoff}"
-            );
-            SHADOW_COMPARED.fetch_add(1, Ordering::Relaxed);
         }
-        got
     }
 
     /// `extend_two_hit_blosum62` (another matrix: `extend_two_hit` with it) on the reference's
-    /// sequences and the word size `W`, out of line (a candidate whose X-drop is above 127, and the
-    /// shadow's comparison).
+    /// sequences and the word size `W`, out of line (a candidate whose X-drop is outside
+    /// `1..=127`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1155 `s_BlastAaExtendTwoHit`.
     #[cold]
     #[inline(never)]

@@ -935,9 +935,10 @@ fn a_header_file_missing_in_a_later_batch_gives_the_off_bytes() {
 /// Databases with parsed Seq-ids (line DBID; `tests/db_search/ids`, `make_ids.py`), with the 25
 /// records of `nucl.fna` (variants of one sequence: every query hits every sequence) as queries
 /// in batches of four (`BATCH_SIZE=1500`): the off bytes, written batch by batch, also where
-/// LOSAT refuses a report of the first batch (the refusal before every report in both): two
-/// sequences that outfmt 0 joins (`njoined`; the tabular formats do not join them), a sequence
-/// that NCBI's formatters do not find (`nrefuse_v5`). Two that the check before the search (until
+/// LOSAT refuses a report of the first batch (the refusal before every report in both): a title
+/// with a byte outside ' ' to '~' (`title`, a copy of `nucl_v5`) that the reports read without a
+/// prefetch. Two sequences whose ids match (`njoined`) and one that NCBI's formatters do not find
+/// (`nrefuse_v5`) are written as any other. Two that the check before the search (until
 /// 2026-11-03) took for refusals stream with the off bytes: with `taxdb.bti` found, outfmt 0's
 /// titles (a taxonomy database with a wrong magic number, which writes its messages with each
 /// batch's reports) and the prefetch of a taxonomy database whose records LOSAT refuses where a row
@@ -966,6 +967,25 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     };
     let query = ids("nucl.fna");
     let (bad_magic, btd_empty) = (taxdb("bad_magic"), taxdb("btd_empty"));
+    let dir = TempDir::new("parsedlate");
+    for file in std::fs::read_dir(tests.join("db_search/ids")).unwrap() {
+        let file = file.unwrap().path();
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let Some(kind) = name.strip_prefix("nucl_v5.") else {
+            continue;
+        };
+        let mut bytes = std::fs::read(&file).unwrap();
+        if kind == "nhr" {
+            let title = b"alpha mRNA";
+            let at = (bytes.windows(title.len()).position(|at| at == title)).expect("the title");
+            bytes[at + 5] = 0xE9;
+        }
+        std::fs::write(dir.path(name), bytes).unwrap();
+    }
+    let place = |db: &str| match db {
+        "title" => dir.path("nucl_v5").to_str().unwrap().to_string(),
+        _ => ids(db),
+    };
     for (db, outfmt, blastdb, threads, refused) in [
         ("nucl_v5", "0", None, 1, false),
         ("nucl_v5", "6", None, 4, false),
@@ -978,10 +998,12 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         ("nucl_v5", "17", Some(&bad_magic), 4, false),
         ("nucl_v5", "7", Some(&btd_empty), 1, false),
         ("njoined", "6", None, 4, false),
-        ("njoined", "0", None, 1, true),
-        ("nrefuse_v5", "6", None, 4, true),
+        ("njoined", "0", None, 1, false),
+        ("nrefuse_v5", "6", None, 4, false),
+        ("title", "0", None, 1, true),
+        ("title", "6", None, 4, true),
     ] {
-        let path = ids(db);
+        let path = place(db);
         let args = [
             "-task",
             "megablast",
@@ -998,6 +1020,9 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         if let Some(dir) = blastdb {
             extra.push(("BLASTDB", dir.as_str()));
         }
+        if refused {
+            extra.push(("PRE_FETCH_SEQS_LIMIT", "0"));
+        }
         let what = format!("{db} outfmt {outfmt} {blastdb:?}");
         let (off, (batches, reason)) = same_two(&what, &args, threads, &extra, None);
         assert_eq!(reason, "none", "{what}");
@@ -1012,7 +1037,6 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     }
     // Eight queries of 488 random letters (no hits) before the 25 records; the reports of the
     // eight alone (each query's comment lines or section).
-    let dir = TempDir::new("parsedlate");
     let late = hits_late(&dir, &query);
     let late = late.to_str().unwrap();
     let nohit = no_hits(&dir);
@@ -1026,10 +1050,12 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     };
     for (db, outfmt, threads, refused) in [
         ("nucl_v5", "7", 4, false),
-        ("nrefuse_v5", "7", 1, true),
-        ("njoined", "0", 4, true),
+        ("nrefuse_v5", "7", 1, false),
+        ("njoined", "0", 4, false),
+        ("title", "7", 1, true),
+        ("title", "0", 4, true),
     ] {
-        let path = ids(db);
+        let path = place(db);
         let mut args = [
             "-task",
             "megablast",
@@ -1043,8 +1069,9 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
             "3",
         ];
         let what = format!("{db} outfmt {outfmt}, queries without hits first");
-        let extra = [("BATCH_SIZE", "1500")];
+        let mut extra = vec![("BATCH_SIZE", "1500")];
         if refused {
+            extra.push(("PRE_FETCH_SEQS_LIMIT", "0"));
             let (off, on, (batches, _)) = refused_late(&what, &args, threads, &extra);
             args[3] = nohit;
             let (eight, _) = same_two(&what, &args, threads, &extra, None);
@@ -1675,29 +1702,29 @@ fn custom_tabular_reports_give_the_off_bytes() {
             "6 qseqid sseqid sallseqid sallacc staxids",
             None,
             4,
-            None,
+            false,
         ),
         (
             "nucl_v5",
             "7 qseqid sseqid staxids sscinames scomnames sblastnames sskingdoms",
             Some("good"),
             1,
-            None,
+            false,
         ),
         (
             "nucl_v5",
             "6 qseqid ssciname sscinames",
             Some("bad_magic"),
             4,
-            None,
+            false,
         ),
-        ("nucl_v4", "20 qseqid sseqid staxid", Some("good"), 1, None),
+        ("nucl_v4", "20 qseqid sseqid staxid", Some("good"), 1, false),
         (
             "nucl_v5",
             "10 qseqid ssciname",
             Some("offset_mid_past_end"),
             1,
-            None,
+            false,
         ),
         // NCBI BLAST+ 2.17.0 on these arguments writes the comment lines of the eight queries
         // without hits (its version's words aside) and dies at the lookup (SIGSEGV).
@@ -1706,9 +1733,9 @@ fn custom_tabular_reports_give_the_off_bytes() {
             "7 qseqid sseqid sscinames",
             Some("btd_empty"),
             4,
-            Some(true),
+            true,
         ),
-        ("nrefuse_v5", "7 qseqid sallseqid", None, 4, Some(false)),
+        ("nrefuse_v5", "7 qseqid sallseqid", None, 4, false),
     ] {
         let path = ids(db);
         let mut args = [
@@ -1729,13 +1756,9 @@ fn custom_tabular_reports_give_the_off_bytes() {
             extra.push(("BLASTDB", dir.as_str()));
         }
         let what = format!("{db} outfmt {outfmt} {blastdb:?}");
-        if let Some(both) = refused {
+        if refused {
             let (off, on, (batches, _)) = refused_late(&what, &args, threads, &extra);
-            if both {
-                assert!(off.report == on.report, "{what}: off, the reports before");
-            } else {
-                assert!(off.report.is_empty(), "{what}: off, no row");
-            }
+            assert!(off.report == on.report, "{what}: off, the reports before");
             args[3] = nohit.to_str().unwrap();
             let (eight, _) = same_two(&what, &args, threads, &extra, None);
             assert_eq!(eight.status, Some(0), "{what}: {eight:?}");

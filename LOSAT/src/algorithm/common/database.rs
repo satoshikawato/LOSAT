@@ -4241,10 +4241,9 @@ impl BatchPrefetch {
 /// outfmt 6, which NCBI writes in place of the prefetch, outfmt 6 after an archive, psiblast's
 /// outfmt 8, 9 and 11 below `PRE_FETCH_SEQS_LIMIT=2147483647`), the one other answer of
 /// `s_PreFetchSeqs`. The one owner of a later format's batches for the refusal of the records that
-/// NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`, of blastn,
-/// tblastn and tblastx; blastp's, psiblast's and deltablast's `FormatReads`). Line DBID item
-/// s7wk-a11, review 3 of the s7dl merge, S1: the archive's batches had taken outfmt 6's prefetch
-/// and were refused.
+/// NCBI's scope finds one for the other (`report::db_subject::refuse_weak_batches`, of tblastn;
+/// blastp's, psiblast's and deltablast's `FormatReads`). Line DBID item s7wk-a11, review 3 of the
+/// s7dl merge, S1: the archive's batches had taken outfmt 6's prefetch and were refused.
 #[derive(Debug, Default)]
 pub(crate) struct FormatBatches {
     /// The batches of the formats that read by the other answer.

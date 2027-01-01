@@ -13,6 +13,8 @@ several programs is repeated in each of their files); `read_manifest` refuses a 
 where a freeze would move it.
 `LOSAT/tests/check_manifest_sizes.py` fails CI when a file passes 512 KiB: move a row family of it, its rows and their
 `# Rows` comment lines, to its own file (the loader needs no change).
+A `# Rows` line of `tblastn` or `tblastx` says what NCBI's own run writes; rows that it names may be gone or hold NCBI's
+run with other ids (`../db_search/README.md`, last section).
 
 Columns: row_id, program, kind, db, query, extra_args, outfmt, rc, stdout_sha256, stdout_bytes, stderr_sha256, covers,
 and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files and side_sha256 (a row without them has

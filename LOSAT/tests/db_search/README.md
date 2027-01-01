@@ -3668,7 +3668,7 @@ then FAM's A, B, A), `tc_qv5u2` (w1, then `tc_qu8`'s second query), `tc_qv5du` (
 (w1, then V5Z's letters), a batch each with `BATCH_SIZE=50`, read batches after the one that stops
 (`tests/prefetch_stop_title_posts.rs`, line RG-XT unit U10), and `multidb/u10_mpa.faa` (`multidb/mix2_qt`'s mix2_u,
 then one query of P69905's letters followed by those of FAM's A) shows A after a `Hit` that throws in one batch
-(row `db.tchar.tblastn.u10.mpa15`); `tc_u8_*` holds a UTF8String title,
+(row `db.tchar.tblastn.u10.mpa15.reject`); `tc_u8_*` holds a UTF8String title,
 which `tc_qu8`'s first query reads (NCBI's warning 803.10), and titles with 0xE9 for the second query. `tc_tax_*`
 holds `tc_*`'s subjects with taxid 9606 (rows `tax.*`, with the taxonomy databases of `tests/seqdb/taxdb`);
 `tc_fam_*` holds 14 titles with 0xE9 in three families (OIDs 0 to 5, 6 to 10, 11 to 13), one query each, which
@@ -5113,15 +5113,16 @@ of `g`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
     makeblastdb -in ../db_search/sh1_ids/t.faa -dbtype prot -parse_seqids -title t -out ../db_search/sh1_ids/t
 
-## TBLASTX rows whose ids meet, or whose id NCBI does not find (line RG-ID item E1, #2579)
+## TBLASTN and TBLASTX rows whose ids meet, or whose id NCBI does not find (line RG-ID items E1, #2579, and E2, #2736)
 
-TBLASTX (and BLASTN with a TBLASTX search strategy) writes each hit with the title, ids, length and letters of the sequence
-that was hit (`AGENTS.md` rule 3). Where the sections above say what NCBI's own run writes for a TBLASTX row (another
+TBLASTN and TBLASTX (and BLASTN with a TBLASTX search strategy) write each hit with the title, ids, length and letters of the sequence
+that was hit (`AGENTS.md` rule 3). Where the sections above say what NCBI's own run writes for a TBLASTN or TBLASTX row (another
 record's title or letters, `Unknown`, length 0, a hit left out or joined with the next one, a stop at a database without an
 accession table, the line `Error pre-fetching sequence data`), or that LOSAT refuses the search, the row's frozen bytes are now those
 of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and `ncbi-changed:` of the row's covers cell
-(`db_search_manifest/README.md`). About 430 rows that tested the same thing as a row that is left were taken out, so a TBLASTX row
-named above may be gone; the rows of the other programs are as they were.
+(`db_search_manifest/README.md`). Rows that tested the same thing as a row that is left were taken out (about 430 of TBLASTX,
+about 400 of TBLASTN), so a TBLASTN or TBLASTX row named above may be gone, and a TBLASTN row named above with `.reject` at its
+end may now be a written row without it; the rows of the other programs are as they were.
 
 - `of1/txself_q.fa`, `of1/txrep2_q.fa`: copies of `of1/txself.fa` and `of1/txrep2.fa`, the queries of rows whose query is
   the `-subject` file too (`db.of1.tx.self.ql.f1`, `db.of1.tx.throw.si.f1`): the judge gives the two files new ids apart.

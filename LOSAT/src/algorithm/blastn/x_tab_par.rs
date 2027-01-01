@@ -188,7 +188,6 @@ use crate::report::query_warnings::{QueryWarnings, TitleDecodes};
 use crate::report::tabular::{
     RowStop, StoppedSubject, TabularField, TabularNames, TabularSpec, TabularTaxonomy,
 };
-use crate::report::OutputConfig;
 use crate::utils::threading::SearchPool;
 
 use super::hsp::{
@@ -1070,7 +1069,6 @@ fn write_on_pool<W: ReportWrite>(
     epilog: Option<usize>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
-    let config = OutputConfig::ncbi_compat();
     let budget = cut.window.saturating_mul(pool.threads().max(1));
     let (header_bytes, header_ends) = match output_format {
         BlastnOutputFormat::TabularWithComments => {
@@ -1143,7 +1141,6 @@ fn write_on_pool<W: ReportWrite>(
                     &hsps[hsp..hsp + take],
                     query_ids,
                     subject_ids,
-                    &config,
                     &mut hsp_index,
                     None,
                     None,

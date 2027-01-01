@@ -12,38 +12,18 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Output;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::{bare, crate_dir, scratch};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
-fn scratch(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("losat-toolkit-help-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 /// `losat <program> <words>` in `dir` with an environment of NCBI's probes (`env -i PATH HOME`).
 fn run_in(dir: &Path, program: &str, words: &[&str]) -> Output {
-    let mut command = Command::new(BIN);
-    command.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut command, "/nonexistent");
-    command
-        .env("BLAST_USAGE_REPORT", "false")
-        .current_dir(dir)
-        .arg(program)
-        .args(words)
-        .stdin(std::process::Stdio::null());
-    // The `--all-features` build's BLASTX diagnostic probe needs its log (as in CI).
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        command.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
-    command.output().unwrap()
+    let mut command = bare(BIN, dir);
+    command.env("BLAST_USAGE_REPORT", "false");
+    command.arg(program).args(words).output().unwrap()
 }
 
 /// The programs and an option of each that takes a value.
@@ -68,7 +48,7 @@ const PROGRAMS: [(&str, &str); 16] = [
 
 #[test]
 fn help_full_writes_the_help_in_every_place() {
-    let dir = scratch("full");
+    let dir = scratch("losat-toolkit-help-full");
     for (program, value_option) in PROGRAMS {
         let help = run_in(&dir, program, &["-help"]);
         assert_eq!(help.status.code(), Some(0), "{program}");
@@ -128,13 +108,12 @@ fn help_full_writes_the_help_in_every_place() {
         assert_eq!(fs::read(&log).ok(), Some(Vec::new()), "{program}");
         fs::remove_file(&log).unwrap();
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0's `-xmlhelp` of `program`, frozen (`src/ncbi_xmlhelp/`), in LOSAT's words
 /// (the version after the description: `losat::wording`).
 fn ncbi_xml(program: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = crate_dir()
         .join("src/ncbi_xmlhelp")
         .join(format!("{program}.xml"));
     losat::wording::losat_output_bytes(&fs::read(path).unwrap()).into_owned()
@@ -156,7 +135,7 @@ fn argument_names(xml: &[u8]) -> Vec<String> {
 // programs that refuse none, NCBI's lines in its order for the others.
 #[test]
 fn xmlhelp_writes_ncbis_xml_without_the_refused_arguments() {
-    let dir = scratch("xml");
+    let dir = scratch("losat-toolkit-help-xml");
     fs::write(
         dir.join("p.fa"),
         ">p\nMKVLAAGIVALLLAAGCSSHKEEAPKAEETKPAEAPK\n",
@@ -287,5 +266,4 @@ fn xmlhelp_writes_ncbis_xml_without_the_refused_arguments() {
         assert_eq!(fs::read(&log).ok(), Some(Vec::new()), "{program}");
         fs::remove_file(&log).unwrap();
     }
-    let _ = fs::remove_dir_all(&dir);
 }

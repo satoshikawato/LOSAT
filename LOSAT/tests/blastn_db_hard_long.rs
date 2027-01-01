@@ -18,39 +18,13 @@
 //! makeblastdb and blastn `-num_threads 1` on the same inputs (`DBMASK_HARD_LONG_DIR=<dir>` keeps
 //! them there; README.md of that fixture directory).
 //!
-//! The run writes about 14 MB into a temporary directory, which it removes also when it fails.
+//! The run writes about 14 MB into a temporary directory, which stays when it fails.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `blastn_db_search.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// xorshift64*: the inputs' letters and mutations, the same on every host.
-struct Prng(u64);
-
-impl Prng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn letter(&mut self) -> u8 {
-        b"ACGT"[(self.next() >> 62) as usize]
-    }
-}
+use crate::support::nucl::Prng;
+use crate::support::{argument, fixture, losat, makeblastdb, write_fasta, LosatCommand, RunDir};
 
 /// The sequences' lengths.
 const LENGTHS: [usize; 3] = [5_300_000, 5_400_000, 3_000];
@@ -92,15 +66,12 @@ fn write_inputs(dir: &Path) {
         .iter()
         .map(|&length| (0..length).map(|_| prng.letter()).collect())
         .collect();
-    let mut fasta = String::new();
-    for (i, sequence) in sequences.iter().enumerate() {
-        writeln!(fasta, ">hard{} hard mask chunk test", i + 1).unwrap();
-        for line in sequence.chunks(80) {
-            fasta.push_str(std::str::from_utf8(line).unwrap());
-            fasta.push('\n');
-        }
-    }
-    std::fs::write(dir.join("hl.fna"), fasta).unwrap();
+    let records: Vec<_> = sequences
+        .iter()
+        .enumerate()
+        .map(|(i, sequence)| (format!("hard{} hard mask chunk test", i + 1), sequence))
+        .collect();
+    write_fasta(dir.join("hl.fna"), &records, 80);
     let mut masks = String::from(
         "Blast-db-mask-info ::= {\n  algo-id 2,\n  algo-program dust,\n  algo-options \"hard \
          chunks\",\n  masks {\n    masks {\n",
@@ -139,59 +110,23 @@ fn write_inputs(dir: &Path) {
 
 /// The frozen NCBI rows of a task.
 fn expected(task: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/db_search_long")
-        .join(format!("dbmask_hard_long.{task}.6.out"));
+    let path = fixture("db_search_long").join(format!("dbmask_hard_long.{task}.6.out"));
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 /// The tabular columns: NCBI's standard twelve and the identities.
 const OUTFMT: &str = "6 std nident";
 
-/// The run's directory, removed when the test ends, also when an assert fails (review 2 T3 of
-/// M4a-2b), unless `DBMASK_HARD_LONG_DIR` names it (kept).
-struct RunDir {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl Drop for RunDir {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
 #[test]
 fn hard_masked_sequences_over_ncbi_s_chunk_merge_their_chunks_as_ncbi() {
-    let run_dir = match std::env::var_os("DBMASK_HARD_LONG_DIR") {
-        Some(dir) => RunDir {
-            path: PathBuf::from(dir),
-            keep: true,
-        },
-        None => RunDir {
-            path: std::env::temp_dir()
-                .join(format!("losat-blastn-db-hard-long-{}", std::process::id())),
-            keep: false,
-        },
-    };
-    let dir = run_dir.path.as_path();
-    std::fs::create_dir_all(dir).unwrap();
+    let run_dir = RunDir::new("DBMASK_HARD_LONG_DIR", "losat-blastn-db-hard-long");
+    let dir: &Path = &run_dir;
     write_inputs(dir);
-    let db = dir.join("hl").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.join("hl.fna"))
-        .args(["-dbtype", "nucl", "-out", &db, "-mask_data"])
-        .arg(dir.join("hl_masks.asnt"))
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
+    let db = makeblastdb(
+        &dir.join("hl.fna"),
+        "nucl",
+        &dir.join("hl"),
+        &["-mask_data", &argument(&dir.join("hl_masks.asnt"))],
     );
     let mut failed = Vec::new();
     for task in ["megablast", "dc-megablast", "blastn", "blastn-short"] {
@@ -221,12 +156,7 @@ fn hard_masked_sequences_over_ncbi_s_chunk_merge_their_chunks_as_ncbi() {
             if task == "blastn-short" {
                 search.args(["-evalue", "1e-5"]);
             }
-            let output = search.output().expect("run losat blastn");
-            assert!(
-                output.status.success() && output.stderr.is_empty(),
-                "{task} at {threads} threads, fences {fenced:?}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+            let output = search.silent();
             if output.stdout != expected {
                 failed.push(format!("{task} at {threads} threads, fences {fenced:?}"));
             }

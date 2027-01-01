@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The `DefLine` field is the raw line through `NStr::PrintableString` (fasta.cpp:601) in the
 /// default `fNewLine_Quote` mode: a line feed, which only a record the library builds can
@@ -238,22 +239,14 @@ fn the_packing_by_four_gives_the_packing_by_letter() {
             }
         }
     }
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for _ in 0..2000 {
-        let length = (next() % 300) as usize;
-        let mut letters: Vec<u8> = (0..length)
-            .map(|_| b"ACGTacgt"[(next() % 8) as usize])
-            .collect();
+        let length = random.below(300_usize);
+        let mut letters: Vec<u8> = (0..length).map(|_| random.pick(b"ACGTacgt")).collect();
         check(&letters);
         if length > 0 {
-            let at = (next() % length as u64) as usize;
-            letters[at] = b"NRYKMSWBDHVU-\x01\xe9n"[(next() % 16) as usize];
+            let at = random.below(length);
+            letters[at] = random.pick(b"NRYKMSWBDHVU-\x01\xe9n");
             check(&letters);
         }
     }

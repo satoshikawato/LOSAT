@@ -31,28 +31,10 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::process::Stdio;
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), and this
-/// file's own on 2026-10-18 (perf/bn-memory-rules), each `0`, the default before, unless the
-/// search sets it: every search here runs as it was written, with the switches off that it does
-/// not name (the default runs in `default_bundle.rs` and `the_switch_is_on_by_default`).
-const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
-    ("LOSAT_X_BPDBCUT", "0"),
-    ("LOSAT_X_BPLKPAHEAD", "0"),
-    ("LOSAT_X_BPREDOLPT", "0"),
-    ("LOSAT_X_BPREDOPAR", "0"),
-    ("LOSAT_X_DIAGLV", "0"),
-    ("LOSAT_X_PAIRPARDISC", "0"),
-    ("LOSAT_X_PAIRPARFOLD", "0"),
-    ("LOSAT_X_QPREPPAR", "0"),
-    ("LOSAT_X_QSTREAM", "0"),
-    ("LOSAT_X_RPTSTREAM", "0"),
-];
+use crate::support::nucl::{genome, mixed_queries, push_record};
+use crate::support::{fasta, losat, makeblastdb, scratch, LosatCommand, PREVIOUS_DEFAULT};
 
 const SWITCH: (&str, &str) = ("LOSAT_X_QSTREAM", "1");
 const RPTSTREAM: (&str, &str) = ("LOSAT_X_RPTSTREAM", "1");
@@ -60,129 +42,39 @@ const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 /// The tasks the switch acts for.
 const ACTING: [&str; 3] = ["blastn", "dc-megablast", "megablast"];
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The letters of the first record of a FASTA file.
-fn letters(name: &str) -> Vec<u8> {
-    std::fs::read(fasta(name))
-        .expect("read FASTA")
-        .split(|&byte| byte == b'\n')
-        .skip(1)
-        .flat_map(|line| {
-            line.iter()
-                .copied()
-                .filter(|byte| !byte.is_ascii_whitespace())
-        })
-        .collect()
-}
-
-/// A directory of this test in the temporary directory, removed when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "losat_qstream_{}_{}_{tag}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).expect("create the test directory");
-        TempDir(dir)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// A FASTA record with `title` and `seq` in lines of 61 letters.
-fn record(text: &mut Vec<u8>, title: &[u8], seq: &[u8]) {
-    text.push(b'>');
-    text.extend_from_slice(title);
-    text.push(b'\n');
-    for line in seq.chunks(61) {
-        text.extend_from_slice(line);
-        text.push(b'\n');
-    }
-}
-
 /// 16 pieces of LC738874 of 900 to 4,500 letters (every fourth with a run of `N` and lower case
 /// letters), one of them with a line of digits (the reader's warning), then a record without
 /// letters, one of `N`s only (the warning of an invalid query) and one of two letters, `tail`
 /// appended: with a batch size of 4,000 letters about a dozen batches.
 fn query_text(tail: &[u8]) -> Vec<u8> {
-    let genome = letters("LC738874.fasta");
-    let mut text = Vec::new();
-    for i in 0..16usize {
-        let start = i * 11_000 + 137 * i;
-        let len = 900 + (i * 1_531) % 3_600;
-        let mut seq = genome[start..start + len].to_vec();
-        if i % 4 == 0 {
-            let at = len / 2;
-            seq.splice(at..at, std::iter::repeat_n(b'N', 25));
-            for byte in &mut seq[at + 40..at + 140] {
-                *byte = byte.to_ascii_lowercase();
-            }
-        }
-        record(
-            &mut text,
-            format!("piece{i} title words {i}").as_bytes(),
-            &seq,
-        );
-        if i == 6 {
-            // A line the reader keeps with a warning for its digits.
-            text.extend_from_slice(b"ACGT12ACGT\n");
-        }
-        if i == 9 {
-            text.extend_from_slice(b">without letters\n");
-            record(&mut text, b"onlyN", &[b'N'; 600]);
-        }
-    }
-    record(&mut text, b"two", b"AC");
+    let mut text = mixed_queries();
     text.extend_from_slice(tail);
     text
 }
 
-fn queries(dir: &TempDir, name: &str, tail: &[u8]) -> PathBuf {
-    let path = dir.path(name);
+fn queries(dir: &Path, name: &str, tail: &[u8]) -> PathBuf {
+    let path = dir.join(name);
     std::fs::write(&path, query_text(tail)).expect("write the queries");
     path
 }
 
 /// One run's exit status, report (standard output, or the `-out` file) and standard error.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct Run {
-    /// The run\'s worker log, when the test made one: kept until the caller drops the run.
-    _log: Option<TempFile>,
     status: Option<i32>,
     report: Vec<u8>,
     stderr: Vec<u8>,
 }
 
-impl PartialEq for Run {
-    fn eq(&self, other: &Run) -> bool {
-        self.status == other.status && self.report == other.report && self.stderr == other.stderr
-    }
-}
-
-/// One search with `args`, the given variables as its only `LOSAT_*` variables and `BATCH_SIZE`
-/// 4,000 (`CHUNK_SIZE` and `OVERLAP_CHUNK_SIZE` removed, unless in `switches`), `stdin` as its
-/// standard input (none without).
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature (`cargo
-/// test --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing (it is set to a file of this test when the environment has
-/// none). With `out`, the report is that file's bytes (standard output must then be empty).
+/// One search with `args` and `BATCH_SIZE` 4,000 (unless in `switches`), `stdin` as its standard
+/// input (none without). With `out`, the report is that file's bytes (standard output must then be
+/// empty).
+///
+/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle,
+/// `PREVIOUS_DEFAULT`), and this file's own on 2026-10-18 (perf/bn-memory-rules), are each `0`,
+/// the default before, unless the search sets it: every search here runs as it was written, with
+/// the switches off that it does not name (the default runs in `default_bundle.rs` and
+/// `the_switch_is_on_by_default`).
 fn blastn_with_input(
     args: &[&str],
     threads: u32,
@@ -190,24 +82,14 @@ fn blastn_with_input(
     out: Option<&Path>,
     stdin: Option<&[u8]>,
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-            || text.starts_with("BLEMIR_")
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastn_query_stream_worker");
+    let mut command = losat();
     command
         .arg("blastn")
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .env("BATCH_SIZE", "4000")
-        .envs(PREVIOUS_DEFAULT.iter().copied())
-        .envs(switches.iter().copied())
+        .threads(threads)
+        .vars(&[("BATCH_SIZE", "4000")])
+        .vars(&[PREVIOUS_DEFAULT, &[("LOSAT_X_QSTREAM", "0")]].concat())
+        .vars(switches)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(out) = out {
@@ -237,7 +119,6 @@ fn blastn_with_input(
         None => output.stdout,
     };
     Run {
-        _log: log,
         status: output.status.code(),
         report,
         stderr: output.stderr,
@@ -356,7 +237,7 @@ fn read_as_the_reports_need(what: &str, reports: &[(&str, &str)], numbers: &Numb
 /// (LOSAT_X_RPTSTREAM off) the records are read as without it: one case.
 #[test]
 fn every_task_format_thread_count_and_report_mode_gives_the_off_bytes() {
-    let dir = TempDir::new("formats");
+    let dir = scratch("qstream_formats");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
     let mut cases = Vec::new();
@@ -401,7 +282,7 @@ fn every_task_format_thread_count_and_report_mode_gives_the_off_bytes() {
 /// the switch reads every batch again for them.
 #[test]
 fn reports_after_the_loop_for_a_reason_known_before_the_reading_read_the_records_once() {
-    let dir = TempDir::new("xml");
+    let dir = scratch("qstream_xml");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
     for task in ["megablast", "blastn"] {
@@ -439,18 +320,10 @@ fn reports_after_the_loop_for_a_reason_known_before_the_reading_read_the_records
 /// database (outfmt 6 and 7).
 #[test]
 fn the_second_reading_in_parts_gives_the_off_bytes() {
-    let dir = TempDir::new("parts");
+    let dir = scratch("qstream_parts");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
-    let db = dir.path("db").to_str().unwrap().to_string();
-    let made = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&subject)
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(made.status.success(), "makeblastdb");
+    let db = makeblastdb(&subject, "nucl", &dir.join("db"), &[]);
     let any_size = ("LOSAT_X_QSCANPARMIN", "0");
     for task in ACTING {
         for (target, outfmt) in [
@@ -489,10 +362,10 @@ fn the_second_reading_in_parts_gives_the_off_bytes() {
 /// `-out` files (each format once, with a task the switch acts for): the off bytes.
 #[test]
 fn out_files_give_the_off_bytes() {
-    let dir = TempDir::new("out");
+    let dir = scratch("qstream_out");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
-    let out = dir.path("report.txt");
+    let out = dir.join("report.txt");
     let args = |task, outfmt| {
         [
             "-task",
@@ -519,17 +392,17 @@ fn out_files_give_the_off_bytes() {
 /// the off bytes, with the reports per batch, each case at one thread count.
 #[test]
 fn ranges_masks_and_hit_list_options_give_the_off_bytes() {
-    let dir = TempDir::new("ranges");
+    let dir = scratch("qstream_ranges");
     let query = queries(&dir, "q.fa", b"");
-    let mut lower = letters("LC738868.fasta");
+    let mut lower = genome("LC738868.fasta");
     for (position, letter) in lower.iter_mut().enumerate() {
         if (position / 400) % 3 == 1 {
             *letter = letter.to_ascii_lowercase();
         }
     }
     let mut text = Vec::new();
-    record(&mut text, b"LC738868 in lower and upper case", &lower);
-    let subject = dir.path("lower.fa");
+    push_record(&mut text, b"LC738868 in lower and upper case", &lower, 61);
+    let subject = dir.join("lower.fa");
     std::fs::write(&subject, text).unwrap();
     let cases: [(&str, u32, &[&str]); 5] = [
         ("blastn", 1, &["-outfmt", "0", "-query_loc", "100-1500"]),
@@ -600,20 +473,21 @@ fn ranges_masks_and_hit_list_options_give_the_off_bytes() {
 /// once).
 #[test]
 fn errors_and_refusals_give_the_off_bytes() {
-    let dir = TempDir::new("errors");
+    let dir = scratch("qstream_errors");
     let subject = fasta("LC738868.fasta");
     let reader_error = queries(&dir, "reader.fa", b">bad\n@@@@\n");
     let mut tail = Vec::new();
-    record(
+    push_record(
         &mut tail,
         b"long",
-        &letters("LC738874.fasta")[200_000..204_500],
+        &genome("LC738874.fasta")[200_000..204_500],
+        61,
     );
     tail.extend_from_slice(b">e1\n>e2\n>e3\n");
     let empty_batch = queries(&dir, "empty.fa", &tail);
     let mut first = b">bad\n@@@@\n".to_vec();
     first.extend_from_slice(&query_text(b""));
-    let first_error = dir.path("first.fa");
+    let first_error = dir.join("first.fa");
     std::fs::write(&first_error, first).unwrap();
     for (query, status, error, before) in [
         (
@@ -676,13 +550,14 @@ fn errors_and_refusals_give_the_off_bytes() {
     }
     // A batch of skipped records only (`-query_loc` past the end of the last records).
     let mut tail = Vec::new();
-    record(
+    push_record(
         &mut tail,
         b"long",
-        &letters("LC738874.fasta")[200_000..204_500],
+        &genome("LC738874.fasta")[200_000..204_500],
+        61,
     );
-    record(&mut tail, b"short1", b"ACGTACGTAC");
-    record(&mut tail, b"short2", b"ACGTACGTAC");
+    push_record(&mut tail, b"short1", b"ACGTACGTAC", 61);
+    push_record(&mut tail, b"short2", b"ACGTACGTAC", 61);
     let skipped = queries(&dir, "skipped.fa", &tail);
     let args = [
         "-task",
@@ -709,13 +584,19 @@ fn errors_and_refusals_give_the_off_bytes() {
     // Karlin-Altschul values, a negative CHUNK_SIZE.
     let query = queries(&dir, "q.fa", b"");
     let mut subjects = Vec::new();
-    record(&mut subjects, b"LC738868 first", &letters("LC738868.fasta"));
-    record(
+    push_record(
+        &mut subjects,
+        b"LC738868 first",
+        &genome("LC738868.fasta"),
+        61,
+    );
+    push_record(
         &mut subjects,
         b"Subject_\x81 undecodable",
-        &letters("LC738874.fasta")[150_000..190_000],
+        &genome("LC738874.fasta")[150_000..190_000],
+        61,
     );
-    let refused = dir.path("subjects.fa");
+    let refused = dir.join("subjects.fa");
     std::fs::write(&refused, subjects).unwrap();
     let plain = |subject: &Path| -> Vec<String> {
         [
@@ -809,22 +690,14 @@ fn standard_input_and_pipes_are_read_once() {
 /// each at one thread count, the reports per batch.
 #[test]
 fn a_database_search_gives_the_off_bytes() {
-    let dir = TempDir::new("db");
+    let dir = scratch("qstream_db");
     let query = queries(&dir, "q.fa", b"");
     let mut set = Vec::new();
     for name in ["LC738868", "LC738869", "LC738870", "LC738874"] {
         set.extend(std::fs::read(fasta(&format!("{name}.fasta"))).unwrap());
     }
-    std::fs::write(dir.path("set.fna"), set).unwrap();
-    let db = dir.path("set").to_str().unwrap().to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.path("set.fna"))
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(output.status.success(), "makeblastdb");
+    std::fs::write(dir.join("set.fna"), set).unwrap();
+    let db = makeblastdb(&dir.join("set.fna"), "nucl", &dir.join("set"), &[]);
     for (task, outfmt, threads) in [
         ("dc-megablast", "0", 4),
         ("blastn", "6", 1),
@@ -855,7 +728,7 @@ fn a_database_search_gives_the_off_bytes() {
 /// file's bytes on), for megablast as for blastn. The bytes are the same.
 #[test]
 fn the_switch_is_on_by_default() {
-    let dir = TempDir::new("default");
+    let dir = scratch("qstream_default");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
     let args = |task| {
@@ -940,7 +813,7 @@ fn the_switch_is_on_by_default() {
 /// with LOSAT_X_RPTSTREAM acting (each batch's records are dropped after its reports).
 #[test]
 fn the_records_are_kept_only_for_a_writer_after_the_loop() {
-    let dir = TempDir::new("kept");
+    let dir = scratch("qstream_kept");
     let query = queries(&dir, "q.fa", b"");
     let subject = fasta("LC738868.fasta");
     let args = [
@@ -974,7 +847,7 @@ fn the_records_are_kept_only_for_a_writer_after_the_loop() {
     // query of `N` only, longer than `BATCH_SIZE`, is a batch without a valid context, which is
     // reported, and the next batch meets NCBI's Karlin-Altschul error after that report: the bytes
     // are those without LOSAT_X_QSTREAM and those without LOSAT_X_RPTSTREAM.
-    let n_first = dir.path("n_first.fa");
+    let n_first = dir.join("n_first.fa");
     let mut text = format!(">n1\n{}\n", "N".repeat(5_000)).into_bytes();
     text.extend_from_slice(&query_text(b""));
     std::fs::write(&n_first, text).expect("write the queries");

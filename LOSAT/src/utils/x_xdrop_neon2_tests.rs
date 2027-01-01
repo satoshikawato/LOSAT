@@ -4,10 +4,11 @@
 //! bands wider than 256 cells, gap costs at both row-gap preconditions; each problem with rows of
 //! 128 / 320 lanes to start with that move with the band, or held, the NEON2 result equal to a
 //! scratch that never moves), and the pair helpers against scalar models of their lanes.
-use super::super::tests::{assert_scalar, random_problem, reference, Problem, Rng};
+use super::super::tests::{assert_scalar, random_problem, reference, Problem};
 use super::super::x_w128;
 use super::super::FENCE_SENTRY;
 use super::*;
+use crate::utils::random_tests::Random;
 
 unsafe fn v(b: [u8; 16]) -> V {
     vld1q_u8(b.as_ptr())
@@ -28,7 +29,7 @@ unsafe fn wb(x: W) -> [u8; 32] {
 fn u16s(x: [u8; 32]) -> [u16; 16] {
     core::array::from_fn(|i| u16::from_le_bytes([x[2 * i], x[2 * i + 1]]))
 }
-fn bytes(rng: &mut Rng) -> [u8; 32] {
+fn bytes(rng: &mut Random) -> [u8; 32] {
     // mostly small values, some near the ends of the lanes
     core::array::from_fn(|_| match rng.below(4) {
         0 => 255 - rng.below(3) as u8,
@@ -40,7 +41,7 @@ fn bytes(rng: &mut Rng) -> [u8; 32] {
 /// Each pair helper against the scalar definition of its lanes, on random inputs.
 #[test]
 fn neon2_pair_helpers_match_scalar_models() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     for _ in 0..20_000 {
         let x = bytes(&mut rng);
         let x16 = u16s(x);
@@ -182,7 +183,7 @@ unsafe fn run(
 
 /// Repetitive sequences: every diagonal scores alike, so each row keeps the widest band
 /// x_drop allows.
-fn repeat_problem(rng: &mut Rng, n: usize, scale: i32, len: usize) -> Problem {
+fn repeat_problem(rng: &mut Random, n: usize, scale: i32, len: usize) -> Problem {
     let mut p = random_problem(rng, n, scale, 1);
     let letters = (n - 1) as u64;
     let period = 1 + rng.below(3) as usize;
@@ -198,7 +199,7 @@ fn repeat_problem(rng: &mut Rng, n: usize, scale: i32, len: usize) -> Problem {
     p
 }
 
-fn junk(rng: &mut Rng, k: usize) -> Vec<u8> {
+fn junk(rng: &mut Random, k: usize) -> Vec<u8> {
     (0..k)
         .map(|_| match rng.below(4) {
             0 => FENCE_SENTRY,
@@ -222,7 +223,7 @@ fn neon2_kernels_match_scalar_loops_on_random_problems() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(600);
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let (mut scw, mut sc2) = (XdropScratch::new(), XdropScratch::new());
     // the same kernels with every column held, for the comparison of the rows over the band
     let mut sc2_off = XdropScratch::new();
@@ -260,38 +261,30 @@ fn neon2_kernels_match_scalar_loops_on_random_problems() {
         };
         let (go, ge, x) = match kind {
             0 => (11 * scale, scale, 38 * scale),
-            1 => (11 * scale, scale, 64 * scale + rng.below(5) as i32),
+            1 => (11 * scale, scale, 64 * scale + rng.below(5)),
             2 => (5 * scale, 2 * scale, 33 * scale),
             3 => (5 * scale, 2 * scale, 110 * scale),
             4 => (
-                rng.below(12) as i32 * scale,
-                (1 + rng.below(3) as i32) * scale,
-                (3 + rng.below(150) as i32) * scale,
+                rng.below(12) * scale,
+                (1 + rng.below(3)) * scale,
+                (3 + rng.below(150)) * scale,
             ),
             5 => (9 * scale, scale, 3 * scale),
             // wide bands (more than 256 cells on 16-bit lanes)
-            6 => (
-                rng.below(12) as i32 * scale,
-                scale,
-                (150 + rng.below(450) as i32) * scale,
-            ),
+            6 => (rng.below(12) * scale, scale, (150 + rng.below(450)) * scale),
             // small costs for the 8-bit lanes
-            7 => (
-                rng.below(8) as i32,
-                1 + rng.below(5) as i32,
-                10 + rng.below(80) as i32,
-            ),
+            7 => (rng.below(8), 1 + rng.below(5), 10 + rng.below(80)),
             // 8-bit lanes at the row-gap precondition (32 * ge - goe around 128)
             8 => {
-                let ge = 4 + rng.below(2) as i32;
-                let go = rng.below(45) as i32;
-                (go, ge, go + ge + rng.below(30) as i32)
+                let ge = 4 + rng.below(2);
+                let go = rng.below(45);
+                (go, ge, go + ge + rng.below(30))
             }
             // 16-bit lanes with gap_extend up to their limit (8 * ge <= 32767)
             _ => {
-                let ge = 1000 + rng.below(3096) as i32;
-                let go = rng.below(2000) as i32;
-                (go, ge, go + ge + rng.below(4000) as i32)
+                let ge = 1000 + rng.below(3096);
+                let go = rng.below(2000);
+                (go, ge, go + ge + rng.below(4000))
             }
         };
         let len1 = p.q.len();
@@ -485,7 +478,7 @@ fn neon2_kernels_match_scalar_loops_on_random_problems() {
 
 /// Two similar sequences of about `len` letters (a few substitutions and indels), so the
 /// band follows a diagonal for the whole length and its start passes the rows' first length.
-fn similar_problem(rng: &mut Rng, n: usize, len: usize) -> Problem {
+fn similar_problem(rng: &mut Random, n: usize, len: usize) -> Problem {
     let mut p = random_problem(rng, n, 1, len);
     let letters = (n - 1) as u64;
     let mut s = Vec::with_capacity(len + 64);
@@ -521,7 +514,7 @@ fn similar_problem(rng: &mut Rng, n: usize, len: usize) -> Problem {
 // Every call is inside the preconditions of the kernels, so none may be declined.
 #[test]
 fn neon2_band_window_keeps_every_result() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let (mut on, mut off, mut scw) = (
         XdropScratch::new(),
         XdropScratch::new(),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn capacity_is_mapped_from_the_bound_on_glibc_only() {
@@ -98,16 +99,9 @@ fn reserve_doubles_as_vec_below_the_bound() {
 #[test]
 fn sort_by_mapped_is_stable_and_equals_sort_by() {
     // (key, position): sorted by key only, so equal keys must keep their order.
-    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for &n in &[0usize, 1, 5, 7, 9, 70_000, 200_003] {
-        let v: Vec<(u32, u32)> = (0..n as u32)
-            .map(|i| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                ((state % 1000) as u32, i)
-            })
-            .collect();
+        let v: Vec<(u32, u32)> = (0..n as u32).map(|i| (random.below(1000_u32), i)).collect();
         let mut a = v.clone();
         a.sort_by(|x, y| y.0.cmp(&x.0));
         let mut b = v.clone();
@@ -441,13 +435,8 @@ fn idle_buffers_are_kept_and_lent_by_the_bytes_they_are_told() {
 // idle buffer that the gives free left in the pool, one that they keep taken out.
 #[test]
 fn make_room_and_the_kept_gives_end_as_every_give() {
-    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-    let mut rand = |below: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % below) as usize
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut rand = |below: usize| random.below(below);
     let cap = 100;
     let mut seen = [0usize; 2];
     let mut taken_out = 0;

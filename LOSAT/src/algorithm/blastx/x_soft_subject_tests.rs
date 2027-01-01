@@ -1,6 +1,7 @@
 use super::super::input::parse_fasta;
 use super::super::{parameters, query_setup::prepare_queries};
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// A blastx search's lookup table, contexts and options for one nucleotide query of `letters`
 /// with `extra` arguments (the task), as `seed.rs`'s tests build them.
@@ -33,16 +34,9 @@ fn search(
 
 /// `length` letters of a fixed pseudo-random protein, encoded, with the sentinel after them.
 fn subject(length: usize) -> Vec<u8> {
-    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let mut letters: Vec<u8> = (0..length)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            crate::utils::matrix::aa_char_to_ncbistdaa(
-                b"ARNDCQEGHILKMFPSTWYV"[(state % 20) as usize],
-            )
-        })
+        .map(|_| crate::utils::matrix::aa_char_to_ncbistdaa(random.pick(b"ARNDCQEGHILKMFPSTWYV")))
         .collect();
     letters.push(0);
     letters

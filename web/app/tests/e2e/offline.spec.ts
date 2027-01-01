@@ -25,7 +25,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { tabBack, tabForward } from './support/keyboard';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { arrives, navigate, reload } from './support/navigate';
-import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, releaseOf, update, workers } from './support/offline';
+import { KEEP_MS, notice, offered, offlineReady, offlineState, opened, openTakenOver, releaseOf, update, workers } from './support/offline';
 import { reportProcessors } from './support/processors';
 import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
 import { openProfile, removeProfile, test as base } from './support/profile';
@@ -125,6 +125,9 @@ async function afterOpeningTime(page: Page): Promise<void> {
 }
 
 const keptCaches = (page: Page) => page.evaluate(async () => (await caches.keys()).sort());
+
+/** The locks that the site's tabs hold: each tab holds the one of its release, which has the name of the release's cache. */
+const heldReleases = (page: Page) => page.evaluate(async () => (await navigator.locks.query()).held!.map((lock) => lock.name));
 
 /** What `kept` gives for the files of `release`, without its list. */
 const filesOf = (release: Release) => Object.fromEntries(release.files.map((file) => [file.path, file.sha256]));
@@ -301,8 +304,7 @@ test('another release on the site changes nothing until the user updates, which 
   expect(await workers(page, true)).toEqual({ active: true, waiting: true });
   // Also after every tab was closed, when the new service worker takes over.
   await page.close();
-  const tab = await open(site, context);
-  await expect.poll(() => workers(tab)).toEqual({ active: true, waiting: false });
+  const tab = await openTakenOver(() => open(site, context));
   expect(await releaseOf(tab)).toBe(first.id);
   expect(await pinned(tab)).toBe(first.id);
   await offered(tab);
@@ -660,6 +662,8 @@ test('two tabs of two releases both work, and the old release goes only when its
   expect(await keptCaches(visit)).toEqual(both);
 
   await old.close();
+  // The next page deletes the old release at its start, once, if no tab holds it: the browser may still hold the closed one.
+  await expect.poll(() => heldReleases(visit)).not.toContain(releaseCacheName(first.id));
   const last = await open(site, context);
   await withStepTime(KEEP_MS, () => expect.poll(() => keptCaches(last), { timeout: KEEP_MS }).toEqual([PIN_CACHE, releaseCacheName(second.id)]));
   await search(visit, 3);
@@ -827,8 +831,7 @@ test('in a private window LOSAT is kept again when the browser dropped what it k
     site.instead.set(SERVICE_WORKER_PATH, { type: 'text/javascript', body: `${readFileSync(join(DIST, SERVICE_WORKER_PATH), 'utf8')}\n// next` });
     expect(await workers(first, true)).toEqual({ active: true, waiting: true });
     await first.close();
-    const page = await open(site, context);
-    await expect.poll(() => workers(page)).toEqual({ active: true, waiting: false });
+    const page = await openTakenOver(() => open(site, context));
     await offlineReady(page);
     expect(await pinned(page)).toBe(release.id);
     expect((await kept(page))[releaseCacheName(release.id)]).toMatchObject(filesOf(release));

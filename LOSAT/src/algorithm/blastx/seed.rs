@@ -585,7 +585,7 @@ pub(super) fn x_compressed_scan(
         XBxCompressedLookup::Reference(table) => {
             table.scan_subject(subject, seq_ranges, offset_pairs, array_size, s_range)
         }
-        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with AVX2 and POPCNT, the same pairs.
+        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with vector forms, the same pairs.
         XBxCompressedLookup::Flat(table) => table.x_scan_by_blocks::<X_BLASTX>(
             subject,
             seq_ranges,

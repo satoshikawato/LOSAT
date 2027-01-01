@@ -103,6 +103,8 @@ mod library_html_posts;
 mod library_out_taxdb;
 #[path = "../library_resolve.rs"]
 mod library_resolve;
+#[path = "../library_rps.rs"]
+mod library_rps;
 #[path = "../library_search_read.rs"]
 mod library_search_read;
 #[path = "../library_strategy.rs"]
@@ -257,6 +259,8 @@ mod serial_verify_read;
 mod strategy_stream_f1c1;
 #[path = "../suite_layout.rs"]
 mod suite_layout;
+#[path = "../support/mod.rs"]
+mod support;
 #[path = "../syntax_cases_cli.rs"]
 mod syntax_cases_cli;
 #[path = "../tax_report_streams.rs"]

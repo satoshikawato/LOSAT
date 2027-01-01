@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 type Blocks = fn(&[u8], &mut [u8], &mut Rest) -> usize;
 
@@ -16,20 +17,8 @@ fn bytewise(_: &[u8], _: &mut [u8], _: &mut Rest) -> usize {
     0
 }
 
-/// A small xorshift, so the cases are the same on every run.
-struct Draws(u64);
-
-impl Draws {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-}
-
 fn cases() -> Vec<Vec<u8>> {
-    let mut draws = Draws(0x9E37_79B9_7F4A_7C15);
+    let mut draws = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut cases: Vec<Vec<u8>> = vec![Vec::new(), b"A".to_vec(), b"acgtACGTn".to_vec()];
     let others = b"NnRYKMSWBDHVrykmswbdhvUu-*Xx\x00\xff \x7f";
     for case in 0..3000 {

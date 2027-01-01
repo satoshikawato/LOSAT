@@ -87,12 +87,8 @@
 //!      (q', s') on d' has q' >= 0, so `s' - s0 = q' - q0 + m 2^k >= 2^k - q0 >= QL + window - q0`,
 //!      and `s' >= s_last_off + window`: the first d' hit is never masked; it resets the cell.
 //!
-//!    Hence no condition on the lengths: with LOSAT_X_TBXBAND (section below) the units take every
-//!    batch the gates let through and `last_hit_fits` holds. Without the switch the guard of the
-//!    earlier, weaker argument (`guard`: max context length <= slack, or longest subject chunk
-//!    <= slack) sends the other batches to the reference path ("fallback: guard"). That argument
-//!    bounded `s_last_off - s0` by `len_c` and `s' - s0` by `slack + 3` apart, and so needed
-//!    that `len_c` is at most `slack`.
+//!    Hence no condition on the lengths: the units take every batch the gates let through and
+//!    `last_hit_fits` holds.
 //! 4. Same list. Within a unit the saved InitHSPs are the reference's saved InitHSPs of that
 //!    context, in the same order. The reference sorts the chunk list with the stable
 //!    `score_compare_match` (score, s_start, length, absolute q_start; blast_extend.c:274-310,
@@ -109,21 +105,6 @@
 //! boundaries. The groups depend on the inputs and, with LOSAT_X_TBXFEWGROUPS, on the units the pool
 //! can use (`x_groups_wanted`, `group_starts`), which changes no output: a group boundary only decides
 //! where the concatenation above is cut; with one thread they run in order on the calling thread.
-//!
-//! `LOSAT_X_TBXBAND` (in the strict set: on unless `LOSAT_X_TBXBAND` is `0`)
-//! : `decide` does not apply `guard` (item 3) to a batch whose longest subject
-//! chunk has at most as many letters as the reference table has cells (`x_band_fits`, a memory
-//! rule: the units' tables grow with the subject chunk). The batches the guard let through change
-//! nothing. The ones it rejected have a longest context and a longest subject chunk both longer than
-//! the slack: for one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells (1.76-2.0
-//! kb, 7.0-8.2 kb, ..., 56-65 kb, 112-131 kb, 225-262 kb, 0.45-0.52 Mb, 0.90-1.05 Mb, 1.8-2.1 Mb,
-//! 3.6-4.2 Mb), and multi-query batches whose letters lie just below a power of two. With the rule,
-//! those against subject frames of at most 2^k letters (genome pairs of similar size) take
-//! the units like any other batch instead of going to the reference frame loop,
-//! which searches a subject on one thread; those against longer subjects (a gene against a genome)
-//! keep the reference loop without LOSAT_X_TBXUNITMASK and take the units on masked tables with it
-//! (section below). The `[X_STATS] PAIRPAR` line counts the band batches
-//! the units took (`band`).
 //!
 //! PAIRLUT (graduated on 2026-10-22: no variable): for a batch that takes the unit path the group
 //! tables are built directly from the
@@ -179,8 +160,9 @@
 //! path before the switch. Same index, so the same init HSPs.
 //!
 //! `LOSAT_X_TBXQSLICE` (in the strict set, a value switch: on unless it is `0`;
-//! x86-64 only): unset (or `=1`), a context group of more than
-//! 128 Ki letters whose span times the search's threads reaches 6 Mi letters is cut into slices of
+//! x86-64 and aarch64): unset (or `=1`), a context group of more than
+//! 128 Ki letters whose span times the search's threads reaches 6 Mi letters (x86-64), or whose
+//! span reaches 640 Ki letters (aarch64), is cut into slices of
 //! at most 128 Ki consecutive query offsets; `=N` cuts every group of more than N letters into
 //! slices of at most N (at most 64 slices a group). Each slice has its own lookup table, and the
 //! units of a batch with a cut group scan their chunk once per slice on their one diagonal table
@@ -196,26 +178,29 @@
 //! last context, `x_group_extents`) plus the window, and the cell of hit (q, s) is
 //! (q - s - lo) & (P - 1) (`XMasked`), where its unmasked table (`x_unit_width`) has at least four
 //! times P cells and P is at most the switch's KiB at eight threads or more, at most 8,192 cells
-//! below (`x_mask_max_cells`), or, in a batch that `guard` rejects
-//! (LOSAT_X_TBXBAND), where its subject chunk is longer than the reference table has cells
-//! (`x_unit_mask_for`). A unit's hit loop does one more instruction per hit on a masked table,
-//! which is smaller: fewer cache lines and less memory per thread. Measured (workstation node 1)
-//! while every unit still cleared its table (now the default clears it only at the limit of its
-//! offset, `XScratch::table`), which weighed against the unmasked one too: masking pays where the
-//! group is short against the chunk (1.5 kb against MG1655 and the fruit fly genome database
-//! x0.80-0.85 at 16 threads, max RSS 784 -> 309 MiB; Sakai 1-100,000 x MG1655 x0.987 at 16, 143 ->
-//! 61 MiB, where NCBI BLAST+ takes 130 MiB), costs 0.8-1.7 % with groups of 100,000 letters or more
-//! (Sakai 1-300,000 x MG1655 with `=512`). With fewer threads it gave less: at two and four threads
-//! tables of 1-4 Ki cells gain (x0.895-0.971) and those of 32-64 Ki cells lose 0.2-0.9 %, and at
-//! one thread, where a unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
+//! below (`x_mask_max_cells`), or, in a batch whose longest context and longest subject chunk are
+//! both longer than the reference table's slack (`x_band`), where its subject chunk is longer than
+//! that table has cells (`x_unit_mask_for`): a memory rule, for such a unit's unmasked table would
+//! be larger than the table of the reference frame loop, which took these batches before the units
+//! did. For one query of N bases a band batch has N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells,
+//! one range at every doubling (..., 1.76-2.0 kb, 3.5-4.1 kb, ..., 0.90-1.05 Mb, ...). The `[X_STATS]
+//! PAIRPAR` line counts these batches (`band`). A unit's hit loop does one more instruction per hit
+//! on a masked table, which is smaller: fewer cache lines and less memory per thread. Measured
+//! (workstation node 1) while every unit still cleared its table (now the default clears it only at
+//! the limit of its offset, `XScratch::table`), which weighed against the unmasked one too: masking
+//! pays where the group is short against the chunk (1.5 kb against MG1655 and the fruit fly genome
+//! database x0.80-0.85 at 16 threads, max RSS 784 -> 309 MiB; Sakai 1-100,000 x MG1655 x0.987 at
+//! 16, 143 -> 61 MiB, where NCBI BLAST+ takes 130 MiB), costs 0.8-1.7 % with groups of 100,000
+//! letters or more (Sakai 1-300,000 x MG1655 with `=512`). With fewer threads it gave less: at two
+//! and four threads tables of 1-4 Ki cells gain (x0.895-0.971) and those of 32-64 Ki cells lose
+//! 0.2-0.9 %, and at one thread, where a unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
 //! On the tables that are kept (#2451): 2.1 kb against MG1655 takes x0.87 of the CPU time at eight
 //! threads and x0.82 at 16, max RSS 40 and 78 MiB lower, and against the zebrafish cDNA database
 //! x0.98-1.00.
 //! The units of a batch whose groups LOSAT_X_TBXQSLICE's rule cuts keep their unmasked tables
-//! (`x_tbx_qslice::rule_cuts`, whatever the diagnostics switches say). With the switch, `decide`
-//! does not apply `x_band_fits` to a batch whose groups the rule does not cut: every unit whose
-//! chunk is longer than the reference table then takes a masked table, of at most the reference
-//! table's cells. Why the units' init HSPs do not change, item 3's masked-aliasing argument for the
+//! (`x_tbx_qslice::rule_cuts`, whatever the diagnostics switches say); the rule cuts no batch
+//! whose units would need a masked one (`x_unmasked_fits`).
+//! Why the units' init HSPs do not change, item 3's masked-aliasing argument for the
 //! group: raw diagonals d > d' of the unit share a masked cell when d - d' = m P (m >= 1); every hit
 //! of the group has q in [a, a + G), so for hits (q, s) on d and (q', s') on d',
 //! s' - s = m P - (q - q') >= P - G + 1 > window, and the cell sees all hits of d before those of
@@ -302,8 +287,8 @@ static SC_RECORDS: AtomicU64 = AtomicU64::new(0);
 static SU_DIAG: AtomicU64 = AtomicU64::new(0);
 static SU_RECORDS: AtomicU64 = AtomicU64::new(0);
 static SU_COPIES: AtomicU64 = AtomicU64::new(0);
-// No NCBI counterpart: the counter of LOSAT_X_TBXBAND (batches the units took that `guard`
-// rejects); it does not change any value NCBI computes.
+// No NCBI counterpart: the counter of the band batches the units took (`x_band`); it does not
+// change any value NCBI computes.
 static BAND: AtomicU64 = AtomicU64::new(0);
 // No NCBI counterpart: the counter of LOSAT_X_TBXUNITMASK (units that took a masked table); it does
 // not change any value NCBI computes.
@@ -365,16 +350,6 @@ fn x_groups_wanted(
 /// group's diagonal table outgrows the cache: 100-300 kb queries x1.03-1.05 in one or three groups,
 /// x1.05-1.11 for 291 kb x 590 kb (BLOSUM45), so those batches keep their six groups.
 const X_FEW_GROUPS_LETTERS: usize = 1 << 17;
-
-// No NCBI counterpart: a LOSAT variable that chooses, per batch, between two LOSAT paths with the
-// same result (the unit path and the reference frame loop, module doc item 3); NCBI has one path.
-// Read once per process, as the other modes of this file.
-/// LOSAT_X_TBXBAND: a strict-set switch (on unless it is `0`;
-/// `utils/xswitch.rs`). With it `decide` does not apply `guard` (module doc item 3).
-fn tbx_band() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXBAND"))
-}
 
 // No NCBI counterpart: a LOSAT variable that chooses, per unit, between two tables with the same
 // result (module doc, LOSAT_X_TBXUNITMASK); NCBI has one table per thread. Read once per process,
@@ -520,8 +495,8 @@ struct XMaskRule {
     /// at least `ratio` times as many (`X_UNITMASK_RATIO`)...
     max_cells: usize,
     ratio: usize,
-    /// ... and, in a batch that `guard` rejects (LOSAT_X_TBXBAND), a unit whose subject chunk is
-    /// longer than the reference table's cells (these) takes it whatever its size (`x_band_fits`).
+    /// ... and, in a band batch (`x_band`), a unit whose subject chunk is longer than the
+    /// reference table's cells (these) takes it whatever its size (`x_band_fits`).
     band_cells: Option<i32>,
 }
 
@@ -757,21 +732,20 @@ pub fn print_summary() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-63
-// The reference table has diag_array_length cells and masks the diagonal with diag_mask. The units
-// use unmasked tables; the masking cannot change a decision (module doc, item 3). This test is the
-// condition of the earlier, weaker argument of item 3: every context is at most `slack` long, or no
-// subject chunk is longer than `slack`. `decide` applies it only without LOSAT_X_TBXBAND.
-/// The first exactness guard of the earlier argument: `max context length <= slack || longest
-/// subject chunk <= slack`, with `slack = diag_array_size - query_length` (the reference's own
-/// table).
-pub(super) fn guard(
+// The reference table has diag_array_length cells and masks the diagonal with diag_mask; its slack is
+// the cells left beside the query. No exactness condition (module doc, item 3): the units take these
+// batches as any other. Where the subject chunk is also longer than the table, the test gives the
+// units masked tables (LOSAT_X_TBXUNITMASK) and keeps the batch's groups whole (`x_unmasked_fits`).
+/// A band batch: its longest context and its longest subject chunk are both longer than
+/// `slack = diag_array_size - query_length` (the reference's own table).
+fn x_band(
     max_context_len: usize,
     longest_subject_chunk: usize,
     query_length: i32,
     diag_array_size: i32,
 ) -> bool {
     let slack = diag_array_size as i64 - query_length as i64;
-    max_context_len as i64 <= slack || longest_subject_chunk as i64 <= slack
+    max_context_len as i64 > slack && longest_subject_chunk as i64 > slack
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
@@ -785,7 +759,7 @@ pub(super) fn guard(
 // query_length + window cells), which keeps this test on the safe side
 // without the window; `X_LAST_HIT_MARGIN` covers what a frame adds to a chunk's letters
 // (sentinels, the chunk overlap).
-/// The second exactness guard: the reference's `last_hit` cannot wrap,
+/// The exactness guard: the reference's `last_hit` cannot wrap,
 /// `slack + 2 * longest subject chunk + margin < 2^29` with `slack = diag_array_size - query_length`.
 pub(super) fn last_hit_fits(
     longest_subject_chunk: usize,
@@ -826,8 +800,7 @@ pub(super) enum XDecision {
     /// A trace, debug, diagnostics or chunk switch, or a subject or word finder that only the
     /// reference loop has (`XGates::reference_loop`): the reference loop ("fallback: gate").
     Gate,
-    /// An exactness guard fails (`last_hit_fits`, or `guard` without LOSAT_X_TBXBAND): the
-    /// reference loop ("fallback: guard").
+    /// The exactness guard fails (`last_hit_fits`): the reference loop ("fallback: guard").
     Guard,
     /// The units run.
     Units,
@@ -842,127 +815,64 @@ pub(super) struct XGates<'a> {
     pub subjects: crate::algorithm::tblastx::subjects::Subjects<'a>,
     pub reference_loop: bool,
     pub chunk_switches: bool,
-    /// The threads of the batch's search pool (`SearchPool::threads`).
-    pub threads: usize,
-    /// `tbx_band()`: LOSAT_X_TBXBAND, `guard` is not applied.
-    pub band: bool,
-    /// `unit_mask_kib().is_some()`: LOSAT_X_TBXUNITMASK, `x_band_fits` is not applied to a batch
-    /// whose groups LOSAT_X_TBXQSLICE does not cut.
-    pub unit_mask: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-63
-// The decision of `prepare` (the gates, then the guard against the reference table size above,
-// which LOSAT_X_TBXBAND drops, and the second guard, `last_hit_fits`) as one function, so that the
-// lookup build site (`lut_build`, before the table exists) and `prepare` (after it) decide with the
-// same code.
+// The decision of `prepare` (the gates, then the guard, `last_hit_fits`) as one function, so that
+// the lookup build site (`lut_build`, before the table exists) and `prepare` (after it) decide with
+// the same code.
 /// Whether the unit path runs for a batch.
 pub(super) fn decide(g: &XGates<'_>) -> XDecision {
     if g.reference_loop || g.chunk_switches {
         return XDecision::Gate;
     }
-    let (max_context_len, longest_subject_chunk) = x_guard_lengths(g.contexts, g.subjects);
-    // EXPERIMENT (LOSAT_X_TBXBAND): with the switch the first guard is not applied (module doc
-    // item 3) where the subject chunks fit the reference table (`x_band_fits`), or, with
-    // LOSAT_X_TBXUNITMASK, where the units' tables are masked or small (`x_band_masked`).
-    let band_takes =
-        g.band && (x_band_fits(longest_subject_chunk, g.diag_array_size) || x_band_masked(g));
-    let first_guard = band_takes
-        || guard(
-            max_context_len,
-            longest_subject_chunk,
-            g.query_length,
-            g.diag_array_size,
-        );
-    // The old guard rejects, and the switch's memory rule does not take the batch: the reference
-    // loop. The batches the switch takes are marked in `prepare` (`band`).
-    if g.band && !first_guard {
-        crate::utils::xreach::x_reach!("LOSAT_X_TBXBAND", false);
-    }
-    if !first_guard || !last_hit_fits(longest_subject_chunk, g.query_length, g.diag_array_size) {
+    let (_, longest_subject_chunk) = x_guard_lengths(g.contexts, g.subjects);
+    if !last_hit_fits(longest_subject_chunk, g.query_length, g.diag_array_size) {
         return XDecision::Guard;
     }
     XDecision::Units
 }
 
-// No NCBI counterpart: `decide` for a batch whose groups are never cut (SC10b PR-3: words of 4
-// letters, `x_tbx_qslice::x_slices_fit`). With LOSAT_X_TBXBAND and LOSAT_X_TBXUNITMASK the memory
-// rule of such a batch holds whatever LOSAT_X_TBXQSLICE's rule says (`x_band_masked` without
-// `rule_cuts`), as `prepare` keeps its masked tables: the first guard holds. `decide` reads the
-// contexts for that guard only (the longest context, `x_guard_lengths`, and `x_band_masked`); with
-// no context the guard holds (a slack of `diag_array_size - query_length > 0` letters), and the
-// gates before it and the second guard after it read the same values. So this is `decide` on the
-// gates without their contexts.
-/// `decide` for a batch whose groups are never cut.
-#[inline(never)]
-pub(super) fn decide_uncut(g: &XGates<'_>) -> XDecision {
-    if g.band && g.unit_mask {
-        return decide(&XGates {
-            contexts: &[],
-            query_length: g.query_length,
-            diag_array_size: g.diag_array_size,
-            subjects: g.subjects,
-            reference_loop: g.reference_loop,
-            chunk_switches: g.chunk_switches,
-            threads: g.threads,
-            band: g.band,
-            unit_mask: g.unit_mask,
-        });
-    }
-    decide(g)
-}
-
-// No NCBI counterpart: the choice between `decide` and `decide_uncut` by the search's word length
-// (`x_tbx_qslice::x_slices_fit`; constant for BLOSUM62's instance, which calls `decide`).
-/// The decision for a batch of `word`-letter words.
-#[inline(always)]
-pub(super) fn decide_for(word: usize, g: &XGates<'_>) -> XDecision {
-    if x_tbx_qslice::x_slices_fit(word) {
-        decide(g)
-    } else {
-        decide_uncut(g)
-    }
-}
-
-// No NCBI counterpart: a memory rule of LOSAT_X_TBXBAND (module doc). The units need no length
-// condition for exactness (item 3), but a unit's unmasked diagonal table has a cell for every raw
-// diagonal of its query group and subject chunk, one table per thread, where the reference loop
-// has one table of `diag_array_size` cells per subject in flight (LOSAT_X_TBXUNITMASK masks the
-// tables of the units this rule would stop, `x_band_masked`). With a subject chunk of at most that
-// many letters a unit's table is less than twice the reference's. Measured (workstation, 8 and 16
-// threads): a 1 Mb and a 3.9 Mb query against 1 and 4.6 Mb genomes (chunks of 0.16 and 0.18 of the
-// table) ran x0.08-0.13 with a lower max RSS; 3 fruit fly transcripts (2,005 bases, 4,096 cells)
-// against the fruit fly genome database and a 1.9 kb query against MG1655 (chunks of 2,000 and
-// 380 times the table) ran x0.29-0.74, but their max RSS grew from 318 to 600-873 MiB (NCBI 368
-// MiB at 8 threads) and from 21 to 68-111 MiB, so such batches keep the reference loop without
-// LOSAT_X_TBXUNITMASK.
-/// LOSAT_X_TBXBAND: the longest subject chunk has at most as many letters as the reference's
-/// diagonal table has cells.
+// No NCBI counterpart: the memory rule of LOSAT_X_TBXUNITMASK for the units of a band batch (module
+// doc). A unit's unmasked diagonal table has a cell for every raw diagonal of its query group and
+// subject chunk, one table per thread, where the reference loop has one table of `diag_array_size`
+// cells per subject in flight. With a subject chunk of at most that many letters a unit's table is
+// less than twice the reference's. Measured (workstation, 8 and 16 threads) with unmasked tables
+// for every unit: a 1 Mb and a 3.9 Mb query against 1 and 4.6 Mb genomes (chunks of 0.16 and 0.18
+// of the table) took less memory than the reference loop; 3 fruit fly transcripts (2,005 bases,
+// 4,096 cells) against the fruit fly genome database and a 1.9 kb query against MG1655 (chunks of
+// 2,000 and 380 times the table) took 600-873 MiB for its 318 (NCBI 368 MiB at 8 threads) and
+// 68-111 MiB for its 21.
+/// The longest subject chunk has at most as many letters as the reference's diagonal table has
+/// cells.
 fn x_band_fits(longest_subject_chunk: usize, diag_array_size: i32) -> bool {
     longest_subject_chunk as i64 <= diag_array_size as i64
 }
 
-// No NCBI counterpart: the memory rule of LOSAT_X_TBXBAND with LOSAT_X_TBXUNITMASK (module doc).
-// A unit whose subject chunk is longer than the reference's table has cells then takes a masked
-// table (`x_unit_mask_for`: `x_masked_cells`, at most the reference's), so `x_band_fits` holds for
-// every unit that keeps an unmasked one. The scan in slices of LOSAT_X_TBXQSLICE never takes a
-// masked table (module doc), so a batch whose groups its rule cuts keeps `x_band_fits`.
-// `rule_cuts` reads only the contexts, the thread count, the subjects' lengths (through the
-// groups, `x_groups_wanted`) and process-wide switches (not the
-// diagnostics ones), so the lookup build site and `prepare` agree, with and without diagnostics.
-/// LOSAT_X_TBXBAND with LOSAT_X_TBXUNITMASK: the switch is on and LOSAT_X_TBXQSLICE's rule cuts
-/// no group of the batch.
-fn x_band_masked(g: &XGates<'_>) -> bool {
-    g.unit_mask
-        && !x_tbx_qslice::rule_cuts(
-            g.contexts,
-            &group_starts(g.contexts, x_groups_wanted(g.threads, g.subjects)),
-            g.threads,
+// No NCBI counterpart: the same rule for LOSAT_X_TBXQSLICE (x_tbx_qslice.rs, "The rule"). The scan
+// in slices never takes a masked table, so only a batch whose units may keep unmasked ones is cut. It
+// reads the contexts, the subjects' lengths and the reference table's size only, so the lookup build
+// site and `prepare` agree, with and without diagnostics.
+/// Whether every unit of a batch may keep an unmasked table: the subject chunks fit the reference
+/// table (`x_band_fits`), or the batch is no band batch (`x_band`).
+fn x_unmasked_fits(
+    contexts: &[QueryContext],
+    subjects: crate::algorithm::tblastx::subjects::Subjects<'_>,
+    query_length: i32,
+    diag_array_size: i32,
+) -> bool {
+    let (max_context_len, longest_subject_chunk) = x_guard_lengths(contexts, subjects);
+    x_band_fits(longest_subject_chunk, diag_array_size)
+        || !x_band(
+            max_context_len,
+            longest_subject_chunk,
+            query_length,
+            diag_array_size,
         )
 }
 
-// No NCBI counterpart: the lengths the guards compare, from the batch's contexts and subjects (a
-// subject's frame length, at most one chunk).
+// No NCBI counterpart: the lengths `last_hit_fits` and `x_band` compare, from the batch's contexts
+// and subjects (a subject's frame length, at most one chunk).
 /// The longest context and the longest subject chunk of a batch, in letters.
 fn x_guard_lengths(
     contexts: &[QueryContext],
@@ -1106,11 +1016,8 @@ fn lut_direct<M: TbxScore>(e: &XLutEarly<'_, M>) -> Option<XLutBatch> {
             e.use_serial_scan_chunks,
             e.subjects,
         ),
-        threads: e.pool.threads(),
-        band: tbx_band(),
-        unit_mask: unit_mask_kib().is_some(),
     };
-    if decide_for(e.sc.word(), &gates) != XDecision::Units {
+    if decide(&gates) != XDecision::Units {
         return None;
     }
     // EXPERIMENT (LOSAT_X_TBXQSLICE): the tables of the slices of the groups the switch cuts,
@@ -1124,7 +1031,8 @@ fn lut_direct<M: TbxScore>(e: &XLutEarly<'_, M>) -> Option<XLutBatch> {
     if !crate::algorithm::tblastx::lookup::x_pair_lut::x_direct_covers(e.sc.word()) {
         return lut_wide(q, &starts, e.pool);
     }
-    let (groups, sliced) = match x_tbx_qslice::partition(contexts, &starts, threads) {
+    let unmasked = x_unmasked_fits(contexts, e.subjects, query_length, diag_array_size);
+    let (groups, sliced) = match x_tbx_qslice::partition(contexts, &starts, threads, unmasked) {
         None => (lut_direct_groups(&q, wanted, e.pool, lut_on_pool())?, None),
         Some(parts) => {
             let sliced =
@@ -2289,24 +2197,18 @@ impl<M: TbxScore> XPairPar<M> {
     // Dispatch point (per batch, after the lookup build): checks the gates and the guard (`decide`)
     // and builds the sub-lookups, or takes the ones PAIRLUT built at the lookup build site
     // (`lut_build`). None means the reference loop runs for every subject of the batch.
-    /// The unit path for this batch, or None (a gate or a guard sends it to the reference
+    /// The unit path for this batch, or None (a gate or the guard sends it to the reference
     /// loop).
     pub(super) fn prepare(b: XBatch<'_, M>) -> Option<Self> {
         let wanted = x_groups_wanted(b.threads, b.subjects);
-        let decision = decide_for(
-            b.sc.word(),
-            &XGates {
-                contexts: b.contexts,
-                query_length: b.query_length,
-                diag_array_size: b.diag_array_size,
-                subjects: b.subjects,
-                reference_loop: b.reference_loop,
-                chunk_switches: b.chunk_switches,
-                threads: b.threads,
-                band: tbx_band(),
-                unit_mask: unit_mask_kib().is_some(),
-            },
-        );
+        let decision = decide(&XGates {
+            contexts: b.contexts,
+            query_length: b.query_length,
+            diag_array_size: b.diag_array_size,
+            subjects: b.subjects,
+            reference_loop: b.reference_loop,
+            chunk_switches: b.chunk_switches,
+        });
         BATCHES.fetch_add(1, AtomicOrdering::Relaxed);
         match decision {
             XDecision::Gate => {
@@ -2317,7 +2219,7 @@ impl<M: TbxScore> XPairPar<M> {
             }
             XDecision::Units => {}
         }
-        // The unit path runs for the batch (`Units`), or a gate or a guard leaves it with the
+        // The unit path runs for the batch (`Units`), or a gate or the guard leaves it with the
         // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE and LOSAT_X_TBXCTXTABLE act in
         // every unit of the path (class `always`: nothing to record); LOSAT_X_STATS shows them.
         let units = decision == XDecision::Units;
@@ -2339,6 +2241,7 @@ impl<M: TbxScore> XPairPar<M> {
             );
             return None;
         }
+        let unmasked = x_unmasked_fits(b.contexts, b.subjects, b.query_length, b.diag_array_size);
         let (mut groups, mut sliced, stub) = match b.lut {
             // PAIRLUT: the groups built at the lookup build site (`lut_build`); the batch's table
             // is the stub the build site took.
@@ -2354,7 +2257,7 @@ impl<M: TbxScore> XPairPar<M> {
                 // As at the build site (`lut_direct`): no cut where a slice's table does not fit
                 // beside its window (`x_slices_fit`; constant for BLOSUM62's instance).
                 let sliced = if x_tbx_qslice::x_slices_fit(b.sc.word()) {
-                    x_tbx_qslice::partition(b.contexts, &starts, b.threads)
+                    x_tbx_qslice::partition(b.contexts, &starts, b.threads, unmasked)
                         .map(|parts| x_tbx_qslice::build_sliced(b.lookup, &parts))
                 } else {
                     None
@@ -2368,11 +2271,11 @@ impl<M: TbxScore> XPairPar<M> {
                 (groups, sliced, false)
             }
         };
-        // LOSAT_X_TBXBAND: a batch the first guard rejects, counted for the `[X_STATS] PAIRPAR`
-        // line (without the switch no such batch gets here).
-        let band = tbx_band() && {
+        // LOSAT_X_TBXUNITMASK's memory rule is for band batches, which the `[X_STATS] PAIRPAR` line
+        // counts.
+        let band = {
             let (max_context_len, longest_subject_chunk) = x_guard_lengths(b.contexts, b.subjects);
-            !guard(
+            x_band(
                 max_context_len,
                 longest_subject_chunk,
                 b.query_length,
@@ -2381,12 +2284,11 @@ impl<M: TbxScore> XPairPar<M> {
         };
         if band {
             BAND.fetch_add(1, AtomicOrdering::Relaxed);
-            crate::utils::xreach::x_reach!("LOSAT_X_TBXBAND", true);
         }
         // EXPERIMENT (LOSAT_X_TBXUNITMASK): the batch's rule and the groups' extents for the units'
         // masked tables; none where LOSAT_X_TBXQSLICE's rule cuts a group (module doc;
-        // `x_band_masked`), so a batch takes the same tables with and without the diagnostics that
-        // stop the slicing.
+        // `x_tbx_qslice::rule_cuts`), so a batch takes the same tables with and without the
+        // diagnostics that stop the slicing.
         // A batch whose groups are never cut (`x_slices_fit`; constant for BLOSUM62's instance)
         // keeps the rule's masked tables whatever the slicing rule says.
         let mask_rule = if x_tbx_qslice::x_slices_fit(b.sc.word()) {
@@ -2397,6 +2299,7 @@ impl<M: TbxScore> XPairPar<M> {
                             b.contexts,
                             &group_starts(b.contexts, wanted),
                             b.threads,
+                            unmasked,
                         );
                     // A batch with cut groups keeps the unmasked tables.
                     if !ungrouped {

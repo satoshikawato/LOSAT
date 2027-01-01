@@ -812,7 +812,7 @@ impl Drop for MainDiagGuard {
 /// (`post_line`, `post_text`) and `CATCH_ALL` its line feeds (`cli::catch_all_text`). False unless a
 /// psiblast or tblastn `-in_pssm` run or a makeblastdb run of ASN.1 input posted it: the command
 /// line's, or a library call's (`Inputs::pssm`; each call is a run with a stream of its own,
-/// `MainDiag`, as each makeblastdb run is, `makeblastdb::run_with_env`); LOSAT Web refuses
+/// `MainDiag`, as each makeblastdb run is, `makeblastdb::run_in`); LOSAT Web refuses
 /// `-in_pssm`.
 pub(crate) fn main_diag_failbit() -> bool {
     MainDiag::with_current(MainDiag::failed)

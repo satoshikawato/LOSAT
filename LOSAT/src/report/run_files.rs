@@ -309,16 +309,17 @@ impl RunFiles {
         start: &crate::blastinput::ncbi_environment::ApplicationStart,
         name: Option<&OsStr>,
     ) -> Result<(DiagTarget, Option<Reading>), String> {
-        let checked = match crate::report::log_inputs::disk_log_name(name) {
-            Some(_) if self.writes_on_disk() => crate::report::log_inputs::check_disk_logfile_with(
+        let checked = if self.writes_on_disk() {
+            crate::report::log_inputs::check_disk_logfile_with(
                 start.program(),
                 words,
                 supplied,
                 start,
                 &OpenFiles::new(self),
                 name,
-            )?,
-            _ => None,
+            )?
+        } else {
+            None
         };
         Ok((self.log_target(name)?, checked))
     }

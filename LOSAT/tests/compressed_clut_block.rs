@@ -4,8 +4,9 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:264-409
 //! The switch is in the strict set (on unless it is `0`) and acts on x86-64 CPUs with AVX2 and
-//! POPCNT and on little-endian aarch64 (NEON). The block scan gives `scan_subject`'s pairs in the same order, return value and
-//! `s_range` on every call (the lib tests `the_listing_equals_the_starts_ncbi_tests` and
+//! POPCNT, on little-endian aarch64 (NEON) and on wasm32 with simd128 (the lib tests run there;
+//! this file runs natively). The block scan gives `scan_subject`'s pairs in the same order, return
+//! value and `s_range` on every call (the lib tests `the_listing_equals_the_starts_ncbi_tests` and
 //! `the_block_scan_equals_scan_subject_on_every_call`), so the property under test is that the
 //! report and the messages do not depend on it: tblastn `-task tblastn-fast` (word size 5, the
 //! two-hit and the one-hit word finder, `-window_size 0`, and with `-matrix BLOSUM45`), tblastn

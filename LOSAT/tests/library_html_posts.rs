@@ -90,8 +90,6 @@ fn html_posts_reach_the_diagnostics() {
     .unwrap();
     let output = this_test("library_html_posts::html_posts_child", &directory)
         .env(HTML_POSTS_CHILD, "1")
-        .env_remove("FMTCFG")
-        .env_remove("NCBI")
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -222,7 +220,6 @@ fn later_formats_post_as_their_runs_alone() {
     let output = this_test("library_html_posts::later_formats_child", &run_directory)
         .env(LATER_FORMATS_CHILD, "1")
         .env("FMTCFG", &registry)
-        .env_remove("NCBI")
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);

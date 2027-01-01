@@ -1,5 +1,5 @@
-# The Python packages of wasm-threading.yml's comparison tests (test_simple_comparison.py and
-# test_wasm_performance.py, which draw with plot_*.py), every one with its version and the sha256
+# The Python packages of wasm-threading.yml's comparison test (test_simple_comparison.py, which draws
+# with plot_*.py), every one with its version and the sha256
 # of its wheel, so each run installs the same files and draws the same figures:
 #   python3 -m pip install --require-hashes --only-binary=:all: -r LOSAT/tests/requirements-wasm-threading.txt
 # These are the versions the job installed unpinned on 2026-11-20 (run 44736351577, CPython 3.12.16,

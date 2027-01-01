@@ -102,6 +102,9 @@ fn genetic_codes_are_listed_for_the_translated_programs_only() {
     let blastx = describe(Program::Blastx);
     assert!(!blastx.query_gencodes.is_empty());
     assert!(blastx.subject_gencodes.is_empty());
+    let rpstblastn = describe(Program::Rpstblastn);
+    assert!(!rpstblastn.query_gencodes.is_empty());
+    assert!(rpstblastn.subject_gencodes.is_empty());
     let tblastn = describe(Program::Tblastn);
     assert!(tblastn.query_gencodes.is_empty());
     assert!(!tblastn.subject_gencodes.is_empty());
@@ -119,6 +122,11 @@ fn genetic_codes_are_listed_for_the_translated_programs_only() {
 fn the_genetic_codes_are_those_that_the_parser_takes() {
     for &program in Program::ALL {
         let description = describe(program);
+        // The programs of a profile database have no `-subject`.
+        let subject = match program {
+            Program::Rpsblast | Program::Rpstblastn => "-db",
+            _ => "-subject",
+        };
         for (name, listed) in [
             ("-query_gencode", &description.query_gencodes),
             ("-db_gencode", &description.subject_gencodes),
@@ -131,7 +139,7 @@ fn the_genetic_codes_are_those_that_the_parser_takes() {
                         program.name(),
                         "-query",
                         "q",
-                        "-subject",
+                        subject,
                         "s",
                         name,
                         &code,

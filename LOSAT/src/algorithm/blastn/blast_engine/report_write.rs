@@ -593,6 +593,7 @@ pub(super) fn write_structured_xml(
             records: subject_records,
             length: &record_length,
             protein: false,
+            joins_ids: true,
             // The `-subject` records that the scope finds as a query (line RG-XT item X7-6),
             // numbered by subject index; none in an ordinary run.
             found: crate::report::blast_xml::FoundHits {

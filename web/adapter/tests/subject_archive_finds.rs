@@ -175,14 +175,13 @@ fn assert_each_format_is_as_alone(
 fn the_archive_and_the_three_reports_are_each_as_alone() {
     std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT")).unwrap();
     let all = &["11", "0", "6", "7"][..];
-    let tables = &["11", "6", "7"][..];
     let archive = &["11"][..];
     for (name, written) in [
-        // TBLASTX: the pairwise report refuses the find, the tables write it.
-        ("db.x76.tblastx.own_lcl.p2.f11", tables),
-        ("db.x76.tblastx.weak_pir.p2.f11", tables),
-        ("db.x76.tblastx.weak_name.p2.f11", tables),
-        ("db.x76.tblastx.weak_alone.p1.f11", tables),
+        // TBLASTX writes the subject record that was hit, in every format.
+        ("db.x76.tblastx.own_lcl.p2.f11", all),
+        ("db.x76.tblastx.weak_pir.p2.f11", all),
+        ("db.x76.tblastx.weak_name.p2.f11", all),
+        ("db.x76.tblastx.weak_alone.p1.f11", all),
         // BLASTX and TBLASTN: NCBI's tables fail for the found query, of the other molecule type.
         ("db.x76.blastx.weak_pir.p1.f11", archive),
         ("db.x76.blastx.weak_pir.p2.f11", archive),

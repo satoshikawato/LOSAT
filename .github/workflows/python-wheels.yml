@@ -133,8 +133,10 @@ jobs:
           # The maturin of python.yml's tests, pinned in one place.
           maturin=$(grep '^maturin==' tests/requirements.txt)
           if [ "$RUNNER_OS" = Linux ]; then
-            # zig for the link, only here (the version of the trial run 44672341945).
-            "$PYTHON" -m pip install --disable-pip-version-check --quiet "$maturin" ziglang==0.17.1
+            # zig for the link, only here: by sha256, the file that links the release's Linux archives.
+            "$PYTHON" -m pip install --disable-pip-version-check --quiet "$maturin"
+            "$PYTHON" -m pip install --disable-pip-version-check --quiet \
+              --require-hashes --only-binary=:all: -r ../.github/requirements-zig.txt
             compatibility=(--zig --compatibility manylinux2014)
           else
             "$PYTHON" -m pip install --disable-pip-version-check --quiet "$maturin"

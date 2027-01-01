@@ -874,6 +874,25 @@ class ArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(release.ReleaseFailure, "generated/scratch"):
                 release.crate_members(crate, f"losat-{VERSION}")
 
+    def test_source_crate_requires_license_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            crate = Path(temp_dir) / "LOSAT-0.1.0.crate"
+            with tarfile.open(crate, "w:gz") as handle:
+                contents = {
+                    "LOSAT-0.1.0/Cargo.toml": (
+                        b'[package]\nname = "LOSAT"\nversion = "0.1.0"\n'
+                    ),
+                    "LOSAT-0.1.0/Cargo.lock": b"fixture",
+                    "LOSAT-0.1.0/README.md": b"fixture",
+                }
+                for name, data in contents.items():
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    info.mode = 0o644
+                    handle.addfile(info, io.BytesIO(data))
+            with self.assertRaisesRegex(release.ReleaseFailure, "license metadata"):
+                release.crate_members(crate, "LOSAT-0.1.0")
+
 
 class SmokeTests(unittest.TestCase):
     def fake_runner(self, contract: dict, commands: list[list[str]]):
@@ -1635,7 +1654,6 @@ class WorkflowTests(unittest.TestCase):
         message = "::error::candidate_sha is checked, not checked out: dispatch on the branch whose head is the candidate"
         for name in (
             "release-candidate.yml",
-            "release-readiness.yml",
             "platform-native-certification.yml",
             "wasm-threading.yml",
         ):

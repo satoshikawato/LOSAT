@@ -27,12 +27,12 @@
 // lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
 // saved the read, if the store had room for all that went since (as Linux decides from its refault distance,
 // mm/workingset.c). The store takes that memory, up to STORE_BYTES, where such reads take a larger share of the threads' time
-// than it is of WORTH_BYTES: a part of the run's time is worth the same part of its memory. So a search that reads a database
-// for each batch of its queries keeps it all where it fits and the batches are short, and one that computes for long between
-// its reads, or reads the database once, keeps what it kept at its start. A frame's
-// memory is taken when it is first written, and goes when the workers of the ended run next collect their garbage. The
-// array of a Blob's read is given back as soon as its bytes are copied (input-source.ts `giveBack`): left to the
-// collector, the arrays of 16 threads took 5 GB in Firefox.
+// than it adds to the browser's memory (BROWSER_BYTES): a part of the run's time is worth the same part of its memory. So a
+// search that reads a database for each batch of its queries keeps it all where it fits and the batches are short, and one
+// that computes for long between its reads, or reads the database once, keeps what it kept at its start. A frame's memory is
+// taken when it is first written, and goes when the workers of the ended run next collect their garbage. The array of a
+// Blob's read is given back as soon as its bytes are copied (input-source.ts `giveBack`): left to the collector, the arrays
+// of 16 threads took 5 GB in Firefox.
 //
 // The module uses only syntax that Node can run by stripping its types (tests/support/kept-store-worker.ts).
 
@@ -49,10 +49,11 @@ export const STORE_BYTES = 1024 * 1024 * 1024;
  */
 export const AHEAD_BYTES = 2 * 1024 * 1024;
 /**
- * The memory whose worth is all of a run's time (`grow`): more than a browser with 16 threads takes (2 to 7 GB), as the
- * other threads also wait for a read.
+ * What a browser takes in a search that keeps no more than at its start, and what each thread adds (`grow`): with one thread
+ * 1.2 to 1.3 GiB in Chromium and Firefox, with 16 from 1.3 to 5 GiB, of which this is the upper end.
  */
-const WORTH_BYTES = 8 * 1024 * 1024 * 1024;
+const BROWSER_BYTES = 1024 * 1024 * 1024;
+const THREAD_BYTES = 256 * 1024 * 1024;
 /** The longest wait before a thread looks again (thread-host.ts). */
 export const WAIT_SLICE_MS = 100;
 
@@ -166,9 +167,9 @@ export class KeptStore {
   private readonly framesAt: number;
   /** The page of each file where this thread's last read ended: the next read's use of it is the same use. */
   private readonly lastPages = new Map<number, number>();
-  /** When this thread got the store: when the run began. */
+  /** When this thread got the store: when the run began, or its first search, for which the run starts its threads once. */
   private readonly began = performance.now();
-  /** Of the pages that this thread has claimed for a read: those that more memory would have kept, and the frames for that. */
+  /** Of the pages that this thread has claimed for a read: those that more memory would have kept, and the frames for that beside those of the start. */
   private again = 0;
   private room = 0;
 
@@ -261,25 +262,29 @@ export class KeptStore {
     const word = Atomics.load(ints, pageAt);
     if (word > 0 || word === FILLING || Atomics.compareExchange(ints, pageAt, word, FILLING) !== word) return false;
     if (word !== 0) {
-      // The page was kept and used: it would still be, with a frame more for each page that went since at most.
+      // The page was kept and used: it would still be, with at most a frame more for each page that went since.
       const since = (Atomics.load(ints, GONE) - (-2 - word)) & COUNT;
       if (since <= this.frames - ints[START]!) {
         this.again++;
-        this.room = Math.max(this.room, Atomics.load(ints, LIMIT) + since);
+        this.room = Math.max(this.room, Atomics.load(ints, LIMIT) + since - ints[START]!);
       }
     }
     return true;
   }
 
-  /** After a read of `ms` that took `again` pages which a store of `room` frames would have kept: takes as many frames more, where that memory is worth its time. */
+  /**
+   * After a read of `ms` that took `again` pages which a store of `room` frames more than at its start would have kept: takes
+   * `again` frames more, where the time of such reads is worth the memory of `room`.
+   */
   private grow(ms: number, again: number, room: number): void {
     const { ints } = this;
     const limit = Atomics.load(ints, LIMIT);
     if (limit >= this.frames) return;
     const units = Math.round(10 * ms);
     const spent = (Atomics.add(ints, AGAIN, units) + units) / 10;
-    const time = ints[THREADS]! * (performance.now() - this.began);
-    if (spent * WORTH_BYTES >= time * room * PAGE_BYTES) Atomics.compareExchange(ints, LIMIT, limit, Math.min(this.frames, limit + again));
+    const threads = ints[THREADS]!;
+    const time = threads * (performance.now() - this.began);
+    if (spent * (BROWSER_BYTES + threads * THREAD_BYTES) >= time * room * PAGE_BYTES) Atomics.compareExchange(ints, LIMIT, limit, Math.min(this.frames, limit + again));
   }
 
   /** Claims the file's pages from `from` on, up to `until` or to the first that it cannot claim, and returns where it ended. */

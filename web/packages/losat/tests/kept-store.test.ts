@@ -69,6 +69,8 @@ const pagesRead = (reads: ReadonlyArray<readonly [number, number, number]>) => r
 
 for (const shared of [false, true]) {
   describe(`the pages that a run keeps (${shared ? 'threaded' : 'serial'} instance)`, () => {
+    afterEach(() => vi.restoreAllMocks());
+
     it('gives the bytes of a read, also over the ends of pages, of the file and of no bytes, and reads each page once', () => {
       const sizes = [0, 3 * P + 100, 5 * P];
       const t = threadOf(makeStore(sizes, 1, shared), sizes);
@@ -115,12 +117,12 @@ for (const shared of [false, true]) {
       expect(t.store.keptBytes).toBe(pages * P);
     });
 
-    it('keeps more where its reads of what went take a larger share of the threads\' time than the memory is of 8 GiB', () => {
+    it('keeps more where its reads of what went take a larger share of the threads\' time than it adds to the browser\'s memory', () => {
       let now = 0;
       vi.spyOn(performance, 'now').mockImplementation(() => now);
-      // A file of four times what a run of `threads` begins with, read `passes` times: each read takes 1 ms, and `rest` ms follow.
+      // A file of 64 MiB, read `passes` times by a run of `threads` threads: each read takes 1 ms, and `rest` ms follow.
       const keptAfter = (threads: number, passes: number, rest: number) => {
-        const pages = (2 * 4 * KEEP_BYTES) / P;
+        const pages = (8 * KEEP_BYTES) / P;
         const t = threadOf(makeStore([pages * P], threads, shared), [pages * P], () => (now += 1));
         for (let pass = 0; pass < passes; pass++) {
           for (let page = 0; page < pages; page += 16) {
@@ -131,14 +133,41 @@ for (const shared of [false, true]) {
         }
         return t.store.keptBytes / KEEP_BYTES;
       };
-      // The store that keeps all 64 MiB is a 128th of 8 GiB.
-      expect(keptAfter(1, 1, 50)).toBe(1);
-      expect(keptAfter(1, 20, 200)).toBe(1);
-      expect(keptAfter(1, 20, 50)).toBe(8);
-      // Of four threads' time, the same reads are a quarter of the share.
-      expect(keptAfter(4, 20, 50)).toBe(4);
-      expect(keptAfter(4, 20, 10)).toBe(8);
-      vi.restoreAllMocks();
+      // One thread begins with 8 MiB: the other 56 are 4.4 % of 1.25 GiB.
+      expect(keptAfter(1, 1, 15)).toBe(1);
+      expect(keptAfter(1, 20, 23)).toBe(1);
+      expect(keptAfter(1, 20, 18)).toBe(8);
+      // Four begin with 32 MiB: the other 32 are 1.6 % of 2 GiB, and the same reads are a quarter of the share.
+      expect(keptAfter(4, 20, 16)).toBe(4);
+      expect(keptAfter(4, 20, 12)).toBe(8);
+    });
+
+    it('does not count the reads of what it never kept', () => {
+      let now = 0;
+      vi.spyOn(performance, 'now').mockImplementation(() => now);
+      const sizes = [200 * P];
+      const t = threadOf(makeStore(sizes, 1, shared), sizes, () => (now += 1));
+      t.touch(0, 0, 200);
+      now += 5000;
+      // One read of 1 ms in 5 s is less than the 72 pages are of 1.25 GiB; with those of the first pass it is more.
+      t.touch(0, 0, 1);
+      t.touch(0, 199, 200);
+      expect(t.store.keptBytes).toBe(KEEP_BYTES);
+    });
+
+    it('never counts more frames than it has, also where a read of several pages makes it grow', () => {
+      const sizes = [300 * P];
+      for (let seed = 1; seed <= 20; seed++) {
+        let x = seed;
+        const next = (most: number) => (x = (x * 48271) % 2147483647) % most;
+        const buffer = growing(makeStore(sizes, 1, shared, 2 * KEEP_BYTES));
+        const t = threadOf(buffer, sizes);
+        for (let k = 0; k < 2000; k++) {
+          const page = next(295);
+          t.get(0, page * P, (page + 1 + next(5)) * P);
+        }
+        expect(new Int32Array(buffer)[5], `seed ${seed}`).toBe((2 * KEEP_BYTES) / P);
+      }
     });
 
     it('takes a frame for each page that it reads again, and none for the pages that it reads first', () => {

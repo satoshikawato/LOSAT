@@ -4,7 +4,7 @@
 // writable directory, the overlay of the run's files on the user's (line NP WW4b1, D-WW4b-1, 2026-11-27): each call
 // that makeblastdb's `std::fs` makes, answered as Linux answers it, and the files that the run leaves. The bytes that the
 // reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
 import { CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, OUTSIDE_DIRECTORY, OUTSIDE_FD, PAGE_BYTES, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
 import type { BlobReader } from '../src/infra/reactor/input-source.ts';
@@ -163,6 +163,8 @@ function directoryOf(files: Record<string, string>, table?: SharedArrayBuffer) {
 }
 
 describe("the run's working directory", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('is the preopen `/work`, the first directory that WASI asks about', () => {
     const { directory } = directoryOf({});
     const { wasi, view } = guest(directory);
@@ -321,7 +323,6 @@ describe("the run's working directory", () => {
       }
       reads.push(reader.reads.splice(0).reduce((sum, [start, end]) => sum + (end - start) / PAGE_BYTES, 0));
     }
-    vi.restoreAllMocks();
     // The run keeps more as it reads again what went: the third pass finds every page.
     expect(reads[2]).toBe(0);
     expect(directory.keptBytes).toBeGreaterThan(KEEP_BYTES);

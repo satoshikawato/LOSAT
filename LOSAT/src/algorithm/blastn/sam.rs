@@ -21,8 +21,7 @@ use crate::report::record::{
     HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord, NO_USE_THIS_SEQID,
 };
 use crate::report::sam::{
-    database_reference, fasta_sam_id, record_reference, SamDocument, SamId, SamKey, SamLetters,
-    SamRow, SamSequence,
+    database_sam_id, fasta_sam_id, SamDocument, SamId, SamLetters, SamRow, SamSequence,
 };
 
 /// The lengths of the subjects the hit lists name, by index (rank for a database).
@@ -76,7 +75,7 @@ pub(crate) fn add_blastn_sam(
             let subject = sam_subjects.len() as u32;
             let ((id, key), offset) = match subjects {
                 SubjectNames::Records(_) | SubjectNames::Coded(_) => (
-                    record_reference(&subjects.records()[s_idx], None, s_idx),
+                    (fasta_sam_id(&subjects.records()[s_idx]), s_idx as u64),
                     subject_placements.offset(s_idx) as i32,
                 ),
                 // A sequence with parsed Seq-ids is named by an id of its Bioseq
@@ -87,11 +86,13 @@ pub(crate) fn add_blastn_sam(
                     parsed,
                     ..
                 } => (
-                    database_reference(
-                        parsed.get(s_idx).and_then(Option::as_deref),
-                        None,
-                        oids,
-                        ordinals[s_idx],
+                    (
+                        database_sam_id(
+                            parsed.get(s_idx).and_then(Option::as_deref),
+                            oids,
+                            ordinals[s_idx],
+                        ),
+                        u64::from(ordinals[s_idx]),
                     ),
                     0,
                 ),
@@ -142,7 +143,7 @@ pub(crate) fn add_blastn_sam(
         };
         let query = SamSequence {
             record: SamId::Query(query_record),
-            key: SamKey::Own((queries_before + q_idx) as u64),
+            key: (queries_before + q_idx) as u64,
             index: q_idx,
             length: length as SubjectPos,
         };

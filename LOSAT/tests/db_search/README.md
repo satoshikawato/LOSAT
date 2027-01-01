@@ -3973,7 +3973,8 @@ and `-html`; the query-anchored outfmt 2 and 4 show a subject's masks too and ch
 - `xm_as_a`, `xm_as_b`, `xm_bs_a`, `xm_bs_b`: the same two sequences with different masks (a: lower case at the
   alignment, b: lower case at 30-50), as variants `as` (a is the stronger hit) and `bs` (b is). NCBI shows on both rows
   the masks of the sequence whose first Seq-id is `gi|1234` (a), also when it is the weaker hit or hidden by
-  `-num_alignments 1`. LOSAT shows each row with the masks of its own sequence (exception #2700): rows
+  `-num_alignments 1`. LOSAT shows no other sequence's masks (exception #2700): a has its own, and b none, as in NCBI,
+  because its first Seq-id `gb|AB222222.1|` is not the one that its alignment names: rows
   `db.kb12e.blastn.xm.asab.s1`, `.bsab.s1`, and with `-db_hard_mask` `db.kb12e.blastn.xmh.asab.f0`, `.f6`.
 
 ## `kb7e/shown_*`: a repeated query shows the earlier record's id (line RG-KB item 7e, 2026-12-06)

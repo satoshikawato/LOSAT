@@ -2201,9 +2201,7 @@ impl FoundWriters<'_> {
     /// rows of its letters (`report::row_letters::shown_subject_row`), the Seq-annots and the
     /// archive the Seq-align id, BLAST XML, XML2 and JSON (outfmt 5, 13 to 16, line RG item
     /// X7-2c) the query's names, `Hit_len` and the rows (`blast_xml::SubjectNameCache::hit`), in
-    /// a program whose rows read the found query's letters ([`rows_read_found`]), and SAM
-    /// (BLASTN's) the query's length and letters and the SAM id that `GetAccVer` gives from the
-    /// Seq-align id and the query's ids (`ParsedSubject::sam_id_found_as`). The pairwise and
+    /// a program whose rows read the found query's letters ([`rows_read_found`]). The pairwise and
     /// query-anchored reports (X7-3) keep LOSAT's refusal of these finds (the pairwise report and
     /// the query-anchored formats write own and weak finds, [`Self::shows_shown`] by
     /// [`Self::finds_of`]). Never where the program writes no find

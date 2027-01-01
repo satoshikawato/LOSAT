@@ -65,8 +65,8 @@ fn calls(
 
 /// The list entries every form runs with (LOSAT_X_COPYHOLD): `0` = `u16` (the words' positions;
 /// the plain loops, and the vector forms with `=0`), `1` = `XOff` (their subject offsets, the
-/// vector forms' default, copied by `copy_block_hold`; with the plain loops the same values,
-/// tested too).
+/// vector forms' default, copied by `copy_two`, or by `copy_block_hold` with LOSAT_X_COPYTWO off;
+/// with the plain loops the same values, tested too).
 const ENTRIES: [u8; 2] = [0, 1];
 
 /// A scan form: `scan`'s `(vector, two, step)`, then the list entry (`ENTRIES`).

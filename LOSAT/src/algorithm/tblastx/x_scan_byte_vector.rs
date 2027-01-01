@@ -586,9 +586,9 @@ unsafe fn copy_two(
         let numhits = (*cell).num_used as usize;
         debug_assert!(d <= lim && numhits > 0);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:96,118-123
-        // (`numhits > array_size - totalhits`; the pointer may pass the array, so it is not read)
-        let next = d.wrapping_add(numhits);
-        if next > lim {
+        // (`numhits > array_size - totalhits`, on the room: a pointer past the array could wrap on a
+        // 32-bit target)
+        if numhits > lim.offset_from_unsigned(d) {
             stop = Some(*c);
             break;
         }
@@ -597,7 +597,7 @@ unsafe fn copy_two(
         write_cell_hold(d, cell, c);
         l.write(d);
         l = opaque_entry(l.add(usize::from(numhits > AA_HITS_PER_CELL)));
-        d = opaque_entry(next);
+        d = opaque_entry(d.add(numhits));
         c = c.add(1);
     }
     let mut at = long;

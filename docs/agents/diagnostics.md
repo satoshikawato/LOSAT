@@ -6946,7 +6946,8 @@ Scheduling (each value computed by one thread with the original function; order 
   presence vector with one byte per index (32 KB, built once per table, for
   the tables this scan takes only). The copy then
   takes each candidate once: while three hits for every candidate left fit in the offset array (one
-  test, made again only after a cell of more hits), a cell of up to three hits is written without a
+  test, made again only after a cell of more hits; by default the vector forms do so up to a block's first such cell,
+  `LOSAT_X_COPYTWO`), a cell of up to three hits is written without a
   test (one 32-byte store with AVX2, two of 16 bytes with NEON or simd128); a cell of more hits takes NCBI's test and is copied
   from the overflow array four pairs at a time; a candidate met while the block could fill the array takes
   NCBI's test, so the scan stops at the same word and every call returns NCBI's pairs and scan range
@@ -7355,7 +7356,7 @@ Scheduling (each value computed by one thread with the original function; order 
   every candidate's cell (its entries and its hit count) are written as four pairs and the places of the chains are listed,
   and then the listed chains are written in those places, with the cursor and the count read back from the pairs of the
   first step: 16 hits without a branch on the count (the last four of a shorter chain more than once), the rest four at a
-  time. Nothing is written past a chain's hits. A table whose candidates are nearly all cells of up to 3 hits, one
+  time. From the first chain on every candidate takes NCBI's test of the offset array's room. Nothing is written past a chain's hits. A table whose candidates are nearly all cells of up to 3 hits, one
   protein's, stays in the loop it had. The pairs and the `s_range` of every call are NCBI's (unit tests
   `the_copy_stage_equals_ncbis_statements_at_every_exit`, `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
   `the_last_overflow_chain_is_copied_exactly`; `tests/scan_byte_copy_hold.rs`: tblastn, tblastx and blastx reports of `=0`
@@ -7709,7 +7710,8 @@ Scheduling (each value computed by one thread with the original function; order 
   exactness argument in its header): the table indexes of a block of 256 words made 16 at a time from
   the letters, candidates listed from a presence vector of one byte per index (32 KB per group table,
   made once the query batch's tables are built and freed with the table), and each candidate copied
-  once, NCBI's room test kept where the block could fill the offset array. NCBI's range walk (`s_BlastAaScanSubject`, `blast_aascan.c:48-131`) is kept around
+  once, NCBI's room test kept where the block could fill the offset array and from a block's first overflow chain on
+  (`LOSAT_X_COPYTWO`). NCBI's range walk (`s_BlastAaScanSubject`, `blast_aascan.c:48-131`) is kept around
   it, so every call returns NCBI's pairs and scan range (test
   `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
   `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
@@ -9530,7 +9532,7 @@ Scheduling (each value computed by one thread with the original function; order 
   standard lookup table on presence bytes: the table indexes of a block of 256 words made from the letters at once
   (16 at a time in the vector forms), the candidates listed from one byte per index (32 KB, built the first time the
   direct loop scans with the table and kept with it, in `Lookup::Standard`), the hits of a block copied with one capacity
-  test, NCBI's test where the block could fill the offset array; every call returns NCBI's pairs and scan range
+  test, NCBI's test where the block could fill the offset array and from its first overflow chain on (`LOSAT_X_COPYTWO`); every call returns NCBI's pairs and scan range
   (unit test `x_scan_byte_gives_ncbi_scan_calls_on_blastx_tables` against `s_blast_aa_scan_subject_one_range` on
   `Lookup::new` tables, both forms; the direct-loop test with its arms). The offset array has `X_SCAN_BYTE_SLACK` (20) entries more. CPU
   policy of `LOSAT_X_TBNSCANBYTE`: the vector forms where the CPU has them (AVX2 and POPCNT; little-endian aarch64

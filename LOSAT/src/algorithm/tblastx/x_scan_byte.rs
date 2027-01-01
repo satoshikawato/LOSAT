@@ -1,6 +1,6 @@
 //! EXPERIMENT (LOSAT_X_TBNSCANBYTE): tblastn's lookup scan with the table indexes of a block of
 //! words made at once and their presence read from one byte per index, and the hits of a block
-//! copied with one capacity test.
+//! copied with few capacity tests.
 //!
 //! The module lives in tblastx, the lowest program that scans with it (tblastx's dense unit-group
 //! tables, LOSAT_X_TBXSCANBYTE; tblastn's units; blastx's direct loop), so that every caller reaches
@@ -36,7 +36,8 @@
 //! not fit, `s_range[1]` is that word's position and the scan returns, so the next call resumes
 //! there. The offset pairs and the `s_range` values of every call are NCBI's (the words after the
 //! stop were looked at but not used; the next call looks at them again, as with the branch-free
-//! scan).
+//! scan). By default the vector forms copy so only up to a block's first larger cell
+//! (LOSAT_X_COPYTWO, below).
 //!
 //! EXPERIMENT (LOSAT_X_TBNSCANRESUME): the unit path keeps the block where a call stops (its
 //! indexes, its candidates and the word that did not fit, `XScanHeldOf`), and the next call of the
@@ -52,9 +53,10 @@
 //! proteins or more has, which of them comes next is hard to predict, and the chain's end is one
 //! more such branch. `copy_two` goes as before up to a block's first chain; from there it writes
 //! the four integers of every candidate's cell, which are its pairs if the hits are its own, and
-//! lists the chains, and then writes the listed chains over them, `X_CHAIN_FIXED` hits without a
-//! branch on their number. The pairs, their order and `s_range` of every call are those of the copy
-//! before (unit tests `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
+//! lists the chains (every candidate from there on takes NCBI's capacity test), and then writes the
+//! listed chains over them, `X_CHAIN_FIXED` hits without a branch on their number. The pairs, their
+//! order and `s_range` of every call are those of the copy before (unit tests
+//! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit`); nothing is written past a chain's hits.
 //! With the plain loops nothing changes. `LOSAT_X_COPYTWO=0` runs the copy before, which, like the
 //! vector copy of a list of positions, writes a chain's first `X_CHAIN_RUN` pairs as one run where
@@ -94,7 +96,8 @@
 //!
 //! EXPERIMENT (LOSAT_X_COPYHOLD): with the vector forms, a block's candidate list holds the words'
 //! subject offsets (`XOff`, a `u32`) instead of their positions in the block (`u16`), in both list
-//! forms, and the vector copy stage (`copy_block_hold`) holds its pointers through the whole block:
+//! forms, and the vector copy stage (`copy_block_hold`; by default now `copy_two`, LOSAT_X_COPYTWO,
+//! which holds them too) holds its pointers through the whole block:
 //! `c` the next candidate's entry and `d` the next pair, with the end of the list and the end of
 //! the offset array as pointers set once. NCBI's two tests become pointer differences of the same
 //! values (the room of `room_for_rest` is `AA_HITS_PER_CELL * (end - c) <= lim - d`, the test of a
@@ -108,11 +111,10 @@
 //! subject offset from the block's first offset for every candidate, and computes the room again
 //! after each chain; a form that ran the small cells on pointers but turned them back into counts
 //! at each chain and made them again after it (probe a8727e2f69) cost 15 instructions a chain (40
-//! BUSCO proteins x the yeast genome, `-db`, one core: cycles +2.8 %). Every block, cell and chain
-//! takes the same code whatever the table or subject. One core on the workstation, against the copy
-//! before (probe 2fe72f2b18, warm-up + 5 rounds): one protein x the human genome (`-db`) cycles
-//! -3.85 %, the 40 BUSCO proteins -0.46 %, the other cases within the copy's spread. The
-//! candidates, their order, the pairs and `s_range` of every call, the word where a full offset
+//! BUSCO proteins x the yeast genome, `-db`, one core: cycles +2.8 %). One core on the workstation,
+//! against the copy before (probe 2fe72f2b18, warm-up + 5 rounds): one protein x the human genome
+//! (`-db`) cycles -3.85 %, the 40 BUSCO proteins -0.46 %, the other cases within the copy's spread.
+//! The candidates, their order, the pairs and `s_range` of every call, the word where a full offset
 //! array stops the call and the resumption of its block are those of the copy before (unit tests
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit`,
@@ -127,9 +129,9 @@
 //! The vector forms (`x_scan_byte_vector.rs`) are one code for three targets: x86-64 with AVX2 and
 //! POPCNT, little-endian aarch64 with NEON, which every such CPU has, and WebAssembly built with
 //! simd128, as every build of this repository is (`.cargo/config.toml`). What differs is in the
-//! lane operations (`x_scan_byte_lanes.rs`): the instructions, the bytes left past a cell's hits,
-//! which are no part of the result, and the count of a mask's bits, an instruction or a table of
-//! 256 bytes. Other targets (big-endian aarch64) and x86-64 CPUs without both run the plain loops.
+//! lane operations (`x_scan_byte_lanes.rs`): the instructions, and the count of a mask's bits, an
+//! instruction or a table of 256 bytes. Other targets (big-endian aarch64) and x86-64 CPUs without
+//! both run the plain loops.
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
@@ -229,7 +231,8 @@ const X_SPARSE_TENTHS: usize = 3;
 
 // No NCBI counterpart: the type of a list entry; the candidates and their order are NCBI's.
 /// EXPERIMENT (LOSAT_X_COPYHOLD): a word's subject offset as the entry of a block's candidate list
-/// (module text): the copy that holds its pointers through the block (`copy_block_hold`) reads it.
+/// (module text): the copies that hold their pointers through the block (`copy_two`, and
+/// `copy_block_hold` with `LOSAT_X_COPYTWO=0`) read it.
 /// `repr(transparent)`: a list of them is a list of `u32`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
@@ -787,7 +790,8 @@ pub(crate) struct XScanHeldOf<'a, T> {
 pub(crate) enum XScanHeldRef<'h, 'a> {
     /// The list of the plain loops, and of the vector forms with `LOSAT_X_COPYHOLD=0`.
     Positions(&'h mut XScanHeldOf<'a, u16>),
-    /// The list of the vector forms with LOSAT_X_COPYHOLD (the copy of `copy_block_hold`).
+    /// The list of the vector forms with LOSAT_X_COPYHOLD (the copies of `copy_two` and
+    /// `copy_block_hold`).
     Offsets(&'h mut XScanHeldOf<'a, XOff>),
 }
 
@@ -844,8 +848,8 @@ fn x_list_step() -> bool {
 
 // No NCBI counterpart: reads LOSAT_X_COPYHOLD once; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_COPYHOLD): whether the vector forms list subject offsets and copy on
-/// pointers held through the block (`copy_block_hold`, module text). A switch of the strict set,
-/// on unless it is `0`.
+/// pointers held through the block (`copy_two`, or `copy_block_hold` with `LOSAT_X_COPYTWO=0`;
+/// module text). A switch of the strict set, on unless it is `0`.
 fn x_copy_hold() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_COPYHOLD"))
@@ -1224,8 +1228,8 @@ unsafe fn copy<T: XCand>(
 /// left fit, a cell of up to `AA_HITS_PER_CELL` hits is written without NCBI's test (after it they
 /// still fit); a larger cell takes the test, and the room is computed again after it. A candidate
 /// met without that room takes the test whatever its size. `VECTOR` = the vector writes (`write`).
-/// `T` is the list entry (`XCand`; with the vector
-/// writes `u16`: a list of `XOff` takes `copy_block_hold`, LOSAT_X_COPYHOLD).
+/// `T` is the list entry (`XCand`; with the vector writes `u16`: a list of `XOff` takes `copy_two`
+/// or `copy_block_hold`, LOSAT_X_COPYHOLD).
 ///
 /// # Safety
 /// `cand[..n]` and the indexes of the words they name are written (the candidate stage), and

@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import type { BrowserContext, BrowserType } from '@playwright/test';
 import { ORIGIN } from './browser';
+import { withoutPageErrors } from './page-errors';
 import { test as base } from './test';
 
 export interface Profile {
@@ -35,8 +36,11 @@ export const test = base.extend<{ profile: Profile }>({
   profile: async ({ playwright, browserName }, use, testInfo) => {
     const dir = testInfo.outputPath('profile');
     const context = await openProfile(playwright[browserName], dir);
-    await use({ context, dir });
-    await context.close();
+    try {
+      await withoutPageErrors(context, () => use({ context, dir }));
+    } finally {
+      await context.close();
+    }
   },
 });
 

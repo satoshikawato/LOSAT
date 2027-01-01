@@ -19,9 +19,13 @@
 // test closes itself in a `finally` when it fails other than by running out of its time (watchStalledTest names
 // them). A stall of a page's call, as press-stays.spec.ts:180's on CI, otherwise said only "Test
 // timeout of 120000ms exceeded". stalled-test.spec.ts fails where a test runs without the fixture.
+//
+// A test of the `context` (or support/profile.ts's `profile`) fixture also fails where the page's own rendering threw an
+// exception (support/page-errors.ts).
 import { test as base, type TestInfo } from '@playwright/test';
 import { RENAMED_NAMES_FILE, renameUnuploadable } from './artifact-names';
 import { watchStalledTest } from './browser-threads';
+import { withoutPageErrors } from './page-errors';
 
 /**
  * Per test, from the setup of the `ownTime` fixture (before the first beforeEach hook) to its teardown: whether the test's
@@ -32,7 +36,7 @@ const functionEnded = new WeakMap<TestInfo, () => boolean>();
 export const test = base.extend<{ stalledTest: void; uploadableOutputs: void; ownTime: void }>({
   context: async ({ context, browserName }, use) => {
     if (browserName === 'webkit') await context.addInitScript(standInWakeLock);
-    await use(context);
+    await withoutPageErrors(context, () => use(context));
   },
   stalledTest: [
     async ({ playwright }, use, testInfo) => watchStalledTest(playwright, () => use(), testInfo),

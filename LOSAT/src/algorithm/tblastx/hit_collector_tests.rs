@@ -266,7 +266,7 @@ fn long_lists_have_the_order_of_stable_sorts() {
         let mut collector =
             HitCollector::with_options(500, 0, max_hsps, 0.0, Vec::new(), THRESHOLD);
         collector.push(0, hsps.clone());
-        let got = collector.finish();
+        let got = collector.finish(crate::utils::stop::Stop::NONE);
         assert!(key(&got) == key(&want), "-max_hsps {max_hsps}");
         assert!(
             positions(&got) == positions(&want),

@@ -384,13 +384,12 @@ fn blastp_writes_a_subject_with_the_id_of_a_query() {
     }
 }
 
-// The pairwise report (outfmt 0) of BLASTN and BLASTP shows a `-subject` record that NCBI's scope
-// finds as a query with the query's title, in its heading and its description line, and not the
-// record's own title (line RG-XT item X7-6 fix round F3, review RR-a3 N1): a record without an id
+// The pairwise report (outfmt 0) of BLASTN and BLASTP shows each `-subject` record with its own
+// title, in its heading and its description line, where NCBI writes the title of the query that its
+// scope finds for the record's id (line RG-XT item X7-6 fix round F3, review RR-a3 N1): a record without an id
 // (generated id `lcl|Subject_1`) found by the query `>Subject_1 a`, and the record
 // `lcl|Subject_1 subjtitle` found by the query `lcl|Subject_1 later`. The rows
-// `db.x76.{blastn,blastp}.gen.f0` and `db.x76.blastp.subj1_titled.f0` hold the expected bytes: the
-// record's own title. For a record without one NCBI makes the title `unnamed protein product` in a
+// `db.x76.{blastn,blastp}.gen.f0` and `db.x76.blastp.subj1_titled.f0` hold the expected bytes. For a record without one NCBI makes the title `unnamed protein product` in a
 // protein record alone (its run with the query id `Subjecq_1`, 2027-01-01).
 #[test]
 fn outfmt_0_shows_a_subject_with_a_query_s_id_with_its_own_title() {

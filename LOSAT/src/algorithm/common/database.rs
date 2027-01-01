@@ -6934,7 +6934,7 @@ pub(crate) fn description_line_refusal(
 /// load each sequence whose description line they print (`HitLoads`, `PairwiseReads::subjects`),
 /// and NCBI's application ends at a report's load that throws, so a sequence that only the reports
 /// after it describe has no line (line RG-XT item X7-2h-U12, a twin of U10G's KNOWN 1; row
-/// `db.runend.bn.lng.0`). The `-subject` records go
+/// `db.runend.bx.lng.0`). The `-subject` records go
 /// through the same refusals (`refuse_described_records`). `protein`: whether the lines are those
 /// of a protein program's subjects (`description_line_refusal`); `program`: the name in the
 /// refusal (the running application's, also where it runs another program's strategy).

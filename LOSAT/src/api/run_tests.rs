@@ -1127,7 +1127,7 @@ fn blastp_outfmt_0_beside_5_names_a_hit_itself_not_a_later_batchs_query() {
 // NCBI's scope of a query batch holds the records that `-query_loc` skips
 // (`blast_fasta_input.cpp:395, 450-453`), so the description line of `gi|91008|lcl|kcd8`, whose
 // display id is the skipped record `lcl|kcd8`, takes that record's title in the translated
-// programs too (`SeenRun::skipped`; BLASTP's: row `db.x73.bp.disp.skip.ql.f0`), but not in BLASTN
+// programs too (`SeenRun::skipped`), but not in BLASTN, BLASTP (rows `db.x73.bp.disp.skip.ql.*`)
 // and TBLASTX, whose lines show the sequence's own title.
 #[test]
 fn programs_describe_a_sequence_by_the_query_record_that_the_range_skips_or_as_itself() {

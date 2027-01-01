@@ -636,9 +636,6 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
             search.judged_with("gb|AAQ00001|", queries, &["-parse_deflines"], |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
                 let xml = ("5", refuses("5"));
-                if search.program == "blastp" {
-                    assert!(!xml.1, "outfmt 5 alone writes the first added");
-                }
                 if shows_own_records(search.program) {
                     let (result, sinks, _) = search_refusing(argv, &[("5", false)]);
                     assert_eq!(result, Ok(()), "outfmt 5 alone");

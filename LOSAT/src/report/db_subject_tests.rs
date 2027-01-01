@@ -5476,7 +5476,7 @@ fn a_load_whose_bioseq_build_throws_adds_its_handle() {
 // without end. Both are refused only for a sequence whose line a report prints (the first
 // `-num_descriptions`; review 1 of line RG-KB item 12, R1), and that a report of the run loads:
 // NCBI's run never makes the reports after the one whose load ended it, which alone describe a
-// sequence that no load reads (line RG-XT item X7-2h-U12, row `db.runend.bn.lng.0`).
+// sequence that no load reads (line RG-XT item X7-2h-U12, row `db.runend.bx.lng.0`).
 #[test]
 fn a_description_line_is_refused_only_where_a_report_prints_it() {
     use crate::algorithm::common::database::{

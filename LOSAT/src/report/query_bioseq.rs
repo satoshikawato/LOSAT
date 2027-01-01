@@ -3562,9 +3562,8 @@ pub(crate) enum OfSeveral {
     /// with those that `-query_loc` skips (of the id itself the first added, of versions the
     /// highest; `SpanHolders::first_added`): a `-subject` record's find (`Named::Record`) by its
     /// Seq-align id or its display id. LOSAT keeps the several searched queries refused, as
-    /// line RG-XT item X7-6 does (row `db.x76.blastp.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
-    /// the records and keeps a sequence's first lookup for the run
-    /// (`query_batch::SubjectFinds::resolve`).
+    /// line RG-XT item X7-6 does: NCBI's scope of a `-subject` search also holds the records and
+    /// keeps a sequence's first lookup for the run (`query_batch::SubjectFinds::resolve`).
     Refused,
 }
 

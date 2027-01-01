@@ -14,7 +14,8 @@ fn a_short_buffer_is_lent_again() {
     assert!(b.is_empty());
     assert_eq!(b.as_ptr(), at);
     // Two at a time are two buffers.
-    assert_ne!(kept.take(1).expect("a second buffer").as_ptr(), at);
+    let c = kept.take(1).expect("a second buffer");
+    assert_ne!(c.as_ptr(), at);
 }
 
 #[test]

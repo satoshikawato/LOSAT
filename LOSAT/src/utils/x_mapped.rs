@@ -759,14 +759,6 @@ impl<T> XPool<T> {
             .unwrap_or_else(|| Vec::with_capacity(x_mapped_capacity(n, size)))
     }
 
-    /// No NCBI counterpart: `items` collected into a buffer of `x_with_room` (`x_mapped_from` with
-    /// the pool's buffers).
-    pub(crate) fn x_collect(&self, items: impl ExactSizeIterator<Item = T>) -> Vec<T> {
-        let mut v = self.x_with_room(items.len());
-        v.extend(items);
-        v
-    }
-
     /// Puts `v` into the pool when its capacity is at least `X_MAPPED_FROM` bytes (`v` becomes a
     /// new empty `Vec`); a smaller `v` stays as it is. The pool keeps its elements,
     /// which `x_filled` does not write again; `take` empties it (elements that are not `Copy` are

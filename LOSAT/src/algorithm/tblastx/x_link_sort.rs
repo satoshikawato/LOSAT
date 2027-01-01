@@ -308,7 +308,8 @@ fn x_board_sort<C>(
     let chunks = (n / CHUNK_MIN).clamp(1, rayon::current_num_threads());
     let bounds: Vec<usize> = (0..=chunks).map(|c| c * n / chunks).collect();
     let less = |a: usize, b: usize| compare(&records[a], &records[b]) == Ordering::Less;
-    let mut other: Vec<usize> = X_INDICES.x_collect(std::iter::repeat_n(0, n));
+    let mut other = x_index_room(n);
+    other.resize(n, 0);
     // The runs of the current round as [start, end) of the data in `src`.
     let mut runs: Vec<(usize, usize)> = bounds.windows(2).map(|w| (w[0], w[1])).collect();
     {
@@ -373,7 +374,7 @@ fn x_board_sort<C>(
     if !in_indices {
         indices.copy_from_slice(&other);
     }
-    X_INDICES.give(&mut other);
+    x_give_indices(&mut other);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1380-1381

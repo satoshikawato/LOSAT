@@ -130,16 +130,16 @@ fn seed_rejected(
 /// The ungapped extension of the seed at query offset `q_off` (in the concatenated query) and
 /// chunk offset `s_off`: the exact walk, with the seed's word from the bound of the seeds
 /// (LOSAT_X_BNSEEDBOUND; without a word when it is off), or the approximate one. Inlined into its
-/// one caller, `extend_hit`.
+/// one caller, `extend_hit`, which has read the context's X-drop `x_dropoff` for the bound.
 #[inline(always)]
 fn extend_seed(
     x: &NaScanInputs<'_>,
     q_off: usize,
     s_off: usize,
     context_idx: usize,
+    x_dropoff: i32,
 ) -> UngappedData {
     let scan = x.scan;
-    let x_dropoff = scan.x_dropoff_scores[context_idx];
     if scan.exact_ungapped {
         let hit = extend_counted_seed(
             scan.encoded_query_concat_blastna,
@@ -339,8 +339,8 @@ fn extend_hit<const DIAGNOSTICS: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:900-903
     let context_idx = scan.query_context_index.context_for_offset(q_off);
     let cutoff_score = scan.cutoff_scores[context_idx];
+    let x_dropoff = scan.x_dropoff_scores[context_idx];
     if let (Some(bound), false) = (scan.seed_bound, off_found) {
-        let x_dropoff = scan.x_dropoff_scores[context_idx];
         let rejected = if scan.seed_batch.is_some() {
             bound.context_rejects(reach, x_dropoff, cutoff_score)
         } else {
@@ -369,7 +369,7 @@ fn extend_hit<const DIAGNOSTICS: bool>(
     // reads the contexts before it.
     let timing = scan.timing_ref.filter(|_| DIAGNOSTICS);
     let start = timing.map(|_| std::time::Instant::now());
-    let ungapped = extend_seed(x, q_off, s_off, context_idx);
+    let ungapped = extend_seed(x, q_off, s_off, context_idx, x_dropoff);
     if let (Some(start), Some(timing)) = (start, timing) {
         let elapsed_ns = start.elapsed().as_nanos() as u64;
         timing

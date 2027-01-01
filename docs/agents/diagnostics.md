@@ -3716,7 +3716,9 @@ Rebuilding less:
   (dev b1af130b).
 - BPSTRIPEFILL (graduated 2027-01-01; no variable, no previous path): the one-latch stripes pass of the flat compressed
   lookup table (`LOSAT_X_BPLKPFLAT`; BLASTX's builds in parts) reads each stripe's parts of the query chunks once
-  (`tblastx/lookup/x_clut_par.rs` `x_stripe_fill`); rayon's pass (`LOSAT_X_BPLKPFLAT=0`) keeps `x_stripe_build`.
+  (`tblastx/lookup/x_clut_par.rs` `x_stripe_fill`); rayon's pass (`LOSAT_X_BPLKPFLAT=0`) keeps `x_stripe_build`. This
+  builder runs only where the bucket fill does not build the table (`LOSAT_X_BPFFILL=0`, or too many query letters in one
+  table).
 - `LOSAT_X_BPRECOUNTO=1` (BLASTP, speed; in the strict set from the pull request that added it, 2026-10-28, on unless
   it is `0`; acts on every blastp report's recount of the shown letters) tests each query's letters for a pyrrolysine (O), and
   each subject's for an O or a gap character (`-`), once per call of `recount_shown_identities` (`blastp/blast_engine.rs`

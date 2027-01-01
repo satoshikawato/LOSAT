@@ -377,7 +377,8 @@ impl ColumnReport {
     }
 
     /// The values of `columns` for the `hsps` records of a batch, which are those of the parts
-    /// `lengths` of the search in turn (`parts::Finished`), from the reports in `writers` whose rows `rows` names.
+    /// `lengths` of the search in turn (`parts::Finished`), from the reports in `writers` whose
+    /// rows `rows` names.
     pub(super) fn cut(
         &self,
         columns: &Columns,

@@ -2702,6 +2702,10 @@ fn collect(
 #[path = "run_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "delta_records_tests.rs"]
+mod delta_records_tests;
+
 // The room for a call's files before its threads start (`with_run_pool`), on Linux.
 #[cfg(all(test, target_os = "linux", feature = "parallel"))]
 #[path = "run_files_tests.rs"]

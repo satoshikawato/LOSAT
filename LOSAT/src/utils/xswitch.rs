@@ -435,7 +435,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_DCQSAHEAD",
     "LOSAT_X_DCSEEDLEAN",
     "LOSAT_X_DIAGLV",
-    "LOSAT_X_DIAGLV2",
     "LOSAT_X_DISCLUTPAR",
     "LOSAT_X_DP32",
     "LOSAT_X_DPEDGE",

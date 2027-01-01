@@ -1371,15 +1371,21 @@ fn nonasc_cross_program_parity() {
         assert_eq!(got, want, "{name}");
     }
     // OID 3's header range [0, 334) decodes OID 0's gi|101: the lookup of that Seq-align id gives
-    // OID 0 first, whose Bioseq holds it, so NCBI writes OID 0's names (and OID 3's alignment, at
-    // 0.000 % identity in OID 0's letters), as LOSAT does since line DBID hr-2a (the holder that
-    // the subject's own lookup gives).
-    for t in ["1", "4"] {
-        let got = run_losat_sub(
-            &root,
-            &d_hdr,
-            "blastp",
-            &[
+    // OID 0 first, whose Bioseq holds it, so NCBI's blastp and psiblast write OID 3's alignment at
+    // 0.000 % identity in OID 0's letters, and so does LOSAT's psiblast (line DBID hr-2a: the
+    // holder that the subject's own lookup gives). LOSAT's blastp counts each hit in the letters of
+    // the sequence that was hit: NCBI BLAST+ 2.17.0's rows of the undamaged `p4`, where OID 3 has
+    // an id of its own (`XP_000104.1`, written here as the id that the damaged header holds).
+    let hit_rows = "q3\tNP_000101.1\t100.000\t40\t0\t0\t1\t40\t1\t40\t2.85e-28\t82.8\n\
+                    q3\tNP_000101.1\t100.000\t30\t0\t0\t1\t30\t21\t50\t2.81e-20\t62.4\n\
+                    q3\tlocal1\t100.000\t25\t0\t0\t16\t40\t1\t25\t5.63e-17\t53.9\n\
+                    q3\tlocal1\t100.000\t20\t0\t0\t1\t20\t6\t25\t2.71e-13\t44.3\n";
+    for (program, want) in [
+        ("psiblast", load_nonasc_expected("nonasc_hdr_blastp_q3_t1")),
+        ("blastp", (hit_rows.as_bytes().to_vec(), Vec::new(), 0)),
+    ] {
+        for t in ["1", "4"] {
+            let args = [
                 "-query",
                 q3s,
                 "-db",
@@ -1388,10 +1394,10 @@ fn nonasc_cross_program_parity() {
                 "6",
                 "-num_threads",
                 t,
-            ],
-        );
-        let want = load_nonasc_expected("nonasc_hdr_blastp_q3_t1");
-        assert_eq!(got, want, "nonasc_hdr_blastp_q3_t{t}");
+            ];
+            let got = run_losat_sub(&root, &d_hdr, program, &args);
+            assert_eq!(got, want, "nonasc_hdr_{program}_q3_t{t}");
+        }
     }
 
     // 3. n4_amb_eq_start (n4.nin@100 = 00000020 -> amb[1] = seq[1] = 32; length = -4 inside mapping).

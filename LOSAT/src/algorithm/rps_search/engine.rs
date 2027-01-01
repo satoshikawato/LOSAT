@@ -1345,12 +1345,12 @@ impl RpsWorkers {
 
 /// What the RPS searches of one database keep from search to search (series PR, item PS13a:
 /// deltablast's domain search searches each query batch of its run, `blast_engine::delta_hooks`):
-/// the set-up of the volumes, which checks each volume's files at its first search only
-/// (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live only for the duration of each
-/// RPS search and are dropped before the main `-db` search or report prefetch, matching NCBI's
-/// `x_FindDomainHits` lifetime. The volumes' mappings are each search's own, as NCBI maps the
-/// files for each search (`CSetupFactory::CreateRpsStructures`): their pages leave the resident
-/// set when the search ends.
+/// the set-up of the volumes, which checks each volume's files at its first search and where one
+/// has changed since (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live
+/// only for the duration of each RPS search and are dropped before the main `-db` search or report
+/// prefetch, matching NCBI's `x_FindDomainHits` lifetime. The volumes' mappings are each search's
+/// own, as NCBI maps the files for each search (`CSetupFactory::CreateRpsStructures`): their pages
+/// leave the resident set when the search ends.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-83
 #[derive(Default)]

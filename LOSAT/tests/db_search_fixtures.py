@@ -100,6 +100,11 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-own: SIDE`: two of its sequences have ids that match, and the
   frozen bytes are NCBI's run of the same search with ids that meet nothing, the old ids put back (ncbi_own.py;
   `freeze_own`). `own-proof` runs plain `ncbi` rows this way and compares with their frozen bytes.
+- a `ncbi` row whose `covers` cell has a part ` | ncbi-pident` (`counted_row`): NCBI's `nident`, the only column of the
+  alignment, is a 0 that is no count; stdout is compared with NCBI's run with `pident` as a further, last column,
+  <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row. The SHA-256 of
+  <row_id>.pident.out is in side_sha256. ` | ncbi-pident but lines N[,N...]`: in those lines NCBI's count stays: one of NCBI's
+  two runs counts another record's letters there (Seq-ids that meet).
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
   memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory; valgrind reports the reads and
   goes on. Where those bytes reach the run, NCBI may crash there or write bytes that the heap's layout decides, which
@@ -294,7 +299,7 @@ before it searches, so the reports of the batches before the error do not exist;
 row whose query has a reader error after the batch that the command line refuses). psiblast's rounds
 (`-num_iterations` other than 1), its PSSM files (the PSSM kinds) and the PSSM queries of psiblast
 and tblastn (`-in_pssm`, the library's `Inputs::pssm`) run through the library as on the command line;
-the rows of rpsblast and rpstblastn (the library API has no such program), those that give both
+the rows of rpstblastn and deltablast (the library API has no such program), those that give both
 `-query` and `-in_pssm` (the library's query is one or the other), those that give `-in_msa` with either of them,
 those with `-msa_master_idx` or `-ignore_msa_master` and no `-in_msa` (the library takes the options with the
 alignment, `Inputs::msa`), those that write the search strategy file (`-export_search_strategy`, which the
@@ -1454,6 +1459,89 @@ def subjects_per_query(data: bytes, outfmt: str) -> list[int]:
     raise ValueError(f"no subject count for outfmt {outfmt!r}")
 
 
+# Counted rows (`ncbi-pident`): a table whose only column of the alignment is `nident`, where NCBI prints 0 for an HSP
+# that its engine did not count (the README's section; PD-LOSAT-NCBI-DEFECTS, `nident` alone).
+COUNTED_FIELDS = ("nident", "frames", "sframe")
+
+
+COUNTED_PART = re.compile(r"ncbi-pident(?: but lines (\d+(?:,\d+)*))?")
+
+
+def counted_row(row: dict[str, str]) -> bool:
+    """Whether the covers cell has the part ` | ncbi-pident`: LOSAT's stdout is NCBI's run of the row with `pident` as
+    one more, last column (<row_id>.pident.out), without that column."""
+    return any(COUNTED_PART.fullmatch(part.strip()) for part in row["covers"].split(" | ")[1:])
+
+
+def counted_kept(row: dict[str, str]) -> list[int]:
+    """The lines (from 1) of a counted row that stay NCBI's (`ncbi-pident but lines N[,N...]`)."""
+    parts = [COUNTED_PART.fullmatch(part.strip()) for part in row["covers"].split(" | ")[1:]]
+    return [int(line) for part in parts if part and part[1] for line in part[1].split(",")]
+
+
+def counted_cell(row: dict[str, str]) -> str:
+    """The `side_sha256` cell of a counted row: `.pident.out=<SHA-256>` of its frozen <row_id>.pident.out."""
+    return ".pident.out=" + sha256((FROZEN / f"{row['row_id']}.pident.out").read_bytes())
+
+
+def counted_stdout(row: dict[str, str], keep: bool = True) -> bytes:
+    """<row_id>.pident.out without its last column, `pident` (outfmt 7: also without its name in the `# Fields:` line),
+    and with the lines of <row_id>.out that stay NCBI's (`counted_kept`; without `keep`, with its own lines there)."""
+    number = format_number(row)
+    comma, lines, kept = b"," if number == "10" else b"\t", [], counted_kept(row) if keep else []
+    own = (FROZEN / f"{row['row_id']}.out").read_bytes().splitlines(keepends=True) if kept else []
+    for at, line in enumerate((FROZEN / f"{row['row_id']}.pident.out").read_bytes().splitlines(keepends=True), 1):
+        if at in kept and at <= len(own):
+            lines.append(own[at - 1])
+            continue
+        if number == "7" and line.startswith(b"#"):
+            if line.startswith(b"# Fields: "):
+                line = line.removesuffix(b", % identity\n") + b"\n"
+        elif comma in line:  # (Not PSI-BLAST's empty line and `Search has CONVERGED!`.)
+            line = line.rpartition(comma)[0] + b"\n"
+        lines.append(line)
+    return b"".join(lines)
+
+
+def counted_problems(row: dict[str, str]) -> list[str]:
+    """The problems of a counted row's frozen files: NCBI's own bytes (<row_id>.out) and `counted_stdout` may differ only
+    in rows whose `nident` is NCBI's 0, there only in `nident`, `frames` and `sframe`, and must differ somewhere. The
+    lines that stay NCBI's (`counted_kept`) differ between the two runs, whatever NCBI's count, and the manifest holds
+    the hash of <row_id>.pident.out."""
+    number, *fields = row["outfmt"].split()
+    if number not in ("6", "7", "10") or "nident" not in fields or "pident" in fields or near_row(row) is not None:
+        return ["ncbi-pident needs outfmt 6, 7 or 10 with nident, without pident, and the row's own freeze"]
+    if not (FROZEN / f"{row['row_id']}.pident.out").is_file():
+        return [f"no frozen {row['row_id']}.pident.out"]
+    if row.get("side_sha256", "") != counted_cell(row):
+        return [f"side_sha256 is not the hash of the frozen {row['row_id']}.pident.out"]
+    own = (FROZEN / f"{row['row_id']}.out").read_bytes().splitlines()
+    counted = counted_stdout(row).splitlines()
+    if own == counted or len(own) != len(counted):
+        return [f"{row['row_id']}.pident.out gives {len(counted)} lines for NCBI's {len(own)}, or the same bytes"]
+    comma, at = b"," if number == "10" else b"\t", fields.index("nident")
+    wide = counted_stdout(row, keep=False).splitlines()
+    for line in counted_kept(row):
+        if line > len(own) or own[line - 1] == wide[line - 1]:
+            return [f"line {line} stays NCBI's, but the run with pident has the same line"]
+    for line, (one, two) in enumerate(zip(own, counted), 1):
+        if one == two:
+            continue
+        cells, shown = one.split(comma), two.split(comma)
+        if len(cells) != len(shown) or cells[at] != b"0" or any(
+                a != b and name not in COUNTED_FIELDS for name, a, b in zip(fields, cells, shown)):
+            return [f"line {line}: {one!r} and {two!r} differ in more than the count of NCBI's 0"]
+    return []
+
+
+def freeze_counted(row: dict[str, str], got: NcbiRun) -> None:
+    """The run with `pident` of a counted row (`got`; for an `ncbi-own` row with new ids too): its file and hash."""
+    if got.run.returncode != int(row["rc"]):
+        raise SystemExit(f"{row['row_id']}: NCBI's run with pident exited {got.run.returncode}, not {row['rc']}")
+    (FROZEN / f"{row['row_id']}.pident.out").write_bytes(got.out)
+    row["side_sha256"] = counted_cell(row)
+
+
 def copy_row_problems(row: dict[str, str]) -> list[str]:
     """The problems of a copy row's frozen files (`check` and the manifest's test): those of its oracle file
     (`copy_oracle_problems`), and a cut of the frozen whole output <row_id>.copies.out that is not <row_id>.out."""
@@ -1764,6 +1852,10 @@ def freeze(args: argparse.Namespace) -> int:
             continue
         if ncbi_own.own_side(row) is not None:
             freeze_own(row, ncbi_bin, env)
+            if counted_row(row):
+                wide = {**row, "outfmt": f"{row['outfmt']} pident"}
+                side = ncbi_own.own_side(row)
+                freeze_counted(row, own_run(wide, side, own_inputs(wide, side, ncbi_bin, env), ncbi_bin, env))
             continue
         timeout = TIMEOUT
         if under_valgrind(row):
@@ -1773,6 +1865,9 @@ def freeze(args: argparse.Namespace) -> int:
             command = [*shlex.split(args.valgrind), *command]
             timeout = VALGRIND_TIMEOUT
         write_freeze(row, ncbi_row_run(row, command, env, timeout))
+        if counted_row(row):
+            wide = {**row, "outfmt": f"{row['outfmt']} pident"}
+            freeze_counted(row, ncbi_row_run(wide, [*command[:-3], wide["outfmt"], *command[-2:]], env, timeout))
         for threads in thread_counts(row["row_id"]):
             freeze_threads(row, ncbi_bin, env, threads)
     # The rows whose expectation is a near input's NCBI run (`near_row`) take that row's columns, after it is
@@ -2247,8 +2342,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     count, min(`threads`, online CPUs), where it has N-thread freezes (`freeze_threads`)."""
     files = xinclude.wants_files(row)
     pssm = xinclude.wants_pssm(row)
-    # The library API refuses rpsblast, rpstblastn and deltablast (`api::Program::parse`, line PS items PS11a,
-    # PS12a, PS13a).
+    # The library API refuses rpstblastn and deltablast (`api::Program::parse`, line PS items PS12a, PS13a).
     # Its query is records or a PSSM file (`Inputs::new`, `Inputs::pssm`), never both: a row that gives
     # the command line `-query` and `-in_pssm` (the parser's exclusion) has no library call, nor has
     # a row that gives `-in_msa` with either of them, or the alignment's master options
@@ -2264,7 +2358,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # host, LOSAT Web, runs `-html` with an empty environment and a run directory of the files that the argv names
     # (docs/web/abi_v2.md §3), so no Web run has them.
     argv = search_argv(row)
-    if library and (row["program"] in ("rpsblast", "rpstblastn", "deltablast")
+    if library and (row["program"] in ("rpstblastn", "deltablast")
                     or ("-query" in argv and "-in_pssm" in argv)
                     or ("-in_msa" in argv and ("-query" in argv or "-in_pssm" in argv))
                     or ("-in_msa" not in argv
@@ -2390,7 +2484,9 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # run must have are its thread count's freeze.
     expected_rc, threaded_out, threaded_err = (read_threads_freeze(frozen_id(row), effective)
                                                if effective in counts else (int(row["rc"]), out, err))
-    expected_out_losat = in_losat_words(threaded_out)
+    counted = counted_row(row)
+    problems = counted_problems(row) if counted else []
+    expected_out_losat = in_losat_words(counted_stdout(row) if counted and not problems else threaded_out)
     expected_err_losat = in_losat_words(threaded_err)
     # A failed write where NCBI's run ends with exit status 0 (`losat_end`, RGCUT-1).
     expected_rc, expected_out_losat, expected_err_losat, write_failure_problem = losat_end(
@@ -2405,7 +2501,8 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
             and run.stderr.startswith(losat_wording.QUERY_ERROR) and run.stderr in expected_err_losat:
         return "library-input-error", ""
     # A copy row's expectation is the cut of its frozen whole NCBI output (`copy_row_problems`).
-    problems = copy_row_problems(row) if copies_cell(row) is not None else []
+    if copies_cell(row) is not None:
+        problems += copy_row_problems(row)
     if write_failure_problem:
         problems.append(write_failure_problem)
     if files:

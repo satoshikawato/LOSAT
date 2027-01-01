@@ -2671,6 +2671,13 @@ fn test_call_table_words_leave_out_split_batches() {
     );
     // A split batch alone: the call's table holds no word.
     assert_eq!(words(&gapped, &split[2..3], false), Some(vec![]));
+    let empty = |batches: &[seq_range::RangedBatch], query_chunk: bool| {
+        CallTableWords::of(&gapped, batches, &lengths, query_chunk)
+            .unwrap()
+            .is_empty()
+    };
+    assert!(empty(&split[2..3], false));
+    assert!(!empty(&split[2..3], true) && !empty(&split, false) && !empty(&unsplit, false));
     // The batches whose words the table holds.
     let split_words = CallTableWords::of(&gapped, &split, &lengths, false).unwrap();
     let held: Vec<bool> = split
@@ -3849,7 +3856,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         };
         let shown_subjects = ShownSubjects::Records(&subjects);
         let engine_counts = report_prep::recounted_call_counts(
-            phi,
+            (phi, false),
             &mut hit_lists,
             (shown_queries, shown_subjects, ScoringMatrix::Blosum62),
             false,
@@ -4039,6 +4046,30 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+    // The count is of the holder's letters and another than the hit's own: the custom tables ask for
+    // the pair (`TabularSpec::keeps_engine_count`), also in PHI-BLAST, whose engine counts keep
+    // nothing. A recount on letters that give the count that the hit had notes no pair.
+    assert!(engine_counts.shows_other(0, 0) && !engine_counts.shows_other(0, 1));
+    let mut recounted_from = |num_ident: usize| {
+        let list = hit_lists[0].as_mut().unwrap();
+        list.hsplist_array[0].hsps[0].num_ident = num_ident;
+        let mut engine_counts = super::super::seqalign::EngineCounts::of_call(true);
+        recount_shown_identities::<true, true>(
+            &mut hit_lists,
+            ShownQueries {
+                records: &queries,
+                bioseq: None,
+                phi_shown: &[],
+            },
+            ShownSubjects::Records(&subjects),
+            ScoringMatrix::Blosum62,
+            (false, Some((&held, &query_offsets))),
+            &mut engine_counts,
+        );
+        assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 0);
+        engine_counts.shows_other(0, 0)
+    };
+    assert!(recounted_from(2) && !recounted_from(5));
 }
 
 // The holders' letters reach as far as every reader of an HSP reads them

@@ -1,3 +1,5 @@
+<!-- description: Run LOSAT BLAST in WebAssembly via WASI losat.wasm in Node.js or the repository-built browser package (not on npm), with cross-origin setup for threads. -->
+
 # WebAssembly and Browser
 
 LOSAT builds two WebAssembly forms from the native `losat` source:
@@ -37,7 +39,7 @@ Not published on npm; build from the repository (Node.js 22.18 or later, Python 
 
 ### What a page must do
 
-- **Serve the files as stored:** The host decompresses each file as it arrives (`DecompressionStream`: Chrome and Edge 80, Firefox 113, Safari 16.4 or later) and checks the module's SHA-256 before running it. Any `Content-Type` works; send no `Content-Encoding`.
+- **Serve the files as stored:** The host decompresses each file as it arrives (`DecompressionStream`: Chrome and Edge 80, Firefox 113, Safari 16.4 or later; a search in LOSAT Web needs, by MDN's data, at least Chrome and Edge 97, Firefox 114, Safari 16.4; these minimum versions were not tried) and checks the module's SHA-256 before running it. Any `Content-Type` works; send no `Content-Encoding`.
 - **Isolate for threads:** `losat-web-threads.wasm` needs `SharedArrayBuffer`, requiring cross-origin isolation headers on the page and scripts:
 
   ```text

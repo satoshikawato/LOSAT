@@ -31,6 +31,12 @@ Small NCBI BLAST databases for the unit tests in `LOSAT/src/seqdb/tests.rs`.
     `header` where a volume lacks its header file and the reader's error comes at the first header
     read, `zero_oids` where a cut index inside the first 4 KiB page opens with 0 sequences, empty
     where it must do as NCBI.
+    Rows `f18` to `f29` (alias files that name each other, or a volume, as `./a` or `../x/a`; folder
+    `ring`) are from runs of NCBI BLAST+ 2.17.0 on 2026-12-31 (line PARITY). `f24` to `f29` end by
+    themselves at the usual limit of 1,024 open files. The others had 65,536 where the column `note`
+    says so: NCBI opens such an alias file again at each pass, and at the usual limit ends with
+    `Too many open files`. Row `f20` had 16 GiB of stack: with 8 MiB NCBI crashes there
+    (`PD-LOSAT-NCBI-DEFECTS` exception #2598).
   - `relative.tsv`: runs from the crate root with relative directories in `BLASTDB` and in the
     registry value (`{P}`: the crate root).
   - `registry.tsv`: the value of `[BLAST] BLASTDB` that NCBI's registry gives for an environment

@@ -259,7 +259,7 @@ web/
                              # data-worker/、run-output/（Engine worker から Data worker への出力の経路）、browser/（ダウンロード、SHA-256、ページ）、
                              # engine-worker/（Engine worker、ThreadHost、Auto と作り直しの規則、S09）、reactor/（ABI v2 の結合、入力の検査、S09・S12）
                              # 後で sw/ を足す
-    build/reactors.ts        # LOSAT_WEB_REACTORS の reactor をビルドに入れる（無ければ FakeEngine）、threaded の module の共有メモリの guard（S09）
+    build/reactors.ts        # LOSAT_WEB_REACTORS の reactor をビルドに入れる（無ければ FakeEngine）、threaded の module の共有メモリの guard（S09）、両 module の関数名を除く
       ui/                    # Vue コンポーネント
       composition.ts         # 実装を選んで組み立てる唯一の場所
     tests/  unit/ contract/ e2e/（harness/、support/）
@@ -461,7 +461,7 @@ Combined は、複数ファイルのレコードをつないだ 1 回の実行�
 
 ### 5.9 オフラインと明示更新
 
-形は DW-60。release は build 1 回分のサイトで、`/release.json`（`web/app/build/release.ts`）がその全ファイルの path・SHA-256・大きさと、応答ヘッダーの規則（`web/app/public/_headers`）を持つ。ID はこの両方から決まり、ヘッダーだけを変えた build も別の release になる。`index.html` は自分の release ID を `<meta name="losat-release">` に持つ。
+形は DW-60。release は build 1 回分のサイトで、`/release.json`（`web/app/build/release.ts`）がその全ファイル（検索エンジンや AI だけが読む `robots.txt`・`sitemap.xml`・`llms.txt`・`card.png` を除く。`release-list.ts` の `OUTSIDE_THE_LIST`）の path・SHA-256・大きさと、応答ヘッダーの規則（`web/app/public/_headers`）を持つ。ID はこの両方から決まり、ヘッダーだけを変えた build も別の release になる。`index.html` は自分の release ID を `<meta name="losat-release">` に持つ。
 
 - 固定：ブラウザが開く release は 1 つに固定され、変わるのは利用者が「Update」を押したときだけ。固定の ID は Cache Storage の `losat-pin` に置く。
 - 最初の訪問：engine の読み込みが終わってから、ページが自分の release の全ファイル（2 つの wasm、Worker、文字、小さい Example、ライセンスを含む。約 20 MB）を取得し、SHA-256 を確かめて Cache Storage の `losat-release-<ID>` に置き、最後に固定する。保存するファイルには、その release の規則が決めるヘッダーを付ける（前の release から写すファイルにも）。利用者の配列や結果はここに入らない。

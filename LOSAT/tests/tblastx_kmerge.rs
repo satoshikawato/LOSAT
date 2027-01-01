@@ -14,39 +14,15 @@
 //! by NCBI BLAST+ 2.17.0. The search with tied HSPs is compared with the same LOSAT search with the
 //! switch off: the property under test is that the report does not depend on it.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastx_link_fast")
-        .join(name)
-}
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{
+    counts, expect_counts, fasta, letters, scratch, tabular_search, write_fasta, ShortHsp,
+};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_TBXKMERGE", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const THREADS: [u32; 5] = [1, 2, 4, 8, 16];
-
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
 
 /// One TBLASTX search on standard output (`-outfmt 6`); returns the report and the standard
 /// error.
@@ -56,60 +32,13 @@ fn tblastx(
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let output = losat(switches)
-        .arg("tblastx")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
-        .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
-}
-
-/// The fixture pair.
-fn pair(threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    tblastx(
-        &fixture("short_hsp.query.fna"),
-        &fixture("short_hsp.subject.fna"),
-        threads,
-        switches,
-    )
-}
-
-fn ncbi_report() -> Vec<u8> {
-    std::fs::read(fixture("short_hsp.ncbi_2.17.0.fmt6.out")).expect("NCBI output")
-}
-
-fn line<'a>(stderr: &'a str, prefix: &str) -> Option<&'a str> {
-    stderr.lines().find(|line| line.starts_with(prefix))
-}
-
-/// The counters `names` of the line that starts with `prefix`.
-fn fields<const N: usize>(stderr: &str, prefix: &str, names: [&str; N]) -> [u64; N] {
-    let found = line(stderr, prefix).unwrap_or_else(|| panic!("no {prefix} line:\n{stderr}"));
-    names.map(|name| {
-        let key = format!("{name}=");
-        found
-            .split_whitespace()
-            .find_map(|field| field.strip_prefix(key.as_str()))
-            .unwrap_or_else(|| panic!("no {name} in {found}"))
-            .parse()
-            .expect("counter")
-    })
+    tabular_search("tblastx", query, subject, &[], threads, switches)
 }
 
 /// The five counters of `[X_STATS] TBXKMERGE`: subjects, chunks, tie_runs, k1_fallback,
 /// frame_unsorted.
 fn kmerge(stderr: &str) -> [u64; 5] {
-    fields(
+    expect_counts(
         stderr,
         "[X_STATS] TBXKMERGE ",
         [
@@ -126,7 +55,7 @@ fn kmerge(stderr: &str) -> [u64; 5] {
 /// no fallback; returns the sorted tie runs.
 fn assert_kmerge_ran(stderr: &str, subjects: u64, what: &str) -> u64 {
     let [merged, chunks, tie_runs, k1_fallback, frame_unsorted] = kmerge(stderr);
-    let [pairpar_subjects] = fields(stderr, "[X_STATS] PAIRPAR ", ["subjects"]);
+    let [pairpar_subjects] = expect_counts(stderr, "[X_STATS] PAIRPAR ", ["subjects"]);
     assert_eq!(
         (merged, pairpar_subjects),
         (subjects, subjects),
@@ -142,10 +71,10 @@ fn assert_kmerge_ran(stderr: &str, subjects: u64, what: &str) -> u64 {
 // at 1, 2, 4, 8 and 16 threads, and the report is NCBI's.
 #[test]
 fn the_switch_merges_the_lists_and_gives_ncbis_report() {
-    let expected = ncbi_report();
+    let expected = ShortHsp::ncbi_report();
     for threads in THREADS {
         let what = format!("threads {threads}");
-        let (report, stderr) = pair(threads, &[STATS]);
+        let (report, stderr) = ShortHsp::tblastx(threads, &[STATS]);
         assert_eq!(report, expected, "{what}");
         assert_kmerge_ran(&stderr, 1, &what);
     }
@@ -155,13 +84,13 @@ fn the_switch_merges_the_lists_and_gives_ncbis_report() {
 // `LOSAT_X_TBXKMERGE=0` turns the switch off: no TBXKMERGE line, the same report.
 #[test]
 fn the_switch_follows_its_variable() {
-    let expected = ncbi_report();
+    let expected = ShortHsp::ncbi_report();
     for threads in [1, 4, 8, 16] {
         let what = format!("{SWITCH_OFF:?} threads {threads}");
-        let (report, stderr) = pair(threads, &[STATS, SWITCH_OFF]);
+        let (report, stderr) = ShortHsp::tblastx(threads, &[STATS, SWITCH_OFF]);
         assert_eq!(report, expected, "{what}");
         assert_eq!(
-            line(&stderr, "[X_STATS] TBXKMERGE "),
+            counts(&stderr, "[X_STATS] TBXKMERGE ", []),
             None,
             "{what}:\n{stderr}"
         );
@@ -173,32 +102,13 @@ fn the_switch_follows_its_variable() {
 // the default, tested above): the merge ran, the report is NCBI's.
 #[test]
 fn the_switch_gives_ncbis_report_with_the_units_full_lists() {
-    let expected = ncbi_report();
+    let expected = ShortHsp::ncbi_report();
     for threads in [1, 4, 16] {
         let what = format!("full lists, threads {threads}");
-        let (report, stderr) = pair(threads, &[STATS, ("LOSAT_X_SEEDCOMPACT", "0")]);
+        let (report, stderr) = ShortHsp::tblastx(threads, &[STATS, ("LOSAT_X_SEEDCOMPACT", "0")]);
         assert_eq!(report, expected, "{what}");
         assert_kmerge_ran(&stderr, 1, &what);
     }
-}
-
-/// The letters of a one-record FASTA file.
-fn letters(name: &str) -> String {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .collect()
-}
-
-/// A FASTA record of `letters` in lines of 70.
-fn record(defline: &str, letters: &str) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.as_bytes().chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1347-1355
@@ -217,21 +127,25 @@ fn record(defline: &str, letters: &str) -> String {
 // with the same chunks.
 #[test]
 fn tied_hsps_of_two_queries_give_the_report_of_the_switch_off() {
-    let dir = std::env::temp_dir().join(format!("losat-tblastx-kmerge-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let genome = letters("MjeNMV.fasta");
+    let dir = scratch("losat-tblastx-kmerge");
+    let genome = letters(&fasta("MjeNMV.fasta"));
     let x = &genome[2000..2600];
-    let query = dir.join("q.fna");
-    std::fs::write(
-        &query,
-        record("q1 900 bases then X", &(genome[9000..9900].to_string() + x)) + &record("q2 X", x),
-    )
-    .unwrap();
-    let subject = dir.join("s.fna");
-    std::fs::write(&subject, record("s first 6 kb of MjeNMV", &genome[..6000])).unwrap();
+    let query = write_fasta(
+        dir.join("q.fna"),
+        &[
+            ("q1 900 bases then X", genome[9000..9900].to_string() + x),
+            ("q2 X", x.to_string()),
+        ],
+        70,
+    );
+    let subject = write_fasta(
+        dir.join("s.fna"),
+        &[("s first 6 kb of MjeNMV", &genome[..6000])],
+        70,
+    );
     let (expected, off_stderr) = tblastx(&query, &subject, 1, &[STATS, SWITCH_OFF]);
     assert!(!expected.is_empty(), "no hits");
-    assert_eq!(line(&off_stderr, "[X_STATS] TBXKMERGE "), None);
+    assert_eq!(counts(&off_stderr, "[X_STATS] TBXKMERGE ", []), None);
     for threads in THREADS {
         let what = format!("threads {threads}");
         let (report, stderr) = tblastx(&query, &subject, threads, &[STATS]);
@@ -259,5 +173,4 @@ fn tied_hsps_of_two_queries_give_the_report_of_the_switch_off() {
             assert!(chunks_merged >= 18, "{what}:\n{stderr}");
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

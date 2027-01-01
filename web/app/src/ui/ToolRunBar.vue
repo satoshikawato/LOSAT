@@ -1,11 +1,15 @@
 <script setup lang="ts">
 // Primary Run button + live command preview row of a tool tab (shown above and below options).
+import { ref } from 'vue';
 import CommandText from './CommandText.vue';
 import EngineWait from './EngineWait.vue';
 import LosatLoader from './LosatLoader.vue';
+import StartCancel from './StartCancel.vue';
 
 defineProps<{
   submitting: boolean;
+  /** Whether the run is being started from this one of the two rows, which then has the Cancel. */
+  starting: boolean;
   buttonLabel: string;
   buttonTestId: string;
   commandWords: readonly string[];
@@ -15,12 +19,14 @@ defineProps<{
   engineWait?: string | undefined;
 }>();
 
-const emit = defineEmits<{ run: [] }>();
+const emit = defineEmits<{ run: []; cancel: [] }>();
+const run = ref<HTMLButtonElement>();
 </script>
 
 <template>
   <div class="blast-row">
     <button
+      ref="run"
       type="button"
       class="primary-action"
       :data-testid="buttonTestId"
@@ -29,6 +35,7 @@ const emit = defineEmits<{ run: [] }>();
     >
       <LosatLoader v-if="submitting" />{{ buttonLabel }}
     </button>
+    <StartCancel :starting="starting" @cancel="emit('cancel')" @focus-lost="run?.focus()" />
     <p class="wm-command-line" :data-testid="commandTestId">
       <code><CommandText :words="commandWords" :takes-value="takesValue" /></code>
     </p>

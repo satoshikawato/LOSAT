@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn segments(src: &[u8]) -> Vec<(Coding, u32, u32)> {
     letter_segments(src)
@@ -89,13 +90,8 @@ fn mixed_runs() {
 /// (an NCBI4na-only run must be NCBI4na; a segment costs 128 plus its bytes).
 #[test]
 fn least_cost_of_all_arrangements() {
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut next = |bound: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % bound
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = |bound: u64| random.below(bound);
     for _ in 0..300 {
         let runs = 1 + next(9) as usize;
         let mut src = Vec::new();
@@ -283,13 +279,8 @@ fn letters_are_the_table_of_every_letter() {
     for length in 0..=bases.len() {
         check(&bases[..length]);
     }
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = move |bound: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % bound
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = move |bound: u64| random.below(bound);
     for _ in 0..200 {
         let length = next(700) as usize;
         let ambiguous = next(4);
@@ -349,13 +340,8 @@ fn codes_of(letters: &[u8]) -> Vec<u8> {
 /// up to 300.
 #[test]
 fn segments_of_codes_are_those_of_letters() {
-    let mut state = 0x2545_f491_4f6c_dd1d_u64;
-    let mut next = move |bound: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % bound
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = move |bound: u64| random.below(bound);
     const RUNS: [usize; 19] = [
         1, 2, 3, 4, 5, 19, 20, 21, 22, 23, 24, 25, 63, 64, 65, 4095, 4096, 4097, 600,
     ];
@@ -426,13 +412,8 @@ fn ncbi2na_of_codes_is_ncbi2na_of_letters() {
             );
         }
     }
-    let mut state = 0x0fed_cba9_8765_4321_u64;
-    let mut next = move |bound: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % bound
-    };
+    let mut random = Random::xorshift(0x0fed_cba9_8765_4321);
+    let mut next = move |bound: u64| random.below(bound);
     for round in 0..4 {
         let src: Vec<u8> = (0..300).map(|_| b"ACGTUacgtu"[next(10) as usize]).collect();
         for length in 0..=src.len() {

@@ -2,10 +2,11 @@
 //! kernels of `x_xdrop_w128.rs`, which run what they decline: random problems (forward and reversed
 //! rows and columns, both lane widths, traceback and score-only, fences, scale 1 and 32, bands
 //! wider than 256 cells), and the replay of captured problems (`LOSAT_X_DPREPLAY`).
-use super::super::tests::{assert_scalar, random_problem, reference, Problem, Rng};
+use super::super::tests::{assert_scalar, random_problem, reference, Problem};
 use super::super::x_capture::load_dir;
 use super::super::x_w128 as w128;
 use super::*;
+use crate::utils::random_tests::Random;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kern {
@@ -123,17 +124,17 @@ fn row_tables_match_build_row_table() {
         32767,
         i32::MAX,
     ];
-    let mut rng = Rng(0x5151_7A7A_0101_2323);
+    let mut rng = Random::xorshift(0x5151_7A7A_0101_2323);
     let mut accepted = 0usize;
     for _ in 0..3000 {
         let rare = rng.below(8) == 0;
-        let pick = |rng: &mut Rng| {
+        let pick = |rng: &mut Random| {
             if rare && rng.below(50) == 0 {
                 special[rng.below(special.len() as u64) as usize]
             } else if rng.below(10) == 0 {
                 special[rng.below(14) as usize]
             } else {
-                rng.below(300) as i32 - 150
+                rng.below(300) - 150
             }
         };
         let mut m = [[0i32; 28]; 28];
@@ -172,7 +173,7 @@ fn row_tables_match_build_row_table() {
 
 /// Repetitive sequences: every diagonal scores alike, so each row keeps the widest band
 /// x_drop allows.
-fn repeat_problem(rng: &mut Rng, n: usize, scale: i32, len: usize) -> Problem {
+fn repeat_problem(rng: &mut Random, n: usize, scale: i32, len: usize) -> Problem {
     let mut p = random_problem(rng, n, scale, 1);
     let letters = (n - 1) as u64;
     let period = 1 + rng.below(3) as usize;
@@ -188,7 +189,7 @@ fn repeat_problem(rng: &mut Rng, n: usize, scale: i32, len: usize) -> Problem {
     p
 }
 
-fn junk(rng: &mut Rng, k: usize) -> Vec<u8> {
+fn junk(rng: &mut Random, k: usize) -> Vec<u8> {
     (0..k)
         .map(|_| match rng.below(4) {
             0 => FENCE_SENTRY,
@@ -215,7 +216,7 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(600);
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift(0xD1B5_4A32_D192_ED03);
     let (mut scw, mut sc256, mut sc256z) = (
         XdropScratch::new(),
         XdropScratch::new(),
@@ -250,28 +251,20 @@ fn avx2_kernels_match_scalar_loops_on_random_problems() {
         };
         let (go, ge, x) = match rng.below(8) {
             0 => (11 * scale, scale, 38 * scale),
-            1 => (11 * scale, scale, 64 * scale + rng.below(5) as i32),
+            1 => (11 * scale, scale, 64 * scale + rng.below(5)),
             2 => (5 * scale, 2 * scale, 33 * scale),
             3 => (5 * scale, 2 * scale, 110 * scale),
             4 => (
-                rng.below(12) as i32 * scale,
-                (1 + rng.below(3) as i32) * scale,
-                (3 + rng.below(150) as i32) * scale,
+                rng.below(12) * scale,
+                (1 + rng.below(3)) * scale,
+                (3 + rng.below(150)) * scale,
             ),
             5 => (9 * scale, scale, 3 * scale),
             // wide bands (more than 256 cells on 16-bit lanes)
-            6 => (
-                rng.below(12) as i32 * scale,
-                scale,
-                (150 + rng.below(450) as i32) * scale,
-            ),
+            6 => (rng.below(12) * scale, scale, (150 + rng.below(450)) * scale),
             // small costs for the 8-bit lanes, gap_extend up to 5 (5 is left to the 128-bit
             // kernels)
-            _ => (
-                rng.below(8) as i32,
-                1 + rng.below(5) as i32,
-                10 + rng.below(80) as i32,
-            ),
+            _ => (rng.below(8), 1 + rng.below(5), 10 + rng.below(80)),
         };
         let len1 = p.q.len();
         if p.s.is_empty() {

@@ -14,69 +14,10 @@
 //! the end).
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-mod temp_support;
-use temp_support::{Finished, TempFile};
-
-fn temp_dir(stem: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before Unix epoch")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "losat_outfmt5_{stem}_{}_{}",
-        std::process::id(),
-        nanos
-    ));
-    fs::create_dir_all(&dir).expect("temp dir");
-    dir
-}
-
-/// The binary with the extra environment variables `env` (NCBI's own `BATCH_SIZE`, for example).
-fn run_with(args: &[&std::ffi::OsStr], env: &[(&str, &str)]) -> Finished<Output, TempFile> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
-            command.env_remove(name);
-        }
-    }
-    // An --all-features binary at 2+ threads keeps this variable (see the other tests).
-    let log = TempFile::keep_on_failure("losat_outfmt5_worker", "worker.log");
-    command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-    command.envs(env.iter().copied());
-    let output = command.args(args).output().expect("run LOSAT");
-    Finished::new(output, log)
-}
-
-fn fasta(path: &Path, records: &[(&[u8], &[u8])]) {
-    let mut text = Vec::new();
-    for (title, sequence) in records {
-        text.extend_from_slice(b">");
-        text.extend_from_slice(title);
-        text.push(b'\n');
-        text.extend_from_slice(sequence);
-        text.push(b'\n');
-    }
-    fs::write(path, text).expect("write FASTA");
-}
-
-/// The refusal of `title` (`a query title`, `a subject title`) by `program`, exit status 1; `case` names the run.
-fn refused(output: &Output, program: &str, title: &str, case: &str) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{case}: {stderr}");
-    assert!(
-        stderr.contains(&format!(
-            "{title} with punctuation that NCBI BLAST+ 2.17.0 crashes on when it makes the definition line is not supported by LOSAT's {program}"
-        )),
-        "{case}: {stderr}"
-    );
-}
-
-/// The title of punctuation that NCBI's `x_CleanAndCompress` reads past the end of.
-const PUNCTUATION: &[u8] = b", ,";
+use crate::support::formats::{fasta_bytes, refused_for_punctuation, run_in, PUNCTUATION};
+use crate::support::{crate_dir, scratch};
 
 /// 300 BLASTN queries of 400 letters from a fixed pseudo-random sequence generator; the titles
 /// are `q<n> plain` except for the one at `bad_title`. Only the last query is `hit`.
@@ -115,7 +56,7 @@ fn many_queries(path: &Path, bad_title: Option<(usize, &[u8])>, hit: &[u8]) {
 /// document is the one of `db.xb.*`.)
 #[test]
 fn a_refusal_in_a_later_batch_comes_after_the_batches_before() {
-    let dir = temp_dir("batches");
+    let dir = scratch("outfmt5_batches");
     let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
     let hit: Vec<u8> = {
         let mut state = 99u32;
@@ -146,9 +87,7 @@ fn a_refusal_in_a_later_batch_comes_after_the_batches_before() {
         if with_out {
             args.extend(["-out", out.to_str().unwrap()]);
         }
-        args.into_iter()
-            .map(std::ffi::OsStr::new)
-            .collect::<Vec<_>>()
+        args
     };
     for batch_size in [Some("2000"), None] {
         for streamed in [true, false] {
@@ -162,8 +101,8 @@ fn a_refusal_in_a_later_batch_comes_after_the_batches_before() {
             for what in ["a query title", "a subject title"] {
                 // The search without the refused title: its whole document.
                 many_queries(&query, None, &hit);
-                fasta(&subject, &[(b"s1 subject", &hit)]);
-                let whole = run_with(&args_of(false), &env);
+                fasta_bytes(&subject, &[(b"s1 subject", &hit)]);
+                let whole = run_in(crate_dir(), &args_of(false), &env);
                 assert_eq!(whole.status.code(), Some(0), "{what}");
                 let hits = whole.stdout.windows(5).filter(|w| *w == b"<Hit>").count();
                 assert_eq!(hits, 1, "{what}: the last query's hit alone");
@@ -173,15 +112,16 @@ fn a_refusal_in_a_later_batch_comes_after_the_batches_before() {
                 if what == "a query title" {
                     many_queries(&query, Some((290, PUNCTUATION)), &hit);
                 } else {
-                    fasta(&subject, &[(PUNCTUATION, &hit)]);
+                    fasta_bytes(&subject, &[(PUNCTUATION, &hit)]);
                 }
                 for with_out in [false, true] {
                     let case = format!(
                         "{what}, BATCH_SIZE {batch_size:?}, streamed {streamed}, -out {with_out}"
                     );
                     fs::remove_file(&out).ok();
-                    let output = run_with(&args_of(with_out), &env);
-                    refused(&output, "BLASTN", what, &case);
+                    let output = run_in(crate_dir(), &args_of(with_out), &env);
+                    // What was written before the refusal is checked below.
+                    refused_for_punctuation(&output, "BLASTN", what, &output.stdout, &case);
                     let what = case;
                     let written = if with_out {
                         assert!(output.stdout.is_empty(), "{what}: output beside -out");
@@ -208,5 +148,4 @@ fn a_refusal_in_a_later_batch_comes_after_the_batches_before() {
             }
         }
     }
-    fs::remove_dir_all(dir).ok();
 }

@@ -8,15 +8,12 @@
 //! search strategy have no such pair: their letters are compared with the FASTA text or with the
 //! direct run.
 
-mod run_local_support;
-mod temp_support;
-
 use std::path::Path;
-use std::process::{Command, Output};
 
 use losat::api::Program;
-use run_local_support::Files;
-use temp_support::{unique_dir, worker_log_if_unset, TempPath};
+
+use crate::support::run_local::{fixture_sequence, Files};
+use crate::support::{scratch, test_file, write_fasta, LosatCommand, Run, TempPath};
 
 const ROWS: &str = "6 length nident positive gaps qstart qend sstart send evalue bitscore slen \
                     qseq sseq btop";
@@ -44,7 +41,7 @@ const FORMATS: [&str; 17] = [
 
 /// The letters of the protein that the subjects are made of.
 fn parent() -> Vec<u8> {
-    let letters = run_local_support::fixture_sequence("SicyWSV.faa");
+    let letters = fixture_sequence("SicyWSV.faa");
     letters[..240].to_vec()
 }
 
@@ -104,49 +101,31 @@ fn subjects() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-fn fasta(records: &[(&str, Vec<u8>)]) -> Vec<u8> {
-    let mut text = Vec::new();
-    for (title, letters) in records {
-        text.extend_from_slice(format!(">{title}\n").as_bytes());
-        for line in letters.chunks(60) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    text
-}
-
 /// A directory with `q.faa` (the parent under the first subject's defline, and with an O) and
 /// `s.faa`, `records`.
 fn inputs(records: &[(&str, Vec<u8>)]) -> TempPath {
-    let dir = unique_dir("losat_subject_letters");
+    let dir = scratch("losat_subject_letters");
     let queries = [
         ("s1 parent", parent()),
         ("q2 with O", with(parent(), [(11, b'O'), (120, b'O')])),
     ];
-    std::fs::write(dir.join("q.faa"), fasta(&queries)).expect("queries");
-    std::fs::write(dir.join("s.faa"), fasta(records)).expect("subjects");
+    write_fasta(dir.join("q.faa"), &queries, 60);
+    write_fasta(dir.join("s.faa"), records, 60);
     dir
 }
 
 /// `losat <args>` run in `dir`.
-fn losat(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
-        .current_dir(dir)
-        .args(args)
-        .env_remove("LOSAT_TIMING")
-        .env_remove("BLASTDB")
-        .env_remove("BATCH_SIZE");
-    let _log = worker_log_if_unset(&mut command, "losat_subject_letters_worker");
-    command.output().expect("run losat")
+fn losat(dir: &Path, args: &[&str]) -> Run {
+    crate::support::losat().current_dir(dir).args(args).run()
 }
 
 /// `losat`, which must succeed.
 fn succeeds(dir: &Path, args: &[&str]) -> Vec<u8> {
-    let output = losat(dir, args);
-    assert!(output.status.success(), "{args:?}: {output:?}");
-    output.stdout
+    crate::support::losat()
+        .current_dir(dir)
+        .args(args)
+        .ok()
+        .stdout
 }
 
 /// Compares the library's reports of `formats` (outfmt 0 among them) in one search with the
@@ -169,12 +148,12 @@ fn same_reports(program: Program, name: &str, dir: &Path, formats: &[&str], opti
                 args.extend(options);
                 args.extend(["-outfmt", outfmt]);
                 let output = losat(dir, &args);
-                assert!(output.status.success(), "{args:?}: {output:?}");
+                assert_eq!(output.code, Some(0), "{args:?}: {output:?}");
                 assert!(!expected.is_empty(), "{args:?}");
                 assert!(output.stdout == *expected, "{args:?}: the reports differ");
-                let shown = String::from_utf8_lossy(&output.stderr);
+                let shown = &output.stderr;
                 if *outfmt == "0" {
-                    assert_eq!(shown, *messages, "{args:?}");
+                    assert_eq!(*shown, *messages, "{args:?}");
                 }
                 for line in shown.lines() {
                     assert!(messages.lines().any(|one| one == line), "{args:?}: {line}");
@@ -239,8 +218,8 @@ fn a_subject_range_past_a_records_end_stops_as_in_the_library() {
     let mut args = vec!["blastp", "-query", "q.faa", "-subject", "s.faa"];
     args.extend(range);
     let output = losat(&dir, &args);
-    assert!(!output.status.success(), "{output:?}");
-    let stderr = String::from_utf8(output.stderr).expect("messages");
+    assert_ne!(output.code, Some(0), "{output:?}");
+    let stderr = output.stderr;
     assert!(error.contains("Invalid from coordinate"), "{error}");
     assert!(stderr.contains("Invalid from coordinate"), "{stderr}");
     assert!(stderr.starts_with(&*String::from_utf8_lossy(&library.diagnostics)));
@@ -302,7 +281,7 @@ fn psiblast_reads_the_coded_letters_in_every_round_and_in_its_pssm() {
     let mut records = subjects();
     records.pop();
     let dir = inputs(&records);
-    std::fs::write(dir.join("q.faa"), fasta(&[("q1", parent())])).expect("the query");
+    write_fasta(dir.join("q.faa"), &[("q1", parent())], 60);
     // The archive of one round: NCBI's fails at round 2 of a subject file.
     let formats = ["0", "11"];
     same_reports(Program::Psiblast, "psiblast", &dir, &formats, &[]);
@@ -374,7 +353,7 @@ const PLACES: &str = "6 sseqid sstart send slen sseq";
 
 #[test]
 fn deltablast_reads_the_coded_letters_in_its_rounds_its_pssm_and_its_archive() {
-    let delta = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/delta");
+    let delta = test_file("db_search/delta");
     let set = std::fs::read_to_string(delta.join("dbs.faa")).expect("the fixture");
     let mut serpins = set.split('>').skip(1).take(2).map(|record| {
         let letters: String = record.lines().skip(1).collect();
@@ -418,11 +397,11 @@ fn deltablast_reads_the_coded_letters_in_its_rounds_its_pssm_and_its_archive() {
     // Other letters at a few places of an aligned subject make another PSSM.
     let mut changed = records.clone();
     changed[0].1[100..106].fill(b'W');
-    std::fs::write(dir.join("s.faa"), fasta(&changed)).expect("the changed subjects");
+    write_fasta(dir.join("s.faa"), &changed, 60);
     let (rows, other_pssm) = two_rounds();
     assert!(rows_show_the_records(&rows, &changed) >= 2);
     assert!(pssm != other_pssm, "the PSSM does not read the subjects");
-    std::fs::write(dir.join("s.faa"), fasta(&records)).expect("the subjects");
+    write_fasta(dir.join("s.faa"), &records, 60);
     let cut = run(&["-subject_loc", "2-300", "-lcase_masking", "-outfmt", PLACES]);
     assert!(rows_show_the_records(&cut, &records) >= 2);
     // The archive's Bioseqs give the formatter the letters.

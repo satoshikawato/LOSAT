@@ -109,8 +109,8 @@ pub(crate) use volume::{
     ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
 };
 pub use volume::{
-    AmbiguityReach, AmbiguityRun, CheckedBlock, NucleotideAmbiguity, RebuildDna, SequenceBlock,
-    Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
+    AmbiguityReach, AmbiguityRun, BasePieces, CheckedBlock, NucleotideAmbiguity, RebuildDna,
+    SequenceBlock, Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
@@ -3369,7 +3369,7 @@ impl SeqDb {
         // `std::sort` of the set's (distinct) members: no two compare equal, so the order is
         // that of the comparison alone.
         let mut paths: Vec<Vec<u8>> = set.into_iter().collect();
-        paths.sort_by(|a, b| Self::compare_volume_names(a, b));
+        paths.sort_by(|a, b| alias::volume_order(a, b));
         paths
     }
 
@@ -3383,32 +3383,10 @@ impl SeqDb {
     /// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbgeneral.hpp:975-979
     /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:76-108
     pub fn compare_volume_paths(a: &Path, b: &Path) -> std::cmp::Ordering {
-        Self::compare_volume_names(
+        alias::volume_order(
             a.as_os_str().as_encoded_bytes(),
             b.as_os_str().as_encoded_bytes(),
         )
-    }
-
-    /// [`SeqDb::compare_volume_paths`] of two paths given as their bytes.
-    pub(crate) fn compare_volume_names(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-        fn base_name(path: &[u8]) -> &[u8] {
-            let separator = |byte: &u8| *byte == b'/' || (cfg!(windows) && *byte == b'\\');
-            let name = match path.iter().rposition(separator) {
-                Some(at) => &path[at + 1..],
-                None => path,
-            };
-            if name.len() > 4 {
-                let (stem, extension) = name.split_at(name.len() - 4);
-                if extension[0] == b'.'
-                    && matches!(extension[1], b'n' | b'p')
-                    && matches!(&extension[2..], b"al" | b"in" | b"db")
-                {
-                    return stem;
-                }
-            }
-            name
-        }
-        base_name(a).cmp(base_name(b)).then_with(|| a.cmp(b))
     }
 
     /// The number of the volume that holds `ordinal` (`CSeqDBVolSet::FindVol`).
@@ -4414,6 +4392,11 @@ impl SeqDb {
     /// The volumes, in the order of their ordinal ids.
     pub fn volumes(&self) -> &[Volume] {
         &self.volumes
+    }
+
+    /// The OIDs of each of [`Self::volumes`].
+    pub(crate) fn volume_ranges(&self) -> &[VolumeRange] {
+        &self.volume_ranges
     }
 
     // No NCBI counterpart: the process's room for the files that a search opens whatever its hits,

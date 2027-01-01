@@ -1,3 +1,5 @@
+<!-- description: LOSAT is an independent Rust reimplementation of 21 local NCBI BLAST+ tools for search, databases, masking, and archives, plus rpsbproc, in one executable. -->
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/losat-logo-white.svg">
   <img src="images/losat-logo.svg" alt="LOSAT" width="420">
@@ -24,7 +26,7 @@ Every search program accepts `-db` and `-query -`; all except `rpsblast` and `rp
 
 ## Where to get it
 
-Install `losat` from [Bioconda](https://anaconda.org/bioconda/losat) (Linux, macOS), [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux, macOS, Windows, WASI), or [crates.io](https://crates.io/crates/losat) via `cargo install --locked losat` ([Installation](installation.md)). The engine also ships as the [`losat` Rust crate](libraries/rust.md), [`pylosat`](https://pypi.org/project/pylosat/) on PyPI ([Python](libraries/python.md)), the repository-built [`losat` npm package](libraries/webassembly.md), and the [LOSAT Web](web.md) browser preview ([Using LOSAT as a library](library.md)).
+Install `losat` from [Bioconda](https://anaconda.org/bioconda/losat) (Linux, macOS), [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux, macOS, Windows, WASI), or [crates.io](https://crates.io/crates/losat) via `cargo install --locked losat` ([Installation](installation.md)). The engine also ships as the [`losat` Rust crate](libraries/rust.md), [`pylosat`](https://pypi.org/project/pylosat/) on PyPI ([Python](libraries/python.md)), the repository-built [`losat` npm package](libraries/webassembly.md), and [LOSAT Web](web.md) in the browser ([Using LOSAT as a library](library.md)).
 
 ## What is not in v0.2.0
 

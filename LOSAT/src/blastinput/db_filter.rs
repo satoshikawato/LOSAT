@@ -144,6 +144,12 @@ pub(crate) fn taxonomy_refusal(path: &[u8], reason: &str) -> anyhow::Error {
     anyhow::anyhow!("{}: {reason}", String::from_utf8_lossy(path))
 }
 
+/// The reads of a run's list in this process (`DbFilterArgs::resolve`), which a test counts in a
+/// child process of its own.
+#[cfg(test)]
+pub(crate) static LIST_READS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Which list option of `DbFilterArgs` wins NCBI's `ExtractAlgorithmOptions` branch chain.
 #[derive(Clone, Copy)]
 enum SelectedList<'a> {
@@ -321,6 +327,8 @@ impl DbFilterArgs {
                 crate::ncbi_app::args::excluded_value("no_taxid_expansion").message(),
             ));
         }
+        #[cfg(test)]
+        LIST_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = SearchPath::from_environment(settings.blastdb.as_deref());
         let (value, is_file, negative) = match selected {
             SelectedList::Gi { value, negative } => {

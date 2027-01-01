@@ -23,6 +23,7 @@ const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
+const SOURCE_ROBOTS = join(REPO_ROOT, 'web', 'app', 'public', 'robots.txt');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const BUNDLE = 'entry/index-B2QqZQDy.js';
@@ -34,7 +35,7 @@ const ENGINE_VERSION = '0.0.0';
 /** The release of the page that a host serves before it has the new one. */
 const OLDER_RELEASE = '01de401de401de40';
 /** What the previous version serves at the paths that every release has. */
-const OLDER_FILES = { '/release.json': JSON.stringify({ format: 1, id: OLDER_RELEASE, files: [] }), '/sw.js': 'self.skipWaiting();\n' };
+const OLDER_FILES = { '/release.json': JSON.stringify({ format: 1, id: OLDER_RELEASE, files: [] }), '/sw.js': 'self.skipWaiting();\n', '/robots.txt': '# Cloudflare alone\n' };
 
 const headersToolPromise = import('../app/build/headers.ts');
 const distToolPromise = import('./check_web_dist.mjs');
@@ -143,6 +144,8 @@ function makeValidDist(baseDir, requiredFiles) {
       writeFileSync(join(distDir, rel), headersBytes);
     } else if (rel === 'index.html') {
       writeFileSync(join(distDir, rel), indexHtml());
+    } else if (rel === 'robots.txt') {
+      writeFileSync(join(distDir, rel), readFileSync(SOURCE_ROBOTS));
     } else if (rel === 'sw.js') {
       writeFileSync(join(distDir, rel), '(function(){self.addEventListener("fetch",()=>{})})();\n');
     } else if (rel !== 'release.json') {
@@ -423,6 +426,12 @@ test('checkWebDist wants /engine/* kept for good, /assets/* for a day to a week,
     rmSync(join(distDir, 'other'), { recursive: true });
     assert.deepEqual(errorsWith(source.replace(', immutable', '')), ['dist/_headers must set an immutable Cache-Control rule on /engine/*']);
 
+    // Without no-transform Cloudflare may put a script into the page.
+    const noTransform = ['dist/_headers must give / a Cache-Control with no-transform: Cloudflare may otherwise put a script into the page'];
+    assert.deepEqual(errorsWith(source.replace(', no-transform', '')), noTransform);
+    const withoutPageRule = source.replace(/^\/\n {2}Cache-Control: [^\n]*\n/m, '');
+    assert.deepEqual(errorsWith(withoutPageRule), noTransform);
+
     // A file of public/ keeps its name when it changes, and so do the release's list and the service worker:
     // a browser that may keep such a file would show the old one.
     for (const rel of ['favicon.svg', 'release.json', 'sw.js']) {
@@ -447,7 +456,7 @@ test('checkWebDist wants /engine/* kept for good, /assets/* for a day to a week,
     assert.ok(twoExtensions.errors.some((e) => e.includes('lets browsers keep assets/notes-handbook.tar.gz, but')));
     rmSync(join(distDir, 'assets', 'notes-handbook.tar.gz'));
 
-    writeFileSync(join(distDir, '_headers'), source.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
+    writeFileSync(join(distDir, '_headers'), withoutPageRule.replace(/^\/\*\n/m, `/*\n${immutable}\n`));
     const everything = checkWebDist(distDir);
     assert.equal(everything.ok, false);
     assert.ok(everything.errors.includes('dist/_headers must not let browsers keep /'));
@@ -878,6 +887,27 @@ test('checkDeployedSite passes against a compliant server (including 304 and noi
   });
 });
 
+test('checkDeployedSite wants the text of robots.txt, whatever Cloudflare puts around it, and no headers', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
+  const cloudflares = '# As a condition of accessing this website, you agree\n';
+  const headers = { 'Cache-Control': undefined };
+  await withMockSite({ changed: { '/robots.txt': { body: `${cloudflares}\n${readFileSync(SOURCE_ROBOTS, 'utf8')}`, headers } } }, async (url) => {
+    assert.deepEqual((await check(url)).errors, []);
+  });
+  await withMockSite({ changed: { '/robots.txt': { body: cloudflares, headers } } }, async (url) => {
+    assertErrors((await check(url)).errors, ['/robots.txt: does not hold the text of web/app/public/robots.txt']);
+  });
+  await withMockSite({ changed: { '/robots.txt': null } }, async (url) => {
+    assertErrors((await check(url)).errors, ['/robots.txt: expected HTTP 200, got 404']);
+  });
+  // The version before, for the first request after a deploy.
+  await withMockSite({ olderFiles: { '/robots.txt': 1 } }, async (url, site) => {
+    assert.deepEqual((await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 })).errors, []);
+    assert.equal(site.plainRequests['/robots.txt'], 2);
+  });
+});
+
 test('checkDeployedSite wants each engine file as built: its module, gzip without Content-Encoding, its type', async () => {
   const { checkDeployedSite } = await deployToolPromise;
   const { REQUIRED_DIST_FILES } = await distToolPromise;
@@ -1246,7 +1276,10 @@ test('checkDeployedSite wants the files that the page names asked for again at e
   for (const path of ['/', '/favicon.svg']) {
     for (const caching of [forGood, week]) {
       await withMockSite({ changed: { [path]: { headers: { 'Cache-Control': caching } } } }, async (url) => {
-        assert.deepEqual((await check(url)).errors, [`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`]);
+        assert.deepEqual((await check(url)).errors, [
+          ...(path === '/' ? [`/: header Cache-Control expected "public, max-age=0, must-revalidate, no-transform", got ${JSON.stringify(caching)}`] : []),
+          `${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`,
+        ]);
       });
     }
   }

@@ -13,11 +13,10 @@
 //! - Approved Exception 1 (`CHUNK_SIZE` 101-150 with default overlap 100 and L >= 101): every
 //!   chunk holds a query, and LOSAT searches each chunk once (exit 0) at 1 and 4 threads.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-mod temp_support;
-use temp_support::{registry_value, NULL_DEVICE, SYSTEM_WIDE_REGISTRY};
+use crate::support::temp::{registry_value, SYSTEM_WIDE_REGISTRY};
+use crate::support::{losat, scratch, test_file, LosatCommand, Run};
 
 // Matches `algorithm::blastn::query_split::{empty_chunk_refusal, negative_split_refusal}`
 // (`algorithm` is `pub(crate)`, so integration tests assert the rendered message directly).
@@ -26,61 +25,18 @@ const NEGATIVE_GAPS: &str =
     "a negative CHUNK_SIZE above a negative OVERLAP_CHUNK_SIZE splits this \
 query batch with NCBI BLAST+'s chunk ranges wrapped, which is not supported by LOSAT's BLASTN";
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "losat-blastn-chunk-stops-{tag}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn manifest_path(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
-}
-
-fn run_blastn(args: &[&str], env: &[(&str, &str)], cwd: Option<&Path>) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
-    cmd.arg("blastn").args(args);
-    cmd.env("LOSAT_BLASTX_WORKER_LOG", NULL_DEVICE);
-    cmd.env_remove("CHUNK_SIZE");
-    cmd.env_remove("OVERLAP_CHUNK_SIZE");
-    cmd.env_remove("BATCH_SIZE");
-    cmd.env_remove("BLAST_USAGE_REPORT");
-    cmd.env_remove("NCBI_CONFIG_PATH");
-    cmd.env_remove("NCBI_DONT_USE_NCBIRC");
-    cmd.env_remove("NCBI_DONT_USE_LOCAL_CONFIG");
-    cmd.env_remove("WINDOW_MASKER_PATH");
-    cmd.env_remove("NCBI_CONFIG__WINDOW_MASKER__WINDOW_MASKER_PATH");
-    cmd.env_remove("LOSAT_X_RPTSTREAM");
-    cmd.env_remove("LOSAT_X_STATS");
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
+fn run_blastn(args: &[&str], env: &[(&str, &str)], cwd: Option<&Path>) -> Run {
+    let mut cmd = losat();
+    cmd.arg("blastn").args(args).vars(env);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    cmd.output().expect("run losat blastn")
+    cmd.run()
 }
 
 /// Checks that `LOSAT_X_RPTSTREAM=0` and `=1` produce identical exit status, stdout, and stderr,
 /// and returns the off-path output.
-fn run_both_streams(args: &[&str], env: &[(&str, &str)]) -> Output {
+fn run_both_streams(args: &[&str], env: &[(&str, &str)]) -> Run {
     let mut off_env = env.to_vec();
     off_env.push(("LOSAT_X_RPTSTREAM", "0"));
     let off = run_blastn(args, &off_env, None);
@@ -90,8 +46,7 @@ fn run_both_streams(args: &[&str], env: &[(&str, &str)]) -> Output {
     let on = run_blastn(args, &on_env, None);
 
     assert_eq!(
-        off.status.code(),
-        on.status.code(),
+        off.code, on.code,
         "stream exit mismatch for args={args:?} env={env:?}"
     );
     assert_eq!(
@@ -107,13 +62,13 @@ fn run_both_streams(args: &[&str], env: &[(&str, &str)]) -> Output {
 
 #[test]
 fn empty_chunk_refusal_matches_across_formats_streams_and_threads() {
-    let db = manifest_path("tests/db_search/taxfilter/tfn");
-    let subj = manifest_path("tests/db_search/taxfilter/tfn.fna");
-    let q_first = manifest_path("tests/fasta/xchunk/q_first.fna");
-    let q_under1 = manifest_path("tests/fasta/xchunk/q_under1.fna");
-    let q_under = manifest_path("tests/fasta/xchunk/q_under.fna");
-    let q_neg_empty = manifest_path("tests/fasta/xchunk/q_neg_empty.fna");
-    let q_neg201 = manifest_path("tests/fasta/xchunk/q_neg201.fna");
+    let db = test_file("db_search/taxfilter/tfn");
+    let subj = test_file("db_search/taxfilter/tfn.fna");
+    let q_first = test_file("fasta/xchunk/q_first.fna");
+    let q_under1 = test_file("fasta/xchunk/q_under1.fna");
+    let q_under = test_file("fasta/xchunk/q_under.fna");
+    let q_neg_empty = test_file("fasta/xchunk/q_neg_empty.fna");
+    let q_neg201 = test_file("fasta/xchunk/q_neg201.fna");
     let db_s = db.to_str().unwrap();
     let subj_s = subj.to_str().unwrap();
     let q_first_s = q_first.to_str().unwrap();
@@ -151,8 +106,8 @@ fn empty_chunk_refusal_matches_across_formats_streams_and_threads() {
                 ],
                 &[("CHUNK_SIZE", "140")],
             );
-            assert_eq!(out1.status.code(), Some(1), "{flag} outfmt={outfmt}");
-            let err = String::from_utf8_lossy(&out1.stderr);
+            assert_eq!(out1.code, Some(1), "{flag} outfmt={outfmt}");
+            let err = &out1.stderr;
             assert!(
                 err.contains(EMPTY_CHUNK),
                 "{flag} outfmt={outfmt} stderr={err}"
@@ -182,7 +137,7 @@ fn empty_chunk_refusal_matches_across_formats_streams_and_threads() {
                 &[("CHUNK_SIZE", "140")],
                 None,
             );
-            assert_eq!(out1.status.code(), out4.status.code());
+            assert_eq!(out1.code, out4.code);
             assert_eq!(out1.stdout, out4.stdout, "{flag} outfmt={outfmt} t1 vs t4");
             assert_eq!(out1.stderr, out4.stderr, "{flag} outfmt={outfmt} t1 vs t4");
         }
@@ -222,8 +177,8 @@ fn empty_chunk_refusal_matches_across_formats_streams_and_threads() {
                 ],
                 env,
             );
-            assert_eq!(out.status.code(), Some(1), "{label} outfmt={outfmt}");
-            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.code, Some(1), "{label} outfmt={outfmt}");
+            let err = &out.stderr;
             assert!(
                 err.contains(EMPTY_CHUNK),
                 "{label} outfmt={outfmt} stderr={err}"
@@ -240,7 +195,7 @@ fn empty_chunk_refusal_matches_across_formats_streams_and_threads() {
                     &[],
                     None,
                 );
-                assert_eq!(first_only.status.code(), Some(0));
+                assert_eq!(first_only.code, Some(0));
                 assert_eq!(
                     out.stdout, first_only.stdout,
                     "{label} outfmt={outfmt} batch 1 prefix"
@@ -263,14 +218,14 @@ fn empty_chunk_refusal_matches_across_formats_streams_and_threads() {
             ],
             &[("BATCH_SIZE", "1"), ("CHUNK_SIZE", "140")],
         );
-        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(out.code, Some(1));
         assert_eq!(out.stdout.len(), expected_len, "subject b2 outfmt={outfmt}");
     }
 
     // File sink (-out file) on batch 1 writes the same prolog bytes as stdout.
-    let dir = TempDir::new("filesink");
+    let dir = scratch("losat-blastn-chunk-stops-filesink");
     for outfmt in ["0", "15", "16", "20"] {
-        let out_file = dir.path(&format!("b1.{outfmt}.out"));
+        let out_file = dir.join(format!("b1.{outfmt}.out"));
         let stdout_run = run_blastn(
             &[
                 "-task", "blastn", "-db", db_s, "-query", q_under1_s, "-outfmt", outfmt,
@@ -294,7 +249,7 @@ fn empty_chunk_refusal_matches_across_formats_streams_and_threads() {
             &[("CHUNK_SIZE", "140")],
             None,
         );
-        assert_eq!(file_run.status.code(), Some(1));
+        assert_eq!(file_run.code, Some(1));
         assert!(file_run.stdout.is_empty());
         assert_eq!(
             std::fs::read(&out_file).unwrap(),
@@ -306,11 +261,11 @@ fn empty_chunk_refusal_matches_across_formats_streams_and_threads() {
 
 #[test]
 fn resplit_exception_one_boundary_and_negative_gaps_match_across_tasks() {
-    let db = manifest_path("tests/db_search/taxfilter/tfn");
-    let q_l100 = manifest_path("tests/fasta/xchunk/q_l100.fna");
-    let q_l101 = manifest_path("tests/fasta/xchunk/q_l101.fna");
-    let q_neg_gap = manifest_path("tests/fasta/xchunk/q_neg_gap.fna");
-    let q_first = manifest_path("tests/fasta/xchunk/q_first.fna");
+    let db = test_file("db_search/taxfilter/tfn");
+    let q_l100 = test_file("fasta/xchunk/q_l100.fna");
+    let q_l101 = test_file("fasta/xchunk/q_l101.fna");
+    let q_neg_gap = test_file("fasta/xchunk/q_neg_gap.fna");
+    let q_first = test_file("fasta/xchunk/q_first.fna");
     let db_s = db.to_str().unwrap();
     let q_l100_s = q_l100.to_str().unwrap();
     let q_l101_s = q_l101.to_str().unwrap();
@@ -326,8 +281,8 @@ fn resplit_exception_one_boundary_and_negative_gaps_match_across_tasks() {
             ],
             &[("BATCH_SIZE", "1"), ("CHUNK_SIZE", "150")],
         );
-        assert_eq!(stop.status.code(), Some(1), "task={task} L=100");
-        assert!(String::from_utf8_lossy(&stop.stderr).contains(EMPTY_CHUNK));
+        assert_eq!(stop.code, Some(1), "task={task} L=100");
+        assert!(stop.stderr.contains(EMPTY_CHUNK));
 
         let ok1 = run_both_streams(
             &[
@@ -344,7 +299,7 @@ fn resplit_exception_one_boundary_and_negative_gaps_match_across_tasks() {
             ],
             &[("BATCH_SIZE", "1"), ("CHUNK_SIZE", "150")],
         );
-        assert_eq!(ok1.status.code(), Some(0), "task={task} L=101");
+        assert_eq!(ok1.code, Some(0), "task={task} L=101");
         let ok4 = run_blastn(
             &[
                 "-task",
@@ -381,8 +336,8 @@ fn resplit_exception_one_boundary_and_negative_gaps_match_across_tasks() {
                 ("OVERLAP_CHUNK_SIZE", "-200"),
             ],
         );
-        assert_eq!(gap.status.code(), Some(1), "task={task} neg_gap");
-        assert!(String::from_utf8_lossy(&gap.stderr).contains(NEGATIVE_GAPS));
+        assert_eq!(gap.code, Some(1), "task={task} neg_gap");
+        assert!(gap.stderr.contains(NEGATIVE_GAPS));
         let anchor = run_blastn(
             &[
                 "-task", task, "-db", db_s, "-query", q_first_s, "-outfmt", "6",
@@ -407,16 +362,16 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     //   a 3rd time.
     // The registry names the counts directory with its escapes (`registry_value`: a Windows path's
     // `\` doubled), or the counts file is not found there and batch 1 stops with exit status 3.
-    let dir = TempDir::new("wm");
-    let db = manifest_path("tests/db_search/taxfilter/tfn");
-    let q_under1 = manifest_path("tests/fasta/xchunk/q_under1.fna");
-    let q_neg_gap1 = manifest_path("tests/fasta/xchunk/q_neg_gap1.fna");
-    let counts_src = manifest_path("tests/windowmasker/counts/u4.obinary");
-    let wm_dir = dir.path("wm");
+    let dir = scratch("losat-blastn-chunk-stops-wm");
+    let db = test_file("db_search/taxfilter/tfn");
+    let q_under1 = test_file("fasta/xchunk/q_under1.fna");
+    let q_neg_gap1 = test_file("fasta/xchunk/q_neg_gap1.fna");
+    let counts_src = test_file("windowmasker/counts/u4.obinary");
+    let wm_dir = dir.join("wm");
     std::fs::create_dir_all(wm_dir.join("9606")).unwrap();
     std::fs::copy(&counts_src, wm_dir.join("9606/wmasker.obinary")).unwrap();
     std::fs::write(
-        dir.path(SYSTEM_WIDE_REGISTRY),
+        dir.join(SYSTEM_WIDE_REGISTRY),
         format!(
             "[WINDOW_MASKER]\nWINDOW_MASKER_PATH = {}\nmalformed line without equals\n",
             registry_value(&wm_dir)
@@ -428,11 +383,7 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     let syntax_error = losat::wording::losat_text(
         "CNcbiRegistry: Syntax error in system-wide configuration file: ",
     );
-    let count_posts = |stderr: &[u8]| -> usize {
-        String::from_utf8_lossy(stderr)
-            .matches(&*syntax_error)
-            .count()
-    };
+    let count_posts = |stderr: &str| -> usize { stderr.matches(&*syntax_error).count() };
 
     let empty = run_blastn(
         &[
@@ -448,10 +399,10 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
             "7",
         ],
         &[("CHUNK_SIZE", "140")],
-        Some(&dir.0),
+        Some(&dir),
     );
-    assert_eq!(empty.status.code(), Some(1));
-    let empty_err = String::from_utf8_lossy(&empty.stderr);
+    assert_eq!(empty.code, Some(1));
+    let empty_err = &empty.stderr;
     assert!(empty_err.contains(EMPTY_CHUNK), "{empty_err}");
     assert_eq!(
         count_posts(&empty.stderr),
@@ -473,10 +424,10 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
             "7",
         ],
         &[("CHUNK_SIZE", "-100"), ("OVERLAP_CHUNK_SIZE", "-200")],
-        Some(&dir.0),
+        Some(&dir),
     );
-    assert_eq!(gap.status.code(), Some(1));
-    let gap_err = String::from_utf8_lossy(&gap.stderr);
+    assert_eq!(gap.code, Some(1));
+    let gap_err = &gap.stderr;
     assert!(gap_err.contains(NEGATIVE_GAPS), "{gap_err}");
     assert_eq!(
         count_posts(&gap.stderr),
@@ -490,9 +441,9 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     //   `BLAST_USAGE_REPORT=false`);
     // - on `avg2p32` (average subject length check is reached only after context check), both
     //   chunks are masked and skipped, and traceback setup fails with `Traceback failed` (4 posts).
-    let q_gapvalid = manifest_path("tests/fasta/xchunk/q_gapvalid.fna");
-    let db_enf = manifest_path("tests/db_search/aliaskeys/e_nF");
-    let db_avg = manifest_path("tests/db_search/dbcounts/avg2p32");
+    let q_gapvalid = test_file("fasta/xchunk/q_gapvalid.fna");
+    let db_enf = test_file("db_search/aliaskeys/e_nF");
+    let db_avg = test_file("db_search/dbcounts/avg2p32");
 
     let gv_enf = run_blastn(
         &[
@@ -508,10 +459,10 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
             "7",
         ],
         &[("CHUNK_SIZE", "-100"), ("OVERLAP_CHUNK_SIZE", "-200")],
-        Some(&dir.0),
+        Some(&dir),
     );
-    assert_eq!(gv_enf.status.code(), Some(3));
-    let gv_enf_err = String::from_utf8_lossy(&gv_enf.stderr);
+    assert_eq!(gv_enf.code, Some(3));
+    let gv_enf_err = &gv_enf.stderr;
     assert!(
         gv_enf_err.contains("Database memory map file error"),
         "{gv_enf_err}"
@@ -536,10 +487,10 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
             "7",
         ],
         &[("CHUNK_SIZE", "-100"), ("OVERLAP_CHUNK_SIZE", "-200")],
-        Some(&dir.0),
+        Some(&dir),
     );
-    assert_eq!(gv_avg.status.code(), Some(3));
-    let gv_avg_err = String::from_utf8_lossy(&gv_avg.stderr);
+    assert_eq!(gv_avg.code, Some(3));
+    let gv_avg_err = &gv_avg.stderr;
     assert!(gv_avg_err.contains("Traceback failed"), "{gv_avg_err}");
     assert_eq!(
         count_posts(&gv_avg.stderr),
@@ -551,8 +502,8 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     // OVERLAP_CHUNK_SIZE=10`): chunk 0 loads the registry as NCBI does, so it posts 3 times
     // before NCBI's error on `avg2p32`, `nonsq`, and `e_nF`; on `tfn` NCBI searches both records
     // (two reports of 4 hits, exit 0) and posts 4 times (NCBI BLAST+ 2.17.0, 2026-11-30).
-    let q_dup300 = manifest_path("tests/fasta/xchunk/q_dup300.fna");
-    let db_nonsq = manifest_path("tests/db_search/arch_tbn_snucl_nonsq");
+    let q_dup300 = test_file("fasta/xchunk/q_dup300.fna");
+    let db_nonsq = test_file("db_search/arch_tbn_snucl_nonsq");
     for (tag, db_path, expected_rc, expected_err, expected_posts, expected_reports) in [
         (
             "avg2p32",
@@ -588,14 +539,10 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
                 "7",
             ],
             &[("CHUNK_SIZE", "150"), ("OVERLAP_CHUNK_SIZE", "10")],
-            Some(&dir.0),
+            Some(&dir),
         );
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(
-            out.status.code(),
-            Some(expected_rc),
-            "dup300 {tag}: {stderr}"
-        );
+        let stderr = &out.stderr;
+        assert_eq!(out.code, Some(expected_rc), "dup300 {tag}: {stderr}");
         assert!(stderr.contains(expected_err), "dup300 {tag}: {stderr}");
         assert_eq!(
             count_posts(&out.stderr),

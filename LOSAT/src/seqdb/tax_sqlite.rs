@@ -19,7 +19,9 @@
 //! its cells and free bytes, and hold integer entries in ascending order, between the entries of its
 //! parent page that enclose it. The first query also counts the pages of the two trees, by their
 //! interior pages (0.4 % of NCBI's file): a wrong page number may lead to a sound page that holds a
-//! part of the index only. A value changed to another that fits its place does not show.
+//! part of the index only. What does not show is a value changed to another that fits its place, an
+//! index that is sound but does not hold the table's rows and, in a file that SQLite has changed, a
+//! page number that leads to an old copy on a free page.
 
 use rustc_hash::FxHashSet;
 use std::cell::{Cell, RefCell};
@@ -184,8 +186,9 @@ fn varint(n: usize) -> Vec<u8> {
 }
 
 /// The root page of the `sqlite_master` row in `cell`, where the row is the given one: rowid, then
-/// the record `(type, name, tbl_name, rootpage, sql)`.
-fn root_page(cell: &[u8], rowid: u8, kind: &str, name: &str, sql: &str) -> Option<u32> {
+/// the record `(type, name, tbl_name, rootpage, sql)`. The rowid, one byte up to 127, may be any: it
+/// tells how many tables and indexes were made before, also those dropped since.
+fn root_page(cell: &[u8], kind: &str, name: &str, sql: &str) -> Option<u32> {
     // The serial type of an integer of 1 to 4 bytes is its length; of a text, 13 + 2 * length.
     (1..=4).find_map(|width: usize| {
         let texts = [kind, name, "TaxidInfo"];
@@ -197,12 +200,13 @@ fn root_page(cell: &[u8], rowid: u8, kind: &str, name: &str, sql: &str) -> Optio
         types.extend(varint(13 + 2 * sql.len()));
         let texts = texts.concat();
         let header = 1 + types.len();
-        let mut start = varint(header + texts.len() + width + sql.len());
-        start.extend([rowid, header as u8]);
+        let size = varint(header + texts.len() + width + sql.len());
+        let (rowid, record) = cell.strip_prefix(&size[..])?.split_first()?;
+        let mut start = vec![header as u8];
         start.extend(types);
         start.extend(texts.bytes());
-        let (root, rest) = cell.strip_prefix(&start[..])?.split_at_checked(width)?;
-        rest.starts_with(sql.as_bytes()).then(|| be_uint(root))
+        let (root, rest) = record.strip_prefix(&start[..])?.split_at_checked(width)?;
+        (*rowid < 0x80 && rest.starts_with(sql.as_bytes())).then(|| be_uint(root))
     })
 }
 
@@ -321,10 +325,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
         let cell = |at: usize| page.get(be_uint(&page[at..at + 2]) as usize..);
         let table_root = cell(108)
-            .and_then(|cell| root_page(cell, 1, "table", "TaxidInfo", TABLE_SQL))
+            .and_then(|cell| root_page(cell, "table", "TaxidInfo", TABLE_SQL))
             .ok_or_else(refused)?;
         let index_root = cell(110)
-            .and_then(|cell| root_page(cell, 2, "index", "TaxidInfoCompositeIdx_parent", INDEX_SQL))
+            .and_then(|cell| root_page(cell, "index", "TaxidInfoCompositeIdx_parent", INDEX_SQL))
             .ok_or_else(refused)?;
         Ok(TaxonomySqlite {
             src,

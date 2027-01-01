@@ -1,5 +1,6 @@
 use super::*;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
+use crate::utils::random_tests::Random;
 
 fn fasta_sequence_by_id(contents: &str, wanted_id: &str) -> Vec<u8> {
     let mut current_id = None;
@@ -30,13 +31,8 @@ fn fasta_sequence_by_id(contents: &str, wanted_id: &str) -> Vec<u8> {
 // The test masks random sequences with both implementations and compares the intervals.
 #[test]
 fn x_fast_seg_matches_reference_on_random_sequences() {
-    let mut state = 0x243F_6A88_85A3_08D3u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x243F_6A88_85A3_08D3);
+    let mut next = move || random.next();
     let valid: Vec<u8> = (0u8..28)
         .filter(|&c| c == 1 || (3..=20).contains(&c) || c == 22)
         .collect();
@@ -119,13 +115,8 @@ fn x_fast_seg_matches_reference_on_random_sequences() {
 // window's intervals must equal the reference SEG's.
 #[test]
 fn x_trim_memo_on_overlapping_windows_matches_reference() {
-    let mut state = 0x1357_9BDF_2468_ACE0u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x1357_9BDF_2468_ACE0);
+    let mut next = move || random.next();
     let valid: Vec<u8> = (0u8..28)
         .filter(|&c| c == 1 || (3..=20).contains(&c) || c == 22)
         .collect();

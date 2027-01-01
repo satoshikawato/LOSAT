@@ -10,6 +10,9 @@
 
 use losat::api::{run, run_collect, validate, FastaRecord, Inputs, Program};
 
+use crate::support::reports::this_test;
+use crate::support::scratch;
+
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROTEIN: &[u8] = b"MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
 
@@ -79,25 +82,16 @@ const HTML_POSTS_CHILD: &str = "LOSAT_TEST_HTML_POSTS_CHILD";
 // gets (the tests do not change their own).
 #[test]
 fn html_posts_reach_the_diagnostics() {
-    let directory = std::env::temp_dir().join(format!("losat-html-posts-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = scratch("html-posts");
     std::fs::write(
         directory.join(".ncbirc"),
         b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n",
     )
     .unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "library_html_posts::html_posts_child",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
+    let output = this_test("library_html_posts::html_posts_child", &directory)
         .env(HTML_POSTS_CHILD, "1")
         .env_remove("FMTCFG")
         .env_remove("NCBI")
-        .current_dir(&directory)
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -110,7 +104,6 @@ fn html_posts_reach_the_diagnostics() {
     // Nothing of the posts went to the process's standard error.
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("PROTOCOL"), "{stderr}");
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// The child of `html_posts_reach_the_diagnostics`: without `HTML_POSTS_CHILD` it does nothing.
@@ -217,7 +210,7 @@ const LATER_FORMATS_CHILD: &str = "LOSAT_TEST_HTML_LATER_FORMATS_CHILD";
 // The child process gets the environment (the tests do not change their own).
 #[test]
 fn later_formats_post_as_their_runs_alone() {
-    let directory = std::env::temp_dir().join(format!("losat-html-later-{}", std::process::id()));
+    let directory = scratch("html-later");
     let run_directory = directory.join("run");
     std::fs::create_dir_all(&run_directory).unwrap();
     let registry = directory.join("fmt.rc");
@@ -226,18 +219,10 @@ fn later_formats_post_as_their_runs_alone() {
         b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n",
     )
     .unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "library_html_posts::later_formats_child",
-            "--exact",
-            "--nocapture",
-            "--test-threads",
-            "1",
-        ])
+    let output = this_test("library_html_posts::later_formats_child", &run_directory)
         .env(LATER_FORMATS_CHILD, "1")
         .env("FMTCFG", &registry)
         .env_remove("NCBI")
-        .current_dir(&run_directory)
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -247,7 +232,6 @@ fn later_formats_post_as_their_runs_alone() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(stdout.contains("later formats checked"), "{stdout}");
-    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 /// The child of `later_formats_post_as_their_runs_alone`: without `LATER_FORMATS_CHILD` it does

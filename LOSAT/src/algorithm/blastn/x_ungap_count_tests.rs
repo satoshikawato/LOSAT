@@ -468,6 +468,34 @@ fn an_ungapped_score_past_int4_is_the_mark() {
     }
 }
 
+/// A walk past the query's sentinels can wrap to the mark's value: a long hit keeps the mark only where
+/// its letters' own score is past `Int4`.
+#[test]
+fn a_wrapped_score_of_a_long_hit_is_not_the_mark() {
+    use crate::algorithm::blastn::alignment::build_blastna_matrix;
+    use crate::core::score_limit::past_limit;
+    let length = 2 * INT4_LETTERS;
+    let packed = vec![0u8; length.div_ceil(4)];
+    // All A, or a half of C, against A.
+    let (same, mut half) = (vec![0u8; length], vec![0u8; length]);
+    half[..length / 2].fill(1);
+    for (reward, query, marked) in [
+        (1, &same, false),
+        (32_766, &half, false),
+        (32_766, &same, true),
+    ] {
+        let matrix = build_blastna_matrix(reward, -reward);
+        let hit = UngappedData {
+            q_start: 0,
+            s_start: 0,
+            length,
+            score: i32::MAX,
+        };
+        let scored = with_exact_score(hit, || (&query[..], &packed[..], &matrix));
+        assert_eq!(past_limit(scored.score), marked, "{reward}");
+    }
+}
+
 /// `SeedBound::below_cutoff` as one statement of its conditions and its sums, apart from the
 /// steps the scan takes them in (`thresholds`, `flanks`, `reach`, `reject`).
 #[allow(clippy::too_many_arguments)]

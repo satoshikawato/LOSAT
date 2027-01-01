@@ -267,14 +267,16 @@ pub(crate) fn with_exact_score<'a>(
 }
 
 /// The score of a hit whose walk could have wrapped, formed again in 64 bits: the mark of a score
-/// past `Int4`, else the walk's own (a walk past the query's sentinels keeps its wrapped sums).
+/// past `Int4`, else the walk's own (a walk past the query's sentinels keeps its wrapped sums), held
+/// below the mark, which a wrapped sum can equal: the re-evaluation scores such a hit again.
 #[cold]
 #[inline(never)]
 fn exact_score<'a>(hit: UngappedData, letters: impl FnOnce() -> HitLetters<'a>) -> i32 {
     let (q_seq, s_seq_packed, matrix) = letters();
+    let walked = hit.score.min(i32::MAX - 1);
     // (a match, `matrix[0]`, has the largest score)
     if hit.length as i64 * i64::from(matrix[0]) <= i64::from(i32::MAX) {
-        return hit.score;
+        return walked;
     }
     let exact: i64 = (0..hit.length)
         .map(|i| {
@@ -287,7 +289,7 @@ fn exact_score<'a>(hit: UngappedData, letters: impl FnOnce() -> HitLetters<'a>) 
     if past_limit(score) {
         score
     } else {
-        hit.score
+        walked
     }
 }
 

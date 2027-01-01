@@ -283,8 +283,8 @@ impl XPairLutQuery {
     // place. The neighbour lists come from a memo of TBLASTX's builds (`x_with_tbx_memo`).
     /// The lookup table of one group: the table `build_groups` filters out of the full table for
     /// the group whose lookup locations are `locations` (module comment).
-    /// The backbone and the overflow array are carved from `regions`, the regions of the batch's
-    /// tables (`utils/x_regions.rs`). The build's temporaries (`counts`, `slot`, `next`: 446 KiB
+    /// The backbone, the overflow array and the cell map (`XCellIndex`) are carved from `regions`,
+    /// the regions of the batch's tables (`utils/x_regions.rs`). The build's temporaries (`counts`, `slot`, `next`: 446 KiB
     /// at `-word_size 3`, 334 KiB without `slot`) are carved from regions of the build itself,
     /// freed when it ends. All are carved zeroed, so only the cells the passes write are touched,
     /// as with `vec![0; n]`. As heap vectors they stayed in the pool threads' arenas below the

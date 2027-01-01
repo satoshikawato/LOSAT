@@ -19,7 +19,8 @@
 //! mechanism of #1228, whose pinning blocks were the presence bytes).
 //!
 //! So the direct builders (`XPairLutQuery::x_build_group`, `x_build_tables_wide`) carve each
-//! table's backbone and overflow array at its exact size from the batch's `XRegions`. On 64-bit
+//! table's backbone and overflow array at its exact size from the batch's `XRegions`, and so does
+//! the cell map of a compacted one (`tblastx/x_scan_bf.rs` `XCellIndex`). On 64-bit
 //! glibc a region takes at least `x_mapped::X_MAPPED_BYTES` (`x_unthresholded_capacity`): glibc
 //! maps it, its allocation and its free leave the mmap threshold as it is, and only the pages
 //! written are resident. A region is allocated zeroed (`calloc`, which writes nothing in a fresh

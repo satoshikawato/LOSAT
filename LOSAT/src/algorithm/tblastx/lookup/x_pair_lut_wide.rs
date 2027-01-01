@@ -80,7 +80,7 @@
 //! stripe and the counts of step 3 are the build's own, each at its own size, freed when its tables
 //! are written (with the pool, as soon as they are used). Every free is the build's, on the thread
 //! that runs it.
-//! The group tables' backbones and overflow arrays are carved from the batch's regions
+//! The group tables' backbones, overflow arrays and cell maps are carved from the batch's regions
 //! (`utils/x_regions.rs`); a full table's are, with the pool, vectors mapped from `X_MAPPED_FROM`
 //! bytes, and a dropped full table of BLASTX or BLASTP gives them to the next build
 //! (`X_WIDE_BLOCKS`).

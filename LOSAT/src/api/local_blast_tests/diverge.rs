@@ -574,23 +574,22 @@ fn two_sequences_whose_ids_match_are_two_hits() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// A format that fails alone on its subject ids is read by no other (review RV-L2K3TX B1): the
-// formatters do not find the sequence gim|456 of `tests/db_search/ids/psr_gimn`, so LOSAT refuses
-// a table that prints its subject id (rows db.id.psr.gim.bnm6.reject and .bnm6q): outfmt
-// "6 qseqid sseqid evalue" refuses alone, "6 qseqid evalue" writes alone, and in one call each does
-// as alone, in both orders (the kept test of 497f096fa9, branch -2lk, whose pdb|1ABC| of
-// `tests/db_search/kb12i/pn4` LOSAT writes since #2239).
+// A format that fails alone on its subject ids is read by no other (review RV-L2K3TX B1): a hit in
+// `tests/db_search/idlist/pn` has a definition line without a Seq-id, so LOSAT refuses a table that
+// prints `sallacc` (row db.il.bn.pn.q1.rej.6): outfmt "6 qseqid sallacc" refuses alone, "6 qseqid
+// evalue" writes alone, and in one call each does as alone, in both orders (the kept test of
+// 497f096fa9, branch -2lk).
 #[test]
 fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3() {
     let argv = [
         "losat",
         "blastn",
         "-db",
-        "tests/db_search/ids/psr_gimn",
+        "tests/db_search/idlist/pn",
         "-query",
-        "tests/db_search/ids/psr_qm.fna",
+        "tests/db_search/idlist/lnq1.fna",
     ];
-    let (reads, plain) = ("6 qseqid sseqid evalue", "6 qseqid evalue");
+    let (reads, plain) = ("6 qseqid sallacc", "6 qseqid evalue");
     let each = alone(&argv, &[reads, plain]);
     assert!(each[0].0.is_err(), "{reads} refuses alone");
     assert!(each[1].0.is_ok(), "{plain} writes alone");

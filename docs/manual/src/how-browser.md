@@ -39,7 +39,7 @@ Results stay on your disk in private browser storage (or in tab memory, up to 51
 
 ## Searching large databases
 
-Keep your BLAST database on your computer and pick it with **Choose folder…** or **Choose files…**. A browser tab allows at most 4 GiB of memory for a search, yet many databases are larger. LOSAT Web does not load the whole database into memory: your files stay on disk, and LOSAT reads pieces of up to 1 MiB (or one longer sequence whole), just as the `losat` command does.
+Keep your BLAST database on your computer and pick it with **Choose folder…** or **Choose files…**. A browser tab allows at most 4 GiB of memory for a search, yet many databases are larger. LOSAT Web does not need the whole database in memory: your files stay on disk, and the search takes pieces of up to 1 MiB (or one longer sequence whole), just as the `losat` command does. The browser keeps what was read while there is room, at most 1 GiB besides the search's 4 GiB, so a smaller database that many queries go through may stay in memory whole.
 
 <img src="images/browser-database-pieces.svg" alt="Left, command-line BLAST+ searching a 27-GB database: the operating system keeps database files in memory as they are read, peaking at 25 GiB, well above the 4 GiB a browser tab allows. Right, a development version of LOSAT in Chromium: the 27-GB database stays on disk, pieces of up to 1 MiB or one longer sequence are read in, and the search peaks at 292 MiB inside the 4-GiB limit, while the whole browser peaks at 5.0 GiB." width="100%">
 

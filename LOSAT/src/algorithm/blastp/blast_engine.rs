@@ -12945,16 +12945,20 @@ fn blastp_matrix_compressed_lookup(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2803 (cited at
 // `x_context_karlin` in lookup/backbone.rs)
-/// EXPERIMENT (LOSAT_X_BPQBLOCK): the contexts of the search of all queries whose preliminary stage
-/// runs in blocks (`run_call`'s `x_blocks`), as each table's builder prepares them
-/// (`prepare_matrix_lookup_query_for_word_size` of the search's matrix and word size; their Karlin
-/// blocks on the pool's threads), and an empty table: each block builds its own (unit test
-/// `x_blocks_contexts_are_the_builders_contexts`).
+/// The contexts of a call that scans with another table than its own, as each table's builder
+/// prepares them (`prepare_matrix_lookup_query_for_word_size` of the search's matrix and word size;
+/// their Karlin blocks on the pool's threads), and an empty table: rpsblast's (its letters and
+/// `kbp_std`, the composition with the matrix, and validity: the search scans with the database's
+/// prebuilt table), and EXPERIMENT (LOSAT_X_BPQBLOCK) those of the search of all queries whose
+/// preliminary stage runs in blocks (`run_call`'s `x_blocks`), each of which builds its own (unit
+/// test `x_blocks_contexts_are_the_builders_contexts`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2746-2748
 fn x_blocks_contexts(
     args: &ResolvedBlastpArgs,
     query_frames: &[Vec<QueryFrame>],
     pool: &crate::utils::threading::SearchPool<'_>,
-) -> (BlastpRuntimeLookup, Vec<QueryContext>) {
+) -> Result<(BlastpRuntimeLookup, Vec<QueryContext>)> {
     let (_, _, contexts) =
         crate::algorithm::tblastx::lookup::prepare_matrix_lookup_query_for_word_size(
             query_frames,
@@ -12963,13 +12967,14 @@ fn x_blocks_contexts(
             args.scoring.matrix,
             Some(pool),
         );
-    (empty_aa_lookup(args.word_size), contexts)
+    pool.stop().check()?;
+    Ok((empty_aa_lookup(args.word_size), contexts))
 }
 
 // No NCBI counterpart: a table that no scan reads; it changes no value NCBI computes.
 /// An empty table of exact blastp's words of `word_size`, for a call that scans with another
-/// table: rpsblast's of the database (`rps_hooks::rps_contexts`), or each block's of the
-/// preliminary stage in blocks (`x_blocks_contexts`).
+/// table: rpsblast's of the database, or each block's of the preliminary stage in blocks
+/// (`x_blocks_contexts`).
 fn empty_aa_lookup(word_size: usize) -> BlastpRuntimeLookup {
     BlastpRuntimeLookup::Aa(crate::algorithm::tblastx::lookup::BlastAaLookupTable {
         backbone: Vec::new().into(),

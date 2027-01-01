@@ -33,6 +33,7 @@ use crate::blastinput::ncbi_environment::MatrixSearch;
 use crate::config::ProteinScoringSpec;
 use crate::seqdb::{DbStatistics, SeqDb, Volume};
 use crate::utils::files_read::Stamp;
+use crate::utils::stop::Stop;
 
 /// The volumes of a profile database in the order of their search.
 pub(crate) struct RpsVolumeSet<'a> {
@@ -1468,6 +1469,10 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 /// after the reports of the batches before it and the searches of the batch in every volume,
 /// whose own errors come first (rpsblast and rpstblastn alike).
 ///
+/// Once the caller asked to `stop`, the lists of the queries left are dropped (a look before each
+/// query's: a merge moves the lists that it holds already for each group it puts in); a `check`
+/// comes after it.
+///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:69-137
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:155-166
 #[cold]
@@ -1476,9 +1481,15 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 pub(crate) fn merge_volume(
     hit_lists: &mut [Option<BlastpHitList>],
     volume: Vec<Option<BlastpHitList>>,
+    stop: Stop<'_>,
 ) -> Option<usize> {
     let mut evalue_absent = None;
     for (query, (slot, input)) in hit_lists.iter_mut().zip(volume).enumerate() {
+        if stop.asked() {
+            break;
+        }
+        #[cfg(test)]
+        stop.note("rps merge");
         let Some(mut input) = input else {
             continue;
         };

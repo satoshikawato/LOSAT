@@ -930,6 +930,11 @@ fn two_hit<R: PssmRows, const PAIR: bool>(
         // The hits in passes of groups of buckets (`RpsBuckets::start_group`), each read as NCBI reads its
         // buckets: the order of the hits is NCBI's whatever the grouping.
         for group in 0..buckets.groups() {
+            if params.stop.asked() {
+                break;
+            }
+            #[cfg(test)]
+            params.stop.note("rps scan");
             if !buckets.needs_pass(group) {
                 continue;
             }
@@ -982,6 +987,11 @@ fn one_hit<R: PssmRows>(
         // The hits in passes of groups of buckets (`RpsBuckets::start_group`), each read as NCBI reads its
         // buckets: the order of the hits is NCBI's whatever the grouping.
         for group in 0..buckets.groups() {
+            if params.stop.asked() {
+                break;
+            }
+            #[cfg(test)]
+            params.stop.note("rps scan");
             if !buckets.needs_pass(group) {
                 continue;
             }

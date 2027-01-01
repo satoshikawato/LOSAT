@@ -1,4 +1,5 @@
 use super::*;
+use crate::seqdb::rps::RPS_GROUP_BUCKETS;
 
 #[test]
 fn the_table_is_the_power_of_two_past_the_concatenation_and_the_window() {
@@ -549,12 +550,16 @@ fn a_stop_leaves_the_rest_of_a_scan_and_a_sound_scratch() {
             finder(&params(Stop::NONE), &mut fresh, &query, &mut whole);
             finder(&params(Stop::of(&asked)), &mut stopped, &query, &mut part);
             finder(&params(Stop::NONE), &mut stopped, &query, &mut next);
-            assert!(
-                part.len() < whole.len() && (part.is_empty() || name == "multi-pass"),
-                "{name}, window {window}: {} of {}",
-                part.len(),
-                whole.len()
-            );
+            // The first pass of the multi-pass finder ends inside the first word.
+            let first_pass = |hit: &&RpsInitHsp| {
+                name == "multi-pass"
+                    && window == 0
+                    && hit.s_off == 0
+                    && (hit.q_off as usize) < RPS_GROUP_BUCKETS * RPS_BUCKET_SIZE
+            };
+            let left: Vec<_> = whole.iter().filter(first_pass).copied().collect();
+            assert!(left.len() < whole.len(), "{name}, window {window}");
+            assert_eq!(part, left, "{name}, window {window}");
             assert_eq!(next, whole, "{name}, window {window}");
         }
     }

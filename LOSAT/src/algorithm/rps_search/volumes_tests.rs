@@ -1,4 +1,5 @@
 use super::{RpsUnit, RpsUnits};
+use crate::utils::stop::Stop;
 
 /// A unit of `total` letters (before the fallback) whose setup reads `setup` (`T`, `n`).
 fn unit(total: i64, setup: (i64, i32), request_count: i32, engine_size: i128) -> RpsUnit {
@@ -366,7 +367,7 @@ fn a_compared_seqalign_without_an_e_value_refuses_the_merge() {
             Some(one_hsp_lists(input_hits)),
         ];
         assert_eq!(
-            super::merge_volume(&mut lists, volume),
+            super::merge_volume(&mut lists, volume, Stop::NONE),
             reported.map(|query| query + 1),
             "final {final_hits:?} against input {input_hits:?}"
         );
@@ -374,7 +375,7 @@ fn a_compared_seqalign_without_an_e_value_refuses_the_merge() {
     // The order of the appended input is kept where nothing was refused.
     let mut lists = vec![Some(one_hsp_lists(&[(1, 1e-5, 40.0)]))];
     let volume = vec![Some(one_hsp_lists(&[(2, 1e-3, 30.0), (3, nan, -1.0)]))];
-    assert_eq!(super::merge_volume(&mut lists, volume), None);
+    assert_eq!(super::merge_volume(&mut lists, volume, Stop::NONE), None);
     let oids: Vec<u32> = lists[0]
         .as_ref()
         .expect("merged")
@@ -401,7 +402,7 @@ fn a_subject_without_a_seqalign_keeps_its_place_in_its_volume() {
     let merged = |last: &[(u32, f64)], input: &[(u32, f64)], zero: &[u32]| -> Vec<u32> {
         let mut lists = vec![Some(lists_of(last, zero))];
         let volume = vec![Some(lists_of(input, zero))];
-        assert_eq!(super::merge_volume(&mut lists, volume), None);
+        assert_eq!(super::merge_volume(&mut lists, volume, Stop::NONE), None);
         let list = lists[0].as_ref().expect("merged");
         assert_eq!(list.hsplist_count, list.hsplist_array.len());
         list.hsplist_array.iter().map(|list| list.oid).collect()

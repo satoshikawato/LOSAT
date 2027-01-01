@@ -708,7 +708,7 @@ impl TranslatedRpsSearch {
                 } else {
                     // A merge that compared a Seq-align without its E-value refuses the batch
                     // after its searches of every volume (`merge_evalue_absent_refusal`).
-                    if merge_volume(&mut state.hit_lists, lists).is_some() {
+                    if merge_volume(&mut state.hit_lists, lists, pool.stop()).is_some() {
                         state.merge_evalue_absent = true;
                     }
                 }

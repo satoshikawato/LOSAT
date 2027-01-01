@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastp::hsp::{BlastpHsp, BlastpHspList};
+use crate::utils::stop::Stop;
 
 /// A list of one subject whose first Seq-align has the given E-value and bit score.
 fn list(oid: u32, e_value: f64, bit_score: f64) -> BlastpHspList {
@@ -54,7 +55,7 @@ fn volumes_merge_by_the_first_alignment_of_each_subject() {
         list(12, 1e-3, 40.0),
         list(13, 5.0, 20.0),
     ]))];
-    assert_eq!(merge_volume(&mut lists, input), None);
+    assert_eq!(merge_volume(&mut lists, input, Stop::NONE), None);
     // 10 before 1; at equal E-values 11 (larger bit score) before 2, but 12 (equal) after 2;
     // 13 goes after 3 (the final side runs out: the rest is appended).
     assert_eq!(
@@ -70,7 +71,7 @@ fn a_volume_without_hits_changes_nothing_and_an_empty_first_volume_takes_the_nex
         None,
         Some(hit_list(vec![list(10, 1e-6, 55.0), list(11, 1e-2, 9.0)])),
     ];
-    assert_eq!(merge_volume(&mut lists, input), None);
+    assert_eq!(merge_volume(&mut lists, input, Stop::NONE), None);
     assert_eq!(oids(lists[0].as_ref().unwrap()), vec![1]);
     assert_eq!(oids(lists[1].as_ref().unwrap()), vec![10, 11]);
 }
@@ -83,8 +84,8 @@ fn the_input_is_cut_nowhere_and_volumes_merge_in_order() {
         list(11, 1e-1, 10.0),
     ]))];
     let third = vec![Some(hit_list(vec![list(20, 1e-2, 10.0)]))];
-    assert_eq!(merge_volume(&mut lists, second), None);
-    assert_eq!(merge_volume(&mut lists, third), None);
+    assert_eq!(merge_volume(&mut lists, second, Stop::NONE), None);
+    assert_eq!(merge_volume(&mut lists, third, Stop::NONE), None);
     // 20 ties with 1 on both values: the final side's (already merged) group goes first.
     assert_eq!(oids(lists[0].as_ref().unwrap()), vec![10, 1, 20, 11]);
 }
@@ -114,12 +115,12 @@ fn e_values_below_the_smallest_compare_equal_and_the_bit_score_decides() {
         list(10, 1e-190, 534.0),
         list(11, 1e-190, 536.0),
     ]))];
-    assert_eq!(merge_volume(&mut lists, input), None);
+    assert_eq!(merge_volume(&mut lists, input, Stop::NONE), None);
     // 10 (534) after 1 (535); 11 (536) is compared with 2 (1e-100): before it.
     assert_eq!(oids(lists[0].as_ref().unwrap()), vec![1, 10, 11, 2]);
     let mut lists = vec![Some(hit_list(vec![list(1, 1e-189, 535.0)]))];
     let input = vec![Some(hit_list(vec![list(10, 1e-190, 536.0)]))];
-    assert_eq!(merge_volume(&mut lists, input), None);
+    assert_eq!(merge_volume(&mut lists, input, Stop::NONE), None);
     assert_eq!(oids(lists[0].as_ref().unwrap()), vec![10, 1]);
 }
 

@@ -19,7 +19,7 @@ use crate::lib_child_support;
 /// With so high an E-value every query has hits in several profiles, chance ones too.
 const MANY_HITS: [&str; 2] = ["-evalue", "1000"];
 
-/// The first `count` of three queries (a protein of a virus, a kinase and a serpin) against the
+/// The last `count` of three queries (a protein of a virus, a kinase and a serpin) against the
 /// database of profiles `name`.
 fn case(count: usize, name: &Path) -> Case {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
@@ -69,15 +69,17 @@ fn a_stop_of_rpsblast_over_several_volumes_leaves_no_trace() {
     });
 }
 
-/// Each loop that looks ends at the unit after the one that the stop meets: at most one more for
-/// each other thread, and the volumes after it are not searched.
+/// Each loop that looks ends at the unit after the one that the stop meets, at most one more for
+/// each other thread, and the volumes after it are not opened.
 #[test]
 fn a_stopped_rpsblast_leaves_the_rest_of_its_units() {
     watched("a_stopped_rpsblast_leaves_the_rest_of_its_units", || {
         let volumes = profile_database("rps_mini3v");
         let case = case(3, &volumes.join("rps_mini3v"));
         for (statistics, path) in [
+            ("1", "query statistics"),
             ("1", "rps units"),
+            ("1", "rps merge"),
             ("1", "rps gapped"),
             ("1", "rps redo"),
             ("0", "rps traceback"),
@@ -85,10 +87,21 @@ fn a_stopped_rpsblast_leaves_the_rest_of_its_units() {
             let options = [&MANY_HITS[..], &["-comp_based_stats", statistics]].concat();
             for threads in [1, 2] {
                 let search = search(Program::Rpsblast, &options, threads);
-                let [[all, stopped]] = times_from_a_stop_at(&search, &case, path, [path]);
+                let [[all, stopped], [volumes, opened]] =
+                    times_from_a_stop_at(&search, &case, path, [path, "rps volumes"]);
                 assert!(
                     all > threads && (1..=threads).contains(&stopped),
                     "{stopped} of {all} {path} at {threads} threads"
+                );
+                // (The merge's first use is at the second volume; the contexts come before any.)
+                let met = match path {
+                    "query statistics" => 0,
+                    "rps merge" => 2,
+                    _ => 1,
+                };
+                assert!(
+                    volumes >= 3 && opened == met,
+                    "{opened} of {volumes} volumes after {path} at {threads} threads"
                 );
             }
         }

@@ -4,6 +4,46 @@
 
 Common issues in LOSAT v0.2.0. For unlisted problems, see [Where to report a problem](#where-to-report-a-problem).
 
+## `pip install losat` fails
+
+### No matching version
+
+```text
+ERROR: Could not find a version that satisfies the requirement losat (from versions: none)
+ERROR: No matching distribution found for losat
+```
+
+`losat` on PyPI ships pre-built wheels only (no source distribution) for the platforms in [PyPI](installation.md#pypi).
+
+- **Older `pip`:** a `pip` older than 20.3 can stop with no matching version (for example, v0.2.0 on Linux). Upgrade `pip` (`python3 -m pip install -U pip`) and try again.
+- **Older glibc on Linux:** v0.2.0 needs glibc 2.34 or later. On glibc 2.17 to 2.33, install `losat` from [Bioconda](installation.md#bioconda) or build from source with `cargo install --locked losat` ([Build from source](installation.md#build-from-source)).
+- **Alpine Linux (musl):** PyPI has no musl wheel. On Alpine 3, run `apk add gcompat libgcc` and use the Linux binary from [Pre-built release files](installation.md#pre-built-release-files), or build from source with `cargo install --locked losat` ([Build from source](installation.md#build-from-source)).
+- **Other platforms:** install from crates.io with `cargo install --locked losat` ([Build from source](installation.md#build-from-source)).
+
+### Debian 12, Ubuntu 24.04 and later: `externally-managed-environment`
+
+```text
+error: externally-managed-environment
+```
+
+On Debian 12, Ubuntu 24.04, and later, the system's own `pip` refuses to install packages into the system's Python.
+
+Install `losat` with `pipx` or `uv tool` ([PyPI](installation.md#pypi)):
+
+```bash
+pipx install losat
+# or:
+uv tool install losat
+```
+
+Or install into a virtual environment (first `sudo apt install python3-venv`):
+
+```bash
+python3 -m venv ~/losat-env
+~/losat-env/bin/pip install losat
+~/losat-env/bin/losat --version
+```
+
 ## LOSAT says an option is not supported
 
 ```text
@@ -55,6 +95,7 @@ xattr -d com.apple.quarantine ./losat
 ## Windows
 
 - **Security prompt on `losat.exe`:** binaries are unsigned; check `SHA256SUMS` first.
+- **Missing `VCRUNTIME140.dll`:** without `VCRUNTIME140.dll`, Windows cannot start v0.2.0's `losat.exe`; install the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) and run `losat.exe` again.
 - **Not found or stale shims:** unzip, add `losat.exe`'s folder to `PATH` (or run it by its full path), and re-run `losat --install-shims` after upgrades to refresh `.exe` copies ([Platforms](platforms.md#windows) covers `;` in `BLASTDB` and local times).
 
 ## WASI host problems

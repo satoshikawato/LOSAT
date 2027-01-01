@@ -5,7 +5,7 @@
 
 # Introduction
 
-LOSAT is an independent, standalone Rust reimplementation of NCBI BLAST+ 2.17.0 in one executable (`losat`), requiring no BLAST+ or C/C++ libraries. Run `losat <program> ...` (`losat blastn ...`), or `losat --install-shims` so pipelines calling `blastn` or `makeblastdb` work unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)). Search results are identical at every `-num_threads`, `-subject` searches use all requested threads, and searches and `makeblastdb` read `.gz`, `.bz2`, and `.zst` FASTA directly.
+LOSAT is an independent, standalone Rust reimplementation of NCBI BLAST+ 2.17.0 in one executable (`losat`), requiring no BLAST+ installation or NCBI libraries. Run `losat <program> ...` (`losat blastn ...`), or `losat --install-shims` so pipelines calling `blastn` or `makeblastdb` work unchanged ([Coming from NCBI BLAST+](from-ncbi-blast.md)). Search results are identical at every `-num_threads`, `-subject` searches use all requested threads, and searches and `makeblastdb` read `.gz`, `.bz2`, and `.zst` FASTA directly.
 
 On the release test set, output matches NCBI BLAST+ 2.17.0 byte for byte apart from the version line (`BLASTN (LOSAT 0.2.0)` vs. `BLASTN 2.17.0+`), `LOSAT` error prefixes, and the intentional differences on [Differences from NCBI BLAST+](differences.md). `losat makeblastdb` writes NCBI-compatible databases, LOSAT reads NCBI prebuilt databases such as `swissprot` and CDD ([BLAST databases](databases.md)), and `rpsbproc` reads NCBI's CDD data files.
 
@@ -24,7 +24,7 @@ Every search program accepts `-db` and `-query -`; all except `rpsblast` and `rp
 
 ## Where to get it
 
-Install `losat` from [Bioconda](https://anaconda.org/bioconda/losat) (Linux, macOS), [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux, macOS, Windows, WASI), or [crates.io](https://crates.io/crates/losat) via `cargo install --locked losat` ([Installation](installation.md)). The engine also ships as the [`losat` Rust crate](libraries/rust.md), [`pylosat`](https://pypi.org/project/pylosat/) on PyPI ([Python](libraries/python.md)), the repository-built [`losat` npm package](libraries/webassembly.md), and the [LOSAT Web](web.md) browser preview ([Using LOSAT as a library](library.md)).
+Install `losat` from [Bioconda](https://anaconda.org/bioconda/losat) (Linux, macOS), [PyPI](https://pypi.org/project/losat/) via `pip install losat` (Linux, macOS, Windows), [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux, macOS, Windows, WASI), or [crates.io](https://crates.io/crates/losat) via `cargo install --locked losat` ([Installation](installation.md)). The engine also ships as the [`losat` Rust crate](libraries/rust.md), [`pylosat`](https://pypi.org/project/pylosat/) on PyPI ([Python](libraries/python.md)), the repository-built [`losat` npm package](libraries/webassembly.md), and the [LOSAT Web](web.md) browser preview ([Using LOSAT as a library](library.md)).
 
 ## What is not in v0.2.0
 

@@ -39,10 +39,12 @@ Options that need NCBI's servers (`-remote`, `-entrez_query`) or GI lists (`-gil
 
 ## Installing the command line
 
-LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64, WASI serial and threads, and this source crate), on [crates.io](https://crates.io/crates/losat) and on [Bioconda](https://anaconda.org/bioconda/losat) (Linux and macOS).
+LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64, WASI serial and threads, and this source crate), on [PyPI](https://pypi.org/project/losat/) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64), on [crates.io](https://crates.io/crates/losat) and on [Bioconda](https://anaconda.org/bioconda/losat) (Linux and macOS).
 
 ```bash
 conda install -c bioconda -c conda-forge losat
+# or, from PyPI (Linux, macOS, Windows):
+pip install losat
 # or, with Rust 1.92 or later:
 cargo install --locked losat
 ```

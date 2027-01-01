@@ -1,17 +1,18 @@
-<!-- description: Install LOSAT on Linux, macOS, Windows, or WASI via Bioconda, GitHub Releases archives, crates.io with cargo, PyPI for pylosat, or a Rust source build. -->
+<!-- description: Install LOSAT on Linux, macOS, Windows, or WASI via Bioconda, PyPI (losat and pylosat), GitHub Releases archives, crates.io with cargo, or a Rust source build. -->
 
 # Installation
 
-LOSAT is a single executable, `losat` (`losat.exe` on Windows), needing no NCBI BLAST+ or extra libraries. `rpsbproc` annotates `-outfmt 11` archives from LOSAT's `rpsblast` and `rpstblastn` (or NCBI BLAST+); prebuilt databases such as CDD come from NCBI.
+LOSAT is a single executable, `losat` (`losat.exe` on Windows), needing no NCBI BLAST+. `rpsbproc` annotates `-outfmt 11` archives from LOSAT's `rpsblast` and `rpstblastn` (or NCBI BLAST+); prebuilt databases such as CDD come from NCBI.
 
 ## Channels
 
 | Channel | Contents |
 |:---|:---|
 | [Bioconda](https://anaconda.org/bioconda/losat) | `losat` for Linux (`x86_64`, `aarch64`) and macOS (Intel, Apple silicon); no Windows |
+| [PyPI (`losat`)](https://pypi.org/project/losat/) | `losat` command (`pip install losat`) for Linux (`x86_64`, `aarch64`), macOS (Intel, Apple silicon), and Windows (`x64`); no Python module |
 | [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) | Native binaries (Linux, macOS, Windows), two WASI modules (`losat.wasm`), source crate |
 | [crates.io](https://crates.io/crates/losat) | `cargo install --locked losat` (CLI); `cargo add losat` ([Rust library](libraries/rust.md)) |
-| [PyPI](https://pypi.org/project/pylosat/) | Python binding `pylosat`: `pip install pylosat` (Python 3.10 or later; [Python (`pylosat`)](libraries/python.md)) |
+| [PyPI (`pylosat`)](https://pypi.org/project/pylosat/) | Python binding `pylosat`: `pip install pylosat` (Python 3.10 or later; [Python (`pylosat`)](libraries/python.md)) |
 | Repository | Source builds; browser WebAssembly engine in `web/packages/losat` ([WebAssembly](libraries/webassembly.md)) |
 
 Not published on Homebrew, Docker Hub, or npm.
@@ -31,6 +32,27 @@ Bioconda updates after GitHub Releases and can lag; check your version (`losat 0
 ```bash
 losat --version
 ```
+
+## PyPI
+
+```bash
+pip install losat
+# or with pipx or uv tool:
+pipx install losat
+uv tool install losat
+```
+
+Installs the `losat` command (`losat.exe` on Windows) on Linux (`x86_64`, `aarch64`), macOS (Intel, Apple silicon), and Windows (`x64`) without unpacking an archive or installing Rust; Bioconda has no Windows package. Each wheel puts the GitHub Releases executable, byte for byte, in the environment's `bin` (`Scripts` on Windows) folder and provides no Python module; for the Python library, install [`pylosat`](libraries/python.md) side by side. `pipx` and `uv tool` keep `losat` in an environment of its own and put the command into a folder for commands (on `PATH` as `pipx` and `uv` set it up).
+
+The v0.2.0 wheels work with any Python 3 and `pip` 20.3 or later (no source distribution), and need:
+
+- **Linux (`x86_64`, `aarch64`):** glibc 2.34 or later and `libgcc_s.so.1`.
+- **macOS (`x86_64`, `arm64`):** macOS 10.12 or later (Intel) or 11.0 or later (Apple silicon).
+- **Windows (`x64`):** Windows 10 or Windows Server 2016, or later, with `VCRUNTIME140.dll` from the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe).
+
+If `pip install losat` fails, see [`pip install losat` fails](troubleshooting.md#pip-install-losat-fails).
+
+For NCBI's program names, run `losat --install-shims` in the environment (with `pipx` or `uv tool`, pass a folder on `PATH`: `losat --install-shims DIR`); after an upgrade on Windows, run it again ([Install NCBI names](from-ncbi-blast.md#install-ncbi-names-losat---install-shims)). Check your version with `losat --version`.
 
 ## Pre-built release files
 

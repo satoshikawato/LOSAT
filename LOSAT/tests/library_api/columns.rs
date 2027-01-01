@@ -37,7 +37,7 @@ fn check_report_columns(
 /// `-outfmt "6 std score <names> ppos"` after the fields of `std` are the command line's, and the
 /// batches are those of a search without columns, also those of packed records (blastn) and with a
 /// column alone. Gives the report and the number of batches.
-fn check_columns(
+pub(super) fn check_columns(
     names: &[&str],
     program: Program,
     query: &Path,

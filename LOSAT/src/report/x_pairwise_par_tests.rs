@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::Arc;
 
-fn hit(q_idx: u32, s_idx: u32, length: usize) -> PairwiseHit {
+/// An HSP of `length` identical letters.
+pub(crate) fn hit(q_idx: u32, s_idx: u32, length: usize) -> PairwiseHit {
     PairwiseHit::from(Hit {
         identity: 100.0,
         length,

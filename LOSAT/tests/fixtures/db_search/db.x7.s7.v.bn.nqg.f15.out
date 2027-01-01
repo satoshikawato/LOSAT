@@ -32,10 +32,10 @@
                   {
                     "id": "gb|AB000001|",
                     "accession": "AB000001",
-                    "title": "the query"
+                    "title": "part A"
                   }
                 ],
-                "len": 870,
+                "len": 450,
                 "hsps": [
                   {
                     "num": 1,
@@ -54,9 +54,22 @@
                     "qseq": "TCTGCCAACGACCATGGCGAAACAGTTCACAACGGCGTTATGGCTAATGATTGGAACGGCCCGTGGGCTAGAACCGTCCCGCACGCTTGGCTGAAGGGTAGCTGCTGGCATGACGCTAAGTGGTGGCATCCACATTATGTTATTTTCGCCGATTGTCGTATTATCAGCAAATATTCTGGCGCTATTAACGGCACCATGGGTATTGAATGTTGGGAGAACTATTTCTGTTCTTTATGGGTCTGGACAATCGCCAAAATTCATCAAAAAGTCTGGATTCAGAAGATCGGCGGTTGTCAGGAGACCCCAATGTTACTGAGATACGACGAAGTCCAGCCAAACCAAAAACAACGTCAAAACGACTCTTATATGCAATACGCCATGGACTTCTTAATCGGCCGTGCCACCCACTCTGTCAACCACGATCAAATGGCCCCGAGACATTATGGTGTC",
                     "hseq": "TCTGCCAACGACCATGGCGAAACAGTTCACAACGGCGTTATGGCTAATGATTGGAACGGCCCGTGGGCTAGAACCGTCCCGCACGCTTGGCTGAAGGGTAGCTGCTGGCATGACGCTAAGTGGTGGCATCCACATTATGTTATTTTCGCCGATTGTCGTATTATCAGCAAATATTCTGGCGCTATTAACGGCACCATGGGTATTGAATGTTGGGAGAACTATTTCTGTTCTTTATGGGTCTGGACAATCGCCAAAATTCATCAAAAAGTCTGGATTCAGAAGATCGGCGGTTGTCAGGAGACCCCAATGTTACTGAGATACGACGAAGTCCAGCCAAACCAAAAACAACGTCAAAACGACTCTTATATGCAATACGCCATGGACTTCTTAATCGGCCGTGCCACCCACTCTGTCAACCACGATCAAATGGCCCCGAGACATTATGGTGTC",
                     "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
-                  },
+                  }
+                ]
+              },
+              {
+                "num": 2,
+                "description": [
                   {
-                    "num": 2,
+                    "id": "gb|AB000001.1|",
+                    "accession": "AB000001",
+                    "title": "part B"
+                  }
+                ],
+                "len": 420,
+                "hsps": [
+                  {
+                    "num": 1,
                     "bit_score": 776.713,
                     "score": 420,
                     "evalue": 0,

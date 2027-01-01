@@ -1,5 +1,4 @@
 use super::*;
-use crate::algorithm::blastn::interval_tree::IndexMethod;
 use crate::utils::random_tests::Random;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:212-226
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:819-834
@@ -19,11 +18,7 @@ fn containment_groups_three_frames_by_query_strand() {
     };
     let mut tree = BlastIntervalTree::new(0, 600, 0, 100);
     let node = tree_hsp(&h, &batch);
-    tree.add_hsp(
-        node,
-        node.query_context_offset,
-        IndexMethod::QueryAndSubject,
-    );
+    tree.add_hsp(node, node.query_context_offset);
     for c in 0..6 {
         let mut candidate = h.clone();
         candidate.context = c;

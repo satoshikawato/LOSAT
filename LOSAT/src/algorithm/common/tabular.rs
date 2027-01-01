@@ -633,15 +633,6 @@ impl<'a> TabularSubjects<'a> {
         seen.of(q_idx, ordinal)
     }
 
-    /// Whether the load of some subject throws (`HitLoads::any_throws`): the values of such a
-    /// subject are of the query whose report shows it (`values`).
-    pub(crate) fn any_throws(&self) -> bool {
-        match self {
-            TabularSubjects::Records { .. } => false,
-            TabularSubjects::Database { loads, .. } => loads.any_throws(),
-        }
-    }
-
     /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
     /// query Bioseq that NCBI's scope finds for it there (`seen_at`,
     /// `SubjectValues::of_query_bioseq`), else its own.

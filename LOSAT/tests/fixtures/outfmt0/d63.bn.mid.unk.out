@@ -66,6 +66,9 @@ Sbjct  421  GACCAGATGGCTCCGCGTCACTACGGT  447
 
 
 Sequence with id rnd no longer exists in database...alignment skipped
+>LOCUSY y
+Length=150
+
  Score = 271 bits (300),  Expect = 1e-76
  Identities = 150/150 (100%), Gaps = 0/150 (0%)
  Strand=Plus/Plus

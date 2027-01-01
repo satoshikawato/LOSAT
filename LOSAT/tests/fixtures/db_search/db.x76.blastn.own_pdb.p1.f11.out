@@ -138,20 +138,19 @@ F45821E67ADB78EE52'H
               data {
                 {
                   label str "DefLine",
-                  data str ">pdb|9KC3|A q own_pdb pos1"
+                  data str ">pdb|9KC3|A kc12c own_pdb subject"
                 }
               }
             },
-            title "q own_pdb pos1"
+            title "kc12c own_pdb subject"
           },
           inst {
             repr raw,
             mol na,
-            length 480,
+            length 360,
             seq-data ncbi2na 'F6F9DE7B7C5E140E7A5AFF609C09F1F459EB00D5A19E76E0
 6EBDF905E805AF1E6FE60467F45EB716F04EE52C6048E8610450513929C0041EA16EFBEF6C5E6B
-0116E76EF039012F4E6E14A10795BD02138E5B93AFE716D6580EB9E717AF44E3BDBE04B1031780
-5A73B7056E8D47D7A76CD02BE790206F9061'H
+0116E76EF039012F4E6E14A10795BD02138E5B93AFE716D6580EB9'H
           }
         },
         {

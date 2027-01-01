@@ -15,6 +15,7 @@ pub(crate) mod left_of_query;
 pub mod lookup;
 pub mod ncbi_cutoffs;
 pub(crate) mod pairwise;
+pub(crate) mod query_karlin;
 pub mod query_split;
 pub(crate) mod repeat_filter;
 pub mod scoring;

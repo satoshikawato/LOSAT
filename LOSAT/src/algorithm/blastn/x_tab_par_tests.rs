@@ -250,7 +250,6 @@ fn run(
             &mut report,
             args.1,
             args.2,
-            &crate::report::db_subject::HitLoads::default(),
             format,
             args.3,
             SUBJECT_TITLE,
@@ -695,7 +694,6 @@ fn a_format_observer_keeps_the_serial_writer() {
             &mut report,
             &case.query_ids,
             &case.subject_ids,
-            &crate::report::db_subject::HitLoads::default(),
             BlastnOutputFormat::Tabular,
             &case.query_titles,
             b"subject",
@@ -779,8 +777,6 @@ struct FieldCase {
     /// The names that the rows look up (`BlastnTabular::names`), made afresh for each run of a
     /// report (`field_run_with`): the first lookup of each writes the texts of opening.
     names: Option<fn() -> TabularNames>,
-    /// The loads of the subjects (`TabularSubjects::Database`), made afresh for each run.
-    loads: fn() -> crate::report::db_subject::HitLoads,
 }
 
 /// `queries` queries of 200-999 letters and three subjects of 500-1999: hit lists as
@@ -868,7 +864,6 @@ fn field_case(rng: &mut Random, queries: usize, max_rows: u64) -> FieldCase {
         reads,
         decodes,
         taxonomies: Vec::new(),
-        loads: Default::default,
         names: None,
     }
 }
@@ -994,7 +989,7 @@ fn field_run_with(
     let length = move |s_idx: usize| lengths.get(s_idx).copied().unwrap_or_default();
     // The sequences of a database where the case has their taxonomy, by their ordinal ids.
     let ordinals: Vec<u32> = (0..case.subjects.len() as u32).collect();
-    let loads = (case.loads)();
+    let loads = crate::report::db_subject::HitLoads::default();
     let subjects = if case.taxonomies.is_empty() {
         crate::algorithm::common::tabular::TabularSubjects::Records {
             ids: &case.subject_ids,
@@ -1404,9 +1399,8 @@ fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
 
 // The field-list writer's dispatcher (`write_tabular`) writes the serial writer's bytes: on the
 // pool where every lookup of the subjects finds what it asks, by the serial writer where a
-// subject's id fails (whose rows carry the subject before them, `TabularRows`), where some
-// subject's load throws (`TabularSubjects::any_throws`) and with a format observer (which counts
-// every row).
+// subject's id fails (whose rows carry the subject before them, `TabularRows`) and with a format
+// observer (which counts every row).
 #[test]
 fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
     let found = field_case(&mut Random::xorshift(0xd15c), 12, 30);
@@ -1432,17 +1426,6 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
     list.hsplist_count = 1;
     failing.hit_lists[0] = Some(list);
     let named = named_case(&mut Random::xorshift(0xd15c), 12, 30);
-    let mut throwing = named_case(&mut Random::xorshift(0xd15c), 12, 30);
-    throwing.loads = || {
-        let site = crate::ncbi_exception::ThrowSite {
-            file: "",
-            line: 0,
-            kind: "CSeqDBException::eArgErr",
-            function: None,
-        };
-        let exception = crate::ncbi_exception::NcbiException::new(site, "a load that throws");
-        crate::report::db_subject::HitLoads::throwing(2, exception)
-    };
     let spec = TabularSpec {
         kind: TabularKind::Commented,
         fields: crate::report::tabular::parse_fields("qseqid sseqid qcovs stitle evalue"),
@@ -1452,12 +1435,7 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
         ),
     };
     crate::utils::threading::with_search_pool(3, "blastn", |pool| {
-        for (case, finds) in [
-            (&found, true),
-            (&failing, false),
-            (&named, true),
-            (&throwing, false),
-        ] {
+        for (case, finds) in [(&found, true), (&failing, false), (&named, true)] {
             let serial = field_run(case, &spec, true, Some(12), &|tab, out, warn| {
                 write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
             });

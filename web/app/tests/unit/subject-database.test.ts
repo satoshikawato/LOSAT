@@ -4,19 +4,17 @@
 // Cancel, Remove and a failed run leaving the form as it was.
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { EngineStoppedError, sha256Hex } from 'losat';
+import { EngineStoppedError } from 'losat';
 import type { ProgramId } from 'losat/domain';
 import type { InputChecker, ToolRunOptions, ToolRunResult } from 'losat/ports';
-import { Coordinator, type ToolRequest } from '../../src/application/coordinator';
+import type { ToolRequest } from '../../src/application/coordinator';
 import { SearchDraft, subjectForDatabase } from '../../src/application/draft';
 import { SUBJECT_DB_NAME, SubjectDatabase } from '../../src/application/subject-database';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker } from '../../src/infra/fake/fake-fasta';
 import { makeDatabaseWaiting } from '../../src/ui/run-phase';
-import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { testCoordinator, testData, testDraft } from './support/services';
 import { until } from './support/wait';
 
 const PROTEIN = '>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p2 second\nMSTNPKPQRKTKRNTNRRPQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n';
@@ -48,36 +46,9 @@ class FailingMakeblastdb extends FakeEngine {
 }
 
 function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, checker: InputChecker = new FakeInputChecker()) {
-  let token = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker,
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-    ...(maxInputBytes === undefined ? {} : { maxInputBytes }),
-  });
-  let id = 0;
-  const coordinator = new Coordinator({
-    engine,
-    data,
-    downloader: { save: () => undefined },
-    now: () => 1_700_000_000_000,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
-  });
-  const draft = new SearchDraft({
-    engine,
-    data,
-    enqueueAll: (requests) => coordinator.enqueueAll(requests),
-    runInput: (revisionIds) => coordinator.runInput(revisionIds),
-    digest: sha256Hex,
-    fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
-    now: () => 0,
-    debounceMs: 0,
-  });
+  const data = testData({ checker, ...(maxInputBytes === undefined ? {} : { maxInputBytes }) });
+  const coordinator = testCoordinator({ engine, data, now: () => 1_700_000_000_000 });
+  const draft = testDraft({ engine, data, coordinator });
   const requests: ToolRequest[] = [];
   /** Called when `Make database` hands its request to the coordinator, before the coordinator answers. */
   const hooks: { onEnqueue?: () => void } = {};

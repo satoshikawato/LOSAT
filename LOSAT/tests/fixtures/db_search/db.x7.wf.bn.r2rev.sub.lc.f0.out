@@ -29,7 +29,7 @@ Length=450
  Identities = 100/100 (100%), Gaps = 0/100 (0%)
  Strand=Plus/Plus
 
-Query  1    CAGGGACGACacgtgaaactgccaccgagggCAGTGCGAGATCTCCATCAAATTCGCTGC  60
+Query  1    CAGGGACGACACGTGAAACTGCCACCGAGGGCAGTGCGAGATCTCCATCAAATTCGCTGC  60
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  290  CAGGGACGACACGTGAAACTGCCACCGAGGGCAGTGCGAGATCTCCATCAAATTCGCTGC  349
 

@@ -3241,7 +3241,9 @@ fn query_nomask_sequence(ctx: &QueryContext) -> &[u8] {
 /// the pair's Seq-ids match, `pairs`), which `x_OutputSeq` puts in lower case when it writes the
 /// row. The lists are not kept (`query_anchored::output_seq`): one `HspMasks` serves every row,
 /// except under `-html`, where each HSP's go to `html_masks` in the order of `hits`
-/// (`HspMasks::copy_rows`, `report::pairwise::HtmlRowMasks`: their spans).
+/// (`HspMasks::copy_rows`, `report::pairwise::HtmlRowMasks`: their spans). Once the caller of a
+/// library call asked to stop, the rows left keep their letters and have no entry in `html_masks`:
+/// a look (`utils::stop::check`) comes before the rows are used (`report_write::RowMasks::lower`).
 pub(crate) fn set_row_masks(
     hits: &mut [PairwiseHit],
     query_masks: Option<&[Vec<(i32, i32)>]>,
@@ -3250,8 +3252,17 @@ pub(crate) fn set_row_masks(
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) {
     use crate::report::query_anchored::{shown_residue, LocRow};
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     let mut masks = crate::report::query_anchored::HspMasks::default();
-    for hit in hits {
+    for (row, hit) in hits.iter_mut().enumerate() {
+        if row % crate::utils::stop::LOOK_ROWS == 0 {
+            if stop.asked() {
+                return;
+            }
+            #[cfg(test)]
+            stop.note("masked rows");
+        }
         if html_masks.is_some() {
             masks.clear();
         }

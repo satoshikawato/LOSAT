@@ -206,6 +206,29 @@ fn a_stop_after_the_search_ends_each_step_of_the_reports() {
     });
 }
 
+/// BLASTP's rows with the lower case of `-lcase_masking`: outfmt 0's and those of the library's
+/// records, each made in one pass of the call.
+#[test]
+fn a_stop_ends_the_masking_of_the_rows() {
+    watched("a_stop_ends_the_masking_of_the_rows", || {
+        let letters = fixture_letters("tests/fasta/PemoMJNVA.faa");
+        let mut protein = part(&letters, 0, 300).to_ascii_uppercase();
+        protein[100..130].make_ascii_lowercase();
+        let subjects: Vec<&[u8]> = (0..14).map(|at| part(&protein, at * 5, 220)).collect();
+        let case = Case::new(Program::Blastp, &[&protein, &protein[10..]], &subjects);
+        let search = search(Program::Blastp, &["-lcase_masking"], 1);
+        let mut wrong = Vec::new();
+        // With format 0 the report's rows are masked too.
+        for formats in [&["0"][..], &["6"]] {
+            let name = format!("blastp -outfmt {formats:?}");
+            ends_at(&mut wrong, &name, 1, &["masked rows"], &|signal| {
+                run_collect(&search, case.inputs().stop(signal), formats).map(drop)
+            });
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
 /// The `-out` file of `run_to_file`, whose writes go to its stream and not through the sink's
 /// writer: the file keeps what was written before the stop.
 #[test]

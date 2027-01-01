@@ -122,24 +122,20 @@
                   <num>1</num>
                   <description>
                     <HitDescr>
-                      <id>ref|XM_000061.1|</id>
-                      <accession>XM_000061</accession>
-                      <title>lx first line</title>
-                    </HitDescr>
-                    <HitDescr>
                       <id>ref|NM_100001.1|</id>
                       <accession>NM_100001</accession>
-                      <title>lx second line</title>
+                      <title>ntitle 1 of the nucleotide set</title>
+                      <taxid>100006</taxid>
                     </HitDescr>
                   </description>
-                  <len>300</len>
+                  <len>480</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>
                       <bit-score>278.118</bit-score>
                       <score>150</score>
                       <evalue>6.68946e-79</evalue>
-                      <identity>38</identity>
+                      <identity>150</identity>
                       <query-from>1</query-from>
                       <query-to>150</query-to>
                       <query-strand>Plus</query-strand>
@@ -149,8 +145,8 @@
                       <align-len>150</align-len>
                       <gaps>0</gaps>
                       <qseq>TGCCATGACTTATCCACTTTCGAGATAATCATGAAATGCGAATCCCGCCTAAGCCTCGTGTGGGACCAACATAATTTAAACTGTCTGGTTGCATGGACCAAATTAGGTGGAGGCCCAGGTTACAAAATCGAGCCCGCAGCATGGAAACAT</qseq>
-                      <hseq>TCCGGGATGGATTGCGAACGATCCTGGGTGGCGTTCCCAGTATAGATCATGATCAGGATGTTCCATTAGTTAGCGCTTAACCAATCCGTTGTAGCCACTTCGCGACCGACCTATGTCTTTAACGTCCAATGTGGTGCGCGGCCGTACCTG</hseq>
-                      <midline>| |         | |             |   |      | ||    | | | |    |||   |  |        | |||      |||| |   ||      |              | ||            ||      | | |  </midline>
+                      <hseq>TGCCATGACTTATCCACTTTCGAGATAATCATGAAATGCGAATCCCGCCTAAGCCTCGTGTGGGACCAACATAATTTAAACTGTCTGGTTGCATGGACCAAATTAGGTGGAGGCCCAGGTTACAAAATCGAGCCCGCAGCATGGAAACAT</hseq>
+                      <midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
                     </Hsp>
                   </hsps>
                 </Hit>

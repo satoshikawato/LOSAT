@@ -40,7 +40,7 @@
                     <HitDescr>
                       <id>pdb|1ABC|A</id>
                       <accession>1ABC_A</accession>
-                      <title>the query</title>
+                      <title>rec A</title>
                     </HitDescr>
                   </description>
                   <len>600</len>
@@ -50,7 +50,7 @@
                       <bit-score>1074.29</bit-score>
                       <score>1190</score>
                       <evalue>0</evalue>
-                      <identity>600</identity>
+                      <identity>598</identity>
                       <query-from>1</query-from>
                       <query-to>600</query-to>
                       <query-strand>Plus</query-strand>
@@ -60,11 +60,24 @@
                       <align-len>600</align-len>
                       <gaps>0</gaps>
                       <qseq>GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT</qseq>
-                      <hseq>GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGGGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCTGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT</hseq>
-                      <midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
+                      <hseq>GGTGTTTACTTCAGCATCTGCTTCTGGGACCACATCGTTCGTCACCTGGAACAGTACGAATGCTGGTGCGGTAAAGACAACCAGAACAGCGAATGCCCGCACAACGGTCACTTCTTCGGTAACGTTATCATGATCATCCGTATGATCCAGTGTGGTTACGACGTTCCGGAAGAAATCAGCAGCTGGACCCCGCTGGCTATGGTTTACCGTAGCATGGACACCCTGCACGCTGGTATGTGGGTTATCCACATGATGAAATACACCGGTATGTTCTTCTGCTTCCCGTTCTACTTCAACATCAGCTGCAACTGCGCTATGGGTATCCTGTGCAGCAACGCTACCTACTGGCTGGGTATGATCCTGGACTGCTGCCCGTACTGCTTCGAACGTGACAACATCGTTCAGCCGTTCGCTCAGGAAAAACACCTGATCGCTGCTCCGTGCCAGTGCCAGGGTACCATGAACAAATGCGTTCGTACCGTTCCGCCGTACCTGAAAAAATGCGAAGAAGAAATGATGGGTCGTATGTTCGTTGACCGTCGTGACTACAGCGAACACGAAGACCACCGTCCGCACCACGACAGCTTCTGGTGCGAAGGT</hseq>
+                      <midline>|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</midline>
                     </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>pdb|1ABC| </id>
+                      <accession>1ABC</accession>
+                      <title>rec blank</title>
+                    </HitDescr>
+                  </description>
+                  <len>452</len>
+                  <hsps>
                     <Hsp>
-                      <num>2</num>
+                      <num>1</num>
                       <bit-score>798.375</bit-score>
                       <score>884</score>
                       <evalue>0</evalue>

@@ -1864,18 +1864,24 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
         traceback: vec![1, holder],
         shown: vec![1],
     };
-    assert_eq!(record(&mts1, Some(1), XmlCuts::NONE), [1]);
+    assert_eq!(record(&mts1, Some(1), XmlCuts::of(false, &|_| false)), [1]);
     assert_eq!(
         native(stop(
-            &record(&mts1, Some(1), XmlCuts::NONE),
+            &record(&mts1, Some(1), XmlCuts::of(false, &|_| false)),
             &stop_queries(1)
         )),
         (1, error.clone())
     );
     // The prefetch on loads the whole traceback, the holder too: NCBI gives the holder for
     // the accession and goes on, which LOSAT refuses.
-    assert_eq!(record(&mts1, None, XmlCuts::NONE), [1, holder]);
-    refused(stop(&record(&mts1, None, XmlCuts::NONE), &stop_queries(1)));
+    assert_eq!(
+        record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        [1, holder]
+    );
+    refused(stop(
+        &record(&mts1, None, XmlCuts::of(false, &|_| false)),
+        &stop_queries(1),
+    ));
     // H2: query 0's outfmt 5 report shows both, but NCBI's XML stream cuts its Iteration
     // before its hits: it loads neither, so the stop is sure; the texts of opening that the
     // model of its reads left go to no load before the stop (NCBI writes its error alone).

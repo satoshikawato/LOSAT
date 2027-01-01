@@ -231,7 +231,7 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// and `-subject` files: the records that `read_fasta` gives, and with `-parse_deflines` in the
 /// search's argv the ids of their deflines. The subjects come first, in one scope of ids with the
 /// queries, as NCBI reads them: a query and a subject with one id are one sequence to the reports
-/// (not in TBLASTN and TBLASTX, which write each hit with its own record).
+/// (not in BLASTN, TBLASTN and TBLASTX, which write each hit with its own record).
 ///
 /// A search with `-parse_deflines` takes its records from here; a search of a database gives no
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error
@@ -355,7 +355,7 @@ impl InputRecords {
     /// the search checks. The ids of the readings stay behind, as with [`Inputs::new`]: under
     /// `-parse_deflines` the search reads the records as one reading of both reads them (a query
     /// that a subject record finds with other contents is refused where the search meets it, but
-    /// not in TBLASTN and TBLASTX, which show every record as itself; a query of a subject record's
+    /// not in BLASTN, TBLASTN and TBLASTX, which show every record as itself; a query of a subject record's
     /// defline and letters is one record with it). The records of one reading are searched with
     /// [`inputs`](InputRecords::inputs).
     pub fn against<'a>(&'a self, subject: &'a InputRecords) -> Inputs<'a> {
@@ -1014,7 +1014,7 @@ impl<'a> Inputs<'a> {
     /// The query and subject records, shown as `query` and `subject`.
     ///
     /// Under `-parse_deflines`, the search refuses a query that a subject record finds as a record
-    /// with other contents (not in TBLASTN and TBLASTX, which show every record as itself), as
+    /// with other contents (not in BLASTN, TBLASTN and TBLASTX, which show every record as itself), as
     /// [`read_inputs`] refuses it, also where the queries and the subjects come from two readings,
     /// where it meets a reader's error on that query ([`QueryEnd`]): after the checks of the
     /// options and of the formats, and the reports of the query batches before the batch of that

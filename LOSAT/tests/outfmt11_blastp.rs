@@ -375,7 +375,7 @@ fn query_blocks_do_not_change_the_archives() {
 /// `LOSAT/` with `env`; standard error empty). Standard output holds NCBI's first `written`
 /// archives (LOSAT's bytes of them): those of the batches before the one LOSAT refuses.
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastp and tblastx, which do not give the archive writer their query records yet
+/// searches other than blastp, blastn and tblastx, which do not give the archive writer their query records yet
 /// (`report::db_subject::ArchiveQueries::Unknown`).
 /// `ONE_SEQUENCE`: a query and a `-subject` record of one Seq-id, which another rule refuses at
 /// the batch of that query (`b20_qqn_s3a`: the query of the second batch, after the first batch's
@@ -464,14 +464,6 @@ const KEPT_REFUSALS: &[Kept] = &[
         "na_s1.faa",
         UNSURE_FIND,
     ),
-    kept(
-        "bn_nq_ns1",
-        "blastn",
-        &[],
-        "na_nq.fna",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
 ];
 
 #[test]
@@ -519,13 +511,15 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
     }
 }
 
-/// TBLASTN and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`, whose
-/// Seq-ids match. NCBI BLAST+ 2.17.0's archive (`na_tn_q_ns1.out`, `na_tx_nq_ns1.out`) lists the
-/// first record in both places; where the second one has the name `ZZ12`, which matches no other,
-/// NCBI lists it after the first as `tests/fasta/outfmt11/na_ns1.fna` holds it (2026-12-31 and
-/// 2027-01-01), and nothing else of the archive differs.
+/// BLASTN, TBLASTN and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`,
+/// whose Seq-ids match. NCBI BLAST+ 2.17.0's archive (`na_bn_nq_ns1.out`, `na_tn_q_ns1.out`,
+/// `na_tx_nq_ns1.out`) lists the first record in both places; where the second one has the name
+/// `ZZ12`, which matches no other, NCBI lists it after the first as
+/// `tests/fasta/outfmt11/na_ns1.fna` holds it (2026-12-31 and 2027-01-01), and nothing else of the
+/// archive differs.
 #[test]
-fn tblastn_and_tblastx_list_a_name_alone_record_as_itself() {
+fn blastn_tblastn_and_tblastx_list_a_name_alone_record_as_itself() {
+    list_a_name_alone_record_as_itself("blastn", "na_nq.fna", "na_bn_nq_ns1.out");
     list_a_name_alone_record_as_itself("tblastn", "na_q.faa", "na_tn_q_ns1.out");
     list_a_name_alone_record_as_itself("tblastx", "na_nq.fna", "na_tx_nq_ns1.out");
 }

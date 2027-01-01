@@ -7,10 +7,10 @@
 //! that accession up: its data loader holds it from the second batch's load, the last one, and
 //! NCBI writes the second holder's letters for the subject (exit status 0; the review's probe,
 //! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in BLASTP,
-//! which holds its batches, and in BLASTN both as it streams its reports and with
-//! `LOSAT_X_RPTSTREAM=0`, which holds them (`common::database::TaxdbRun::loads_at_stop`: each held
-//! batch a note of its own, as the stream records them). TBLASTN looks no id up: it writes each
-//! batch's own sequence, as NCBI does where the three have ids of their own.
+//! which holds its batches (`common::database::TaxdbRun::loads_at_stop`: each held batch a note of
+//! its own). BLASTN and TBLASTN look no id up: they write each batch's own sequence, as NCBI does
+//! where the three have ids of their own (BLASTN both as it streams its reports and with
+//! `LOSAT_X_RPTSTREAM=0`, which holds them).
 
 use std::path::Path;
 
@@ -146,6 +146,23 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
     ] {
         let output = run(program, query, &dbs, stream);
         let case = format!("{program} stream={stream}");
+        if program == "blastn" {
+            // Each query is a copy of the sequence of its batch: 600, 600 and 577 letters.
+            assert_eq!(output.code, Some(0), "{case}: {output:?}");
+            assert!(output.stderr.is_empty(), "{case}: {output:?}");
+            let stdout = output.text();
+            let rows: Vec<Vec<&str>> = (stdout.lines())
+                .map(|line| line.split('\t').take(4).collect())
+                .collect();
+            let row = |query, letters| vec![query, accession, "100.000", letters];
+            let want = [
+                row("q1", "600"),
+                row("q2", "600"),
+                row("ENST00000320868.9", "577"),
+            ];
+            assert_eq!(rows, want, "{case}");
+            continue;
+        }
         assert_eq!(output.code, Some(1), "{case}: {output:?}");
         let stderr = &output.stderr;
         let last = stderr.lines().last().unwrap_or_default();
@@ -157,18 +174,8 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
             ),
             "{case}: {stderr}"
         );
-        // BLASTN's stream writes the two batches before; the programs that hold them refuse
-        // before the first byte.
-        let rows: Vec<String> = output
-            .text()
-            .lines()
-            .map(|line| line.split('\t').take(2).collect::<Vec<_>>().join(" "))
-            .collect();
-        let want: &[&str] = match (program, stream) {
-            ("blastn", true) => &["q1 NM_000002.1", "q2 NM_000002.1"],
-            _ => &[],
-        };
-        assert_eq!(rows, want, "{case}");
+        // The programs that hold the two batches before refuse before the first byte.
+        assert!(output.text().is_empty(), "{case}: {output:?}");
     }
     // NCBI BLAST+ 2.17.0 (2027-01-01) on the same sequences in version 4 databases, the holders'
     // ids `ref|NM_100001.1|` and `ref|NM_100002.1|`, or `ref|NM_300007.1|` and `ref|NM_300008.1|`,

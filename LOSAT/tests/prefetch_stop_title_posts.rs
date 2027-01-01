@@ -6,16 +6,16 @@
 //! (`multidb/lda`). NCBI posts the batch's Seq-align title first, then stops with "DB contains no
 //! accession info." (exit status 2), in every format that prefetches (0, 3, 5, 6, 7, 10, 15, 18;
 //! frozen on ws in `rgxt76dev_lr/s1/*.nerr`); outfmt 8 does not prefetch and posts the title
-//! alone (exit status 0). LOSAT dropped the post in BLASTP and TBLASTN and wrote it twice in BLASTN
-//! and TBLASTX (its Seq-align post and the post of the prefetch's own load, which NCBI does not
-//! reach). TBLASTN and TBLASTX now show each hit as the record that it is aligned to, look no id up
-//! and have no such stop: they refuse the title, which their reports read. PSIBLAST,
+//! alone (exit status 0). LOSAT dropped the post in BLASTP. BLASTN, TBLASTN and
+//! TBLASTX show each hit as the record that it is aligned to, look no id up and have
+//! no such stop: they refuse the title, which their reports read. PSIBLAST,
 //! which prunes its batch after the traceback, refuses the batch: LOSAT does not know which of
 //! its traceback's titles NCBI's Seq-aligns read before the stop. With a taxonomy database that
 //! writes a text at a load that looks a taxid up (`tests/seqdb/taxdb/bad_magic`, `-outfmt` 0 and 6;
 //! NCBI 2.17.0 on ws, `rgxt76dev_lr/p4`), NCBI writes the same: the stop comes before the batch's
-//! loads; BLASTN, TBLASTN and TBLASTX refused, their check of the loads' title posts asking loads
-//! after the stop (TBLASTX, without a stop, still does; TBLASTN refuses the title before).
+//! loads (BLASTN and TBLASTX, without a stop, refuse at their check of the loads' title posts, BLASTN
+//! after the post of the title, as NCBI posts it before a taxonomy text where no prefetch stops: ws
+//! 2027-01-01; TBLASTN refuses the title before it asks the loads).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -147,52 +147,56 @@ fn blastp_posts_the_stopping_batch_seq_align_title_before_the_stop() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// BLASTN, TBLASTN and TBLASTX go on where NCBI's lookup of an id ends its run, and refuse the title in
+/// the formats that read it (0, 5, 6 and 18), as in a list without such a lookup; outfmt 8 posts it
+/// alone, as NCBI does. Where a load writes a taxonomy text, BLASTN's refusal comes after the post of
+/// the batch's Seq-aligns, the first message of NCBI's run without a stop.
 #[test]
-fn blastn_posts_the_stopping_batch_seq_align_title_once_before_the_stop() {
-    let dir = temp_dir("blastn");
-    let query = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
-    check("blastn", (&query, &[]), &list("n"), &dir);
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-/// TBLASTN and TBLASTX go on where NCBI's lookup of an id ends its run, and refuse the title in the
-/// formats that read it (0, 5, 6 and 18), as in a list without such a lookup; outfmt 8 posts it
-/// alone, as NCBI does.
-#[test]
-fn tblastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
-    let dir = temp_dir("no-stop");
-    let protein = query(&dir, "q.faa", &["multidb/mix2_qt.faa", "tchar/tc_qv5.faa"]);
-    let nucleotide = query(&dir, "q.fna", &["multidb/mix2_q.fna", "tchar/tc_qv5.fna"]);
-    let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
-    let bad_magic = Some(bad_magic.as_path());
-    let refusal = "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' \
+fn blastn_tblastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
+    let nucleotide = ["multidb/mix2_q.fna", "tchar/tc_qv5.fna"];
+    let protein = ["multidb/mix2_qt.faa", "tchar/tc_qv5.faa"];
+    for (name, records, extra) in [
+        ("blastn", nucleotide, &[][..]),
+        ("tblastn", protein, &[]),
+        ("tblastx", nucleotide, &["-max_hsps", "1"]),
+    ] {
+        let dir = temp_dir(name);
+        let query = query(&dir, "q.fa", &records);
+        let bad_magic = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+        let bad_magic = Some(bad_magic.as_path());
+        let (db, input) = (list("n"), (query.as_path(), extra));
+        let refusal =
+            "Error: database sequence 3 has a stored title with a byte outside ' ' to '~' \
                    (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the \
                    definition line)";
-    let load = ", in a query batch whose prefetch LOSAT does not model: a load of the batch's \
-                prefetch writes a text of the run's taxonomy database";
-    for (name, query, extra) in [
-        ("tblastn", &protein, &[][..]),
-        ("tblastx", &nucleotide, &["-max_hsps", "1"]),
-    ] {
-        let (db, input) = (list("n"), (query.as_path(), extra));
         let program = format!(
             "; this is not supported by LOSAT's {}\n",
-            name.to_ascii_uppercase()
+            name.to_uppercase()
         );
+        let load: &str =
+            ", in a query batch whose prefetch LOSAT does not model: a load of the batch's \
+                prefetch writes a text of the run's taxonomy database";
         // TBLASTN refuses the title before it asks the batch's loads.
         let with_text = if name == "tblastn" { &program } else { load };
-        for (outfmt, taxdb, reason) in [
-            ("0", None, &*program),
-            ("5", None, &program),
-            ("6", None, &program),
-            ("18", None, &program),
-            ("0", bad_magic, with_text),
-            ("6", bad_magic, with_text),
+        // BLASTN has posted the batch's Seq-align title when it asks its loads.
+        let posted = match name {
+            "blastn" => post(name),
+            _ => Vec::new(),
+        };
+        for (outfmt, taxdb, start) in [
+            ("0", None, format!("{refusal}{program}")),
+            ("5", None, format!("{refusal}{program}")),
+            ("6", None, format!("{refusal}{program}")),
+            ("18", None, format!("{refusal}{program}")),
+            ("0", bad_magic, format!("{refusal}{with_text}")),
+            ("6", bad_magic, format!("{refusal}{with_text}")),
         ] {
             let output = run(&dir, name, input, (&db, taxdb), outfmt);
             let cell = format!("{name} -outfmt {outfmt} BLASTDB {taxdb:?}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let start = format!("{refusal}{reason}");
+            let before = if taxdb.is_some() { &posted[..] } else { b"" };
+            let stderr = output.stderr.strip_prefix(before);
+            let stderr = stderr.unwrap_or_else(|| panic!("{cell}: {output:?}"));
+            let stderr = String::from_utf8_lossy(stderr);
             assert!(stderr.starts_with(&start), "{cell}: {stderr}");
             assert!(stderr.ends_with(&program), "{cell}: {stderr}");
             assert_eq!(stderr.lines().count(), 1, "{cell}: {stderr}");
@@ -201,8 +205,8 @@ fn tblastn_and_tblastx_have_no_stop_and_refuse_the_title_that_posts() {
         let output = run(&dir, name, input, (&db, None), "8");
         assert_eq!(output.stderr, post(name), "{name}");
         assert_eq!(output.status.code(), Some(0), "{name}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Where the prefetch does not stop, the check of its loads among the posts of their titles still

@@ -3,10 +3,11 @@
 //! through `losat::api` (`LOSAT/tests/run_local_tblastx.rs`).
 
 use super::support::{
-    assert_formats_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
-    assert_pairwise_title, assert_receivers_as_alone, assert_rows_show_their_records,
-    assert_tabular_ranges, database_own_records, db_search_volumes, fasta_own_records,
-    fixture_letters, fixture_sequence, reader_records, run_formats, OwnRecord, Run, TempFasta, KCN,
+    assert_failing_first_batch_ends_the_run, assert_formats_as_alone,
+    assert_later_receivers_as_alone, assert_observer_ranges, assert_pairwise_title,
+    assert_rows_show_their_records, assert_tabular_ranges, database_own_records, db_search_volumes,
+    fasta_own_records, fixture_letters, fixture_sequence, reader_records, run_formats, OwnRecord,
+    Run, TempFasta, KCN,
 };
 use crate::algorithm::tblastx::TblastxArgs;
 use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
@@ -722,37 +723,7 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
 // the run's. LOSAT writes the database sequence in each, alone and in one call.
 #[test]
 fn a_hit_with_an_earlier_batchs_query_seq_id_is_itself_in_every_format() {
-    let fasta = super::support::with_padded_first_record(
-        "tests/db_search/x76/qnn_batch_rev.fna",
-        b'N',
-        10_002,
-    );
-    let query = fasta.0.display().to_string();
-    let argv = [
-        "losat",
-        "tblastx",
-        "-query",
-        &query,
-        "-db",
-        "tests/db_search/kb12c/kcn",
-        "-parse_deflines",
-        "-evalue",
-        "1e-10",
-    ];
-    for formats in [["5", "6"], ["0", "5"]] {
-        assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
-    }
-    assert_rows_show_their_records(&argv, &fasta_own_records(&[KCN]), &["lcl|kco1"]);
-    let xml = super::support::search_refusing(&argv, &[("5", false)])
-        .1
-        .remove(0);
-    let xml = String::from_utf8_lossy(&xml);
-    for line in [
-        "<Hit_def>kc12c own_lcl subject</Hit_def>",
-        "<Hit_len>360</Hit_len>",
-    ] {
-        assert!(xml.contains(line), "outfmt 5: {line}");
-    }
+    super::support::assert_earlier_batchs_query_id_shows_itself("tblastx", 10_002);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1951-1957, 1975-1991
@@ -831,29 +802,7 @@ fn run_local_reads_the_query_strand() {
 // two of 0.98 and 9.1 would go, NCBI 2.17.0).
 #[test]
 fn a_hit_with_a_querys_generated_id_is_itself_in_every_format() {
-    let fixture = "tests/db_search/x7r/n2.fa";
-    let database = "tests/db_search/x7r/nq2";
-    let padded = super::support::with_padded_first_record(fixture, b'N', 10_002);
-    let padded = padded.0.display().to_string();
-    let argv = |query| {
-        [
-            "losat", "tblastx", "-query", query, "-db", database, "-evalue", "0.01",
-        ]
-    };
-    let own = database_own_records(database);
-    let mut fields = Vec::new();
-    for query in [fixture, &padded] {
-        let argv = argv(query);
-        assert_rows_show_their_records(&argv, &own, &["lcl|Query_2"]);
-        for formats in [["6", "5"], ["5", "6"]] {
-            assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
-        }
-        let shown = [("6 qseqid sseqid slen sseq", false)];
-        let (result, mut sinks, _) = super::support::search_refusing(&argv, &shown);
-        assert_eq!(result, Ok(()), "{query}");
-        fields.push(sinks.remove(0));
-    }
-    assert!(!fields[0].is_empty() && fields[0] == fields[1]);
+    super::support::assert_generated_query_id_shows_itself("tblastx", 10_002);
 }
 
 // The pairwise and query-anchored reports of a `-db` call whose hit has a query's Seq-id: lcl|kco1,
@@ -947,58 +896,13 @@ fn a_hit_past_the_end_of_the_query_with_its_seq_id_shows_its_own_rows() {
     }
 }
 
-/// The query file, padded past TBLASTX's first query batch, of the calls whose one format fails alone
-/// at a row of the first batch: `idlist/lnq1.fna`, whose hit in `idlist/pn` has a definition line
-/// without a Seq-id, whose `sallacc` LOSAT refuses (row `db.il.tbx.pn.q1.rej.6`), then a record whose
-/// hyphen and invalid residue the reader posts where the call goes on to the second batch.
-fn failing_first_batch() -> TempFasta {
-    let mut first = fixture_letters("tests/db_search/idlist/lnq1.fna");
-    let mut second = first[..60].to_vec();
-    second.extend_from_slice(b"-1");
-    second.extend_from_slice(&first[60..120]);
-    first.extend(std::iter::repeat_n(b'N', 10_002));
-    TempFasta::new(
-        "failing_first_batch.fna",
-        &[
-            ("q1", &first),
-            ("second a hyphen and an invalid residue", &second),
-        ],
-    )
-}
-
-/// The call of `failing_first_batch`'s format, which takes the hits where `hits`, ends as the
-/// format's run alone, with its refusal, bytes and posts.
-fn assert_failing_first_batch_ends_the_run(hits: bool) {
-    let file = failing_first_batch();
-    let query = file.0.display().to_string();
-    let argv = [
-        "losat",
-        "tblastx",
-        "-query",
-        &query,
-        "-db",
-        "tests/db_search/idlist/pn",
-        "-evalue",
-        "1e-5",
-    ];
-    let outfmt = "6 qseqid sallacc";
-    let error = super::support::search_refusing(&argv, &[(outfmt, false)])
-        .0
-        .expect_err("the format's run alone refuses");
-    assert!(
-        error.contains("has a definition line without a Seq-id"),
-        "{error}"
-    );
-    super::support::assert_failed_alone_as_alone_with(&argv, outfmt, &[], hits);
-}
-
 // TBLASTX: a call whose formats all failed alone ends the run, as each format's run alone ended with
 // its refusal (line RG item X7-2h PR 1, F7h): no later batch is read or searched. (Until the hits
 // were shown as their own records the case was outfmt 0 of `pdbnnorm`'s 1AB8,
 // `support::assert_all_failed_call_ends_run`, which LOSAT's TBLASTX now writes: the test below.)
 #[test]
 fn a_call_whose_formats_all_failed_alone_ends_the_run() {
-    assert_failing_first_batch_ends_the_run(false);
+    assert_failing_first_batch_ends_the_run("tblastx", 10_002, false);
 }
 
 // The pdb records that NCBI's lookup by the Seq-align id does not give: `pdbnnorm`'s 1AB8, of a chain
@@ -1040,46 +944,11 @@ fn a_call_whose_formats_all_failed_at_the_sums_check_ends_there() {
     super::support::assert_all_failed_at_the_sums_check_ends_there("tblastx");
 }
 
-// TBLASTX: the query `pdb|1AB1|A` against `pdbn`, whose first record has that Seq-id, and `pdbndualx`,
-// whose second record has it as one of two (NCBI BLAST+ 2.17.0 writes `pdbn`'s record for it, and
-// fails to load it alone): every hit is written with its own title and letters. Each record differs
-// from the query in one codon (`record_letters` of `make_pdbchain.py`).
+// TBLASTX: two database sequences with the query's Seq-id `pdb|1AB1|A`
+// (`assert_two_hits_with_the_querys_pdb_id_are_their_own_records`).
 #[test]
 fn two_hits_with_the_querys_pdb_id_are_each_their_own_record() {
-    let query = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.fna");
-    let changed = |codon: usize| {
-        let mut letters = query.clone();
-        letters[3 * codon..3 * codon + 3].copy_from_slice(b"TGG");
-        letters
-    };
-    let (first, second) = (changed(10), changed(20));
-    let own = [
-        OwnRecord::new("pdb|1AB1|A", &first),
-        OwnRecord::new("pdb|1AB2|A", &second),
-        OwnRecord::new("gb|AB600001.1| first", &first),
-        OwnRecord::new("pdb|1AB1|A|pdb|1AB1|B dual", &second),
-    ];
-    let argv = [
-        "losat",
-        "tblastx",
-        "-db",
-        "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
-        "-query",
-        "tests/db_search/pdbchain/q_pdb1ab1.fna",
-        "-parse_deflines",
-        "-query_loc",
-        "1-600",
-        "-evalue",
-        "1e-10",
-    ];
-    assert_formats_as_alone(&argv, &["0", "6", "5"].map(|outfmt| (outfmt, false)));
-    let reported = [
-        "pdb|1AB1|A",
-        "pdb|1AB2|A",
-        "gb|AB600001.1|",
-        "pdb|1AB1|A|pdb|1AB1|B",
-    ];
-    assert_rows_show_their_records(&argv, &own, &reported);
+    super::support::assert_two_hits_with_the_querys_pdb_id_are_their_own_records("tblastx");
 }
 
 // TBLASTX: a `-subject` record whose display id is the query's (gi|91008|lcl|kcd8 for lcl|kcd8, row
@@ -1354,7 +1223,7 @@ fn a_subject_record_with_a_shorter_querys_id_is_itself_in_the_xml() {
 // (line RG item X7-2h PR 1, docs check FC2H-7 note 1).
 #[test]
 fn a_web_call_whose_formats_all_failed_alone_ends_the_run() {
-    assert_failing_first_batch_ends_the_run(true);
+    assert_failing_first_batch_ends_the_run("tblastx", 10_002, true);
 }
 
 // TBLASTX: a run that NCBI BLAST+ 2.17.0 ends at a load in the second query's report (the cell
@@ -1509,30 +1378,7 @@ fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
 // the warning of its title. TBLASTX looks no hit up, so no format has a line of its own.
 #[test]
 fn no_format_reads_another_copy_of_its_hit() {
-    let database = db_search_volumes(&["t5/ndo_same", "t5/nds"]);
-    let argv = [
-        "losat",
-        "tblastx",
-        "-query",
-        "tests/db_search/t5/hd_q0.fna",
-        "-db",
-        &database,
-        "-evalue",
-        "1e-5",
-        "-max_target_seqs",
-        "1",
-    ];
-    for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
-        let (refused, receivers) = assert_receivers_as_alone(&argv, &formats);
-        assert_eq!(refused, [None, None], "{formats:?}");
-        assert!(
-            receivers.iter().all(Vec::is_empty),
-            "{formats:?}: {receivers:?}"
-        );
-    }
-    let letters = fixture_letters("tests/db_search/t5/hd_q0.fna");
-    let own = OwnRecord::new("gb|DUP00001.1| subject record", &letters);
-    assert_rows_show_their_records(&argv, &[own], &["gb|DUP00001.1|"]);
+    super::support::assert_no_format_reads_another_copy("tblastx");
 }
 
 // Review rvM70 L1 (line RG-KB item X7-3 PR-D, Decision C of the merge of line RG-XT item X7-6):

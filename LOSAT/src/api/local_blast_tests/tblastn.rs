@@ -806,7 +806,7 @@ fn a_call_whose_formats_all_failed_alone_ends_the_run() {
     let letters = fixture_letters("tests/db_search/idlist/lnq1.fna");
     let whole = letters.len() / 3 * 3;
     let mut first = OwnRecord::new("q1", &letters)
-        .translated(1, whole)
+        .row_letters(1, whole, true)
         .expect("whole codons")
         .into_bytes();
     let mut second = first[..20].to_vec();

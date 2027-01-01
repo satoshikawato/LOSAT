@@ -1,4 +1,95 @@
 {
 "BlastOutput2": [
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000), \"A greedy algorithm for aligning DNA sequences\", J Comput Biol 2000; 7(1-2):203-14.",
+      "search_target": {
+        "db": "tests/db_search/multidb/n3p tests/db_search/multidb/n3u"
+      },
+      "params": {
+        "expect": 1e-10,
+        "sc_match": 1,
+        "sc_mismatch": -2,
+        "gap_open": 0,
+        "gap_extend": 0,
+        "filter": "L;m;"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "pfo_r a query whose report shows pf3p's hit",
+          "query_len": 450,
+          "query_masking": [
+            {
+              "from": 213,
+              "to": 221
+            }
+          ],
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "ref|XM_810001.1|",
+                  "accession": "XM_810001",
+                  "title": "rf-1 pf3p's letters back-translated"
+                }
+              ],
+              "len": 450,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 311.357,
+                  "score": 168,
+                  "evalue": 5.85634e-89,
+                  "identity": 176,
+                  "query_from": 271,
+                  "query_to": 450,
+                  "query_strand": "Plus",
+                  "hit_from": 1,
+                  "hit_to": 180,
+                  "hit_strand": "Plus",
+                  "align_len": 180,
+                  "gaps": 0,
+                  "qseq": "ATGCGTATTCCGAATATTCAAACCCTGACCGTTATTCATGATTGGTGGCTGAATTGTCATGCTTCTTATTATACCTGGTTTCGTTATAATGTTACCAAAGTTGATCAACAAGCTTGTTGTGAAGAAGAATATCCGCCGATTCGTCGTTTTCCGTGGTGGCATGAAGAACTGGGTCCGTAT",
+                  "hseq": "ATGCGTATTCCGTGGATTCAAACCCTGACCGTTATTCATGATTGGTGGCTGAATTGTCATGCTTCTTATTATACCTGGTTTCGTTATAATGTTACCAAAGTTGATCAACAAGCTTGTTGTGAAGAAGAAAATCCGCCGATTCGTCGTTTTCCGTGGTGGCATGAAGAACTGGGTCCGTAT",
+                  "midline": "||||||||||||   |||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 300.278,
+                  "score": 162,
+                  "evalue": 1.26768e-85,
+                  "identity": 174,
+                  "query_from": 1,
+                  "query_to": 180,
+                  "query_strand": "Plus",
+                  "hit_from": 271,
+                  "hit_to": 450,
+                  "hit_strand": "Plus",
+                  "align_len": 180,
+                  "gaps": 0,
+                  "qseq": "ATTTGGGTTTGTGGTACCGAATATGTTGGTCATGCTGAAAAAATGCAACATAATCCGACCTTTAATCAACCGTGGCGTCTGTCTGCTCATTGTGATTATGCTCAATCTATGTGGCAAAAACCGATGACCTCTGAATGTGAAGAACTGATGTGGGATATGGTTAAACATATGTTTATTGTT",
+                  "hseq": "ATTTGGGTTTGTGGTACCGAATATGTTGTTCATGCTGAAAAAATGCAACATAATCCGACCTTTAATCAACCGTGGCGTCTGTCTGCTCATTGTGATTATGCTCAATCTATGTGGCAACGTCCGATGACCTCTGAATGTGAAGAACTGATGTGGGATACCGTTAAACATATGTTTATTGTT",
+                  "midline": "|||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||   |||||||||||||||||||||||||||||||||||||  |||||||||||||||||||||"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 735,
+            "hsp_len": 11,
+            "eff_space": 313007,
+            "kappa": 0.46,
+            "lambda": 1.28,
+            "entropy": 0.85
+          }
+        }
+      }
+    }
+  }
 ]
 }

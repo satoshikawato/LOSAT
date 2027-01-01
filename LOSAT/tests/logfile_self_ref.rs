@@ -827,10 +827,10 @@ fn tools_refuse_self_referencing_logfile() {
 // Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
 // mask column of a masked database is read with `-db_soft_mask` only, the id-lookup files with an
 // id list or a taxonomy option, an id index only where the volume has both files of its pair (line
-// WQA D41: the lookups of the ids that the database holds; tblastn and tblastx look no hit up), the
-// RPS files by `rpsblast` and `rpstblastn`: a plain `blastn` or `blastp` search of a database made
-// without `-parse_seqids` may name them as its `-logfile` (the refusals with the option are the
-// tests above).
+// WQA D41: the lookups of the ids that the database holds; `blastn`, `tblastn` and `tblastx` look no id of a
+// hit up), the RPS files by `rpsblast` and `rpstblastn`: a plain
+// `blastn` or `blastp` search of a database made without `-parse_seqids` may name them as its
+// `-logfile` (the refusals with the option are the tests above).
 #[test]
 fn database_files_that_the_run_cannot_open_are_the_log() {
     let dir = fresh_dir("d26-unopened");
@@ -902,18 +902,26 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
     for name in ["gd.nni", "gd.nnd", "gp.pni", "gp.pnd"] {
         assert!(dir.join(name).is_file(), "makeblastdb wrote {name}");
     }
-    // Not opened by this search: the mask column, the GI of each OID and the GI index of a
-    // database without one, the IPG index, the LMDB lookup files without id/taxid options, the
-    // metadata.
-    for name in ["nd.naa", "nd.nog", "nd.nnd", "nd.npd", "nd.nos", "nd.nto"] {
+    // Not opened by this search: the mask column, the GI of each OID and the GI index, also of a
+    // database that has one (`gd`: a hit is written from its own record), the IPG index, the LMDB
+    // lookup files without id/taxid options, the metadata.
+    for (db, name) in [
+        ("nd", "nd.naa"),
+        ("nd", "nd.nog"),
+        ("nd", "nd.nnd"),
+        ("nd", "nd.npd"),
+        ("nd", "nd.nos"),
+        ("nd", "nd.nto"),
+        ("gd", "gd.nnd"),
+    ] {
         ok(
             &[
-                "blastn", "-query", "in.fa", "-db", "nd", "-outfmt", "6", "-logfile", name,
+                "blastn", "-query", "in.fa", "-db", db, "-outfmt", "6", "-logfile", name,
             ],
             name,
         );
     }
-    // tblastn and tblastx write each hit with its own record and look no id up, so the GI index of a
+    // blastn, tblastn and tblastx write each hit with its own record and look no id up, so the GI index of a
     // database that has one is the run's log too: the report is the one without `-logfile`, and the
     // run's message stands behind the index's bytes as in a log of its own.
     fs::write(dir.join("gd.faa"), b">p1\nMRTXLASXLASXLASXLASX\n").unwrap();
@@ -951,8 +959,8 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
-    // The files that the same searches do open stay refused, and the GI index of a database that
-    // has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
+    // The files that the same searches do open stay refused, and for `blastp` the GI index of a
+    // database that has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
     // whose two files the volume has; for a `-logfile` that names a file of a pair, by what the
     // headers hold, DECISIONS 163).
     for (args, name) in [
@@ -961,12 +969,6 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
                 "blastn", "-query", "in.fa", "-db", "nd", "-logfile", "nd.nsq",
             ],
             "nd.nsq",
-        ),
-        (
-            [
-                "blastn", "-query", "in.fa", "-db", "gd", "-logfile", "gd.nnd",
-            ],
-            "gd.nnd",
         ),
         (
             [
@@ -2918,7 +2920,7 @@ fn id_isam_half_pair_and_output_db_logfile_rules() {
     // Repeat filtering (`-filtering_db h4` with `h4.nsd` absent) runs (exit status 0, no
     // `-logfile`): a regression test of an intermediate head of line WQA D41 that stopped here
     // (exit status only). That the repeat search opens no id index of the filter database is the
-    // test `the_repeat_search_reads_titles_without_the_seqid_lookup` of
+    // test `titles_are_read_without_the_seqid_lookup` of
     // `blastn/blast_engine/database_tests.rs`, and its bytes against NCBI's with a half pair named
     // by `-logfile` are the row `n5-filt-halfpair-nsd` of
     // `id_isam_logfile_rows_equal_ncbi_or_are_refused`.
@@ -3100,13 +3102,16 @@ fn id_isam_tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
 /// rows (a half pair of the kind the run looks up, or a file of a complete pair that the run reads
 /// as the index, such as the string index after a bare number misses the GI index, DECISIONS 166):
 /// LOSAT exits 1 with the self-reference refusal and changes nothing in the run directory, in each
-/// run.
+/// run. `class own` rows (a half pair of a kind that NCBI's `blastn` looks its hits up in, which
+/// ends it with SIGSEGV; LOSAT's writes a hit from its own record and opens no index): LOSAT gives
+/// what NCBI gives for the same search with the log elsewhere (`n4-ti-I0-search`).
 #[test]
 fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
     let fix = id_isam_fixture();
     let cases = fs::read_to_string(fix.join("cases.tsv")).unwrap();
     let mut same = 0;
     let mut refused = 0;
+    let mut own = 0;
     for line in cases.lines().skip(1) {
         let f: Vec<&str> = line.split('\t').collect();
         let (id, class, form, edits, argv) = (f[0], f[1], f[2], f[3], f[4]);
@@ -3194,13 +3199,25 @@ fn id_isam_logfile_rows_equal_ncbi_or_are_refused() {
                     );
                     refused += 1;
                 }
+                "own" => {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    assert_eq!(out.status.code(), Some(0), "{label}: {err}");
+                    assert!(err.is_empty(), "{label}: {err}");
+                    let elsewhere = fix.join("ncbi/n4-ti-I0-search/out1");
+                    assert_eq!(
+                        String::from_utf8_lossy(&mask(&out.stdout)),
+                        want_on_platform(fs::read(elsewhere).unwrap()),
+                        "{label}: standard output"
+                    );
+                    own += 1;
+                }
                 other => panic!("{id}: unknown class {other}"),
             }
         }
         let _ = fs::remove_dir_all(&dir);
     }
     // The count keeps a row dropped from the loop (or a changed header) from passing unseen.
-    assert_eq!((same, refused), (38, 22), "runs made");
+    assert_eq!((same, refused, own), (38, 18, 4), "runs made");
 }
 
 // `blastdbcmd -list` with a `-list_outfmt` letter that opens the databases it lists,

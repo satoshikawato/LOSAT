@@ -1772,13 +1772,19 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         .map(str::to_string)
         .to_vec()
     };
+    // The same words for TBLASTN, without BLASTN's `-task blastn`.
+    let for_tblastn = |mut words: Vec<String>| -> Vec<String> {
+        words.splice(..3, ["tblastn".to_string()]);
+        words
+    };
     let want = |path: &str| {
         format!(
             "a -logfile file '{path}' that is a file of the run's directory (LOSAT Web reads the \
              run's files and writes none of them) is not supported by LOSAT's BLASTN"
         )
     };
-    // A search (not TBLASTN and TBLASTX, which look no hit up) opens the id indexes whose two files
+    // A search but BLASTN, TBLASTN and TBLASTX, which write a hit from its own record, opens the id indexes
+    // whose two files
     // the volume has, for the lookups of the ids that the database holds (line WQA D26 part 2, with
     // line WQA D41's rule: an id index is opened only where the other file of its pair is there,
     // and for a `-logfile` that names a file of a pair only where the volume's headers hold an id
@@ -1788,12 +1794,14 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
     for name in id_indexes {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} without the index: {error}"));
-        run_db_of(&words)
-            .0
-            .unwrap_or_else(|error| panic!("{name} without the index: run: {error}"));
+        for owned in [words(path), for_tblastn(words(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let what = format!("{} {name} without the index", words[0]);
+            validate(&words).unwrap_or_else(|error| panic!("{what}: {error}"));
+            run_db_of(&words)
+                .0
+                .unwrap_or_else(|error| panic!("{what}: run: {error}"));
+        }
     }
     // With a string and a GI index beside v (both pairs complete), these names stay allowed as
     // the run's log: v's headers hold only `gnl|BL_ORD_ID|n` ids (makeblastdb without
@@ -1810,20 +1818,22 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
     for name in placeholders.into_iter().chain(["v.ntd", "v.nti"]) {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: {error}"));
-        run_db_of(&words)
-            .0
-            .unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: run: {error}"));
+        for owned in [words(path), for_tblastn(words(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let what = format!("{} {name} beside BL_ORD_ID ids", words[0]);
+            validate(&words).unwrap_or_else(|error| panic!("{what}: {error}"));
+            run_db_of(&words)
+                .0
+                .unwrap_or_else(|error| panic!("{what}: run: {error}"));
+        }
     }
     for name in placeholders {
         std::fs::remove_file(tmp_dir.join(name)).unwrap();
     }
     // The same pairs beside a volume whose headers hold string ids and GIs (the database n4 of
     // LOSAT/tests/fixtures/logfile_id_isam: makeblastdb -parse_seqids, GIs 1001..) are opened for
-    // the lookups of those ids, so their names are refused as on the command line; the absent
-    // trace-id pair stays allowed.
+    // the lookups of those ids by TBLASTN, so their names are refused as on the command line; the
+    // absent trace-id pair stays allowed. BLASTN opens none of them.
     let held = format!(
         "{}/../../LOSAT/tests/fixtures/logfile_id_isam/db/n4/db",
         env!("CARGO_MANIFEST_DIR")
@@ -1844,19 +1854,21 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         let path = path.to_str().unwrap();
         let owned = words_g(path);
         let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        assert_eq!(
-            validate(&words).unwrap_err(),
-            want(path),
-            "{name}: validate"
-        );
-        assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
+        validate(&words).unwrap_or_else(|error| panic!("{name} with blastn: {error}"));
+        let owned = for_tblastn(words_g(path));
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let want = want(path).replace("LOSAT's BLASTN", "LOSAT's TBLASTN");
+        assert_eq!(validate(&words).unwrap_err(), want, "{name}: validate");
+        assert_eq!(run_db_of(&words).0.unwrap_err(), want, "{name}: run");
     }
     for name in ["g.ntd", "g.nti"] {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words_g(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} without the pair: {error}"));
+        for owned in [words_g(path), for_tblastn(words_g(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            validate(&words)
+                .unwrap_or_else(|error| panic!("{} {name} without the pair: {error}", words[0]));
+        }
     }
     for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
         std::fs::remove_file(tmp_dir.join(format!("g.{ext}"))).unwrap();
@@ -3154,7 +3166,7 @@ fn a_weak_id_family_is_in_every_output_of_a_run() {
 // Such a pair of which one record has no title: the registration takes it, and the run refuses it
 // in each output that makes titles (outfmt 0), as the CLI's run of that format does. Where the
 // argv asks for another format, stream 0 fails alone (abi_v2.md §5, stream 9) and the others hold
-// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. TBLASTN
+// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. BLASTN, TBLASTN
 // and TBLASTX write them all: each hit is the record that was hit.
 #[test]
 fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
@@ -3162,10 +3174,16 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     const NUCLEOTIDES: &str =
         "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTGGGTATTCCGTAA";
     const PROTEIN: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
-    // The lines of TBLASTN's and TBLASTX's pairwise reports that name a subject: those of NCBI
+    // The lines of the pairwise reports of BLASTN, TBLASTN and TBLASTX that name a subject: those of NCBI
     // BLAST+ 2.17.0 for the same search with ids that do not match (NP_000002.1, and NP_000007.1,
     // for NP_000001.1), that id put back. For the ids as they are, its report leaves the titled
     // record out.
+    const BLASTN_NAMES: [&str; 4] = [
+        "NP_000001.1                                                           145     2e-40",
+        "NP_000001 x                                                           145     2e-40",
+        ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
     const TBLASTN_NAMES: [&str; 4] = [
         "NP_000001.1                                                           57.4    5e-19",
         "NP_000001 x                                                           57.4    5e-19",
@@ -3195,6 +3213,11 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1\n{letters}\n");
         let (query, subject) = (query.as_bytes(), subject.as_bytes());
         let refusal = untitled_pair_refusal(program);
+        let own_names = match program {
+            "blastn" => Some(BLASTN_NAMES),
+            "tblastx" => Some(TBLASTX_NAMES),
+            _ => None,
+        };
         let words = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
         let of = |outfmt: &str| {
             registered_streams(&[&words[..], &["-outfmt", outfmt]].concat(), query, subject)

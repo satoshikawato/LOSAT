@@ -72,9 +72,7 @@ fn assert_split_later_format_reads_its_own_loads(program: &str) {
 #[test]
 fn a_blastn_format_after_one_without_reads_reads_its_own_loads() {
     assert_split_later_format_reads_its_own_loads("blastn");
-    // A weak id of one database (`PD-LOSAT-NCBI-DEFECTS #2285`, "What stays", item 5). Outfmt 5
-    // alone refuses its two subjects, which follow each other in the hits and whose ids match (as
-    // row `db.id.blastn.joined.5.reject`).
+    // Two subjects of one database that follow each other in the hits and whose ids match.
     let weak = [
         "losat",
         "blastn",
@@ -85,7 +83,7 @@ fn a_blastn_format_after_one_without_reads_reads_its_own_loads() {
         "-evalue",
         "1e-20",
     ];
-    assert_later_formats_read_their_own_loads(&weak, &[["8", "6"], ["11", "6"]]);
+    assert_later_format_reads_its_own_loads(&weak);
 }
 
 #[test]
@@ -128,9 +126,9 @@ fn a_tblastn_format_after_one_without_reads_reads_its_own_loads() {
 /// its scope after each query batch, on the split record with batches of one query and the prefetch
 /// off (the caller's child process): the two scopes may give a subject different records, so the
 /// shared search refuses the call (`FormatThrow::over_batches`; it wrote the run's scope's record
-/// in the table before) and the library writes each format's run alone. TBLASTX shows each
-/// hit's own record in every format, whatever the scope: its shared search writes both (TBLASTN's too,
-/// `tblastn::two_sequences_whose_ids_match_are_themselves_in_every_batch`).
+/// in the table before) and the library writes each format's run alone. BLASTN, TBLASTN and TBLASTX
+/// show each hit's own record in every format, whatever the scope: their shared search writes both
+/// (TBLASTN's: `tblastn::two_sequences_whose_ids_match_are_themselves_in_every_batch`).
 fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
     for queries in ["12", "21", "11"] {
         let file = split_queries(queries);
@@ -140,7 +138,7 @@ fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
         for formats in [["5", "6"], ["6", "5"], ["5", "7"]] {
             let formats = formats.map(|outfmt| (outfmt, false));
             assert_owned_formats_as_alone(&argv, &formats);
-            if program == "tblastx" {
+            if shows_own_records(program) {
                 assert_formats_as_alone(&argv, &formats);
             } else {
                 assert!(
@@ -149,7 +147,7 @@ fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
                 );
             }
         }
-        if program == "tblastx" {
+        if shows_own_records(program) {
             let own = fasta_own_records(&[
                 "tests/db_search/multidb/xnN.fa",
                 "tests/db_search/multidb/vnN.fa",
@@ -203,7 +201,7 @@ fn multidb(names: &[&str]) -> String {
 /// The calls whose first format, outfmt 8, reads no sequence, and whose later table stops at its
 /// own prefetch of a sequence whose lookup NCBI ends with an error: the call's one search ends
 /// there (`common::database::later_stop_refusal`), the library writes outfmt 8 by its run alone,
-/// and the table ends with the error of its own. TBLASTN's and TBLASTX's look no sequence up and are
+/// and the table ends with the error of its own. BLASTN's, TBLASTN's and TBLASTX's look no sequence up and are
 /// written ([`assert_mix2_rows`]).
 #[test]
 fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
@@ -226,7 +224,7 @@ fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
     }
 }
 
-/// The rows of the search `argv` (TBLASTX's of `mix2_q.fna`, TBLASTN's of `mix2_qt.faa`) in `multidb`'s `na` and `nnp` (a database
+/// The rows of the search `argv` (BLASTN's or TBLASTX's of `mix2_q.fna`, TBLASTN's of `mix2_qt.faa`) in `multidb`'s `na` and `nnp` (a database
 /// without an accession table, which ends NCBI's lookup of `na`'s ids) are the hits' own records.
 fn assert_mix2_rows(argv: &[&str]) {
     let own = fasta_own_records(&[
@@ -241,8 +239,8 @@ fn assert_mix2_rows(argv: &[&str]) {
 }
 
 /// At `PRE_FETCH_SEQS_LIMIT=2147483647` NCBI's prefetch runs for outfmt 8 too, not for the
-/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in TBLASTN and
-/// TBLASTX, which look no sequence up.
+/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in BLASTN, TBLASTN
+/// and TBLASTX, which look no sequence up.
 #[test]
 fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
     let test = "outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit";
@@ -322,13 +320,12 @@ fn codon(residue: u8) -> &'static str {
     }
 }
 
-/// The scope of outfmt 5's run still holds the query of an earlier batch, whose id hides a
-/// sequence there; the scope of the table's batch does not, so the table loads that sequence
-/// (`common::database::refuse_found_apart`): it stops at a lookup that NCBI ends with an error
-/// (`ldqn`'s sequence has the id of the first query), or writes the record of another sequence.
+/// A database sequence with the Seq-id of the query of an earlier batch, which NCBI's scope of
+/// outfmt 5's run still holds and that of the table's batch does not, is the sequence itself in both
+/// formats, in BLASTN and TBLASTX.
 #[test]
-fn a_table_beside_outfmt_5_loads_what_an_earlier_query_hides() {
-    let test = "a_table_beside_outfmt_5_loads_what_an_earlier_query_hides";
+fn a_sequence_with_an_earlier_querys_id_is_itself_beside_outfmt_5() {
+    let test = "a_sequence_with_an_earlier_querys_id_is_itself_beside_outfmt_5";
     if !in_child(module_path!(), test, &BATCHES_WITHOUT_PREFETCH) {
         return;
     }
@@ -362,13 +359,20 @@ fn a_table_beside_outfmt_5_loads_what_an_earlier_query_hides() {
             let formats = formats.map(|outfmt| (outfmt, false));
             assert_owned_formats_as_alone(&argv, &formats);
         }
+        let own = fasta_own_records(&[
+            "tests/db_search/multidb/xnN.fa",
+            "tests/db_search/multidb/vnN.fa",
+        ]);
+        let reported = ["gi|5201|ref|NM_100001.1|", "ref|NM_100001|"];
+        assert_rows_show_their_records(&argv, &own, &reported);
     }
 }
 
-/// [`a_table_beside_outfmt_5_loads_what_an_earlier_query_hides`] where the table's prefetch stops.
+/// A database sequence whose id has the form of a generated query id (`lcl|Query_1`), searched with
+/// two queries in batches of one, is itself in BLASTN's outfmt 5 and in the formats beside it.
 #[test]
-fn a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides() {
-    let test = "a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides";
+fn a_sequence_with_a_generated_query_id_is_itself_beside_outfmt_5() {
+    let test = "a_sequence_with_a_generated_query_id_is_itself_beside_outfmt_5";
     if !in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
@@ -377,46 +381,32 @@ fn a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides() {
     let argv = [
         "losat", "blastn", "-query", &query, "-db", &database, "-evalue", "1e-10",
     ];
-    let (xml, table, seq_annot) = (("5", false), ("6", true), ("8", false));
+    // The last table's fields read nothing of a sequence.
+    let (xml, table, query_fields) = (("5", false), ("6", false), ("6 qseqid evalue", false));
     assert_owned_formats_as_alone(&argv, &[xml, table]);
     assert_owned_formats_as_alone(&argv, &[table, xml]);
-    assert_owned_formats_as_alone(&argv, &[seq_annot, xml, table]);
-    // A table of fields that read nothing of a sequence: its prefetch stops alike.
-    let query_fields = ("6 qseqid evalue", true);
-    assert_owned_formats_as_alone(&argv, &[xml, query_fields]);
+    assert_owned_formats_as_alone(&argv, &[("8", false), xml, table]);
     assert_owned_formats_as_alone(&argv, &[query_fields, xml]);
+    let own = fasta_own_records(&[
+        "tests/db_search/multidb/ldan.fa",
+        "tests/db_search/multidb/ldqn.fa",
+    ]);
+    assert_rows_show_their_records(&argv, &own, &["loadord", "lcl|Query_1"]);
 }
 
-/// [`a_table_beside_outfmt_5_stops_at_what_an_earlier_query_hides`] for outfmt 8, which NCBI
-/// prefetches for at `PRE_FETCH_SEQS_LIMIT=2147483647` alone.
+/// [`a_sequence_with_an_earlier_querys_id_is_itself_beside_outfmt_5`] for a sequence whose id NCBI's
+/// lookup does not find: BLASTN and TBLASTX look none up and write the sequence's own record in both
+/// formats and in every batch.
 #[test]
-fn outfmt_8_beside_outfmt_5_stops_at_its_prefetch_without_a_limit() {
-    let test = "outfmt_8_beside_outfmt_5_stops_at_its_prefetch_without_a_limit";
-    let environment = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "2147483647")];
-    if !in_child(module_path!(), test, &environment) {
-        return;
-    }
-    let database = multidb(&["ldan", "ldqn"]);
-    let query = multidb(&["mix2_q.fna"]);
-    let argv = [
-        "losat", "blastn", "-query", &query, "-db", &database, "-evalue", "1e-10",
-    ];
-    assert_owned_formats_as_alone(&argv, &[("5", false), ("8", true)]);
-}
-
-/// [`a_table_beside_outfmt_5_loads_what_an_earlier_query_hides`] for a sequence whose lookup finds
-/// nothing: LOSAT refuses BLASTN's table alone at the batch whose query does not hide it, and so the
-/// table of the call. TBLASTX writes the sequence's own record in both formats and in every batch.
-#[test]
-fn a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds() {
-    let test = "a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds";
+fn a_sequence_that_no_lookup_finds_is_itself_beside_outfmt_5() {
+    let test = "a_sequence_that_no_lookup_finds_is_itself_beside_outfmt_5";
     if !in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
         return;
     }
     let records = read_records("tests/db_search/ids/nlook.fna".as_ref());
     // The lookup of a version 4 database finds no `nat` id; that of `lcl|300` gives the sequence of
     // `bbs|300` first, whose Bioseq NCBI's scope does not get for it (an empty handle: rows
-    // `db.id.blastn.look.bbs.v4.6.reject` and `db.id.blastn.look.key.lcl.6.reject`).
+    // `db.id.blastn.look.bbs.v4.6` and `db.id.blastn.look.key.lcl.6`).
     for (database, record, own) in [
         ("nlook_v4", 2, "nat|NA000002.1| named annotation track id"),
         ("nlook_v5", 5, "lcl|300 local integer id after bbs|300"),
@@ -440,14 +430,11 @@ fn a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds(
                 "-evalue",
                 "1e-20",
             ];
-            let table = ("6", program != "tblastx");
-            assert_owned_formats_as_alone(&argv, &[("5", false), table]);
-            assert_owned_formats_as_alone(&argv, &[table, ("5", false)]);
-            if program == "tblastx" {
-                let sequences = fasta_own_records(&["tests/db_search/ids/nlook.fna"]);
-                let ids = own.split(' ').next().expect("the record's Seq-id");
-                assert_rows_show_their_records(&argv, &sequences, &[ids]);
-            }
+            assert_owned_formats_as_alone(&argv, &[("5", false), ("6", false)]);
+            assert_owned_formats_as_alone(&argv, &[("6", false), ("5", false)]);
+            let sequences = fasta_own_records(&["tests/db_search/ids/nlook.fna"]);
+            let ids = own.split(' ').next().expect("the record's Seq-id");
+            assert_rows_show_their_records(&argv, &sequences, &[ids]);
         }
     }
 }

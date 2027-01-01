@@ -304,7 +304,7 @@ pub struct Batches<'a> {
 /// so the records of the batches, one after the other, are those of `run_collect` with a tabular
 /// format: the same HSPs, statistics, search messages and diagnostics, except that a later call
 /// does not see the queries of the calls before, so it refuses a `-subject` record found as one of
-/// them (`-parse_deflines`, line RG-XT item X7-6; not in TBLASTN and TBLASTX, which show every
+/// them (`-parse_deflines`, line RG-XT item X7-6; not in BLASTN, TBLASTN and TBLASTX, which show every
 /// record as itself).
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
@@ -632,9 +632,10 @@ impl Batches<'_> {
     ///   a character that is not printable, for each row that reads the definition line.
     /// - The command line searches all queries in one run, a batch only its own. In a batch after
     ///   the first, a value can differ where a database sequence has the generated id of a query
-    ///   (`Query_2`) or the id of another sequence (not in TBLASTN and TBLASTX, which show every
-    ///   record as itself). `qcovs` and `qcovus` can be refused for a query that finds two sequences
-    ///   with matching ids, where only a later batch shows that they are copies of one record.
+    ///   (`Query_2`) or the id of another sequence, and `qcovs` and `qcovus` can be refused for a
+    ///   query that finds two sequences with matching ids, where only a later batch shows that they
+    ///   are copies of one record. Neither happens in BLASTN, TBLASTN and TBLASTX, which show every
+    ///   record as itself.
     /// - Two inputs that only a caller can make fail a batch: a taxonomy database whose super
     ///   kingdom holds a tab, where two columns may show it, and a query record with a tab in its id
     ///   beside a database title with a character that is not printable, where a column shows the id

@@ -62,15 +62,21 @@ fn an_id_index_is_opened_only_where_the_other_file_of_its_pair_is_there() {
     let v5 = id_reads(search, true, &complete);
     assert_eq!(reads(&v5, UnlessUnheld), ["ni", "nd"]);
     assert_eq!(reads(&id_reads(search, true, &["nd"]), IfHeld), ["ni"]);
-    // tblastn and tblastx write each hit from its own record and look none up (#2579); an id list
-    // asks the files of its kind, as in every search.
-    for program in ["tblastn", "tblastx"] {
+    // BLASTN, TBLASTN and TBLASTX write a hit from its own record: no index, whole or half, but
+    // those of an id list, which asks the files of its kind, as in every search.
+    for program in ["blastn", "tblastn", "tblastx"] {
+        let own = use_of(program, &[]);
         for version5 in [false, true] {
             for has in [&complete[..], &["sd", "ni", "td"]] {
-                let none = id_reads(use_of(program, &[]), version5, has);
+                let none = id_reads(own, version5, has);
                 assert_eq!(reads(&none, No), complete, "{program} {version5} {has:?}");
             }
         }
+        let mut listed = own;
+        listed.note_list(IdListKind::Gi);
+        let rows = id_reads(listed, false, &complete);
+        assert_eq!(reads(&rows, Yes), ["ni", "nd"], "{program}");
+        assert_eq!(reads(&rows, No), ["si", "sd", "ti", "td"], "{program}");
         let listed = use_of(program, &[("seqidlist", Some("l.txt"))]);
         let listed = id_reads(listed, false, &complete);
         assert_eq!(reads(&listed, Yes), complete, "{program}");
@@ -370,9 +376,9 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
                 assert_eq!(db_use.reads_extension("hr", seqtype), !ends, "{what}");
                 assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
             }
-            // tblastn and tblastx look no hit up by its id.
-            let own = matches!(program, "tblastn" | "tblastx");
-            let held = if ends || own { No } else { UnlessUnheld };
+            // BLASTN, TBLASTN and TBLASTX write a hit from its own record and look no id of it up.
+            let own_record = matches!(program, "blastn" | "tblastn" | "tblastx");
+            let held = if ends || own_record { No } else { UnlessUnheld };
             let rows = id_reads(db_use, false, &complete);
             assert_eq!(reads(&rows, held), complete, "{what}");
             // The RPS files are opened at the search (rpsblast) or with the search's units

@@ -334,19 +334,23 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   `pf_r16_w9_*`, `pf_r16_w11_*` and `pf_r18_w11_*`: `-db dm/ab`, an alias of two volumes that hold
   the same Seq-id (`ref|NM_999999.1|`) with `-parse_seqids`, so that the sequence of volume `a`
   (OID 0, its ambiguity count + 1; `w9` 70,000 bases with an `N` at 66000, blastn; `w11` 70,000
-  bases of `A` with the `N`, tblastn) is the holder whose letters NCBI's table of OID 1 shows;
-  `-outfmt` `6 std sseq qseq`, 6 and 8 (`pf_r18_w11_*` `-outfmt 6` at 1 and 4 threads). `tblastn`
-  shows the letters of the hit itself, volume `b`'s, which are not damaged: its rows on `dm/ab`
+  bases of `A` with the `N`, tblastn) is the holder whose letters NCBI's table of OID 1 shows. `blastn` and
+  `tblastn` show the letters of the hit itself, volume `b`'s, which are not damaged (exceptions #2700 and #2736).
+  The `dm/ab` rows of `blastn` (`pf_r16_w9_*`, `pf_r17_w6_*`) are NCBI's output (2027-01-01) for the same query and
+  options on a database of as many letters `A` and volume `b`'s sequence, whose ids do not meet; `-outfmt 8`, which
+  shows no letters, keeps that on `dm/ab`, whose name it holds. The rows of `tblastn` on `dm/ab`
   (`w11`, `x9` and `s9` below) are NCBI's output (2027-01-01) for the same query and options
   where volume `a`'s sequence has another id (`ref|NM_999998.1|`, and the same bytes with
-  `ref|NM_777777.1|`), so that the ids do not meet.
+  `ref|NM_777777.1|`), so that the ids do not meet;
+  `-outfmt` `6 std sseq qseq`, 6 and 8 (`pf_r18_w11_*` `-outfmt 6` at 1 and 4 threads).
   `pf_r18_pssm_*`: `tblastn -in_pssm q.pssm` on `swap` (70,000 bases), `-comp_based_stats` default
   and 0, `-outfmt` 6, `6 std sseq qseq` and 0.
-  Rows with `_refuse_` in their label (`pf_r17_refuse_*`, 10 of the 62) have no NCBI results: LOSAT
+  Rows with `_refuse_` in their label (`pf_r17_refuse_*`, 6 of the 62) have no NCBI results: LOSAT
   refuses there with the text of `<label>.refusal`, because NCBI reads past its ambiguity data
-  (valgrind: an invalid read in `x_GetAmbigSeq` for `w6`, a holder of 8,000 bases in `blastn`).
-  Rows: `w6` (blastn) and `w7` (tblastn) holders of 8,000 bases at `-outfmt` 6 and `6 std sseq qseq`,
-  1 and 4 threads (`w7`: volume `a`'s sequence is a hit itself, so that `tblastn` reads its letters
+  (valgrind: an invalid read in `x_GetAmbigSeq`, also for the four rows of `w6`, a holder of 8,000 bases in
+  `blastn`, which LOSAT does not read: `pf_r17_w6_*`).
+  Rows: `w7` (tblastn), a holder of 8,000 bases at `-outfmt` 6 and `6 std sseq qseq`, 1 and 4
+  threads (volume `a`'s sequence is a hit itself, so that `tblastn` reads its letters
   too); `ov70k` `tblastn` archives `dm0` and `dm1`.
 - `pf_r22_*` (RG-D2 item 6 "pf", round 22, frozen 2026-12-01; rows in `pf_rows.tsv`, 18 rows, in
   `pf_r22_x9/` and `pf_r22_s9/`; tests `descending_ambiguity_runs_parity` and, for the blastn rows,
@@ -362,13 +366,15 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   `x_GetAmbigSeq`) and `p4466`/`pb65400` (ending at or before 65,536: NCBI prints) mark the
   boundary on the subject itself (`dm/a`) and on the holder (`dm/ab`). `rc` rows: a reversed query
   (`blastn`, `tblastn`) on the holder and on the subject; `fw` rows: the forward controls.
+  `blastn` and `tblastx` show the letters of the hit itself (exceptions #2700 and #2579). The four `blastn` rows
+  on `dm/ab` (`pb4465`, `pb65400`, `rc`) are frozen as those of `pf_r16_w9_*` are.
   `tblastx` shows the letters of the hit itself, volume `b`'s, which are not damaged: its four rows
   (`-strand plus` with `-outfmt` `6 std sseq qseq` at 1 and 4 threads and with 6, `-strand minus` with
   `6 std sseq qseq`) are NCBI's output (2026-12-31) for the same query and options on a database of 70,000
   `A` and volume `b`'s sequence, whose ids and letters do not meet. On `dm/ab` NCBI writes `a`'s letters
   (2.500 % identity at E-value 1.43e-56) for `-strand plus` and reads past for `-strand minus`. `s9` (`pf_r22_s9_*`): a holder whose letters equal the
   subject's before the slice that reads past its data, `tblastn -evalue 1e-10 -outfmt 6` at 1 and
-  4 threads (NCBI prints, valgrind 0 errors). The 7 `_refuse_` rows are reads past (valgrind: an
+  4 threads (NCBI prints, valgrind 0 errors). The 4 `_refuse_` rows are reads past (valgrind: an
   invalid read for each shape).
 - `pt3db` and `psi_rows.tsv` (RG-D2 item 5, frozen 2026-11-29; test
   `nonasc_psi_search_first_read_parity`): `pt3db` holds three nucleotide volumes `v0`, `v1`, `v2` of

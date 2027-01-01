@@ -892,15 +892,15 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
 // none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
-// (`found.<program>.txt`), an empty standard error. BLASTP and BLASTN write the same
-// (their prefetch leaves the found sequence out); BLASTX, whose prefetch notes no
+// (`found.<program>.txt`), an empty standard error. BLASTP writes the same
+// (its prefetch leaves the found sequence out); BLASTX, whose prefetch notes no
 // find, still refuses it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch`). TBLASTN and TBLASTX load each hit's own
-// record, taxid 9606 too: the same rows (TBLASTN's `found.tblastn.txt`: NCBI's run where the
-// sequence's id is another), and the text of the damaged file that NCBI writes, once, where the
+// before the refusal (`common::database::batch_prefetch`). BLASTN, TBLASTN and TBLASTX load each
+// hit's own record, taxid 9606 too: the same rows (TBLASTN's `found.tblastn.txt`: NCBI's run where
+// the sequence's id is another), and the text of the damaged file that NCBI writes, once, where the
 // sequence's id is lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
 #[test]
-fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastn_and_tblastx() {
+fn a_sequence_with_a_query_s_id_and_a_taxid_is_looked_up_as_itself() {
     for (program, db, query) in [
         ("blastp", "r4ptaxo1", "r4qa.fa"),
         ("blastx", "r4ptaxo1", "r4nq.fa"),
@@ -936,9 +936,10 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastn_and_tblastx() {
         let expected = expected_taxonomy_fixture(&format!("found.{program}.txt"));
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
         let posted = match program {
-            "tblastn" => "Error: [tblastn] Error: Tax database file has wrong magic number.\n",
-            "tblastx" => "Error: [tblastx] Error: Tax database file has wrong magic number.\n",
-            _ => "",
+            "blastn" | "tblastn" | "tblastx" => {
+                format!("Error: [{program}] Error: Tax database file has wrong magic number.\n")
+            }
+            _ => String::new(),
         };
         assert_eq!(stderr, posted, "{program}");
         assert!(

@@ -207,7 +207,7 @@ impl Outcome {
     /// whatever the formats: those whose HSPs follow each other in the order in which the table
     /// reads them (the search's, or that of `-sorthits` and `-sorthsps`), and whose Seq-align ids
     /// NCBI BLAST+ takes for one sequence (copies of one record in two databases, or `gb|X00001|`
-    /// and `gb|X00001.1|`). In tblastn and tblastx only copies of one database record that follow
+    /// and `gb|X00001.1|`). In blastn, tblastn and tblastx, only copies of one database record that follow
     /// each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two `-subject` records, each
     /// have a row of their own. A subject whose HSPs are in more than one row has the first of them.
     /// The tables of psiblast, rpsblast and rpstblastn have no such columns: their values are those
@@ -233,7 +233,7 @@ impl Outcome {
     /// length 0, which gives no defined value). Only the PHI-BLAST round has hits under such a
     /// record, where it comes before the query searched (`HspRecord::q_idx`). Where the table
     /// shows in one row subjects whose Seq-ids match but which are not one FASTA id (`-subject`
-    /// records under `-parse_deflines`, such as `emb||X` and `gb||X`, outside tblastn and tblastx),
+    /// records under `-parse_deflines`, such as `emb||X` and `gb||X`, outside blastn, tblastn and tblastx),
     /// each of them has the row's cover, of the HSPs of all of them, where `qcovs` writes that
     /// cover on the rows of the first and `N/A` on those of the later ones.
     ///

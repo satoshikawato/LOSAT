@@ -2261,7 +2261,13 @@ Rebuilding less:
   time at 16 threads (4 of 19 batches were traced twice).
   Tests: `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also with
   `LOSAT_X_BNTBRANGEPAD=16`), the two tests of `tests/blastn_db_search.rs` whose extension passes an end of the ranges,
-  the unit tests of `x_record_blastna_pieces` and `BasePieces::around`. @@NUM@@
+  the unit tests of `x_record_blastna_pieces` and `BasePieces::around`. Measured
+  (2027-01-01, Xeon workstation, LTO release build, 872e235347 against its dev f74be6ca67, paired rounds; medians of the
+  ratios, in brackets a copy of dev; outputs equal to NCBI 2.17.0's): 16 threads, 15 rounds: all cDNAs x 3R 0.993
+  (1.003), x seven chromosome arms 0.952 (0.978; max RSS 272 against 761 MiB, NCBI 735), with `-subject_loc` 0.760 (1.003),
+  1,500 cDNAs x 3R `-ungapped` 0.761 (1.005), dc-megablast 0.992 (0.999; 86 against 112 MiB), 20,000 reads x 3R `-task blastn`
+  1.004 (1.006; 73 against 113 MiB). One thread, 9 rounds: 1,500 cDNAs 0.942 (1.002), reads 0.929 (0.999), `-ungapped`
+  0.867 (0.998; 107 against 136 MiB), dc-megablast 0.983 (1.000; 87 against 111 MiB), EDL933 x Sakai 0.999 (1.000).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume

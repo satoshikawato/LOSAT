@@ -199,8 +199,12 @@ impl FormatObserver for BatchObserver {
         self.parts.found_subjects(subjects);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.parts.round_begin(query, round);
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_begin(query, round, subject);
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_result(query, round, subject);
     }
 
     fn round_again(&mut self, nth: usize) {

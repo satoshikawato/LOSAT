@@ -33,9 +33,10 @@
 //! trace or window diagnostics. The threads of the stage: those of the pool when the subject's
 //! owner searches it by itself on a pool of two threads or more (one subject, or several one at a
 //! time under LOSAT_X_BNFEWSUBJ); otherwise, with LOSAT_X_BNDCONE, the thread the chunk is on
-//! alone, which scans each range as one strip and folds as it goes (`run_ranges_alone`): a search on one thread, or a subject or
-//! chunk that is itself a task of the pool, one of many (`Inputs::one_subject_owner` false; its
-//! stage starts no task and waits for none). A masked subject is scanned in its `seq_ranges` as the reference
+//! alone, which scans each range as one strip and folds as it goes (`run_ranges_alone`): a search on one thread, or a
+//! subject or chunk that is itself a task of the pool, one of many, or one of several subjects
+//! searched in order on one table (`Inputs::one_subject_owner` false; its stage starts no task and
+//! waits for none). A masked subject is scanned in its `seq_ranges` as the reference
 //! scans it, the words of each range with that range's `s_range`. A contiguous table in
 //! two-hit mode stays with the reference (the parent module takes one-hit contiguous tables
 //! only).
@@ -1909,7 +1910,7 @@ pub(super) fn run(
     }
     let threads = match pool_threads().filter(|_| x.one_subject_owner) {
         Some(threads) => threads,
-        // LOSAT_X_BNDCONE: the stage on this thread alone (one thread, or a task of the pool)
+        // LOSAT_X_BNDCONE: the stage on this thread alone (one thread, a task of the pool, or `one_table`)
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
             1
@@ -2396,7 +2397,7 @@ fn run_array(
     }
     let threads = match pool_threads().filter(|_| x.one_subject_owner) {
         Some(threads) => threads,
-        // LOSAT_X_BNDCONE: the stage on this thread alone (one thread, or a task of the pool)
+        // LOSAT_X_BNDCONE: the stage on this thread alone (one thread, a task of the pool, or `one_table`)
         None if one_thread_on() => {
             crate::utils::xreach::x_reach!("LOSAT_X_BNDCONE", true);
             1

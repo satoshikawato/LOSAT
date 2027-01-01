@@ -13,61 +13,30 @@
 //! `src/algorithm/blastn/blast_engine/megablast_xdrop_tests.rs`), and Sakai against MG1655
 //! (`-outfmt 0`, the alignments letter by letter).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
+use crate::support::{fasta, losat, LosatCommand};
 
 const OFF: (&str, &str) = ("LOSAT_X_GREEDYROWFUSE", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const LINE: &str = "[X_STATS] GREEDYROWFUSE ";
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// One megablast search with `variables` as its only `LOSAT_*` variables, except
-/// `LOSAT_BLASTX_WORKER_LOG`: a build with the worker probe (`--all-features`, as in CI) writes
-/// to that file as soon as a pool starts, so the caller's value is kept, or a file of the temporary
-/// directory is named. Returns the report and the standard error.
+/// One megablast search, which must succeed: the report and the standard error.
 fn megablast(
     query: &str,
     subject: &str,
     outfmt: &str,
     threads: u32,
     variables: &[(&str, &str)],
-) -> (Vec<u8>, String, Option<TempFile>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastn_greedy_row_fuse_worker");
-    let output = command
+) -> (Vec<u8>, String) {
+    let run = losat()
         .arg("blastn")
         .args(["-task", "megablast"])
-        .arg("-query")
-        .arg(fasta(query))
-        .arg("-subject")
-        .arg(fasta(subject))
+        .query(fasta(query))
+        .subject(fasta(subject))
         .args(["-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{query} x {subject} {variables:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr, log)
+        .threads(threads)
+        .vars(variables)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// `kernel=` and `fused_rows=` of the one `[X_STATS] GREEDYROWFUSE` line; `None` without it.
@@ -121,7 +90,7 @@ fn check_line(stderr: &str, off: bool, what: &str) {
 #[test]
 fn megablast_with_fused_rows_gives_the_ncbi_report() {
     let ncbi: &[u8] = include_bytes!("fixtures/megablast_automatic_xdrop.outfmt6");
-    let (report, stderr, _log) = megablast("NZ_CP006932.fasta", "NZ_CP006932.fasta", "6", 1, &[]);
+    let (report, stderr) = megablast("NZ_CP006932.fasta", "NZ_CP006932.fasta", "6", 1, &[]);
     assert!(
         report == ncbi,
         "NZ_CP006932: the report differs from NCBI's"
@@ -132,7 +101,7 @@ fn megablast_with_fused_rows_gives_the_ncbi_report() {
         if off {
             variables.push(OFF);
         }
-        let (report, stderr, _log) =
+        let (report, stderr) =
             megablast("NZ_CP006932.fasta", "NZ_CP006932.fasta", "6", 1, &variables);
         let what = format!("NZ_CP006932 off={off}");
         assert!(report == ncbi, "{what}: the report differs from NCBI's");
@@ -147,16 +116,16 @@ fn megablast_with_fused_rows_gives_the_ncbi_report() {
 #[test]
 fn megablast_with_fused_rows_gives_the_report_without_them() {
     const OUTFMT: &str = "0";
-    let (reference, stderr, _log) = megablast("Sakai.fna", "MG1655.fna", OUTFMT, 1, &[OFF]);
+    let (reference, stderr) = megablast("Sakai.fna", "MG1655.fna", OUTFMT, 1, &[OFF]);
     assert!(!reference.is_empty(), "no hits");
     assert_eq!(stderr, "");
-    let (report, stderr, _log) = megablast("Sakai.fna", "MG1655.fna", OUTFMT, 1, &[]);
+    let (report, stderr) = megablast("Sakai.fna", "MG1655.fna", OUTFMT, 1, &[]);
     assert!(
         report == reference,
         "Sakai x MG1655: the report differs from =0's"
     );
     assert_eq!(stderr, "", "Sakai x MG1655");
-    let (report, stderr, _log) = megablast("Sakai.fna", "MG1655.fna", OUTFMT, 4, &[STATS]);
+    let (report, stderr) = megablast("Sakai.fna", "MG1655.fna", OUTFMT, 4, &[STATS]);
     assert!(
         report == reference,
         "Sakai x MG1655 threads 4: the report differs from =0's"

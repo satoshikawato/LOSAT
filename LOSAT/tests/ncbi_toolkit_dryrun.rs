@@ -8,7 +8,7 @@
 //! `run_makeblastdb`, `run_blastdbcmd`) in the same directory and environment write nothing, make
 //! no file but the `-logfile` file and read no input; a failure's message is the text that the
 //! command line writes to its standard error (the example ends every failure with exit status
-//! 1). rpstblastn is not in the library (`api::Program`).
+//! 1).
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296 (cited at
 //! `cli::main_entry`) and 926-1001 (cited at `ncbi_environment::preparse`).
@@ -58,11 +58,6 @@ fn run_in(dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
 /// `run_in` through the library API: `examples/library_command_line <words>`.
 fn library_in(dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
     run_binary_in(&example_binary("library_command_line"), dir, words, envs)
-}
-
-/// Whether the library API runs `program` (the example's programs).
-fn in_library(program: &str) -> bool {
-    program != "rpstblastn"
 }
 
 /// `run_in` of `binary` (the command line, or the library's example).
@@ -237,19 +232,17 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
                 "{words:?} {envs:?}"
             );
             assert_eq!(names(&dir), before, "{words:?}: a file was made");
-            if in_library(program) {
-                let library = library_in(&dir, words, envs);
-                assert_eq!(
-                    (
-                        library.status.code(),
-                        text(&library.stdout),
-                        text(&library.stderr)
-                    ),
-                    (Some(0), String::new(), String::new()),
-                    "{words:?} {envs:?}: the library"
-                );
-                assert_eq!(names(&dir), before, "{words:?}: the library made a file");
-            }
+            let library = library_in(&dir, words, envs);
+            assert_eq!(
+                (
+                    library.status.code(),
+                    text(&library.stdout),
+                    text(&library.stderr)
+                ),
+                (Some(0), String::new(), String::new()),
+                "{words:?} {envs:?}: the library"
+            );
+            assert_eq!(names(&dir), before, "{words:?}: the library made a file");
         }
         fs::write(dir.join("out.txt"), "OLD OUT\n").unwrap();
         let out_words = words_of(program, words, &["-out", "out.txt", "-dryrun"], false);
@@ -260,15 +253,13 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
             "OLD OUT\n",
             "{program}"
         );
-        if in_library(program) {
-            let library = library_in(&dir, &out_words, &[]);
-            assert_eq!(library.status.code(), Some(0), "{program}: {library:?}");
-            assert_eq!(
-                fs::read_to_string(dir.join("out.txt")).unwrap(),
-                "OLD OUT\n",
-                "{program}: the library"
-            );
-        }
+        let library = library_in(&dir, &out_words, &[]);
+        assert_eq!(library.status.code(), Some(0), "{program}: {library:?}");
+        assert_eq!(
+            fs::read_to_string(dir.join("out.txt")).unwrap(),
+            "OLD OUT\n",
+            "{program}: the library"
+        );
         fs::remove_file(dir.join("out.txt")).unwrap();
         for (registry, envs) in [
             ("[BLAST]\nLONG_SEQID=1\n", &[][..]),
@@ -299,24 +290,22 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
             // refusal without the command line's `Error: `; the tools write the command line's
             // text themselves, which the example does not print again: `examples/
             // library_command_line.rs`, `reported`).
-            if in_library(program) {
-                let dry_words = words_of(program, words, &["-dryrun"], false);
-                let library = library_in(&dir, &dry_words, envs);
-                let stderr = match *program {
-                    "makeblastdb" | "blastdbcmd" => text(&library.stderr),
-                    _ => format!("Error: {}", text(&library.stderr)),
-                };
-                assert_eq!(
-                    (library.status.code(), library.stdout.len()),
-                    (Some(1), 0),
-                    "{program} {registry:?} {envs:?}: the library"
-                );
-                assert_eq!(
-                    stderr,
-                    text(&dry.stderr),
-                    "{program} {registry:?} {envs:?}: the library"
-                );
-            }
+            let dry_words = words_of(program, words, &["-dryrun"], false);
+            let library = library_in(&dir, &dry_words, envs);
+            let stderr = match *program {
+                "makeblastdb" | "blastdbcmd" => text(&library.stderr),
+                _ => format!("Error: {}", text(&library.stderr)),
+            };
+            assert_eq!(
+                (library.status.code(), library.stdout.len()),
+                (Some(1), 0),
+                "{program} {registry:?} {envs:?}: the library"
+            );
+            assert_eq!(
+                stderr,
+                text(&dry.stderr),
+                "{program} {registry:?} {envs:?}: the library"
+            );
             let _ = fs::remove_file(dir.join(SYSTEM_WIDE_REGISTRY));
             let _ = fs::remove_file(dir.join("o"));
         }
@@ -342,28 +331,26 @@ fn a_dry_run_makes_the_logfile() {
         );
         assert_eq!(fs::read(dir.join("log.txt")).unwrap(), b"", "{program}");
         fs::remove_file(dir.join("log.txt")).unwrap();
-        if in_library(program) {
-            let library = library_in(
-                &dir,
-                &words_of(program, words, &["-dryrun", "-logfile", "log.txt"], false),
-                &[],
-            );
-            assert_eq!(
-                (
-                    library.status.code(),
-                    library.stdout.len(),
-                    library.stderr.len()
-                ),
-                (Some(0), 0, 0),
-                "{program}: {library:?}"
-            );
-            assert_eq!(
-                fs::read(dir.join("log.txt")).unwrap(),
-                b"",
-                "{program}: the library"
-            );
-            fs::remove_file(dir.join("log.txt")).unwrap();
-        }
+        let library = library_in(
+            &dir,
+            &words_of(program, words, &["-dryrun", "-logfile", "log.txt"], false),
+            &[],
+        );
+        assert_eq!(
+            (
+                library.status.code(),
+                library.stdout.len(),
+                library.stderr.len()
+            ),
+            (Some(0), 0, 0),
+            "{program}: {library:?}"
+        );
+        assert_eq!(
+            fs::read(dir.join("log.txt")).unwrap(),
+            b"",
+            "{program}: the library"
+        );
+        fs::remove_file(dir.join("log.txt")).unwrap();
     }
     let _ = fs::remove_dir_all(&dir);
 }
@@ -502,9 +489,7 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
             ),
             "{program}"
         );
-        if in_library(program) {
-            library_fails_as(&missing_words, &missing);
-        }
+        library_fails_as(&missing_words, &missing);
         if index < SEARCHES {
             fs::write(dir.join("c.ini"), "[x\n").unwrap();
             let bad_words = words_of(program, words, &["-dryrun", "-conffile", "c.ini"], false);
@@ -514,9 +499,7 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
                 (Some(2), section_report().repeat(2)),
                 "{program} -conffile"
             );
-            if in_library(program) {
-                library_fails_as(&bad_words, &bad);
-            }
+            library_fails_as(&bad_words, &bad);
             fs::remove_file(dir.join("c.ini")).unwrap();
             let ini = dir.join(format!("{program}.ini"));
             fs::write(&ini, "[x\n").unwrap();
@@ -527,9 +510,7 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
                 (Some(2), section_report().repeat(2)),
                 "{program} .ini"
             );
-            if in_library(program) {
-                library_fails_as(&bad_words, &bad);
-            }
+            library_fails_as(&bad_words, &bad);
             fs::remove_file(&ini).unwrap();
         }
         for word in ["-h", "-help", "-version"] {
@@ -553,7 +534,7 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
                 (Some(0), &plain.stdout, &plain.stderr),
                 "{program} -dryrun -version: the library"
             );
-        } else if in_library(program) {
+        } else {
             assert_eq!(library.status.code(), Some(1), "{program}");
             assert!(
                 text(&library.stderr).contains("the option -version runs on the command line")

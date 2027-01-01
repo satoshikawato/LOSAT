@@ -26,13 +26,15 @@ import sys
 from pathlib import Path
 from typing import Iterable, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_lex  # noqa: E402  (reads comments, strings and chars)
+
 # An attribute whose `allow(...)` or `expect(...)` names `warnings` or `clippy::all`, inner or outer,
 # also inside `cfg_attr(...)` and across lines (rustfmt breaks a long list):
 # `#![allow(warnings, clippy::all)]`, `#![cfg_attr(test, allow(warnings))]`, `#[allow(warnings)] mod x;`.
 ALLOW_WARNINGS_RE = re.compile(
     r"#!?\s*\[[^\]]*\b(?:allow|expect)\s*\([^)]*\b(?:warnings|clippy\s*::\s*all)\b"
 )
-COMMENT_RE = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
 SKIPPED_DIRS = frozenset({".git", ".worktrees", "target", "node_modules"})
 ALLOWLIST_HEADER = "path"
 
@@ -47,8 +49,8 @@ def rust_files(root: Path) -> Iterable[Path]:
 
 
 def has_allow_warnings(text: str) -> bool:
-    """Whether `text`, without its comments, holds the attribute."""
-    return ALLOW_WARNINGS_RE.search(COMMENT_RE.sub(" ", text)) is not None
+    """Whether `text`, without its comments and strings, holds the attribute."""
+    return ALLOW_WARNINGS_RE.search(rust_lex.blanked(text, whole=("line", "block", "str"))) is not None
 
 
 def find_files(root: Path) -> list[str]:

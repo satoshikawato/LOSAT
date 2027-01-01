@@ -5,8 +5,8 @@
 //! loads decide whose record (id, title, length, letters) the reports write.
 
 use super::support::{
-    assert_formats_as_alone, assert_owned_formats_as_alone, read_records, search_refusing,
-    TempFasta,
+    assert_formats_as_alone, assert_owned_formats_as_alone, assert_rows_show_their_records,
+    fasta_own_records, read_records, search_refusing, TempFasta,
 };
 use crate::lib_child_support::in_child;
 
@@ -129,7 +129,8 @@ fn a_tblastn_format_after_one_without_reads_reads_its_own_loads() {
 /// off (the caller's child process): the two scopes may give a subject different records, so the
 /// shared search refuses the call (`FormatThrow::over_batches`; it wrote the run's scope's record
 /// in the table before) and the library writes each format's run alone. The same rule in TBLASTN:
-/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`.
+/// `tblastn::tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope`. TBLASTX shows each
+/// hit's own record in every format, whatever the scope: its shared search writes both.
 fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
     for queries in ["12", "21", "11"] {
         let file = split_queries(queries);
@@ -139,9 +140,24 @@ fn assert_split_outfmt_5_beside_a_table_as_alone(program: &str) {
         for formats in [["5", "6"], ["6", "5"], ["5", "7"]] {
             let formats = formats.map(|outfmt| (outfmt, false));
             assert_owned_formats_as_alone(&argv, &formats);
-            assert!(
-                search_refusing(&argv, &formats).0.is_err(),
-                "{program} {queries} {formats:?}"
+            if program == "tblastx" {
+                assert_formats_as_alone(&argv, &formats);
+            } else {
+                assert!(
+                    search_refusing(&argv, &formats).0.is_err(),
+                    "{program} {queries} {formats:?}"
+                );
+            }
+        }
+        if program == "tblastx" {
+            let own = fasta_own_records(&[
+                "tests/db_search/multidb/xnN.fa",
+                "tests/db_search/multidb/vnN.fa",
+            ]);
+            assert_rows_show_their_records(
+                &[&argv[..], &["-evalue", "1e-10"]].concat(),
+                &own,
+                &["gi|5201|ref|NM_100001.1|", "ref|NM_100001|"],
             );
         }
     }
@@ -187,7 +203,8 @@ fn multidb(names: &[&str]) -> String {
 /// The calls whose first format, outfmt 8, reads no sequence, and whose later table stops at its
 /// own prefetch of a sequence whose lookup NCBI ends with an error: the call's one search ends
 /// there (`common::database::later_stop_refusal`), the library writes outfmt 8 by its run alone,
-/// and the table ends with the error of its own.
+/// and the table ends with the error of its own. TBLASTX's table looks no sequence up and is
+/// written ([`assert_mix2_rows`]).
 #[test]
 fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
     let nucleotide = multidb(&["na", "nnp"]);
@@ -202,12 +219,27 @@ fn a_later_table_ends_at_the_stop_of_its_own_prefetch() {
         let argv = [
             "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
         ];
-        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", true)]);
+        assert_owned_formats_as_alone(&argv, &[("8", false), ("6", program != "tblastx")]);
+        if program == "tblastx" {
+            assert_mix2_rows(&argv);
+        }
     }
 }
 
+/// The rows of TBLASTX's search `argv` of `mix2_q.fna` in `multidb`'s `na` and `nnp` (a database
+/// without an accession table, which ends NCBI's lookup of `na`'s ids) are the hits' own records.
+fn assert_mix2_rows(argv: &[&str]) {
+    let own = fasta_own_records(&[
+        "tests/db_search/multidb/na.fa",
+        "tests/db_search/multidb/nnp.fa",
+    ]);
+    let reported = ["ENST00000320868.9", "ENSTTEST0001.1", "FBtr0083245"];
+    assert_rows_show_their_records(argv, &own, &reported);
+}
+
 /// At `PRE_FETCH_SEQS_LIMIT=2147483647` NCBI's prefetch runs for outfmt 8 too, not for the
-/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`).
+/// archive: its stop ends outfmt 8 alone (`FormatBatches::later_prefetch`), but in TBLASTX, which
+/// looks no sequence up.
 #[test]
 fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
     let test = "outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit";
@@ -230,7 +262,10 @@ fn outfmt_8_after_an_archive_ends_at_its_prefetch_without_a_limit() {
         let argv = [
             "losat", program, "-query", &query, "-db", database, "-evalue", "1e-10",
         ];
-        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", true)]);
+        assert_owned_formats_as_alone(&argv, &[("11", false), ("8", program != "tblastx")]);
+        if program == "tblastx" {
+            assert_mix2_rows(&argv);
+        }
     }
 }
 
@@ -367,8 +402,8 @@ fn outfmt_8_beside_outfmt_5_stops_at_its_prefetch_without_a_limit() {
 }
 
 /// [`a_table_beside_outfmt_5_loads_what_an_earlier_query_hides`] for a sequence whose lookup finds
-/// nothing: LOSAT refuses the table's run alone at the batch whose query does not hide it, and so
-/// the table of the call.
+/// nothing: LOSAT refuses BLASTN's table alone at the batch whose query does not hide it, and so the
+/// table of the call. TBLASTX writes the sequence's own record in both formats and in every batch.
 #[test]
 fn a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds() {
     let test = "a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds";
@@ -402,8 +437,14 @@ fn a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds(
                 "-evalue",
                 "1e-20",
             ];
-            assert_owned_formats_as_alone(&argv, &[("5", false), ("6", true)]);
-            assert_owned_formats_as_alone(&argv, &[("6", true), ("5", false)]);
+            let table = ("6", program != "tblastx");
+            assert_owned_formats_as_alone(&argv, &[("5", false), table]);
+            assert_owned_formats_as_alone(&argv, &[table, ("5", false)]);
+            if program == "tblastx" {
+                let sequences = fasta_own_records(&["tests/db_search/ids/nlook.fna"]);
+                let ids = own.split(' ').next().expect("the record's Seq-id");
+                assert_rows_show_their_records(&argv, &sequences, &[ids]);
+            }
         }
     }
 }

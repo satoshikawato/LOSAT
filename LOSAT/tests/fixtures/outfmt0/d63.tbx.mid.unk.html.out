@@ -158,6 +158,9 @@ Sequence with id rnd no longer exists in database...alignment skipped
 Sequence with id rnd no longer exists in database...alignment skipped
 Sequence with id rnd no longer exists in database...alignment skipped
 Sequence with id rnd no longer exists in database...alignment skipped
+><a title="Show report for LOCUSY" href="https://www.ncbi.nlm.nih.gov/nucleotide/LOCUSY?report=genbank&log$=nuclalign&blast_rank=11&RID=0" >LOCUSY</a><a name=LOCUSY></a> y
+Length=150
+
  Score = 146 bits (313),  Expect = 1e-39
  Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
  Frame = +1/+1

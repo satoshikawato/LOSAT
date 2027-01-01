@@ -19,11 +19,11 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-pdb|9KC3|Aq own_pdb pos1                                              322     7e-92  1
+pdb|9KC3|Akc12c own_pdb subject                                       322     7e-92  1
 
 
->9KC3_A q own_pdb pos1
-Length=480
+>9KC3_A kc12c own_pdb subject
+Length=360
 
  Score = 322 bits (697),  Expect = 7e-92
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)

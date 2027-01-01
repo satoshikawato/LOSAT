@@ -27,16 +27,13 @@ fn names_round_trip_and_the_tools_are_named() {
             ))
         );
     }
-    // rpstblastn and deltablast run on the command line only (line PS, PS12a, PS13a).
-    for program in ["rpstblastn", "deltablast"] {
-        let error = Program::parse(program).unwrap_err();
-        assert!(
-            error.to_string().contains(&format!(
-                "{program} is not available through the library API"
-            )),
-            "{error}"
-        );
-    }
+    // deltablast runs on the command line only (line PS, PS13a).
+    assert_eq!(
+        Program::parse("deltablast"),
+        Err(Error::Argv(
+            "deltablast is not available through the library API".into()
+        ))
+    );
     assert_eq!(
         Program::parse("nosuch"),
         Err(Error::Argv("unknown program 'nosuch'".into()))

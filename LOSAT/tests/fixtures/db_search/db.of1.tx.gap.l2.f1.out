@@ -26,26 +26,32 @@ gap1 one record with a gap line                                       102     3e
 For reading frame +1 of query sequence:
 
 gap1  1    AKDNYITYTSARNLLAQCESXXLRVK*V*CIRLYLLCPPHR  123
+gap1  1    ..........................*.*............  123
 
 For reading frame +2 of query sequence:
 
 gap1  2    LKTIT*HTRQHETCWPSVNRXX*GLSKCDAYAFTCCVHPIG  124
+gap1  2    .....*................*..................  124
 
 For reading frame +3 of query sequence:
 
 gap1  3    *RQLHNIHVSTKLVGPV*IXXLKG*VSVMHTPLLAVSTPSD  125
+gap1  3    *................*......*................  125
 
 For reading frame -1 of query sequence:
 
 gap1  125  VRWGGHSK*RRMHHTYLTLKXXDSHWANKFRADVYVM*LSL  3
+gap1  125  ........*............................*...  3
 
 For reading frame -2 of query sequence:
 
 gap1  124  SDGVDTASKGVCITLT*PLXXXIHTGPTSFVLTCMLCNCL*  2
+gap1  124  ................*.......................*  2
 
 For reading frame -3 of query sequence:
 
 gap1  123  PMGWTQQVKAYASHLLNP*XXRFTLGQQVSC*RVCYVIVFS  1
+gap1  123  ..................*............*.........  1
 
 
 Lambda      K        H

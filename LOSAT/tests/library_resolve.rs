@@ -483,11 +483,11 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
     let list = directory.write("list.txt", "AB000001.1\nNP_000001.1\n");
     let mut failed = Vec::new();
     let mut warned = 0;
-    // (rpsblast has no option of a list or a mask, and its search needs a database of profiles: its
-    // resolution is a test of `src/api/resolve_tests.rs`.)
+    // (rpsblast and rpstblastn have no option of a list or a mask, and their searches need a
+    // database of profiles: their resolution is a test of `src/api/resolve_tests.rs`.)
     let programs = Program::ALL.iter().copied();
     let programs: Vec<Program> = programs
-        .filter(|&program| program != Program::Rpsblast)
+        .filter(|program| ![Program::Rpsblast, Program::Rpstblastn].contains(program))
         .collect();
     for &program in &programs {
         let protein = matches!(

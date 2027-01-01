@@ -27,7 +27,7 @@ fn shape_of(args: &BlastnArgs, letters: Vec<u8>) -> BatchShape {
     }];
     let queries = BatchQueries::Shared(&records);
     let letters = queries.letters();
-    let pool = SearchPool::x_serial();
+    let pool = SearchPool::x_serial(crate::utils::stop::Stop::NONE);
     let (masks, _) =
         query_masks(args, &letters, &mut [], &pool).unwrap_or_else(|_| panic!("masks"));
     let subjects = SubjectMetadata {

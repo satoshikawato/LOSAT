@@ -268,7 +268,8 @@ type QueriesCase<'a> = (
 /// What a query batch leaves to the next one (`Carried`), in batches of one query: the mode that a
 /// PSSM search reset, whose warning comes once, and the values that the next ASCII PSSM prints. The
 /// counts and the values are those of runs of NCBI BLAST+ 2.17.0 with `BATCH_SIZE=1`. `-query_loc
-/// 400-1094` leaves `q_serpin.faa` (364 letters) out: the first or the second batch searches nothing.
+/// 400-1094` leaves `q_serpin.faa` (364 letters) out: the first or the second batch searches
+/// nothing.
 #[test]
 fn a_query_batch_goes_on_with_what_the_batches_before_left() {
     let test = "a_query_batch_goes_on_with_what_the_batches_before_left";

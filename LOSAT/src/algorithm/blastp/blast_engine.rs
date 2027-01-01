@@ -13396,8 +13396,8 @@ fn seen_queries<'a: 'r, 'r>(
 /// or deltablast library call's (`api::run::search_groups` gives their outfmt 5 and 13 to 16 one
 /// search apart from the others, `BlastpApp::list_cut`); the command line writes one format per
 /// call. A format that failed alone before reads no rows, so both must still be live (line RG item
-/// X7-2h, review RV2H-1 A3). The finds of a `-subject` search (`CallFinds::listed` is `None`) stay as they are.
-/// `app`: the program's name in the refusal.
+/// X7-2h, review RV2H-1 A3). The finds of a `-subject` search (`CallFinds::listed` is `None`) stay
+/// as they are. `app`: the program's name in the refusal.
 fn finding_after_drop<'f, 't>(
     finds: Option<report_prep::CallFinds<'f, 't>>,
     dropped: bool,

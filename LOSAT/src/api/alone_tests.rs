@@ -1712,8 +1712,8 @@ fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
     );
 }
 
-// deltablast's PSSM files too: a run alone of the first format numbers them anew, the archive's rerun
-// keeps none and numbers them in streams of its own.
+// deltablast's PSSM files too: a run alone of the first format numbers them anew, the archive's
+// rerun keeps none and numbers them in streams of its own.
 #[test]
 fn the_commands_of_deltablast_write_no_pssm_file_twice() {
     use crate::algorithm::psiblast::pssm::PssmVersions;

@@ -5858,7 +5858,7 @@ fn tabular_subject_ids(
 
 /// How the end of the run at a row of subject `s_idx` where NCBI has no result
 /// (`report::tabular::RowStop`, the default fields' rows) names it
-/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws
+/// (`report::tabular::StoppedSubject`): a database sequence
 /// (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
@@ -11029,6 +11029,9 @@ fn run_in_pool(
                 let prefetch_queries =
                     crate::algorithm::common::database::PrefetchQueries::without_queries(
                         start, read.batch,
+                    )
+                    .where_reports_unchanged_by_load_throws(
+                        database::reports_unchanged_by_load_throws(&output_formats),
                     );
                 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                 // A batch without Seq-aligns prefetches no sequence.

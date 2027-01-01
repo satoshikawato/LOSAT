@@ -3021,6 +3021,15 @@ pub(super) fn pairwise_reading(
         .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
+/// Whether every format of `output_formats` writes the same where every load of a subject with a
+/// positive taxid throws (`BlastnOutputFormat::unchanged_by_load_throws`, for the batch's
+/// prefetch, `shared::PrefetchQueries::where_reports_unchanged_by_load_throws`).
+pub(super) fn reports_unchanged_by_load_throws(output_formats: &[BlastnOutputFormat]) -> bool {
+    output_formats
+        .iter()
+        .all(BlastnOutputFormat::unchanged_by_load_throws)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1406-1414
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:80-83
 // The formatter reads a database sequence from its Bioseq: the stored 2-bit data, or with

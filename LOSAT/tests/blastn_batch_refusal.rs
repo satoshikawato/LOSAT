@@ -484,44 +484,57 @@ fn prefetch_answers_per_batch_match_with_and_without_rptstream() {
     }
 }
 
-/// Line RG-XT item X7-6 (fix round F3): a `-subject` record that NCBI's scope finds as a query of
-/// a later batch (`tests/db_search/x76/qnn_batch_later.fna` against `kcn.fa`, `BATCH_SIZE=1`: the
-/// second batch's `gb|KCW91004.1|` for the record `gb|KCW91004|`) is refused at that batch, and SAM
-/// (outfmt 17) writes no bytes before it: NCBI goes on and its document's header names every query
-/// of the run, so no records of the batches before are a prefix of it (`SamAtStop::Unwritten`).
-/// Both report paths: streamed (`Stream::drop_sam`, also row
-/// `db.x76.blastn.batch_later.f17.reject`) and not (`Written::sam_unwritten`).
+/// A `-subject` record with the id of a query of a later batch (`tests/db_search/x76/qnn_batch_later.fna`
+/// against `kcn.fa`, `BATCH_SIZE=1`: the second batch's `gb|KCW91004.1|`, the record
+/// `gb|KCW91004|`) is shown as itself in SAM (outfmt 17), with its own letters: the document is that of
+/// the same search whose query has another accession, that accession and the `@PG` command line apart,
+/// on both report paths.
 #[test]
-fn a_later_batch_find_writes_no_sam_bytes_on_either_report_path() {
-    const LATER_FIND: &str = "a query and a subject record have the Seq-id gb|KCW91004.1| under \
--parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by LOSAT's BLASTN";
-    let temp = TempDir::new("later-find");
+fn a_record_with_a_later_batch_query_s_id_is_itself_in_sam_on_either_report_path() {
+    let temp = TempDir::new("later-id");
     let x76 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/x76");
     let query = x76.join("qnn_batch_later.fna");
+    let text = std::fs::read_to_string(&query).unwrap();
+    assert_eq!(text.matches("KCW91004.1").count(), 1);
+    let renamed = temp.0.join("renamed.fna");
+    std::fs::write(&renamed, text.replace("KCW91004.1", "KCW91009.1")).unwrap();
     let subject = x76.join("kcn.fa");
     for outfmt in ["17", "17 SQ"] {
         for path in PATHS {
             let case = format!("outfmt {outfmt}, {path:?}");
             let mut env = path.to_vec();
             env.push(("BATCH_SIZE", "1"));
-            let refused = losat(
-                temp.0.as_path(),
-                &env,
-                &[
-                    "blastn",
-                    "-query",
-                    query.to_str().unwrap(),
-                    "-subject",
-                    subject.to_str().unwrap(),
-                    "-evalue",
-                    "1e-10",
-                    "-parse_deflines",
-                    "-outfmt",
-                    outfmt,
-                ],
+            let document = |query: &Path| {
+                let output = losat(
+                    temp.0.as_path(),
+                    &env,
+                    &[
+                        "blastn",
+                        "-query",
+                        query.to_str().unwrap(),
+                        "-subject",
+                        subject.to_str().unwrap(),
+                        "-evalue",
+                        "1e-10",
+                        "-parse_deflines",
+                        "-outfmt",
+                        outfmt,
+                    ],
+                );
+                assert_eq!(output.status.code(), Some(0), "{case}: {output:?}");
+                assert!(output.stderr.is_empty(), "{case}: {output:?}");
+                let text = String::from_utf8(output.stdout).unwrap();
+                text.lines()
+                    .filter(|line| !line.starts_with("@PG"))
+                    .map(|line| line.replace("KCW91009.1", "KCW91004.1") + "\n")
+                    .collect::<String>()
+            };
+            let (own, expected) = (document(&query), document(&renamed));
+            assert!(
+                own.lines().any(|line| !line.starts_with('@')),
+                "{case}: {own}"
             );
-            assert_refused(&refused, LATER_FIND, &case);
-            assert_bytes(&refused.stdout, b"", &format!("{case}: no SAM bytes"));
+            assert_eq!(own, expected, "{case}");
         }
     }
 }

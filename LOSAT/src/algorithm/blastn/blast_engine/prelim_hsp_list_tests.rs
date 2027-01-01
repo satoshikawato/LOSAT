@@ -218,7 +218,7 @@ impl Lists {
             x_drop_gapped: 40,
             min_diag_separation: form.separation,
             good_init_extends: &good_init_extends,
-            requested_parallel: true,
+            chunks_parallel: true,
             use_parallel: true,
             num_threads: pool.threads(),
             parallel_pool: pool,

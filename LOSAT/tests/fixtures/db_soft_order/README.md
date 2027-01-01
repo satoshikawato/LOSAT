@@ -11,10 +11,11 @@ and `to + 1` to the end, so each pair leaves the scan range `from` to `to`, and 
   overlapping. The second sequence's ranges are 100-599, then 1000-1499.
 - `volumes`: the sequences of `two_subjects` as two databases, `volume_1` (one mask) and `volume_2` (the masks of the
   second sequence, whose ranges step back).
-- `one_long`: the test writes the sequence and the masks (`DB_SOFT_ORDER_DIR=<dir>` keeps them); the query is
-  `two_subjects.q.fna`.
+- `one_long`, `two_chunks`, `several_subjects` and `several_in_order`: the tests write the sequences and the masks
+  (`DB_SOFT_ORDER_DIR=<dir>` keeps them); the query is `two_subjects.q.fna`. `several_in_order` has the sequences of
+  `several_subjects` with masks in the order of their start.
 
-The database of each case (`in_order` from `two_subjects.fna`, `volume_1` and `volume_2` from its first and second
+The database of each case (`in_order` from `two_subjects.fna`, `several_in_order` from `several_subjects.fna`, `volume_1` and `volume_2` from its first and second
 sequence; the query of these cases is `two_subjects.q.fna`), then its searches (`BLAST_USAGE_REPORT=false`), each with
 `-db_soft_mask 11 -dust no -evalue 1000 -outfmt 6 -num_threads 1`. With `-db_hard_mask`, NCBI's programs can use tens
 of gigabytes on masks out of order; run them under a memory limit (`ulimit -v`) and a time limit.
@@ -33,4 +34,7 @@ small_window.megablast_20_12_ungapped  -task megablast -ungapped -word_size 20 -
 small_window.blastn_15_10              -task blastn -word_size 15 -window_size 10
 small_window.blastn_15_10_ungapped     -task blastn -ungapped -word_size 15 -window_size 10
 one_long.dc                            -task dc-megablast
+two_chunks.dc                          -task dc-megablast
+several_subjects.dc                    -task dc-megablast
+several_in_order.dc                    -task dc-megablast
 ```

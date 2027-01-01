@@ -14610,6 +14610,26 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     } else {
         None
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
+    // `SubjectScratch::db_masks`)
+    // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
+    // the database, the masking whose masks every database sequence's preliminary search reads
+    // (`BlastnDatabase::seq_ranges_into`), and the first error of those reads by
+    // ordinal id, which the batch returns after the preliminary stage (`search_subject` returns
+    // nothing).
+    let db_mask: Option<(
+        &database::BlastnDatabase,
+        &crate::blastinput::db_mask::ResolvedMask,
+    )> = match (subjects, args.db_mask_resolved.as_ref()) {
+        (SubjectSource::Database(database), Some(mask)) => Some((database, mask)),
+        _ => None,
+    };
+    // The algorithm of `-db_hard_mask`, whose masked letters the traceback and the ungapped
+    // re-evaluation read as 'B' (`database::mask_hard_letters`; decision H2).
+    let db_hard_mask: Option<i32> = db_mask
+        .filter(|(_, mask)| mask.is_hard())
+        .map(|(_, mask)| mask.id);
+    let db_mask_error: prelim_subject::ErrorCell = std::sync::Mutex::new(None);
     // The values of the batch's subject search (`subject_env::subject_search_env`).
     let subject_env::SubjectSearchEnv {
         progress_bar,
@@ -14658,6 +14678,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         )]
         x_kind,
         use_parallel,
+        chunks_parallel,
+        traceback_parallel,
         evalue_threshold,
         subject_besthit,
         x_qgroup_batch,
@@ -14670,6 +14692,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         config: &config,
         subjects,
         subjects_parallel,
+        requested_parallel,
+        ranges_can_step_back: prelim_subject::PrelimBatch::ranges_can_step_back(db_mask),
         parallel_pool,
         num_threads,
         two_stage_lookup_ref: lookup_tables.two_stage_lookup.as_ref(),
@@ -14732,26 +14756,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The initial hits that the word finder saved in every subject chunk of the batch; they
     // size the next batch.
     let good_init_extends = std::sync::atomic::AtomicU64::new(0);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
-    // `SubjectScratch::db_masks`)
-    // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
-    // the database, the masking whose masks every database sequence's preliminary search reads
-    // (`BlastnDatabase::seq_ranges_into`), and the first error of those reads by
-    // ordinal id, which the batch returns after the preliminary stage (`search_subject` returns
-    // nothing).
-    let db_mask: Option<(
-        &database::BlastnDatabase,
-        &crate::blastinput::db_mask::ResolvedMask,
-    )> = match (subjects, args.db_mask_resolved.as_ref()) {
-        (SubjectSource::Database(database), Some(mask)) => Some((database, mask)),
-        _ => None,
-    };
-    // The algorithm of `-db_hard_mask`, whose masked letters the traceback and the ungapped
-    // re-evaluation read as 'B' (`database::mask_hard_letters`; decision H2).
-    let db_hard_mask: Option<i32> = db_mask
-        .filter(|(_, mask)| mask.is_hard())
-        .map(|(_, mask)| mask.id);
-    let db_mask_error: prelim_subject::ErrorCell = std::sync::Mutex::new(None);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:302-306
     // The seeds of the MegaBLAST database index for the batch's query (`mb_index_seeds`), the
     // index volumes that the preliminary stage reaches searched here, one after another on the
@@ -14816,7 +14820,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         x_drop_gapped,
         min_diag_separation,
         good_init_extends: &good_init_extends,
-        requested_parallel,
+        chunks_parallel,
         use_parallel,
         num_threads,
         parallel_pool,
@@ -14931,6 +14935,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         subjects,
         prelim_batch: &prelim_batch,
         trace_batch: &trace_batch,
+        traceback_parallel,
         any_valid_context,
         special: special_statistics.as_ref(),
         prelim_hitlist_size,

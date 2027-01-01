@@ -3,7 +3,7 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type BlobSource, EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
-import type { Compression, FileInflater, InputSource, RecordScanner } from 'losat/ports';
+import type { Compression, FileInflater, InputChecker, InputSource, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
 import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } from '../../src/domain/dataset';
 import { DataService, runInputRanges, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
@@ -11,8 +11,9 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { REFUSED_REASON } from '../../src/infra/data/session';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { failRead } from './support/blob-reader';
+import { DiskFile } from './support/disk-file';
 import { NodeInflater } from './support/node-inflater';
-import { until } from './support/wait';
+import { settle, until } from './support/wait';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -1152,6 +1153,89 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     };
     await expect(data.indexSource(source.sourceId, NUCLEOTIDE, onRead, stopPlain.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(read).toEqual([MIB]);
+  });
+
+  it.each([
+    ['a source', 'x.fa', (data: DataService, file: File, signal: AbortSignal) => data.addSource(file).then(({ sourceId }) => data.indexSource(sourceId, NUCLEOTIDE, undefined, signal))],
+    ['a compressed source', 'x.fa.gz', (data: DataService, file: File, signal: AbortSignal) => data.addSource(file, NUCLEOTIDE, undefined, signal)],
+    ['the first lines of a compressed file', 'x.fa.gz', (data: DataService, file: File, signal: AbortSignal) => data.previewFile(file, 100, signal)],
+    ["a tool's compressed file", 'x.fa.gz', (data: DataService, file: File, signal: AbortSignal) => data.inflateToSessionFile(file, signal)],
+  ] as const)('gives back the place of the reading of %s whose disk does not answer once its signal is given', async (_name, name, read) => {
+    const { inflater, calls } = scripted({ compression: 'gzip', plain: 'x.fa' });
+    let scans = 0;
+    const scanner: RecordScanner = {
+      scan: async (_reader, chunks) => {
+        scans++;
+        try {
+          for await (const chunk of chunks) void chunk;
+        } finally {
+          scans--;
+        }
+        return { records: recordColumns([]) };
+      },
+    };
+    const { data } = service({ inflater, scanner });
+    const file = new DiskFile('>x\nACGT\n', name);
+    file.dead = true;
+    const stop = new AbortController();
+    const reading = read(data, file, stop.signal);
+    await settle();
+    stop.abort(new Error('removed'));
+    await expect(reading).rejects.toThrow('removed');
+    expect(scans).toBe(0);
+    if (name.endsWith('.gz')) expect(calls).toEqual(['open x.fa.gz', 'cancel']);
+  });
+
+  it('gives back the turn of the check of a large input whose disk does not answer once a source of it is dropped', async () => {
+    const { data } = service({ checkPieceBytes: 4 });
+    const source = async (file: File) => {
+      const { sourceId } = await data.addSource(file);
+      return { sourceId, revisionId: (await data.indexSource(sourceId, NUCLEOTIDE)).revisionId };
+    };
+    const files = [new DiskFile('>a\nACGT', 'a.fa'), new DiskFile('>b\nACGT\n', 'b.fa'), new DiskFile('>c\nACGT\n', 'c.fa')];
+    const [a, b, c] = [await source(files[0]!), await source(files[1]!), await source(files[2]!)];
+    files[0]!.dead = true;
+    // The first waits for the end of the line of a.fa, before the engine has anything to check.
+    const joined = data.checkInput(NUCLEOTIDE, [a!.revisionId, b!.revisionId]);
+    const next = data.checkInput(NUCLEOTIDE, [c!.revisionId]);
+    await settle();
+    await data.dropSource(a!.sourceId);
+    await expect(joined).rejects.toThrow();
+    await expect(next).resolves.toMatchObject({ ok: true });
+  });
+
+  it('gives that turn back too where the disk stops after the engine has ended, before the rest of the file is read', async () => {
+    let checked!: () => void;
+    const engine = new Promise<void>((resolve) => (checked = resolve));
+    // As an engine that ends at an error before the end of the input.
+    const checker: InputChecker = { check: async () => (await engine, { ok: true, records: recordColumns([]) }) };
+    const { data } = service({ checkPieceBytes: 4, checker });
+    const files = [new DiskFile('>a\nACGT\n', 'a.fa'), new DiskFile('>b\nACGT\n', 'b.fa')];
+    const added = await Promise.all(files.map((file) => data.addSource(file)));
+    const [a, b] = await Promise.all(added.map(({ sourceId }) => data.indexSource(sourceId, NUCLEOTIDE)));
+    files[0]!.dead = true;
+    const first = data.checkInput(NUCLEOTIDE, [a!.revisionId]);
+    const next = data.checkInput(NUCLEOTIDE, [b!.revisionId]);
+    checked();
+    await settle();
+    await data.dropSource(added[0]!.sourceId);
+    await expect(first).rejects.toThrow();
+    await expect(next).resolves.toMatchObject({ ok: true });
+  });
+
+  it('goes on with the check of an input when a source after the one that the reader ends it in is dropped', async () => {
+    let checked!: () => void;
+    const engine = new Promise<void>((resolve) => (checked = resolve));
+    const checker: InputChecker = { check: async () => (await engine, { ok: true, records: recordColumns([]) }) };
+    const { data } = service({ checker });
+    const added = await Promise.all(['>a\nACGT\n>c\n$$$$\n', '>b\nACGT\n'].map((text) => data.addSource(new File([text], 'x.fa'))));
+    const [ends, after] = await Promise.all(added.map(({ sourceId }) => data.indexSource(sourceId, NUCLEOTIDE)));
+    expect(ends!.readerError).toBeDefined();
+    const check = data.checkInput(NUCLEOTIDE, [ends!.revisionId, after!.revisionId]);
+    await settle();
+    await data.dropSource(added[1]!.sourceId);
+    checked();
+    await expect(check).resolves.toMatchObject({ ok: true });
   });
 
   it('opens no scan for a compressed source that was stopped while it waited for its turn to be inflated', async () => {

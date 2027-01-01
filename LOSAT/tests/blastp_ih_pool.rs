@@ -16,85 +16,33 @@
 //! so the scan of BDT62816.1 saves at least one initial hit per window, past 100, 200 and 400.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use crate::support::{fasta, losat, makeblastdb, records, scratch, write_fasta, LosatCommand};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_BPIHPOOL", "0");
 const TIMING: (&str, &str) = ("LOSAT_TIMING", "1");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of its own per test and process (the tests of this binary run in parallel).
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("losat-ihpool-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("make the test directory");
-        TestDir(dir)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test --all-features`,
-/// as in CI) needs that file name as soon as a search has more than one thread, and it selects
-/// nothing.
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
 /// The letters of record `id` of a FASTA file.
 fn record(path: &Path, id: &str) -> String {
-    let text = std::fs::read_to_string(path).expect("read the FASTA file");
-    text.lines()
-        .skip_while(|line| !line.starts_with(&format!(">{id} ")))
-        .skip(1)
-        .take_while(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect()
+    let (_, letters) = records(path)
+        .into_iter()
+        .find(|(title, _)| title.starts_with(&format!("{id} ")))
+        .unwrap_or_else(|| panic!("no record {id}"));
+    String::from_utf8(letters).expect("letters are ASCII")
 }
 
 /// The query windows, and the proteome's database made by `losat makeblastdb`.
-fn inputs(dir: &TestDir) -> (PathBuf, String) {
+fn inputs(dir: &Path) -> (PathBuf, String) {
     let protein = record(&fasta("MejoMJNV.faa"), "BDT62816.1");
     assert_eq!(protein.len(), 6_729);
-    let mut windows = String::new();
-    for i in 0..450 {
-        let start = i * 13;
-        windows.push_str(&format!(">q{i}\n{}\n", &protein[start..start + 50]));
-    }
-    let query = dir.0.join("windows.faa");
-    std::fs::write(&query, windows).expect("write the windows");
-    let db = dir.0.join("proteome").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fasta("MejoMJNV.faa"))
-        .args(["-dbtype", "prot", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let windows: Vec<(String, &str)> = (0..450)
+        .map(|i| {
+            let start = i * 13;
+            (format!("q{i}"), &protein[start..start + 50])
+        })
+        .collect();
+    let query = write_fasta(dir.join("windows.faa"), &windows, 50);
+    let db = makeblastdb(&fasta("MejoMJNV.faa"), "prot", &dir.join("proteome"), &[]);
     (query, db)
 }
 
@@ -106,22 +54,15 @@ fn search(
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let output = losat()
+    let run = losat()
         .arg("blastp")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(target)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{target:?} {switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The arrays that went through the pool, summed over the run's `[TIMING] x_bpihpool` lines.
@@ -139,7 +80,7 @@ fn pooled(stderr: &str) -> u64 {
 // them in the subject scratch. The reports are equal, and no run prints a line on standard error.
 #[test]
 fn the_report_does_not_depend_on_where_the_initial_hits_live() {
-    let dir = TestDir::new("report");
+    let dir = scratch("losat-ihpool-report");
     let (query, db) = inputs(&dir);
     let proteome = fasta("MejoMJNV.faa");
     let proteome = proteome.to_str().unwrap();

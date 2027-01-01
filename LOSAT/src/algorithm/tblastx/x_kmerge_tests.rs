@@ -106,58 +106,10 @@ fn the_kway_merge_is_the_stable_sort_of_the_concatenation() {
                 s_idx: 0,
                 inp: &inp,
             };
-            x_kway(lists, &unit)
+            XKway::new(&lists, &unit).collect::<Vec<_>>()
         };
         assert_eq!(unit_free(sorted), expected, "case {case}");
     }
-}
-
-// No NCBI counterpart: the merged list's capacity (module documentation, "Memory"). A list of
-// 1 MiB or more gets glibc's mapped capacity (on 64-bit glibc; elsewhere its length) and the
-// same elements as the stable sort.
-#[test]
-fn the_kway_merge_of_a_large_frame_has_the_mapped_capacity() {
-    let mut rng = Rng(0x5851_f42d_4c95_7f2d);
-    let n = (1usize << 20).div_ceil(std::mem::size_of::<InitHSP>()) / 2 + 1;
-    let lists: Vec<Vec<InitHSP>> = (0..2)
-        .map(|_| {
-            let mut list: Vec<InitHSP> = (0..n).map(|_| init(&record(&mut rng))).collect();
-            list.sort_by(score_compare_init_hsps_ncbi);
-            list
-        })
-        .collect();
-    let mut expected: Vec<InitHSP> = lists.concat();
-    expected.sort_by(score_compare_init_hsps_ncbi);
-    let frames: [OwnedFrame; 0] = [];
-    let inp = XSubject {
-        s_frames_preliminary: &frames,
-        s_frames: &frames,
-        contexts: &[],
-        cutoff_scores: &[],
-        x_dropoff_per_context: &[],
-        window: 40,
-        wordsize: 3,
-        s_idx: 0,
-        s_len: 0,
-        failure: &crate::algorithm::tblastx::subjects::XReadFailure::new(),
-        passed: None,
-        subject_besthit: false,
-    };
-    let unit = XExpand {
-        f: 0,
-        s_frame: 1,
-        s_idx: 0,
-        inp: &inp,
-    };
-    let merged = x_kway(lists, &unit);
-    assert_eq!(merged, expected);
-    let bytes = merged.capacity() * std::mem::size_of::<InitHSP>();
-    if crate::utils::x_mapped::X_MAPPED_ALLOCATOR {
-        assert!(bytes > 32 << 20, "{bytes}");
-    } else {
-        assert_eq!(merged.capacity(), 2 * n);
-    }
-    assert_eq!(x_frame_capacity::<InitHSP>(3), 3);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310
@@ -242,8 +194,8 @@ fn the_run_wise_sort_is_the_full_sort() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2758-2766
-// Argument (d): the backward merge is the append and the stable sort, also for an unsorted or
-// empty frame list and an empty combined list.
+// Argument (d): the backward merge is the append and the stable sort, also for an empty frame list
+// and an empty combined list.
 #[test]
 fn the_frame_merge_is_the_append_and_the_sort() {
     let mut rng = Rng(0xdead_beef_cafe_f00d);
@@ -255,15 +207,13 @@ fn the_frame_merge_is_the_append_and_the_sort() {
         let mut frame: Vec<UngappedHit> = (0..rng.below(30) as u32)
             .map(|i| hit(&mut rng, 100 + i))
             .collect();
-        if case % 3 != 0 {
-            sort_ungapped_hits_by_score_ncbi(&mut frame);
-        }
+        sort_ungapped_hits_by_score_ncbi(&mut frame);
         let mut expected = combined.clone();
         expected.extend(frame.iter().cloned());
         if !ungapped_hits_is_sorted_by_score_ncbi(&expected) {
             sort_ungapped_hits_by_score_ncbi(&mut expected);
         }
-        x_merge_frame(&mut combined, frame);
+        x_merge_frame(&mut combined, &mut frame);
         assert!(same_lists(&combined, &expected), "case {case}");
     }
 }

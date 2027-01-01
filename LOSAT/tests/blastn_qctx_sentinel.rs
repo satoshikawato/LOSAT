@@ -12,49 +12,23 @@
 //! the search pool's seed stage (`x_pair_seed.rs`). Each report must equal the NCBI BLAST+
 //! 2.17.0 output frozen in `tests/fixtures/blastn_regression/` (`blastn_regression_fixtures.py`).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-mod temp_support;
-use temp_support::worker_log_if_unset;
-
-fn engine(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
-}
+use crate::support::{fasta, fixture, losat, LosatCommand};
 
 /// One search of a `qctx_*` query against LC738868 at `threads` threads; the report must be the
-/// frozen NCBI output of `case`, with nothing on standard error. `LOSAT_*` variables other than
-/// `LOSAT_BLASTX_WORKER_LOG` are dropped. A binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs `LOSAT_BLASTX_WORKER_LOG` as soon as a search has
-/// more than one thread; it selects nothing, so a file in the temporary directory is given when it
-/// is not set.
+/// frozen NCBI output of `case`, with nothing on standard error.
 fn check(case: &str, query: &str, threads: u32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let _log = worker_log_if_unset(&mut command, "blastn_qctx_sentinel_worker");
-    let output = command
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(engine("tests/fixtures/blastn_regression/inputs").join(query))
-        .arg("-subject")
-        .arg(engine("tests/fasta/LC738868.fasta"))
+        .query(fixture("blastn_regression/inputs").join(query))
+        .subject(fasta("LC738868.fasta"))
         .args(["-task", "blastn", "-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{case}: {stderr}");
-    assert_eq!(stderr, "", "{case}");
-    let expected =
-        std::fs::read(engine("tests/fixtures/blastn_regression").join(format!("{case}.out")))
-            .expect("read the frozen NCBI output");
+        .threads(threads)
+        .silent();
+    let expected = std::fs::read(fixture("blastn_regression").join(format!("{case}.out")))
+        .expect("read the frozen NCBI output");
     assert!(!expected.is_empty(), "{case}: the frozen output has hits");
     assert!(
-        output.stdout == expected,
+        run.stdout == expected,
         "{case}: the report differs from the frozen NCBI output"
     );
 }

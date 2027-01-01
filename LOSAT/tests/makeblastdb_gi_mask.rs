@@ -44,13 +44,13 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::dbfiles::{files_below, filled_between, undated_log};
+use crate::support::temp::empty_home;
+use crate::support::{test_file, TestDir};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/gi_mask")
+    test_file("seqdb/gi_mask")
 }
 
 struct Case {
@@ -74,26 +74,6 @@ fn cases(dir: &Path) -> Vec<Case> {
             }
         })
         .collect()
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        // The run directories as `getcwd` names them in the messages (`<C>`).
-        let dir = std::fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!("losat-mkdb-gimask-{label}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// The setup of a case in `case_dir`: `D/` makes a directory, `F` copies the input `F`, `F>G`
@@ -137,24 +117,9 @@ fn setup(case_dir: &Path, tokens: &[&str], inputs: &Path) -> Vec<String> {
 
 /// The run directory, the time and the seconds of a message or a text file masked.
 fn masked(text: &str, c: &str) -> String {
-    let mut out = text.replace(c, "<C>");
-    for (start, end, fill) in [
-        ("current time: ", "\n", "<T>"),
-        (" sequences in ", " seconds.", "<S>"),
-        ("# Alias file created: ", "\n", "<D>"),
-        ("\"last-updated\": \"", "\"", "<D>"),
-    ] {
-        let mut at = 0;
-        while let Some(i) = out[at..].find(start) {
-            let from = at + i + start.len();
-            let Some(j) = out[from..].find(end) else {
-                break;
-            };
-            out.replace_range(from..from + j, fill);
-            at = from + fill.len();
-        }
-    }
-    out
+    let text = undated_log(&text.replace(c, "<C>"));
+    let text = filled_between(&text, "# Alias file created: ", "\n", "<D>");
+    filled_between(&text, "\"last-updated\": \"", "\"", "<D>")
 }
 
 /// How the "bytes-total" of a metadata file is compared (`bytes_total_distance`).
@@ -309,17 +274,9 @@ fn listing(dir: &Path, put: &[String]) -> Vec<String> {
     files
 }
 
-/// Every file under `dir`, as paths relative to it.
-fn files_under(dir: &Path) -> Vec<String> {
-    listing(dir, &[])
-        .into_iter()
-        .map(|line| line.split('\t').next().unwrap().to_string())
-        .collect()
-}
-
 /// The sizes of the metadata files under `dir` (relative path), taken before a run.
 fn metadata_sizes(dir: &Path) -> HashMap<String, u64> {
-    files_under(dir)
+    files_below(dir)
         .into_iter()
         .filter(|rel| rel.ends_with(".njs") || rel.ends_with(".pjs"))
         .map(|rel| {
@@ -330,23 +287,11 @@ fn metadata_sizes(dir: &Path) -> HashMap<String, u64> {
 }
 
 fn run(case_dir: &Path, words: &[String]) -> (i32, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut command = crate::support::losat();
     command.current_dir(case_dir);
     // `$HOME/.ncbirc` is read like the one of the current directory.
     empty_home(&mut command, case_dir);
     command.arg("makeblastdb").args(words);
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy().into_owned();
-        if name.starts_with("LOSAT_")
-            || name.starts_with("NCBI_CONFIG")
-            || name == "BLASTDB"
-            || name == "BLASTDB_LMDB_MAP_SIZE"
-            || name == "MAX_LMDB_TXN_ENTRY"
-            || name.starts_with("LMDB_")
-        {
-            command.env_remove(name);
-        }
-    }
     let output = command.output().expect("run losat makeblastdb");
     let c = case_dir.to_str().unwrap();
     (
@@ -407,7 +352,7 @@ fn compare(
     let kept = dir.join("db").join(&case.name);
     let c = case_dir.to_str().unwrap();
     let kept_files = match kept.is_dir() {
-        true => files_under(&kept),
+        true => files_below(&kept),
         false => Vec::new(),
     };
     for rel in kept_files {
@@ -452,7 +397,8 @@ fn compare(
 fn gi_mask_builds_end_as_makeblastdb_s() {
     let dir = fixtures();
     let inputs = dir.join("in");
-    let tmp = TempDir::new("cases");
+    // The run directories as `getcwd` names them in the messages (`<C>`).
+    let tmp = TestDir::new("losat-mkdb-gimask-cases");
     let mut failures = Vec::new();
     let mut case_dir = PathBuf::new();
     let mut put = Vec::new();
@@ -462,7 +408,7 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
         if tokens.first() == Some(&"^") {
             tokens.remove(0);
         } else {
-            case_dir = tmp.0.join(&case.name);
+            case_dir = tmp.join(&case.name);
             std::fs::create_dir_all(&case_dir).unwrap();
             put.clear();
         }
@@ -474,7 +420,7 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
         if case.setup.starts_with('^') {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let stamp = tmp.0.join("stamp");
+        let stamp = tmp.join("stamp");
         std::fs::write(&stamp, case.name.as_bytes()).unwrap();
         let started = std::fs::metadata(&stamp).unwrap().modified().unwrap();
         let before = metadata_sizes(&case_dir);
@@ -545,14 +491,10 @@ fn gi_mask_builds_end_as_makeblastdb_s() {
 /// `losat <command>` in `dir` (`command`: the program and its words, separated by single spaces),
 /// with the environment of `run`: exit status, standard output and error.
 fn losat(dir: &Path, command: &str) -> (i32, String, String) {
-    let mut losat = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut losat = crate::support::losat();
     losat.current_dir(dir);
     empty_home(&mut losat, dir);
-    let output = losat
-        .env_remove("BLASTDB")
-        .args(command.split(' '))
-        .output()
-        .expect("run losat");
+    let output = losat.args(command.split(' ')).output().expect("run losat");
     (
         output.status.code().unwrap_or(-1),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -567,20 +509,20 @@ fn losat(dir: &Path, command: &str) -> (i32, String, String) {
 #[test]
 fn readers_read_the_gi_masks_of_a_single_volume_database() {
     let inputs = fixtures().join("in");
-    let tmp = TempDir::new("readers");
+    let tmp = TestDir::new("losat-mkdb-gimask-readers");
     for name in ["nucl.fa", "dust_nucl.asnb"] {
-        std::fs::copy(inputs.join(name), tmp.0.join(name)).unwrap();
+        std::fs::copy(inputs.join(name), tmp.join(name)).unwrap();
     }
     let build = losat(
-        &tmp.0,
+        &tmp,
         "makeblastdb -in nucl.fa -dbtype nucl -parse_seqids -out db -title t \
          -mask_data dust_nucl.asnb -gi_mask -gi_mask_name gm1",
     );
     assert_eq!((build.0, build.2.as_str()), (0, ""), "{build:?}");
-    let alias = std::fs::read_to_string(tmp.0.join("db.nal")).unwrap();
+    let alias = std::fs::read_to_string(tmp.join("db.nal")).unwrap();
     assert!(alias.ends_with("\nDBLIST db\nMASKLIST gm1 \n"), "{alias:?}");
-    assert!(tmp.0.join("db.njs").is_file());
-    let info = losat(&tmp.0, "blastdbcmd -db db -info");
+    assert!(tmp.join("db.njs").is_file());
+    let info = losat(&tmp, "blastdbcmd -db db -info");
     assert_eq!((info.0, info.2.as_str()), (0, ""), "{info:?}");
     assert!(
         info.1.contains(
@@ -592,7 +534,7 @@ fn readers_read_the_gi_masks_of_a_single_volume_database() {
         "blastdbcmd -db db -entry all -outfmt %m0",
         "blastn -query nucl.fa -db db -db_soft_mask 0 -outfmt 6",
     ] {
-        let got = losat(&tmp.0, command);
+        let got = losat(&tmp, command);
         assert!(
             got.0 == 0 && got.2.is_empty() && !got.1.is_empty(),
             "{command}: {got:?}"

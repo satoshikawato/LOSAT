@@ -2,13 +2,12 @@
 //! `src/algorithm/blastn/alignment/x_greedy_row_fuse.rs`) on whole searches.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537,571-573
-//! The switch chooses between two builds of one distance of `BLAST_GreedyAlign` on x86-64 CPUs
-//! with AVX2, BMI1, BMI2 and LZCNT: the three passes of `x_greedy_row_avx2` (`=0`) or the two passes
-//! of the fused build (the unit tests compare the two on single distances and whole alignments).
-//! Other CPUs and targets run the plain three passes either way. So the report must not depend on
-//! it, and with `LOSAT_X_STATS` the `[X_STATS] GREEDYROWFUSE kernel= fused_rows=` line says which
-//! build ran and how many distances the fused build ran. Every traceback runs the rows; the
-//! preliminary stage runs its own fused loop (GREEDYFUSE).
+//! The switch chooses between two forms of one distance of `BLAST_GreedyAlign`: three passes (`=0`)
+//! or two (the unit tests compare them on single distances and whole alignments). x86-64 CPUs with
+//! AVX2, BMI1, BMI2 and LZCNT run either in a build for them. So the report must not depend on it,
+//! and with `LOSAT_X_STATS` the `[X_STATS] GREEDYROWFUSE kernel= fused_rows=` line says which form
+//! ran and how many distances the two passes ran. Every traceback runs the rows; the preliminary
+//! stage runs its own fused loop (GREEDYFUSE).
 //!
 //! Searches: NZ_CP006932 against itself (the frozen NCBI 2.17.0 report of
 //! `src/algorithm/blastn/blast_engine/megablast_xdrop_tests.rs`), and Sakai against MG1655
@@ -88,47 +87,37 @@ fn row_line(stderr: &str) -> Option<(String, u64)> {
     ))
 }
 
-/// The build the default runs: `Some("fused")` on x86-64 with AVX2, BMI1, BMI2 and LZCNT,
-/// `Some("plain")` on other x86-64 CPUs, `None` (no line) on other targets.
-fn default_kernel() -> Option<&'static str> {
+/// The name of the three passes' build on this CPU: `avx2` on x86-64 with AVX2, BMI1, BMI2 and
+/// LZCNT, else `plain`.
+fn three_passes() -> &'static str {
     #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2")
+        && std::is_x86_feature_detected!("bmi1")
+        && std::is_x86_feature_detected!("bmi2")
+        && std::is_x86_feature_detected!("lzcnt")
     {
-        let avx2 = std::is_x86_feature_detected!("avx2")
-            && std::is_x86_feature_detected!("bmi1")
-            && std::is_x86_feature_detected!("bmi2")
-            && std::is_x86_feature_detected!("lzcnt");
-        Some(if avx2 { "fused" } else { "plain" })
+        return "avx2";
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        None
-    }
+    "plain"
 }
 
-/// The line of a run with `LOSAT_X_STATS`: the default's build with its distances counted, and
-/// with `=0` the three passes (`avx2`, or `plain` without AVX2) and no fused distance.
+/// The line of a run with `LOSAT_X_STATS`: the default's two passes with their distances counted,
+/// and with `=0` the three passes and no counted distance.
 fn check_line(stderr: &str, off: bool, what: &str) {
-    let got = row_line(stderr);
-    match default_kernel() {
-        None => assert_eq!(got, None, "{what}: {stderr}"),
-        Some(kernel) => {
-            let (got_kernel, fused_rows) =
-                got.unwrap_or_else(|| panic!("{what}: no line\n{stderr}"));
-            if kernel == "fused" && !off {
-                assert_eq!(got_kernel, "fused", "{what}");
-                assert!(fused_rows > 0, "{what}: no fused row ran");
-            } else {
-                let three = if kernel == "fused" { "avx2" } else { "plain" };
-                assert_eq!((&*got_kernel, fused_rows), (three, 0), "{what}");
-            }
-        }
+    let (kernel, fused_rows) =
+        row_line(stderr).unwrap_or_else(|| panic!("{what}: no line\n{stderr}"));
+    if off {
+        assert_eq!((&*kernel, fused_rows), (three_passes(), 0), "{what}");
+    } else {
+        assert_eq!(kernel, "fused", "{what}");
+        assert!(fused_rows > 0, "{what}: no fused row ran");
     }
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
-/// NZ_CP006932 against itself: the default's report (the fused build, and with `LOSAT_X_STATS` the
-/// build that counts its distances) and `=0`'s are the frozen NCBI report, and the line says which
-/// build ran.
+/// NZ_CP006932 against itself: the default's report (the two passes, and with `LOSAT_X_STATS` the
+/// two passes with their distances counted) and `=0`'s are the frozen NCBI report, and the line
+/// says which form ran.
 #[test]
 fn megablast_with_fused_rows_gives_the_ncbi_report() {
     let ncbi: &[u8] = include_bytes!("fixtures/megablast_automatic_xdrop.outfmt6");
@@ -152,8 +141,8 @@ fn megablast_with_fused_rows_gives_the_ncbi_report() {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537
-/// Sakai against MG1655 with the alignments (`-outfmt 0`): the default's report (the fused build at
-/// one thread, the counting build at four) is `=0`'s, and no `[X_STATS]` line without
+/// Sakai against MG1655 with the alignments (`-outfmt 0`): the default's report (the two passes at
+/// one thread, counted at four) is `=0`'s, and no `[X_STATS]` line without
 /// `LOSAT_X_STATS`.
 #[test]
 fn megablast_with_fused_rows_gives_the_report_without_them() {

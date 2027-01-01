@@ -242,3 +242,48 @@ test('two spaces in a row in a file name are shown in the commands and in the li
   expect(await shown('result-command')).toContain("-query 'my  x.fa' -subject 'my  x_1.fa'");
   expect(await shown('result-command-inputs')).toBe(copyFirst);
 });
+
+// The browsers copy a no-break space of a page as a plain space: the command copied would read another file.
+test('a command with no-break spaces in a file name and in the delimiter is copied with them', async ({ page }) => {
+  const nbsp = '\u00a0';
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: `my${nbsp}x.fa`, text: fasta('outfmt0/multi_query.fasta') }]);
+  await openFiles(page, 'subject', [{ name: 'my s.fa', text: fasta('outfmt0/multi_subject.fasta') }]);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill(`'-outfmt=6 delim=;${nbsp} std'`);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-details').click();
+  /** What a paste gives after the text from the start of `first` to the end of `last` was selected and copied. */
+  const copied = async (first: string, last = first): Promise<string> => {
+    await page.getByTestId(first).evaluate((start, end) => {
+      const range = document.createRange();
+      range.setStart(start, 0);
+      const stop = document.querySelector(`[data-testid="${end}"]`)!;
+      range.setEnd(stop, stop.childNodes.length);
+      const selection = document.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }, last);
+    await page.keyboard.press('ControlOrMeta+c');
+    await page.evaluate(() => {
+      const box = document.createElement('textarea');
+      box.id = 'pasted';
+      document.body.append(box);
+      box.focus();
+    });
+    await page.keyboard.press('ControlOrMeta+v');
+    const box = page.locator('#pasted');
+    await expect(box).not.toHaveValue('');
+    const text = await box.inputValue();
+    await box.evaluate((element) => element.remove());
+    return text;
+  };
+  const command = `blastn -query 'my${nbsp}x.fa' -subject 'my s.fa' '-outfmt=6 delim=;${nbsp} std'`;
+  expect(await copied('run-command-custom')).toBe(`losat ${command}`);
+  // Both commands and the words between them, as the browser writes them.
+  const both = await copied('run-command-custom', 'run-command-ncbi');
+  expect(both.startsWith(`losat ${command}\n`), both).toBe(true);
+  expect(both.endsWith(`NCBI BLAST+: ${command}`), both).toBe(true);
+});

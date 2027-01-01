@@ -122,8 +122,9 @@ def test_psiblasts_rounds_have_their_columns(losat):
 @pytest.mark.parametrize(("program", "queries"), PROFILE_SEARCHES)
 def test_a_profile_search_has_the_command_lines_columns(program, queries, losat, tmp_path):
     query, database = engine_file(queries), profile_database(tmp_path)
-    words = ["-query", query, "-db", database, "-outfmt", "6 " + " ".join(FIELDS)]
-    search = Search(program)
+    words = ["-query", query, "-db", database, "-lcase_masking"]
+    words += ["-outfmt", "6 " + " ".join(FIELDS)]
+    search = Search(program, lcase_masking=True)
     inputs = Sequences.from_fasta(query), Database(database)
     rows = check(search.run(*inputs, columns=FIELDS), search.run(*inputs), *losat(program, *words))
     assert all(row["stitle"] != "N/A" for row in rows)
@@ -371,7 +372,7 @@ def test_a_stream_of_other_columns_is_no_table(plain):
     for other in (
         table.drop_columns(["round"]),
         table.append_column("another", texts),
-        # Text that may be null, which no column is.
+        # Text that may be null, which no column of a report is.
         table.append_column("stitle", texts.cast("large_string")),
         table.rename_columns({"evalue": "stitle"}),
     ):

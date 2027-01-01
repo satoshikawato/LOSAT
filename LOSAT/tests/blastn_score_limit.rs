@@ -160,7 +160,7 @@ fn a_long_hit_whose_score_wraps_to_the_limit_is_no_error() {
     write_fasta(&dir.path().join("q.fa"), &queries);
     write_fasta(&dir.path().join("s.fa"), &[("s", &subject)]);
     for threads in ["1", "4"] {
-        let line = "blastn -task blastn -word_size 7 -ungapped -xdrop_ungap 1e10 -reward 1 \
+        let line = "blastn -task blastn -word_size 10 -ungapped -xdrop_ungap 1e10 -reward 1 \
                     -penalty -3 -strand plus -dust no -evalue 1e-20 -query q.fa -subject s.fa";
         let mut args: Vec<&str> = line.split_whitespace().collect();
         args.extend(["-num_threads", threads]);

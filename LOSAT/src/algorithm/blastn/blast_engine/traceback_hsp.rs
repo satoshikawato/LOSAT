@@ -30,8 +30,8 @@ use super::{
     context_query, extend_gapped_heuristic_with_traceback_with_scratch,
     format_gap_edit_ops_for_trace, greedy_gapped_alignment_with_traceback, stats_from_edit_ops,
     x_fence, AdjustedSubject, BlastIntervalTree, BlastnHsp, BlastnTiming, GapAlignScratch,
-    GreedyAlignScratch, IndexMethod, PrelimHit, QueryContext, TreeHsp, XAheadScratch,
-    XSpecTraceback, MAX_SUBJECT_OFFSET, MAX_TOTAL_GAPS,
+    GreedyAlignScratch, PrelimHit, QueryContext, TreeHsp, XAheadScratch, XSpecTraceback,
+    MAX_SUBJECT_OFFSET, MAX_TOTAL_GAPS,
 };
 use crate::common::GapEditOp;
 #[cfg(all(
@@ -448,7 +448,6 @@ pub(super) struct SpeculativeBatch<'b, 's> {
 pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: SpeculativeBatch<'_, '_>) {
     let &TracebackCtx {
         min_diag_separation,
-        query_contexts,
         ..
     } = traceback_ctx;
     let SpeculativeBatch {
@@ -472,8 +471,6 @@ pub(super) fn speculative_batch(traceback_ctx: &TracebackCtx<'_>, batch: Specula
             subject_offset: p.prelim_ss as i32,
             subject_end: p.prelim_se as i32,
             score: p.prelim_score,
-            query_frame: p.query_frame,
-            query_length: query_contexts[p.context_idx as usize].len as i32,
             query_context_offset: p.query_context_offset,
             subject_frame_sign: 1,
         };
@@ -932,16 +929,10 @@ pub(super) fn trace_build_hsp(
         subject_offset: final_ss as i32,
         subject_end: final_se as i32,
         score,
-        query_frame: prelim.query_frame,
-        query_length: ctx.len as i32,
         query_context_offset: prelim.query_context_offset,
         subject_frame_sign,
     };
-    interval_tree.add_hsp(
-        final_tree_hsp,
-        prelim.query_context_offset,
-        IndexMethod::QueryAndSubject,
-    );
+    interval_tree.add_hsp(final_tree_hsp, prelim.query_context_offset);
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:234-250
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1887-1890

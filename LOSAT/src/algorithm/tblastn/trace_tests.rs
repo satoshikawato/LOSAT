@@ -5,9 +5,8 @@
 //! A missing file, a short row or a number that does not parse panics, as `unwrap` does in a test.
 //! `Trace::rows` returns every row of a record and does not count them: a test that needs a number
 //! asserts it, and a test that compares the list with the Rust side fails on a row too many or too
-//! few. Three readers leave rows out on purpose, and say so: `Trace::table` (the header line),
-//! `traceback_outputs` (the passes that ended at a fence) and `assert_query_state` (it reads
-//! the query rows and nothing else).
+//! few. Two readers leave rows out on purpose, and say so: `Trace::table` (the header line) and
+//! `traceback_outputs` (the passes that ended at a fence).
 //!
 //! No NCBI counterpart: test plumbing. Each trace file comes from a comparison-only probe of NCBI's
 //! code (`docs/evidence/tlosan_stage_c/ncbi_*_trace.c`, `docs/evidence/tlosan_stage_d/`); the
@@ -55,8 +54,8 @@ pub(super) const PROFILE: PreliminaryProfile<'static> = PreliminaryProfile {
 };
 
 /// `PROFILE` for the three query contexts of the multi-query run. Its word and gapped cutoffs are
-/// 0, 0 and `i32::MAX` (the probe's values for the third, empty context); the tests that take the
-/// gapped cutoffs of the first two from the probe's files write them.
+/// 0, 0 and `i32::MAX`, the last for the third context (`no_hit_x`, 120 X: an invalid context);
+/// the tests that take the gapped cutoffs of all three from the probe's files write them.
 pub(super) const MULTI_QUERY: PreliminaryProfile<'static> = PreliminaryProfile {
     word_xdrop: &[16, 16, 0],
     word_cutoff: &[0, 0, i32::MAX],
@@ -270,9 +269,9 @@ impl<'a> Row<'a> {
         self.fields[index].parse().unwrap()
     }
 
-    /// The call number of a `CAND`, `INIT`, `GAPPED_HSP` or `APPEND_OUT_HSP` row, its second field.
-    /// The second field of other rows is something else (the context of a `TRACEBACK_CONTEXT`, the
-    /// index of an `ENDPOINT_IN_HSP`).
+    /// The call number of a `CAND`, `INIT`, `GAPPED_HSP`, `APPEND_OUT_HSP` or `MERGE_*` row, its
+    /// second field. The second field of other rows is something else (the context of a
+    /// `TRACEBACK_CONTEXT`, the index of an `ENDPOINT_IN_HSP`).
     pub(super) fn call(&self) -> usize {
         self.get(1)
     }
@@ -347,10 +346,10 @@ impl<'a> Row<'a> {
         }
     }
 
-    /// An `INIT` row, placed as for `seed`. Its six fields (`InitRow`) begin at column `first`: 3 in
-    /// `wordfinder.stderr` and `frame_chunks.tsv` (`ncbi_wordfinder_trace.c`, `aa_ungapped.c:200-234`).
-    pub(super) fn init_hsp(&self, first: usize, place: impl Fn(usize) -> (i8, u32)) -> InitHsp {
-        let (frame, chunk_offset) = place(self.call());
+    /// An `INIT` row placed in `(frame, chunk_offset)`. Its six fields (`InitRow`) begin at column
+    /// `first`: 3 in `wordfinder.stderr` and `frame_chunks.tsv` (`ncbi_wordfinder_trace.c`,
+    /// `aa_ungapped.c:200-234`).
+    pub(super) fn init_hsp(&self, first: usize, (frame, chunk_offset): (i8, u32)) -> InitHsp {
         InitHsp {
             frame,
             chunk_offset,
@@ -545,7 +544,7 @@ pub(super) struct DefaultParameters {
     pub parameters: LocalSubjectParameters,
 }
 
-/// The parameters of NCBI's first call for query contexts `(length, true)` ... against a subject of
+/// The parameters of NCBI's first call for query contexts `(length, is the context valid)` against a subject of
 /// `subject_nt_length` bases: BLOSUM62, gap costs 11 and 1, expect value 10, composition-based
 /// statistics 2 and `min_subject_length` amino acids.
 pub(super) fn default_local_parameters(

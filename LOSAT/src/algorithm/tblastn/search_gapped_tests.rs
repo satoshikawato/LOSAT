@@ -792,9 +792,10 @@ fn traceback_with_identities(
     (rows, identities)
 }
 
-/// One row of `translation_windows.tsv`: the window of a frame that NCBI's probe translated, from
-/// `hsp_s_start` to `hsp_s_end`. Checks the window's start (`window_start`, the field 4 of the row)
-/// and its stop (`window_stop`, the field 5) against Rust's and returns the base of the window.
+/// One row of `translation_windows.tsv`: the window of a frame that NCBI's probe translated for an
+/// HSP from `hsp_s_start` to `hsp_s_end`. Checks the window's start (`window_start`, the field 4
+/// of the row) and its stop (`window_stop`, the field 5) against Rust's and returns the base of
+/// the window.
 fn assert_translation_window(target: &mut TargetTranslation, row: &Row) -> isize {
     let frame: i8 = row.get(1);
     let offset: i32 = row.get(2);
@@ -1499,7 +1500,7 @@ fn compare_fixture(fixture_name: &str, oracle_name: &str, lowercase: bool) {
     }
     let oracle = Folder::stage_c(oracle_name).trace("gapped_output.tsv");
     // The columns of the HSP: raw_score, frame, q_start, q_end, q_gapped_start, s_start, s_end,
-    // s_gapped.
+    // s_gapped_start.
     let columns = [4, 2, 7, 8, 9, 11, 12, 13];
     let expected: Vec<_> = oracle
         .table()
@@ -1547,7 +1548,7 @@ fn code32_api_gapped_scores_offsets_and_order_match_ncbi() {
         .iter()
         .filter(|row| row.str(0) == "32")
         // The columns: hsp_raw, subject_frame, q_start, q_end, q_gapped_start, s_start, s_end,
-        // s_gapped.
+        // s_gapped_start.
         .map(|row| row.hsp_at([10, 16, 13, 14, 15, 17, 18, 19]))
         .collect();
     assert_eq!(actual, expected);
@@ -2337,7 +2338,7 @@ fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
         .trace("frame_chunks.tsv")
         .rows("INIT")
         .iter()
-        .map(|row| row.init_hsp(3, long_chunk_call))
+        .map(|row| row.init_hsp(3, long_chunk_call(row.call())))
         .collect();
     let trace = case.trace("gapped_events.tsv");
     let expected: Vec<_> = trace
@@ -2751,7 +2752,7 @@ fn lowercase_query_mask_matches_ncbi_candidates_hsps_and_traceback() {
         .trace("wordfinder.stderr")
         .rows("INIT")
         .iter()
-        .map(|row| init_row(&row.init_hsp(3, frame_call)))
+        .map(|row| init_row(&row.init_hsp(3, frame_call(row.call()))))
         .collect();
     assert_eq!(initial, [(63, 63, 60, 60, 60, 325), (3, 3, 0, 0, 40, 223)]);
     let expected = single_gapped_hsp(&case.trace("gapped_events.tsv"));
@@ -2928,7 +2929,7 @@ fn skipped_middle_chunk_preserves_both_hsps_and_all_append_rows() {
         .trace("frame_chunks.tsv")
         .rows("INIT")
         .iter()
-        .map(|row| row.init_hsp(3, place))
+        .map(|row| row.init_hsp(3, place(row.call())))
         .collect();
     assert_eq!(initial, expected_init);
     let chunked = stages.gapped.clone();

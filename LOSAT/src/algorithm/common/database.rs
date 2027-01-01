@@ -7637,9 +7637,7 @@ impl<'d> ShownHolders<'d> {
         None
     }
 
-    /// Whether the sequences `ordinal` and `other` have the same letters (TBLASTN's pairwise
-    /// reports and its tables that print identities without rows count a holder's identities
-    /// again where they differ, `tblastn::database::ReportedSubjects::recounted`): the same
+    /// Whether the sequences `ordinal` and `other` have the same letters (`held_apart`): the same
     /// length and the same letters as NCBI's data loader gives them. Of a nucleotide whose last
     /// slices read past ambiguity data shorter than their count, the reports read only the bases
     /// before them (`NucleotideAmbiguity::loader_readable`; a read past them is the error of the

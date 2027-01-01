@@ -717,6 +717,47 @@ fn outfmt_0_of_one_record_with_masks_is_written() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// TBLASTX's and TBLASTN's `nident` for a subject whose id is the query's, whose HSPs (F over Y in
+// every column) have no identity: the row shows the subject's own count, 0, and the HSP's frame,
+// alone and with another field of the alignment, where NCBI's formatter counts the query's letters
+// against themselves in TBLASTX and stops with `eBadAlignment` in TBLASTN
+// (`PD-LOSAT-NCBI-DEFECTS`, #2579 class 1).
+#[test]
+fn a_subject_found_as_the_query_is_counted_by_its_own_letters() {
+    nident_of_a_subject_found_as_the_query("tblastx", &"TTT".repeat(40), &[]);
+    nident_of_a_subject_found_as_the_query("tblastn", &"F".repeat(40), &["-comp_based_stats", "0"]);
+}
+
+fn nident_of_a_subject_found_as_the_query(program: &str, query: &str, options: &[&str]) {
+    let subject = "TAC".repeat(40);
+    let table = |fields: &str| {
+        let extra = [&["-seg", "no", "-threshold", "9"], options].concat();
+        let (status, out, err) = run_with(
+            &format!("{program}-nident"),
+            program,
+            query,
+            &subject,
+            &["x"],
+            &["x"],
+            fields,
+            &extra,
+        );
+        assert_eq!((status, err.as_str()), (0, ""));
+        let out = String::from_utf8(out).unwrap();
+        out.lines().map(str::to_string).collect::<Vec<_>>()
+    };
+    let alone = table("6 nident sframe");
+    assert!(!alone.is_empty());
+    assert!(alone.iter().all(|row| row == "0\t1"), "{alone:?}");
+    let opened = table("6 nident sframe length");
+    assert_eq!(opened.len(), alone.len());
+    assert!(
+        opened.iter().all(|row| row.starts_with("0\t1\t")),
+        "{opened:?}"
+    );
+}
+
 // The option reads the subject's ids; without it the same file has no conflicts.
 #[test]
 fn the_same_files_without_the_option_are_searched() {

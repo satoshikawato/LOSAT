@@ -130,6 +130,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     assert!(cache.into_made().0.is_empty());
     let records = [FastaRecord::new("Subject_1".to_string(), b"one", b"ACGT")];
     let set = XmlSubjects::Records {
+        joins_ids: true,
         records: &records,
         length: &|_| 4,
         protein: false,
@@ -151,6 +152,7 @@ fn a_subject_sets_names_go_to_the_cache_of_the_next_call_and_are_not_made_again(
         FastaRecord::new("Subject_2".to_string(), b"two", b"ACGT"),
     ];
     let subjects = XmlSubjects::Records {
+        joins_ids: true,
         records: &records,
         length: &|_| 4,
         protein: false,
@@ -695,6 +697,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     ];
     let length = |s_idx: usize| [4, 6][s_idx];
     let own = XmlSubjects::Records {
+        joins_ids: true,
         records: &records,
         length: &length,
         protein: false,
@@ -723,6 +726,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
         false,
     );
     let found = XmlSubjects::Records {
+        joins_ids: true,
         records: &records,
         length: &length,
         protein: false,
@@ -901,5 +905,27 @@ fn a_hit_whose_own_load_throws_has_the_length_that_the_domain_database_gives() {
             given_length.unwrap_or(220),
             "{domain:?}"
         );
+    }
+}
+
+/// Two `-subject` records whose ids match are one `Hit` where the program joins them as NCBI BLAST+
+/// 2.17.0 does (`joins_ids`), and two where it shows every hit as its own sequence.
+#[test]
+fn matching_subject_ids_join_only_where_the_program_joins_them() {
+    use crate::blastinput::fasta_reader::{self, ReaderConfig};
+    let mut input = fasta_reader::FastaInputSource::from_bytes(
+        b">pdb|1ABC|A one\nACGTACGT\n>pdb|1ABC| two\nACGTACGA\n",
+        ReaderConfig::subject("TBLASTX", false, false).with_parse_deflines(true),
+    );
+    let records = fasta_reader::read_subjects(&mut input, None, &mut |_| Ok(())).unwrap();
+    for joins_ids in [true, false] {
+        let set = XmlSubjects::Records {
+            joins_ids,
+            records: &records,
+            length: &|_| 8,
+            protein: false,
+            found: Default::default(),
+        };
+        assert_eq!(set.joins(0, 1), joins_ids);
     }
 }

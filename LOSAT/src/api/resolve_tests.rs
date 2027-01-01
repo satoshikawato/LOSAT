@@ -7,7 +7,7 @@ use crate::api::{
     read_fasta, run, run_makeblastdb, validate, Error, FastaRecord, Inputs, Program, Role,
 };
 use crate::lib_child_support::in_child;
-use crate::utils::test_dir::TempDir;
+use crate::utils::test_dir::{ncbi_dir, TempDir};
 
 /// Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROTEIN: &str = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
@@ -41,16 +41,23 @@ fn coding() -> String {
 fn protein(program: Program) -> bool {
     matches!(
         program,
-        Program::Blastp | Program::Blastx | Program::Psiblast | Program::Rpsblast
+        Program::Blastp
+            | Program::Blastx
+            | Program::Psiblast
+            | Program::Rpsblast
+            | Program::Rpstblastn
     )
 }
 
-/// The programs that search databases of sequences: all but rpsblast, which has no option of a
-/// list or a mask and whose search needs a database of profiles (`rpsblasts_resolution_does_not_read_the_profile_files`).
+/// The programs that search databases of sequences: all but `PROFILE_PROGRAMS`.
 fn sequence_programs() -> impl Iterator<Item = Program> {
     let programs = Program::ALL.iter().copied();
-    programs.filter(|&program| program != Program::Rpsblast)
+    programs.filter(|program| !PROFILE_PROGRAMS.contains(program))
 }
+
+/// The programs that have no option of a list or a mask and whose search needs a database of
+/// profiles (`the_resolution_of_a_profile_database_does_not_read_the_profile_files`).
+const PROFILE_PROGRAMS: [Program; 2] = [Program::Rpsblast, Program::Rpstblastn];
 
 /// One valid query of `program`.
 fn query(program: Program) -> Vec<FastaRecord> {
@@ -121,8 +128,10 @@ impl Files {
         self.path(&format!("{kind}_{name}"))
     }
 
+    /// The path of `name`, as a resolution gives it: behind no link (macOS' temporary directory is).
     fn path(&self, name: &str) -> String {
-        self.0.join(name).to_str().unwrap().to_string()
+        let path = ncbi_dir(&self.0).join(name);
+        path.to_str().unwrap().to_string()
     }
 
     /// Writes `text` to the file `name` and gives its path.
@@ -347,12 +356,18 @@ fn the_errors_and_warnings_are_the_searchs() {
     }
 }
 
-/// The database of rpsblast resolves without its profile files, which its search needs; the errors
-/// of the database itself are the search's, but for the text of a search that looks for the
-/// `.freq` files first (`rps_hooks::check_freq_ratio_file`, with composition-based statistics).
+/// A database of profiles resolves without its profile files, which its search needs; the errors
+/// of the database itself are the search's, but for the text of an rpsblast search that looks for
+/// the `.freq` files first (`rps_hooks::check_freq_ratio_file`, with composition-based statistics).
 #[test]
-fn rpsblasts_resolution_does_not_read_the_profile_files() {
-    let program = Program::Rpsblast;
+fn the_resolution_of_a_profile_database_does_not_read_the_profile_files() {
+    for program in PROFILE_PROGRAMS {
+        check_profile_database(program);
+    }
+}
+
+/// The test above of `program`.
+fn check_profile_database(program: Program) {
     let dir = profile_database("rps_mini3v");
     let path = dir.join("rps_mini3v");
     let name = path.to_str().unwrap();
@@ -374,15 +389,18 @@ fn rpsblasts_resolution_does_not_read_the_profile_files() {
         let (result, diagnostics) = resolved(program, &[], name);
         let error = result.unwrap_err();
         let no_composition = ["-comp_based_stats", "0"];
-        assert_eq!(
-            searched(program, &no_composition, name),
-            (Err(error), diagnostics)
-        );
-        let text = searched(program, &[], name).0.unwrap_err().to_string();
-        assert!(
-            text.contains("Cannot retrieve path to RPS database"),
-            "{text}"
-        );
+        let expected = (Err(error), diagnostics);
+        assert_eq!(searched(program, &no_composition, name), expected);
+        let found = searched(program, &[], name);
+        if program == Program::Rpsblast {
+            let text = found.0.unwrap_err().to_string();
+            assert!(
+                text.contains("Cannot retrieve path to RPS database"),
+                "{text}"
+            );
+        } else {
+            assert_eq!(found, expected);
+        }
     }
 }
 
@@ -511,7 +529,7 @@ fn a_resolution_opens_its_database_once_on_the_search_path() {
         let before = openings.load(Relaxed);
         let name = volumes.join(" ");
         let options: &[&str] = match program {
-            Program::Rpsblast => &[],
+            Program::Rpsblast | Program::Rpstblastn => &[],
             _ => &["-taxids", "9606"],
         };
         let database = resolved(program, options, &name).0.unwrap();

@@ -832,19 +832,6 @@ pub(crate) fn index_of_shown_records(
     )
 }
 
-/// The queries that NCBI's scope holds for the batch of the input records `batch` of `records`:
-/// with those before it where the formatter keeps the scope (`xml`: outfmt 5). They are the records
-/// that NCBI's reader added, those that `-query_loc` drops included, numbered in the run
-/// (`FastaRecord::local_id`).
-pub(crate) fn scope_of_input(
-    xml: bool,
-    records: &[FastaRecord],
-    batch: std::ops::Range<usize>,
-) -> crate::seqid::relation::QueryIndex {
-    let first = if xml { 0 } else { batch.start };
-    index_of_shown_records(&records[first..batch.end])
-}
-
 /// The queries of a scope as the loads of a batch ask them (`common::database::LoadScope`): the
 /// batch's own, and in outfmt 5, whose scope the formatter keeps, those of the batches before,
 /// which the run holds in one index. The two are asked one after the other, not joined: a copy

@@ -137,13 +137,13 @@ fn a_short_hit_whose_score_wraps_to_the_limit_is_no_error() {
     );
 }
 
-/// The same for a hit of 80,005 letters, more than any hit whose score `Int4` always holds, under
-/// a reward that cannot take it past the limit.
+/// The same for a hit of 80,005 letters, more than `Int4` holds the score of at every reward, under a
+/// reward that cannot take it past the limit. `BATCH_SIZE` puts the three queries in one batch.
 #[test]
 fn a_long_hit_whose_score_wraps_to_the_limit_is_no_error() {
     let dir = unique_dir("blastn_score_limit_wrap_long");
     let subject = sequence(80_005);
-    let mut middle = subject[20_001..60_004].to_vec();
+    let mut middle = subject[19_999..60_002].to_vec();
     for letter in middle.iter_mut().skip(1).step_by(2) {
         *letter = match *letter {
             b'A' => b'C',
@@ -153,9 +153,9 @@ fn a_long_hit_whose_score_wraps_to_the_limit_is_no_error() {
         };
     }
     let queries = [
-        ("q1", &subject[..20_000]),
+        ("q1", &subject[..19_998]),
         ("q2", &middle[..]),
-        ("q3", &subject[60_005..]),
+        ("q3", &subject[60_003..]),
     ];
     write_fasta(&dir.path().join("q.fa"), &queries);
     write_fasta(&dir.path().join("s.fa"), &[("s", &subject)]);
@@ -165,11 +165,16 @@ fn a_long_hit_whose_score_wraps_to_the_limit_is_no_error() {
         let mut args: Vec<&str> = line.split_whitespace().collect();
         args.extend(["-num_threads", threads]);
         args.extend(["-outfmt", "6 qseqid qstart qend sstart send score"]);
-        let output = losat(dir.path(), &args);
+        let output = support::losat()
+            .current_dir(dir.path())
+            .env("BATCH_SIZE", "100000")
+            .args(&args)
+            .output()
+            .expect("losat runs");
         assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{threads}");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
-            "q1\t1\t20000\t1\t20000\t20000\nq3\t1\t20000\t60006\t80005\t20000\n",
+            "q1\t1\t19998\t1\t19998\t19998\nq3\t1\t20002\t60004\t80005\t20002\n",
             "{threads}"
         );
     }

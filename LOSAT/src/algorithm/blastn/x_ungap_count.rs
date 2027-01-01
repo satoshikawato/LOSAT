@@ -10,11 +10,12 @@
 //! (`na_scan::scan_na_lookup` and the PAIRPARNA fold `x_pair_seed_na::fold_na_t`) call
 //! `extend_counted_seed` (from their `extend_seed`; `extend_checked_seed` under a reward so large
 //! that a score can pass `Int4`), with the seeds' bound (LOSAT_X_BNSEEDBOUND,
-//! below; none with the switch off), which gives the walk the seed's word. Every other caller (the
-//! other word finders, `pair_extend`, `x_pair_seed`, `x_pair_seed_disc` and `neg_window`, the word
-//! finder of a window below 0, and the exact pass of `extend_hit_ungapped_approx_ncbi`) goes
-//! through `extend_hit_ungapped_exact_counted`, the walk without a word, directly where no score can
-//! pass `Int4` (`ScanBatch::int4_seeds`), else from `extension::extend_hit_ungapped_exact_ncbi`. The loop-for-loop port
+//! below; none with the switch off), which gives the walk the seed's word. Every other caller takes
+//! `extend_hit_ungapped_exact_counted`, the walk without a word: `pair_extend`, `x_pair_seed` and
+//! `neg_window`, the word finder of a window below 0, call it directly where no score can pass
+//! `Int4` (`ScanBatch::int4_seeds`); they otherwise, and the finders of discontiguous words
+//! (`x_pair_seed_disc`, `x_dc_fold_reg`) and the exact pass of `extend_hit_ungapped_approx_ncbi`
+//! always, go through `extension::extend_hit_ungapped_exact_ncbi`. The loop-for-loop port
 //! (`extend_hit_ungapped_exact_ported`, `cfg(test)`) is the reference of the unit test below.
 //!
 //! Why the result is the same. The pair `(s, base)` is subject position `p = 4 * s + 3 - base`
@@ -80,7 +81,7 @@ fn cell(matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE], code: u8, base: usize) -> i
 /// `subject_len.div_ceil(4)` bytes), the offsets of the hit, the subject length, the X-drop as a
 /// positive number and the BLASTNA matrix. `walk` without a word (its word step compiles away). Its
 /// score is NCBI's `Int4`, which a long hit's can leave: the caller passes the hit to
-/// `with_exact_score`.
+/// `with_exact_score`, unless no score of the search can pass `Int4` (`ScanBatch::int4_seeds`).
 #[inline(never)]
 pub(crate) fn extend_hit_ungapped_exact_counted(
     q_seq: &[u8],

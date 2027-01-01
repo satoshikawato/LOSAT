@@ -91,21 +91,35 @@ for (const shared of [false, true]) {
       expect(t.reads.at(-1)).toEqual([0, 247, 263]);
     });
 
-    it('keeps what it kept at its start of a file read once, and more as it reads again what went, up to all of it', () => {
+    it('keeps what it kept at its start of a file read in order a few times, and all of it where the run reads it on and on', () => {
       const pages = 4 * (KEEP_BYTES / P);
       const sizes = [pages * P];
       const t = threadOf(makeStore(sizes, 1, shared), sizes);
-      t.touch(0, 0, pages);
-      expect(t.store.keptBytes).toBe(KEEP_BYTES);
-      expect(pagesRead(t.take())).toBe(pages);
-      t.touch(0, 0, pages);
-      expect(pagesRead(t.take())).toBeLessThanOrEqual(pages);
-      t.touch(0, 0, pages);
+      // Reads of 16 pages cost 16 more, two for each page: the store grows once four passes have read it all again.
+      for (let pass = 1; pass <= 4; pass++) {
+        t.touch(0, 0, pages);
+        expect(pagesRead(t.take())).toBe(pages);
+        expect(t.store.keptBytes).toBe(KEEP_BYTES);
+      }
+      for (let pass = 5; pass <= 7; pass++) t.touch(0, 0, pages);
       t.take();
       t.touch(0, 0, pages);
       t.get(0, 0, pages * P);
       expect(t.take()).toEqual([]);
       expect(t.store.keptBytes).toBe(pages * P);
+    });
+
+    it('soon keeps the pages that it reads again here and there, whose reads cost the most', () => {
+      const sizes = [4000 * P];
+      const t = threadOf(makeStore(sizes, 1, shared), sizes);
+      const places = Array.from({ length: 2 * (KEEP_BYTES / P) }, (_, k) => (k * 1009) % 4000);
+      const passes = [1, 2, 3, 4].map(() => {
+        for (const page of places) t.touch(0, page, page + 1);
+        return pagesRead(t.take());
+      });
+      expect(passes[0]).toBe(places.length);
+      expect(passes[2]).toBeLessThan(places.length / 2);
+      expect(passes[3]).toBe(0);
     });
 
     it('keeps no more than it may of files that are larger, however often it reads them', () => {
@@ -162,7 +176,7 @@ for (const shared of [false, true]) {
         const buffer = makeStore(sizes, 1, shared, 2 * KEEP_BYTES);
         new Int32Array(buffer)[word] = near;
         const t = threadOf(buffer, sizes);
-        for (let pass = 0; pass < 2; pass++) for (let k = 0; k < 200; k++) t.touch(0, (k * 7) % 200, ((k * 7) % 200) + 1);
+        for (let pass = 0; pass < 3; pass++) for (let k = 0; k < 200; k++) t.touch(0, (k * 7) % 200, ((k * 7) % 200) + 1);
         expect(t.store.keptBytes, `word ${word} from ${near}`).toBeGreaterThan(KEEP_BYTES);
         expect(t.store.keptBytes).toBeLessThanOrEqual(2 * KEEP_BYTES);
       }
@@ -198,8 +212,8 @@ for (const shared of [false, true]) {
       const t = threadOf(buffer, sizes);
       t.touch(0, 0, 128);
       t.take();
-      // The frames' words follow the store's 10, the files' and the pages'; PINS is a frame's second.
-      const hold = (pins: number) => new Int32Array(buffer, 4 * (10 + 2 + 400), 4 * 128).forEach((_, k, words) => k % 4 === 1 && (words[k] = pins));
+      // The frames' words follow the store's 11, the files' and the pages'; PINS is a frame's second.
+      const hold = (pins: number) => new Int32Array(buffer, 4 * (11 + 2 + 400), 4 * 128).forEach((_, k, words) => k % 4 === 1 && (words[k] = pins));
       hold(1);
       t.get(0, 300 * P, 302 * P);
       t.get(0, 300 * P, 302 * P);
@@ -333,7 +347,7 @@ describe('a thread that another one overtakes', () => {
       }
       const frames = (buffer.byteLength - most) / P;
       const words = new Int32Array(buffer, 0, (frames * P) / 4);
-      const pins = Array.from({ length: most / P }, (_, k) => words[10 + sizes.length + 1 + 2001 + 4 * k + 1]);
+      const pins = Array.from({ length: most / P }, (_, k) => words[11 + sizes.length + 1 + 2001 + 4 * k + 1]);
       expect(pins.filter((pin) => pin !== 0), `step ${at}`).toEqual([]);
       if (at > 200) throw new Error('the read does not end');
     }
@@ -492,7 +506,7 @@ describe('threads that read at the same time', () => {
     const buffer = makeStore(sizes, 2, true) as SharedArrayBuffer;
     const { threads: [a, b], store, held, letGo } = run(sizes, 2, buffer);
     const t = threadOf(buffer, sizes);
-    for (let pass = 0; pass < 3; pass++) t.touch(1, 0, 600);
+    for (let pass = 0; pass < 9; pass++) t.touch(1, 0, 600);
     expect(t.store.keptBytes).toBeGreaterThan(4 * KEEP_BYTES);
     a!.ask(0, 0, 10, { hold: true });
     await held();

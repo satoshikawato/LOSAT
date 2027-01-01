@@ -310,7 +310,7 @@ describe("the run's working directory", () => {
     const blocks = new Set(subjects.map((at) => Math.floor(at / PAGE_BYTES)));
     expect(blocks.size * PAGE_BYTES).toBeGreaterThan(KEEP_BYTES);
     const reads: number[] = [];
-    for (let pass = 0; pass < 3; pass++) {
+    for (let pass = 0; pass < 4; pass++) {
       for (const at of subjects) {
         pread(at + 299, 1);
         pread(at, 300);
@@ -318,8 +318,8 @@ describe("the run's working directory", () => {
       }
       reads.push(reader.reads.splice(0).reduce((sum, [start, end]) => sum + (end - start) / PAGE_BYTES, 0));
     }
-    // The run keeps more as it reads again what went: the third pass finds every page.
-    expect(reads[2]).toBe(0);
+    // The run keeps more in the third pass, once it has read as much again: the fourth finds every page.
+    expect(reads[3]).toBe(0);
     expect(directory.keptBytes).toBeGreaterThan(KEEP_BYTES);
   });
 

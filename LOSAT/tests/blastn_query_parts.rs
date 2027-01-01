@@ -19,151 +19,44 @@
 //! part). `LOSAT_X_QSTREAM=0` keeps the records read before the search (the file is longer than
 //! twice its batch). That those bytes equal NCBI's is the business of the fixture suites.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of its own per test and process (the tests of this binary run in parallel).
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("losat-qparts-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("make the test directory");
-        TestDir(dir)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
-/// The letters of the first record of a FASTA file of the fixtures.
-fn letters(name: &str) -> Vec<u8> {
-    std::fs::read(fasta(name))
-        .expect("read FASTA")
-        .split(|&byte| byte == b'\n')
-        .skip(1)
-        .take_while(|line| !line.starts_with(b">"))
-        .flat_map(|line| line.iter().copied().filter(|b| !b.is_ascii_whitespace()))
-        .collect()
-}
+use crate::support::nucl::many_queries;
+use crate::support::{fasta, losat, makeblastdb, scratch, LosatCommand, Run};
 
 /// 900 pieces of LC738874 and Sakai of 200 to 2,600 letters in lines of 50 to 80, every fifth with
 /// a run of `N` and lower case letters; a record without an id and one without letters; `tail`
 /// appended.
 fn query_text(tail: &[u8]) -> Vec<u8> {
-    let genomes = [letters("LC738874.fasta"), letters("Sakai.fna")];
-    let mut text = Vec::new();
-    for i in 0..900usize {
-        let genome = &genomes[i % 2];
-        let len = 200 + (i * 977) % 2_400;
-        let start = (i * 7_919) % (genome.len() - len);
-        let mut seq = genome[start..start + len].to_vec();
-        if i % 5 == 0 {
-            let at = len / 3;
-            seq.splice(at..at, std::iter::repeat_n(b'N', 30));
-            for byte in &mut seq[at + 40..at + 120] {
-                *byte = byte.to_ascii_lowercase();
-            }
-        }
-        match i {
-            17 => text.extend_from_slice(b">\n"),
-            _ => text.extend_from_slice(format!(">piece{i} words of piece {i}\n").as_bytes()),
-        }
-        for line in seq.chunks(50 + i % 31) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-        if i == 90 {
-            text.extend_from_slice(b">without letters\n");
-        }
-    }
+    let mut text = many_queries(900, |i| match i {
+        90 => b">without letters\n",
+        _ => b"",
+    });
     text.extend_from_slice(tail);
     text
 }
 
 /// One megablast search of `query` with `target` (`-subject FILE` or `-db NAME`) and `args`,
-/// `BATCH_SIZE` 20,000, `LOSAT_X_QSCANPARMIN=0`, `LOSAT_X_QSTREAM=0` and the given variables as its
-/// only `LOSAT_*` variables. `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the
-/// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
-/// soon as a search has more than one thread, and it selects nothing. Returns the exit status, the
-/// report and the standard error.
+/// `BATCH_SIZE` 20,000, `LOSAT_X_QSCANPARMIN=0`, `LOSAT_X_QSTREAM=0` and the given variables.
 fn search(
     query: &Path,
     target: [&str; 2],
     args: &[&str],
     threads: u32,
     vars: &[(&str, &str)],
-) -> (Option<i32>, Vec<u8>, Vec<u8>, Option<TempFile>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastn_query_parts_worker");
-    let output = command
+) -> Run {
+    losat()
         .arg("blastn")
         .args(["-task", "megablast"])
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(target)
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .env("BATCH_SIZE", "20000")
         .env("LOSAT_X_QSCANPARMIN", "0")
         .env("LOSAT_X_QSTREAM", "0")
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    (output.status.code(), output.stdout, output.stderr, log)
-}
-
-/// The `[X_STATS] BNQPARTS` line of `stderr` (its `records=`, `parts=` and `in_parts=`), and
-/// `stderr` without the `[X_STATS]` lines.
-fn take_stats(stderr: &[u8]) -> ([usize; 3], String) {
-    let text = String::from_utf8_lossy(stderr).into_owned();
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| line.starts_with("[X_STATS] BNQPARTS "))
-        .collect();
-    assert_eq!(lines.len(), 1, "one BNQPARTS line:\n{text}");
-    let value = |field: &str| -> usize {
-        lines[0]
-            .split_whitespace()
-            .find_map(|word| word.strip_prefix(field))
-            .unwrap_or_else(|| panic!("no {field} in: {}", lines[0]))
-            .parse()
-            .expect("a number")
-    };
-    let rest = text
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("[X_STATS] "))
-        .collect();
-    (
-        [value("records="), value("parts="), value("in_parts=")],
-        rest,
-    )
+        .vars(vars)
+        .run()
 }
 
 /// For `query` against `target` with `args`: the run at one thread with `LOSAT_X_BNQPARTS=0`, then
@@ -172,24 +65,17 @@ fn take_stats(stderr: &[u8]) -> ([usize; 3], String) {
 /// the search's threads at two threads or more where `cut`, else read by the search's reader.
 fn check(query: &Path, target: [&str; 2], args: &[&str], records: usize, cut: bool) {
     let expected = search(query, target, args, 1, &[("LOSAT_X_BNQPARTS", "0")]);
-    assert_eq!(
-        expected.0,
-        Some(0),
-        "{}",
-        String::from_utf8_lossy(&expected.2)
-    );
-    assert!(!expected.1.is_empty(), "the reference report has hits");
+    assert_eq!(expected.code, Some(0), "{}", expected.stderr);
+    assert!(!expected.stdout.is_empty(), "the reference report has hits");
     for n in [1, 2, 4] {
-        let run = search(query, target, args, n, &[("LOSAT_X_STATS", "1")]);
+        let mut run = search(query, target, args, n, &[("LOSAT_X_STATS", "1")]);
         let what = format!("{args:?} {target:?} threads {n}");
-        let ([held, parts, in_parts], stderr) = take_stats(&run.2);
-        assert_eq!(run.0, expected.0, "{what}: exit status");
-        assert!(run.1 == expected.1, "{what}: the report differs");
-        assert_eq!(
-            stderr,
-            String::from_utf8_lossy(&expected.2),
-            "{what}: standard error"
-        );
+        let stats = run.take_stats("BNQPARTS");
+        let [held, parts, in_parts] = ["records", "parts", "in_parts"]
+            .map(|name| stats[name].parse::<usize>().expect("a number"));
+        assert_eq!(run.code, expected.code, "{what}: exit status");
+        assert!(run.stdout == expected.stdout, "{what}: the report differs");
+        assert_eq!(run.stderr, expected.stderr, "{what}: standard error");
         assert_eq!(held, records, "{what}: records");
         // The parts are read with `read_at` of `std::os::unix::fs::FileExt` and need the `parallel`
         // feature: elsewhere (Windows, WebAssembly) the search's reader reads them.
@@ -201,8 +87,8 @@ fn check(query: &Path, target: [&str; 2], args: &[&str], records: usize, cut: bo
 
 #[test]
 fn the_parts_give_the_reports_of_the_store() {
-    let dir = TestDir::new("subject");
-    let query = dir.path("q.fa");
+    let dir = scratch("losat-qparts-subject");
+    let query = dir.join("q.fa");
     std::fs::write(&query, query_text(b"")).expect("write the queries");
     let subject = fasta("LC738868.fasta");
     let target = ["-subject", subject.to_str().unwrap()];
@@ -226,38 +112,30 @@ fn the_parts_give_the_reports_of_the_store() {
 
 #[test]
 fn a_database_search_gives_the_same_bytes() {
-    let dir = TestDir::new("db");
-    let query = dir.path("q.fa");
+    let dir = scratch("losat-qparts-db");
+    let query = dir.join("q.fa");
     std::fs::write(&query, query_text(b"")).expect("write the queries");
     let mut set = Vec::new();
     for name in ["LC738868", "LC738869", "LC738874"] {
         set.extend(std::fs::read(fasta(&format!("{name}.fasta"))).unwrap());
     }
-    std::fs::write(dir.path("set.fna"), set).unwrap();
-    let db = dir.path("set").to_str().unwrap().to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.path("set.fna"))
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(output.status.success(), "makeblastdb");
+    std::fs::write(dir.join("set.fna"), set).unwrap();
+    let db = makeblastdb(&dir.join("set.fna"), "nucl", &dir.join("set"), &[]);
     check(&query, ["-db", &db], &["-outfmt", "6"], 901, true);
 }
 
 #[test]
 fn a_reader_message_after_the_first_part_leaves_the_file_to_the_reader() {
-    let dir = TestDir::new("message");
-    let query = dir.path("hyphen.fa");
+    let dir = scratch("losat-qparts-message");
+    let query = dir.join("hyphen.fa");
     std::fs::write(&query, query_text(b">hyphen\nACGTACGT-ACGTACGTAC\n")).expect("write");
     let subject = fasta("LC738868.fasta");
     let target = ["-subject", subject.to_str().unwrap()];
     check(&query, target, &["-outfmt", "6"], 902, false);
     let run = search(&query, target, &["-outfmt", "6"], 4, &[]);
     assert!(
-        String::from_utf8_lossy(&run.2).contains("Hyphens are invalid"),
+        run.stderr.contains("Hyphens are invalid"),
         "the reader's message: {}",
-        String::from_utf8_lossy(&run.2)
+        run.stderr
     );
 }

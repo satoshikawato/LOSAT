@@ -31,15 +31,9 @@
 //! frees the kept one for a fresh one), and LC738868 split into query chunks by `CHUNK_SIZE` (the
 //! chunks' tables go through the keep). The subject is LC738868.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::TempFile;
-
-/// The worker log of one search, when the test made one: it lives as long as the caller keeps
-/// it, so a failed assertion on the search's result finds it still there.
-type WorkerLog = Option<TempFile>;
+use crate::support::{fasta, letters, losat, LosatCommand, TempFile};
 
 const OFF: (&str, &str) = ("LOSAT_X_MBLUTKEEP", "0");
 const SWITCH: (&str, &str) = ("LOSAT_X_MBLUTKEEP", "1");
@@ -54,22 +48,6 @@ const ONCE: &str = "[TIMING] x_mb_lookup_once: ";
 const KEEP: &str = "[TIMING] x_mb_lut_keep: ";
 const PACK_ON: (&str, &str) = ("LOSAT_X_BNCSRPACK", "1");
 const CSR_BUILDS: &str = "[TIMING] x_bn_csr: ";
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The letters of a one-record FASTA fixture.
-fn letters(name: &str) -> String {
-    std::fs::read_to_string(fasta(name))
-        .expect("read fixture")
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect()
-}
 
 /// A query file of these records in a temporary directory of its own, removed with the file when
 /// the value is dropped.
@@ -88,7 +66,7 @@ fn genomes() -> TempFile {
     let names = ["LC738868", "LC738869", "LC738870", "LC738873"];
     let seqs: Vec<String> = names
         .iter()
-        .map(|name| letters(&format!("{name}.fasta")))
+        .map(|name| letters(&fasta(&format!("{name}.fasta"))))
         .collect();
     let records: Vec<(String, &str)> = names
         .iter()
@@ -104,7 +82,7 @@ fn middles(len: usize) -> TempFile {
     let seqs: Vec<String> = names
         .iter()
         .map(|name| {
-            let genome = letters(&format!("{name}.fasta"));
+            let genome = letters(&fasta(&format!("{name}.fasta")));
             let start = genome.len() / 2 - len / 2;
             genome[start..start + len].to_string()
         })
@@ -117,56 +95,22 @@ fn middles(len: usize) -> TempFile {
     query_file(&format!("middles{len}"), &records)
 }
 
-/// One search, `-outfmt 6` on standard output, with the given variables as its only `LOSAT_*`
-/// variables (and batch-size variables). `LOSAT_BLASTX_WORKER_LOG` stays, or is set to a file of
-/// this test when the environment has none: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing. Returns the report, the standard error and that log.
-fn blastn(
-    task: &str,
-    query: &Path,
-    threads: u32,
-    switches: &[(&str, &str)],
-) -> (Vec<u8>, String, WorkerLog) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    // Its own worker log: returned with the result, removed when the caller drops it, kept when
-    // the test panics.
-    let log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .is_none()
-        .then(|| {
-            let log = TempFile::keep_on_failure("losat_mblutkeep_worker", "worker.log");
-            command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-            log
-        });
+/// One search, `-outfmt 6` on standard output, with the given variables. Returns the report and the
+/// standard error.
+fn blastn(task: &str, query: &Path, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
     // LOSAT_X_BNCSRPACK lays out every contiguous table of 4^8 to 4^11 cells as CSR, with no
     // chains to fill: `-task blastn`'s tables keep the chains these tests are about with it off.
-    command.env("LOSAT_X_BNCSRPACK", "0");
-    let output = command
+    let run = losat()
+        .env("LOSAT_X_BNCSRPACK", "0")
         .arg("blastn")
         .args(["-task", task])
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(fasta("LC738868.fasta"))
+        .query(query)
+        .subject(fasta("LC738868.fasta"))
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{task} {switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr, log)
+        .threads(threads)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The value of `name` (`name=VALUE`) in the line of `stderr` that starts with `prefix`.
@@ -187,15 +131,15 @@ fn field(stderr: &str, prefix: &str, name: &str) -> u64 {
 /// where they ran. No run sets `LOSAT_X_MBLUTKEEP=1` alone: unset and `1` are the same switch
 /// state.
 fn check(task: &str, query: &Path) {
-    let (reference, stderr, _log) = blastn(task, query, 4, &[OFF, BATCH, TIMING]);
+    let (reference, stderr) = blastn(task, query, 4, &[OFF, BATCH, TIMING]);
     assert!(!reference.is_empty(), "{task}: no hits");
     assert!(!stderr.contains(KEEP), "{task}: {stderr}");
-    let (report, stderr, _log) = blastn(task, query, 4, &[BATCH]);
+    let (report, stderr) = blastn(task, query, 4, &[BATCH]);
     assert!(report == reference, "{task}: the report differs");
     assert_eq!(stderr, "", "{task}: the switch writes nothing");
 
     for threads in [4, 1] {
-        let (report, stderr, _log) = blastn(task, query, threads, &[BATCH, TIMING]);
+        let (report, stderr) = blastn(task, query, threads, &[BATCH, TIMING]);
         assert!(report == reference, "{task} threads {threads}");
         let builds = field(&stderr, BUILD, "builds=");
         let kept = field(&stderr, KEEP, "kept=");
@@ -212,12 +156,12 @@ fn check(task: &str, query: &Path) {
 
         // At 4 threads the search with the switch off is `reference` itself.
         if threads == 1 {
-            let (report, stderr, _log) = blastn(task, query, threads, &[OFF, BATCH, TIMING]);
+            let (report, stderr) = blastn(task, query, threads, &[OFF, BATCH, TIMING]);
             assert!(report == reference, "{task} threads {threads}");
             assert!(!stderr.contains(KEEP), "{task}: {stderr}");
         }
         // Set, the switch keeps the table on the original fill loops too.
-        let (report, stderr, _log) = blastn(
+        let (report, stderr) = blastn(
             task,
             query,
             threads,
@@ -251,11 +195,11 @@ fn blastn_two_stage_tables_go_through_the_keep() {
 #[test]
 fn megablast_runs_the_prefault_round_on_fresh_tables_only() {
     let genomes = genomes();
-    let (reference, stderr, _log) = blastn("megablast", &genomes, 8, &[OFF, BATCH, TIMING]);
+    let (reference, stderr) = blastn("megablast", &genomes, 8, &[OFF, BATCH, TIMING]);
     let builds = field(&stderr, BUILD, "builds=");
     assert_eq!(field(&stderr, ONCE, "fills="), builds, "{stderr}");
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), builds, "{stderr}");
-    let (report, stderr, _log) = blastn("megablast", &genomes, 8, &[BATCH, TIMING]);
+    let (report, stderr) = blastn("megablast", &genomes, 8, &[BATCH, TIMING]);
     assert!(report == reference);
     let fresh = field(&stderr, KEEP, "fresh=");
     assert_eq!(fresh, 1, "{stderr}");
@@ -263,18 +207,11 @@ fn megablast_runs_the_prefault_round_on_fresh_tables_only() {
 }
 
 /// The same report with the switch off and on, and the keep's counts (`kept=`, `fresh=`) as
-/// given. Returns the standard error of the run with the switch on and the worker logs of both
-/// runs, which live until the caller's own assertions are done.
-fn check_counts(
-    task: &str,
-    query: &Path,
-    env: &[(&str, &str)],
-    kept: u64,
-    fresh: u64,
-) -> (String, (WorkerLog, WorkerLog)) {
-    let (reference, _, log_off) = blastn(task, query, 4, &[env, &[OFF]].concat());
+/// given. Returns the standard error of the run with the switch on.
+fn check_counts(task: &str, query: &Path, env: &[(&str, &str)], kept: u64, fresh: u64) -> String {
+    let (reference, _) = blastn(task, query, 4, &[env, &[OFF]].concat());
     assert!(!reference.is_empty(), "{task}: no hits");
-    let (report, stderr, log_on) = blastn(task, query, 4, &[env, &[TIMING, STATS]].concat());
+    let (report, stderr) = blastn(task, query, 4, &[env, &[TIMING, STATS]].concat());
     assert!(report == reference, "{task} {env:?}: the report differs");
     assert_eq!(
         field(&stderr, KEEP, "kept="),
@@ -286,7 +223,7 @@ fn check_counts(
         fresh,
         "{task} {env:?}:\n{stderr}"
     );
-    (stderr, (log_off, log_on))
+    stderr
 }
 
 // Megablast of LC738868 (a table of 4^12 cells) and then four 100 kb pieces of LC738869 (4^11
@@ -294,7 +231,10 @@ fn check_counts(
 // table.
 #[test]
 fn shorter_tables_are_the_start_of_the_kept_table() {
-    let (long, short) = (letters("LC738868.fasta"), letters("LC738869.fasta"));
+    let (long, short) = (
+        letters(&fasta("LC738868.fasta")),
+        letters(&fasta("LC738869.fasta")),
+    );
     let mut records = vec![("LC738868".to_string(), long.as_str())];
     for i in 0..4 {
         records.push((
@@ -313,7 +253,10 @@ fn shorter_tables_are_the_start_of_the_kept_table() {
 // and at four. The report equals the one with the keep off.
 #[test]
 fn a_longer_table_frees_the_kept_one_for_a_fresh_one() {
-    let (long, short) = (letters("LC738868.fasta"), letters("LC738869.fasta"));
+    let (long, short) = (
+        letters(&fasta("LC738868.fasta")),
+        letters(&fasta("LC738869.fasta")),
+    );
     let mut records: Vec<(String, &str)> = (0..4)
         .map(|i| {
             (
@@ -325,9 +268,9 @@ fn a_longer_table_frees_the_kept_one_for_a_fresh_one() {
     records.push(("LC738868".to_string(), long.as_str()));
     let query = query_file("longer_last", &records);
     for threads in [1, 4] {
-        let (reference, _, _log_off) = blastn("megablast", &query, threads, &[BATCH, OFF]);
+        let (reference, _) = blastn("megablast", &query, threads, &[BATCH, OFF]);
         assert!(!reference.is_empty(), "threads {threads}: no hits");
-        let (report, stderr, _log_on) = blastn("megablast", &query, threads, &[BATCH, TIMING]);
+        let (report, stderr) = blastn("megablast", &query, threads, &[BATCH, TIMING]);
         assert!(report == reference, "threads {threads}: the report differs");
         assert_eq!(
             field(&stderr, KEEP, "kept="),
@@ -349,7 +292,10 @@ fn a_longer_table_frees_the_kept_one_for_a_fresh_one() {
 // too small. The report equals the one with the keep off.
 #[test]
 fn packed_tables_share_the_kept_table_with_chains() {
-    let (long, short) = (letters("LC738868.fasta"), letters("LC738869.fasta"));
+    let (long, short) = (
+        letters(&fasta("LC738868.fasta")),
+        letters(&fasta("LC738869.fasta")),
+    );
     let pieces: Vec<(String, &str)> = (0..4)
         .map(|i| {
             (
@@ -369,7 +315,7 @@ fn packed_tables_share_the_kept_table_with_chains() {
             records.push(genome.clone());
         }
         let query = query_file(name, &records);
-        let (stderr, _logs) = check_counts("megablast", &query, &[BATCH, PACK_ON], 0, fresh);
+        let stderr = check_counts("megablast", &query, &[BATCH, PACK_ON], 0, fresh);
         assert_eq!(field(&stderr, KEEP, "csr="), csr, "{name}:\n{stderr}");
         assert_eq!(
             field(&stderr, CSR_BUILDS, "builds="),
@@ -393,7 +339,7 @@ fn csr_and_chain_builds_share_the_kept_table() {
         "LC738868", "LC738869", "LC738870", "LC738873", "LC738871", "LC738875",
     ]
     .iter()
-    .map(|name| letters(&format!("{name}.fasta")))
+    .map(|name| letters(&fasta(&format!("{name}.fasta"))))
     .collect();
     let (first, second) = (seqs[0].clone() + &seqs[1], seqs[3].clone() + &seqs[4]);
     let records = [
@@ -404,7 +350,7 @@ fn csr_and_chain_builds_share_the_kept_table() {
     ];
     let query = query_file("csr_chains", &records);
     for task in ["dc-megablast", "blastn"] {
-        let (stderr, _logs) = check_counts(task, &query, &[BATCH], 2, 1);
+        let stderr = check_counts(task, &query, &[BATCH], 2, 1);
         assert_eq!(field(&stderr, KEEP, "csr="), 1, "{task}:\n{stderr}");
     }
 }

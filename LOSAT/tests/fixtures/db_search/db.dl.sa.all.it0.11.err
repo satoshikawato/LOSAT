@@ -1,0 +1,7 @@
+Warning: [deltablast] The parameter -line_length is not applicable for output formats > 4 .
+Warning: [deltablast] Examining 5 or more matches is recommended
+WARNING:   is not a valid seqid string.
+WARNING:   is not a valid seqid string.
+Warning: [deltablast] Query_1 qo serpin with O: One or more O characters replaced by X for alignment score calculations at positions 30, 120, 250 
+WARNING:   is not a valid seqid string.
+Warning: [deltablast] Query_2 qpk kinase with O: One or more O characters replaced by X for alignment score calculations at positions 12, 140 

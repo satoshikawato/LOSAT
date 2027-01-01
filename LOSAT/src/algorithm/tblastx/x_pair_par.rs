@@ -1501,18 +1501,16 @@ impl XGroup {
                 scan_range,
                 base,
             ),
-            XCellIndex::Map16(_) | XCellIndex::Map32(_) => {
-                crate::algorithm::tblastx::x_scan_bf::x_scan_subject_map(
-                    &self.lookup,
-                    &self.cells,
-                    subject,
-                    seq_ranges,
-                    offset_pairs,
-                    array_size,
-                    scan_range,
-                    base,
-                )
-            }
+            _ => crate::algorithm::tblastx::x_scan_bf::x_scan_subject_map(
+                &self.lookup,
+                &self.cells,
+                subject,
+                seq_ranges,
+                offset_pairs,
+                array_size,
+                scan_range,
+                base,
+            ),
         }
     }
 

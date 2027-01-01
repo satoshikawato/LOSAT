@@ -359,6 +359,10 @@ pub(crate) enum XCellIndex {
     Map16(XStore<u16>),
     /// `Map16` of a table that keeps more cells.
     Map32(XStore<u32>),
+    /// PROBE: presence word (low half) and rank (high half) of 32 indexes side by side.
+    Pair(Vec<u64>),
+    /// PROBE: the cell's number plus 1 within its 128 indexes, and the cells before them.
+    Near(Vec<u8>, Vec<u32>),
 }
 
 impl XCellIndex {
@@ -370,7 +374,35 @@ impl XCellIndex {
         if !x_tbx_cell_map() {
             return Self::Rank(x_rank(pv));
         }
-        let map = Self::x_map(pv, kept, regions);
+        let map = match x_probe() {
+            1 => Self::Pair(
+                x_rank(pv)
+                    .iter()
+                    .zip(pv)
+                    .map(|(&r, &p)| u64::from(r) << 32 | u64::from(p))
+                    .collect(),
+            ),
+            2 => {
+                let mut near = vec![0u8; pv.len() << PV_ARRAY_BTS];
+                let mut first = Vec::with_capacity(pv.len().div_ceil(4));
+                let mut before = 0u32;
+                for (cells, words) in near.chunks_mut(128).zip(pv.chunks(4)) {
+                    first.push(before);
+                    let mut number = 0u8;
+                    for (w, &bits) in words.iter().enumerate() {
+                        let mut left = bits;
+                        while left != 0 {
+                            number += 1;
+                            cells[32 * w + left.trailing_zeros() as usize] = number;
+                            left &= left - 1;
+                        }
+                    }
+                    before += u32::from(number);
+                }
+                Self::Near(near, first)
+            }
+            _ => Self::x_map(pv, kept, regions),
+        };
         if crate::utils::xstats::on() {
             MAPS.fetch_add(1, Ordering::Relaxed);
             WIDE_MAPS.fetch_add(u64::from(matches!(map, Self::Map32(_))), Ordering::Relaxed);
@@ -405,6 +437,7 @@ impl XCellIndex {
             }
             Self::Map16(map) => usize::from(map[index]) - 1,
             Self::Map32(map) => map[index] as usize - 1,
+            _ => unimplemented!("probe"),
         }
     }
 }
@@ -705,10 +738,15 @@ pub(crate) fn x_scan_subject_map(
     // The forms, by the number's element (`N`), the index's (`I`) and the word size: an index has
     // 5 bits a letter.
     macro_rules! ranges {
-        ($index:ty, $word:literal, $map:expr) => {
-            x_map_ranges::<_, $index, $word>(
+        ($index:ty, $word:literal, $map:expr) => {{
+            let map = $map;
+            ranges!(x_map_ranges, $index, $word, XByMap(map.as_ptr()), map.len())
+        }};
+        ($ranges:ident, $index:ty, $word:literal, $find:expr, $len:expr) => {
+            $ranges::<_, $index, $word>(
                 lookup,
-                $map,
+                $find,
+                $len,
                 subject,
                 seq_ranges,
                 offset_pairs,
@@ -723,15 +761,122 @@ pub(crate) fn x_scan_subject_map(
         (XCellIndex::Map16(map), 3) => ranges!(u16, 3, map),
         (XCellIndex::Map16(map), 4) => ranges!(u32, 4, map),
         (XCellIndex::Map32(map), 4) => ranges!(u32, 4, map),
+        (XCellIndex::Near(near, first), word) => {
+            let (find, len) = (XByNear(near.as_ptr(), first.as_ptr()), near.len());
+            match word {
+                2 => ranges!(x_map_ranges, u16, 2, find, len),
+                3 => ranges!(x_map_ranges, u16, 3, find, len),
+                _ => ranges!(x_map_ranges, u32, 4, find, len),
+            }
+        }
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: the CPU has popcnt.
+        (XCellIndex::Pair(pairs), word) if x_popcnt() => unsafe {
+            let (find, len) = (XByPair(pairs.as_ptr()), pairs.len() * 32);
+            match word {
+                2 => ranges!(x_map_ranges_popcnt, u16, 2, find, len),
+                3 => ranges!(x_map_ranges_popcnt, u16, 3, find, len),
+                _ => ranges!(x_map_ranges_popcnt, u32, 4, find, len),
+            }
+        },
+        (XCellIndex::Pair(pairs), word) => {
+            let (find, len) = (XByPair(pairs.as_ptr()), pairs.len() * 32);
+            match word {
+                2 => ranges!(x_map_ranges, u16, 2, find, len),
+                3 => ranges!(x_map_ranges, u16, 3, find, len),
+                _ => ranges!(x_map_ranges, u32, 4, find, len),
+            }
+        }
         (_, word_length) => panic!("no cell map of this form at word size {word_length}"),
     }
 }
 
+fn x_probe() -> u32 {
+    static P: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *P.get_or_init(|| std::env::var("LOSAT_PROBE_CELLS").map_or(0, |v| v.parse().unwrap()))
+}
+
+/// PROBE: how a word's index gives its cell.
+trait XFind: Copy {
+    /// What the list keeps of the index, and whether the word has a cell.
+    unsafe fn x_look(self, index: u32) -> (u32, usize);
+    /// The cell's place, from what the list kept.
+    unsafe fn x_cell(self, kept: u32) -> usize;
+}
+#[derive(Clone, Copy)]
+struct XByMap<N>(*const N);
+impl<N: XCellNumber> XFind for XByMap<N> {
+    #[inline(always)]
+    unsafe fn x_look(self, index: u32) -> (u32, usize) {
+        let number: u32 = unsafe { *self.0.add(index as usize) }.into();
+        (number, usize::from(number != 0))
+    }
+    #[inline(always)]
+    unsafe fn x_cell(self, kept: u32) -> usize {
+        kept as usize - 1
+    }
+}
+#[derive(Clone, Copy)]
+struct XByNear(*const u8, *const u32);
+impl XFind for XByNear {
+    #[inline(always)]
+    unsafe fn x_look(self, index: u32) -> (u32, usize) {
+        let number = u32::from(unsafe { *self.0.add(index as usize) });
+        (index << 8 | number, usize::from(number != 0))
+    }
+    #[inline(always)]
+    unsafe fn x_cell(self, kept: u32) -> usize {
+        unsafe { *self.1.add((kept >> 15) as usize) as usize + (kept & 255) as usize - 1 }
+    }
+}
+#[derive(Clone, Copy)]
+struct XByPair(*const u64);
+impl XFind for XByPair {
+    #[inline(always)]
+    unsafe fn x_look(self, index: u32) -> (u32, usize) {
+        let pair = unsafe { *self.0.add((index >> 5) as usize) };
+        (index, (pair as u32 >> (index & 31)) as usize & 1)
+    }
+    #[inline(always)]
+    unsafe fn x_cell(self, kept: u32) -> usize {
+        let pair = unsafe { *self.0.add((kept >> 5) as usize) };
+        let below = pair as u32 & ((1u32 << (kept & 31)) - 1);
+        (pair >> 32) as usize + below.count_ones() as usize
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "popcnt")]
+unsafe fn x_map_ranges_popcnt<F: XFind, I: XWordIndex, const WORD: usize>(
+    lookup: &BlastAaLookupTable,
+    find: F,
+    words: usize,
+    subject: &[u8],
+    seq_ranges: &[(i32, i32)],
+    offset_pairs: &mut [BlastOffsetPair],
+    array_size: i32,
+    s_range: &mut [i32; 3],
+    base: u32,
+) -> i32 {
+    x_map_ranges::<F, I, WORD>(
+        lookup,
+        find,
+        words,
+        subject,
+        seq_ranges,
+        offset_pairs,
+        array_size,
+        s_range,
+        base,
+    )
+}
+
 /// The ranges of `x_scan_subject_map`, as `x_scan_subject_bf` walks them.
 #[inline(always)]
-fn x_map_ranges<N: XCellNumber, I: XWordIndex, const WORD: usize>(
+fn x_map_ranges<F: XFind, I: XWordIndex, const WORD: usize>(
     lookup: &BlastAaLookupTable,
-    map: &[N],
+    find: F,
+    words: usize,
     subject: &[u8],
     seq_ranges: &[(i32, i32)],
     offset_pairs: &mut [BlastOffsetPair],
@@ -747,9 +892,10 @@ fn x_map_ranges<N: XCellNumber, I: XWordIndex, const WORD: usize>(
     let mut totalhits: i32 = 0;
     while determine_scanning_offsets(seq_ranges, word_length, word_length, s_range) {
         let s_last = s_range[2];
-        totalhits += x_map_one_range::<N, I, WORD>(
+        totalhits += x_map_one_range::<F, I, WORD>(
             lookup,
-            map,
+            find,
+            words,
             subject,
             &mut offset_pairs[totalhits as usize..],
             array_size - totalhits,
@@ -820,10 +966,10 @@ impl<I: XWordIndex> XMapBlock<I> {
     /// # Safety
     /// `map` holds `1 << (5 * WORD)` numbers or more.
     #[inline(never)]
-    unsafe fn x_list<N: XCellNumber, const WORD: usize>(
+    unsafe fn x_list<F: XFind, const WORD: usize>(
         &mut self,
         letters: &[u8],
-        map: *const N,
+        find: F,
         first: u32,
     ) -> usize {
         let bits = X_LETTER_BITS * WORD as u32;
@@ -841,11 +987,11 @@ impl<I: XWordIndex> XMapBlock<I> {
         let mut position = u64::from(first) << 32;
         for index in index {
             // SAFETY: the index is below `1 << bits` (the caller's contract).
-            let number: u32 = unsafe { *map.add(index.x_low(bits)) }.into();
+            let (kept, hit) = unsafe { find.x_look(index.x_low(bits) as u32) };
             // SAFETY: `n` is at most the number of words before this one, which is below `X_BLOCK`
             // (`self.index[..words]` above).
-            unsafe { out.add(n).write(position | u64::from(number)) };
-            n += usize::from(number != 0);
+            unsafe { out.add(n).write(position | u64::from(kept)) };
+            n += hit;
             position = position.wrapping_add(1 << 32);
         }
         n
@@ -857,9 +1003,10 @@ impl<I: XWordIndex> XMapBlock<I> {
 /// `x_scan_one_range_bf` on a compacted table with its map. The same checks of the range and the
 /// table as `x_scan_one_range_bf`, once per call.
 #[inline(always)]
-fn x_map_one_range<N: XCellNumber, I: XWordIndex, const WORD: usize>(
+fn x_map_one_range<F: XFind, I: XWordIndex, const WORD: usize>(
     lookup: &BlastAaLookupTable,
-    map: &[N],
+    find: F,
+    words: usize,
     subject: &[u8],
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
@@ -879,13 +1026,12 @@ fn x_map_one_range<N: XCellNumber, I: XWordIndex, const WORD: usize>(
     assert!(
         lookup.word_length as usize == WORD
             && lookup.mask as usize == (1 << bits) - 1
-            && map.len() >= 1 << bits,
+            && words >= 1 << bits,
         "a cell map of {} numbers for the lookup mask {:#x}",
-        map.len(),
+        words,
         lookup.mask
     );
     let (s_first, s_last) = assert_scan_range_bounds(subject.len(), WORD, s_range);
-    let map = map.as_ptr();
     let cells = lookup.backbone.as_ptr();
     let overflow = lookup.overflow.as_ptr();
     let dest = offset_pairs.as_mut_ptr();
@@ -896,9 +1042,9 @@ fn x_map_one_range<N: XCellNumber, I: XWordIndex, const WORD: usize>(
         let block_last = s_last.min(block_first + X_BLOCK - 1);
         // SAFETY: `map` holds `1 << bits` numbers (asserted above).
         let n = unsafe {
-            block.x_list::<N, WORD>(
+            block.x_list::<F, WORD>(
                 &subject[block_first..block_last + WORD],
-                map,
+                find,
                 block_first as u32 + base,
             )
         };
@@ -906,7 +1052,7 @@ fn x_map_one_range<N: XCellNumber, I: XWordIndex, const WORD: usize>(
             // SAFETY: `x_list` wrote the first `n` candidates.
             let c = unsafe { c.assume_init() };
             let s_off = (c >> 32) as u32;
-            let at = (c & 0xffff_ffff) as usize - 1;
+            let at = unsafe { find.x_cell(c as u32) };
             debug_assert!(at < lookup.backbone.len() - X_COMPACT_END);
             // SAFETY: a candidate's number is not 0, and the map's numbers go to the number of
             // kept cells (`x_cell_numbers`), which the backbone holds (`x_compact`, and the

@@ -36,8 +36,9 @@ pub(super) struct Diagonals {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
-/// The cells of a diagonal table: NCBI's `DiagStruct` in four bytes (`LOSAT_X_TBNDIAGPACK`: last_hit
-/// in bits 0-30, flag in bit 31, `x_tbn_hitbf::XDiagCell`), or the eight of `(last_hit, flag)`.
+/// The cells of a diagonal table: NCBI's `DiagStruct` in four bytes (last_hit in bits 0-30, flag in
+/// bit 31, `x_tbn_hitbf::XDiagCell`) where the table's values fit them (`x_packs`), or the eight of
+/// `(last_hit, flag)`.
 #[derive(Debug, PartialEq)]
 pub(super) enum XDiagCells {
     Packed(Vec<u32>),
@@ -69,21 +70,11 @@ impl XDiagCells {
     }
 }
 
-// No NCBI counterpart: reads the LOSAT_X_TBNDIAGPACK variable once; it does not change any value
-// NCBI computes.
-/// EXPERIMENT (LOSAT_X_TBNDIAGPACK): a switch of the strict set (`utils/xswitch.rs`), on unless it
-/// is `0`: the diagonal tables of the two-hit word finder hold NCBI's four-byte `DiagStruct`
-/// (`XDiagCells::Packed`) where the table's values fit it (`x_packs`).
-fn x_tbn_diag_pack() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNDIAGPACK"))
-}
-
 /// No NCBI counterpart: the largest window of a packed table (`x_packs`), 2^28.
 const X_PACK_MAX_WINDOW: i32 = 1 << 28;
 
 // No NCBI counterpart: chooses the layout of a diagonal table; both hold the same values.
-/// Whether a table of `window` and `word_size` is packed (`LOSAT_X_TBNDIAGPACK`). Its values then
+/// Whether a table of `window` and `word_size` is packed (`XDiagCells::Packed`). Its values then
 /// fit 31 bits without a sign: `last_hit` starts at 0 and is set to `s + offset` or to
 /// `s_last_off - (wordsize - 1) + offset` (`XTwoHit::pairs`, `s <= s_last_off <=` the unit's
 /// length), with `offset` from `window` (at least `wordsize + 1`, `x_tbn_hitbf::fits`) to below
@@ -91,10 +82,10 @@ const X_PACK_MAX_WINDOW: i32 = 1 << 28;
 /// `MAX_DBSEQ_LEN` (5,000,000) residues long (`search_seed.rs`) and the window at most
 /// `X_PACK_MAX_WINDOW`: below 8.3 x 10^8 < 2^30, also inside the range of NCBI's signed
 /// `last_hit:31` (-2^30 to 2^30 - 1), so both tables hold NCBI's values. Bit 31 is free for the
-/// flag, and a flag-0 cell read as `i32` is its `last_hit` (`x_tbn_hitbf::x_hits_bf`). TBLASTN
+/// flag, and a flag-0 cell read as `i32` is its `last_hit` (`x_tbn_hitbf::x_hits_steps`). TBLASTN
 /// takes window 40 with word size 3 and 60 with 2 (`args.rs` `search_settings`), both packed.
 fn x_packs(window: i32, word_size: usize) -> bool {
-    x_tbn_diag_pack() && super::x_tbn_hitbf::fits(window, word_size) && window <= X_PACK_MAX_WINDOW
+    super::x_tbn_hitbf::fits(window, word_size) && window <= X_PACK_MAX_WINDOW
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65
@@ -864,9 +855,9 @@ impl<'a> XTwoHit<'a> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-552 (the tests of
     // `pairs`; tblastn/x_tbn_hitbf.rs module doc)
-    // `x_hits_bf` takes the too-far and overlap outcomes; the
+    // `x_hits_steps` takes the too-far and overlap outcomes; the
     // body of `pairs` runs on each hit it stops at (a flag-1 cell or a candidate), in order.
-    /// `pairs` with the too-far and overlap outcomes taken by `x_tbn_hitbf::x_hits_bf`; `pairs`
+    /// `pairs` with the too-far and overlap outcomes taken by `x_tbn_hitbf::x_hits_steps`; `pairs`
     /// itself when `x_tbn_hitbf::fits` does not hold. BLOSUM62's walks: the caller takes
     /// `x_pairs_bf_of` for a finder with another matrix's table (`x_ungap_matrix`).
     #[inline(never)]
@@ -1024,8 +1015,7 @@ impl<'a> XTwoHit<'a> {
     }
 
     /// `x_pairs_bf` on the table's `cells` (either layout, `x_tbn_hitbf::XDiagCell`) with the
-    /// walks `walks`; the loop `x_tbn_hitbf::x_hits_steps` unless `LOSAT_X_TBNHITSTEP=0` (read once
-    /// per call), else `x_tbn_hitbf::x_hits_bf`.
+    /// walks `walks`: the loop `x_tbn_hitbf::x_hits_steps`, and `pairs_on` for each hit it stops at.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn x_pairs_bf_on<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks>(
@@ -1038,46 +1028,10 @@ impl<'a> XTwoHit<'a> {
         pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
         hits: &mut Vec<InitHsp>,
     ) {
-        if super::x_tbn_hitbf::x_hit_steps() {
-            self.x_pairs_bf_with::<C, W, true>(
-                walks,
-                cells,
-                frame,
-                chunk_offset,
-                subject_sequence,
-                pairs,
-                hits,
-            )
-        } else {
-            self.x_pairs_bf_with::<C, W, false>(
-                walks,
-                cells,
-                frame,
-                chunk_offset,
-                subject_sequence,
-                pairs,
-                hits,
-            )
-        }
-    }
-
-    /// `x_pairs_bf_on` with the loop `x_tbn_hitbf::x_hits::<C, STEPS>`.
-    #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
-    fn x_pairs_bf_with<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks, const STEPS: bool>(
-        &self,
-        walks: W,
-        cells: &mut [C],
-        frame: i8,
-        chunk_offset: u32,
-        subject_sequence: &[u8],
-        pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
-        hits: &mut Vec<InitHsp>,
-    ) {
         let word_size = self.word_size as i32;
         let mut done = 0;
         while done < pairs.len() {
-            done += super::x_tbn_hitbf::x_hits::<C, STEPS>(
+            done += super::x_tbn_hitbf::x_hits_steps(
                 cells,
                 self.diagonals.offset,
                 self.window,

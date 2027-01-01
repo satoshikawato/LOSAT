@@ -150,6 +150,17 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   and over psiblast's and deltablast's queries and rounds, where an archive that was written drops it except in
   deltablast's PSSM rounds 2+, which omit messages and skip `ResetMessages`, keeping posts for a later archive or
   trailing error archive).
+- `kind ncbi` with a part ` | ncbi-pident` of covers (a counted row): `nident` is the only column of the alignment in
+  the row's table (outfmt 6, 7 or 10), and NCBI prints 0 for HSPs that its engine counted without their masked letters
+  or not at all (`docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md` and its fragments, `nident` as the only column of the
+  alignment). `<row_id>.out`, `.err` and the cells stay NCBI's run of the row. `<row_id>.pident.out` is NCBI's run of the
+  row with `pident` as one more, last column (of a row that is also `ncbi-own`: NCBI's run with the new ids);
+  the expectation of standard output is that file without the column, the
+  rest is the row's own. `check` fails the row where the two outputs differ in anything but `nident`, `frames` and
+  `sframe` of the rows in which NCBI's `nident` is 0, or not at all, and where `side_sha256` is not
+  `.pident.out=<SHA-256>` of that file. `freeze` makes both runs and writes the cell. With ` | ncbi-pident but lines
+  N[,N...]` those lines of standard output stay NCBI's: two Seq-ids meet there, and one of NCBI's two
+  runs counts another record's letters.
 - `kind ncbi` with `ncbi-copies: PATH [NAME=VALUE ...]` in covers (a copy row; up to a ` | ` or the end): the
   expectation is made from NCBI's run on the oracle query file PATH (relative to LOSAT/) in place of the row's query
   file. With unified P-values (`blastp -comp_based_stats 1u`, `2u`, `3u`) NCBI BLAST+ 2.17.0 adjusts a query's E-values
@@ -248,7 +259,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   them), and the `losat-gates` skill uses the same
   checkers.
 - `db_search_fixtures.py check --library` (`examples/library_command_line`, the library API): `library-skip` for the
-  rows of rpsblast and rpstblastn, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
+  rows of rpstblastn and deltablast, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
   `-in_pssm`, those with the alignment's master options and no `-in_msa`, those with `-export_search_strategy`, those
   with a standard-input query, and those with `cwd=` or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC): the API's contract
   (`LOSAT/src/api/mod.rs:78-86`) names what a call reads of its process, and these formatter settings are not among

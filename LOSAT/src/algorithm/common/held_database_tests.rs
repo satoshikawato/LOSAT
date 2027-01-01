@@ -148,3 +148,65 @@ fn a_failed_opening_is_kept_for_its_run_alone() {
     held.drop_failed_opening();
     assert_eq!(total(&mut held), 2488);
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2478-2511
+/// The list of a run is read for the search that opens the database; the later searches write the
+/// messages of that read again and read nothing, until another `-db` value is asked for.
+#[test]
+fn a_list_is_read_once_for_each_opening() {
+    let mut held = HeldDatabase::<TestDatabase>::default();
+    let mut reads = 0;
+    let mut list = |held: &mut HeldDatabase<TestDatabase>, name: &[u8]| {
+        let mut written = Vec::new();
+        let list = held
+            .list(Some(name), &mut written, None, |writes| {
+                reads += 1;
+                writes.cerr(b"a dropped token\n")?;
+                Ok(Some(DbList::Taxids(crate::seqdb::TaxidList::Positive(
+                    [9606].into(),
+                ))))
+            })
+            .unwrap();
+        assert_eq!(written, b"a dropped token\n");
+        (list.is_some(), reads)
+    };
+    assert_eq!(list(&mut held, RPT), (true, 1));
+    // A search that ended before it opened the database: the next reads the list again.
+    assert_eq!(list(&mut held, RPT), (true, 2));
+    assert_eq!(search(&mut held, RPT).0, Got::Opened);
+    for _ in 0..2 {
+        assert_eq!(list(&mut held, RPT), (false, 2));
+        assert_eq!(search(&mut held, RPT).0, Got::Held);
+    }
+    assert_eq!(list(&mut held, EDGE), (true, 3));
+    assert_eq!(search(&mut held, EDGE).0, Got::Opened);
+}
+
+// No NCBI counterpart: LOSAT's own guard.
+/// A search that was told that the held database has its list opens no database without it: neither
+/// one of another name, nor its own where the held one is gone.
+#[test]
+fn a_search_whose_list_is_in_the_held_database_opens_no_other() {
+    let read_again = |held: &mut HeldDatabase<TestDatabase>| {
+        held.list(Some(RPT), &mut std::io::sink(), None, |_| Ok(None))
+            .unwrap()
+    };
+    let refused = |held: &mut HeldDatabase<TestDatabase>, name: &[u8]| {
+        let opened = held.open(name, 0, &mut std::io::sink(), None, |_, _| {
+            panic!("the search opens a database without its list")
+        });
+        opened.err().expect("an error").to_string()
+    };
+    for (name, gone) in [(EDGE, false), (RPT, true)] {
+        let mut held = HeldDatabase::default();
+        read_again(&mut held);
+        search(&mut held, RPT);
+        read_again(&mut held);
+        // A search reads the held database and has not given it back.
+        let _read = gone.then(|| open(&mut held, RPT));
+        assert!(refused(&mut held, name).contains("internal error"));
+        // The next search starts anew.
+        read_again(&mut held);
+        assert_eq!(search(&mut held, RPT).0, Got::Opened);
+    }
+}

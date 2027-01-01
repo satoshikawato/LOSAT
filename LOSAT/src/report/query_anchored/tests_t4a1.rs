@@ -5,28 +5,17 @@
 use super::aln_vec::{AlnMap, MapBuffers};
 use super::{fill_loc_list, fill_row_loc_list, Denseg, LocRow, Mask, SeqKey, DENSEG_GAP, NO_ROW};
 use crate::core::subject_pos::WidePositions;
-
-/// A small xorshift generator: the cases are the same on every run.
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: u32) -> u32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % u64::from(n)) as u32
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// A random Dense-seg of two rows (no segment of two gaps, each row with a residue), its rows'
 /// strands, widths and first positions random, `base` positions in.
-fn random_denseg(rng: &mut Rng, base: u64) -> Denseg {
+fn random_denseg(rng: &mut Random, base: u64) -> Denseg {
     loop {
-        let num_segs = 1 + rng.below(6) as usize;
+        let num_segs = 1 + rng.below(6_usize);
         let mut lens = Vec::new();
         let mut present = Vec::new();
         for _ in 0..num_segs {
-            lens.push(1 + rng.below(5));
+            lens.push(1 + rng.below(5_u32));
             present.push(match rng.below(4) {
                 0 => [true, false],
                 1 => [false, true],
@@ -36,12 +25,12 @@ fn random_denseg(rng: &mut Rng, base: u64) -> Denseg {
         if !(0..2).all(|row| present.iter().any(|p| p[row])) {
             continue;
         }
-        let widths = [1 + 2 * rng.below(2), 1 + 2 * rng.below(2)];
+        let widths = [1 + 2 * rng.below(2_u32), 1 + 2 * rng.below(2_u32)];
         let plus = [rng.below(2) == 0, rng.below(2) == 0];
         let mut starts = vec![DENSEG_GAP; num_segs * 2];
         let mut wide = WidePositions::default();
         for row in 0..2 {
-            let first = rng.below(20);
+            let first = rng.below(20_u32);
             let total: u32 = (0..num_segs)
                 .filter(|&s| present[s][row])
                 .map(|s| lens[s] * widths[row])
@@ -79,8 +68,8 @@ fn random_denseg(rng: &mut Rng, base: u64) -> Denseg {
 
 /// Masks inside, outside and across the ends of the row `lo..=hi`, adjacent, of one position, at
 /// its first position (column 0 or the row's first residue), with frames, added to `masks`.
-fn random_masks(rng: &mut Rng, (lo, hi): (u64, u64), masks: &mut Vec<Mask>) {
-    // The rows are short: their lengths fit the generator's `u32`.
+fn random_masks(rng: &mut Random, (lo, hi): (u64, u64), masks: &mut Vec<Mask>) {
+    // The rows are short: their lengths fit `u32`.
     let mut below = |n: u64| rng.below(u32::try_from(n).unwrap());
     let lo = u32::try_from(lo).unwrap();
     for _ in 0..1 + below(4) {
@@ -111,7 +100,7 @@ fn row_letters(ds: &Denseg, row: usize) -> Vec<u8> {
 /// `fill_row_loc_list` of the rows of `cases` random HSPs (`random_denseg`, `base` positions in)
 /// with random masks that meet them, each against `fill_loc_list` over the HSP's map; the lists.
 fn row_loc_lists(seed: u64, base: u64, cases: u32) -> Vec<Vec<(i64, i64, i8)>> {
-    let mut rng = Rng(seed);
+    let mut rng = Random::xorshift(seed);
     let mut buffers = MapBuffers::default();
     // One buffer of gap runs and one list for every row, as a reused `HspMasks` keeps them.
     let (mut gaps, mut list) = ([Vec::new(), Vec::new()], Vec::new());
@@ -159,7 +148,7 @@ fn row_loc_list_matches_fill_loc_list() {
 /// The lists of `cases` random HSPs' pairs of rows whose Seq-ids match (`random_denseg`, `base`
 /// positions in), each against `fill_loc_list` over the HSP's map; the lists.
 fn pair_loc_lists(seed: u64, base: u64, cases: u32) -> Vec<Vec<(i64, i64, i8)>> {
-    let mut rng = Rng(seed);
+    let mut rng = Random::xorshift(seed);
     let mut buffers = MapBuffers::default();
     let (mut gaps, mut list) = ([Vec::new(), Vec::new()], Vec::new());
     let mut lists = Vec::new();
@@ -240,7 +229,7 @@ fn masks_miss_rows_past_u32_without_overflow() {
 // order with overlaps, nested masks and repeats; sorted by `index` they are in the list's order.
 #[test]
 fn mask_seek_keeps_the_full_scan() {
-    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for _ in 0..5_000 {
         let masks: Vec<(u32, u32)> = (0..rng.below(12))
             .map(|_| {

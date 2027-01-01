@@ -1,8 +1,8 @@
 //! The vector forms of the scan on presence bytes (`x_scan_byte.rs`, whose module text describes
 //! them): the candidate stage with its list by masks (LOSAT_X_LISTSTEP), the copy stage with its
 //! chain runs (LOSAT_X_CHAINRUN), and the copy on held pointers (LOSAT_X_COPYHOLD). One code for
-//! x86-64 (AVX2 and POPCNT) and little-endian aarch64 (NEON) over the lane operations of
-//! `x_scan_byte_lanes.rs`. `vector_detected` says whether the CPU has them.
+//! x86-64 (AVX2 and POPCNT), little-endian aarch64 (NEON) and wasm32 (simd128) over the lane
+//! operations of `x_scan_byte_lanes.rs`. `vector_detected` says whether the CPU has them.
 
 use super::*;
 use lanes::*;
@@ -205,6 +205,17 @@ pub(super) unsafe fn candidates_vector<T: XCand, const MASK: bool>(
     list(index, presence, cand, block_first)
 }
 
+// No NCBI counterpart: the size of a step's candidate list.
+/// The bits set in `mask`, a step's mask, for `x_list_neon` of `lookup::x_clut_scan`.
+///
+/// # Safety
+/// `mask` is below 256.
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+pub(crate) unsafe fn step_bits(mask: usize) -> usize {
+    bits_set(mask)
+}
+
 // No NCBI counterpart: how many words `list_mask` takes at a time; NCBI tests one word at a time.
 /// EXPERIMENT (LOSAT_X_LISTSTEP): the words a step of `list_mask` (the bits of a step's mask, the
 /// bytes of a row of `X_MASK_POS`; the block lister of `lookup::x_clut_scan` asserts it is 8).
@@ -212,13 +223,16 @@ pub(crate) const X_LIST_STEP: usize = 8;
 
 // No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
 /// `entry`, with how it was computed hidden from the compiler (an empty `asm!`), so that the add
-/// that made it stays an add and is not folded into the next store's address (module text).
+/// that made it stays an add and is not folded into the next store's address (module text). On
+/// wasm32, for which stable Rust has no `asm!`, `entry` as it is.
 #[inline(always)]
 // The block reads and writes no memory: the pointer only passes through a register (`nomem` holds).
 #[allow(clippy::pointers_in_nomem_asm_block)]
+#[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
 fn opaque_entry<P>(mut entry: *mut P) -> *mut P {
     // SAFETY: no instruction (an assembler comment that names the register): the register keeps
     // the pointer; no memory, stack or flags are touched.
+    #[cfg(not(target_arch = "wasm32"))]
     unsafe {
         std::arch::asm!(
             "/* {entry} */",
@@ -232,11 +246,14 @@ fn opaque_entry<P>(mut entry: *mut P) -> *mut P {
 // No NCBI counterpart: a code-generation hint (no instruction); it changes no value.
 /// `bits`, with how it was computed hidden from the compiler (an empty `asm!`, as
 /// `opaque_entry`), so that `list_mask`'s mask is made as two sums of four bytes (on x86-64
-/// three `lea` each) and one shift and add, not regrouped into eight shifted terms.
+/// three `lea` each) and one shift and add, not regrouped into eight shifted terms. On wasm32
+/// `bits` as it is.
 #[inline(always)]
+#[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
 fn opaque_bits(mut bits: usize) -> usize {
     // SAFETY: no instruction (an assembler comment that names the register); no memory, stack or
     // flags are touched.
+    #[cfg(not(target_arch = "wasm32"))]
     unsafe {
         std::arch::asm!(
             "/* {bits} */",

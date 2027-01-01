@@ -13,3 +13,12 @@ export function headingTitle(heading: string): string {
   const title = end < 0 ? heading : heading.slice(0, end);
   return title.replace(/^>\s?/, '');
 }
+
+/**
+ * The title of a subject heading on one line, as the record has it: without the line ends of NCBI's wrapping, each after
+ * a white space of the title (`s_WrapOutputLine`, showalign.cpp:336-359), and with a space between two definition lines
+ * (the second of which begins with one).
+ */
+export function headingLine(heading: string): string {
+  return headingTitle(heading).replace(/([ \t\v\f\r]?)\n(?=([ \t\v\f\r]?))/g, (_, before: string, after: string) => before || (after === '' ? ' ' : ''));
+}

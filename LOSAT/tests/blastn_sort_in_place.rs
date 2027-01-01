@@ -19,46 +19,13 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{unique_dir, worker_log_if_unset, TempPath};
+use crate::support::nucl::genome;
+use crate::support::{fasta, losat, makeblastdb, scratch, write_fasta, LosatCommand};
 
 const OFF: (&str, &str) = ("LOSAT_X_BNSORTINPLACE", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const LINE: &str = "[X_STATS] BNSORTINPLACE ";
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The letters of the one record of the FASTA fixture `name`.
-fn genome(name: &str) -> Vec<u8> {
-    let text = std::fs::read(fixture(name)).expect("read FASTA");
-    text.split(|&byte| byte == b'\n')
-        .skip(1)
-        .flat_map(|line| {
-            line.iter()
-                .copied()
-                .filter(|byte| !byte.is_ascii_whitespace())
-        })
-        .collect()
-}
-
-/// Writes `records` (title, letters) as FASTA to `path`.
-fn write_fasta(path: &Path, records: &[(String, &[u8])]) {
-    let mut text = Vec::new();
-    for (title, letters) in records {
-        text.extend(format!(">{title}\n").bytes());
-        for line in letters.chunks(70) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(path, text).expect("write FASTA");
-}
 
 /// Pieces of Sakai of `len` letters from `starts`.
 fn sakai_pieces(path: &Path, starts: &[usize], len: usize) {
@@ -67,15 +34,12 @@ fn sakai_pieces(path: &Path, starts: &[usize], len: usize) {
         .iter()
         .map(|&start| (format!("sakai_{start}"), &sakai[start..start + len]))
         .collect();
-    write_fasta(path, &records);
+    write_fasta(path.to_path_buf(), &records, 70);
 }
 
 /// One megablast search with `-word_size 11` and `-outfmt 6` of `queries` against `subject`
-/// (`-db` or `-subject` and its path) with `extra` arguments, with `vars` as its only `LOSAT_*`
-/// variables (and no `BATCH_SIZE` / `CHUNK_SIZE`). `LOSAT_BLASTX_WORKER_LOG` stays: a binary built
-/// with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file
-/// name as soon as a search has more than one thread, and it selects nothing; without the caller's
-/// value a file of the test is named. Returns the report and the standard error.
+/// (`-db` or `-subject` and its path) with `extra` arguments and `vars`. Returns the report and
+/// the standard error.
 fn megablast(
     queries: &Path,
     subject: (&str, &Path),
@@ -83,35 +47,18 @@ fn megablast(
     threads: u32,
     vars: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let _log = worker_log_if_unset(&mut command, "blastn_sort_in_place_worker");
-    let output = command
+    let run = losat()
         .arg("blastn")
         .args(["-task", "megablast", "-word_size", "11"])
-        .arg("-query")
-        .arg(queries)
+        .query(queries)
         .arg(subject.0)
         .arg(subject.1)
         .args(extra)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{extra:?} {vars:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(vars)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// A number of a line of `stderr` that starts with `line_start`, or `None` without that line.
@@ -160,22 +107,9 @@ fn check(queries: &Path, subject: (&str, &Path), extra: &[&str]) -> String {
 }
 
 /// A nucleotide database of EDL933 made with `losat makeblastdb` in `dir`; returns its name.
-fn edl933_database(dir: &TempPath) -> PathBuf {
+fn edl933_database(dir: &Path) -> PathBuf {
     let name = dir.join("edl933");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("EDL933.fna"))
-        .args(["-dbtype", "nucl"])
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    makeblastdb(&fasta("EDL933.fna"), "nucl", &name, &[]);
     name
 }
 
@@ -186,7 +120,7 @@ fn edl933_database(dir: &TempPath) -> PathBuf {
 // in place by default, and the reports, gapped and `-ungapped`, are those of the stable sort.
 #[test]
 fn megablast_against_a_database_over_5_mbp_reports_the_same_with_the_in_place_sort() {
-    let dir = unique_dir("blastn-sort-in-place-db");
+    let dir = scratch("blastn-sort-in-place-db");
     let db = edl933_database(&dir);
     let queries = dir.join("queries.fna");
     sakai_pieces(
@@ -206,10 +140,13 @@ fn megablast_against_a_database_over_5_mbp_reports_the_same_with_the_in_place_so
 // report is the stable sort's.
 #[test]
 fn megablast_per_query_groups_report_the_same_with_the_in_place_sort() {
-    let dir = unique_dir("blastn-sort-in-place-qgroup");
-    let subject = dir.join("edl933_1m.fna");
+    let dir = scratch("blastn-sort-in-place-qgroup");
     let edl933 = genome("EDL933.fna");
-    write_fasta(&subject, &[("edl933_1m".into(), &edl933[..1_000_000])]);
+    let subject = write_fasta(
+        dir.join("edl933_1m.fna"),
+        &[("edl933_1m", &edl933[..1_000_000])],
+        70,
+    );
     let queries = dir.join("queries.fna");
     let starts: Vec<usize> = (0..12).map(|k| 10_000 + k * 75_000).collect();
     sakai_pieces(&queries, &starts, 8_000);

@@ -473,6 +473,7 @@ impl TblastxDatabase {
         mask: Option<&crate::blastinput::db_mask::ResolvedMask>,
     ) -> Result<XDbStream<'_>> {
         Ok(XDbStream::new(&self.db, threads, self.program)?
+            .x_mapped_reads()
             .with_mask(crate::algorithm::common::db_mask_search::SearchMask::of(
                 mask,
             ))

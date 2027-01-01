@@ -4,20 +4,7 @@ use crate::algorithm::tblastx::lookup::compressed::try_build_blosum62_compressed
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_try_build_flat_compressed_lookup, XFlatBuild, X_BLASTP,
 };
-
-// A small deterministic generator (xorshift64).
-struct XorShift(u64);
-
-impl XorShift {
-    fn below(&mut self, n: usize) -> usize {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        (x % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 // NCBISTDAA letters inside the 15-letter compressed alphabet and outside it (NULLB, X, U, *, O).
 const LETTERS: [u8; 23] = [
@@ -57,7 +44,7 @@ fn stand_in(
 // and the chooser between them (`x_scan_flat_fseed`).
 #[test]
 fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
-    let mut rng = XorShift(0x510e_527f_ade6_82d1);
+    let mut rng = Random::xorshift(0x510e_527f_ade6_82d1);
     for (threshold, letters) in [
         (1100, &[1u8, 11, 17, 10][..]),
         (900, &[1u8, 11, 17][..]),
@@ -85,7 +72,7 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
         let mut subjects = Vec::new();
         for outside_one_in in [0usize, 50, 6, 2] {
             for _ in 0..6 {
-                let length = 1 + rng.below(300);
+                let length = 1 + rng.below(300_usize);
                 let mut subject: Vec<u8> = (0..length)
                     .map(|_| {
                         if outside_one_in != 0 && rng.below(outside_one_in) == 0 {
@@ -266,7 +253,7 @@ fn the_flat_loop_is_the_fused_loop_on_the_reference_table() {
 // of the branch-free test.
 #[test]
 fn the_lean_loop_copies_the_last_cell_of_the_hits() {
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let mut query = Vec::new();
     let mut locations = Vec::new();
     for length in [400usize, 300] {
@@ -370,7 +357,7 @@ fn the_lean_loop_copies_the_last_cell_of_the_hits() {
 // it).
 #[test]
 fn the_lean_loop_is_the_branch_free_test_loop() {
-    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let mut rng = Random::xorshift(0x3c6e_f372_fe94_f82b);
     for (threshold, letters) in [(1100, &LETTERS[..]), (900, &[1u8, 11, 17, 10, 5][..])] {
         let mut query = Vec::new();
         let mut locations = Vec::new();
@@ -496,7 +483,7 @@ fn the_lean_loop_is_the_branch_free_test_loop() {
 // and at the first diagonal offset where it does not (`x_scan_flat_bf` itself).
 #[test]
 fn the_fused_loop_takes_either_loop_with_the_same_outcomes() {
-    let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
+    let mut rng = Random::xorshift(0x9b05_688c_2b3e_6c1f);
     let mut query = Vec::new();
     let mut locations = Vec::new();
     for length in [700usize, 500, 800] {

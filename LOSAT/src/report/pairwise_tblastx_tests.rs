@@ -1,5 +1,6 @@
 use super::*;
 use crate::report::x_pairwise_par::AlignmentDisplay;
+use crate::utils::random_tests::Random;
 
 // No sort splits a hit in these tables: each subject's hit has the subject's own key.
 fn keys(subjects: &[u32]) -> Vec<HitKey> {
@@ -57,23 +58,17 @@ fn the_shortest_decimal_gives_the_exact_g_of_a_double() {
         [f64::from_bits(bits - 1), value, f64::from_bits(bits + 1)]
     };
     let mut decided = 0;
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for _ in 0..50_000 {
-        let value = f64::from_bits(next());
+        let value = f64::from_bits(random.next());
         if value.is_finite() && value != 0.0 {
             check(value, &mut decided);
         }
     }
     for _ in 0..50_000 {
-        let digits = 1 + (next() % 17) as usize;
-        let mantissa = next() % 10u64.pow(digits as u32);
-        let exponent = (next() % 60) as i32 - 30;
+        let digits = 1 + random.below(17_usize);
+        let mantissa = random.below(10u64.pow(digits as u32));
+        let exponent = random.below(60) - 30;
         let value: f64 = format!("{mantissa}e{exponent}").parse().unwrap();
         if value != 0.0 {
             for value in neighbours(value) {

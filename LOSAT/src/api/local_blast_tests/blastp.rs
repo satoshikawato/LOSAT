@@ -2,6 +2,7 @@
 //! command line writes. The tests that compare the entry's reports with the `losat` binary go
 //! through `losat::api` (`LOSAT/tests/run_local_blastp.rs`, `LOSAT/tests/blastp_row_windows.rs`).
 
+use crate::utils::random_tests::Random;
 use std::path::{Path, PathBuf};
 
 use super::support::{
@@ -3873,15 +3874,7 @@ fn a_hit_with_a_querys_generated_id_is_itself_in_every_format() {
 /// seeds give sequences that no search of `-evalue 1e-10` aligns.
 pub(super) fn drawn_protein(seed: u64, length: usize) -> Vec<u8> {
     const AMINO_ACIDS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
-    let mut state = seed;
-    (0..length)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            AMINO_ACIDS[(state >> 33) as usize % AMINO_ACIDS.len()]
-        })
-        .collect()
+    Random::lcg(seed).picks(AMINO_ACIDS, length)
 }
 
 // Database sequences with the ids of the queries of both batches (`lcl|qa`, `gi|77`, and `gi|91|lcl|qx`,

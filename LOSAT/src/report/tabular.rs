@@ -389,8 +389,10 @@ pub enum SubjectFetch {
     Never,
     /// Every row.
     Every,
-    /// The rows whose HSP has identities (the engine's, the Seq-align's `num_ident`): `nident`
-    /// is the only field that enters the alignment block.
+    /// The rows whose HSP has identities by the engine's count (the Seq-align's `num_ident`):
+    /// `nident` is the only field that enters NCBI's alignment block. This tells only where NCBI
+    /// loads the subject (its messages and the ends of the run at a load that throws); the row
+    /// prints its count either way ([`TabularSpec::shows_counts`]).
     WithIdentities,
 }
 
@@ -730,9 +732,10 @@ impl TabularSpec {
 
     /// Whether NCBI's formatter opens its alignment block for a row whose Seq-align counts
     /// `num_ident` identities (the engine's count): one of its fields, or `nident` with
-    /// identities. Only the block counts the identities on the aligned sequences and sets the
-    /// frames (`SetCounts`); outside it `nident`, `frames` and `sframe` keep the 0 of
-    /// `x_ResetFields`.
+    /// identities. The block reads the sequences, so this tells which rows meet a load or a read
+    /// that throws. LOSAT's row shows its counts whatever the engine's count is
+    /// ([`TabularSpec::shows_counts`]), but those of another record's letters
+    /// ([`TabularSpec::keeps_engine_count`]).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
     /// Inline, and the count by reference so that it is read only where the condition reaches it:
@@ -758,6 +761,38 @@ impl TabularSpec {
             Btop,
             SubjectStrand,
         ]) || (self.has(NumIdentical) && *num_ident > 0)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,1002-1007,1084-1085
+    /// Whether the rows show their alignment's counts and frames (`SetCounts`): one of the
+    /// fields of the alignment block, `nident` among them; without one `frames` and `sframe` keep
+    /// the 0 of `x_ResetFields`. NCBI opens the block for `nident` alone only where the
+    /// Seq-align's `num_ident` is above 0 ([`TabularSpec::opens_counts`]), and that count leaves
+    /// out masked letters and is 0 for the HSPs that the engine did not count (PHI-BLAST's,
+    /// RPS-BLAST's raw lists): it prints 0 for an HSP whose identities `pident` in the same table
+    /// shows. LOSAT prints the count (`PD-LOSAT-NCBI-DEFECTS`, `nident`
+    /// as the only column of the alignment), but not one of another record's letters
+    /// ([`TabularSpec::keeps_engine_count`]).
+    #[inline]
+    pub fn shows_counts(&self) -> bool {
+        self.opens_counts(&1)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+    /// Whether the row of an HSP with the engine's count `engine_ident` keeps that count and the
+    /// frames 0, as NCBI prints them ([`TabularHsp::closed`]): `nident` alone with a count of 0,
+    /// where the count that LOSAT would show is not the hit's own but another record's, which the
+    /// reports show in its subject's place (`other_record`: a holder or a found query, where
+    /// Seq-ids meet; the BLASTP family asks whether the count changed, the translated programs
+    /// whose letters are read). Any other row shows its counts
+    /// ([`TabularSpec::shows_counts`]).
+    #[inline]
+    pub(crate) fn keeps_engine_count(
+        &self,
+        engine_ident: usize,
+        other_record: impl FnOnce() -> bool,
+    ) -> bool {
+        engine_ident == 0 && !self.opens_counts(&0) && self.shows_counts() && other_record()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-980
@@ -2301,6 +2336,9 @@ pub struct TabularHsp<'a> {
     pub gaps: usize,
     /// The engine's identities (counted again from `rows` when they are given).
     pub num_ident: usize,
+    /// The engine's count of the identities (the Seq-align's `num_ident`), by which NCBI reads the
+    /// subject's sequence for `nident` alone (`TabularSpec::opens_counts`): no value of the row.
+    pub engine_ident: usize,
     /// `qframe` and `sframe` as NCBI shows them.
     pub q_frame: i32,
     pub s_frame: i32,
@@ -2324,6 +2362,21 @@ pub struct TabularHsp<'a> {
     pub ops: &'a [GapEditOp],
     /// `qcovhsp` (the integer of NCBI's `hsp_percent_coverage`).
     pub qcovhsp: i32,
+}
+
+impl TabularHsp<'_> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+    /// The row where NCBI's alignment block stays closed ([`TabularSpec::keeps_engine_count`]):
+    /// the engine's count, the frames 0 of `x_ResetFields`, no rows read.
+    pub(crate) fn closed(self) -> Self {
+        Self {
+            num_ident: self.engine_ident,
+            q_frame: 0,
+            s_frame: 0,
+            rows: None,
+            ..self
+        }
+    }
 }
 
 impl TabularHsp<'_> {
@@ -2727,7 +2780,7 @@ impl<'a> TabularWriter<'a> {
                     self.program == crate::blastinput::app::Program::Blastn,
                     self.translated,
                     hsp.s_frame < 0,
-                    hsp.num_ident,
+                    hsp.engine_ident,
                     query.caught,
                 ) {
                     return Some(RowStop {
@@ -2978,21 +3031,13 @@ impl<'a> TabularWriter<'a> {
         // of letters is scored only by the matrix of a writer whose report prints the positives
         // (`new`).
         let (num_ident, positives) = match hsp.rows {
-            Some((qrow, srow)) => {
-                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
-                if !has_any_end_gaps(hsp.ops) {
-                    count_row_ident_and_positives(qrow, srow, self.matrix)
-                } else {
-                    count_row_ident_and_positives_end_gaps(qrow, srow, hsp.ops, self.matrix)
-                }
-            }
+            Some((qrow, srow)) => row_counts(qrow, srow, hsp.ops, self.matrix),
             None => (hsp.num_ident, hsp.num_ident),
         };
         let spec = self.spec;
-        // Only NCBI's alignment block (`TabularSpec::opens_counts`) sets the frames (`SetCounts`);
-        // without one of its fields `frames` and `sframe` keep the 0 of `x_ResetFields`.
-        let counts_set = spec.opens_counts(&hsp.num_ident);
+        // Only a field of NCBI's alignment block (`TabularSpec::shows_counts`) sets the frames
+        // (`SetCounts`); without one `frames` and `sframe` keep the 0 of `x_ResetFields`.
+        let counts_set = spec.shows_counts();
         let frames = |hsp: &TabularHsp<'_>| {
             if counts_set {
                 (hsp.q_frame, hsp.s_frame)
@@ -3419,6 +3464,33 @@ fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
         b' '
     } else {
         letter
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:238
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3552-3556
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1017-1020
+/// The matrix of the tables that rpsblast's and rpstblastn's formatter writes: none, as their
+/// options carry no matrix name (the `.aux` matrix goes to the search's options only), so the
+/// tables count the identities as the positives.
+pub(crate) const RPS_FORMATTER_MATRIX: Option<ScoringMatrix> = None;
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// The identities (`nident`) and the positives (`positive`) of the rendered rows `qrow` and `srow`
+/// of the edit script `ops`, as a row of a field list counts them with the formatter's `matrix`.
+/// Inline in the row's writer (no NCBI counterpart: code placement only).
+#[inline(always)]
+pub(crate) fn row_counts(
+    qrow: &[u8],
+    srow: &[u8],
+    ops: &[GapEditOp],
+    matrix: Option<ScoringMatrix>,
+) -> (usize, usize) {
+    if !has_any_end_gaps(ops) {
+        count_row_ident_and_positives(qrow, srow, matrix)
+    } else {
+        count_row_ident_and_positives_end_gaps(qrow, srow, ops, matrix)
     }
 }
 

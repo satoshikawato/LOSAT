@@ -1,0 +1,3 @@
+Warning: [deltablast] Examining 5 or more matches is recommended
+Warning: [deltablast] Query_1 qo serpin with O: One or more O characters replaced by X for alignment score calculations at positions 30, 120, 250 
+Warning: [deltablast] Query_2 qpk kinase with O: One or more O characters replaced by X for alignment score calculations at positions 12, 140 

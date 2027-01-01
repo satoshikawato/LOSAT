@@ -5,31 +5,13 @@ use super::super::{
 #[cfg(target_arch = "x86_64")]
 use super::super::{x_greedy_row_avx2, x_greedy_row_cpu};
 use super::*;
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-    fn pick<T: Copy>(&mut self, values: &[T]) -> T {
-        values[self.below(values.len() as u64) as usize]
-    }
-    fn range(&mut self, low: i32, high: i32) -> i32 {
-        low + self.below((high - low + 1) as u64) as i32
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// A pair of related sequences of `len` template bases (identity, substitutions, indels,
 /// ambiguity bytes in either, sometimes fence bytes in `seq2`), reversed for `reverse` (the
 /// left extension reads `seq[len - 1 - i]`), with matching bases and fence bytes after the
 /// lengths that a read past the end would turn into a different result.
-fn related(rng: &mut Rng, len: usize, reverse: bool) -> (Vec<u8>, i32, Vec<u8>, i32) {
+fn related(rng: &mut Random, len: usize, reverse: bool) -> (Vec<u8>, i32, Vec<u8>, i32) {
     let identity = rng.pick(&[1000u64, 1000, 995, 980, 950, 900, 800, 700, 600]);
     let indel_share = rng.pick(&[0u64, 0, 100, 300, 600]); // of the differences, per mille
     let ambiguity1 = rng.pick(&[0u64, 0, 0, 5, 30]); // per mille
@@ -102,7 +84,7 @@ struct Row {
 /// and up to about 300, offsets of distance `d - 1` from rows that rise along the band and
 /// from noise (`INVALID_OFFSET`, -1, past the ends), the X-drop bound from always passing to
 /// dropping most diagonals, the fence hit on entry, a seed run from 0 to above eight.
-fn row(rng: &mut Rng) -> Row {
+fn row(rng: &mut Random) -> Row {
     let reverse = rng.below(2) == 1;
     let len = match rng.below(6) {
         0 => rng.below(12),
@@ -116,20 +98,20 @@ fn row(rng: &mut Rng) -> Row {
         _ => 250 + rng.below(350),
     } as usize;
     // seq1_index = seq2_index + first + cell
-    let first = rng.range(-(band_len as i32) - 10, 20);
-    let tmp_diag_lower = rng.range(-30, 30);
+    let first = rng.between(-(band_len as i32) - 10, 20);
+    let tmp_diag_lower = rng.between(-30, 30);
     let diag_origin = tmp_diag_lower - first;
     let noise = rng.pick(&[0u64, 0, 20, 100, 400]); // per mille of the cells
-    let base = rng.range(-3, len2.max(1));
+    let base = rng.between(-3, len2.max(1));
     let mut previous: Vec<i32> = (0..band_len + 2)
         .map(|j| {
             if rng.below(1000) < noise {
-                let any = rng.range(-2, len2 + 3);
+                let any = rng.between(-2, len2 + 3);
                 return rng.pick(&[INVALID_OFFSET, -1, len2, len2 + 1, any]);
             }
             // near the main diagonal of the band the rows reach furthest
             let o = first + j as i32 - 1;
-            (base - o.abs() / rng.pick(&[1, 2, 4]) + rng.range(-2, 2)).max(INVALID_OFFSET)
+            (base - o.abs() / rng.pick(&[1, 2, 4]) + rng.between(-2, 2)).max(INVALID_OFFSET)
         })
         .collect();
     // The reference loop never takes a diagonal with seq1_index < 0 (its slide would index
@@ -154,28 +136,28 @@ fn row(rng: &mut Rng) -> Row {
     }
     let xdrop_score = match rng.below(4) {
         0 => i32::MIN / 4,
-        1 => rng.range(-20, 20),
-        _ => rng.range(0, 2 * (len1 + len2) + 10),
+        1 => rng.between(-20, 20),
+        _ => rng.between(0, 2 * (len1 + len2) + 10),
     };
     let diag_lower = match rng.below(4) {
         0 | 1 => tmp_diag_lower,
-        2 => tmp_diag_lower + rng.range(0, 3),
-        _ => rng.range(tmp_diag_lower - 5, tmp_diag_lower + band_len as i32 + 5),
+        2 => tmp_diag_lower + rng.between(0, 3),
+        _ => rng.between(tmp_diag_lower - 5, tmp_diag_lower + band_len as i32 + 5),
     };
     let st = XGreedyRowState {
         diag_lower,
         diag_upper: tmp_diag_lower + band_len as i32 - 1,
         end1_reached: rng.below(4) == 0,
         end2_reached: rng.below(4) == 0,
-        curr_extent: rng.range(-5, len1 + len2 + 5),
-        curr_seq2_index: rng.range(-3, len2),
-        curr_diag: rng.range(-3, 3),
+        curr_extent: rng.between(-5, len1 + len2 + 5),
+        curr_seq2_index: rng.between(-3, len2),
+        curr_diag: rng.between(-3, 3),
         longest_match_run: rng.pick(&[0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 20, 1000]),
-        seed_start_q: rng.range(-1, len1),
-        seed_start_s: rng.range(-1, len2),
+        seed_start_q: rng.between(-1, len1),
+        seed_start_s: rng.between(-1, len2),
         fence_hit: rng.below(20) == 0,
     };
-    let current = (0..band_len).map(|_| rng.range(-9, 999)).collect();
+    let current = (0..band_len).map(|_| rng.between(-9, 999)).collect();
     Row {
         reverse,
         seq1,
@@ -241,7 +223,7 @@ fn x_greedy_row_fused_matches_three_passes_on_random_rows() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(20_000);
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     // slide length read off, longer than the run, fence byte, outside a sequence
     let mut cells = [0usize; 4];
     let (mut blocks, mut short, mut gated, mut stopped) = (0, 0, 0, 0);
@@ -417,7 +399,7 @@ fn x_greedy_row_fused_matches_three_passes_on_alignments() {
         .ok()
         .and_then(|v| v.parse().ok())
         .map_or(300, |n: usize| (n / 10).max(1));
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let (mut calls, mut converged, mut stopped, mut fences, mut long) = (0, 0, 0, 0, 0);
     for history in 0..histories {
         let mut three = GreedyNonAffineMem::new();
@@ -435,7 +417,7 @@ fn x_greedy_row_fused_matches_three_passes_on_alignments() {
                 rng.pick(&[(2, 4), (2, 4), (2, 4), (2, 6), (2, 2), (4, 6), (6, 8)]);
             let xdrop = rng.pick(&[0, 1, 5, 13, 20, 26, 27, 40, 54, 100, 300]);
             let max_dist = match rng.below(3) {
-                0 => 1 + rng.below(12) as i32,
+                0 => 1 + rng.below(12),
                 _ => 1000.min(len2 / 2 + 1),
             };
             let traceback = rng.below(6) != 0;
@@ -483,16 +465,16 @@ fn x_greedy_row_fused_matches_three_passes_on_alignments() {
 /// from the same inputs; with the sentry `x_greedy_cell_slow` stops at the fence.
 #[test]
 fn past_seq1_end_branch_equals_x_greedy_cell_slow() {
-    let mut rng = Rng(0x005E_ED0F_E1D5_u64);
+    let mut rng = Random::xorshift(0x005E_ED0F_E1D5_u64);
     let (mut inline, mut fenced) = (0usize, 0usize);
     for _ in 0..4000 {
-        let len1 = rng.range(8, 48);
-        let len2 = rng.range(8, 48);
+        let len1 = rng.between(8, 48);
+        let len2 = rng.between(8, 48);
         let seq1: Vec<u8> = (0..len1).map(|_| rng.below(4) as u8).collect();
         let mut seq2: Vec<u8> = (0..len2).map(|_| rng.below(4) as u8).collect();
         let reverse = rng.below(2) == 0;
-        let seq2_index = rng.range(0, len2 - 1);
-        let seq1_index = rng.range(len1 + 1, len1 + 5);
+        let seq2_index = rng.between(0, len2 - 1);
+        let seq1_index = rng.between(len1 + 1, len1 + 5);
         let sentry = rng.below(2) == 0;
         let at = if reverse {
             len2 - 1 - seq2_index
@@ -502,12 +484,12 @@ fn past_seq1_end_branch_equals_x_greedy_cell_slow() {
         if sentry {
             seq2[at] = FENCE_SENTRY;
         }
-        let curr_extent = rng.range(-5, len1 + len2 + 10);
-        let longest_match_run = rng.range(0, 5);
-        let cell = rng.range(0, 7) as usize;
-        let k = rng.range(-20, 20);
-        let (seed_q, seed_s) = (rng.range(-1, len1), rng.range(-1, len2));
-        let (diag_lower, best_cell, end1_cell) = (rng.range(-9, 9), rng.below(8) as usize, 3);
+        let curr_extent = rng.between(-5, len1 + len2 + 10);
+        let longest_match_run = rng.between(0, 5);
+        let cell = rng.between(0, 7) as usize;
+        let k = rng.between(-20, 20);
+        let (seed_q, seed_s) = (rng.between(-1, len1), rng.between(-1, len2));
+        let (diag_lower, best_cell, end1_cell) = (rng.between(-9, 9), rng.below(8) as usize, 3);
         let (end1, end2) = (rng.below(2) == 0, rng.below(2) == 0);
         let make = || XGreedyRowCold {
             diag_lower,

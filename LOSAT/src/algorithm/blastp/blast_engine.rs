@@ -3256,11 +3256,12 @@ pub(crate) fn set_row_masks(
     let stop = crate::utils::stop::Stop::of(&signal);
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for (row, hit) in hits.iter_mut().enumerate() {
-        if row % crate::utils::stop::LOOK_ROWS == 0 {
-            if stop.asked() {
-                return;
-            }
-            #[cfg(test)]
+        let look = row % crate::utils::stop::LOOK_ROWS == 0;
+        if look && stop.asked() {
+            return;
+        }
+        #[cfg(test)]
+        if look {
             stop.note("masked rows");
         }
         if html_masks.is_some() {

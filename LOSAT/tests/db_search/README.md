@@ -1440,8 +1440,8 @@ Review 2 (`ids/psr_gz.faa`: `gb|SSS00001.1|` identical to the query, `gb|AAA0000
 and `gb|NNN00001.1|`, queries `ids/psr_qp.fna` and `ids/psr_qm.fna`): `db.id.psr.last.k2.*` is `psr_k` with
 `-inclusion_ethresh 1e-135 -max_target_seqs 2` (outfmt 6 and 0, the last row of the PSSM's multiple alignment) and
 `db.id.psr.gz.r2m2.6` the same search of `psr_gz`. A giim id is refused wherever a report reads its sequence, but
-for TBLASTX, which writes the hit as itself (`db.id.psr.gim.tbx6s`, `tbx0`: NCBI's bytes with `bbm|456` in the place of
-`gim|456`, put back). The rows
+for TBLASTX and TBLASTN, which write the hit as itself (`db.id.psr.gim.tbx6s`, `tbx0`, and `tn6s`, `tn0` with the query
+`ids/psr_qg.faa`, a part of `gim|456` in frame 3: NCBI's bytes with `bbm|456` in the place of `gim|456`, put back). The rows
 `db.id.psr.gim.bp6q`, `bnm6q` and `tbx6q` (`qseqid`, which reads nothing of the subject; the blastn row has NCBI's
 `Error pre-fetching sequence data` warning in its `.err`) are NCBI's bytes, and `db.id.psr.gim.bp6.reject`,
 `bnm6.reject` and `ni.reject` (psiblast with three rounds; `sseqid`, where NCBI writes `Unknown`) are LOSAT's refusals.

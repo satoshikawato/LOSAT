@@ -34,6 +34,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
+
 REPO = Path(__file__).resolve().parents[2]
 
 # No NCBI counterpart: the ledger of the explicit fused multiply-adds, keyed by file and the
@@ -103,49 +106,20 @@ SYMBOL_RE = re.compile(r"^([0-9a-f]+)\s.*\sF\s.*\s(?:\.hidden\s+)?fma$")
 RELATIVE_RE = re.compile(r"^([0-9a-f]+)\s+R_X86_64_RELATIVE\s+\*ABS\*\+0x([0-9a-f]+)$")
 
 
-RAW_STRING_RE = re.compile(r'(?<![A-Za-z0-9_])b?r(#*)"')
-
-
-def blank(text: str) -> str:
-    return "".join("\n" if ch == "\n" else " " for ch in text)
-
-
 def strip_comments(text: str) -> str:
-    """Blank out `//` and `/* */` comments and the bodies of strings, keeping line breaks."""
-    out = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        raw = RAW_STRING_RE.match(text, i) if c in "br" else None
-        if raw:
-            close = '"' + raw.group(1)
-            j = text.find(close, raw.end())
-            j = n if j < 0 else j
-            out.append(raw.group(0) + blank(text[raw.end():j]) + close)
-            i = j + len(close)
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            i = j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out.append(blank(text[i:j]))
-            i = j
-        elif c == "'" and (text.startswith("'\"'", i) or text.startswith("'\\\"'", i)):
-            # The character literals '"' and '\"' do not open a string.
-            j = text.find("'", i + 1) + 1
-            out.append(text[i:j])
-            i = j
-        elif c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            out.append('"' + blank(text[i + 1:j]) + '"')
-            i = j + 1
-        else:
-            out.append(c)
-            i += 1
+    """Remove `//` comments, blank `/* */` comments and the bodies of strings, keeping line breaks."""
+    out, last = [], 0
+    for kind, start, end in rust_lex.spans(text):
+        if kind == "char":
+            continue
+        out.append(text[last:start])
+        if kind == "block":
+            out.append(rust_lex.blank(text[start:end]))
+        elif kind == "str":
+            low, high = rust_lex.inside(text, start, end)
+            out.append(text[start:low] + rust_lex.blank(text[low:high]) + text[high:end])
+        last = end
+    out.append(text[last:])
     return "".join(out)
 
 

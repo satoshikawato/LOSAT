@@ -25,8 +25,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
 
-RAW_OPEN_RE = re.compile(r'(?:br|rb|r)(?P<hashes>\#*)"')
 INVENTORY_HEADER = ("rule", "path", "symbol", "classification")
 TEMPORARY_DELEGATION = "temporary_production_algorithm_delegation"
 REVIEWED_NON_ALGORITHM = "reviewed_non_algorithm_integration"
@@ -157,92 +158,7 @@ def _line_number(text: str, offset: int) -> int:
 def _strip_rust_comments(text: str, blank_strings: bool = False) -> str:
     """Replace Rust comments (and, with `blank_strings`, the contents of string and character
     literals) with spaces while preserving offsets/newlines."""
-
-    chars = list(text)
-    i = 0
-    block_depth = 0
-    in_line_comment = False
-    in_string = False
-    in_char = False
-    escaped = False
-    raw_terminator: str | None = None
-
-    while i < len(chars):
-        if in_line_comment:
-            if chars[i] == "\n":
-                in_line_comment = False
-            else:
-                chars[i] = " "
-            i += 1
-            continue
-
-        if block_depth:
-            if text.startswith("/*", i):
-                chars[i] = chars[i + 1] = " "
-                block_depth += 1
-                i += 2
-            elif text.startswith("*/", i):
-                chars[i] = chars[i + 1] = " "
-                block_depth -= 1
-                i += 2
-            else:
-                if chars[i] != "\n":
-                    chars[i] = " "
-                i += 1
-            continue
-
-        if raw_terminator is not None:
-            if text.startswith(raw_terminator, i):
-                i += len(raw_terminator)
-                raw_terminator = None
-            else:
-                if blank_strings and text[i] != "\n":
-                    chars[i] = " "
-                i += 1
-            continue
-
-        if in_string or in_char:
-            closing_quote = '"' if in_string else "'"
-            if escaped:
-                escaped = False
-            elif text[i] == "\\":
-                escaped = True
-            elif text[i] == closing_quote:
-                in_string = in_char = False
-                i += 1
-                continue
-            if blank_strings and text[i] != "\n":
-                chars[i] = " "
-            i += 1
-            continue
-
-        raw_match = RAW_OPEN_RE.match(text, i)
-        if raw_match:
-            hashes = raw_match.group("hashes")
-            raw_terminator = '"' + hashes
-            i = raw_match.end()
-            continue
-        if text.startswith("//", i):
-            chars[i] = chars[i + 1] = " "
-            in_line_comment = True
-            i += 2
-            continue
-        if text.startswith("/*", i):
-            chars[i] = chars[i + 1] = " "
-            block_depth = 1
-            i += 2
-            continue
-        if chars[i] == '"':
-            in_string = True
-        elif chars[i] == "'" and i + 2 < len(chars):
-            # Lifetimes have no closing quote; only enter char mode when a
-            # plausible closing quote is nearby.
-            close = text.find("'", i + 1, min(i + 8, len(chars)))
-            if close != -1:
-                in_char = True
-        i += 1
-
-    return "".join(chars)
+    return rust_lex.blanked(text, whole=("line", "block"), inner=("str", "char") if blank_strings else ())
 
 
 def _matching_brace(text: str, opening: int) -> int:

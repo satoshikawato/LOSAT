@@ -60,7 +60,9 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
 import check_crate_test_files as crate  # noqa: E402  (the one owner of `exclude` and module-path rules)
+from rust_lex import LexError  # noqa: E402  (`lex` raises it; so do the readers below)
 from check_program_edges import cfg_requires_test  # noqa: E402  (the one cfg(test) reader)
 
 LEDGER = "docs/evidence/ncbi_unit_cases/LEDGER.tsv"
@@ -75,101 +77,21 @@ class Token:
     end: int
 
 
-class LexError(ValueError):
-    pass
-
-
-RAW_STRING_RE = re.compile(r'(?:br|cr|r)(#*)"')
-RAW_IDENT_RE = re.compile(r"r#[A-Za-z_]")
-
-
-def ident_end(text: str, i: int) -> int:
-    while i < len(text) and (text[i].isalnum() or text[i] == "_"):
-        i += 1
-    return i
-
-
-def string_end(text: str, i: int) -> int:
-    """The end of the string literal whose opening quote is at `i` (a backslash takes the next char)."""
-    j = i + 1
-    while j < len(text):
-        if text[j] == "\\":
-            j += 2
-        elif text[j] == '"':
-            return j + 1
-        else:
-            j += 1
-    raise LexError(f"unterminated string at offset {i}")
-
-
-def char_or_lifetime(text: str, i: int) -> Token:
-    """`'x'`, `'\\n'` and `b'x'` are chars; `'a` and `'static` are lifetimes (and labels)."""
-    if text.startswith("\\", i + 1):
-        close = text.find("'", i + 3)
-        if close < 0:
-            raise LexError(f"unterminated char at offset {i}")
-        return Token("char", i, close + 1)
-    if i + 2 < len(text) and text[i + 2] == "'":
-        return Token("char", i, i + 3)
-    return Token("life", i, ident_end(text, i + 1))
+GAP_RE = re.compile(
+    r"(?P<ws>\s+)|(?P<ident>r#[A-Za-z_]\w*|[^\W\d]\w*)|(?P<num>\d\w*)|(?P<life>'\w*)|(?P<punct>.)", re.S
+)
 
 
 def lex(text: str) -> list[Token]:
-    """The tokens of Rust source, whitespace and comments included; they cover `text` without gaps."""
+    """The tokens of Rust source, whitespace and comments included; they cover `text` without gaps.
+    Comments, strings and chars come from rust_lex; the rest is cut into words and punctuation."""
     tokens: list[Token] = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c.isspace():
-            j = i
-            while j < n and text[j].isspace():
-                j += 1
-            tokens.append(Token("ws", i, j))
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            tokens.append(Token("line", i, j))
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
-            while depth:
-                inner, close = text.find("/*", j), text.find("*/", j)
-                if close < 0:
-                    raise LexError(f"unterminated block comment at offset {i}")
-                if 0 <= inner < close:
-                    depth, j = depth + 1, inner + 2
-                else:
-                    depth, j = depth - 1, close + 2
-            tokens.append(Token("block", i, j))
-        elif c == '"':
-            tokens.append(Token("str", i, string_end(text, i)))
-        elif c == "'":
-            tokens.append(char_or_lifetime(text, i))
-        elif c.isalpha() or c == "_":
-            raw = RAW_STRING_RE.match(text, i)
-            if raw:  # r"..", r#".."#, br"..", cr".."
-                close = text.find('"' + raw.group(1), raw.end())
-                if close < 0:
-                    raise LexError(f"unterminated raw string at offset {i}")
-                tokens.append(Token("str", i, close + 1 + len(raw.group(1))))
-            elif text.startswith(("b\"", "c\""), i):
-                tokens.append(Token("str", i, string_end(text, i + 1)))
-            elif text.startswith("b'", i):
-                close = char_or_lifetime(text, i + 1)
-                if close.kind != "char":
-                    raise LexError(f"bad byte literal at offset {i}")
-                tokens.append(Token("char", i, close.end))
-            elif RAW_IDENT_RE.match(text, i):
-                tokens.append(Token("ident", i, ident_end(text, i + 2)))
-            else:
-                tokens.append(Token("ident", i, ident_end(text, i)))
-        elif c.isdigit():
-            j = i
-            while j < n and (text[j].isalnum() or text[j] == "_"):
-                j += 1
-            tokens.append(Token("num", i, j))
-        else:
-            tokens.append(Token("punct", i, i + 1))
-        i = tokens[-1].end
+    last = 0
+    for kind, start, end in [*rust_lex.spans(text, strict=True), ("", len(text), len(text))]:
+        tokens += [Token(m.lastgroup, m.start(), m.end()) for m in GAP_RE.finditer(text, last, start)]
+        if kind:
+            tokens.append(Token(kind, start, end))
+        last = end
     return tokens
 
 

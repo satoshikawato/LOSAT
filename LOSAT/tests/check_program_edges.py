@@ -63,6 +63,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
+
 # Bottom to top: a program may use only the ones before it, and `common` (the first) uses none.
 # psiblast and pssm_search are left out until their cycle with blastp (blastp -> psiblast,
 # blastp -> pssm_search and back) is cut; that step inserts them after blastp
@@ -74,15 +77,6 @@ ALGORITHM = "algorithm"
 EDGES_HEADER = ("src", "dst", "scope")
 SCOPES = ("code", "test")
 
-# Where a comment, string or char literal may start, found left to right (each branch starts with
-# a literal, so the regex engine skips the code between them quickly). Prefixes (`b`, `c`, `r#`,
-# `br`, `cr`) are read backwards from the quote. A block comment nests; a raw string ends at `"`
-# plus as many `#` as it opened with; a char literal needs its closing quote, so a lifetime (`'a`)
-# is never one.
-CANDIDATE_RE = re.compile(r"/[/*]|\"|'")
-CHAR_RE = re.compile(r"'(?:[^'\\\n]|\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|[^\n]))'")
-STRING_REST_RE = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*"', re.S)
-BLOCK_COMMENT_RE = re.compile(r"/\*|\*/")
 BRACKET_RE = re.compile(r"[()\[\]{}]")
 LINE_RE = re.compile(r"\n")
 
@@ -128,81 +122,9 @@ RENAME_RE = re.compile(r"\s*as\s+(?:r#)?[A-Za-z_][A-Za-z0-9_]*")
 SPACE_RE = re.compile(r"\s*")
 
 
-def blank(text: str) -> str:
-    """`text` as spaces, keeping its newlines (so offsets and line numbers stay)."""
-    if "\n" not in text:
-        return " " * len(text)
-    return "\n".join(" " * len(part) for part in text.split("\n"))
-
-
-def is_word(text: str, i: int) -> bool:
-    return i >= 0 and (text[i].isalnum() or text[i] == "_")
-
-
-def literal_prefix(text: str, quote: int, letters: str) -> int:
-    """Start of the literal whose quote is at `quote`: before a `b`/`c` (or `r`, `br`, `cr` when
-    `letters` is "r") that is not the end of an identifier."""
-    i = quote
-    if letters == "r":
-        if i > 0 and text[i - 1] == "r":
-            i -= 1
-            if i > 0 and text[i - 1] in "bc":
-                i -= 1
-            return quote if is_word(text, i - 1) else i
-        return quote
-    if i > 0 and text[i - 1] in letters and not is_word(text, i - 2):
-        return i - 1
-    return quote
-
-
 def mask(text: str) -> str:
     """`text` with comments (doc and nested block comments too), strings and chars blanked."""
-    out = []
-    last = pos = 0
-    n = len(text)
-    while True:
-        m = CANDIDATE_RE.search(text, pos)
-        if m is None:
-            break
-        start = m.start()
-        c = text[start]
-        if c == "/" and text[start + 1] == "/":
-            end = text.find("\n", start)
-            end = n if end < 0 else end
-        elif c == "/":
-            depth = 1
-            end = n
-            for token in BLOCK_COMMENT_RE.finditer(text, start + 2):
-                depth += 1 if token.group() == "/*" else -1
-                if depth == 0:
-                    end = token.end()
-                    break
-        elif c == '"':
-            hashes = start
-            while hashes > last and text[hashes - 1] == "#":
-                hashes -= 1
-            raw = literal_prefix(text, hashes, "r")
-            if raw < hashes:  # r"..", r#".."#, br"..", cr".."
-                close = '"' + text[hashes:start]
-                found = text.find(close, start + 1)
-                end = n if found < 0 else found + len(close)
-                start = raw
-            else:
-                rest = STRING_REST_RE.match(text, start + 1)
-                end = n if rest is None else rest.end()
-                start = literal_prefix(text, start, "bc")
-        else:
-            char = CHAR_RE.match(text, start)
-            if char is None:  # a lifetime or a label
-                pos = start + 1
-                continue
-            end = char.end()
-            start = literal_prefix(text, start, "b")
-        out.append(text[last:start])
-        out.append(blank(text[start:end]))
-        last = pos = end
-    out.append(text[last:])
-    return "".join(out)
+    return rust_lex.blanked(text, whole=("line", "block", "str", "char"))
 
 
 def match_brackets(masked: str) -> dict[int, int]:

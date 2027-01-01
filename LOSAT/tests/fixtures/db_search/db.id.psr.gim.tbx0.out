@@ -1,0 +1,141 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: psr_gimn (parsed Seq-ids)
+           2 sequences; 1,200 total letters
+
+
+
+Query= qm
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+456 n_title                                                           229     6e-65  1
+
+
+>456 n_title
+Length=600
+
+ Score = 229 bits (494),  Expect = 6e-65
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1/-3
+
+Query  1    GTAVARPTMILL*GTCLILSLARHIYEKMYLPSPLTAVA*SISTYTETETLSGRTSPSLH  180
+            GTAVARPTMILL*GTCLILSLARHIYEKMYLPSPLTAVA*SISTYTETETLSGRTSPSLH
+Sbjct  400  GTAVARPTMILL*GTCLILSLARHIYEKMYLPSPLTAVA*SISTYTETETLSGRTSPSLH  221
+
+Query  181  SVQ*AVDGRSRSRASTPTHAHPLHADEPQEHAVGH*TVLT  300
+            SVQ*AVDGRSRSRASTPTHAHPLHADEPQEHAVGH*TVLT
+Sbjct  220  SVQ*AVDGRSRSRASTPTHAHPLHADEPQEHAVGH*TVLT  101
+
+
+ Score = 224 bits (483),  Expect = 2e-63
+ Identities = 99/99 (100%), Positives = 99/99 (100%), Gaps = 0/99 (0%)
+ Frame = -2/+3
+
+Query  299  VNTVQCPTACSCGSSAWRGWAWVGVLARDLDLPSTAHCTECREGLVLPDsvsvsv*VLID  120
+            VNTVQCPTACSCGSSAWRGWAWVGVLARDLDLPSTAHCTECREGLVLPDSVSVSV*VLID
+Sbjct  102  VNTVQCPTACSCGSSAWRGWAWVGVLARDLDLPSTAHCTECREGLVLPDSVSVSV*VLID  281
+
+Query  119  YATAVNGDGKYIFS*MCLANESIKHVPHNRIIVGRATAV  3
+            YATAVNGDGKYIFS*MCLANESIKHVPHNRIIVGRATAV
+Sbjct  282  YATAVNGDGKYIFS*MCLANESIKHVPHNRIIVGRATAV  398
+
+
+ Score = 187 bits (403),  Expect(2) = 2e-63
+ Identities = 77/77 (100%), Positives = 77/77 (100%), Gaps = 0/77 (0%)
+ Frame = -3/+1
+
+Query  232  WGCWPVIWTSHPQLIVPSVERGLSFQIAFLFRCRC*STMLLRLTGMASTFFRRCALLTKV  53
+            WGCWPVIWTSHPQLIVPSVERGLSFQIAFLFRCRC*STMLLRLTGMASTFFRRCALLTKV
+Sbjct  169  WGCWPVIWTSHPQLIVPSVERGLSFQIAFLFRCRC*STMLLRLTGMASTFFRRCALLTKV  348
+
+Query  52   LNTSLTIES*LDARRPF  2
+            LNTSLTIES*LDARRPF
+Sbjct  349  LNTSLTIES*LDARRPF  399
+
+
+ Score = 56.5 bits (117),  Expect(2) = 2e-63
+ Identities = 20/20 (100%), Positives = 20/20 (100%), Gaps = 0/20 (0%)
+ Frame = -1/+2
+
+Query  300  RQYGSMPYCMLLWFICMERV  241
+            RQYGSMPYCMLLWFICMERV
+Sbjct  101  RQYGSMPYCMLLWFICMERV  160
+
+
+ Score = 201 bits (434),  Expect = 1e-56
+ Identities = 99/99 (100%), Positives = 99/99 (100%), Gaps = 0/99 (0%)
+ Frame = +2/-1
+
+Query  2    ERPSRVQL*FYCEGRV*YFR*QGTSTKKCTCHPR*PQ*HSRLAPTPKQKRYLEGQAPLYT  181
+            ERPSRVQL*FYCEGRV*YFR*QGTSTKKCTCHPR*PQ*HSRLAPTPKQKRYLEGQAPLYT
+Sbjct  399  ERPSRVQL*FYCEGRV*YFR*QGTSTKKCTCHPR*PQ*HSRLAPTPKQKRYLEGQAPLYT  220
+
+Query  182  RYNELWMggpdhgpapppmpTLSMQMNHKSMQ*GIEPY*  298
+            RYNELWMGGPDHGPAPPPMPTLSMQMNHKSMQ*GIEPY*
+Sbjct  219  RYNELWMGGPDHGPAPPPMPTLSMQMNHKSMQ*GIEPY*  103
+
+
+ Score = 179 bits (386),  Expect(2) = 6e-52
+ Identities = 74/74 (100%), Positives = 74/74 (100%), Gaps = 0/74 (0%)
+ Frame = +3/-2
+
+Query  3    NGRRASNYDSIVRDVFNTFVSKAHLRKNVLAIPVNRSSIVD*HLHRNRNAIWKDKPLSTL  182
+            NGRRASNYDSIVRDVFNTFVSKAHLRKNVLAIPVNRSSIVD*HLHRNRNAIWKDKPLSTL
+Sbjct  398  NGRRASNYDSIVRDVFNTFVSKAHLRKNVLAIPVNRSSIVD*HLHRNRNAIWKDKPLSTL  219
+
+Query  183  GTMSCGWEVQITGQ  224
+            GTMSCGWEVQITGQ
+Sbjct  218  GTMSCGWEVQITGQ  177
+
+
+ Score = 26.3 bits (51),  Expect(2) = 6e-52
+ Identities = 10/10 (100%), Positives = 10/10 (100%), Gaps = 0/10 (0%)
+ Frame = +3/-2
+
+Query  270  ACSRALNRID  299
+            ACSRALNRID
+Sbjct  131  ACSRALNRID  102
+
+
+ Score = 168 bits (362),  Expect = 1e-46
+ Identities = 67/67 (100%), Positives = 67/67 (100%), Gaps = 0/67 (0%)
+ Frame = -1/+2
+
+Query  201  IHSSLYRV*RGACPSR*RFCFGVGANRLCYCG*RGWQVHFFVDVPC*RKY*TRPSQ*NHS  22
+            IHSSLYRV*RGACPSR*RFCFGVGANRLCYCG*RGWQVHFFVDVPC*RKY*TRPSQ*NHS
+Sbjct  200  IHSSLYRV*RGACPSR*RFCFGVGANRLCYCG*RGWQVHFFVDVPC*RKY*TRPSQ*NHS  379
+
+Query  21   WTRDGRS  1
+            WTRDGRS
+Sbjct  380  WTRDGRS  400
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 30378
+
+
+  Database: psr_gimn (parsed Seq-ids)
+    Posted date:  Jan 1, 2027  9:28 AM
+  Number of letters in database: 1,200
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

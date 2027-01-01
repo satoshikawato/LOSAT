@@ -501,10 +501,10 @@ impl Nucleotide {
         for start in (0..length).step_by(5_000) {
             let at = start + 100 + below(state, 3_000);
             runs.push((at, 1 + below(state, 20), below(state, 16) as u8));
-            if start % 20_000 == 0 {
+            if start.is_multiple_of(20_000) {
                 masks.push((at + 30, at + 90));
             }
-            if (start + 5_000) % 5_000_000 == 0 {
+            if (start + 5_000).is_multiple_of(5_000_000) {
                 runs.push((start + 4_995, 17, 15));
                 masks.push((start + 4_950, start + 5_040));
             }
@@ -557,7 +557,7 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
         (15, _) | (_, 15) => -40,
         _ => -1,
     });
-    let evalue_of = |hit: &PrelimHit| 10.0 * (f64::from(70 - hit.prelim_score) / 10.0).exp();
+    let evalue_of = |hit: &PrelimHit| 700.0 / f64::from(hit.prelim_score);
     for (length, units) in [(5_000_000usize, 1usize), (10_000_137, 3)] {
         let subject = Nucleotide::new(length, state);
         let mut spans = vec![
@@ -666,7 +666,7 @@ fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
             // (the run of ambiguity letters at the end, or a mask there, is not in an HSP)
             assert!(!masks.is_empty() || expected.iter().any(|hit| hit.prelim_se + 40 >= length));
 
-            let letters = StageLetters {
+            let letters = ReevaluationLetters {
                 stored: crate::seqdb::XStoredLetters::held(&subject.packed, length, &subject.runs),
                 hard_masks: masks,
                 program: "blastn",

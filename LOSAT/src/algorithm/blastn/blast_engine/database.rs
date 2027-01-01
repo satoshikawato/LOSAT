@@ -795,7 +795,7 @@ pub(super) struct SamLetterCache(RefCell<HashMap<u32, NucleotideAmbiguity>>);
 /// The letters of a database sequence in BLASTNA as an ungapped (`-ungapped`) search re-evaluates
 /// the sequence's HSPs on them (`BlastnDatabase::with_blastna`): decoded a range at a time, by any
 /// thread, with the masked letters of `-db_hard_mask`.
-pub(super) struct StageLetters<'a> {
+pub(super) struct ReevaluationLetters<'a> {
     stored: crate::seqdb::XStoredLetters<'a>,
     /// The sequence's stored masks with `-db_hard_mask`, else none.
     hard_masks: &'a [(u32, u32)],
@@ -803,7 +803,7 @@ pub(super) struct StageLetters<'a> {
     program: &'static str,
 }
 
-impl StageLetters<'_> {
+impl ReevaluationLetters<'_> {
     /// The number of letters of the sequence.
     pub(super) fn length(&self) -> usize {
         self.stored.length()
@@ -826,7 +826,7 @@ impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
     // (`Blast_HSPListReevaluateUngapped`)
     /// Calls `use_letters` with the letters of database sequence `ordinal` in BLASTNA
-    /// (`StageLetters`): the subject that an ungapped (`-ungapped`) search re-evaluates its
+    /// (`ReevaluationLetters`): the subject that an ungapped (`-ungapped`) search re-evaluates its
     /// HSPs on in the preliminary stage (NCBI gets the sequence again, unpacked, for a sequence
     /// whose HSP list is not empty), with `-db_hard_mask` (the algorithm `hard_mask`) its masked
     /// letters 'B' (`mask_hard_letters`; NCBI's fetch in BLASTNA applies the masks). NCBI's second
@@ -844,7 +844,7 @@ impl BlastnDatabase {
         ordinal: u32,
         hard_mask: Option<i32>,
         masks: &mut MaskBlock,
-        use_letters: impl FnOnce(&StageLetters<'_>) -> Result<T>,
+        use_letters: impl FnOnce(&ReevaluationLetters<'_>) -> Result<T>,
     ) -> Result<T> {
         let i = (ordinal - block.range.first_ordinal) as usize;
         let read_error = |error| search_read_error(error, self.program);
@@ -867,7 +867,7 @@ impl BlastnDatabase {
             )?,
             None => &[],
         };
-        let result = use_letters(&StageLetters {
+        let result = use_letters(&ReevaluationLetters {
             stored,
             hard_masks,
             program: self.program,

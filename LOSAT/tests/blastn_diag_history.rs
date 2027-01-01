@@ -771,7 +771,7 @@ fn megablast_ungapped_long_sequence_every_thread_count_matches_one_thread() {
     for (index, &cut) in cuts.iter().enumerate() {
         text.extend_from_slice(format!(">c{index}\n").as_bytes());
         for &letter in &sequence[cut..cut + CUT] {
-            let drawn = prng.next() % 40 == 0;
+            let drawn = prng.next().is_multiple_of(40);
             text.push(if drawn { prng.letter() } else { letter });
         }
         text.push(b'\n');

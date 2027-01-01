@@ -240,8 +240,9 @@ impl<'b> AsnTextEncoder<'b> {
     /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
     /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
     /// are written at once: a whole line from the digits of a block of `HEX_BLOCK` bytes, which the
-    /// compiler makes with vector instructions (`hex_block`); the bytes of a shorter line and the last ones from the table, 8 as one copy of their 16 digits
-    /// (a copy of a length known at compile time is a few stores), the rest one by one.
+    /// compiler makes with vector instructions (`hex_block`); the bytes of a shorter line and the
+    /// last ones from the table, 8 as one copy of their 16 digits (a copy of a length known at
+    /// compile time is a few stores), the rest one by one.
     // Not inlined: the loop from the table alone took 12 instructions more a line inside `octets_part`.
     #[inline(never)]
     fn octet_digits(&mut self, bytes: &[u8]) {

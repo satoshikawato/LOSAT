@@ -32,6 +32,7 @@ import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import type { EngineSession } from './support/extraction-check';
 import { memoryDownloader, type SavedFile } from './support/memory-downloader';
 import { engineSession } from './support/node-engine';
+import { testDraft } from './support/services';
 import { renderHtml } from './support/ssr';
 import { until } from './support/wait';
 
@@ -81,15 +82,12 @@ describe.skipIf(reactors === undefined)('the inputs of a search strategy file in
 
   const runs = () => session.coordinator.state.get().runs as never as Array<{ snapshot: RunSnapshot; status: string; record: RunRecord }>;
   async function form(strategy: string | File, program: ProgramId = 'blastn', extra = '-outfmt 6 -import_search_strategy s.ss') {
-    draft = new SearchDraft({
-      engine: session.engine as never,
+    draft = testDraft({
+      engine: session.engine,
       data: session.data,
-      enqueueAll: (requests) => session.coordinator.enqueueAll(requests),
-      runInput: (revisionIds) => session.coordinator.runInput(revisionIds),
-      digest: sha256Hex,
+      coordinator: session.coordinator,
       fetcher: (fetcher = new FakeAccessionFetcher()),
       now: () => 1000,
-      debounceMs: 0,
       ...(databaseMemory === undefined ? {} : { databaseMemory }),
     });
     settings = new SearchSettingsFiles({ draft, runs, downloader: { save: () => undefined }, counts: { downloading: () => undefined }, maxThreads: () => 4 } as never);

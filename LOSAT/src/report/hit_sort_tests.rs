@@ -42,7 +42,6 @@ fn hsp_scores_read_the_seqalign_identities() {
         identity: 99.3,
         length: 286,
         mismatch: 2,
-        gapopen: 0,
         q_start: 1,
         q_end: 286,
         s_start: 1858,
@@ -50,18 +49,15 @@ fn hsp_scores_read_the_seqalign_identities() {
         e_value: 0.0,
         bit_score: 557.0,
         num_ident: 284,
-        query_frame: 0,
         query_length: 286,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 1435,
         sort_query_offset: 0,
         sort_query_end: 286,
         sort_subject_offset: 0,
         sort_subject_end: 286,
         has_sort_offsets: true,
-        gap_info: None,
         num_positives: 285,
+        ..crate::common::Hit::blank()
     });
     // `From<Hit>` takes the hit's identities (BLASTN's rows are not counted again).
     assert_eq!(HspScores::of(&hit).num_ident, 284);
@@ -87,9 +83,7 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
     use crate::common::GapEditOp::{Del, Sub};
     let pairwise = |(q_start, q_end), (s_start, s_end), gap_info, frames: [Option<i8>; 2]| {
         let mut hit = PairwiseHit::from(crate::common::Hit {
-            identity: 0.0,
             length: 32,
-            mismatch: 0,
             gapopen: 1,
             q_start,
             q_end,
@@ -97,19 +91,11 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
             s_end,
             e_value: 0.07,
             bit_score: 22.7,
-            num_ident: 0,
             query_frame: frames[0].map_or(0, i32::from),
             query_length: 150,
-            q_idx: 0,
-            s_idx: 0,
             raw_score: 47,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
             gap_info: Some(gap_info),
-            num_positives: 0,
+            ..crate::common::Hit::blank()
         });
         hit.query_frame = frames[0];
         hit.subject_frame = frames[1];
@@ -469,8 +455,6 @@ fn pairwise_hit(e_value: f64) -> PairwiseHit {
     PairwiseHit::from(crate::common::Hit {
         identity: 100.0,
         length: 400,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 400,
         s_start: 1,
@@ -478,18 +462,15 @@ fn pairwise_hit(e_value: f64) -> PairwiseHit {
         e_value,
         bit_score: 800.0,
         num_ident: 400,
-        query_frame: 0,
         query_length: 400,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 2000,
         sort_query_offset: 0,
         sort_query_end: 400,
         sort_subject_offset: 0,
         sort_subject_end: 400,
         has_sort_offsets: true,
-        gap_info: None,
         num_positives: 400,
+        ..crate::common::Hit::blank()
     })
 }
 

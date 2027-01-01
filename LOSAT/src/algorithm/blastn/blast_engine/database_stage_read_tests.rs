@@ -405,7 +405,7 @@ fn a_window_holds_no_more_than_it_reads() {
 }
 
 /// The letters of an `-ungapped` search's re-evaluation (`BlastnDatabase::with_blastna`) are those
-/// of the whole read of the sequence, with its ambiguity codes: of a sequence that its block holds,
+/// of the whole read of the sequence, with its ambiguity codes, whole and in ranges: of a sequence that its block holds,
 /// of one whose stored bytes the block holds without the ambiguity data (5,000,000 to 5,000,003
 /// letters), and of a deferred one.
 #[test]
@@ -442,7 +442,27 @@ fn re_evaluated_letters_are_those_of_the_whole_read() {
             let masks = &mut MaskBlock::default();
             let same = database
                 .with_blastna(&block, ordinal, None, masks, |letters| {
-                    letters == &expected[1..expected.len() - 1]
+                    let expected = &expected[1..expected.len() - 1];
+                    let length = letters.length();
+                    assert_eq!(length, expected.len());
+                    // The whole, ranges at every place in a stored byte with the `R` at a third
+                    // and the run of `N` near the end across their ends, and the last letter.
+                    let (third, run) = (length / 3, length.saturating_sub(1_495));
+                    let mut ranges = vec![(0, length), (length - 1, length), (third, third)];
+                    for at in 0..5 {
+                        ranges.push((third.saturating_sub(at), (third + 2 * at).min(length)));
+                        ranges.push((third + 1, (third + 9 + at).min(length)));
+                        ranges.push((run.min(third + at), (run + at).min(length)));
+                        ranges.push((run + at, length));
+                    }
+                    let mut same = true;
+                    for (from, to) in ranges {
+                        // (what the buffer held does not stay)
+                        let mut out = vec![0xee; to - from];
+                        letters.read(from, to, &mut out)?;
+                        same &= out == expected[from..to];
+                    }
+                    Ok(same)
                 })
                 .unwrap();
             assert!(same, "ordinal {ordinal}");
@@ -450,6 +470,258 @@ fn re_evaluated_letters_are_those_of_the_whole_read() {
         next = range.end_ordinal();
     }
     assert_eq!(held, [SHORT_BEFORE + SHORT_AFTER + 1, 3, 2]);
+}
+
+/// A nucleotide of `length` bases for the re-evaluation: its packed bases, its ambiguity runs (one
+/// in every 5,000 bases of any NCBI4na code, and one over each end of a stretch of 5,000,000, the
+/// sequence's own end too), hard masks laid alike, and its BLASTNA letters without the masks, made
+/// here base by base.
+struct Nucleotide {
+    packed: Vec<u8>,
+    runs: Vec<crate::seqdb::AmbiguityRun>,
+    masks: Vec<(u32, u32)>,
+    letters: Vec<u8>,
+}
+
+/// A number below `n` from a fixed generator.
+fn below(state: &mut u64, n: usize) -> usize {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    ((*state >> 20) % n as u64) as usize
+}
+
+impl Nucleotide {
+    fn new(length: usize, state: &mut u64) -> Self {
+        let mut letters: Vec<u8> = (0..length).map(|_| below(state, 4) as u8).collect();
+        let packed = (letters.chunks(4))
+            .map(|four| (0..4).fold(0, |byte, i| (byte << 2) | four.get(i).copied().unwrap_or(0)))
+            .collect();
+        let (mut runs, mut masks) = (Vec::new(), Vec::new());
+        for start in (0..length).step_by(5_000) {
+            let at = start + 100 + below(state, 3_000);
+            runs.push((at, 1 + below(state, 20), below(state, 16) as u8));
+            if start.is_multiple_of(20_000) {
+                masks.push((at + 30, at + 90));
+            }
+            if (start + 5_000).is_multiple_of(5_000_000) {
+                runs.push((start + 4_995, 17, 15));
+                masks.push((start + 4_950, start + 5_040));
+            }
+        }
+        for &(at, run, code) in &runs {
+            let letter = encode_iupac(b"-ACMGRSVTWYHKDBN"[usize::from(code)]);
+            letters[at.min(length)..(at + run).min(length)].fill(letter);
+        }
+        let ends = |from: usize, to: usize| (from.min(length) as u32, to.min(length) as u32);
+        Self {
+            packed,
+            runs: (runs.iter().filter(|run| run.0 < length))
+                .map(|&(offset, run, ncbi4na)| crate::seqdb::AmbiguityRun {
+                    offset: offset as u32,
+                    length: run as u32,
+                    ncbi4na,
+                })
+                .collect(),
+            masks: (masks.iter().map(|&(from, to)| ends(from, to)))
+                .filter(|mask| mask.0 < mask.1)
+                .collect(),
+            letters,
+        }
+    }
+}
+
+/// The BLASTNA code of an IUPAC letter.
+fn encode_iupac(letter: u8) -> u8 {
+    crate::core::blast_encoding::encode_iupac_to_blastna(&[letter])[0]
+}
+
+/// The re-evaluation of a list by units of the sequence (`ungapped_subject_stage`), on the threads
+/// of a pool and one after another, gives the list of a walk over the whole sequence's letters, made
+/// here: a sequence of exactly one unit and one of three, with HSPs at its first and last base, past
+/// its end, over the ends of units and over a whole unit, with ambiguity runs and hard masks over
+/// those ends, and HSPs that the cutoff, the identity and the e-value drop. Each unit is unpacked
+/// once, and the error of several is that of the first by place.
+#[test]
+fn units_of_a_sequence_give_the_list_of_the_whole_sequence() {
+    use super::super::{
+        sort_prelim_hits_by_score, ungapped, ungapped_subject_stage, PrelimHit, PrelimReap,
+    };
+    use crate::utils::threading::{with_search_pool, SearchPool};
+
+    const CUTOFF: i32 = 50;
+    const IDENTITY: f64 = 80.0;
+    let state = &mut 0x1234_5678_9abc_def1u64;
+    let matrix: [i32; 256] = std::array::from_fn(|at| match (at / 16, at % 16) {
+        (query, subject) if query == subject && query < 4 => 2,
+        (15, _) | (_, 15) => -40,
+        _ => -1,
+    });
+    let evalue_of = |hit: &PrelimHit| 700.0 / f64::from(hit.prelim_score);
+    for (length, units) in [(5_000_000usize, 1usize), (10_000_137, 3)] {
+        let subject = Nucleotide::new(length, state);
+        let mut spans = vec![
+            (0, 100),
+            (0, 1),
+            (length - 100, 100),
+            (length - 1, 1),
+            (length - 60, 66),
+            (4_999_930, 140),
+            (4_999_999, 120),
+            (5_000_000, 90),
+            (9_999_900, 200),
+            (9_999_999, 138),
+            (10_000_000, 137),
+            (4_999_000, 5_002_000),
+        ];
+        spans.extend((0..600).map(|_| (below(state, length - 400), 20 + below(state, 300))));
+        spans.retain(|span| span.0 < length);
+        // The queries one after another: the sequence's letters with some drawn again.
+        let mut query = Vec::new();
+        let mut hits = Vec::new();
+        for (i, &(from, letters)) in spans.iter().enumerate() {
+            let drawn = match i {
+                0..12 => 0,
+                _ if i % 3 == 2 => 35,
+                _ => 5,
+            };
+            let at = query.len() as i32;
+            query.extend((from..from + letters).map(|place| {
+                let letter = subject.letters.get(place).copied().unwrap_or(0);
+                match letter {
+                    0..=3 if below(state, 100) >= drawn => letter,
+                    _ => below(state, 4) as u8,
+                }
+            }));
+            let mut hit = PrelimHit {
+                context_idx: 0,
+                query_idx: 0,
+                query_frame: 1,
+                query_context_offset: 0,
+                prelim_qs: at,
+                prelim_qe: at + letters as i32,
+                prelim_ss: from,
+                prelim_se: from + letters,
+                prelim_score: 60 + below(state, 400) as i32,
+                seed_qs: at,
+                seed_ss: from,
+                prelim_evalue: 0.0,
+            };
+            hit.prelim_evalue = evalue_of(&hit);
+            hits.push(hit);
+        }
+        let mut masked_query = query.clone();
+        for _ in 0..200 {
+            let at = below(state, query.len());
+            masked_query[at] = 14;
+        }
+        let values = |hits: &[PrelimHit]| -> Vec<_> {
+            (hits.iter())
+                .map(|hit| {
+                    let places = (hit.prelim_qs, hit.prelim_qe, hit.prelim_ss, hit.prelim_se);
+                    (places, hit.prelim_score, hit.prelim_evalue.to_bits())
+                })
+                .collect()
+        };
+        for masks in [&[][..], &subject.masks] {
+            // The whole sequence's letters, and the list re-evaluated on them.
+            let mut whole = subject.letters.clone();
+            for &(from, to) in masks {
+                whole[from as usize..to as usize].fill(HARD_MASK_BLASTNA);
+            }
+            let mut expected = hits.clone();
+            let (mut by_cutoff, mut by_identity) = (0, 0);
+            expected.retain_mut(|hit| {
+                let Some(found) = ungapped::reevaluate_with_ambiguities_ungapped(
+                    &masked_query,
+                    &whole,
+                    hit.prelim_qs as usize,
+                    hit.prelim_ss,
+                    (hit.prelim_qe - hit.prelim_qs) as usize,
+                    CUTOFF,
+                    &matrix,
+                ) else {
+                    by_cutoff += 1;
+                    return false;
+                };
+                let same = (query[found.q_offset..found.q_end].iter())
+                    .zip(&whole[found.s_offset..found.s_end])
+                    .filter(|(query, subject)| query == subject)
+                    .count();
+                if (same as f64) * 100.0 < IDENTITY * (found.q_end - found.q_offset) as f64 {
+                    by_identity += 1;
+                    return false;
+                }
+                hit.prelim_score = found.score;
+                (hit.prelim_qs, hit.prelim_qe) = (found.q_offset as i32, found.q_end as i32);
+                (hit.prelim_ss, hit.prelim_se) = (found.s_offset, found.s_end);
+                hit.prelim_evalue = evalue_of(hit);
+                true
+            });
+            sort_prelim_hits_by_score(&mut expected);
+            let kept = expected.len();
+            expected.retain(|hit| hit.prelim_evalue <= 10.0);
+            assert!(by_cutoff > 10 && by_identity > 20 && kept > expected.len());
+            assert!(expected.len() > 100 && expected.iter().any(|hit| hit.prelim_ss == 0));
+            // (the run of ambiguity letters at the end, or a mask there, is not in an HSP)
+            assert!(!masks.is_empty() || expected.iter().any(|hit| hit.prelim_se + 40 >= length));
+
+            let letters = ReevaluationLetters {
+                stored: crate::seqdb::XStoredLetters::held(&subject.packed, length, &subject.runs),
+                hard_masks: masks,
+                program: "blastn",
+            };
+            let check = |pool: &SearchPool<'_>, threads: usize| {
+                let stage = |found: &mut Vec<PrelimHit>,
+                             read: &(dyn Fn(usize, usize, &mut [u8]) -> Result<()> + Sync)| {
+                    ungapped_subject_stage(
+                        found,
+                        length,
+                        &read,
+                        pool,
+                        &masked_query,
+                        &query,
+                        &matrix,
+                        &[CUTOFF],
+                        IDENTITY,
+                        evalue_of,
+                        PrelimReap::Evalue(10.0),
+                    )
+                };
+                let reads = Mutex::new(Vec::new());
+                let mut found = hits.clone();
+                stage(&mut found, &|from, to, out| {
+                    reads.lock().unwrap().push((from, to));
+                    letters.read(from, to, out)
+                })
+                .unwrap();
+                assert!(
+                    values(&found) == values(&expected),
+                    "{length} letters, {} masks, {threads} threads",
+                    masks.len()
+                );
+                let mut reads = reads.into_inner().unwrap();
+                reads.sort_unstable();
+                assert_eq!(reads.len(), units, "{reads:?}");
+                assert_eq!((reads[0].0, reads[units - 1].1), (0, length));
+                let error = stage(&mut hits.clone(), &|from, _, _| match from {
+                    0 if units > 1 => Ok(()),
+                    _ => Err(anyhow::anyhow!("no letters from {from}")),
+                });
+                let first = reads[usize::from(units > 1)].0;
+                assert_eq!(
+                    error.unwrap_err().to_string(),
+                    format!("no letters from {first}")
+                );
+            };
+            check(&SearchPool::x_serial(), 1);
+            with_search_pool(4, "blastn", |pool| {
+                check(pool, 4);
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
 }
 
 /// Every loop gives the kernel the bytes of the whole read, every sequence once, in several

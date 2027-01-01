@@ -10,21 +10,6 @@
 //! - Secondary index (midpoint lists): subject offset range
 //! - Nodes can be internal (with children) or leaves (with HSP)
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.h:83-89
-// Indexing modes: query only (`eQueryOnly`), query and subject (`eQueryAndSubject`),
-// or query only ignoring strand (`eQueryOnlyStrandIndifferent`).
-/// Which offsets an interval tree uses as the key for each HSP inserted into it
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum IndexMethod {
-    /// Index by query offset only
-    QueryOnly,
-    /// Index by query and then by subject offset
-    QueryAndSubject,
-    /// Index by query offset only, strand indifferent (NCBI's `eQueryOnlyStrandIndifferent`;
-    /// renamed so that the variants do not all start with `Query`, clippy `enum_variant_names`)
-    StrandIndifferentQueryOnly,
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:41-45
 // Tree navigation directions: left (`eIntervalTreeLeft`) and right (`eIntervalTreeRight`). NCBI's
 // `eIntervalTreeNeither` (no parent: a root or the new leaf) has no variant here: `new`,
@@ -57,9 +42,6 @@ pub struct TreeHsp {
     pub subject_offset: i32,
     pub subject_end: i32,
     pub score: i32,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:539-546
-    pub query_frame: i32,
-    pub query_length: i32,
     /// Query strand offset (for context comparison; compares incoming and tree query starts).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:819
     pub query_context_offset: i32,
@@ -1010,47 +992,29 @@ impl BlastIntervalTree {
     /// Add an HSP to the tree
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:510-795 BlastIntervalTreeAddHSP
     ///
-    /// This is the main entry point for adding HSPs to the interval tree.
-    /// For eQueryAndSubject mode, it first checks for common endpoints and
-    /// removes worse HSPs before adding.
-    pub fn add_hsp(&mut self, hsp: TreeHsp, query_context_offset: i32, index_method: IndexMethod) {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:537-550
-        let mut query_start = query_context_offset;
-        let (region_start, region_end) =
-            if index_method == IndexMethod::StrandIndifferentQueryOnly && hsp.query_frame < 0 {
-                let region_end = query_start - hsp.query_offset;
-                let region_start = query_start - hsp.query_end;
-                query_start = query_start - hsp.query_length - 1;
-                (region_start, region_end)
-            } else {
-                (query_start + hsp.query_offset, query_start + hsp.query_end)
-            };
+    /// This is the main entry point for adding HSPs to the interval tree, indexed by query and then
+    /// by subject offset (NCBI's `eQueryAndSubject`, the one mode LOSAT's searches use). It first
+    /// checks for common endpoints and removes worse HSPs before adding.
+    pub fn add_hsp(&mut self, hsp: TreeHsp, query_context_offset: i32) {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:537,548-549
+        let query_start = query_context_offset;
+        let region_start = query_start + hsp.query_offset;
+        let region_end = query_start + hsp.query_end;
 
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:558-561
-        // NCBI looks for common end points only in this mode. The side indexes are built for it
-        // and are dropped (`usable = false`) for any other mode.
-        // No NCBI counterpart: the side indexes describe trees built with eQueryAndSubject
-        // only.
-        if index_method != IndexMethod::QueryAndSubject {
-            self.x.usable = false;
-        }
         let x_on = self.x.usable;
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:558-585
-        // For eQueryAndSubject, check for common endpoints before adding
-        if index_method == IndexMethod::QueryAndSubject {
-            // Check left endpoint
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:577-584
-            // `x_has_hsp_endpoint` (both calls below) runs the ported
-            // `interval_tree_has_hsp_endpoint` unless the point set shows it cannot find
-            // anything.
-            if self.x_has_hsp_endpoint(&hsp, query_start, IntervalDirection::Left, x_on) {
-                return; // Better HSP with same endpoint already exists
-            }
-            // Check right endpoint
-            if self.x_has_hsp_endpoint(&hsp, query_start, IntervalDirection::Right, x_on) {
-                return; // Better HSP with same endpoint already exists
-            }
+        // Check for common endpoints before adding: the left endpoint
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:577-584
+        // `x_has_hsp_endpoint` (both calls below) runs the ported
+        // `interval_tree_has_hsp_endpoint` unless the point set shows it cannot find
+        // anything.
+        if self.x_has_hsp_endpoint(&hsp, query_start, IntervalDirection::Left, x_on) {
+            return; // Better HSP with same endpoint already exists
+        }
+        // Check right endpoint
+        if self.x_has_hsp_endpoint(&hsp, query_start, IntervalDirection::Right, x_on) {
+            return; // Better HSP with same endpoint already exists
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:591-599
@@ -1097,14 +1061,7 @@ impl BlastIntervalTree {
         }
 
         // Start the insertion loop
-        self.add_hsp_internal(
-            new_index,
-            region_start,
-            region_end,
-            &hsp,
-            false,
-            index_method,
-        );
+        self.add_hsp_internal(new_index, region_start, region_end, &hsp, false);
     }
 
     /// Internal helper for adding HSP after leaf node has been allocated
@@ -1116,7 +1073,6 @@ impl BlastIntervalTree {
         region_end: i32,
         hsp: &TreeHsp,
         mut index_subject_range: bool,
-        index_method: IndexMethod,
     ) {
         let mut root_index = 0usize;
         let mut current_region_start = region_start;
@@ -1159,7 +1115,6 @@ impl BlastIntervalTree {
                     leftptr as usize,
                     IntervalDirection::Left,
                     index_subject_range,
-                    index_method,
                 );
                 root_index = mid_index;
                 continue;
@@ -1192,7 +1147,6 @@ impl BlastIntervalTree {
                     rightptr as usize,
                     IntervalDirection::Right,
                     index_subject_range,
-                    index_method,
                 );
                 root_index = mid_index;
                 continue;
@@ -1200,13 +1154,10 @@ impl BlastIntervalTree {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:659-701
             else {
                 // The new interval crosses the center of the node
-                if index_subject_range
-                    || index_method == IndexMethod::QueryOnly
-                    || index_method == IndexMethod::StrandIndifferentQueryOnly
-                {
+                if index_subject_range {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:668-675
-                    // If indexing subject offsets already, or only indexing query,
-                    // prepend the new node to the list of "midpoint" nodes
+                    // If indexing subject offsets already, prepend the new node to the list of
+                    // "midpoint" nodes
                     self.nodes[new_index].midptr = self.nodes[root_index].midptr;
                     self.nodes[root_index].midptr = new_index as i32;
                     return;
@@ -1242,7 +1193,6 @@ impl BlastIntervalTree {
         old_leaf_index: usize,
         which_half: IntervalDirection,
         index_subject_range: bool,
-        index_method: IndexMethod,
     ) -> usize {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:709-712
         // Allocate new internal node
@@ -1263,15 +1213,9 @@ impl BlastIntervalTree {
             }
         }
 
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:726-743
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:726-729,740-743
         let (old_region_start, old_region_end) = if index_subject_range {
             (old_hsp.subject_offset, old_hsp.subject_end)
-        } else if index_method == IndexMethod::StrandIndifferentQueryOnly && old_hsp.query_frame < 0
-        {
-            let q_start = old_hsp.query_context_offset;
-            let old_region_end = q_start - old_hsp.query_offset;
-            let old_region_start = q_start - old_hsp.query_end;
-            (old_region_start, old_region_end)
         } else {
             (
                 old_q_start + old_hsp.query_offset,
@@ -1295,10 +1239,7 @@ impl BlastIntervalTree {
             self.nodes[mid_index].rightptr = old_leaf_index as i32;
         } else {
             // Old leaf straddles both subtrees of new node
-            if index_subject_range
-                || index_method == IndexMethod::QueryOnly
-                || index_method == IndexMethod::StrandIndifferentQueryOnly
-            {
+            if index_subject_range {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:771
                 self.nodes[mid_index].midptr = old_leaf_index as i32;
             } else {
@@ -1356,7 +1297,7 @@ impl BlastIntervalTree {
     #[inline]
     pub fn try_add_hsp(&mut self, hsp: TreeHsp, query_context_offset: i32) -> bool {
         if self.x_insertion_ends(&hsp, query_context_offset) {
-            self.add_hsp(hsp, query_context_offset, IndexMethod::QueryAndSubject);
+            self.add_hsp(hsp, query_context_offset);
             return true;
         }
         self.x_try_add_hsp_outside(hsp, query_context_offset)
@@ -1381,7 +1322,7 @@ impl BlastIntervalTree {
                 return false;
             }
         }
-        self.add_hsp(hsp, query_context_offset, IndexMethod::QueryAndSubject);
+        self.add_hsp(hsp, query_context_offset);
         true
     }
 

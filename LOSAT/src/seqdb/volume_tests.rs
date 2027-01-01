@@ -1,5 +1,6 @@
 use super::{overlay_ambiguity_runs, AmbiguityRun, NucleotideAmbiguity, SequenceBlock};
 use crate::seqdb::{RebuildDna, SeqType};
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:896-945
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:403-442
@@ -42,17 +43,6 @@ fn seq_data_keeps_the_stored_bits_of_ncbi2na_and_clears_them_for_ncbi4na() {
     assert_eq!(block.nucleotide_iupac(1).unwrap(), b"ACGTN");
 }
 
-/// A small deterministic generator (xorshift), so the test needs no fixture and no crate.
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self, below: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % below
-    }
-}
-
 /// The letters of the whole sequence with every run applied in stored order (the decode
 /// that `SequenceBlock` does), the reference for any range.
 fn whole_decode(length: usize, runs: &[AmbiguityRun]) -> Vec<u8> {
@@ -61,12 +51,12 @@ fn whole_decode(length: usize, runs: &[AmbiguityRun]) -> Vec<u8> {
     letters
 }
 
-fn check(length: usize, runs: Vec<AmbiguityRun>, rng: &mut Rng, ranges: usize) -> bool {
+fn check(length: usize, runs: Vec<AmbiguityRun>, rng: &mut Random, ranges: usize) -> bool {
     let whole = whole_decode(length, &runs);
     let ambiguity = NucleotideAmbiguity::new(length, 0, runs, None);
     for _ in 0..ranges {
-        let from = rng.next(length as u64 + 1) as usize;
-        let to = from + rng.next((length - from) as u64 + 1) as usize;
+        let from = rng.below(length as u64 + 1) as usize;
+        let to = from + rng.below((length - from) as u64 + 1) as usize;
         let mut letters = vec![b'A'; to - from];
         ambiguity.overlay(from, to, &mut letters);
         assert_eq!(letters, whole[from..to], "range {from}..{to}");
@@ -74,7 +64,7 @@ fn check(length: usize, runs: Vec<AmbiguityRun>, rng: &mut Rng, ranges: usize) -
     ambiguity.ordered
 }
 
-/// The ambiguity loop of `nucleotide_blastna_in` over the whole sequence.
+/// The ambiguity loop of `nucleotide_blastna` over the whole sequence.
 fn whole_runs(runs: &[AmbiguityRun], seq: &mut [u8]) {
     let region_end = seq.len() as i64;
     for run in runs {
@@ -124,18 +114,18 @@ fn slice_runs(runs: &[AmbiguityRun], begin: i64, end: i64, seq: &mut [u8]) {
 // the whole decode's.
 #[test]
 fn the_loader_rebuilds_each_slice_as_its_own_region() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut descending = 0;
     for case in 0..80 {
-        let length = super::LOADER_SLICE + 1 + rng.next(140_000) as usize;
+        let length = super::LOADER_SLICE + 1 + rng.below(140_000) as usize;
         let mut runs = Vec::new();
-        for _ in 0..1 + rng.next(30) {
-            let offset = rng.next(length as u64) as u32;
-            let longest = (length - offset as usize).min(if rng.next(8) == 0 { 3000 } else { 20 });
+        for _ in 0..1 + rng.below(30) {
+            let offset = rng.below(length as u64) as u32;
+            let longest = (length - offset as usize).min(if rng.below(8) == 0 { 3000 } else { 20 });
             runs.push(AmbiguityRun {
                 offset,
-                length: 1 + rng.next(longest as u64) as u32,
-                ncbi4na: rng.next(16) as u8,
+                length: 1 + rng.below(longest as u64) as u32,
+                ncbi4na: rng.below(16) as u8,
             });
         }
         if case % 2 == 0 {
@@ -162,8 +152,8 @@ fn the_loader_rebuilds_each_slice_as_its_own_region() {
                 .collect()
         };
         for _ in 0..20 {
-            let from = rng.next(length as u64) as usize;
-            let to = from + 1 + rng.next((length - from) as u64) as usize;
+            let from = rng.below(length as u64) as usize;
+            let to = from + 1 + rng.below((length - from) as u64) as usize;
             let (first, end) = ambiguity.loader_span(from, to);
             assert!(first <= from && to <= end && end <= length, "case {case}");
             let mut letters = vec![b'A'; end - first];
@@ -194,22 +184,22 @@ fn the_loader_rebuilds_each_slice_as_its_own_region() {
 // of the whole sequence keep its decode for intact databases.
 #[test]
 fn runs_over_ranges_equal_the_whole_decode_inside_them() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     for case in 0..400 {
-        let length = 1 + rng.next(3000) as usize;
+        let length = 1 + rng.below(3000) as usize;
         let mut runs = Vec::new();
-        for _ in 0..rng.next(40) {
-            let offset = match rng.next(20) {
-                0 => 0x8000_0000u32 + rng.next(1 << 20) as u32,
-                1 => length as u32 + rng.next(100) as u32,
-                2 => u32::MAX - rng.next(50) as u32,
-                _ => rng.next(length as u64) as u32,
+        for _ in 0..rng.below(40) {
+            let offset = match rng.below(20) {
+                0 => 0x8000_0000u32 + rng.below(1 << 20) as u32,
+                1 => length as u32 + rng.below(100) as u32,
+                2 => u32::MAX - rng.below(50) as u32,
+                _ => rng.below(length as u64) as u32,
             };
-            let longest = if rng.next(10) == 0 { 5000 } else { 20 };
+            let longest = if rng.below(10) == 0 { 5000 } else { 20 };
             runs.push(AmbiguityRun {
                 offset,
-                length: 1 + rng.next(longest) as u32,
-                ncbi4na: rng.next(16) as u8,
+                length: 1 + rng.below(longest) as u32,
+                ncbi4na: rng.below(16) as u8,
             });
         }
         match case % 3 {
@@ -224,15 +214,15 @@ fn runs_over_ranges_equal_the_whole_decode_inside_them() {
         let mut ranges = Vec::new();
         let mut at = 0usize;
         while at < length {
-            let from = at + rng.next(200) as usize;
-            let to = (from + rng.next(300) as usize).min(length);
+            let from = at + rng.below(200) as usize;
+            let to = (from + rng.below(300) as usize).min(length);
             if from < to {
                 ranges.push((from, to));
             }
             at = if case % 4 == 0 {
                 to.max(at + 1)
             } else {
-                to + 1 + rng.next(100) as usize
+                to + 1 + rng.below(100) as usize
             };
         }
         let mut whole = vec![1u8; length];
@@ -290,18 +280,18 @@ fn runs_over_ranges_equal_the_whole_decode_inside_them() {
 
 #[test]
 fn many_runs_and_many_ranges_equal_the_whole_decode() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     // 3000 ordered runs of 1..=20 bases with gaps of 0..=30 bases (NCBI's layout).
     let mut runs = Vec::new();
     let mut at = 5u32;
     for _ in 0..3000 {
-        let length = 1 + rng.next(20) as u32;
+        let length = 1 + rng.below(20) as u32;
         runs.push(AmbiguityRun {
             offset: at,
             length,
-            ncbi4na: 2 + rng.next(14) as u8,
+            ncbi4na: 2 + rng.below(14) as u8,
         });
-        at += length + rng.next(31) as u32;
+        at += length + rng.below(31) as u32;
     }
     let length = at as usize + 10;
     assert!(check(length, runs.clone(), &mut rng, 5000));
@@ -353,11 +343,11 @@ fn a_range_outside_every_run_stays_unchanged() {
 // NCBI's Int4) and runs past the end.
 #[test]
 fn the_by_byte_decode_equals_the_by_base_decode() {
-    let mut rng = Rng(0x0DDB_1A5E_5BAD_5EED);
+    let mut rng = Random::xorshift(0x0DDB_1A5E_5BAD_5EED);
     for case in 0..600 {
-        let mut length = 1 + rng.next(if case % 3 == 0 { 9 } else { 4000 }) as usize;
+        let mut length = 1 + rng.below(if case % 3 == 0 { 9 } else { 4000 }) as usize;
         let mut packed: Vec<u8> = (0..length.div_ceil(4))
-            .map(|_| rng.next(256) as u8)
+            .map(|_| rng.below(256) as u8)
             .collect();
         if case == 0 {
             // Every stored byte value once.
@@ -365,18 +355,18 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
             length = packed.len() * 4;
         }
         let mut runs = Vec::new();
-        for _ in 0..rng.next(30) {
-            let offset = match rng.next(20) {
-                0 => 0x8000_0000u32 + rng.next(1 << 20) as u32,
-                1 => length as u32 + rng.next(100) as u32,
-                2 => u32::MAX - rng.next(50) as u32,
-                _ => rng.next(length as u64) as u32,
+        for _ in 0..rng.below(30) {
+            let offset = match rng.below(20) {
+                0 => 0x8000_0000u32 + rng.below(1 << 20) as u32,
+                1 => length as u32 + rng.below(100) as u32,
+                2 => u32::MAX - rng.below(50) as u32,
+                _ => rng.below(length as u64) as u32,
             };
-            let longest = if rng.next(10) == 0 { 5000 } else { 20 };
+            let longest = if rng.below(10) == 0 { 5000 } else { 20 };
             runs.push(AmbiguityRun {
                 offset,
-                length: 1 + rng.next(longest) as u32,
-                ncbi4na: rng.next(16) as u8,
+                length: 1 + rng.below(longest) as u32,
+                ncbi4na: rng.below(16) as u8,
             });
         }
         if case % 2 == 0 {
@@ -396,11 +386,11 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         );
         assert_eq!(by_byte, by_base, "case {case}, whole");
         let mut ranges = Vec::new();
-        let mut at = rng.next(7) as usize;
+        let mut at = rng.below(7) as usize;
         while at < length {
-            let to = (at + 1 + rng.next(if case % 2 == 0 { 9 } else { 300 }) as usize).min(length);
+            let to = (at + 1 + rng.below(if case % 2 == 0 { 9 } else { 300 }) as usize).min(length);
             ranges.push((at, to));
-            at = to + rng.next(12) as usize;
+            at = to + rng.below(12) as usize;
         }
         let mut by_base = vec![201u8; length];
         super::x_blastna_by_base_ranges(
@@ -2109,16 +2099,16 @@ fn the_stage_reads_irregular_and_empty_blocks_whole() {
 /// pieces of the whole.
 #[test]
 fn packed_pieces_cover_the_ranges_once() {
-    let mut rng = Rng(0x5EED_0F3A_11CE_0B0B);
+    let mut rng = Random::xorshift(0x5EED_0F3A_11CE_0B0B);
     for case in 0..2000 {
-        let piece = 1 + rng.next(40) as usize;
-        let length = 1 + rng.next(2000) as usize;
+        let piece = 1 + rng.below(40) as usize;
+        let length = 1 + rng.below(2000) as usize;
         let mut ranges = Vec::new();
-        let mut at = rng.next(300) as usize;
+        let mut at = rng.below(300) as usize;
         while at < length {
-            let to = (at + 1 + rng.next(if case % 2 == 0 { 9 } else { 400 }) as usize).min(length);
+            let to = (at + 1 + rng.below(if case % 2 == 0 { 9 } else { 400 }) as usize).min(length);
             ranges.push((at, to));
-            at = to + rng.next(if case % 3 == 0 { 3 } else { 500 }) as usize;
+            at = to + rng.below(if case % 3 == 0 { 3 } else { 500 }) as usize;
         }
         let stored = length / 4 + 1;
         let mut needed = vec![false; stored];
@@ -2157,7 +2147,7 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
     use crate::utils::test_dir::TempDir;
 
     const EDGE: usize = 4 * super::X_PIECE;
-    let mut rng = Rng(0x00F3_2411_0BAD_CAFE);
+    let mut rng = Random::xorshift(0x00F3_2411_0BAD_CAFE);
     let lengths = [
         1,
         4,
@@ -2172,16 +2162,16 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
     let (mut starts, mut ambs) = (Vec::new(), Vec::new());
     for &length in &lengths {
         starts.push(nsq.len() as u32);
-        nsq.extend((0..length / 4).map(|_| rng.next(256) as u8));
-        nsq.push((rng.next(64) as u8) << 2 | (length % 4) as u8);
+        nsq.extend((0..length / 4).map(|_| rng.below(256) as u8));
+        nsq.push((rng.below(64) as u8) << 2 | (length % 4) as u8);
         ambs.push(nsq.len() as u32);
-        let mut offsets: Vec<usize> = (0..40).map(|_| rng.next(length as u64) as usize).collect();
+        let mut offsets: Vec<usize> = (0..40).map(|_| rng.below(length as u64) as usize).collect();
         offsets.extend([EDGE - 2, 2 * EDGE - 3].iter().filter(|&&at| at < length));
         offsets.sort_unstable();
         nsq.extend((0x8000_0000 | (2 * offsets.len() as u32)).to_be_bytes());
         for at in offsets {
-            let run = (1 + rng.next(6) as usize).min(length - at) as u32;
-            let entry = new_entry(1 + rng.next(15) as u32, run, at as i32);
+            let run = (1 + rng.below(6) as usize).min(length - at) as u32;
+            let entry = new_entry(1 + rng.below(15) as u32, run, at as i32);
             nsq.extend(entry.iter().flat_map(|word| word.to_be_bytes()));
         }
     }
@@ -2227,16 +2217,16 @@ fn letters_decoded_from_the_file_are_those_of_the_sequence_read_whole() {
                 let (to, from) = (EDGE - 1 + case % 3, EDGE - 1 + case / 3);
                 ranges = vec![(3, to), (from.max(to), length.max(from.max(to) + 1))];
             } else {
-                let mut at = rng.next(length as u64) as usize;
+                let mut at = rng.below(length as u64) as usize;
                 while at < length {
                     let longest = if case % 2 == 0 { 50 } else { 300_000 };
-                    let to = (at + 1 + rng.next(longest) as usize).min(length);
+                    let to = (at + 1 + rng.below(longest) as usize).min(length);
                     ranges.push((at, to));
-                    at = to + rng.next(length as u64) as usize / 4;
+                    at = to + rng.below(length as u64) as usize / 4;
                 }
             }
             // The whole length held, and pieces of the ranges with their fences and some more bases.
-            let more = rng.next(20_000) as usize;
+            let more = rng.below(20_000) as usize;
             let parts = ranges
                 .iter()
                 .map(|&(from, to)| (from.saturating_sub(1 + more), to + 1 + more));
@@ -2360,13 +2350,13 @@ fn a_damaged_nucleotide_in_the_file_fails_as_one_read_whole() {
 /// range is held where the base before it or after it is.
 #[test]
 fn pieces_hold_the_bases_of_their_parts() {
-    let mut rng = Rng(0x0BA5_E91E_CE50_0001);
+    let mut rng = Random::xorshift(0x0BA5_E91E_CE50_0001);
     for case in 0..400 {
-        let length = 1 + rng.next(120) as usize;
-        let parts: Vec<(usize, usize)> = (0..rng.next(7))
+        let length = 1 + rng.below(120) as usize;
+        let parts: Vec<(usize, usize)> = (0..rng.below(7))
             .map(|_| {
-                let from = rng.next(length as u64 + 10) as usize;
-                (from, from + rng.next(30) as usize)
+                let from = rng.below(length as u64 + 10) as usize;
+                (from, from + rng.below(30) as usize)
             })
             .collect();
         let mut held = vec![false; length];

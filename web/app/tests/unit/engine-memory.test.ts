@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Worker as NodeWorker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { instantiateSerial } from 'losat';
+import { engineBuildName, instantiateSerial } from 'losat';
 import { OUTPUT_FORMATS, recordKeys } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
 import { readReactors, sha256Hex } from '../../../packages/losat/build/reactors';
@@ -241,7 +241,8 @@ describe('endWaits', () => {
 });
 
 describe('readReactors', () => {
-  function minimalReactorsDir(cellsBase?: number): string {
+  /** The directory of two small modules, each with the custom sections `custom` (name, letters) at its end. */
+  function minimalReactorsDir(cellsBase?: number, custom: ReadonlyArray<readonly [string, string]> = []): string {
     const uleb = (v: number): number[] => {
       const out: number[] = [];
       do {
@@ -266,7 +267,8 @@ describe('readReactors', () => {
       return [...uleb(b.length), ...b];
     };
     const sec = (id: number, payload: number[]) => [id, ...uleb(payload.length), ...payload];
-    const serial = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+    const customs = custom.flatMap(([name, letters]) => sec(0, [...str(name), ...new TextEncoder().encode(letters)]));
+    const serial = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...customs]);
     const exportsList = [[...str('grow'), 0, 1]];
     if (cellsBase !== undefined) exportsList.push([...str('__losat_wasm_guard_cells'), 3, 0]);
     const threads = new Uint8Array([
@@ -281,6 +283,7 @@ describe('readReactors', () => {
       ...(cellsBase === undefined ? [] : sec(6, [1, 0x7f, 0, 0x41, ...sleb(cellsBase), 0x0b])),
       ...sec(7, [exportsList.length, ...exportsList.flat()]),
       ...sec(10, [1, 6, 0, 0x20, 0, 0x40, 0, 0x0b]),
+      ...customs,
     ]);
     const dir = mkdtempSync(join(tmpdir(), 'losat-read-reactors-'));
     writeFileSync(join(dir, 'losat-web-serial.wasm'), serial);
@@ -308,6 +311,52 @@ describe('readReactors', () => {
     } finally {
       rmSync(okDir, { recursive: true, force: true });
     }
+  });
+
+  it('refuses a module whose sections cannot be read, and names its file', () => {
+    const refuses = (tail: number[], why: string) => {
+      const dir = mkdtempSync(join(tmpdir(), 'losat-read-reactors-'));
+      const serial = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, ...tail]);
+      writeFileSync(join(dir, 'losat-web-serial.wasm'), serial);
+      writeFileSync(join(dir, 'artifacts.json'), JSON.stringify({ artifacts: { serial: { sha256: sha256Hex(serial) } } }));
+      try {
+        expect(() => readReactors(dir)).toThrow(`${join(dir, 'losat-web-serial.wasm')}: ${why}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    refuses([0, 9, 1, 0x61], 'a section is longer than the module');
+    refuses([0, 0], 'the length of a section cannot be read');
+    refuses([0, ...new Array<number>(200).fill(0x80), 0, 0, 2, 1, 0x78], 'the length of a section cannot be read');
+  });
+
+  // The names of the functions are 5 % of the download, and no engine reads them to run a module.
+  it('leaves the function names out of both modules, and nothing else', () => {
+    // A name section of more than 127 bytes (a length of two bytes) between two others; the producers' bytes hold the word too.
+    const others = [['producers', 'name'], ['target_features', 'x'.repeat(200)]] as const;
+    const read = (custom: ReadonlyArray<readonly [string, string]>) => {
+      const dir = minimalReactorsDir(1_048_576, custom);
+      try {
+        return readReactors(dir);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const plain = read(others);
+    const named = read([others[0], ['name', 'f'.repeat(300)], others[1]]);
+    for (const kind of ['serial', 'threads'] as const) {
+      expect(Buffer.from(named[kind].bytes).equals(Buffer.from(plain[kind].bytes)), kind).toBe(true);
+      expect(named[kind].sha256).toBe(sha256Hex(named[kind].bytes));
+      expect(named[kind].artifactSha256).not.toBe(plain[kind].artifactSha256);
+    }
+    expect(plain.serial).toMatchObject({ sha256: plain.serial.artifactSha256 });
+    expect(plain.serial.transform).toBeUndefined();
+    expect(named.serial.transform).toBe('function names left out');
+    expect(named.threads.transform).toBe(`${plain.threads.transform}; function names left out`);
+    // The engine's name in a run's record says "guarded" of the threaded module only.
+    const asset = (kind: 'serial' | 'threads') => ({ ...named[kind], url: '/engine', size: named[kind].bytes.length });
+    expect(engineBuildName('serial', asset('serial'))).toBe(`losat-web-serial.wasm sha256:${named.serial.artifactSha256.slice(0, 16)}`);
+    expect(engineBuildName('threads', asset('threads'))).toBe(`losat-web-threads.wasm sha256:${named.threads.artifactSha256.slice(0, 16)} (shared-memory guard)`);
   });
 });
 

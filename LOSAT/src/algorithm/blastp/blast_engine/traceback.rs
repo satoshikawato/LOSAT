@@ -38,7 +38,7 @@ use super::{
     preliminary_query_end_compare, preliminary_query_offset_compare, preliminary_score_compare,
     preliminary_tree_hsp, query_nomask_sequence,
 };
-use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, IndexMethod};
+use crate::algorithm::blastn::interval_tree::BlastIntervalTree;
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
@@ -197,11 +197,7 @@ impl OrdinaryTraceback<'_> {
             hsp.subject_start = aligned.subject_start + shift;
             hsp.subject_end = aligned.subject_stop + shift;
             hsp.gapped_subject_start = s_start as i32 + shift;
-            tree.add_hsp(
-                preliminary_tree_hsp(&hsp, ctx.frame_base),
-                ctx.frame_base,
-                IndexMethod::QueryAndSubject,
-            );
+            tree.add_hsp(preliminary_tree_hsp(&hsp, ctx.frame_base), ctx.frame_base);
             traced.push(Traced {
                 hsp,
                 edit_script: aligned.edit_script,
@@ -225,7 +221,7 @@ impl OrdinaryTraceback<'_> {
             if tree.contains_hsp(&node, ctx.frame_base, 0) {
                 continue;
             }
-            tree.add_hsp(node, ctx.frame_base, IndexMethod::QueryAndSubject);
+            tree.add_hsp(node, ctx.frame_base);
             hsp_list.hsps.push(final_hsp(
                 &hsp,
                 edit_script,

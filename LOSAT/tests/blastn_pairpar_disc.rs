@@ -17,67 +17,27 @@
 //! pool: `blastn_dc_latest.rs`) and one query of
 //! 287 kb, whose query block is longer than 8000 letters (the stage takes the diagonal hash only).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-mod reach_support;
-
-/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each
-/// `0`, the default before, unless the search sets it: every search here runs as it was written,
-/// with the switches off that it does not name (the default runs in `default_bundle.rs`).
-/// `LOSAT_X_BNDCONE` (2026-10-24) stays on: the one-thread searches with the switch then run the
-/// stage too, so every template is compared at one thread as well.
-const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
-    ("LOSAT_X_BPDBCUT", "0"),
-    ("LOSAT_X_BPLKPAHEAD", "0"),
-    ("LOSAT_X_BPREDOLPT", "0"),
-    ("LOSAT_X_BPREDOPAR", "0"),
-    ("LOSAT_X_DIAGLV", "0"),
-    ("LOSAT_X_PAIRPARDISC", "0"),
-    ("LOSAT_X_PAIRPARFOLD", "0"),
-    ("LOSAT_X_QPREPPAR", "0"),
-    ("LOSAT_X_RPTSTREAM", "0"),
-];
+use crate::support::{expect_counts, fasta, losat, LosatCommand, Reach, PREVIOUS_DEFAULT};
 
 const SWITCH: (&str, &str) = ("LOSAT_X_PAIRPARDISC", "1");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
 /// One search of LC738874 (query) against LC738868 (subject), `-outfmt 6` on standard output,
-/// with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more
-/// than one thread, and it selects nothing. Returns the report and the standard error.
+/// with the switches of `PREVIOUS_DEFAULT` at `0` and then the given variables. Returns the
+/// report and the standard error.
+/// `LOSAT_X_BNDCONE` (2026-10-24) is not in that table and stays on: the one-thread searches with
+/// the switch then run the stage too, so every template is compared at one thread as well.
 fn blastn(task_args: &[&str], threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(fasta("LC738874.fasta"))
-        .arg("-subject")
-        .arg(fasta("LC738868.fasta"))
+        .query(fasta("LC738874.fasta"))
+        .subject(fasta("LC738868.fasta"))
         .args(task_args)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(PREVIOUS_DEFAULT.iter().copied())
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{task_args:?} {switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(PREVIOUS_DEFAULT)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// For one template: the search without the switch at one thread, then with the switch at 1, 2
@@ -89,7 +49,7 @@ fn check_template(template: &[&str]) {
     assert!(!expected.is_empty(), "{template:?}: no hits");
     assert_eq!(expected_stderr, "", "{template:?}");
     for threads in [1, 2, 4] {
-        let reach = reach_support::Reach::new("pairpardisc");
+        let reach = Reach::new("pairpardisc");
         let (report, stderr) = blastn(&task_args, threads, &[SWITCH, reach.var()]);
         assert!(
             report == expected,
@@ -106,17 +66,12 @@ fn check_template(template: &[&str]) {
 /// The `chunks=` count of the stage's `LOSAT_TIMING` line (`[TIMING] x_pairpardisc_seed:
 /// chunks=N strips=M ...`) and the strip count `M` in `stderr`.
 fn stage_counts(stderr: &str) -> (u64, u64) {
-    let line = stderr
-        .lines()
-        .find(|line| line.starts_with("[TIMING] x_pairpardisc_seed: chunks="))
-        .unwrap_or_else(|| panic!("no x_pairpardisc_seed line:\n{stderr}"));
-    let field = |name: &str| -> u64 {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(name))
-            .and_then(|value| value.parse().ok())
-            .unwrap_or_else(|| panic!("no {name} in: {line}"))
-    };
-    (field("chunks="), field("strips="))
+    let [chunks, strips] = expect_counts(
+        stderr,
+        "[TIMING] x_pairpardisc_seed: ",
+        ["chunks", "strips"],
+    );
+    (chunks, strips)
 }
 
 // The switch-on runs of `check_template` compare bytes only, which a stage that silently
@@ -277,7 +232,7 @@ fn contiguous_tables_are_not_taken() {
         ),
     ] {
         let (expected, _) = blastn(task_args, 4, &[]);
-        let reach = reach_support::Reach::new(name);
+        let reach = Reach::new(name);
         let (report, stderr) = blastn(task_args, 4, &[SWITCH, reach.var()]);
         assert!(report == expected, "{task_args:?} with {SWITCH:?}");
         assert_eq!(stderr, "");

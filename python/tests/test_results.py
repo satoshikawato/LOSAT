@@ -41,6 +41,7 @@ def test_a_table_is_a_sequence_of_hsps(blastp):
     assert isinstance(hsps[0], Hsp)
     assert hsps[-1] == hsps[len(hsps) - 1]
     assert [hsp.index for hsp in hsps] == list(range(len(hsps)))
+    assert next(reversed(hsps)) == hsps[-1]
     assert hsps[1:3][0] == hsps[1]
     assert len(hsps[1:3]) == 2
     assert len(hsps[5:5]) == 0
@@ -147,6 +148,28 @@ def test_a_table_of_no_hits():
 def test_bytes_that_are_no_table_are_refused():
     with pytest.raises(ValueError):
         HspTable(b"not a stream")
+
+
+def test_a_damaged_stream_is_refused_or_read(blastp):
+    """One flipped bit in each byte of a table's stream: `ValueError`, or a table that works.
+
+    Its values are the same or others.
+    """
+    stream = blastp.hsps[:2].__reduce__()[1][0]
+    refused = 0
+    for at in range(len(stream)):
+        damaged = bytearray(stream)
+        damaged[at] ^= 1 << at % 8
+        try:
+            table = HspTable(bytes(damaged))
+        except ValueError:
+            refused += 1
+        else:
+            assert pickle.loads(pickle.dumps(table)) == table
+            for hsp in table:
+                assert repr(hsp) and isinstance(hsp.query_range, slice)
+                assert len([hsp[name] for name in table.columns]) == len(blastp.hsps.columns)
+    assert 0 < refused < len(stream)
 
 
 def search_in_another_process(fasta_text: str) -> Outcome:

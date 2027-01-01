@@ -1,5 +1,9 @@
-use super::{drive, search_in_order, Waiting, WaitingBound, Window};
+use super::{
+    drive, hand_over_all, search_in_order, Finish, InOrder, InTurn, Stored, Waiting, WaitingBound,
+    Window,
+};
 use crate::utils::thread_wait_tests::Signal;
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn pool(threads: usize) -> rayon::ThreadPool {
@@ -1134,15 +1138,16 @@ fn units_a_look_ahead_helper_claims_the_item_when_the_window_moves() {
 // a thread that is not counted may sleep: then once.
 #[test]
 fn a_run_of_results_wakes_the_sleepers_once() {
-    let store = |shared: &Window<'_, usize>, items: std::ops::Range<usize>| {
+    let store = |shared: &Window<'_, usize, Infallible>, items: std::ops::Range<usize>| {
         for i in items {
-            *shared.slots[i % shared.window].lock().unwrap() = Some(i);
+            *shared.slots[i % shared.window].lock().unwrap() = Some(Stored::Found(i));
             shared.ready[i % shared.window].store(true, Ordering::SeqCst);
         }
     };
-    let hand = |shared: &Window<'_, usize>, each: &mut (dyn FnMut(usize, usize) + Send)| {
+    let hand = |shared: &Window<'_, usize, Infallible>,
+                each: &mut (dyn FnMut(usize, usize) + Send)| {
         let before = shared.wakes.0.load(Ordering::SeqCst);
-        shared.hand_over_ready(0, &std::sync::Mutex::new(each));
+        shared.hand_over_ready(0, &InTurn::new(each));
         shared.wakes.0.load(Ordering::SeqCst) - before
     };
     // 8 of 20 items claimed, a window of 8: full, no thread waiting.
@@ -1221,8 +1226,7 @@ fn a_thread_counts_as_waiting_until_its_next_item() {
         }
         handed.push(i);
     };
-    let hand_over: std::sync::Mutex<&mut (dyn FnMut(usize, ()) + Send)> =
-        std::sync::Mutex::new(&mut each);
+    let hand_over = InTurn::new(&mut each);
     pool(2).broadcast(|ctx| shared.participant(ctx.index(), &|| (), &search, &hand_over));
     assert_eq!(handed, [0, 1]);
     assert_eq!(waiting(), 0, "no thread is counted after the pass");
@@ -1234,14 +1238,14 @@ fn a_thread_counts_as_waiting_until_its_next_item() {
 // and one that waits for its holder however much is waiting.
 #[test]
 fn the_hand_over_stays_with_its_last_holder_until_half_a_window_is_claimed() {
-    let shared = Window::<usize>::new(20, 8, false, None);
+    let shared = Window::<usize, Infallible>::new(20, 8, false, None);
     shared.next.0.store(1, Ordering::SeqCst);
-    *shared.slots[0].lock().unwrap() = Some(0);
+    *shared.slots[0].lock().unwrap() = Some(Stored::Found(0));
     shared.ready[0].store(true, Ordering::SeqCst);
     let mut handed = Vec::new();
     let mut each = |i: usize, _: usize| handed.push(i);
-    assert!(shared.hand_over_ready(1, &std::sync::Mutex::new(&mut each)));
-    assert!(!shared.hand_over_ready(2, &std::sync::Mutex::new(&mut each)));
+    assert!(shared.hand_over_ready(1, &InTurn::new(&mut each)));
+    assert!(!shared.hand_over_ready(2, &InTurn::new(&mut each)));
     assert_eq!(handed, [0]);
     for (ahead, other) in [(0, false), (3, false), (4, true), (7, true)] {
         assert!(
@@ -1282,7 +1286,7 @@ fn the_hand_over_of_a_pass_starts_with_the_thread_that_calls_it() {
         };
         let shared = Window::new(40, 40, false, None);
         shared.next.0.store(1, Ordering::SeqCst);
-        *shared.slots[0].lock().unwrap() = Some(());
+        *shared.slots[0].lock().unwrap() = Some(Stored::Found(()));
         shared.ready[0].store(true, Ordering::SeqCst);
         let mut handed = Vec::new();
         drive(true, shared, &|| (), &search, &mut |i, ()| {
@@ -1301,7 +1305,7 @@ fn the_hand_over_of_a_pass_starts_with_the_thread_that_calls_it() {
 // thread 1, never comes). Catches a thread that hands over only where it finds the window full.
 #[test]
 fn a_thread_takes_the_hand_over_after_an_item_half_a_window_ahead() {
-    let shared = Window::<usize>::new(20, 8, false, None);
+    let shared = Window::<usize, Infallible>::new(20, 8, false, None);
     shared.holder.0.store(1, Ordering::SeqCst);
     let searched = AtomicUsize::new(0);
     let search = |_: &mut (), i: usize| {
@@ -1310,7 +1314,7 @@ fn a_thread_takes_the_hand_over_after_an_item_half_a_window_ahead() {
     };
     let mut handed = Vec::new();
     let mut each = |i: usize, _: usize| handed.push((i, searched.load(Ordering::SeqCst)));
-    shared.participant(2, &|| (), &search, &std::sync::Mutex::new(&mut each));
+    shared.participant(2, &|| (), &search, &InTurn::new(&mut each));
     assert_eq!(handed.len(), 20);
     assert_eq!(
         handed[..6],
@@ -1323,19 +1327,19 @@ fn a_thread_takes_the_hand_over_after_an_item_half_a_window_ahead() {
 // hand-over that goes to whichever thread ends last.
 #[test]
 fn with_no_item_left_only_the_holder_hands_over() {
-    let shared = Window::<usize>::new(8, 8, false, None);
+    let shared = Window::<usize, Infallible>::new(8, 8, false, None);
     shared.next.0.store(8, Ordering::SeqCst);
     shared.handed.0.store(7, Ordering::SeqCst);
     shared.holder.0.store(1, Ordering::SeqCst);
-    *shared.slots[7].lock().unwrap() = Some(7);
+    *shared.slots[7].lock().unwrap() = Some(Stored::Found(7));
     shared.ready[7].store(true, Ordering::SeqCst);
     assert!(!shared.hands_over(2, 7, 7), "thread 1 holds it");
     let mut handed = Vec::new();
     let mut each = |i: usize, _: usize| handed.push(i);
     let search = |_: &mut (), i: usize| -> usize { panic!("no item is left, {i} searched") };
-    shared.participant(2, &|| (), &search, &std::sync::Mutex::new(&mut each));
+    shared.participant(2, &|| (), &search, &InTurn::new(&mut each));
     assert!(shared.ready[7].load(Ordering::SeqCst), "left to thread 1");
-    shared.participant(1, &|| (), &search, &std::sync::Mutex::new(&mut each));
+    shared.participant(1, &|| (), &search, &InTurn::new(&mut each));
     assert_eq!(handed, [7]);
 }
 
@@ -1419,12 +1423,12 @@ fn a_hand_over_that_lowers_the_bytes_turns_the_source_on() {
         waiting_bytes: &bytes,
         max_bytes: 10,
     };
-    let mut shared = Window::<usize>::new(20, 8, false, Some(bound));
+    let mut shared = Window::<usize, Infallible>::new(20, 8, false, Some(bound));
     shared.source = Some(units.pass_source());
     shared.next.0.store(3, Ordering::SeqCst);
     shared.note_source();
     assert!(!units.to_claim(), "full by the bytes");
-    *shared.slots[0].lock().unwrap() = Some(0);
+    *shared.slots[0].lock().unwrap() = Some(Stored::Found(0));
     shared.ready[0].store(true, Ordering::SeqCst);
     let mut each = |_: usize, _: usize| {
         assert!(
@@ -1433,6 +1437,360 @@ fn a_hand_over_that_lowers_the_bytes_turns_the_source_on() {
         );
         bytes.store(0, Ordering::SeqCst);
     };
-    assert!(shared.hand_over_ready(0, &std::sync::Mutex::new(&mut each)));
+    assert!(shared.hand_over_ready(0, &InTurn::new(&mut each)));
     assert!(units.to_claim(), "the bytes went down");
+}
+
+/// Steps whose every third item, and item 0, has a finish: what each step was given, in order.
+#[derive(Default)]
+struct Steps {
+    settled: Vec<usize>,
+    saved: Vec<(usize, u64)>,
+}
+
+/// The finish of `Steps`: how many run at once, and the most that did.
+#[derive(Clone, Copy)]
+struct Slow<'a> {
+    running: &'a AtomicUsize,
+    most: &'a AtomicUsize,
+    wait_for: usize,
+}
+
+/// Waits until `done`; a test whose pass waits for ever fails here.
+fn wait_until(done: impl Fn() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(start.elapsed().as_secs() < 120, "nothing came");
+        std::thread::yield_now();
+    }
+}
+
+impl Finish<usize, u64, u64> for Slow<'_> {
+    fn has_finish(&self, found: &u64) -> bool {
+        found.is_multiple_of(3)
+    }
+
+    // The first finishes wait for each other: one thread at a time would never end.
+    fn finish(&self, _: usize, settled: &mut u64) {
+        if !self.has_finish(settled) {
+            return;
+        }
+        let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(running, Ordering::SeqCst);
+        wait_until(|| self.most.load(Ordering::SeqCst) >= self.wait_for);
+        *settled += 1_000_000;
+        self.running.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct WithFinish<'a>(Steps, Slow<'a>);
+
+impl<'a> InOrder<usize, u64> for WithFinish<'a> {
+    type Settled = u64;
+    type Finish = Slow<'a>;
+
+    fn finisher(&self) -> Slow<'a> {
+        self.1
+    }
+
+    fn hand_over(&mut self, i: usize, found: u64) {
+        assert!(!self.1.has_finish(&found));
+        self.0.settled.push(i);
+        self.0.saved.push((i, found));
+    }
+
+    fn settle_next(&mut self, i: usize, found: u64) -> (u64, bool) {
+        self.0.settled.push(i);
+        (found, self.1.has_finish(&found))
+    }
+
+    fn save(&mut self, i: usize, settled: u64) {
+        self.0.saved.push((i, settled));
+    }
+}
+
+// LOSAT_X_BNHANDANY on and off: items are settled and saved in item order, each finished once where it
+// has a finish, whatever order the finishes end in, and with the switch `threads` finishes run at once
+// (the test fails where the thread that hands over runs them one after another). Catches a finish run under the hand-over's lock, an
+// item saved before its finish, one settled out of order, and a pass that leaves a finish behind.
+#[test]
+fn finishes_run_beside_each_other_and_their_items_are_saved_in_order() {
+    for hand_any in [true, false] {
+        for (threads, n, window) in [(2, 40, 8), (4, 200, 16), (4, 5, 64), (8, 300, 130)] {
+            let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            // (with LOSAT_X_BNHANDANY=0 only the owner settles, and it takes finishes too)
+            let at_once = if hand_any { threads } else { 1 };
+            let wait_for = at_once.min(n / 3).min(window / 3);
+            let slow = Slow {
+                running: &running,
+                most: &most,
+                wait_for,
+            };
+            let mut steps = WithFinish(Steps::default(), slow);
+            let search = |_: &mut (), i: usize| {
+                std::hint::black_box(work(i));
+                i as u64
+            };
+            pool(threads).install(|| {
+                let shared = Window::new(n, window, true, None);
+                drive(hand_any, shared, &|| (), &search, &mut steps);
+            });
+            let finished = |i: usize| i as u64 + if i.is_multiple_of(3) { 1_000_000 } else { 0 };
+            let want: Vec<_> = (0..n).map(|i| (i, finished(i))).collect();
+            assert_eq!(steps.0.saved, want, "{hand_any} {threads} {n}");
+            assert!(steps.0.settled.iter().copied().eq(0..n), "settled in order");
+            assert!(most.load(Ordering::SeqCst) >= wait_for);
+        }
+    }
+}
+
+// The drivers without a window (`hand_over_all`): the same steps.
+#[test]
+fn results_that_are_all_there_are_settled_finished_and_saved_in_order() {
+    let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let slow = Slow {
+        running: &running,
+        most: &most,
+        wait_for: 2,
+    };
+    // (the first items have no finish, so they are saved at once)
+    let results: Vec<u64> = (1..40).collect();
+    let mut steps = WithFinish(Steps::default(), slow);
+    pool(4).install(|| hand_over_all(results, &mut steps));
+    assert!(steps.0.settled.iter().copied().eq(0..39));
+    let finished = |found: u64| {
+        found
+            + if found.is_multiple_of(3) {
+                1_000_000
+            } else {
+                0
+            }
+    };
+    let want: Vec<_> = (0..39).map(|i| (i, finished(i as u64 + 1))).collect();
+    assert_eq!(steps.0.saved, want);
+}
+
+// A job of the pool on the thread that holds the hand-over (a wait inside a chunk's search again) leaves
+// the finish alone, and the hand-over starts a job for it again when it lets go. Catches a long
+// finish that keeps the hand-over from every other item.
+#[test]
+fn the_thread_that_hands_over_leaves_a_finish_to_the_others() {
+    let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let slow = Slow {
+        running: &running,
+        most: &most,
+        wait_for: 1,
+    };
+    let shared = Window::<u64, u64>::new(4, 4, false, None);
+    let mut steps = WithFinish(Steps::default(), slow);
+    let started = AtomicUsize::new(0);
+    let start_job = || {
+        started.fetch_add(1, Ordering::SeqCst);
+        // (here the job comes at once, to the thread that settles the item)
+        shared.ticket(Some(1), &slow);
+    };
+    let in_turn = InTurn {
+        start_job: Some(&start_job),
+        ..InTurn::new(&mut steps)
+    };
+    shared.store(0, Stored::Found(0));
+    shared.store(1, Stored::Found(1));
+    assert!(shared.hand_over_ready(1, &in_turn));
+    // Declined under the hand-over, then started again and taken after it.
+    assert_eq!(started.load(Ordering::SeqCst), 2);
+    assert_eq!(shared.handed.0.load(Ordering::SeqCst), 2);
+    assert_eq!(steps.0.saved, [(0, 1_000_000), (1, 1)]);
+}
+
+// LOSAT_X_BNHANDANY, every item claimed: while the thread that held the hand-over runs a finish, or a
+// long search, another one settles the next long item before it leaves. Each of four threads has one
+// item; the searches of the later ones end once the first finish runs, which ends only beside the
+// three others. Catches a finish that waits for the thread that held the hand-over.
+#[test]
+fn a_long_item_is_settled_while_its_holder_runs_a_finish() {
+    for round in 0..50 {
+        let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let slow = Slow {
+            running: &running,
+            most: &most,
+            wait_for: 4,
+        };
+        let claimed = AtomicUsize::new(0);
+        let search = |_: &mut (), i: usize| {
+            claimed.fetch_add(1, Ordering::SeqCst);
+            wait_until(|| claimed.load(Ordering::SeqCst) == 4);
+            wait_until(|| i == 0 || most.load(Ordering::SeqCst) > 0);
+            3 * i as u64
+        };
+        let mut steps = WithFinish(Steps::default(), slow);
+        pool(4).install(|| {
+            let shared = Window::new(4, 64, true, None);
+            drive(true, shared, &|| (), &search, &mut steps);
+        });
+        let want: Vec<_> = (0..4).map(|i| (i, 1_000_000 + 3 * i as u64)).collect();
+        assert_eq!(steps.0.saved, want, "round {round}");
+    }
+}
+
+/// The items of a short pass: one without a finish, one with, and one that has none once it is
+/// settled (a long sequence without a hit).
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Short,
+    Long,
+    Empty,
+}
+
+#[derive(Default)]
+struct Nothing(usize);
+
+struct FinishNothing;
+
+impl Finish<usize, Item, Item> for FinishNothing {
+    fn has_finish(&self, found: &Item) -> bool {
+        *found != Item::Short
+    }
+
+    fn finish(&self, _: usize, _: &mut Item) {}
+}
+
+impl InOrder<usize, Item> for Nothing {
+    type Settled = Item;
+    type Finish = FinishNothing;
+
+    fn finisher(&self) -> FinishNothing {
+        FinishNothing
+    }
+
+    fn hand_over(&mut self, i: usize, found: Item) {
+        self.save(i, found);
+    }
+
+    fn settle_next(&mut self, _: usize, found: Item) -> (Item, bool) {
+        (found, found == Item::Long)
+    }
+
+    fn save(&mut self, i: usize, _: Item) {
+        assert_eq!(i, self.0);
+        self.0 += 1;
+    }
+}
+
+// LOSAT_X_BNHANDANY: many passes of one to three items whose searches and finishes take no time, in
+// several pools at once with more threads than CPUs, so that a thread stops anywhere between two
+// steps: every pass saves every item. (A thread that leaves the pass as its last holder while an
+// item is not saved, `Window::leaves`, ends it with a panic, but which order the threads take is
+// chance: the passes here seldom show it.)
+#[test]
+fn short_passes_on_more_threads_than_cpus_save_every_item() {
+    use Item::{Empty, Long, Short};
+    const PASSES: usize = 2_000;
+    let items: [&[Item]; 6] = [
+        &[Long],
+        &[Short, Long],
+        &[Long, Short],
+        &[Empty, Short],
+        &[Long, Long, Short],
+        &[Empty, Long, Short],
+    ];
+    let cpus = std::thread::available_parallelism().map_or(4, usize::from);
+    let start = std::time::Instant::now();
+    let passes = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for number in 0..(cpus / 2 + 1).max(4) {
+            let passes = &passes;
+            scope.spawn(move || {
+                let pool = pool(2 + number % 3);
+                for pass in 0..PASSES {
+                    if start.elapsed().as_secs() >= 3 {
+                        break;
+                    }
+                    let items = items[(pass + number) % items.len()];
+                    let mut steps = Nothing::default();
+                    pool.install(|| {
+                        let shared = Window::new(items.len(), 64, true, None);
+                        let search = |_: &mut (), i: usize| items[i];
+                        drive(true, shared, &|| (), &search, &mut steps);
+                    });
+                    assert_eq!(steps.0, items.len());
+                    passes.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    eprintln!("{passes:?} passes in {:?}", start.elapsed());
+}
+
+/// Every item has a finish, and that of item 6 panics; keeps the items saved.
+struct Panics<'a>(&'a mut Vec<usize>);
+
+struct PanicsAtSix;
+
+impl Finish<usize, usize, usize> for PanicsAtSix {
+    fn has_finish(&self, _: &usize) -> bool {
+        true
+    }
+
+    fn finish(&self, i: usize, _: &mut usize) {
+        assert!(i != 6, "the finish of item 6");
+    }
+}
+
+impl InOrder<usize, usize> for Panics<'_> {
+    type Settled = usize;
+    type Finish = PanicsAtSix;
+
+    fn finisher(&self) -> PanicsAtSix {
+        PanicsAtSix
+    }
+
+    fn hand_over(&mut self, _: usize, _: usize) {
+        unreachable!("every item has a finish");
+    }
+
+    fn settle_next(&mut self, _: usize, found: usize) -> (usize, bool) {
+        (found, true)
+    }
+
+    fn save(&mut self, i: usize, _: usize) {
+        self.0.push(i);
+    }
+}
+
+// A panic in a finish, on a thread of the pass or in a job of the pool, ends the pass with that panic:
+// no thread waits for the item, and nothing after it is saved. Catches a pass that hangs (each runs
+// on a thread of its own, which the test waits for no longer than two minutes), or that returns as
+// if it had handed over every item.
+#[test]
+fn a_panic_in_a_finish_ends_the_pass() {
+    for hand_any in [true, false] {
+        for (threads, n, window) in [(2, 40, 8), (4, 8, 64), (4, 200, 16)] {
+            let (ended, end) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut saved = Vec::new();
+                let mut steps = Panics(&mut saved);
+                let search = |_: &mut (), i: usize| {
+                    std::hint::black_box(work(i));
+                    i
+                };
+                let pass = std::panic::AssertUnwindSafe(|| {
+                    pool(threads).install(|| {
+                        let shared = Window::new(n, window, true, None);
+                        drive(hand_any, shared, &|| (), &search, &mut steps);
+                    });
+                });
+                let result = std::panic::catch_unwind(pass);
+                let _ = ended.send((result, saved));
+            });
+            let (result, saved) = end
+                .recv_timeout(std::time::Duration::from_secs(120))
+                .expect("the pass ends");
+            let panic = result.expect_err("the pass fails");
+            if hand_any {
+                let text = panic.downcast_ref::<&str>().copied();
+                assert_eq!(text, Some("the finish of item 6"), "{threads} {n}");
+            }
+            assert!(saved.len() <= 6 && saved.iter().copied().eq(0..saved.len()));
+        }
+    }
 }

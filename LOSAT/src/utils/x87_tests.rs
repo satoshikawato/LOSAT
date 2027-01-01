@@ -2,6 +2,7 @@
 // The expected values are the results of the x87 unit itself (gcc long double on x86-64
 // Linux, control word 0x037F): `fmul`, `fdiv`, `fadd` of two doubles and `fstpl`.
 use super::X87;
+use crate::utils::random_tests::Random;
 
 fn ld(exponent: i32, significand: u64) -> X87 {
     X87::from_parts(significand, exponent)
@@ -182,11 +183,9 @@ fn to_f64_rounds_ties_to_even_carries_and_gives_subnormals() {
 
 #[test]
 fn f64_round_trips_exactly() {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     for _ in 0..100_000 {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
+        let state = random.next();
         // Every finite double, subnormals included (the top exponent field, 0x7FF, is skipped).
         let bits = (state & !(0x7FF << 52)) | (((state >> 52) % 0x7FF) << 52);
         let x = f64::from_bits(bits);

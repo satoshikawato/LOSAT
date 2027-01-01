@@ -44,9 +44,9 @@ use super::super::archive;
 use super::super::args::{BlastnArgs, QueryStrand};
 use super::super::blast_extend::DiagStruct;
 use super::super::coordination::{
-    chunk_query_masks, configure_task, finalize_task_config, prepare_sequence_data, query_masks,
-    reverse_mask_intervals, subject_metadata_from_records, x_archive_dust, LookupTables, MaskError,
-    QueryLetters, SequenceData, SubjectMetadata,
+    chunk_query_masks, configure_task, prepare_sequence_data, query_masks, reverse_mask_intervals,
+    subject_metadata_from_records, x_archive_dust, LookupTables, MaskError, QueryLetters,
+    SequenceData, SubjectMetadata,
 };
 use super::super::disc_lookup::{choose_disc_scan_subject, disc_word_scan_subject};
 use super::super::extension::{
@@ -62,7 +62,7 @@ use super::super::hsp::{
     trim_by_max_hsps, update_best_evalue, BlastnHitList, BlastnHsp, BlastnHspList,
     BlastnOutputFormat, HitList, HitListEntry,
 };
-use super::super::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
+use super::super::interval_tree::{BlastIntervalTree, TreeHsp};
 use super::super::lookup::{
     build_unmasked_ranges, encode_reverse_complement_blastna_into, DiscTemplates,
 };
@@ -129,6 +129,18 @@ mod x_few_subj;
 // `Split` where a thread became idle).
 #[path = "x_bnunits.rs"]
 mod x_bnunits;
+
+// The steps of a hand-over in item order (`x_in_order::InOrder`). A build without threads calls one of
+// them.
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
+#[path = "x_in_order.rs"]
+mod x_in_order;
 
 // EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the pool threads in
 // OID order with a bounded window of results handed over in OID order (by the owner with
@@ -346,6 +358,15 @@ mod x_query_scan_par;
 // uses the private types of this file).
 #[path = "batch_setup.rs"]
 mod batch_setup;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185 (the lookup table) and
+// c++/src/algo/blast/core/blast_parameters.c:166-233,455-482 (the diagonal container and the
+// gapped X-dropoffs).
+// What a query batch's search decides once from its queries (its tests use the private types of
+// this file).
+#[path = "batch_shape.rs"]
+mod batch_shape;
+use batch_shape::BatchShape;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:455-532
 // (`BlastSetup_ScoreBlkInit`), :887-999 (`BLAST_GapAlignSetUp`) and :699-850
@@ -993,8 +1014,8 @@ struct DiagHashTable {
     spec: Option<Box<diag_spec::Spec>>,
     // No NCBI counterpart: what the pool found in the chunks of a long sequence, not merged yet
     // (`diag_spec.rs`): on a worker's table from their search to the sequence's hand-over, and on the
-    // hand-over's table until they are merged. Empty at every other time.
-    apart: Vec<diag_spec::ChunkFound>,
+    // hand-over's table until they are settled. Empty at every other time.
+    apart: Vec<diag_spec::KeptChunk>,
 }
 
 impl DiagHashTable {
@@ -3326,11 +3347,11 @@ fn x_bn_pv_once(head: &x_dc_csr::XPacked<'_>) -> bool {
 const X_PV_ONCE_MAX_BITS: usize = 1 << 20;
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNEXTFIRST, in the strict set: on unless it is `0`)
-/// `pair_extend::extend_offset_pairs` extends a megablast table's lookup hit to its word before it
-/// looks up the hit's context, so a hit whose word is not found costs only its extension, as in
-/// NCBI's `s_BlastNaExtend`, where the table's lookup width is below the word size; the strips'
-/// scan of such a table (`x_pair_seed::seed_of_pair_in`) does the same. The words and every value
-/// are the same.
+/// `pair_extend::extend_offset_pairs` looks up a hit's context later than at the hit's start: where
+/// the table's lookup width is below the word size, after the hit is extended to its word, and where
+/// it is the word size, before the ungapped extension, as NCBI does (na_ungapped.c:728-733,897-903),
+/// so a hit that is dropped earlier costs no lookup. The strips' scan (`x_pair_seed::seed_of_pair_in`)
+/// does the first of the two. The words and every value are the same.
 pub(super) fn x_bn_ext_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))
@@ -3838,6 +3859,106 @@ fn prelim_subject_best_hit(combined: &mut Vec<PrelimHit>, query_lengths: &[usize
     });
 }
 
+/// Cuts `hits`, the HSPs of the subject chunk at `offset`, down before they wait for their merge:
+/// drops each HSP that the best-hit filter after that merge (`prelim_subject_best_hit`) removes
+/// whatever the chunks before it hold. That is an HSP B after a better HSP A (no tie) of its
+/// context whose query range holds B's, where neither starts in the overlap with the chunk before.
+///
+/// Exact: the merge changes neither and puts A before B. If A is kept when its turn comes, it
+/// removes B; what removed A before that turn has A's range within its own widened one, so B's too,
+/// and removed B in the same turn. So B is gone before its own turn and removes nothing. Here no
+/// range is widened: an HSP within a widened range is not always within that of what removes the
+/// better one. The filter's widened ranges start at 0 or later, so a B that starts below 0 stays.
+///
+/// The merge's swaps (`strip_to_front`) move HSPs outside the overlap too, which decides the order
+/// of ties. Returns the order of the HSPs that are left after the swaps of the whole list, empty
+/// where that is their order in `hits`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2537-2580,2890-2945
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn drop_contained_prelim_hits(
+    hits: &mut Vec<PrelimHit>,
+    offset: usize,
+    chunk_overlap_size: usize,
+) -> Vec<u32> {
+    let in_strip = |hsp: &PrelimHit| starts_in_overlap(hsp, offset, chunk_overlap_size);
+    // The query ranges so far that no other one holds: context and start, to end and place in
+    // `hits`. Within a context the ends ascend with the starts.
+    let mut ranges = std::collections::BTreeMap::<(u32, i32), (i32, usize)>::new();
+    let mut dropped = vec![false; hits.len()];
+    for (index, hsp) in hits.iter().enumerate() {
+        if in_strip(hsp) {
+            continue;
+        }
+        let (context, end) = (hsp.context_idx, hsp.prelim_qe);
+        let start = (context, hsp.prelim_qs);
+        let before = ranges.range((context, i32::MIN)..=start).next_back();
+        if let Some((_, &(_, better))) = before.filter(|(_, (widest, _))| *widest >= end) {
+            dropped[index] =
+                hsp.prelim_qs >= 0 && score_compare_prelim_hits(&hits[better], hsp).is_lt();
+            continue;
+        }
+        while let Some((&held, _)) = (ranges.range(start..).next())
+            .filter(|(held, (held_end, _))| held.0 == context && *held_end <= end)
+        {
+            ranges.remove(&held);
+        }
+        ranges.insert(start, (end, index));
+    }
+    if !dropped.contains(&true) {
+        return Vec::new();
+    }
+
+    // (NCBI counts a list's HSPs in an `Int4`.)
+    let mut order: Vec<u32> = (0..hits.len() as u32).collect();
+    strip_to_front(&mut order, |&index| in_strip(&hits[index as usize]));
+    order.retain(|&index| !dropped[index as usize]);
+    let mut left = 0;
+    let places: Vec<u32> = (dropped.iter())
+        .map(|&dropped| {
+            let place = left;
+            left += u32::from(!dropped);
+            place
+        })
+        .collect();
+    for index in &mut order {
+        *index = places[*index as usize];
+    }
+    let mut marks = dropped.iter();
+    hits.retain(|_| marks.next() == Some(&false));
+    if order.is_sorted() {
+        return Vec::new();
+    }
+    order.shrink_to_fit();
+    order
+}
+
+/// Whether an HSP of the subject chunk at `offset` starts in its overlap with the chunk before it,
+/// so that the merge of the two lists compares it with that one's.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2901-2910
+fn starts_in_overlap(hsp: &PrelimHit, offset: usize, chunk_overlap_size: usize) -> bool {
+    hsp.prelim_ss < offset.saturating_add(chunk_overlap_size)
+}
+
+/// Puts the HSPs of a list that are `in_strip` first, in their order, with swaps that reorder the
+/// others. Returns how many they are.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2890-2945
+fn strip_to_front<T>(list: &mut [T], in_strip: impl Fn(&T) -> bool) -> usize {
+    let mut hspcnt = 0;
+    for index in 0..list.len() {
+        if in_strip(&list[index]) {
+            list.swap(hspcnt, index);
+            hspcnt += 1;
+        }
+    }
+    hspcnt
+}
+
 /// Where the second of two preliminary HSP lists continues the first: the start of a subject
 /// chunk, or the offsets of a query chunk's contexts (plus and minus strand; `Blast_HSPListsMerge`
 /// takes a negative `contexts_per_query` for the subject).
@@ -3873,7 +3994,7 @@ fn merge_prelim_hit_lists(
             if combined_side {
                 hsp.prelim_se > offset
             } else {
-                hsp.prelim_ss < offset.saturating_add(chunk_overlap_size)
+                starts_in_overlap(hsp, offset, chunk_overlap_size)
             }
         }
         HspListSplit::Query { offsets } => {
@@ -3890,20 +4011,8 @@ fn merge_prelim_hit_lists(
             }
         }
     };
-    let mut hspcnt1 = 0usize;
-    for index1 in 0..combined.len() {
-        if in_strip(&combined[index1], true) {
-            combined.swap(hspcnt1, index1);
-            hspcnt1 += 1;
-        }
-    }
-    let mut hspcnt2 = 0usize;
-    for index2 in 0..incoming.len() {
-        if in_strip(&incoming[index2], false) {
-            incoming.swap(hspcnt2, index2);
-            hspcnt2 += 1;
-        }
-    }
+    let hspcnt1 = strip_to_front(combined, |hsp| in_strip(hsp, true));
+    let hspcnt2 = strip_to_front(&mut incoming, |hsp| in_strip(hsp, false));
 
     if hspcnt1 > 0 && hspcnt2 > 0 {
         let mut deleted = vec![false; incoming.len()];
@@ -9275,7 +9384,7 @@ enum Subjects<'a> {
 /// The steps of NCBI's preliminary stage that finish the HSP list of one subject of an ungapped
 /// (`-ungapped`) search (`Blast_HSPListReevaluateUngapped`, the e-values, the reap by the
 /// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
-/// codes of the subject (`s_blastna`, whole, without sentinel bytes), the ones below the
+/// codes of the subject, the ones below the
 /// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
 /// score again, and the ones above the e-value are deleted. The e-value is `evalue_of` the HSP,
 /// which depends on its context and score only: an HSP that comes out of the re-evaluation with
@@ -9297,26 +9406,44 @@ enum Subjects<'a> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2716
 /// The identities are counted in the concatenated letters without masks (`query_concat_nomask`,
 /// NCBI's `sequence_nomask`) from the same start (`&query[q_off]`, c++/src/algo/blast/core/blast_hits.c:764).
+///
+/// No NCBI counterpart for the units (NCBI unpacks the whole subject and walks the list on one
+/// thread): an HSP reads the letters of its own range alone, from `prelim_ss` on and cut at the
+/// subject's end, so the work is cut by place on the subject, of `subject_length` letters. A unit is
+/// the HSPs that start in one stretch of `MAX_DBSEQ_LEN` letters (the length of the chunks they were
+/// found in); it has `letters` write the subject's BLASTNA letters from its first HSP's start to its
+/// last HSP's end (`letters(from, to, out)`), and nothing else of the subject is unpacked. The HSPs of
+/// one unit (every subject of at most that length) are done here, on the list; the units of a longer
+/// subject run on the threads of `pool` (`ungapped_units`), and what they keep stays in the list's
+/// order. Each HSP is decided by itself, so the list is that of the walk over the whole subject. The
+/// error returned is the one of the first unit, by place, whose letters could not be read; the HSPs
+/// are then to be dropped. This function takes no lock. Its caller may hold that of the pass's
+/// hand-over (`x_bnstream.rs`) while it waits for the units: no unit takes that lock, nor does
+/// another job of the pool that the waiting thread may run.
 #[allow(clippy::too_many_arguments)]
-fn ungapped_subject_stage(
+fn ungapped_subject_stage<E: Send>(
     hits: &mut Vec<PrelimHit>,
-    s_blastna: &[u8],
+    subject_length: usize,
+    letters: &(impl Fn(usize, usize, &mut [u8]) -> std::result::Result<(), E> + Sync),
+    pool: &crate::utils::threading::SearchPool<'_>,
     query_concat: &[u8],
     query_concat_nomask: &[u8],
     score_matrix: &[i32; 256],
     word_cutoffs: &[i32],
     percent_identity: f64,
-    evalue_of: impl Fn(&PrelimHit) -> f64,
+    evalue_of: impl Fn(&PrelimHit) -> f64 + Sync,
     reap: PrelimReap,
-) {
-    hits.retain_mut(|hit| {
+) -> std::result::Result<(), E> {
+    // Re-evaluates `hit` on `s_blastna`, the subject's letters from letter `first` on, up to the
+    // HSP's end or the subject's. Returns whether the HSP stays.
+    let reevaluate = |hit: &mut PrelimHit, s_blastna: &[u8], first: usize| -> bool {
         let context_idx = hit.context_idx as usize;
         let context_start = hit.query_context_offset as isize;
         let Some(reevaluated) = ungapped::reevaluate_with_ambiguities_ungapped(
             query_concat,
             s_blastna,
             (context_start + hit.prelim_qs as isize) as usize,
-            hit.prelim_ss,
+            hit.prelim_ss - first,
             (hit.prelim_qe - hit.prelim_qs) as usize,
             word_cutoffs[context_idx],
             score_matrix,
@@ -9331,14 +9458,14 @@ fn ungapped_subject_stage(
         hit.prelim_score = reevaluated.score;
         hit.prelim_qs = (reevaluated.q_offset as isize - context_start) as i32;
         hit.prelim_qe = (reevaluated.q_end as isize - context_start) as i32;
-        hit.prelim_ss = reevaluated.s_offset;
-        hit.prelim_se = reevaluated.s_end;
+        hit.prelim_ss = first + reevaluated.s_offset;
+        hit.prelim_se = first + reevaluated.s_end;
         let align_length = (hit.prelim_qe - hit.prelim_qs) as usize;
         let identities = ungapped::count_identities_ungapped(
             query_concat_nomask,
             s_blastna,
             reevaluated.q_offset,
-            hit.prelim_ss,
+            reevaluated.s_offset,
             align_length,
         );
         // `Blast_HSPTest` (cited above); NCBI's `min_hit_length` is always 0
@@ -9357,9 +9484,128 @@ fn ungapped_subject_stage(
             "an HSP with the score it had keeps the e-value of that score"
         );
         !deleted
-    });
+    };
+    // Writes the letters that `reevaluate` reads for the HSPs of `span` into `buffer`; returns the
+    // place of the first.
+    let unpack = |span: LetterSpan, buffer: &mut Vec<u8>| {
+        let (from, to) = (span.from, span.to.max(span.from));
+        x_letters_room(buffer, to - from);
+        letters(from, to, buffer).map(|()| from)
+    };
+    let unit_of = |hit: &PrelimHit| hit.prelim_ss / MAX_DBSEQ_LEN;
+    let one_unit = subject_length <= MAX_DBSEQ_LEN || {
+        let mut units = hits.iter().map(unit_of);
+        let first = units.next();
+        units.all(|unit| Some(unit) == first)
+    };
+    if one_unit {
+        let mut span = LetterSpan::new(subject_length);
+        hits.iter().for_each(|hit| span.add(hit));
+        let mut buffer = Vec::new();
+        let first = unpack(span, &mut buffer)?;
+        hits.retain_mut(|hit| reevaluate(hit, &buffer, first));
+        database::x_done_bytes(buffer);
+    } else {
+        let mut stays = vec![false; hits.len()];
+        let mut units: Vec<(LetterSpan, Vec<(&mut PrelimHit, &mut bool)>)> = Vec::new();
+        for (hit, stays) in hits.iter_mut().zip(&mut stays) {
+            let unit = unit_of(hit);
+            if units.len() <= unit {
+                units.resize_with(unit + 1, || (LetterSpan::new(subject_length), Vec::new()));
+            }
+            units[unit].0.add(hit);
+            units[unit].1.push((hit, stays));
+        }
+        units.retain(|(_, unit)| !unit.is_empty());
+        ungapped_units(units, pool, &|(span, unit), buffer| {
+            let first = unpack(span, buffer)?;
+            for (hit, stays) in unit {
+                *stays = reevaluate(hit, buffer, first);
+            }
+            Ok(())
+        })?;
+        let mut stays = stays.into_iter();
+        hits.retain(|_| stays.next() == Some(true));
+    }
     sort_prelim_hits_by_score(hits);
     reap.reap(hits, |hit| hit.prelim_evalue);
+    Ok(())
+}
+
+/// The letters `[from, to)` of a subject that the re-evaluation of some of its HSPs reads
+/// (`ungapped_subject_stage`).
+#[derive(Clone, Copy)]
+struct LetterSpan {
+    from: usize,
+    to: usize,
+    /// The subject's length, which no HSP is read past.
+    length: usize,
+}
+
+impl LetterSpan {
+    /// The span of no HSP.
+    fn new(length: usize) -> Self {
+        Self {
+            from: length,
+            to: 0,
+            length,
+        }
+    }
+
+    /// Widens the span by what `hit` reads, cut at the subject's end as
+    /// `ungapped::reevaluate_with_ambiguities_ungapped` cuts it.
+    fn add(&mut self, hit: &PrelimHit) {
+        let end = hit.prelim_ss + (hit.prelim_qe - hit.prelim_qs) as usize;
+        self.from = self.from.min(hit.prelim_ss);
+        self.to = self.to.max(end.min(self.length));
+    }
+}
+
+/// No NCBI counterpart (scheduling only): `run` on each of `units` with a buffer for its letters:
+/// each a job of its own on the threads of `pool`, with a buffer of its own that goes back to the
+/// pool of buffers when it ends (so a thread holds one at a time), or, without threads, one after
+/// another with one buffer. The error is the first one in the order of `units`.
+fn ungapped_units<U: Send, E: Send>(
+    units: Vec<U>,
+    pool: &crate::utils::threading::SearchPool<'_>,
+    run: &(impl Fn(U, &mut Vec<u8>) -> std::result::Result<(), E> + Sync),
+) -> std::result::Result<(), E> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if pool.enabled() {
+        use rayon::prelude::*;
+        let done: Vec<std::result::Result<(), E>> = pool.install(|| {
+            (units.into_par_iter().with_max_len(1))
+                .map(|unit| {
+                    let mut buffer = Vec::new();
+                    let done = run(unit, &mut buffer);
+                    database::x_done_bytes(buffer);
+                    done
+                })
+                .collect()
+        });
+        return done.into_iter().collect();
+    }
+    let _ = pool;
+    let mut buffer = Vec::new();
+    let done = (units.into_iter()).try_for_each(|unit| run(unit, &mut buffer));
+    database::x_done_bytes(buffer);
+    done
+}
+
+/// No NCBI counterpart (only where the bytes are kept): makes `buffer` `length` bytes long, for a
+/// writer of all of them (what it held stays in it). With LOSAT_X_BNMAPPED one of 1 MiB or more
+/// comes from `utils::x_mapped::X_BYTES` (`database::x_done_bytes` gives it back).
+fn x_letters_room(buffer: &mut Vec<u8>, length: usize) {
+    if buffer.capacity() < length && x_bn_mapped() {
+        let pool = &crate::utils::x_mapped::X_BYTES;
+        pool.give(buffer);
+        buffer.clear();
+        pool.reserve(buffer, length);
+    }
+    buffer.resize(length, 0);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1542-1547
@@ -14287,10 +14533,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             &buffer[1..query_concat_length + 1]
         });
 
-    // Finalize configuration with query-dependent parameters (adaptive lookup table selection)
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:46-48
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:62-67
-    let discontig_template = config.mb_template_length > 0;
     // The Karlin-Altschul blocks, alpha/beta and the gap-cost table check score with the engine
     // pair (`TaskConfig::score_reward`: 1/-3 under matrix-only scoring).
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:89-96
@@ -14305,41 +14547,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // (`x_query_prep_par.rs`).
     let context_ungapped =
         x_query_prep_par::ungapped_blocks(&encoded_queries_blastna, &scoring_spec, parallel_pool);
-    let (approx_table_entries, max_q_off) =
-        compute_lookup_query_stats(&query_contexts, &query_context_masks);
-    let max_query_length = max_q_off.saturating_add(1).max(1);
-    finalize_task_config(
-        &mut config,
-        approx_table_entries,
-        max_query_length,
-        discontig_template,
-    );
-
-    if args.verbose {
-        crate::report::ostream::diag_line!(
-            "[INFO] Adaptive lookup: approx_entries={}, max_q_off={}, lut_word_length={}, two_stage={}, scan_step={}",
-            approx_table_entries,
-            max_q_off,
-            config.lut_word_length,
-            config.use_two_stage,
-            config.scan_step
-        );
-    }
-    // The word extension of NCBI's small-query lookup table reads a compressed query in
-    // which ambiguity codes are bases (`build_compressed_query`); the other tables compare
-    // the query letters themselves.
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:237-240
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1806-1819
-    let small_na_compressed_query =
-        if config.small_na_lookup && config.effective_word_size > config.lut_word_length {
-            build_compressed_query(encoded_query_concat_blastna)
-        } else {
-            Vec::new()
-        };
-    let small_na_aligned_one_byte = config.lut_word_length.is_multiple_of(COMPRESSION_RATIO)
-        && config.scan_step.is_multiple_of(COMPRESSION_RATIO)
-        && config.effective_word_size - config.lut_word_length <= 4;
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1002-1003
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-61
     // `query->length` is the whole query block (both strands and the sentinel, the
@@ -14423,6 +14630,43 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         },
         reborrow_outputs(&mut outputs),
     )?;
+    // The batch's shape (`batch_shape::BatchShape`): its lookup table, which the configuration
+    // takes, its diagonal container and its gapped X-dropoffs.
+    let (approx_table_entries, max_q_off) =
+        compute_lookup_query_stats(&query_contexts, &query_context_masks);
+    let shape = BatchShape::of(&batch_shape::ShapeInputs {
+        config: &config,
+        table_stats: (approx_table_entries, max_q_off),
+        diag_container_query_length,
+        context_karlin: &context_karlin,
+    });
+    shape.lookup.apply(&mut config);
+
+    if args.verbose {
+        crate::report::ostream::diag_line!(
+            "[INFO] Adaptive lookup: approx_entries={}, max_q_off={}, lut_word_length={}, two_stage={}, scan_step={}",
+            approx_table_entries,
+            max_q_off,
+            config.lut_word_length,
+            config.use_two_stage,
+            config.scan_step
+        );
+    }
+    // The word extension of NCBI's small-query lookup table reads a compressed query in
+    // which ambiguity codes are bases (`build_compressed_query`); the other tables compare
+    // the query letters themselves.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:237-240
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1806-1819
+    let small_na_compressed_query =
+        if config.small_na_lookup && config.effective_word_size > config.lut_word_length {
+            build_compressed_query(encoded_query_concat_blastna)
+        } else {
+            Vec::new()
+        };
+    let small_na_aligned_one_byte = config.lut_word_length.is_multiple_of(COMPRESSION_RATIO)
+        && config.scan_step.is_multiple_of(COMPRESSION_RATIO)
+        && config.effective_word_size - config.lut_word_length <= 4;
+
     if let BatchStage::ChunkPrelim { setup_only, .. } = stage {
         let (chunk, steps) =
             split_steps.expect("BatchStage::ChunkPrelim always carries SplitBatchSteps");
@@ -14700,10 +14944,10 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         parallel_pool,
         num_threads,
         two_stage_lookup_ref: lookup_tables.two_stage_lookup.as_ref(),
-        diag_container_query_length,
+        diag_array: shape.diag_array,
         window_size,
         small_na_compressed_query: &small_na_compressed_query,
-        context_karlin: &context_karlin,
+        x_drops: shape.x_drops,
         search_karlin: &search_karlin,
     })?;
 
@@ -14819,7 +15063,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     let prelim_batch = prelim_subject::PrelimBatch {
         query_context_index: &query_context_index,
         query_concat_length,
-        diag_container_query_length,
+        diag_array: shape.diag_array,
         encoded_query_concat_blastna,
         encoded_query_concat_blastna_with_sentinels,
         encoded_queries_blastna: &encoded_queries_blastna,

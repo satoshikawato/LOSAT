@@ -2295,7 +2295,12 @@ fn an_ungapped_hsp_is_reevaluated_from_ncbis_start_before_its_context() {
         }];
         ungapped_subject_stage(
             &mut hits,
-            &subject,
+            subject.len(),
+            &|from, to, out: &mut [u8]| {
+                out.copy_from_slice(&subject[from..to]);
+                Ok::<(), std::convert::Infallible>(())
+            },
+            &crate::utils::threading::SearchPool::x_serial(),
             &concat,
             &concat,
             &matrix,
@@ -2303,7 +2308,8 @@ fn an_ungapped_hsp_is_reevaluated_from_ncbis_start_before_its_context() {
             percent_identity,
             |_| 0.0,
             PrelimReap::Evalue(10.0),
-        );
+        )
+        .unwrap();
         hits.iter()
             .map(|h| {
                 (

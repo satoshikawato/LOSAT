@@ -7,7 +7,7 @@
 //! No NCBI counterpart: test plumbing.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::alias::SearchPath;
 use super::filter::{DbList, PigList, SeqidList, TaxidList};
@@ -201,7 +201,8 @@ pub(crate) fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, ta
 }
 
 /// The traceback's read of nucleotide `ordinal` with its packed bytes in the file
-/// (`SeqDb::x_read_listed_letters`) gives the letters and errors of the sequence read whole.
+/// (`SeqDb::x_read_listed_letters`) gives the letters and errors of the sequence read whole, and
+/// the reader of ranges (`XStoredLetters`) the whole decode's letters.
 fn listed_as_whole(db: &SeqDb, ordinal: u32) {
     let read = |min_bases: Option<u64>| -> Result<_, String> {
         let text = |error: SeqDbError| error.to_string();
@@ -221,6 +222,15 @@ fn listed_as_whole(db: &SeqDb, ordinal: u32) {
             letters.map_err(text)
         });
         let whole = stored.x_blastna_whole(false, length, &runs).map_err(text)?;
+        let letters = stored.x_stored_letters().map_err(text)?;
+        for (from, to) in [(0, length), ranges[0], ranges[1]] {
+            let mut range = vec![0xee; to - from];
+            letters.blastna_into(from, to, &mut range).map_err(text)?;
+            assert!(
+                range == whole[from + 1..to + 1],
+                "sequence {ordinal}, letters {from}..{to}"
+            );
+        }
         let overrun = stored.block().overrun_error(0).to_string();
         Ok((length, runs, reach, slices, whole, overrun))
     };
@@ -257,16 +267,11 @@ fn read_letters(block: &SequenceBlock, seqtype: SeqType, tally: &mut Tally) {
                     tally.check(block.ambiguity_runs(i, RebuildDna::Na4, length));
                 }
                 tally.check(block.nucleotide_blastna(i));
-                tally.check(block.x_nucleotide_blastna_mapped(i));
                 tally.check(block.nucleotide_iupac(i));
                 tally.check(block.nucleotide_stored(i));
             }
         }
     }
-}
-
-pub(crate) fn taxsqlite_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxsqlite")
 }
 
 /// The most OIDs read from a damaged OID-to-taxids or OID-to-seqids file (besides its last OID,
@@ -723,28 +728,15 @@ pub(crate) fn read_taxdb(dir: &Path, trace: &mut Trace) {
     }
 }
 
-/// The taxids whose descendants are read of the taxonomy SQLite fixture `name` (`p512.sqlite3`):
-/// the root, a node without children, one it does not hold, and the three with the largest
-/// subtrees of its `.ref` file.
-pub(crate) fn sqlite_taxids(name: &str) -> Vec<i32> {
-    let refs = taxsqlite_dir().join(name.replace(".sqlite3", ".ref"));
-    let refs = std::fs::read_to_string(refs).unwrap();
-    let mut big: Vec<(usize, i32)> = refs
-        .lines()
-        .filter(|l| !l.starts_with("wide") && !l.starts_with("full"))
-        .filter_map(|l| {
-            let f: Vec<&str> = l.split(' ').collect();
-            Some((
-                f.get(1)?.parse().ok()?,
-                i32::try_from(f[0].parse::<i64>().ok()?).ok()?,
-            ))
-        })
-        .collect();
-    big.sort_unstable_by(|a, b| b.cmp(a));
-    let mut ids: Vec<i32> = vec![1, 2, 705_032_704];
-    ids.extend(big.iter().take(3).map(|b| b.1));
-    ids
+/// The taxonomy SQLite fixture: 1,500 rows in NCBI's form (`tests/seqdb/tax_sqlite_ref.py`).
+pub(crate) fn tax_tree() -> Vec<u8> {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    std::fs::read(tests.join("seqdb/taxsqlite/tree.sqlite3")).unwrap()
 }
+
+/// The taxids whose descendants are read of [`tax_tree`]: the root, one of a cycle, and one that
+/// the file does not hold.
+pub(crate) const TREE_TAXIDS: [i32; 3] = [1, 3, 705_032_704];
 
 /// Opens the bytes of a taxonomy SQLite file and reads the descendants of `taxids`; whether it
 /// opened.

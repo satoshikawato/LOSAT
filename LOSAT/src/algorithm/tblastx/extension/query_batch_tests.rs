@@ -8,6 +8,7 @@ use crate::algorithm::tblastx::scoring::Blosum62Score;
 use crate::config::ScoringMatrix;
 use crate::stats::KarlinParams;
 use crate::utils::matrix::BLAST_SCORE_MIN;
+use crate::utils::random_tests::Random;
 
 /// Scores large enough that a few letters make up for a NULLB: `MATCH` for two equal letters,
 /// `MISMATCH` otherwise, and BLAST_SCORE_MIN against the NULLB (code 0), as NCBI's matrix has it.
@@ -306,22 +307,14 @@ fn ncbi_one_hit<S: TbxScore>(
     ))
 }
 
-/// A small xorshift generator for the random batches.
-struct Rng(u64);
-
-impl Rng {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % n
-    }
-}
-
 /// A random batch of 1 to 5 contexts over `alphabet` letters (from 1), with `gap_max` NULLBs at
 /// most between two of them, a subject that copies the batch's buffer from a random offset (so
 /// that diagonals run on across the NULLBs), with random letters changed, and that offset.
-fn random_case(rng: &mut Rng, alphabet: u64, gap_max: u64) -> (Vec<QueryContext>, Vec<u8>, usize) {
+fn random_case(
+    rng: &mut Random,
+    alphabet: u64,
+    gap_max: u64,
+) -> (Vec<QueryContext>, Vec<u8>, usize) {
     let count = 1 + rng.below(5) as usize;
     let letters: Vec<Vec<u8>> = (0..count)
         .map(|_| {
@@ -358,7 +351,7 @@ fn random_case(rng: &mut Rng, alphabet: u64, gap_max: u64) -> (Vec<QueryContext>
 }
 
 /// A subject offset for a word at batch offset `q`: half of the time on the copy's diagonal.
-fn subject_offset(rng: &mut Rng, subject: &[u8], q: usize, from: usize) -> usize {
+fn subject_offset(rng: &mut Random, subject: &[u8], q: usize, from: usize) -> usize {
     match q.checked_sub(from) {
         Some(s) if s + 3 <= subject.len() && rng.below(2) == 0 => s,
         _ => rng.below((subject.len() - 3) as u64 + 1) as usize,
@@ -375,7 +368,7 @@ const X_DROPS: [i32; 9] = [1, 16, 5000, 32767, 32768, 32769, 40000, 100_000, 50_
 // BLOSUM62's scores beside the large ones of `Big`.
 #[test]
 fn the_two_hit_walks_go_on_into_the_batch_as_ncbis_do() {
-    let mut rng = Rng(0x2c2c_9e37_79b9_7f4a);
+    let mut rng = Random::xorshift(0x2c2c_9e37_79b9_7f4a);
     let (mut moved, mut refused, mut equal, mut again) = (0usize, 0usize, 0usize, 0usize);
     for round in 0..30_000 {
         let blosum = round % 3 == 0;
@@ -498,7 +491,7 @@ fn the_two_hit_walks_go_on_into_the_batch_as_ncbis_do() {
 // right walk NCBI starts on the next context's first letter (past the NULLB) at any X-drop.
 #[test]
 fn the_one_hit_walks_go_on_into_the_batch_as_ncbis_do() {
-    let mut rng = Rng(0x0e17_1c0d_e5a5_5a5a);
+    let mut rng = Random::xorshift(0x0e17_1c0d_e5a5_5a5a);
     let (mut moved, mut refused, mut past_end, mut again) = (0usize, 0usize, 0usize, 0usize);
     for round in 0..30_000 {
         let blosum = round % 2 == 0;

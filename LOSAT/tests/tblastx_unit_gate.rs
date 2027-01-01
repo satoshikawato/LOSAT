@@ -1,6 +1,6 @@
 //! Which query batches TBLASTX searches on its unit path (`decide` in
 //! `src/algorithm/tblastx/x_pair_par.rs`): every batch, whatever its length, the thread count, the
-//! lookup threshold, the matrix and the subjects, except those of a gate or a guard. The gates
+//! lookup threshold, the matrix and the subjects, except those of a gate or the guard. The gates
 //! keep the reference frame loop for the diagnostics, for `-window_size 0`, for `-lcase_masking`
 //! with a lower-case subject, for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`), for the two
 //! scan-chunk variables (`LOSAT_TBLASTX_PARALLEL_CHUNKS` at two or more threads) and for threaded

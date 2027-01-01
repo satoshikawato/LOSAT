@@ -4,7 +4,7 @@
 //   hooks of the Engine worker defined as false, as LOSAT Web's build defines them
 //   (src/test-hooks.d.ts; web/app/vite.config.ts);
 // - the two reactors of LOSAT_WEB_REACTORS (web/adapter/tools/build_reactors.py's output), read
-//   and guarded by build/reactors.ts as LOSAT Web's build reads them, each as the gzip file that
+//   (without their function names) and guarded by build/reactors.ts as LOSAT Web's build reads them, each as the gzip file that
 //   engineFile makes of it, as LOSAT Web's build writes it (reactors/losat-web-<kind>.wasm.gzip;
 //   loadReactor decompresses it), with their identity record (reactors/artifacts.json) and
 //   reactors/index.js, which gives the files' URLs and the modules' digests and sizes as
@@ -129,7 +129,7 @@ export async function build(env: NodeJS.ProcessEnv = process.env): Promise<void>
   mkdirSync(at, { recursive: true });
   const files = { serial: engineFile('serial', reactors.serial), threads: engineFile('threads', reactors.threads) };
   for (const kind of REACTOR_KINDS) writeFileSync(join(at, files[kind].name), files[kind].file);
-  // The record of build_reactors.py as it wrote it (its digests are those of the artifacts, before the guard).
+  // The record of build_reactors.py as it wrote it (its digests are those of the artifacts, before the names go and the guard comes).
   copyFileSync(join(reactors.dir, 'artifacts.json'), join(at, 'artifacts.json'));
   writeFileSync(
     join(at, 'index.js'),

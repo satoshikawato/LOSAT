@@ -249,7 +249,7 @@ where
     R: Send + super::KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R) + Send,
+    M: super::InOrder<u32, R>,
 {
     let db = &database.db;
     let block_bytes = x_db_cut_block_bytes(db, pool, parallel);

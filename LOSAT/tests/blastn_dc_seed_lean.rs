@@ -15,93 +15,27 @@
 //! below the CSR's size rule, and a partitioned stage).
 //! That those bytes equal NCBI's is the business of the fixture suites.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod reach_support;
+use crate::support::nucl::lc874_9800;
+use crate::support::{fasta, losat, scratch, LosatCommand, Reach};
 
 const SWITCH: &str = "LOSAT_X_DCSEEDLEAN";
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_DCSEEDLEAN", "0");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of its own per test and process (the tests of this binary run in parallel).
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("losat-dclean-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("make the test directory");
-        TestDir(dir)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
-/// Letters 20,000 to 29,800 of LC738874 as one record in `dir` (both strands above the 8,000
-/// letters of the diagonal hash, so the stage is partitioned).
-fn lc874_9800(dir: &TestDir) -> PathBuf {
-    let text = std::fs::read_to_string(fasta("LC738874.fasta")).expect("read LC738874");
-    let letters: String = text
-        .lines()
-        .skip_while(|line| !line.starts_with('>'))
-        .skip(1)
-        .take_while(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect();
-    let query = dir.path("lc874_9800.fna");
-    std::fs::write(
-        &query,
-        format!(">lc874_9800\n{}\n", &letters[20_000..29_800]),
-    )
-    .expect("write the query");
-    query
-}
-
 /// One dc-megablast search of `query` against `subject` (`-outfmt 6` on standard output) with
-/// the given variables as its only `LOSAT_*` variables.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature (`cargo
-/// test --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing. Returns the report and the standard error.
+/// the given variables. Returns the report and the standard error.
 fn search(query: &Path, subject: &Path, threads: u32, vars: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    let output = command
+    let run = losat()
         .arg("blastn")
         .args(["-task", "dc-megablast"])
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{vars:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(vars)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// For `query` against `subject`: the report with the switch off at two and four threads, then by
@@ -120,7 +54,7 @@ fn check(query: &Path, subject: &Path, csr: bool) {
         (4, None),
         (4, Some(("LOSAT_X_PAIRPARHOME", "0"))),
     ] {
-        let reach = reach_support::Reach::new("dclean");
+        let reach = Reach::new("dclean");
         let mut vars = vec![reach.var()];
         vars.extend(home);
         let (report, stderr) = search(query, subject, threads, &vars);
@@ -157,6 +91,8 @@ fn dc_megablast_csr_on_the_pool() {
 // A table of chains (below the CSR's size rule) and a partitioned stage.
 #[test]
 fn dc_megablast_chains() {
-    let dir = TestDir::new("chains");
+    let dir = scratch("losat-dclean-chains");
+    // Letters 20,000 to 29,800 of LC738874 as one record (both strands above the 8,000 letters of
+    // the diagonal hash, so the stage is partitioned).
     check(&lc874_9800(&dir), &fasta("LC738868.fasta"), false);
 }

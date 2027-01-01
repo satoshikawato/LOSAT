@@ -49,6 +49,10 @@ pub(crate) mod std_shuffle;
 // it on the platform (`test_dir::ncbi_platform_path`, cited there).
 #[cfg(any(test, losat_fuzz))]
 pub(crate) mod test_dir;
+// No NCBI counterpart: test plumbing; the generators of the pseudorandom numbers that the tests
+// make their inputs with (`random_tests::Random`).
+#[cfg(test)]
+pub(crate) mod random_tests;
 // No NCBI counterpart: test plumbing; a test thread's wait for a step of another thread, which
 // gives up only after a minute and then fails the test (`thread_wait_tests::Signal`), for the
 // thread-loop tests.
@@ -58,6 +62,7 @@ pub(crate) mod thread_wait_tests;
 pub mod threading;
 pub mod winmask;
 pub(crate) mod x87;
+pub(crate) mod x_block;
 pub(crate) mod x_frame;
 pub(crate) mod x_hint;
 pub mod x_logclone;

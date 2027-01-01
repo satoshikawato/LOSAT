@@ -267,6 +267,16 @@ fn parse_tblastx_args(extra_args: &[&str]) -> Result<tblastx::TblastxArgs, Strin
         index += 1;
     }
 
+    // Plan TD-1 (a fail-fast fix): the code that the search takes, the last one given, has a table, as
+    // v1's TBLASTN asks (`web_v1_argv`); the search would panic without it and end the engine.
+    for (flag, id) in [
+        ("-query_gencode", args.query_gencode),
+        ("-db_gencode", args.db_gencode),
+    ] {
+        crate::utils::genetic_code::GeneticCode::try_from_id(id)
+            .map_err(|err| format!("{flag} parse error: {err}"))?;
+    }
+
     Ok(args)
 }
 

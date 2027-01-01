@@ -8833,20 +8833,21 @@ fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
 /// Line RG-XT items lib-two-read-tx-anchored and lib-refusal-order-fmt together: a record read as
 /// a query by one `read_inputs` call and as a subject by another, in a query batch before the
 /// batch of a later query that the subjects find as a record with other contents, is one record
-/// with it in the reports of the batches before (TBLASTX `-outfmt 1`, as row
-/// `db.of1.tx.self.b1.f1`), and the refusal of the later query ends the
-/// search in its batch (`Error::Search`, in the words of `read_inputs`' refusal of one reading of
-/// both), where the command line's run of those queries and a record that its reader fails on in
-/// that place fails: the command line's report up to its error. The batches: the record and four
-/// queries of other letters fill NCBI's first query batch of TBLASTX (10002 letters); the second
-/// holds a fifth one and the refused query.
+/// with it in the reports of the batches before (BLASTP `-outfmt 1`, as row `db.of1.bp.self1.f1`,
+/// whose rows are not those of another record of the same letters), and the refusal of the later
+/// query ends the search in its batch (`Error::Search`, in the words of `read_inputs`' refusal of
+/// one reading of both), where the command line's run of those queries and a record that its reader
+/// fails on in that place fails: the command line's report up to its error. The batches: the
+/// record (223 letters) and 204 queries of 48 other letters fill NCBI's first query batch of BLASTP
+/// (10000 letters, 10015 here); the second holds two more and the refused query. BLASTX and
+/// TBLASTX refuse no such query (`two_readings_are_as_one_where_hits_are_their_own_records`).
 #[test]
 fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query() {
     let directory = TempPath::keep_on_failure(temp_path("two_readings_mark_end"));
     std::fs::create_dir_all(&directory).unwrap();
-    let record = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1/txself.fa");
+    let record = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1/self1.fa");
     let record = std::fs::read(record).unwrap();
-    // A record `name` of `length` letters of `ACGT`, the same for the same `seed`, 60 a line.
+    // A record `name` of `length` amino acids, the same for the same `seed`, 60 a line.
     let record_of = |name: &str, seed: u64, length: usize| -> Vec<u8> {
         let mut state = seed;
         let letters: Vec<u8> = (0..length)
@@ -8854,7 +8855,7 @@ fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query(
                 state = state
                     .wrapping_mul(6364136223846793005)
                     .wrapping_add(1442695040888963407);
-                b"ACGT"[((state >> 33) % 4) as usize]
+                b"ACDEFGHIKLMNPQRSTVWY"[((state >> 33) % 20) as usize]
             })
             .collect();
         let mut text = format!(">{name}\n").into_bytes();
@@ -8865,11 +8866,11 @@ fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query(
         text
     };
     let mut before = record.clone();
-    for (index, seed) in [3, 5, 7, 11, 19].into_iter().enumerate() {
+    for seed in 100..306 {
         before.extend(record_of(
-            &format!("lcl|fill{index} other letters"),
+            &format!("lcl|fill{seed} other letters"),
             seed,
-            3000,
+            48,
         ));
     }
     let subject = [record, record_of("lcl|kfound a subject", 13, 300)].concat();
@@ -8879,29 +8880,30 @@ fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query(
     std::fs::write(&query_path, &failing).unwrap();
     std::fs::write(&subject_path, &subject).unwrap();
     let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-    let words = [
-        "-query",
-        names.0,
-        "-subject",
-        names.1,
+    let options: &'static [&'static str] = &[
         "-parse_deflines",
-        "-outfmt",
-        "1",
+        "-query_loc",
+        "1-48",
+        "-subject_loc",
+        "49-223",
+        "-comp_based_stats",
+        "0",
     ];
-    let cli = cli_output("tblastx", &words);
+    let words = ["-query", names.0, "-subject", names.1, "-outfmt", "1"];
+    let cli = cli_output("blastp", &[&words, options].concat());
     let stderr = String::from_utf8_lossy(&cli.stderr);
     assert!(
         !cli.status.success(),
         "the command line's reader error: {stderr}"
     );
-    let title = b"self record with repeats on both strands";
-    assert!(
-        cli.stdout
-            .windows(title.len())
-            .any(|window| window == title),
-        "the record's report in the first batch: {stderr}"
+    let report = String::from_utf8_lossy(&cli.stdout);
+    assert_eq!(
+        report.matches("Query= ").count(),
+        205,
+        "the reports of the first batch: {stderr}"
     );
-    let search = validate(Program::Tblastx, &["-parse_deflines"]).unwrap();
+    assert!(report.contains("self1 self record"), "{report}");
+    let search = validate(Program::Blastp, options).unwrap();
     let refused = read_inputs(&search, &query, &subject).unwrap_err();
     let (queries, _) = read_inputs(&search, &query, b"").unwrap();
     let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();

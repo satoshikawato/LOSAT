@@ -598,7 +598,7 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
 
 // A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
 // the ids of several queries read with `-parse_deflines` (two versions of it), in every program.
-// BLASTN and TBLASTX write the sequence itself in every format. In the others outfmt 5
+// BLASTN, BLASTX and TBLASTX write the sequence itself in every format. In the others outfmt 5
 // alone keeps the run's scope, which holds them all: BLASTP writes the first added of them (item
 // b5-2 of line RG-KB); the other formats alone keep one batch's scope and
 // write or refuse as that batch alone finds it (line RG item X7-2h, review RV2H-2 N2): both

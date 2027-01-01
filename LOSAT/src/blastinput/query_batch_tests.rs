@@ -3612,14 +3612,14 @@ fn a_subject_sets_finds_of_one_record_name_it_as_subject_zero() {
     };
     assert_eq!(set.archived(), &[(1, 0), (3, 2)]);
     let one = set.of_one(3);
-    assert_eq!(one.finds(), &[0]);
+    assert_eq!(one.finds[..], [0]);
     assert!(one.archived().is_empty());
     assert_eq!(one.named(0), Some(&local("s3")));
     assert_eq!(one.named(3), None);
     assert_eq!(set.of_one(1).named(0), Some(&local("s1")));
     for subject in [0, 2, 4, usize::MAX] {
         let none = set.of_one(subject);
-        assert!(none.finds().is_empty(), "{subject}");
+        assert!(none.finds.is_empty(), "{subject}");
         assert_eq!(none.named(0), None, "{subject}");
     }
 }
@@ -3742,35 +3742,6 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     assert!(meets(skipping, fixed(6), None));
 }
 
-// The finds of a run that resolves them at each batch once it is added (blastn, blastx, tblastx):
-// two queries of the last batch are judged there together, two of the batches before it were
-// judged at their own batch, and one of each are apart.
-#[test]
-fn two_queries_are_judged_together_in_the_last_batch_or_before_it() {
-    let records = parsed_records(b">q0\nMKV\n>q1\nMKV\n>q2\nMKV\n>q3\nMKV\n>q4\nMKV\n");
-    let mut scopes = super::QueryScopes::new(super::QueryScopeSpan::Run, "BLASTN");
-    let mut add = |batch: std::ops::Range<usize>, pairs: &[(usize, usize, bool)]| {
-        let start = batch.start;
-        let chunk = &records[batch];
-        scopes
-            .add_batch(chunk, &vec![false; chunk.len()], start)
-            .unwrap();
-        for &(first, second, together) in pairs {
-            assert_eq!(
-                scopes.judged_together(first, second),
-                together,
-                "queries {first} and {second} at the batch from {start}"
-            );
-        }
-    };
-    add(0..2, &[(0, 1, true)]);
-    add(2..3, &[(0, 1, true), (0, 2, false), (1, 2, false)]);
-    add(
-        3..5,
-        &[(3, 4, true), (0, 2, true), (2, 3, false), (0, 4, false)],
-    );
-}
-
 /// The batches of `batch` letters of the queries `queries` (FASTA texts) after the finds of the
 /// `-subject` record `subject` are resolved for a tabular run of `program`
 /// (`QueryBatches::resolve_run_finds`), and the finds. `stops`: the last batch stops the run at its
@@ -3836,7 +3807,7 @@ fn a_run_stops_at_the_batch_of_the_first_query_that_a_subject_record_is_found_as
         let (batches, finds) = run_with_subject(SUBJECT, queries, (batch, stops), program);
         let named = batches.stop.map(|(_, error)| error.to_string());
         assert_eq!(batches.searched_done, batches.input_done);
-        let finds = finds.map(|finds| finds.finds().to_vec());
+        let finds = finds.map(|finds| finds.finds.to_vec());
         (batches.starts, batches.searched_done, finds, named)
     };
     let run = |queries: &[&str], batch: usize| run_stopped(queries, batch, false);
@@ -3925,7 +3896,7 @@ fn a_tblastn_run_searches_the_batches_before_a_later_query_with_a_subject_record
         let stop = batches.stop.map(|(_, error)| error.to_string());
         assert_eq!(stop, (!stops).then(|| refusal.clone()), "{queries:?}");
         let finds = finds.expect("a deferred record");
-        assert!(finds.finds().is_empty() && !finds.is_empty(), "{queries:?}");
+        assert!(finds.finds.is_empty() && !finds.is_empty(), "{queries:?}");
         let refused = |end: usize, archive: bool, reported: &[u32]| {
             finds
                 .deferred_refusal(end, archive, reported.iter().copied(), "TBLASTN")

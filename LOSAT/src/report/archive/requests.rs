@@ -145,7 +145,10 @@ pub(crate) struct FoundRecords<'a>(
 
 impl<'a> FoundRecords<'a> {
     /// The input record numbered `item`, `None` where these records do not hold it.
-    pub(crate) fn get(self, item: usize) -> Option<&'a crate::blastinput::fasta_reader::FastaRecord> {
+    pub(crate) fn get(
+        self,
+        item: usize,
+    ) -> Option<&'a crate::blastinput::fasta_reader::FastaRecord> {
         self.0.get(item.checked_sub(self.1)?)
     }
 }

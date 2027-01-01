@@ -210,17 +210,6 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
     assert_eq!(generated_number(&id("lcl|Query_012")), None);
     assert_eq!(generated_number(&id("lcl|Query_")), None);
     assert_eq!(generated_number(&id("gi|12")), None);
-    // A scope that takes another's queries numbers them after its own.
-    let mut both = QueryIndex::of_shown([(0, &id("lcl|qq"))]);
-    both.extend(&index);
-    assert_eq!(
-        both.found(&reported("lcl|Query_2", None)),
-        Some(Found::Query {
-            item: 2,
-            weak: false
-        })
-    );
-    assert!(both.spells(&reported("lcl|Query_1", None)));
 }
 
 /// The lookup of the one rule of Bioseqs added one by one ([`ScopeIndex::finds_added`]) in a
@@ -1225,15 +1214,6 @@ fn a_key_holds_one_bioseq_or_a_mark_of_several() {
     index.add(3, &id("gb||NAMEY"));
     index.add(4, &id("gb|AAQ00002.1|"));
     assert_eq!(index.finds(&id("gb|AAQ00002|NAMEY")), Some(Finds::Several));
-    // Another index's Bioseqs, numbered after these: a mark of several stays one.
-    let mut both = ScopeIndex::default();
-    both.add(0, &id("lcl|first"));
-    both.extend(&index, 1);
-    assert_eq!(both.finds(&id("lcl|first")), Some(Finds::One(0)));
-    assert_eq!(both.finds(&id("lcl|qq")), Some(Finds::Several));
-    assert_eq!(both.finds(&id("gb|AAQ00002.1|")), Some(Finds::One(5)));
-    both.add(5, &id("lcl|first"));
-    assert_eq!(both.finds(&id("lcl|first")), Some(Finds::Several));
 }
 
 // Review 1 of line XT item X7-2a-1, N3: the weak rules of DESIGN section 9 that the first test
@@ -1333,7 +1313,9 @@ fn settled_keys_keep_every_answer() {
     // Every key with what it holds, sorted (review 3 of line XT item X7-2a-1, N2: a settle that
     // drops the sorted keys after the last open one changes them, whatever the probes ask).
     let entries = |index: &ScopeIndex| {
-        let mut entries: Vec<_> = index.entries().collect();
+        let sorted = (0..index.sorted.len()).map(|at| (index.sorted[at], index.held_at(at)));
+        let open = index.open.iter().map(|(&key, &held)| (key, held));
+        let mut entries: Vec<_> = sorted.chain(open).collect();
         entries.sort_unstable();
         entries
     };
@@ -1388,26 +1370,6 @@ fn settled_keys_keep_every_answer() {
     assert_eq!(index.finds(&id("lcl|q300")), Some(Finds::One(300)));
     assert_eq!(index.finds(&id("lcl|q0")), Some(Finds::Several));
     assert_eq!(index.first_holder(own_key("lcl|q0")), Some(0));
-    // Another index's Bioseqs from both its parts, numbered after these.
-    let mut both = ScopeIndex::default();
-    both.add(0, &id("lcl|first"));
-    both.extend(&index, 1);
-    let found = |index: &ScopeIndex| {
-        ["lcl|first", "lcl|q299", "lcl|q300", "lcl|q0", "lcl|dup"]
-            .map(|text| index.finds(&id(text)))
-    };
-    let expected = [
-        Some(Finds::One(0)),
-        Some(Finds::One(300)),
-        Some(Finds::One(301)),
-        Some(Finds::Several),
-        Some(Finds::Several),
-    ];
-    assert_eq!(found(&both), expected);
-    let before = entries(&both);
-    both.settle();
-    assert_eq!(found(&both), expected);
-    assert_eq!(entries(&both), before);
 }
 
 // Review 4 of line XT item X7-2a-1, N3: a finished scope (`QueryIndex::finish`) keeps every key of

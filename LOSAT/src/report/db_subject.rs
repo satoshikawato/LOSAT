@@ -10820,8 +10820,8 @@ impl From<Vec<Option<usize>>> for ReportKeys {
 /// in a later batch too ([`ScopeHolders::scope`]; review 2 of line DBID pfoff-4, M1). The formats
 /// of one search of a call of the library, outfmt 5 and another, take the scope of the outfmt 5
 /// run for all ([`FormatThrow::and`]) in a call of one batch, whose two scopes are one. Over
-/// several batches the two scopes may give a subject different records, so BLASTN, BLASTX, TBLASTN
-/// and TBLASTX refuse each subject that another sequence may answer for
+/// several batches the two scopes may give a subject different records, so TBLASTN refuses
+/// each subject that another sequence may answer for
 /// ([`FormatThrow::over_batches`]; the library then runs each format alone); BLASTP walks once for
 /// each answer ([`FormatAnswers`]). The call's searches by hit list size each walk with their own
 /// formats' answer ([`FormatThrow::of_search`] keeps it where the call does not refuse), each
@@ -11279,7 +11279,7 @@ impl FormatThrow {
     /// `ReportOutputs::other_outfmts`; none on the command line), else `self`. The rule is the
     /// call's in the shared search, so that the split of its formats by `-num_descriptions` and
     /// `-num_alignments` does not change it (review 3 of line DBID pfoff-3, N2), in the programs
-    /// whose formats of one search take one answer (BLASTN, BLASTX, TBLASTN and TBLASTX); the
+    /// whose formats of one search take one answer (TBLASTN); the
     /// call's refusal diverges each format that the shared search refuses so, and that format's run
     /// alone, of no other format (`other_outfmts` empty), decides it (`api::alone`,
     /// `ReportOutputs::search_formats_alone`, through which every caller of several searches
@@ -11775,10 +11775,10 @@ impl PrefetchAnswer {
 /// `CallReads::stop`) for which the prefetch gave another sequence, summed over the call's batches.
 /// No answer is dropped after its batch is reported: the checks of the reported subjects read
 /// every batch's answer of a subject ([`HitLoads::prefetched_batches`]; BLASTP's before the
-/// reports of its batches, BLASTN's, TBLASTN's and TBLASTX's after the walk of the call's
-/// reports), the walk notes every batch's answers before any reader after the walk reads one
+/// reports of its batches, TBLASTN's after the walk of the call's reports), the walk notes every
+/// batch's answers before any reader after the walk reads one
 /// (so dropping a reported batch's would not lower the peak), and the record goes with the
-/// call's `HitLoads` (BLASTX: one for each batch).
+/// call's `HitLoads`.
 #[derive(Debug, Default)]
 struct PrefetchRecord {
     one: rustc_hash::FxHashMap<u32, PrefetchAnswer>,
@@ -15884,12 +15884,13 @@ impl HitLoads {
     }
 
     /// The answers of the call's record, every scope's loads merged (the per-subject answers):
-    /// those of the one scope of a call whose reports are of one query batch (BLASTX's), the throws of TBLASTN's reports, which LOSAT
-    /// takes as the same in every scope that they read (its walk leaves out a subject that the scope
-    /// finds as a query, and a found one whose lookup throws is refused before the reports,
-    /// `FoundWriters::reads_found_loads`; NCBI's differ where a load between two batches registers
-    /// the sequence: the open item hlb-throw-later of line DBID hlb), and the one answer that
-    /// [`HitLoads::record_scopes`] gives a subject whose record is the same in every scope.
+    /// those of the one scope of a call whose reports are of one query batch, the throws of
+    /// TBLASTN's reports, which LOSAT takes as the same in every scope that they read (its walk
+    /// leaves out a subject that the scope finds as a query, and a found one whose lookup throws is
+    /// refused before the reports, `FoundWriters::reads_found_loads`; NCBI's differ where a load
+    /// between two batches registers the sequence: the open item hlb-throw-later of line DBID hlb),
+    /// and the one answer that [`HitLoads::record_scopes`] gives a subject whose record is the same
+    /// in every scope.
     pub fn merged(&self) -> ScopeLoads<'_> {
         ScopeLoads {
             loads: self,

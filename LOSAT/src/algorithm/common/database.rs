@@ -4122,9 +4122,10 @@ impl BatchPrefetch {
     /// [`BatchPrefetch::loads_one_by_one`], `ReportRead::prefetch_fails`), in agreement with its
     /// warning ([`BatchPrefetch::warns_among`]): line DBID dlz-thr-f0, where the failure without
     /// the finds had made the reports load one by one and throw where NCBI writes the query's
-    /// record. BLASTP, PSIBLAST, DELTABLAST and BLASTN, which note every query that a scope finds
-    /// for a reported subject, pass those finds ([`PrefetchQueries::of_finds`]). The finds, the scope and the ordinal ids are asked only of a subject whose
-    /// lookup throws on the id: none on an ordinary run.
+    /// record. BLASTP, PSIBLAST and DELTABLAST, which note every query that a scope finds for a
+    /// reported subject, pass those finds ([`PrefetchQueries::of_finds`]). The finds, the scope and
+    /// the ordinal ids are asked only of a subject whose lookup throws on the id: none on an
+    /// ordinary run.
     pub(crate) fn prefetch_fails_in<'s, K>(
         subjects: impl IntoIterator<Item = (K, Option<&'s crate::report::db_subject::ParsedSubject>)>,
         ordinal: impl Fn(K) -> u32,
@@ -4158,10 +4159,9 @@ impl BatchPrefetch {
     /// (with BLASTN's and TBLASTX's), `blast_xml::HitNames::of` and the organism report
     /// (`report::tax_report`). Its owner is line RG-KB's item x73-finds, the pull request after
     /// X7-3 PR-D (#2070): it asks [`BatchPrefetch::prefetch_fails_in`] instead of this, passes
-    /// BLASTX's and RPSTBLASTN's finds to `CallReads::found` (TBLASTN's walk has them,
-    /// `tblastn::database::found_keys`; BLASTX's are made after its walk) and TBLASTN's to
-    /// [`PrefetchQueries::finding`], moves TBLASTN's readers to the report's answer and removes
-    /// `FoundWriters::reads_found_loads`, with outfmt 18 rows and the rows `db.thr.tblastn.*`
+    /// TBLASTN's finds (`tblastn::database::found_keys`) to [`PrefetchQueries::finding`], moves
+    /// TBLASTN's readers to the report's answer and removes `FoundWriters::reads_found_loads`, with
+    /// outfmt 18 rows and the rows `db.thr.tblastn.*`
     /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
     pub(crate) fn prefetch_fails_among<'s>(
         subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
@@ -6076,20 +6076,17 @@ impl<'s> DisplayIdScope<'s> {
     }
 }
 
-/// The scope of the batch of a query for `refuse_display_ids_of_queries` (BLASTN and TBLASTN;
-/// BLASTP's own is `ListedTitles::refuse_display_ids_of_queries`): the one scope of
-/// the run's reader (`scopes`: made where the reports show the queries' Seq-ids, with
-/// `-parse_deflines` or a TBLASTN `-in_pssm` query shown with its ids, `believed_queries`), whose
-/// queries are every record of a batch, those that a `-query_loc` range skips too (NCBI's scope
-/// holds them: a sequence whose display id is a skipped record's shows that record's title, as for
-/// a searched query's; BLASTN's description lines write it, `found_records`, and ask only for the
-/// other sequences, `pairwise_unshown_ranks`; TBLASTN refuses it); else the
-/// generated local ids (`Query_N`) of the batch's records (`shown`). `scopes` is `None` exactly
+/// The scope of the batch of a query for `refuse_display_ids_of_queries` (TBLASTN's; BLASTP's own
+/// is `ListedTitles::refuse_display_ids_of_queries`): the one scope of the run's reader (`scopes`:
+/// made where the reports show the queries' Seq-ids, with `-parse_deflines` or a TBLASTN `-in_pssm`
+/// query shown with its ids, `believed_queries`), whose queries are every record of a batch, those
+/// that a `-query_loc` range skips too (NCBI's scope holds them: a sequence whose display id is a
+/// skipped record's shows that record's title, as for a searched query's; TBLASTN refuses it); else
+/// the generated local ids (`Query_N`) of the batch's records (`shown`). `scopes` is `None` exactly
 /// when no query record has Seq-ids of its own (`QueryScopes::of_search`), so the records of
-/// `shown` never have any: the callers (BLASTN `report_write`, TBLASTN `stage_e_report`) read the
-/// run's queries, and
+/// `shown` never have any: the caller (TBLASTN `stage_e_report`) reads the run's queries, and
 /// `blast_formatter` (archives) writes its reports with its own writers (`blast_formatter::pairwise`),
-/// which none of them reaches (line RG item X7-3 b-6, review B6b L1).
+/// which do not come here (line RG item X7-3 b-6, review B6b L1).
 fn display_id_scope_of<'s>(
     scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'s>>,
     shown: &'s crate::blastinput::query_batch::AnchoredBatchScopes<'_>,
@@ -6101,7 +6098,7 @@ fn display_id_scope_of<'s>(
     }
 }
 
-/// `refuse_display_ids_of_queries` of BLASTN, BLASTX, TBLASTN and TBLASTX, the one place that
+/// `refuse_display_ids_of_queries` of TBLASTN, the one place that
 /// pairs the scope of each query's batch (`display_id_scope_of`: the run's `scopes`, else the
 /// generated ids of `shown`) with the kind of its ids: generated (`Query_N`, only a local display
 /// id can be one) exactly where the run has no scopes. With `-parse_deflines` the run's scopes
@@ -6133,8 +6130,8 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
-/// The description tables (outfmt 0 to 4) of every program with `-db` (BLASTP and psiblast,
-/// BLASTN, TBLASTN, TBLASTX, BLASTX: line RG T3b): for each query of `queries` (the batch's
+/// The description tables (outfmt 0 to 4) of BLASTP, psiblast and TBLASTN with `-db` (line RG
+/// T3b): for each query of `queries` (the batch's
 /// query indexes) that reports a sequence (`reported`, by rank) with parsed Seq-ids whose
 /// display id the scope of the query's batch finds a query for (`scope_of`;
 /// `DisplayIdScope::find`), with queries read without `-parse_deflines` (`generated`, their
@@ -6147,9 +6144,9 @@ pub(crate) fn refuse_display_ids_in_run_scopes<'s>(
 /// holds the Seq-align id, which NCBI's lookup by display id asks, not the sequence's own (line
 /// DBID hr2dl, review B1 and N1: a query `ref|XX_000009.1|` and a holder's line
 /// `gi|9001|ref|XX_000009.1|`). `written` is the reported subjects' places
-/// (`parsed`, which BLASTN, BLASTX, TBLASTN and TBLASTX fill with the written records before
-/// these refusals) and the holders' records that BLASTP places there after them (`held`, by rank
-/// in ascending order, `ListedTitles::show_holders`; empty for the others). A sequence whose
+/// (`parsed`, which TBLASTN fills with the written records before these refusals) and the holders'
+/// records that BLASTP places there after them (`held`, by rank in ascending order,
+/// `ListedTitles::show_holders`; empty for the others). A sequence whose
 /// Seq-align id is a query's is refused in every format that shows it by the batch's check
 /// (`report::query_bioseq::check`, line RG item X7-1). The scope is asked for only where a
 /// reported sequence may be found in it: with `generated`, only a local display id can be a
@@ -8736,19 +8733,16 @@ impl ParsedOf<'static, 'static> {
 
 /// The scope of a batch's queries as its loads ask it, made at the first question.
 pub(crate) struct LoadScope<'a> {
-    pub(crate) named: bool,
     make: &'a dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'a>,
     queries: std::cell::OnceCell<crate::blastinput::query_batch::ScopeQueries<'a>>,
 }
 
 impl<'a> LoadScope<'a> {
-    /// The scope that `make` gives; `named`: [`ParsedOf::named`].
+    /// The scope that `make` gives.
     pub(crate) fn new(
-        named: bool,
         make: &'a dyn Fn() -> crate::blastinput::query_batch::ScopeQueries<'a>,
     ) -> Self {
         Self {
-            named,
             make,
             queries: Default::default(),
         }
@@ -9585,9 +9579,6 @@ pub(crate) struct TaxdbRun {
     /// recorded (`TaxdbRun::note_loaded`, `report::db_subject::ScopeRecord`), one record per throw
     /// answer of the run's formats ([`AnswerRecords`]).
     loaded: AnswerRecords,
-    /// Whether a prefetch of the run can stop, so that the run keeps `loaded`
-    /// ([`TaxdbRun::prefetch_can_stop`]), decided once.
-    can_stop: std::sync::OnceLock<bool>,
     /// Whether every load of a sequence with a positive taxid throws
     /// ([`TaxdbRun::load_throws`]), decided once.
     load_throws: std::sync::OnceLock<bool>,
@@ -9854,7 +9845,6 @@ impl TaxdbRun {
             texts,
             rows_open,
             loaded: _,
-            can_stop: _,
             load_throws,
             load_texts: _,
             app,
@@ -10112,26 +10102,6 @@ impl TaxdbRun {
                 .is_some_and(|&looked_up| looked_up),
             SlotsAt::AfterPrefetch => false,
         }
-    }
-
-    /// Whether a prefetch of the run can stop at a lookup that fails on a file with NCBI's
-    /// exception ([`batch_prefetch`]; every producer of `FoundInstead::Failed` with NCBI's message,
-    /// `HeaderReader::found_instead`), the one gate of what the run keeps for such a stop (its
-    /// record of loads, `TaxdbRun::note_loaded`): the lookup of `db`
-    /// cannot be opened, or one of its LMDB files has no accession table
-    /// (`SeqidLookup::lacks_an_accession_table`), or an ISAM of a version 4 volume may fail to open
-    /// (`SeqDb::isams_may_fail_to_open`: the lookup's own open of a string or PIG ISAM, which
-    /// fails with NCBI's `Error: Could not open input file` where both files are regular files
-    /// and one does not open; review 3 of line DBID loadord, M1, and review 4, H1). Asked once, at
-    /// the first record of the run's loads (`note_loaded`, before it makes its subjects, review
-    /// 4, M1), or of psiblast's PSSM's reads: the files are opened, never read, and a database whose
-    /// lookups cannot stop keeps nothing for the rest of the run.
-    pub(crate) fn prefetch_can_stop(&self, db: &SeqDb) -> bool {
-        *self.can_stop.get_or_init(|| {
-            db.seqid_lookup()
-                .map_or(true, |lookup| lookup.lacks_an_accession_table())
-                || db.isams_may_fail_to_open()
-        })
     }
 
     /// Records that NCBI's BLAST database data loader has loaded `subjects` in the run (a query
@@ -11892,11 +11862,10 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON; in BLASTX and TBLASTX as [`CopyReads`]
-///   says), a `Hit` is read once: the keys that join its first (`joins_in_hit`, as
-///   `blast_xml::hit_ranges`) are dropped. In a program that shows every hit as its own sequence
-///   (`ParsedSubject::own_record`) the read is that of the copy of the lowest ordinal id, which
-///   NCBI's lookup loads, and by which the writers name the `Hit`.
+/// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit`
+///   before them as the same record as its first (`joins_as_copy`, matching
+///   `blast_xml::hit_ranges`). BLASTX and TBLASTX read a `Hit` as [`CopyReads`] says instead: by
+///   the copy of the lowest ordinal id, which NCBI's lookup loads.
 /// - Drops keys never reached by any report (`HitLoads::reached`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
@@ -11914,10 +11883,10 @@ pub(crate) fn one_by_one_query_reads<P>(
 where
     P: std::ops::Deref<Target = crate::report::db_subject::ParsedSubject>,
 {
-    let joins: Joins<'_> = &crate::report::db_subject::joins_in_hit;
+    let joins: Joins<'_> = &crate::report::db_subject::joins_as_copy;
     let joins = joins_copies.then_some(joins);
     let reads = hit_reads(ranks, parsed, loads, joins, ends_on_throw);
-    reads.into_iter().map(|(_, read)| read).collect()
+    reads.into_iter().map(|(first, _)| first).collect()
 }
 
 /// Whether the second subject, which follows the first in a hit list, is read with it.
@@ -11926,8 +11895,11 @@ type Joins<'j> = &'j dyn Fn(
     &crate::report::db_subject::ParsedSubject,
 ) -> bool;
 
-/// [`one_by_one_query_reads`], each read after the key of its `Hit`'s first subject. `joins`: which
-/// subjects join (`None`: none, nor the keys that are one subject).
+/// The reads of a query's report whose subjects are `ranks`: the key of each `Hit`'s first subject,
+/// and the subject of the `Hit` that NCBI's lookup loads (in a program that shows every hit as its
+/// own sequence, `ParsedSubject::own_record`, the copy of the lowest ordinal id; else the first).
+/// `joins`: which subjects join (`None`: none, nor the keys that are one subject). `loads` and
+/// `ends_on_throw`: as in [`one_by_one_query_reads`].
 fn hit_reads<P>(
     ranks: impl IntoIterator<Item = usize>,
     parsed: impl Fn(usize) -> Option<P>,
@@ -11978,7 +11950,7 @@ where
 // The prefetch loads each Seq-align id once, and the lookup gives the copy of a record with the
 // lowest ordinal id: it never loads the others, nor asks for their taxids.
 /// The subjects by which the reports that join copies name their `Hit`s, in a program that shows
-/// every hit as its own sequence ([`one_by_one_query_reads`] of each of `queries`, the subjects of
+/// every hit as its own sequence ([`CopyReads::report_reads`] of each of `queries`, the subjects of
 /// a query's hit list): the other copies of a `Hit` are not shown, and neither a batch's prefetch
 /// nor a `Hit`'s lookups ask for their taxids. `copies`: how the report reads them, which reads
 /// a copy of its own too ([`CopyReads::joins`]).
@@ -12066,9 +12038,8 @@ impl CopyReads {
             }
     }
 
-    /// The reads of a query's report whose subjects are `ranks`, in its order
-    /// ([`one_by_one_query_reads`]): each the key by which the writer asks for it, and the subject
-    /// that is read.
+    /// The reads of a query's report whose subjects are `ranks`, in its order ([`hit_reads`]): each
+    /// the key by which the writer asks for it, and the subject that is read.
     pub(crate) fn report_reads<'p>(
         self,
         ranks: impl IntoIterator<Item = usize>,

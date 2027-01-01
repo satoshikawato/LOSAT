@@ -1783,11 +1783,12 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
              run's files and writes none of them) is not supported by LOSAT's BLASTN"
         )
     };
-    // A search but BLASTN and TBLASTX, which write a hit from its own record, opens the id indexes
-    // whose two files the volume has, for the lookups of the ids that the database holds (line WQA D26 part 2, with line WQA D41's rule: an id index is
-    // opened only where the other file of its pair is there, and for a `-logfile` that names a
-    // file of a pair only where the volume's headers hold an id of its kind; a version 4 volume
-    // has no LMDB file). v has none of them, so these names are the run's log.
+    // A search but BLASTN, BLASTX and TBLASTX, which write a hit from its own record, opens the id
+    // indexes whose two files the volume has, for the lookups of the ids that the database holds
+    // (line WQA D26 part 2, with line WQA D41's rule: an id index is opened only where the other
+    // file of its pair is there, and for a `-logfile` that names a file of a pair only where the
+    // volume's headers hold an id of its kind; a version 4 volume has no LMDB file). v has none of
+    // them, so these names are the run's log.
     let id_indexes = ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"];
     for name in id_indexes {
         let path = tmp_dir.join(name);

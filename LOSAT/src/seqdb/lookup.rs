@@ -564,34 +564,6 @@ impl SeqDb {
             skip_unindexed: false,
         })
     }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:190-198
-    // `x_OpenPigFile` (seqdbvol.cpp:136-145, cited at `NumericIsam::open_pig_volume`) likewise;
-    // the GI ISAM's failure to open is caught (`NumericIsam::open_volume`). The constructor of an
-    // ISAM whose files exist (regular files, `CFile::Exists`) throws `Error: Could not open input
-    // file` where one does not open (seqdbisam.cpp:1102-1171, cited at `StringIsam::open`), at
-    // the first lookup that reaches the volume, which then fails on a file with NCBI's exception
-    // (the prefetch's stop, `common::database::batch_prefetch`).
-    /// Whether a lookup of a reported sequence's Seq-align id (`seqid_lookup`) may fail to open an
-    /// ISAM of a volume with NCBI's exception: the open that the lookup makes of the string ISAM
-    /// (`.psi`/`.psd`, `.nsi`/`.nsd`) or the PIG ISAM (`.ppi`/`.ppd`) of a volume with sequences,
-    /// `isam::open_if_exists` (no ISAM where a file is no regular file, as NCBI's
-    /// `CSeqDBIsam::IndexExists`; review 4 of line DBID loadord, H1), fails. Each file is opened
-    /// and closed, never read (asked once for the run, `TaxdbRun::prefetch_can_stop`; review 3 of
-    /// line DBID loadord, M1).
-    pub fn isams_may_fail_to_open(&self) -> bool {
-        let protein = self.seqtype == SeqType::Protein;
-        let fails = |(index, data): (std::path::PathBuf, std::path::PathBuf)| {
-            super::isam::open_if_exists(&index, &data).is_err()
-        };
-        self.volumes.iter().any(|volume| {
-            if volume.ncbi_num_oids() == 0 {
-                return false;
-            }
-            StringIsam::file_names(volume.base(), protein).map_or(true, fails)
-                || fails(NumericIsam::pig_file_names(volume.base(), self.seqtype))
-        })
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2679-2696
@@ -746,19 +718,6 @@ impl SeqidLookup<'_> {
             }
             Err(error) => Err(error),
         }
-    }
-
-    /// Whether the accession table of one of the database's LMDB files cannot be had, so that a
-    /// lookup of a text id fails on a file (`DB contains no accession info.` of a list that puts
-    /// version 5 databases with and without the table side by side, NCBI's exception,
-    /// `LookupFailure::ncbi_message`): the databases where the prefetch of a query batch can stop
-    /// (`common::database::batch_prefetch`).
-    pub fn lacks_an_accession_table(&self) -> bool {
-        let mut kept = self.kept.borrow_mut();
-        self.envs
-            .iter()
-            .zip(kept.iter_mut())
-            .any(|((entry, env), kept)| kept.acc2oid(entry, env).is_err())
     }
 
     /// This lookup in the LMDB files that have the accession table only: where a list puts

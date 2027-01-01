@@ -7,8 +7,9 @@
 //! The finds are those that the archive writes: TBLASTN's by an id that NCBI's Seq-align mapper
 //! does not take for the query's (PD-LOSAT-NCBI-DEFECTS): the rows `db.x76.*.f11` of
 //! `LOSAT/tests/db_search_manifest`, whose archive is NCBI BLAST+ 2.17.0's bytes in LOSAT's words.
-//! A find that the mapper takes ends the run with the error of its command line. BLASTX and TBLASTX
-//! write each hit with the record that was hit, so their rows of such ids refuse no format.
+//! A find that the mapper takes ends the run with the error of its command line. BLASTN,
+//! BLASTX and TBLASTX write each hit with the record that was hit, so their rows of such ids refuse
+//! no format.
 //!
 //! The browser gives the engine no environment, so its runs batch at NCBI's default sizes: this
 //! test process of its own sets `BATCH_SIZE` before each run, one run at a time, as the rows set
@@ -177,7 +178,7 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
     let all = &["11", "0", "6", "7"][..];
     let archive = &["11"][..];
     for (name, written) in [
-        // BLASTX and TBLASTX write the subject record that was hit, in every format.
+        // TBLASTX, BLASTX and BLASTN write the subject record that was hit, in every format.
         ("db.x76.tblastx.own_lcl.p2.f11", all),
         ("db.x76.tblastx.weak_pir.p2.f11", all),
         ("db.x76.tblastx.weak_name.p2.f11", all),

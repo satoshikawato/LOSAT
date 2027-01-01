@@ -551,8 +551,9 @@ calculates none of them. The records do not carry them: they belong to a subject
 - Subjects that NCBI's table shows in one row each have an object, with the values of that one row, whatever the formats:
   those whose HSPs follow each other in the order in which the table reads them (the search's, or that of `-sorthits` and
   `-sorthsps`), and whose Seq-align ids NCBI BLAST+ takes for one sequence (copies of one record in two databases,
-  `gb|X00001|` and `gb|X00001.1|`, or `-subject` records `emb||X` and `gb||X` under `-parse_deflines`). In `blastn` and `tblastx` and `blastx` only copies
-  of one database record share a row: `gb|X00001|` and `gb|X00001.1|`, and two `-subject` records, are rows of their own.
+  `gb|X00001|` and `gb|X00001.1|`, or `-subject` records `emb||X` and `gb||X` under `-parse_deflines`). In `blastn`,
+  `blastx` and `tblastx` only copies of one database record share a row: `gb|X00001|` and `gb|X00001.1|`, and two
+  `-subject` records, are rows of their own.
   A subject whose HSPs are in more than one row has the first of them.
 - A subject whose total is above 99999 bits has its values too, where the `-sorthits` table itself does not get past the total
   (NCBI writes spaces without end after it, and LOSAT refuses that table).

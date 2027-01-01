@@ -1829,8 +1829,8 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
         argv.push("-parse_deflines");
         // The counts of NCBI BLAST+ 2.17.0: its outfmt 6 ends in the second query's batch, the
-        // others read the four queries, as the outfmt 6 of BLASTN and TBLASTX does, which look no
-        // sequence up.
+        // others read the four queries, as the outfmt 6 of BLASTN, BLASTX and TBLASTX does, which
+        // look no sequence up.
         let read = if shows_own_records(program) { 4 } else { 2 };
         for (outfmt, count) in [("5", 4), ("6", read), ("8", 4)] {
             let posts = alone(&argv, &[outfmt]).remove(0).1;

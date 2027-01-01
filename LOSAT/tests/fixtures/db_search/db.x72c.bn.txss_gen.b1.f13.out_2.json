@@ -27,10 +27,11 @@
               "description": [
                 {
                   "id": "Query_2",
-                  "title": "q2 query 2"
+                  "accession": "Query_2",
+                  "title": "found 2"
                 }
               ],
-              "len": 300,
+              "len": 270,
               "hsps": [
                 {
                   "num": 1,

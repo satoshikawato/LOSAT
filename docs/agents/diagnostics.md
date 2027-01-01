@@ -2261,12 +2261,14 @@ Rebuilding less:
   Tests: `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also with
   `LOSAT_X_BNTBRANGEPAD=16`), the two tests of `tests/blastn_db_search.rs` whose extension passes an end of the ranges,
   the unit tests of `x_record_blastna_pieces` and `BasePieces::around`. Measured
-  (2027-01-01, Xeon workstation, LTO release build, 872e235347 against its dev f74be6ca67, paired rounds; medians of the
-  ratios, in brackets a copy of dev; outputs equal to NCBI 2.17.0's): 16 threads, 15 rounds: all cDNAs x 3R 0.993
-  (1.003), x seven chromosome arms 0.952 (0.978; max RSS 272 against 761 MiB, NCBI 735), with `-subject_loc` 0.760 (1.003),
-  1,500 cDNAs x 3R `-ungapped` 0.761 (1.005), dc-megablast 0.992 (0.999; 86 against 112 MiB), 20,000 reads x 3R `-task blastn`
-  1.004 (1.006; 73 against 113 MiB). One thread, 9 rounds: 1,500 cDNAs 0.942 (1.002), reads 0.929 (0.999), `-ungapped`
-  0.867 (0.998; 107 against 136 MiB), dc-megablast 0.983 (1.000; 87 against 111 MiB), EDL933 x Sakai 0.999 (1.000).
+  (2027-01-02, Xeon workstation, LTO release build, 8190d31d3e against its dev 38a02b591e, paired rounds; medians of the
+  ratios, in brackets a copy of dev; outputs equal to NCBI 2.17.0's): 16 threads, 15 rounds: all cDNAs x 3R 0.975
+  (1.000), x seven chromosome arms 0.953 (1.015; max RSS 275 against 771 MiB, NCBI 733), with `-subject_loc` 0.735 (0.995),
+  1,500 cDNAs x 3R `-ungapped` 0.774 (0.994; 114 against 137 MiB), dc-megablast 0.988 (1.000; 85 against 111 MiB), 20,000
+  reads x 3R `-task blastn` 1.005 (0.996; 74 against 114 MiB), three queries of 7 Mb x 3R 1.000 (1.003); 200,000 reads x 3R,
+  48 rounds, 0.990 (1.001). One thread, 9 rounds: 1,500 cDNAs 0.937 (1.002), 20,000 reads 0.930 (1.002), 200,000 reads
+  0.965 (0.995), `-ungapped` 0.867 (1.000; 106 against 136 MiB), dc-megablast 0.979 (0.999; 88 against 111 MiB), EDL933 x
+  Sakai 1.000 (1.003).
 - `LOSAT_X_DBIDXREAD=1` (every program's `-db`, memory; in the strict set since 2026-10-19 (perf/db-index-pread, evidence
   at the end of this entry): on unless it is `0`; it acts on every volume a program opens, with no rule of its own, so it
   is not recorded (`LOSAT_X_REACH`; class `always` since #2389)) the index file of each volume
@@ -4832,6 +4834,10 @@ Scheduling (each value computed by one thread with the original function; order 
   values (since 2026-12-29, perf/spd-wasm-mbcsr): the first build of a packed head (`LOSAT_X_BNCSRPACK`) gets room for a
   whole table that nothing has written, where it got a zeroed table before; glibc maps such zeros, but WebAssembly's
   allocator writes them (16 MiB at 4^11 cells; it would be 64 at 4^12, which WebAssembly packs since the same change).
+  The zeros of `next_pos` on the pool (perf/spd-rm-5, 2027-01-02) act where the table is chains (at a full batch,
+  subjects below about 97 Mb), on two threads or more, from the loop's second batch on: 200,000 reads x 3R at 16 threads,
+  with `LOSAT_X_BNTBRANGE=0` on the new side so that only this differs, 48 paired rounds: x0.985 of the time
+  (0.973-0.993; a copy of dev 1.001, 0.982-1.010), `alloc=` 22 against 37 ms (medians of 16 rounds).
   Evidence. Premise probe (v4-D `results/d10d2_probe1_summary.md`, workstation node 1, `LOSAT_X_QBATCHPAR=0`): megablast
   of 31,168 D. melanogaster
   cDNAs against 3 Mb of chromosome 2L at 16 threads spent 0.141 s unmapping the batches' tables at their ends (serial,

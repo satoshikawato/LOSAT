@@ -2,7 +2,8 @@
 // and "FASTA (aligned sequences)" above the Descriptions, for the subjects whose boxes are checked, and in the band of
 // the shown subject in the Alignments, for that subject; under them, "FASTA (aligned and flanking sequences)": each hit
 // with as many letters on its left (toward position 1 of the record) and right as its two boxes say, or as the record
-// has. The files have NCBI's form (`>{id} {title}` and `>{id}:{from}-{to} {title}`, 80 letters a line, each sequence in
+// has. Above the Descriptions its last item is NCBI's "Descriptions Table (CSV)": the marked rows of the table, as its cells
+// show them. The FASTA files have NCBI's form (`>{id} {title}` and `>{id}:{from}-{to} {title}`, 80 letters a line, each sequence in
 // the direction of its record, also for a hit on the minus strand) and the names `<run>.sequences.fa`, `<run>.aligned.fa`
 // and `<run>.flanking.fa`. Their letters are those that the engine's reader stores for the run's own FASTA input, or, of
 // the subjects of a search of a database (-db), those that blastdbcmd in the engine reads from its files (NCBI BLAST+
@@ -137,11 +138,15 @@ async function saved(page: Page, testid: string): Promise<{ name: string; text: 
   return { name: file.suggestedFilename(), text: readFileSync((await file.path())!, 'utf8') };
 }
 
-/** The items of an open Download. */
-const ITEMS = ['FASTA (complete sequence)', 'FASTA (aligned sequences)', 'FASTA (aligned and flanking sequences)'];
 /** The Download above the Descriptions, and the one in the band of the Alignments. */
 const PLACES = ['subject-download', 'alignments-download'] as const;
 type Place = (typeof PLACES)[number];
+/** The items of an open Download: the FASTA files, and above the Descriptions the table itself. */
+const FASTA_ITEMS = ['FASTA (complete sequence)', 'FASTA (aligned sequences)', 'FASTA (aligned and flanking sequences)'];
+const ITEMS: Readonly<Record<Place, readonly string[]>> = {
+  'subject-download': [...FASTA_ITEMS, 'Descriptions Table (CSV)'],
+  'alignments-download': FASTA_ITEMS,
+};
 
 /** The boxes of an open Download's flanks. */
 const flankBoxes = (page: Page, place: Place) => ({
@@ -150,9 +155,9 @@ const flankBoxes = (page: Page, place: Place) => ({
 });
 
 /** The file of an item of the Download at `place`; `flanks`: what is typed in the boxes first. */
-async function downloaded(page: Page, place: Place, item: 'complete' | 'aligned' | 'flanking', flanks?: { left: string; right: string }) {
+async function downloaded(page: Page, place: Place, item: 'complete' | 'aligned' | 'flanking' | 'descriptions', flanks?: { left: string; right: string }) {
   await page.getByTestId(place).click();
-  await expect(page.getByTestId(`${place}-menu`).getByRole('button')).toHaveText(ITEMS);
+  await expect(page.getByTestId(`${place}-menu`).getByRole('button')).toHaveText([...ITEMS[place]]);
   if (flanks !== undefined) {
     const boxes = flankBoxes(page, place);
     await boxes.left.fill(flanks.left);
@@ -162,6 +167,42 @@ async function downloaded(page: Page, place: Place, item: 'complete' | 'aligned'
   await expect(page.getByTestId(`${place}-menu`)).toHaveCount(0);
   return file;
 }
+
+/** The records of a CSV file as RFC 4180 writes them, each of which ends with CR LF. */
+function csvRecords(text: string): string[][] {
+  expect(text.endsWith('\r\n')).toBe(true);
+  const records: string[][] = [[]];
+  let end = 0;
+  for (const match of text.matchAll(/("(?:[^"]|"")*"|[^",\r\n]*)(,|\r\n)/g)) {
+    expect(match.index, text.slice(end, end + 80)).toBe(end);
+    end += match[0].length;
+    records.at(-1)!.push(match[1]!.startsWith('"') ? match[1]!.slice(1, -1).replaceAll('""', '"') : match[1]!);
+    if (match[2] === '\r\n') records.push([]);
+  }
+  expect(end).toBe(text.length);
+  return records.slice(0, -1);
+}
+
+const CSV_HEADER = ['Description', 'Max Score', 'Total Score', 'Query Cover', 'E value', 'Per. Ident', 'Length', 'Subject ID'];
+
+/**
+ * The marked rows of the Descriptions that are in the page, from the top, as the CSV file has them: their cells' texts, the
+ * description as the eye reads it (its line ends are spaces), and the length without its commas.
+ */
+const markedCells = (page: Page): Promise<string[][]> =>
+  page
+    .getByTestId('subject-list')
+    .locator('[data-testid^="subject-row-"]')
+    .evaluateAll((rows) =>
+      rows
+        .filter((row) => row.querySelector<HTMLInputElement>('[data-field="mark"] input')!.checked)
+        .map((row) =>
+          ['description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid'].map((field) => {
+            const text = row.querySelector(`[data-field="${field}"]`)!.textContent!;
+            return field === 'description' ? text.replace(/\s+/g, ' ').trim() : field === 'length' ? text.replaceAll(',', '') : text;
+          }),
+        ),
+    );
 
 // --- the application ------------------------------------------------------------------------------------------------
 
@@ -405,6 +446,40 @@ test.describe('engine build', () => {
     expect(file.text).toBe(order.map((id) => recordText(SET_PART, id)).join(''));
   });
 
+  test("Descriptions Table (CSV): the marked rows in the table's order, with the texts of their cells and their whole titles, a comma and quotes in them too", async ({
+    page,
+  }) => {
+    const long = 'a definition line that NCBI wraps in the report after 60 of its letters, "quoted" part, and the word that ends it';
+    const [first, second, third] = [dna(51, 1400), dna(52, 900), dna(53, 700)];
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', record('q1', slice(first, 1, 500) + slice(second, 1, 400) + slice(third, 1, 300)));
+    // The title of =s2 ends in an ASCII letter: NCBI drops a last byte that is not one (create_defline.cpp:302-311).
+    await paste(page, 'subject', record(`s1 ${long}`, first) + record('=s2 kinase, タンパク質 2', second) + record('s3', third));
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    const [s1, s2] = [await subjectIndex(page, 's1'), await subjectIndex(page, '=s2')];
+    await page.getByTestId(`subject-mark-${s1}`).check();
+    await page.getByTestId(`subject-mark-${s2}`).check();
+    // Lengths from the shortest: =s2 before s1, against the order of the marks and of the scores.
+    await page.getByTestId('subject-sort-length').click();
+    if ((await markedCells(page))[0]![7] !== '=s2') await page.getByTestId('subject-sort-length').click();
+    await expect.poll(async () => (await markedCells(page)).map((cells) => cells[0])).toEqual([expect.stringContaining('kinase, タンパク質 2'), expect.stringContaining(long)]);
+    const file = await downloaded(page, 'subject-download', 'descriptions');
+    expect(file.name).toMatch(/^losat-run1-blastn-.*\.descriptions\.csv$/);
+    const records = csvRecords(file.text);
+    expect(records).toEqual([CSV_HEADER, ...(await markedCells(page))]);
+    expect(records.slice(1).map((fields) => [fields[0], fields[6], fields[7]])).toEqual([
+      ['=s2 kinase, タンパク質 2', '900', '=s2'],
+      [`s1 ${long}`, '1400', 's1'],
+    ]);
+    expect(file.text).toContain(`"s1 ${long.replaceAll('"', '""')}",`);
+    await expect(page.getByTestId('section-descriptions').getByTestId('fasta-saved')).toHaveText(
+      `Saved ${file.name}: 2\u00a0sequences, ${formatBytes(Buffer.byteLength(file.text))}`,
+    );
+  });
+
   test("BLASTN: a hit on the minus strand of one of two subject records with one ID; each sequence is its own record's letters at the outfmt 6 interval, in the record's direction", async ({
     page,
   }) => {
@@ -636,6 +711,15 @@ test.describe('engine build', () => {
     const records = fileRecords(subjects);
     for (const piece of pieces) expect(piece.letters, piece.id).toBe(slice(records.find((r) => r.id === piece.id)!.letters, piece.from, piece.to));
 
+    // The table of all 260 subjects, most of them never in view: each has its record's whole definition line.
+    await page.getByTestId('subject-mark-all').check();
+    await expect(page.getByTestId('subject-marked')).toHaveText('260 sequences selected');
+    const table = csvRecords((await downloaded(page, 'subject-download', 'descriptions')).text).slice(1);
+    const lines = new Map(records.map((r) => [r.id, `${r.id} ${r.title}`.trim()]));
+    expect(table.map((fields) => fields[0]!.trim())).toEqual(table.map((fields) => lines.get(fields[7]!)));
+    expect([table.length, new Set(table.map((fields) => fields[7])).size]).toEqual([260, 260]);
+    expect(table.slice(0, 10).map((fields) => fields[7])).toEqual(past.map((row) => row.id));
+
     // The band of subject 260 in the Alignments, under its heading made from the run's archive: the same files, of it alone.
     const last = past[0]!;
     await showSubject(page, last.sIdx);
@@ -859,7 +943,7 @@ test.describe('engine build', () => {
       expect(await focused(page), place).toBe(`${place}-aligned`);
       await tabBack(page);
       expect(await focused(page), place).toBe(`${place}-complete`);
-      for (const next of ['aligned', 'flanking', 'flank-left', 'flank-right']) {
+      for (const next of ['aligned', 'flanking', 'flank-left', 'flank-right', ...(place === 'subject-download' ? ['descriptions'] : [])]) {
         await tabForward(page);
         expect(await focused(page), place).toBe(`${place}-${next}`);
       }
@@ -985,7 +1069,7 @@ test.describe('engine build', () => {
           }),
         );
         expect(items.map(({ label, ...rest }) => ({ label: label?.trim(), ...rest })), `the items at ${width} px`).toEqual(
-          ITEMS.map((label, i) => ({ label, lines: width === 390 && i === 2 ? 2 : 1, inside: true })),
+          FASTA_ITEMS.map((label, i) => ({ label, lines: width === 390 && i === 2 ? 2 : 1, inside: true })),
         );
         await page.getByTestId(`alignments-download-${item}`).scrollIntoViewIfNeeded();
         const target = (await page.getByTestId(`alignments-download-${item}`).boundingBox())!;
@@ -1062,6 +1146,36 @@ test.describe('FakeEngine build', fakeEngineOnly("the FakeEngine's hits lie at k
     await expect(descriptions.getByTestId('fasta-saved')).toContainText(file.name);
     await page.getByTestId('query-row-1').click();
     await expect(page.getByTestId('fasta-saved')).toHaveCount(0);
+  });
+
+  test("the CSV file of the Descriptions has the marked rows in the table's order; a description that is not shown is empty there too, and the result where the file was asked says why", async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', record('q1 first query', Q.q1));
+    await paste(page, 'subject', record('s1', S.s1) + record('s2', S.s2) + record('s3', S.s3));
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    await page.getByTestId('subject-mark-0').check();
+    await page.getByTestId('subject-mark-2').check();
+    const ids = async () => (await markedCells(page)).map((cells) => cells[7]);
+    const before = await ids();
+    expect([...before].sort()).toEqual(['s1', 's3']);
+    // The "#" column the other way round.
+    await page.getByTestId('subject-sort-order').click();
+    await expect.poll(ids).toEqual([...before].reverse());
+    const file = await downloaded(page, 'subject-download', 'descriptions');
+    // The FakeEngine shows s3 in no outfmt 0 and makes no text of it.
+    await madeTextTold(page);
+    const cells = await markedCells(page);
+    expect(cells.map((row) => row[0])).toEqual(['', 's1']);
+    expect(csvRecords(file.text)).toEqual([CSV_HEADER, ...cells]);
+    const why = await page.getByTestId('subject-row-2').locator('[data-field="description"]').getAttribute('title');
+    expect(why).toMatch(/^The description and alignments of this subject are not shown: /);
+    await expect(page.getByTestId('section-descriptions').getByTestId('fasta-not-written')).toHaveText(`Description of s3: ${why}`);
+    await expect(page.getByTestId('section-descriptions').getByTestId('fasta-saved')).toContainText(`Saved ${file.name}: 2\u00a0sequences`);
+    await expect(page.getByTestId('section-alignments').getByTestId('fasta-saved')).toHaveCount(0);
+    await expect(page.getByTestId('subject-download')).toBeFocused();
   });
 
   test("a database's sequences are read by the engine: their file waits for the run that has it, and says so", async ({ page }) => {

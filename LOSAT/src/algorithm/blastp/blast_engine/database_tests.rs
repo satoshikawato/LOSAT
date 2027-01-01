@@ -2307,7 +2307,7 @@ fn lean_titles_are_the_records_titles_and_letters() {
     }
     assert_eq!(lean.title(1), b"p03 every letter of NCBIstdaa but the gap");
     assert!(lean.title(2).is_empty() && lean.title(3).is_empty());
-    assert!(Arc::ptr_eq(&lean_titles[2], &lean_titles[3]));
+    assert_eq!(lean_titles[2].as_ptr(), lean_titles[3].as_ptr());
     assert_eq!(
         lean.tabular_subject_ids(&hit_lists, true, &[]).unwrap(),
         records.tabular_subject_ids(&hit_lists, true, &[]).unwrap()
@@ -2321,7 +2321,14 @@ fn lean_titles_are_the_records_titles_and_letters() {
         every_loaded,
     )
     .unwrap();
-    assert_eq!(lean.stitles(), records.stitles());
+    let texts = |titles: &ListedTitles<'_>| -> Vec<Vec<u8>> {
+        titles
+            .stitles()
+            .iter()
+            .map(|title| title.to_vec())
+            .collect()
+    };
+    assert_eq!(texts(&lean), texts(&records));
     // Titles, flags and every letter against the stored residues.
     x_assert_same_titles_and_letters(&lean, &records);
 }

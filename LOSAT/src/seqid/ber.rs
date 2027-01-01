@@ -1452,6 +1452,15 @@ pub fn decode_full_set_in(record: &[u8], set: &mut DeflineSet) -> Result<(), Ber
     Ok(())
 }
 
+/// Room for exactly one value in a list without any, before its first `push`: most records have
+/// one definition line with one Seq-id, and `push` would make room for four.
+#[inline]
+fn reserve_first<T>(list: &mut Vec<T>) {
+    if list.capacity() == 0 {
+        list.reserve_exact(1);
+    }
+}
+
 /// `CObjectIStream::Read` of the root `Blast-def-line-set` (cited at `decode_full_set`), written
 /// over `deflines`.
 fn read_set<P: PostSink>(
@@ -1462,6 +1471,7 @@ fn read_set<P: PostSink>(
     ber.posts.push_frame(Frame::Root);
     let result = read_container(ber, Frame::SetArray, |ber| {
         if count == deflines.len() {
+            reserve_first(deflines);
             deflines.push(BlastDefline::default());
         }
         decode_defline(ber, &mut deflines[count])?;
@@ -1652,7 +1662,11 @@ fn decode_defline<P: PostSink>(
                             strings.keep(std::mem::replace(place, ParsedSeqId::Gi(0)));
                             *place = decode_seq_id(ber, &mut strings)?;
                         }
-                        None => ids.push(decode_seq_id(ber, &mut strings)?),
+                        None => {
+                            let id = decode_seq_id(ber, &mut strings)?;
+                            reserve_first(ids);
+                            ids.push(id);
+                        }
                     }
                     count += 1;
                     Ok(())
@@ -1846,7 +1860,7 @@ impl IdStrings {
                 mol, rel, chain_id, ..
             }) => {
                 put(mol);
-                match rel {
+                match rel.map(|date| *date) {
                     Some(Date::Str(value)) => put(value),
                     Some(Date::Std(date)) => {
                         if let Some(season) = date.season {
@@ -2034,7 +2048,7 @@ fn decode_pdb_seq_id<P: PostSink>(
         match member {
             0 => mol = strings.read(ber)?,
             1 => chain = Some(ber.int()?),
-            2 => rel = Some(decode_date(ber, strings)?),
+            2 => rel = Some(Box::new(decode_date(ber, strings)?)),
             _ => chain_id = Some(strings.read(ber)?),
         }
         Ok(())

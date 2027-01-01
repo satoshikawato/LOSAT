@@ -47,7 +47,7 @@ use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::report::row_letters::RowSide;
-use crate::report::subject_titles::SubjectTitles;
+use crate::report::subject_titles::{SubjectTitle, SubjectTitles};
 use crate::report::{
     write_blastp_pairwise_report, BlastpPairwiseReport, OutputFormat, PairwiseConfig, PairwiseHit,
     ReportContext,
@@ -3822,7 +3822,7 @@ enum ShownSubjects<'a> {
     /// (`database::ListedTitles::titles`).
     Listed {
         subjects: &'a [EncodedProtein],
-        titles: &'a [Arc<[u8]>],
+        titles: &'a [SubjectTitle],
     },
 }
 
@@ -16858,7 +16858,7 @@ fn report_call(
     // database (the first definition line's of a sequence with parsed Seq-ids); none for the
     // records of a subject set, which have no BLAST definition line (`N/A`).
     // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the titles that outfmt 0 borrows too.
-    let subject_stitles: std::borrow::Cow<'_, [Arc<[u8]>]> = match listed_titles.as_ref() {
+    let subject_stitles: std::borrow::Cow<'_, [SubjectTitle]> = match listed_titles.as_ref() {
         Some(titles)
             if format_plans
                 .iter()

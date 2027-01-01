@@ -3076,8 +3076,8 @@ fn a_subject_whose_lookup_throws_on_the_id_throws_at_each_load() {
     );
     let thrown = SubjectSource::thrown(&id, exception.clone());
     assert_eq!(thrown.load_throws(), Some(&exception));
-    // A row's read of it after the subject block (`PrePass::row`'s `thrown_end`) ends the run as
-    // the loop's catch of a serial exception: NCBI's invalid archive, exit status 1.
+    // The exception, where it reaches the formatting loop, ends the run as the loop's catch of a
+    // serial exception: NCBI's invalid archive, exit status 1.
     let end = super::super::archive::stop_error(Stop::Exception(exception.clone()));
     let native = end
         .downcast_ref::<crate::cli::NativeError>()

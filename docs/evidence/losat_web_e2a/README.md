@@ -100,7 +100,7 @@ python3 docs/evidence/losat_web_e2a/scoring_sweep.py --bin-dir /home/kawato/micr
 | ファイル | 内容 |
 |---|---|
 | `LOSAT/src/report/pairwise.rs` | `write_blastn_pairwise_report`（BLASTN の報告の driver）、`write_blastn_description_table`（NCBI の `x_InitDeflineTable` の規則、`AUTHORITY.md` §G.3）、核酸の query の末尾（Gumbel の列なし、無効な query）、epilog（`blastn matrix`、gap extension の式）、megablast の文献。`write_hsp_info` の BLASTN の行（表示の行から数えた Identities と Gaps、` Strand=`）。`write_alignment_with_sequences` を核酸（`\|` の中線、下る subject の座標、空の行の規則）に広げ、座標の桁数を NCBI の 0 始まりの規則の `coordinate_width` にした（BLASTP と TBLASTN も、計画 TD-9）。BLASTX が呼ぶ関数は変えていない（DW-10） |
-| `LOSAT/src/algorithm/blastn/pairwise.rs` | 最終の HSP 一覧から `PairwiseHit` を作る（編集操作から表示の行を作り、minus 鎖の HSP は query の plus 鎖で見せ、マスクを小文字にする）。query の組成から ungapped Karlin block を求める（`query_ungapped_karlin`、§G.2） |
+| `LOSAT/src/algorithm/blastn/pairwise.rs` | 最終の HSP 一覧から `PairwiseHit` を作る（編集操作から表示の行を作り、minus 鎖の HSP は query の plus 鎖で見せ、マスクを小文字にする）。query の組成から ungapped Karlin block を求める（`query_ungapped_karlin`、§G.2。2027-01-01 から `blastn/query_karlin.rs`） |
 | `LOSAT/src/algorithm/blastn/blast_engine/run.rs` | outfmt 0 の受け付けと報告の組み立て（`BlastnReportInputs`、`blastn_pairwise_report`、NCBI の query の batch の規則 `unsearched_queries`、§G.1）、`run_local` の `hits`、観測者、NCBI の 2 つの警告（`-max_target_seqs` が 5 未満、無効な query）。ABI v1 の BLASTN は outfmt 0 を以前と同じ文言で拒否する（TD-1） |
 | `LOSAT/src/algorithm/blastn/alignment/gapped.rs` | ギャップ付き伸長の開始点の探索が subject の端で止まる（S06 §D.2 の panic の修正） |
 | `LOSAT/src/algorithm/blastn/lookup.rs` | `reverse_complement` が小文字を大文字と同じ塩基として扱う（以前からの不具合、§G.6） |

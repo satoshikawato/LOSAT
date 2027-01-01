@@ -32,10 +32,10 @@
 //! (`IUPACNA_TO_BLASTNA_FULL`) and the table of `blastna_reverse_complement_table`, a
 //! `OnceLock` that every caller initialises to the same 256 bytes. The Karlin block of a context
 //! is a function of the context's bytes, `reward` and `penalty` only: `query_ungapped_karlin_blastna`
-//! counts the letters into a local array, builds the BLASTNA matrix and the score frequency
-//! profile as locals and calls `compute_karlin_params_ungapped`, which has no global
-//! state of its own. Neither uses a cache, a memo table, a counter or the random generator, and
-//! no environment-variable path. Every block is
+//! counts the letters into a local array and builds the score frequency profile as a local; the
+//! block is a function of that profile (`compute_karlin_params_ungapped`). Each thread keeps the
+//! blocks of the last 32 profiles it computed (`query_karlin.rs`), so a kept block has the bits that the
+//! context alone gives. No random generator and no environment-variable path. Every profile is
 //! computed whole by one thread from its own context, in the operation order of the serial code, and the
 //! blocks are collected in context order, so no floating-point operation changes order (the sums
 //! are inside one context, never across contexts). The verbose lines, the totals and the empty
@@ -64,7 +64,7 @@ use crate::algorithm::blastn::lookup::encode_reverse_complement_blastna_into;
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-use crate::algorithm::blastn::pairwise::query_ungapped_karlin_blastna;
+use crate::algorithm::blastn::query_karlin::query_ungapped_karlin_blastna;
 use crate::algorithm::blastn::scoring::context_ungapped_blocks;
 use crate::config::NuclScoringSpec;
 #[cfg(all(

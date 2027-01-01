@@ -134,10 +134,12 @@ mod phi_hooks;
 mod rps_hooks;
 // deltablast's domain search and conserved-domain PSSM (series PR, item PS13a).
 mod delta_hooks;
-pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter};
+pub(crate) use delta_hooks::{section_in_archive, DeltaRun, DomainFormatter, DomainRun};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
+#[cfg(test)]
+pub(crate) use psi_round::run_delta_subjects;
 // The reads of the PSSMs at the boundaries between rounds, which decide whether psiblast's archive
 // goes on sharing another format's search (`LOSAT_X_PSIARCH`).
 pub(crate) mod archive_reads;
@@ -5448,7 +5450,7 @@ fn answers_at_open(
 
 /// Whether a run of the arguments `args` that writes the reports of `outputs` looks the names of
 /// its subjects' taxids up (`TaxNameReads::of_formats`): asked for the database of `-db`
-/// (`open_search_database`) and for deltablast's domain database (`DeltaRun::set_settings`).
+/// (`open_search_database`) and for deltablast's domain database (`give_delta_settings`).
 fn looks_tax_names_up(
     args: &BlastpArgs,
     resolved: &ResolvedBlastpArgs,
@@ -5463,23 +5465,40 @@ fn looks_tax_names_up(
         .of_formats(outputs.formats.iter().map(|format| format.outfmt))
 }
 
+/// Gives deltablast the application's settings, with which it opens its domain database where its
+/// first domain search needs it, and whether the run looks names up (`DeltaRun::set_settings`), in
+/// a search of `-db` and of `-subject` alike: `settings`, or, in a search of records of the library
+/// (`run_local_formats`), those of its run's start (`DomainRun::with_settings`).
+fn give_delta_settings(
+    args: &BlastpArgs,
+    resolved: &ResolvedBlastpArgs,
+    settings: Option<&crate::blastinput::ncbi_environment::ApplicationSettings>,
+    outputs: &ReportOutputs<'_>,
+) {
+    let Some(delta) = resolved.delta.as_deref() else {
+        return;
+    };
+    let settings = settings.or_else(|| args.delta.as_ref()?.domain_run.settings());
+    if let Some(settings) = settings {
+        delta.set_settings(
+            settings.clone(),
+            looks_tax_names_up(args, resolved, outputs),
+        );
+    }
+}
+
 /// What the RPS programs of blastp's driver do between their options and the opening of the
 /// database (`open_search_database`), on the command line (`search_cli`) and in a search of the
-/// library (`search_database`) alike: deltablast gets the application's settings, with which it
-/// opens its domain database where its first domain search needs it, and rpsblast checks the
-/// database's frequency ratios (`rps_hooks::check_freq_ratio_file`).
+/// library (`search_database`) alike: deltablast gets the application's settings
+/// (`give_delta_settings`), and rpsblast checks the database's frequency ratios
+/// (`rps_hooks::check_freq_ratio_file`).
 fn before_database(
     args: &BlastpArgs,
     resolved: &mut ResolvedBlastpArgs,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    if let Some(delta) = resolved.delta.as_deref() {
-        delta.set_settings(
-            settings.clone(),
-            looks_tax_names_up(args, resolved, outputs),
-        );
-    }
+    give_delta_settings(args, resolved, Some(settings), outputs);
     if resolved.rps_search.is_some() {
         rps_hooks::check_freq_ratio_file(resolved, settings, outputs.diagnostics)?;
     }
@@ -6219,6 +6238,7 @@ fn run_local_formats(
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     let mut resolved = resolve_for_formats(&args, outputs)?;
+    give_delta_settings(&args, &resolved, None, outputs);
     // What the command line's search sets in the options handle (`open_search_database`).
     note_program_handle_sets(&args, &resolved)?;
     // The taxonomy database of the reports, where the command line asks (`open_search_database`).

@@ -1039,6 +1039,14 @@ impl BlastpDatabase {
         self.taxdb.share_taxdb_of(&main.taxdb, &main.db);
     }
 
+    /// The end of a search in which this database shared `-db`'s states (`share_utf8_post_of`,
+    /// `share_taxdb_of`): it has its own again, before the run's next search starts it
+    /// (`HeldDatabase::open`) and it shares `-db`'s of that search.
+    pub(super) fn end_sharing(&mut self) {
+        self.db.end_sharing();
+        self.taxdb.end_sharing();
+    }
+
     /// The number of included sequences (`SeqDb::num_seqs`: the OIDs that the alias files'
     /// ranges and a list include, not NCBI's `GetNumSeqs`).
     pub(super) fn num_sequences(&self) -> u32 {

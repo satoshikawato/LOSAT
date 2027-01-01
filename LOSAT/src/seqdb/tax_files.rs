@@ -414,22 +414,19 @@ pub fn tax_id_offsets<R1: ReadAt + ?Sized>(
         .open_db(b"taxid2offset")
         .map_err(TaxError::lookup)?
         .ok_or(TaxError::NoTaxInfo)?;
-    let mut offsets: Vec<u64> = Vec::new();
-    let mut tax_ids_found: Vec<i32> = Vec::new();
-    for &tax_id in tax_ids {
-        let values = ntf
-            .values(&db, &tax_id.to_le_bytes())
-            .map_err(TaxError::lookup)?;
-        if values.is_empty() {
-            continue;
-        }
-        for v in &values {
-            offsets.push(le_u64(v, "taxid2offset").map_err(TaxError::lookup)?);
-        }
-        tax_ids_found.push(tax_id);
-    }
+    let mut keys: Vec<[u8; 4]> = tax_ids.iter().map(|id| id.to_le_bytes()).collect();
+    let mut found: Vec<(i32, u64)> = Vec::new();
+    ntf.values_of_keys(&db, &mut keys, &mut |key, value| {
+        found.push((i32::from_le_bytes(key), le_u64(value, "taxid2offset")?));
+        Ok(())
+    })
+    .map_err(TaxError::lookup)?;
+    // From the order of the keys to that of the request; the values of one taxid stay in theirs.
+    found.sort_by_key(|&(tax_id, _)| tax_id);
+    let mut tax_ids_found: Vec<i32> = found.iter().map(|&(tax_id, _)| tax_id).collect();
+    tax_ids_found.dedup();
     Ok(TaxIdOffsets {
-        offsets,
+        offsets: found.into_iter().map(|(_, offset)| offset).collect(),
         tax_ids_found,
     })
 }

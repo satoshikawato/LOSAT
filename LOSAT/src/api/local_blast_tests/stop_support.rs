@@ -90,6 +90,23 @@ impl Case {
         }
     }
 
+    /// Queries against the database `name`, which is there already: rpsblast searches profiles,
+    /// which no sequences make.
+    pub(super) fn of_ready_database(
+        program: Program,
+        queries: &[&[u8]],
+        name: &std::path::Path,
+    ) -> Self {
+        Case {
+            program,
+            query: records(program, Role::Query, queries),
+            subject: Vec::new(),
+            database: Some(name.display().to_string()),
+            pattern: None,
+            formats: &FORMATS,
+        }
+    }
+
     /// The case with one more query before its own, which the search warns of: unknown letters
     /// alone, which find nothing, or for psiblast, which ends with an error at such a query, its
     /// first query with an `O`.

@@ -517,19 +517,41 @@ fn a_call_after_a_stopped_one_is_as_alone() {
         for program in PROGRAMS {
             for threads in ["1", "3"] {
                 let search = validate(program, &["-num_threads", threads]).unwrap();
-                stop_first_calls(program, &search);
+                let query = globin_queries(program);
+                stop_first_calls(program, &search, text(&globins(program)), &query);
             }
         }
     });
 }
 
-/// `a_call_after_a_stopped_one_is_as_alone` for `search` of `program`.
-fn stop_first_calls(program: Program, search: &Search) {
+// The profiles' parts that a stopped call has checked stay checked, and it marks no other one
+// (`rps_search::volumes`).
+/// `a_call_after_a_stopped_one_is_as_alone` of rpsblast, over the three volumes of a database of
+/// profiles.
+#[test]
+fn a_call_of_rpsblast_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_of_rpsblast_after_a_stopped_one_is_as_alone";
+    if !in_child(module_path!(), test, &[]) {
+        return;
+    }
+    let program = Program::Rpsblast;
+    let volumes = profile_files_tests::profile_database("rps_mini3v");
+    let database = volumes.join("rps_mini3v");
+    let query = records(program, "fasta/rps/mask.faa");
+    watched(test, || {
+        for threads in ["1", "3"] {
+            let argv = ["-num_threads", threads, "-evalue", "1000"];
+            let search = validate(program, &argv).unwrap();
+            stop_first_calls(program, &search, text(&database), &query);
+        }
+    });
+}
+
+/// The stops of `a_call_after_a_stopped_one_is_as_alone` for `search` of `program`: `query`
+/// against `database`.
+fn stop_first_calls(program: Program, search: &Search, database: &str, query: &[FastaRecord]) {
     let case = format!("{search:?}");
-    let database = globins(program);
-    let database = text(&database);
-    let query = globin_queries(program);
-    let inputs = Inputs::database(&query, database);
+    let inputs = Inputs::database(query, database);
     let open = || open_session(search, database, &mut Vec::<u8>::new()).unwrap();
     let whole = run_collect(search, inputs, &FORMATS).unwrap();
     step();
@@ -556,7 +578,7 @@ fn stop_first_calls(program: Program, search: &Search) {
         let mut session = open();
         let [opened, _] = counts();
         let signal = StopSignal::at_look(at);
-        let call = session.run_collect(Queries::new(&query).stop(&signal), &FORMATS);
+        let call = session.run_collect(Queries::new(query).stop(&signal), &FORMATS);
         step();
         // The number of looks may differ between two runs of several threads.
         if signal.is_stopped() {
@@ -565,7 +587,7 @@ fn stop_first_calls(program: Program, search: &Search) {
         } else {
             assert_eq!(call.as_ref(), Ok(&whole), "{case}: no look {at}");
         }
-        let next = session.run_collect(Queries::new(&query), &FORMATS);
+        let next = session.run_collect(Queries::new(query), &FORMATS);
         step();
         assert_eq!(next.as_ref(), Ok(&whole), "{case}: after look {at}");
         assert_eq!(counts()[0], opened, "{case}: the database stays open");
@@ -587,7 +609,7 @@ fn stop_first_calls(program: Program, search: &Search) {
         std::env::set_var("BATCH_SIZE", "1");
         let mut session = open();
         let signal = StopSignal::at_look(at);
-        let mut batches = session.batches(Queries::new(&query).stop(&signal)).unwrap();
+        let mut batches = session.batches(Queries::new(query).stop(&signal)).unwrap();
         let mut whole_batches = 0;
         let end = loop {
             let batch = batches.next();
@@ -604,7 +626,7 @@ fn stop_first_calls(program: Program, search: &Search) {
         }
         drop(batches);
         std::env::remove_var("BATCH_SIZE");
-        let next = session.run_collect(Queries::new(&query), &FORMATS);
+        let next = session.run_collect(Queries::new(query), &FORMATS);
         step();
         assert_eq!(
             next.as_ref(),

@@ -483,6 +483,83 @@ fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
     }
 }
 
+/// Once the caller asked to stop, each word finder leaves its hits (the multi-pass one those past
+/// the first pass of group 0), and the next search on the same scratch gives the hits of a fresh
+/// one.
+#[test]
+fn a_stop_leaves_the_rest_of_a_scan_and_a_sound_scratch() {
+    let (rows, cells, pv, overflow, _, query) = sliding_fixture();
+    let rows_count = rows.len();
+    let signal = crate::utils::stop::StopSignal::new();
+    signal.stop();
+    let asked = Some(signal);
+    for window in [40i32, 0] {
+        let params = |stop| RpsWordParams {
+            rows: RpsRows {
+                rows: &rows,
+                length: rows_count,
+                past: None,
+            },
+            table: RpsTable {
+                cells: &cells,
+                overflow: &overflow,
+                pv: &pv,
+            },
+            window,
+            cutoff: 1,
+            dropoff: 20,
+            stop,
+        };
+        let full = || {
+            let mut scratch = RpsWordScratch {
+                diag: RpsDiagTable::new(),
+                buckets: RpsBuckets::new(rows_count, Default::default()),
+            };
+            scratch
+                .diag
+                .reset_for(diag_array_length(rows_count as i32, window), window);
+            scratch
+        };
+        let sliding = || {
+            let mut scratch = RpsWordScratch::new(Default::default());
+            scratch.prepare_for(rows_count, rows_count as i32, window, query.len());
+            scratch
+        };
+        let multipass = |params: &RpsWordParams<'_>,
+                         scratch: &mut RpsWordScratch,
+                         query: &[u8],
+                         hits: &mut Vec<RpsInitHsp>| {
+            let ring = bucket_ring_length(query.len()) as usize;
+            if window > 0 {
+                run_sliding_multipass::<true, true>(params, scratch, query, ring, 50, hits);
+            } else {
+                run_sliding_multipass::<false, false>(params, scratch, query, ring, 50, hits);
+            }
+            scratch.diag.exit(query.len() as i32);
+        };
+        type Finder<'a> =
+            &'a dyn Fn(&RpsWordParams<'_>, &mut RpsWordScratch, &[u8], &mut Vec<RpsInitHsp>);
+        let finders: [(&str, RpsWordScratch, RpsWordScratch, Finder<'_>); 3] = [
+            ("full table", full(), full(), &word_finder),
+            ("sliding", sliding(), sliding(), &word_finder),
+            ("multi-pass", sliding(), sliding(), &multipass),
+        ];
+        for (name, mut fresh, mut stopped, finder) in finders {
+            let (mut whole, mut part, mut next) = (Vec::new(), Vec::new(), Vec::new());
+            finder(&params(Stop::NONE), &mut fresh, &query, &mut whole);
+            finder(&params(Stop::of(&asked)), &mut stopped, &query, &mut part);
+            finder(&params(Stop::NONE), &mut stopped, &query, &mut next);
+            assert!(
+                part.len() < whole.len() && (part.is_empty() || name == "multi-pass"),
+                "{name}, window {window}: {} of {}",
+                part.len(),
+                whole.len()
+            );
+            assert_eq!(next, whole, "{name}, window {window}");
+        }
+    }
+}
+
 /// LOSAT_X_RPSPAIR: `x_pair::extend_pair` gives the initial HSPs of `pssm_extend_two_hit`
 /// (`=0`), in the same order, on the full table, the bucket-sliding ring and its multi-pass
 /// fallback, with tables kept from query to query, for the rows of a whole file and of an alias

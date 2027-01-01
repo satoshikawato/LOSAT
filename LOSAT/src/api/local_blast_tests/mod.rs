@@ -24,6 +24,7 @@ mod stop_blastp;
 mod stop_blastx;
 mod stop_psiblast;
 mod stop_report;
+mod stop_rpsblast;
 pub(in crate::api) mod stop_support;
 mod stop_tblastn;
 mod support;

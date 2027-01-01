@@ -376,10 +376,12 @@ class RepositoryTests(unittest.TestCase):
         github = REPO_ROOT / ".github"
         pins = re.findall(r"ziglang==([0-9][^\s\"']*)", (github / "requirements-zig.txt").read_text(encoding="utf-8"))
         self.assertEqual(pins, [tpl.ZIG_VERSION])
-        for name in ("release-candidate.yml", "python-wheels.yml"):
+        # The wheels' step runs in python/, and a change of the pin starts a wheels run.
+        for name, path in (("release-candidate.yml", ".github/"), ("python-wheels.yml", "../.github/")):
             workflow = (github / "workflows" / name).read_text(encoding="utf-8")
             self.assertNotIn("ziglang==", workflow, name)
-            self.assertRegex(workflow, r"--require-hashes --only-binary=:all: -r (\.\./)?\.github/requirements-zig\.txt", name)
+            self.assertIn(f"--require-hashes --only-binary=:all: -r {path}requirements-zig.txt", workflow, name)
+        self.assertEqual(workflow.count("      - '.github/requirements-zig.txt'\n"), 2)
         self.assertIn("--zig --compatibility manylinux2014", workflow)
         meta = tpl.read_bundle(tpl.INPUTS / tpl.ZIG_BUNDLE)[0][0]
         self.assertEqual(meta["version"], tpl.ZIG_VERSION)

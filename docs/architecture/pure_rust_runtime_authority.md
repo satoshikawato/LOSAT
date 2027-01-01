@@ -98,7 +98,7 @@ are not mistaken for LOSAT implementation.
 | Build-time native-code dependency | None in project build logic. The project has no `build.rs`, direct `cc`/`cmake`/`bindgen` dependency, native algorithm library, or project linker attribute. |
 | Cargo `links` review signal | Two resolved normal-dependency findings, `rayon-core 1.13.0` and `wasm-bindgen-shared 0.2.121`; both reviewed as non-algorithm integration below. |
 | Production subprocess/dynamic load | None. `LOSAT/src` contains no `Command` launch of `blastn`, `blastp`, `tblastx`, or `makeblastdb`, and no `libloading`, `dlopen`, `LoadLibrary`, or direct `libc::` call. |
-| Test/diagnostic/certification oracle | NCBI executable use is outside production. |
+| Test/diagnostic/certification oracle | NCBI executable use is outside production. The release-readiness workflow's package-manager NCBI jobs are explicitly named diagnostics and are not frozen release certification. |
 | Documentation/comment/false positive | Program-name strings, NCBI names in comments, internal `NonNull<c_void>` storage, and Rust `extern "C" fn` exports/callbacks do not import native behavior. |
 
 The live audit matches the revised authoritative inventory: four production

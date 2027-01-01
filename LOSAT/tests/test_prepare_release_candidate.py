@@ -840,6 +840,11 @@ class ArchiveTests(unittest.TestCase):
             macho_path.write_bytes(macho)
             self.assertEqual(release.binary_architecture(macho_path), "x86_64")
 
+            macho[:4] = b"\xfe\xed\xfa\xcf"
+            macho[4:8] = (0x01000007).to_bytes(4, "big")
+            macho_path.write_bytes(macho)
+            self.assertEqual(release.binary_architecture(macho_path), "x86_64")
+
     def test_expected_architecture_covers_all_native_targets(self) -> None:
         contract = release.load_contract(REPO_ROOT)
         observed = {

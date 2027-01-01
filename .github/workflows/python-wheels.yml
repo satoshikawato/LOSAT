@@ -39,8 +39,9 @@ name: Python wheels
 #    the five platforms;
 #  - weekly: GitHub starts schedules only on main, so the scheduled run starts a run of dev (job
 #    `dev`, as in nightly.yml) and fails when the last completed run of dev did not pass;
-#  - a pull request that changes python/ or this file, once it is not a draft: Linux x64 only. An
-#    engine change alone builds the binding in python.yml (debug) and its wheels on main and weekly.
+#  - a pull request that changes python/, requirements-zig.txt or this file, once it is not a
+#    draft: Linux x64 only. An engine change alone builds the binding in python.yml (debug) and its
+#    wheels on main and weekly.
 on:
   push:
     branches: [main]
@@ -55,11 +56,13 @@ on:
       - 'docs/evidence/losat_web_e1a/baseline/hashes.tsv'
       - 'LOSAT/tests/fasta/SicyWSV.faa'
       - 'LOSAT/tests/fasta/PajaWSV.faa'
+      - '.github/requirements-zig.txt'
       - '.github/workflows/python-wheels.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'python/**'
+      - '.github/requirements-zig.txt'
       - '.github/workflows/python-wheels.yml'
   schedule:
     - cron: '7 21 * * 6'
@@ -133,7 +136,7 @@ jobs:
           # The maturin of python.yml's tests, pinned in one place.
           maturin=$(grep '^maturin==' tests/requirements.txt)
           if [ "$RUNNER_OS" = Linux ]; then
-            # zig for the link, only here: by sha256, the file that links the release's Linux archives.
+            # zig for the link, only here: by sha256, the zig that links the release's Linux archives.
             "$PYTHON" -m pip install --disable-pip-version-check --quiet "$maturin"
             "$PYTHON" -m pip install --disable-pip-version-check --quiet \
               --require-hashes --only-binary=:all: -r ../.github/requirements-zig.txt

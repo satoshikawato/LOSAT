@@ -36,7 +36,6 @@ fn restricted_fast(
     sc: &mut XRestrictedScratch,
     rows: XRows,
     narrow: bool,
-    band: bool,
 ) -> Option<(usize, usize, i32)> {
     assert!(runs_here(rows), "{rows:?} on this CPU");
     // SAFETY: the CPU runs `rows` (asserted above).
@@ -56,7 +55,6 @@ fn restricted_fast(
             sc,
             rows,
             narrow,
-            band,
         )
     }
 }
@@ -190,21 +188,20 @@ fn check(
 ) -> (usize, usize, i32) {
     let want = reference(q, qb, s, sb, len1, len2, m, go, ge, x, rev, scratch);
     for (rows, narrow) in kernels() {
-        // LOSAT_X_BPGAPBAND on a scratch of its own, so that its arrays start at the first
-        // rows' cells and double where the rows stop (the shared scratch holds the largest
-        // `len2` so far).
-        for band in [false, true] {
+        // On the scratch the calls share, whose arrays earlier calls grew, and on one of its own,
+        // whose arrays start at the first rows' cells and double where the rows stop.
+        for fresh in [false, true] {
             let mut own = XRestrictedScratch::new();
-            let sc = if band {
+            let sc = if fresh {
                 &mut own
             } else {
                 &mut scratch.x_restricted
             };
             let got = restricted_fast(
-                q, qb, s, sb, len1, len2, m, go, ge, x, rev, sc, rows, narrow, band,
+                q, qb, s, sb, len1, len2, m, go, ge, x, rev, sc, rows, narrow,
             );
             let case = format!(
-                "rows={rows:?} narrow={narrow} band={band} len1={len1} len2={len2} qb={qb} sb={sb} go={go} ge={ge} x={x} rev={rev}"
+                "rows={rows:?} narrow={narrow} fresh={fresh} len1={len1} len2={len2} qb={qb} sb={sb} go={go} ge={ge} x={x} rev={rev}"
             );
             assert_rows_result(rows, got, want, m, (go, ge, x), &case);
         }
@@ -332,25 +329,7 @@ fn narrow16(
     scratch: &mut GapAlignScratch,
 ) -> Option<Option<(usize, usize, i32)>> {
     assert!(narrow_kernels().contains(&rows) && len1 > 0 && len2 > 0);
-    // The 32-bit rows alone size `h`, `e10` and `col`.
     let sc = &mut scratch.x_restricted;
-    restricted_fast(
-        q,
-        qb,
-        s,
-        sb,
-        len1,
-        len2,
-        m,
-        go,
-        ge,
-        x,
-        rev,
-        sc,
-        XRows::Scalar,
-        false,
-        false,
-    )?;
     let tables = x_score_tables(m)?;
     let p = XParams {
         x_dropoff: x.max(go + ge),
@@ -369,6 +348,7 @@ fn narrow16(
     if sc.e16.len() < cells {
         sc.e16.resize(cells, i16::MIN);
     }
+    band_col(&mut sc.col, false, len2, 0, len2);
     Some(
         match rows {
             // SAFETY: AVX2, BMI1 and LZCNT (`narrow_kernels`); the arrays are sized for `len2`;
@@ -673,31 +653,28 @@ fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
                 );
                 assert_eq!(*first.get_or_insert(got), got, "{rows:?} {case}");
             }
-            for band in [false, true] {
-                let mut own = XRestrictedScratch::new();
-                let got = restricted_fast(
-                    &q,
-                    qb,
-                    &s,
-                    sb,
-                    len1,
-                    len2,
-                    m,
-                    go,
-                    ge,
-                    x,
-                    rev,
-                    &mut own,
-                    XRows::W128,
-                    true,
-                    band,
-                );
-                assert_rows_result(XRows::W128, got, want, m, (go, ge, x), &case);
-                taken += usize::from(got.is_some());
-            }
+            let mut own = XRestrictedScratch::new();
+            let got = restricted_fast(
+                &q,
+                qb,
+                &s,
+                sb,
+                len1,
+                len2,
+                m,
+                go,
+                ge,
+                x,
+                rev,
+                &mut own,
+                XRows::W128,
+                true,
+            );
+            assert_rows_result(XRows::W128, got, want, m, (go, ge, x), &case);
+            taken += usize::from(got.is_some());
         }
     }
-    assert!(taken > 10_000, "{taken}");
+    assert!(taken > 5_000, "{taken}");
 }
 
 /// The `arch` operations of LOSAT_X_BPGAP128 (`utils/xdrop_simd.rs`: `blend8`, `subs16`,
@@ -955,8 +932,8 @@ fn x_bpgap_reused_scratch_matches_fresh_scratch() {
 }
 
 #[test]
-fn x_bpgapband_reused_scratch_matches_reference() {
-    // LOSAT_X_BPGAPBAND: one scratch whose arrays long bands grow, then reused by short bands,
+fn x_bpgap_reused_scratch_of_the_band_matches_reference() {
+    // One scratch whose arrays long bands grow, then reused by short bands,
     // by long subjects that an unrelated query leaves after a few cells, and by other costs.
     let mut rng = Random::xorshift_star(0x0BAD_5EED_1234_4321);
     let mut scratch = GapAlignScratch::new();
@@ -1002,7 +979,6 @@ fn x_bpgapband_reused_scratch_matches_reference() {
                     &mut shared,
                     rows,
                     narrow,
-                    true,
                 );
                 let case = format!(
                     "round={round} rows={rows:?} narrow={narrow} len1={len1} len2={len2} rev={rev}"
@@ -1014,18 +990,19 @@ fn x_bpgapband_reused_scratch_matches_reference() {
 }
 
 #[test]
-fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
-    // LOSAT_X_BPGAPBAND: an unrelated query against a subject of 50,000 letters leaves the
-    // band after a few cells, so the arrays keep the first rows' cells (without the switch
-    // they hold the subject's letters); a related pair of 3,000 letters grows them to its
-    // band. Both give the reference's result, with every kernel of this machine (the 128-bit
-    // rows of LOSAT_X_BPGAP128 use the sixteen-bit arrays only).
+fn x_bpgap_arrays_hold_the_band_not_the_subject() {
+    // An unrelated query against a subject of 50,000 letters leaves the band after a few
+    // cells, so the arrays keep the first rows' cells; a related pair of 3,000 letters grows
+    // them to its band; without a gap extension cost the band can reach every letter, and they
+    // hold the subject's. All give the reference's result, with every kernel of this machine
+    // (the 128-bit rows of LOSAT_X_BPGAP128 use the sixteen-bit arrays only).
     let mut rng = Random::xorshift_star(0x5E_ED0F_BA4D_0001);
     let mut scratch = GapAlignScratch::new();
     let m = MATRICES[0];
     let q = random_seq(&mut rng, 300, 20, false);
     let s = random_seq(&mut rng, 50_000, 20, false);
     let want = reference(&q, 0, &s, 0, 300, 50_000, m, 11, 1, 38, false, &mut scratch);
+    let want0 = reference(&q, 0, &s, 0, 300, 5_000, m, 11, 0, 38, false, &mut scratch);
     let q2 = random_seq(&mut rng, 3_000, 20, false);
     let s2 = mutate(&mut rng, &q2, 5);
     let len2 = s2.len() - 1;
@@ -1055,25 +1032,25 @@ fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
             }
             sc.h[0].len()
         };
-        for band in [false, true] {
-            let mut sc = XRestrictedScratch::new();
-            let got = restricted_fast(
-                &q, 0, &s, 0, 300, 50_000, m, 11, 1, 38, false, &mut sc, rows, narrow, band,
-            );
-            assert_eq!(got, Some(want), "{rows:?} band={band}");
-            let cells = held(&sc);
-            if band {
-                assert!(
-                    cells < 1_000,
-                    "{rows:?}: {cells} cells for a band of a few cells"
-                );
-            } else {
-                assert_eq!(cells, PAD + 50_000 + 2 + TAIL, "{rows:?}");
-            }
-        }
         let mut sc = XRestrictedScratch::new();
         let got = restricted_fast(
-            &q2, 0, &s2, 0, 2_999, len2, m, 11, 1, 38, false, &mut sc, rows, narrow, true,
+            &q, 0, &s, 0, 300, 50_000, m, 11, 1, 38, false, &mut sc, rows, narrow,
+        );
+        assert_eq!(got, Some(want), "{rows:?}");
+        let cells = held(&sc);
+        assert!(
+            cells < 1_000,
+            "{rows:?}: {cells} cells for a band of a few cells"
+        );
+        let mut sc = XRestrictedScratch::new();
+        let got = restricted_fast(
+            &q, 0, &s, 0, 300, 5_000, m, 11, 0, 38, false, &mut sc, rows, narrow,
+        );
+        assert_eq!(got, Some(want0), "{rows:?}");
+        assert_eq!(held(&sc), PAD + 5_000 + 2 + TAIL, "{rows:?}");
+        let mut sc = XRestrictedScratch::new();
+        let got = restricted_fast(
+            &q2, 0, &s2, 0, 2_999, len2, m, 11, 1, 38, false, &mut sc, rows, narrow,
         );
         assert_eq!(got, Some(want2), "{rows:?}");
         assert!(held(&sc) > 2_000 || sc.h16[0].len() > 2_000, "{rows:?}");
@@ -1138,7 +1115,6 @@ fn x_bpgap_leaves_unusual_problems_to_the_reference() {
                 &mut scratch.x_restricted,
                 rows,
                 narrow,
-                x_bpgapband()
             )
             .is_none());
         }
@@ -1166,7 +1142,6 @@ fn x_bpgap_leaves_unusual_problems_to_the_reference() {
                 &mut scratch.x_restricted,
                 rows,
                 narrow,
-                x_bpgapband()
             )
             .is_none());
         }
@@ -1219,7 +1194,6 @@ fn x_bpgap_time_kernels() {
                         &mut scratch.x_restricted,
                         rows,
                         narrow,
-                        x_bpgapband(),
                     )
                     .unwrap(),
                 };

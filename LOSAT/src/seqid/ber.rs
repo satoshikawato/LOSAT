@@ -1453,7 +1453,7 @@ pub fn decode_full_set_in(record: &[u8], set: &mut DeflineSet) -> Result<(), Ber
 }
 
 /// Room for exactly one more value in a list of none or one that is full, before its next `push`:
-/// nearly all records have one definition line, and a line one or two Seq-ids, where `push` would
+/// most records have one definition line, and nearly all lines one or two Seq-ids, where `push` would
 /// first make room for four. A longer list grows as `push` lets it, by doubling
 /// (`DeflineSet::release_unused` cuts it where the set is kept).
 #[inline]

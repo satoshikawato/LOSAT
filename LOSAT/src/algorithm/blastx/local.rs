@@ -590,8 +590,8 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         Ok(hits) => hits,
         Err(error) => {
             // The end of each document that the run still wrote: one of LOSAT's refusals of a
-            // report (`blast_xml::refuses_report`) is where NCBI crashes, and a format that a run
-            // alone follows has its end from there (`FormatRefusal::ends_alone`).
+            // report loses a start that still waits (`blast_xml::refuses_report`), and a format
+            // that a run alone follows has its end from there (`FormatRefusal::ends_alone`).
             let leaves_start = !super::blast_xml::refuses_report(&error);
             let ended = Err(error);
             for (index, refusal) in refusals.iter().enumerate() {

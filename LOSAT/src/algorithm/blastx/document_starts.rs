@@ -14,8 +14,8 @@ use crate::report::ostream::{NcbiOstream, ReportHandle};
 /// stream's buffer before the search (`PrintProlog`). It is written before the format's first
 /// report and, to a writer of the caller's or standard output, before the first text that the
 /// format's run posts ([`Posts`]), as a post on `cerr` flushes NCBI's standard output; a post does
-/// not flush a file. A run that LOSAT refuses before that, where NCBI crashes, leaves no start;
-/// one that ends otherwise does (`end`).
+/// not flush a file. A run that ends with LOSAT's refusal of a report before that
+/// (`blast_xml::refuses_report`) leaves no start; one that ends otherwise does (`end`).
 pub(super) struct DocumentStarts<'w> {
     starts: Vec<Option<Start<'w>>>,
     /// The format whose report or prolog makes the posts written now; `None`: the run of every
@@ -118,9 +118,9 @@ impl<'w> DocumentStarts<'w> {
         }
     }
 
-    /// The format at `format` ends with an error before its epilog. `leaves_start`: NCBI's run
-    /// exits there, which flushes its stream; where it crashes, or where the format's run alone
-    /// follows and writes its own start, a start that still waits is lost.
+    /// The format at `format` ends with an error. `leaves_start`: as NCBI's exit, which flushes its
+    /// stream; otherwise (LOSAT's refusal of a report, or an end that the format's run alone writes
+    /// afterwards) a start that still waits is lost.
     pub(super) fn end(&self, format: usize, leaves_start: bool) -> io::Result<()> {
         match &self.starts[format] {
             Some(Start::Stream(stream)) if !leaves_start => stream.lose_buffered(),

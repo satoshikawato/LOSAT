@@ -877,9 +877,9 @@ fn run_inner(
      -> Result<()> { batch_take.take(diagnostics, queries, queries_before) };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
     // The start of an XML2 or JSON document waits in NCBI's buffer of the stream from the prolog
-    // (`PrintProlog`) until the first flush: a report's, or on standard output a tie's. NCBI
-    // crashes where LOSAT refuses a report (`blast_xml::refuses_report`), and what the buffer
-    // holds then is never written.
+    // (`PrintProlog`) until the first flush: a report's, or on standard output a tie's (a
+    // warning, a read of standard input). LOSAT's refusal of a report ends the run as NCBI's crash
+    // at a title does (`blast_xml::refuses_report`): what the buffer holds then is never written.
     let lose_start = |error: &anyhow::Error| {
         if super::blast_xml::xml2_kind(options.outfmt).is_some()
             && super::blast_xml::refuses_report(error)

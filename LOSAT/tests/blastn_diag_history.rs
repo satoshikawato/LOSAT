@@ -435,7 +435,7 @@ fn best_hit_parts(prng: &mut Prng, letters: &mut [u8]) -> Vec<u8> {
         let query: Vec<u8> = (0..520).map(|_| prng.letter()).collect();
         for (at, part) in parts {
             letters[at + part.start..at + part.end].copy_from_slice(&query[part.clone()]);
-            // (No alignment goes on past the part.)
+            // (No alignment goes on past a part far enough to change what is removed.)
             let around = (part.start.saturating_sub(8)..part.start).chain(part.end..part.end + 8);
             for index in around {
                 letters[at + index] = if query[index] == b'A' { b'C' } else { b'A' };
@@ -727,13 +727,16 @@ fn megablast_long_db_every_thread_count_matches_one_thread() {
 fn megablast_long_db_hard_mask_every_thread_count_matches_one_thread() {
     let dir = unique_dir("losat-diag-history-long-hard");
     let db = long_database(&dir);
-    matches_one_thread(
-        &dir,
-        &["-task", "megablast", "-db_hard_mask", "11"],
-        [OsStr::new("-db"), db.as_os_str()],
-        &[2, 4],
-        &[&[]],
-    );
+    for options in ["", " -subject_besthit", " -subject_besthit -ungapped"] {
+        let options = format!("-task megablast -db_hard_mask 11{options}");
+        matches_one_thread(
+            &dir,
+            &options.split(' ').collect::<Vec<_>>(),
+            [OsStr::new("-db"), db.as_os_str()],
+            &[2, 4],
+            &[&[]],
+        );
+    }
 }
 
 #[test]

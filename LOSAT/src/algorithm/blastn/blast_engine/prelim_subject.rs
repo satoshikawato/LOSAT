@@ -2546,8 +2546,7 @@ impl<'m> ChunkMerge<'m> {
                     },
                 );
                 if let Some(again) = again {
-                    kept.hits = again;
-                    kept.merge_order = Vec::new();
+                    kept = KeptChunk::of(chunk, (again, HandOver::Nothing));
                 }
             }
         }

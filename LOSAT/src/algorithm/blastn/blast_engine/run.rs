@@ -3906,7 +3906,7 @@ fn prelim_subject_best_hit(combined: &mut Vec<PrelimHit>, query_lengths: &[usize
 /// of ties. Returns the order of the HSPs that are left after the swaps of the whole list, empty
 /// where that is their order in `hits`.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2537-2572,2890-2945
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2537-2580,2890-2945
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -3971,7 +3971,7 @@ fn drop_contained_prelim_hits(
 /// Whether an HSP of the subject chunk at `offset` starts in its overlap with the chunk before it,
 /// so that the merge of the two lists compares it with that one's.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2912-2945
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2901-2910
 fn starts_in_overlap(hsp: &PrelimHit, offset: usize, chunk_overlap_size: usize) -> bool {
     hsp.prelim_ss < offset.saturating_add(chunk_overlap_size)
 }

@@ -175,12 +175,12 @@ fn the_options_of_ps11c_1_reach_blastps_arguments() {
     );
     assert!(!rps.sum_stats);
     let resolved = args.resolve().unwrap();
-    assert_eq!(resolved.line_length, 1);
+    assert_eq!(resolved.formatting.line_length(), 1);
     assert!(resolved.lcase_masking && resolved.soft_masking);
     // Nothing given: NCBI's defaults.
     let args = parse(&[]).unwrap().into_blastp_args().unwrap();
     assert_eq!(args.formatting, FormattingArgs::default());
-    assert_eq!(args.resolve().unwrap().line_length, 60);
+    assert_eq!(args.resolve().unwrap().formatting.line_length(), 60);
     let rps = args.rps.unwrap();
     assert_eq!(
         (

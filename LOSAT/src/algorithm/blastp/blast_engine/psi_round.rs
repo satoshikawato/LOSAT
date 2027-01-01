@@ -138,11 +138,8 @@ pub(super) fn search_rounds(
                         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
                         let xml2_carries =
                             crate::algorithm::blastp::held_report::HeldCarries::default();
-                        let record_hits = super::RunRecords::of_run(
-                            subject_source.fasta_records(),
-                            super::RunRecords::archive_queries(args.app, query_records, &batches),
-                            outputs,
-                        );
+                        let record_hits =
+                            super::RunRecords::of_run(subject_source.fasta_records(), outputs);
                         crate::utils::threading::with_search_pool(
                             args.num_threads,
                             "blastp",
@@ -2475,15 +2472,14 @@ fn search_delta_batch(
         answers.next_batch(!one_round, keeps_scope, last_report, joined);
         // Whether NCBI's run of each format of the call alone, its other searches' too, goes on
         // after a domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`):
-        // each format's own answer, not the call's of them together. With rounds NCBI writes the
-        // sections of `-outfmt 11` as pairwise reports, which read their subjects
-        // (`DomainFormatter::skip_archive`).
+        // each format's own answer, not the call's of them together. A pairwise report in an
+        // archive reads its subjects (`section_in_archive`).
         answers.catch_sections(
             (outputs.formats.iter())
                 .map(|format| format.outfmt)
                 .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes()))
                 .map(|outfmt| {
-                    let pairwise = !one_round && super::blastp_is_archive(outfmt);
+                    let pairwise = super::section_in_archive(outfmt, one_round);
                     let outfmt = if pairwise { b"0".as_slice() } else { outfmt };
                     crate::report::db_subject::FormatThrow::of_outfmt(
                         outfmt,
@@ -2499,8 +2495,8 @@ fn search_delta_batch(
             && (outputs.formats.iter())
                 .any(|format| crate::report::db_subject::FormatThrow::describes(format.outfmt));
         let archive = args.num_descriptions > 0
-            && !one_round
-            && (outputs.formats.iter()).any(|format| super::blastp_is_archive(format.outfmt));
+            && (outputs.formats.iter())
+                .any(|format| super::section_in_archive(format.outfmt, one_round));
         answers.note_describes(mains || archive, mains);
     }
     let scope_next = scope_side
@@ -3095,11 +3091,7 @@ fn run_queries(
     let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
     // and the archive's listing of the records, made before the rounds' searches.
-    let record_hits = super::RunRecords::of_run(
-        subject_source.fasta_records(),
-        super::RunRecords::archive_queries(args.app, query_records, batches),
-        outputs,
-    );
+    let record_hits = super::RunRecords::of_run(subject_source.fasta_records(), outputs);
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:506-515
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
     // Their start comes before the query loop (`PrintProlog`; deltablast's before its batch loop),
@@ -4248,8 +4240,8 @@ pub(super) fn searched_other_letters(args: &ResolvedBlastpArgs) -> bool {
 /// Bioseq): the rows and identities of the pairwise report, and the tabular fields, which count
 /// the identities again from the rows. The round's own unmasked copy, made of the letters that the
 /// rounds before masked (`RoundQuery`), is read only by the engine's identity count
-/// (`num_ident`), which a tabular report prints where it does not count them again
-/// (`report::tabular`: `nident` alone with an engine count of 0). Before round 2 (and in every
+/// (`num_ident`), by which NCBI reads the subject for `nident` alone
+/// (`TabularSpec::opens_counts`). Before round 2 (and in every
 /// other search) the contexts are the search's.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:985-1007

@@ -619,7 +619,7 @@ pub(super) fn assert_once_per_process_warning_as_alone(argv: &[&str], later_batc
 /// nothing and its report is its run's alone; it fails in a later batch of another query, whose
 /// warning the receiver holds, and the format stops as its run alone. There outfmt 0 and 1 beside
 /// outfmt 8 refuse the whole call in the programs whose formats take one throw answer
-/// (`FormatThrow::and`, `ThrowRefusal::Mixed`; of this helper's programs BLASTN, not BLASTP): the
+/// (`FormatThrow::and`, `ThrowRefusal::Mixed`; of this helper's programs BLASTN, not PSIBLAST): the
 /// run of outfmt 8 alone goes on, theirs stop (exit status 255 in NCBI BLAST+ 2.17.0).
 pub(super) fn assert_later_prefetch_leaves_found_queries_out(
     program: &str,
@@ -1422,7 +1422,7 @@ pub(super) fn all_failed_call_argv(
     );
     let query = fasta.0.display().to_string();
     let db = match program {
-        "blastp" | "blastx" => "tests/db_search/pdbchain/pdbnorm tests/db_search/pdbchain/pdbdualx",
+        "blastx" => "tests/db_search/pdbchain/pdbnorm tests/db_search/pdbchain/pdbdualx",
         _ => "tests/db_search/pdbchain/pdbnnorm tests/db_search/pdbchain/pdbndualx",
     };
     let argv = [
@@ -1484,9 +1484,7 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// and one of the dual record's, which a later check refuses (for its Seq-align id NCBI BLAST+
 /// writes `pdbn`'s record). Under `-export_search_strategy`, whose file holds what the run alone
 /// left in it. Until then BLASTX, BLASTN, TBLASTN and TBLASTX went on past the refusal to that
-/// failure or refusal, which no run alone reaches, and BLASTP, whose check of the call's reported
-/// sequences (`resolve_seen_queries`) left the call without a report, released the call's search
-/// strategy requests, which the run alone, ended by the refusal, does not write.
+/// failure or refusal, which no run alone reaches.
 pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
     let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
     let letters = fixture_letters(match nucleotide_query {
@@ -1494,7 +1492,7 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
         false => "tests/db_search/pdbchain/q_pdb1ab1.faa",
     });
     let (id, db) = match program {
-        "blastp" | "blastx" => ("gb|AB600001.1| q1", "tests/db_search/pdbchain/pdbdualx"),
+        "blastx" => ("gb|AB600001.1| q1", "tests/db_search/pdbchain/pdbdualx"),
         _ => (
             "pdb|1AB1|A q1",
             "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
@@ -1524,10 +1522,10 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
 /// A call whose formats all failed alone at the `-subject` records' finds of its first query
 /// batch ends there, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
 /// audit of the `-subject` finds checks): where the finds are resolved before the batch's search
-/// (`query_batch::SubjectFinds::resolve`: BLASTP's and TBLASTN's
+/// (`query_batch::SubjectFinds::resolve`: TBLASTN's
 /// `QueryBatches::resolve_run_finds`, BLASTN's `resolve_subject_finds`, BLASTX's
 /// `SubjectRecords::resolve`) or where the batch's reported pairs are checked after it
-/// (`report::query_bioseq::check` with `Named::Record`: BLASTP's and BLASTX's
+/// (`report::query_bioseq::check` with `Named::Record`: BLASTX's
 /// `check_subject_finds`, BLASTN's `check_batch_subject_finds`, TBLASTN's `SubjectFound::check`). LOSAT's call of `outfmt` alone (FailsAlone), the library's
 /// and LOSAT Web's (which takes the hits), of `program` with `options` against
 /// `tests/db_search/x76/kcp.fa` (`kcn.fa` where the subjects are nucleotide) for the records of
@@ -1576,7 +1574,7 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
     let strategy = temp_path(&format!("{name}.asn"));
     let strategy_path = strategy.display().to_string();
     let subject = match program {
-        "blastp" | "blastx" => "tests/db_search/x76/kcp.fa",
+        "blastx" => "tests/db_search/x76/kcp.fa",
         _ => "tests/db_search/x76/kcn.fa",
     };
     let mut argv = vec![
@@ -1884,8 +1882,10 @@ pub(super) fn assert_hit_records_as_table(
             table.lines().any(|row| {
                 let fields: Vec<&str> = row.split('\t').collect();
                 match program {
-                    // TBLASTX names the record itself (`ParsedSubject::into_own`).
-                    "tblastx" => ["gb|KCW91005.1|KCNAMEE", "gb|KCW91004|"].contains(&fields[1]),
+                    // BLASTP and TBLASTX name the record itself (`ParsedSubject::into_own`).
+                    "blastp" | "tblastx" => {
+                        ["gb|KCW91005.1|KCNAMEE", "gb|KCW91004|"].contains(&fields[1])
+                    }
                     _ => fields[0] == fields[1],
                 }
             }),
@@ -1954,7 +1954,10 @@ pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, exte
             assert_formats_as_alone(&argv, &[("8", false), (later, false)]);
             let (_, sinks, ..) = search_refusing(&argv, &[("8", false), (later, true)]);
             for (sink, row) in sinks.iter().zip([Some("8"), row]) {
-                let Some(row) = row else { continue };
+                // psiblast has no such rows: its posts and its report alone are checked above.
+                let Some(row) = row.filter(|_| program != "psiblast") else {
+                    continue;
+                };
                 let row = format!("db.walkf2.{program}.hist.{queries}.{row}.out");
                 let ncbi = std::fs::read(format!("tests/fixtures/db_search/{row}")).unwrap();
                 assert!(*sink == ncbi, "{what}: NCBI's bytes of {row}");
@@ -1996,6 +1999,12 @@ impl OwnRecord {
             "" => stitle == "N/A",
             title => stitle == title || stitle == format!("{} {title}", self.ids),
         }
+    }
+
+    /// The record's letters from `start` to `end`, of a protein. `None` past the record's end.
+    fn residues(&self, start: usize, end: usize) -> Option<String> {
+        let letters = self.letters.get(start.checked_sub(1)?..end)?;
+        Some(String::from_utf8_lossy(letters).into_owned())
     }
 
     /// The translation (genetic code 1) of the record's letters from `start` to `end`, of the minus
@@ -2071,7 +2080,7 @@ pub(super) fn database_own_records(database: &str) -> Vec<OwnRecord> {
         .collect()
 }
 
-/// Each row of the search `argv` of a translated nucleotide database or `-subject` shows one record
+/// Each row of the search `argv` of a protein or translated nucleotide database or `-subject` shows one record
 /// of `records`: the id, the title, the length and the letters at `sstart` to `send` are all of that
 /// one record, whatever other record or query has its Seq-id (`report::db_subject::ParsedSubject::
 /// into_own`). The records whose Seq-ids are `reported` have rows.
@@ -2088,6 +2097,7 @@ pub(super) fn assert_rows_show_their_records(
     assert_eq!(result, Ok(()), "{argv:?}");
     let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
     let fasta_subject = argv.contains(&"-subject");
+    let protein = matches!(argv[1], "blastp" | "psiblast" | "rpsblast" | "blastx");
     let mut shown = Vec::new();
     for row in table.lines() {
         let fields: Vec<&str> = row.split('\t').collect();
@@ -2102,7 +2112,14 @@ pub(super) fn assert_rows_show_their_records(
                     false => record.has_title(stitle),
                 }
                 && record.letters.len() == number(slen)
-                && record.translated(number(sstart), number(send)).as_deref() == Some(sseq)
+                && match protein {
+                    true => {
+                        record.residues(number(sstart), number(send)) == Some(sseq.replace('-', ""))
+                    }
+                    false => {
+                        record.translated(number(sstart), number(send)).as_deref() == Some(sseq)
+                    }
+                }
         });
         let record = record.unwrap_or_else(|| panic!("{argv:?}: no record is that of {row}"));
         shown.push(record.ids.as_str());

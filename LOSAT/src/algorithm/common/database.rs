@@ -5580,15 +5580,15 @@ impl OwnRecords {
     }
 }
 
-/// [`read_header_without_lookup`] for such a program, of a sequence that is not in the run's
-/// `titles` yet: no other sequence of its Seq-ids is looked for. Copies of one record (the same
+/// [`read_header_without_lookup`] for such a program, of a sequence that is not among those that
+/// the run read before (`read`, by ordinal id) yet: no other sequence of its Seq-ids is looked for. Copies of one record (the same
 /// definition lines but for their taxids, `db_subject::joins_as_copy`, and the same letters) are
 /// one hit where they follow each other, as in NCBI BLAST+; every other sequence is a hit of its
 /// own. Letters are read only of two sequences with the same lines and length.
-pub(crate) fn read_own_header(
+pub(crate) fn read_own_header<'s>(
     headers: &HeaderReader<'_>,
-    (titles, records): (
-        &std::collections::BTreeMap<u32, ReportedHeader>,
+    (read, records): (
+        &dyn Fn(u32) -> Option<&'s crate::report::db_subject::ParsedSubject>,
         &mut OwnRecords,
     ),
     ordinal: u32,
@@ -5597,7 +5597,7 @@ pub(crate) fn read_own_header(
 ) -> Result<ReportedHeader> {
     match read_header_without_lookup(headers, ordinal, query, program)? {
         ReportedHeader::Parsed(subject) => {
-            into_own(headers.db, (titles, records), ordinal, subject, program)
+            into_own(headers.db, (read, records), ordinal, subject, program)
         }
         stored => Ok(stored),
     }
@@ -5611,10 +5611,10 @@ fn record_key(subject: &crate::report::db_subject::ParsedSubject, length: usize)
 }
 
 /// [`read_own_header`] of the sequence `ordinal` of `db` with the header `subject`.
-fn into_own(
+fn into_own<'s>(
     db: &SeqDb,
-    (titles, records): (
-        &std::collections::BTreeMap<u32, ReportedHeader>,
+    (read, records): (
+        &dyn Fn(u32) -> Option<&'s crate::report::db_subject::ParsedSubject>,
         &mut OwnRecords,
     ),
     ordinal: u32,
@@ -5627,7 +5627,7 @@ fn into_own(
     }
     .map_err(|error| database_error(error, program))?;
     let record = records.record_of(record_key(&subject, length), ordinal, |first| {
-        Ok(titled_parsed(titles, first as usize)
+        Ok(read(first)
             .is_some_and(|first| crate::report::db_subject::joins_as_copy(first, &subject))
             && same_sequence_letters(db, first, ordinal, program)?)
     })?;
@@ -6733,10 +6733,13 @@ pub(crate) fn joined_cut<'a>(
                     query + 1
                 ))));
             }
-            Ok(matches!(
-                (previous, subject),
-                (Some((_, a)), Some((_, b))) if crate::report::db_subject::joins_as_copy(a, b)
-            ))
+            Ok(match (previous, subject) {
+                (Some((_, a)), Some((_, b))) => match (a.own_record(), b.own_record()) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => crate::report::db_subject::joins_as_copy(a, b),
+                },
+                _ => false,
+            })
         },
     )
 }
@@ -6762,6 +6765,8 @@ fn joined_apart(
 ) -> Option<(u32, u32)> {
     use crate::report::db_subject::{joined_in_reports, joins_as_copy};
     match (previous, subject) {
+        // A program that shows every hit as its own sequence joins copies alone.
+        (Some(a), Some(_)) if a.own.own_record().is_some() => None,
         (Some(a), Some(b))
             if joined_in_reports(a.own.alignment_id(), b.own.alignment_id())
                 && !joins_as_copy(a.written, b.written) =>

@@ -727,7 +727,9 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
     // the warnings go with the first written format where it writes them, and are also kept for
     // the later formats that write them where the caller takes each format's (`later`).
     // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
-    let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
+    // deltablast's domain section in an archive is a pairwise report, which writes them.
+    let result_warnings =
+        (outputs.first_writes_query_warnings() || args.section_in_archive()) && args.phi.is_none();
     let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
     let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
     (result_warnings, later, later_subject)
@@ -3145,14 +3147,12 @@ fn batch_scope_posts(
                         })
                     }
                 };
+            // (The PSSM's reads by ordinal ids too, `PssmReads::domain_reads`.)
             let pssm_asks = || {
                 pssm_made
-                    && span.clone().any(|query| {
-                        pssm_reads
-                            .one_by_one(query)
-                            .iter()
-                            .any(|&rank| asked(query..query + 1, rank))
-                    })
+                    && (pssm_reads.domain_reads(span.end).iter().enumerate())
+                        .skip(span.start)
+                        .any(|(query, ranks)| ranks.iter().any(|&r| asked(query..query + 1, r)))
             };
             scope_posts.push((batch.searched.start, lines.posts(reads || pssm_asks())));
         }
@@ -4100,6 +4100,10 @@ fn record_loads<I: Iterator<Item = (usize, usize)>>(
         Option<crate::report::db_subject::WalkIds>,
     ),
 ) {
+    // Every subject of such a call is loaded as itself: no later call reads its loads.
+    if prep.args.shows_own_records() {
+        return;
+    }
     let (batch_base, titles) = (prep.ranges.batch_base(), prep.listed_titles.as_ref());
     match prep.reports.x_run_queries {
         None => record_call_loads(
@@ -5471,8 +5475,12 @@ pub(super) fn refuse_unreportable(
         }
         // Outfmt 1 to 4 of a database search likewise, for a query whose scope finds its own Bioseq
         // for a reported subject (`own_found`: that subject's rows in the query's section are the
-        // query's, `HeldLetters::found_is_query`), whose own record may find no Bioseq.
-        if let (Some(view), true) = (anchored_view.filter(|_| anchored), args.parse_deflines) {
+        // query's, `HeldLetters::found_is_query`), whose own record may find no Bioseq. A hit shown
+        // as its own sequence is no row of the query.
+        if let (Some(view), true) = (
+            anchored_view.filter(|_| anchored && !args.shows_own_records()),
+            args.parse_deflines,
+        ) {
             for (q_idx, record) in query_records.iter().enumerate() {
                 // A `-subject` record that the scope finds as a query is that query's own Bioseq
                 // where the find is the query itself (`FoundFrom::of_with_own`, line RG-XT item
@@ -5646,7 +5654,8 @@ pub(super) fn held_records<'h>(
 /// record is compared with the sequence (a FASTA query's, not the PSSM's of `-in_pssm`), and the
 /// letters of the sequence compared last.
 /// `None` where the reports show the queries' ids (`-parse_deflines`, a PSSM query shown with its
-/// ids), or the subjects are not a database's listed ones.
+/// ids), the subjects are not a database's listed ones, or the reports show each as its own
+/// sequence (`ResolvedBlastpArgs::shows_own_records`).
 struct GeneratedIdCheck<'p, 'a, 'o> {
     prep: &'p ReportPrep<'a, 'o>,
     titles: &'p database::ListedTitles<'a>,
@@ -5661,7 +5670,11 @@ struct GeneratedIdCheck<'p, 'a, 'o> {
 
 impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
     fn of(prep: &'p ReportPrep<'a, 'o>) -> Option<Self> {
-        let (None, Some(titles)) = (prep.reports.query_scopes, prep.listed_titles.as_ref()) else {
+        let (None, Some(titles), false) = (
+            prep.reports.query_scopes,
+            prep.listed_titles.as_ref(),
+            prep.args.shows_own_records(),
+        ) else {
             return None;
         };
         let (args, database) = (prep.args, prep.database);
@@ -5784,9 +5797,10 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
 /// one place that makes them), after its recount (`recount_of_call` of its final lists
 /// `hit_lists`, `letters` and `searched_other_letters` as there): what every reader of the call's
 /// counts reads (`ReportValues::engine_counts`), the holders' recount adding to them
-/// (`HeldLetters::recounted`).
+/// (`HeldLetters::recounted`). An RPS search (`rps`) replaced counts of its own before
+/// (`EngineCounts::take_replaced`).
 pub(super) fn recounted_call_counts(
-    phi: bool,
+    (phi, rps): (bool, bool),
     hit_lists: &mut [Option<BlastpHitList>],
     letters: (
         ShownQueries<'_>,
@@ -5796,6 +5810,9 @@ pub(super) fn recounted_call_counts(
     searched_other_letters: bool,
 ) -> EngineCounts {
     let mut engine_counts = EngineCounts::of_call(phi);
+    if rps {
+        engine_counts.take_replaced(hit_lists);
+    }
     recount_of_call(
         phi,
         hit_lists,
@@ -8095,7 +8112,7 @@ pub(super) fn report_values<'a>(
         || args.shown_matrix() != args.scoring.matrix;
     let recounted = |hit_lists: &mut [Option<BlastpHitList>]| {
         recounted_call_counts(
-            setup.phi.is_some(),
+            (setup.phi.is_some(), args.rps_search.is_some()),
             hit_lists,
             (
                 ShownQueries::of(query_records, args, setup.phi),

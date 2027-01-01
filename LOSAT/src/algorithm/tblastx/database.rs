@@ -473,6 +473,7 @@ impl TblastxDatabase {
         mask: Option<&crate::blastinput::db_mask::ResolvedMask>,
     ) -> Result<XDbStream<'_>> {
         Ok(XDbStream::new(&self.db, threads, self.program)?
+            .x_mapped_reads()
             .with_mask(crate::algorithm::common::db_mask_search::SearchMask::of(
                 mask,
             ))
@@ -546,7 +547,10 @@ pub(crate) fn read_titles(
         }
         let title = shared::read_own_header(
             &headers,
-            (titles, records),
+            (
+                &|first| shared::titled_parsed(titles, first as usize),
+                records,
+            ),
             ordinal,
             first_query + hsp.hit.q_idx as usize,
             database.program,

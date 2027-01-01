@@ -192,6 +192,7 @@ describe('a settings file with options that the form does not take', () => {
     other.draft.setConffile(new File(['[NCBI]\n'], 'other.ini'));
     await other.draft.idle();
     await other.files.load(file);
+    await other.draft.idle();
     expect(message(other)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ncbirc (choose the file)'] });
     expect(other.draft.state.get()).toMatchObject({ extra: { blastn: '-conffile my.ncbirc' }, conffiles: {}, start: { conffile: 'my.ncbirc' } });
     expect(other.draft.state.get().conffiles.blastn).toBeUndefined();

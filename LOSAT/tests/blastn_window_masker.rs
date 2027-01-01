@@ -25,20 +25,12 @@
 //! counts file), c++/src/algo/blast/api/winmask_filter.cpp:146-151 (`s_BuildSeqMasker`),
 //! c++/src/algo/blast/api/blast_setup_cxx.cpp:519-652 (the set-up of each query).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Once;
 
-mod temp_support;
-use temp_support::{TempFile, HOME_VARIABLE, SYSTEM_WIDE_REGISTRY};
-
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn fixtures() -> PathBuf {
-    engine().join("tests/fixtures/winmask_blastn")
-}
+use crate::support::temp::{expected_losat_bytes, HOME_VARIABLE, SYSTEM_WIDE_REGISTRY};
+use crate::support::{crate_dir, fixture, losat};
 
 fn words(values: &[u32]) -> Vec<u8> {
     values
@@ -88,8 +80,8 @@ fn unescape(text: &str) -> Vec<u8> {
 /// M3d), by their path under target/winmask_blastn/ (`text_counts` of
 /// make_blastn_error_fixtures.py).
 fn text_counts() -> Vec<(String, Vec<u8>)> {
-    let counts = engine().join("tests/winmask/counts");
-    let spec = std::fs::read_to_string(engine().join("tests/winmask/text_counts.tsv")).unwrap();
+    let counts = crate_dir().join("tests/winmask/counts");
+    let spec = std::fs::read_to_string(crate_dir().join("tests/winmask/text_counts.tsv")).unwrap();
     let mut files = Vec::new();
     for row in spec.lines().map(|row| row.trim_end_matches('\r')) {
         if row.is_empty() || row.starts_with('#') {
@@ -132,9 +124,10 @@ fn text_counts() -> Vec<(String, Vec<u8>)> {
 fn make_counts() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        let work = engine().join("target/winmask_blastn");
+        let work = crate_dir().join("target/winmask_blastn");
         std::fs::create_dir_all(&work).unwrap();
-        let data = std::fs::read(engine().join("tests/winmask/counts/mg1655_u9.obinary")).unwrap();
+        let data =
+            std::fs::read(crate_dir().join("tests/winmask/counts/mg1655_u9.obinary")).unwrap();
         let md = word_at(&data, 4) as usize;
         let (head, body) = data.split_at(8 + md);
         let (unit, m, k, bc) = (
@@ -246,7 +239,7 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    std::fs::read_to_string(fixtures().join("cases.tsv"))
+    std::fs::read_to_string(fixture("winmask_blastn").join("cases.tsv"))
         .unwrap()
         .lines()
         .filter(|line| !line.starts_with('#') && !line.is_empty())
@@ -285,13 +278,13 @@ fn runs_here(case: &Case) -> bool {
     match case.name.as_str() {
         "unreadable" => {
             cfg!(unix)
-                && std::fs::File::open(engine().join("target/winmask_blastn/unreadable.obinary"))
+                && std::fs::File::open(crate_dir().join("target/winmask_blastn/unreadable.obinary"))
                     .is_err()
         }
         "taxid_unreadable" => {
             cfg!(unix)
                 && std::fs::File::open(
-                    engine().join("target/winmask_blastn/taxid/8/wmasker.obinary"),
+                    crate_dir().join("target/winmask_blastn/taxid/8/wmasker.obinary"),
                 )
                 .is_err()
         }
@@ -300,56 +293,27 @@ fn runs_here(case: &Case) -> bool {
     }
 }
 
-/// `losat blastn` from LOSAT/ without the variables that change NCBI's batches, reports, registry
-/// or WindowMasker directory (a case sets its own), and the worker log of the run (removed when the
-/// caller drops it, kept when the test panics).
-fn blastn() -> (Command, TempFile) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command.current_dir(engine()).arg("blastn");
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "BLASTDB"
-                    | "ARCHIVE_FORMAT"
-                    | "WINDOW_MASKER_PATH"
-                    | "BLAST_USAGE_REPORT"
-                    | "BL2SEQ_LEGACY"
-                    | "CTOOLKIT_COMPATIBLE"
-                    | "OLD_FSC"
-                    | "ADAPTIVE_CBS"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    // The --all-features build's diagnostic probe needs its log at 2 threads and more.
-    let log = TempFile::keep_on_failure("losat_winmask_blastn_worker", "worker.log");
-    command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-    (command, log)
+/// `losat blastn` from LOSAT/.
+fn blastn() -> Command {
+    let mut command = losat();
+    command.current_dir(crate_dir()).arg("blastn");
+    command
 }
 
 fn check(threads: &str) {
     make_counts();
     let mut failures = Vec::new();
-    // The worker logs of the runs, kept until the failures are asserted.
-    let mut logs = Vec::new();
     for case in cases().iter().filter(|case| runs_here(case)) {
-        let (mut command, log) = blastn();
-        logs.push(log);
+        let mut command = blastn();
         command.args(&case.args).args(["-num_threads", threads]);
         command.envs(case.env.iter().map(|(key, value)| (key, value)));
         let output = command.output().expect("run losat");
         let read = |ext: &str| {
-            let bytes = std::fs::read(fixtures().join(format!("{}.{ext}", case.name))).unwrap();
+            let bytes =
+                std::fs::read(fixture("winmask_blastn").join(format!("{}.{ext}", case.name)))
+                    .unwrap();
             if ext == "err" || ext == "out" {
-                temp_support::expected_losat_bytes(bytes)
+                expected_losat_bytes(bytes)
             } else {
                 bytes
             }
@@ -414,7 +378,7 @@ fn counts_that_ncbi_reads_undefined_are_refused_before_any_output() {
         .into_iter()
         .chain(uninitialized)
     {
-        let (mut command, _log) = blastn();
+        let mut command = blastn();
         let output = command
             .env("WINDOW_MASKER_PATH", "target/winmask_blastn/taxid")
             .args([
@@ -444,7 +408,7 @@ fn every_case_has_its_frozen_files() {
     for case in cases() {
         for ext in ["out", "err", "rc"] {
             assert!(
-                Path::new(&fixtures().join(format!("{}.{ext}", case.name))).exists(),
+                Path::new(&fixture("winmask_blastn").join(format!("{}.{ext}", case.name))).exists(),
                 "{} .{ext}",
                 case.name
             );

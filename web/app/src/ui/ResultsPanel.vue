@@ -34,9 +34,10 @@ import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import { runProgramText } from './run-phase';
+import FileWait from './FileWait.vue';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
-import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, NOWHERE, pointedPlace, usePreferredPlace } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -66,6 +67,8 @@ const props = defineProps<{
   counts?: CountsLoader | undefined;
   /** The search form cannot take a run now (AppView). */
   editBusy: boolean;
+  /** "Edit Search" reads the files of the form (AppView). */
+  editReading: boolean;
 }>();
 /**
  * "Run a search" of the empty results page, "Edit Search" of a search run, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
@@ -74,6 +77,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   search: [];
   'edit-search': [run: RunSnapshot];
+  'cancel-edit': [];
   'use-in-blastn': [file: File];
   'use-taxid-in-blastn': [taxid: number];
   'mask-with-counts': [entry: SessionCountsEntry];
@@ -92,7 +96,9 @@ const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const filterForm = ref<InstanceType<typeof ResultFilters>>();
 /** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
-const viewTabs = ref<{ focus: (options?: FocusOptions) => void }>();
+const viewTabs = ref<{ focus: (options?: FocusOptions) => void; $el: Element }>();
+// The notices above them come, go and change by themselves.
+usePreferredPlace(pointedPlace(() => viewTabs.value?.$el));
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -299,7 +305,8 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
-// The page keeps the reader's place (the list of queries, the plots' canvases and the tables' rows: `usePreferredPlace`) at
+// The page keeps the reader's place (the list of queries, the plots' canvases, the tables' rows, and under the pointer
+// the tabs above and the band of the Alignments: `usePreferredPlace`) at
 // each change of the results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment
 // as it is read follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
 // is above it was updated, and measure the plot where that had moved it.
@@ -483,6 +490,7 @@ function clearFilters(): void {
             >
               Download All
             </button>
+            <FileWait :reading="editReading" says="Reading the files…" testid="results-edit" @cancel="emit('cancel-edit')" @focus-lost="focusEditSearch" />
             <ul v-if="state.phase === 'ready' && loaded && downloadsOpen" :id="downloadsId" ref="downloadsList" class="download-list" data-testid="results-download-menu">
               <li v-for="item in downloads" :key="item.key">
                 <button type="button" :data-testid="item.testid" :disabled="item.disabled" @click="download(item)">{{ item.label }}</button>

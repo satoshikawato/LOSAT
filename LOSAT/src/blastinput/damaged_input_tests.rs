@@ -16,9 +16,10 @@
 //! The FASTA reader also has a seeded test of generated inputs
 //! (`fasta_reader::tests::bytes_read_as_a_file_with_the_same_bytes`), which compares reading
 //! from bytes, from a file and a byte at a time. The form here is after
-//! `corrupt_files_give_errors_not_panics` (`seqdb/lmdb_read.rs`); the generator is the xorshift
-//! of `seqdb/isam_tests.rs`.
+//! `corrupt_files_give_errors_not_panics` (`seqdb/lmdb_read.rs`); the generator is
+//! `Random::xorshift` (`utils/random_tests.rs`).
 
+use crate::utils::random_tests::Random;
 use std::io::Read;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -40,27 +41,12 @@ fn tests_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
 }
 
-/// Marsaglia's xorshift64, as in `seqdb/isam_tests.rs`, seeded from the bytes of `name`.
-struct Rng(u64);
-
-impl Rng {
-    fn seeded(name: &str) -> Self {
-        let seed = name.bytes().fold(0x5eed_0000_0000_0002u64, |seed, byte| {
-            seed.rotate_left(7) ^ u64::from(byte)
-        });
-        Self(seed | 1)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n.max(1) as u64) as usize
-    }
+/// The generator of one input's damage, seeded from the bytes of `name`.
+fn seeded(name: &str) -> Random {
+    let seed = name.bytes().fold(0x5eed_0000_0000_0002u64, |seed, byte| {
+        seed.rotate_left(7) ^ u64::from(byte)
+    });
+    Random::xorshift(seed | 1)
 }
 
 /// How a seeded round damages an input.
@@ -78,7 +64,7 @@ enum Damage {
     Head,
 }
 
-fn damage(orig: &[u8], rng: &mut Rng, round: usize) -> (Damage, Vec<u8>) {
+fn damage(orig: &[u8], rng: &mut Random, round: usize) -> (Damage, Vec<u8>) {
     let mut bytes = orig.to_vec();
     let kind = [Damage::Cut, Damage::Bits, Damage::Word, Damage::Head][round % 4];
     if bytes.is_empty() {
@@ -267,7 +253,7 @@ fn sweep(input: &Input) -> Vec<String> {
             "{name}: inflates whole"
         );
     }
-    let mut rng = Rng::seeded(name);
+    let mut rng = seeded(name);
     let step = bytes.len().div_ceil(256).max(1);
     let mut cases: Vec<(Option<(usize, Damage)>, Vec<u8>)> = (0..bytes.len())
         .step_by(step)

@@ -1439,7 +1439,9 @@ a search where neither is included in the PSSM nor shown (`db.id.psr.k.i2.6`, `-
 Review 2 (`ids/psr_gz.faa`: `gb|SSS00001.1|` identical to the query, `gb|AAA00001.1|`, `gim|123`; `ids/psr_gimn.fna`: `gim|456`
 and `gb|NNN00001.1|`, queries `ids/psr_qp.fna` and `ids/psr_qm.fna`): `db.id.psr.last.k2.*` is `psr_k` with
 `-inclusion_ethresh 1e-135 -max_target_seqs 2` (outfmt 6 and 0, the last row of the PSSM's multiple alignment) and
-`db.id.psr.gz.r2m2.6` the same search of `psr_gz`. A giim id is refused wherever a report reads its sequence:
+`db.id.psr.gz.r2m2.6` the same search of `psr_gz`. A giim id is refused wherever a report reads its sequence, but
+for TBLASTX, which writes the hit as itself (`db.id.psr.gim.tbx6s`, `tbx0`: NCBI's bytes with `bbm|456` in the place of
+`gim|456`, put back). The rows
 `db.id.psr.gim.bp6q`, `bnm6q` and `tbx6q` (`qseqid`, which reads nothing of the subject; the blastn row has NCBI's
 `Error pre-fetching sequence data` warning in its `.err`) are NCBI's bytes, and `db.id.psr.gim.bp6.reject`,
 `bnm6.reject` and `ni.reject` (psiblast with three rounds; `sseqid`, where NCBI writes `Unknown`) are LOSAT's refusals.
@@ -3253,6 +3255,19 @@ the other rows are NCBI's own, which equal its run of the near input there. Mask
 start order (`overlap`, `th1.15`) are searched with NCBI's rows (M4b-3c part 2); masks stored out of
 the order of their start (`unsorted`, `th2.11`) stay refused.
 
+The rows `db.tmask.tx.hard.{nib,nia_nib}.nident.6` (PR #2579) read inputs written by `../make_dbmaskt_nident.py`: `ni_b.fna`,
+aligned to `ni_q.fna` in frames 1/-3 with one identical residue, whose codon has the masked base (61); and
+`ni_a.fna`, another sequence of the same id (`nid1`). The frame's masked part starts one residue past that codon, so the
+HSP holds the residue, and the engine leaves it out of its count: NCBI's `nident` is 0 alone and 1 beside `pident`.
+
+```
+python3 ../make_dbmaskt_nident.py .
+makeblastdb -in ni_a.fna -dbtype nucl -parse_seqids -out nia -title "another sequence of the same id" -blastdb_version 4 \
+  -mask_data ni.asnt
+makeblastdb -in ni_b.fna -dbtype nucl -parse_seqids -out nib -title "one base masked" -blastdb_version 4 -mask_data ni.asnt
+rm -f *.njs
+```
+
 The review rows of PR 2 (2026-11-21; `db.tmask.*.te.*`, `*.tl.*`, `*.th1.*`, `*.tm5.*.w0.*`, `*.3f`, `*.1a`) read
 inputs written by `ncbi-parity-20261019/M/m4b/scripts3/gen_fix3.py` (seed 20261124): `edge.fna` (`e1`, 1,200 bases whose
 bases 901-1020 are 40 sense codons of frame +2; `e2`, 1,202 bases, 400 sense codons and `AT`; `e3`, 1,200 bases, and
@@ -4318,6 +4333,8 @@ out of the range among them, as over `dtie` itself (`db.dlz.rpig.tie.f0`, `.f5`)
 letters back-translated) writes the same order (`db.dlz.rtpig.tie.f0`, `.f5`). dev before the item ended each with
 LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/`, `R/ad129/pigr/` and
 `R/ad130/pigr/`).
+Line LIB-DOMAIN (2026-12-31) adds `qabm.faa`, `lcl|qa`'s sequence with letters 9 to 11 in lower case, against `dpig_r23` with
+`-lcase_masking` (`db.dlz.rpig.lcm.f5`, `.f11`): the HSP of `gnl|PIG|abc` has the Seq-align's identities, 19 of 22.
 
 Review 1 of the item (B1 and S1, 2026-12-24): deltablast's domain search over an alias whose range moves its ordinal ids off
 its OIDs. `dmx2` holds `dm2`'s RPS files (`.aux .freq .loo .obsr .rps .wcounts`, the same bytes) under the sequence ids

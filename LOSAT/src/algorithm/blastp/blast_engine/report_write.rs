@@ -191,8 +191,12 @@ impl<'a> ReportView<'a> {
 
     /// The pairs of the outfmt 0 rows `rows` whose rows' Seq-ids match (the query's record and the
     /// subject's Seq-align id, `seqid::relation::RowPairs`), whose masks `x_FillLocList` may place
-    /// through the other row (`set_row_masks`).
+    /// through the other row (`set_row_masks`). None where every hit is shown as its own sequence: a
+    /// query's masks lie on its own rows alone (`PD-LOSAT-NCBI-DEFECTS`).
     fn row_pairs(&self, rows: &[PairwiseHit]) -> crate::seqid::relation::RowPairs {
+        if self.args.shows_own_records() {
+            return Default::default();
+        }
         let names = self.subject_names();
         crate::seqid::relation::RowPairs::of(
             rows.iter().map(|row| (row.hit.q_idx, row.hit.s_idx)),
@@ -785,7 +789,7 @@ fn write_xml_of<const PHI: bool>(
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {
             protein: true,
-            joins_ids: true,
+            joins_ids: !args.shows_own_records(),
             records: subject_records,
             length: &record_length,
             found: crate::report::blast_xml::FoundHits {
@@ -1723,12 +1727,17 @@ pub(super) fn write_pairwise(
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:187
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:246-248
-    // (`args.line_length`: `-line_length`, else 60; `args.sort`: blastp's
-    // `-sorthits` and `-sorthsps`, none for psiblast and rpsblast.)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2938-2958
+    // (`line_length`: `-line_length`, else 60; 60 too where the report is in a BLAST archive,
+    // whose number is above 4: PHI-BLAST's round and deltablast's domain section. `args.sort`:
+    // blastp's `-sorthits` and `-sorthsps`, none for psiblast and rpsblast.)
     // Outfmt 1 to 4 sort by `-sorthits` as outfmt 0 and read no `-sorthsps`
     // (`PairwiseView::report_sort`).
     let pairwise_config = PairwiseConfig {
-        line_length: args.line_length,
+        line_length: args
+            .formatting
+            .of_format(crate::blastinput::app::parse_formatting_string(format.outfmt)?.number)
+            .line_length(),
         show_frame: false,
         program: args.report_program().to_string(),
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -1926,10 +1935,18 @@ pub(super) fn write_pairwise(
                     db_mask::row_subject_ranges(&rows),
                     |rank| stored.get(&rank).map(Vec::as_slice),
                     |rank| {
-                        db_mask::subject_id_keys(
+                        let (mut first, mut alignment) = db_mask::subject_id_keys(
                             listed_parsed.get(rank as usize).and_then(Option::as_deref),
                             database.oid_map().oid(listed.ordinals[rank as usize]),
-                        )
+                        );
+                        // Each hit shows its own sequence's masks, not those of a later one with
+                        // its Seq-id (`PD-LOSAT-NCBI-DEFECTS`).
+                        if args.shows_own_records() {
+                            for key in first.iter_mut().chain([&mut alignment]) {
+                                key.extend_from_slice(&rank.to_be_bytes());
+                            }
+                        }
+                        (first, alignment)
                     },
                 ))
             }
@@ -1940,6 +1957,7 @@ pub(super) fn write_pairwise(
         let anchored_sequences =
             (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
                 anchored::AnchoredSequences {
+                    own_records: args.shows_own_records(),
                     contexts: report_contexts,
                     queries: ShownQueries::of(query_records, args, None),
                     query_placements: &ranges.query_input.placements,
@@ -2118,6 +2136,7 @@ fn write_phi_window(
     // The report's sequences: the query-anchored sections' (outfmt 1 to 4), and outfmt 0's test
     // of a subject's Seq-id against the query's (`phi_round::PatternRow::subject_matches`).
     let report_sequences = anchored::AnchoredSequences {
+        own_records: args.shows_own_records(),
         contexts: report_contexts,
         queries: ShownQueries::of(query_records, args, None),
         query_placements: &ranges.query_input.placements,
@@ -2465,6 +2484,7 @@ pub(super) fn write_custom_tabular(
         },
         names: names.as_ref(),
         engine_counts,
+        occurrences_of: None,
         query_other_coding: args
             .psi_search
             .as_ref()
@@ -2616,6 +2636,7 @@ pub(super) fn write_custom_tabular(
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),
+                occurrences_of: Some(searched as u32),
                 ..tab
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2054

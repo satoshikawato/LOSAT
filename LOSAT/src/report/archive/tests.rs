@@ -1807,11 +1807,7 @@ fn a_found_subject_slot_holds_the_found_querys_bioseq() {
         believed("gb|DUP01|"),
         believed("lcl|dupz9"),
     ];
-    let listing = crate::report::db_subject::ArchiveListing::of_run(
-        ids.iter().map(Some),
-        true,
-        crate::report::db_subject::ArchiveQueries::Unknown,
-    );
+    let listing = crate::report::db_subject::ArchiveListing::of_run(ids.iter().map(Some), true);
     assert_eq!(listing.listed(1), 0);
     // How often each title is written, in units of one Bioseq's (`sub two`'s); `query zero` is
     // also the batch's query, written once among the queries.

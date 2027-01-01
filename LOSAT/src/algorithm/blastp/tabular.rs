@@ -36,7 +36,7 @@ use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
     coverage_percent, subject_covered_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup,
     TabularField, TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec,
-    TabularSubject, TabularTaxonomy, TabularWriter,
+    TabularSubject, TabularTaxonomy, TabularWriter, RPS_FORMATTER_MATRIX,
 };
 use crate::report::tax_report::HolderTaxLines;
 
@@ -97,9 +97,13 @@ pub(super) struct BlastpTabular<'a> {
     /// The names of the taxonomy database that the rows look up (`None`: every lookup fails).
     pub names: Option<&'a TabularNames>,
     /// The Seq-aligns' `num_ident` of the HSPs whose counts the reports' recount replaced
-    /// (`recount_shown_identities`): NCBI's formatter opens its alignment block, and reads the
-    /// subject for `nident`, on the Seq-align's count (`TabularSpec::opens_counts`).
+    /// (`recount_shown_identities`): NCBI's formatter reads the subject for `nident` alone on the
+    /// Seq-align's count (`TabularSpec::opens_counts`).
     pub engine_counts: &'a super::seqalign::EngineCounts,
+    /// PHI-BLAST: the call's query whose pattern occurrences these queries are (`None`: they are
+    /// the call's). The pairs whose counts are another record's (`EngineCounts::shows_other`) are
+    /// the call's query's, while the HSPs of these lists are numbered by occurrence.
+    pub occurrences_of: Option<u32>,
     /// The query's molecule is `other` (`PsiSearch::query_other_coding`): the first row that reads
     /// the query's letters ends the run (`report::tabular::query_sequence_end`).
     pub query_other_coding: Option<i32>,
@@ -976,10 +980,10 @@ pub(super) fn parsed_tabular_ids(
 /// Whether `app`'s tabular report of `spec` reads the alignment rows (`TabularHsp::rows`): the
 /// fields that show them (`TabularNeeds::rows`), and rpsblast's `nident`, `pident` and `mismatch`.
 /// NCBI's formatter counts those on the aligned sequences of its scope, inside its alignment block
-/// (`TabularSpec::opens_counts`), while the RPS engine's count, the Seq-align's `num_ident` that
-/// opens the block for `nident`, is on the masked query (`core/blast_traceback.c:589-594`, the
+/// (`TabularSpec::shows_counts`), while the RPS engine's count, the Seq-align's `num_ident`,
+/// is on the masked query (`core/blast_traceback.c:589-594`, the
 /// core's subject is the user query as searched): rpsblast's rows of such a report are rendered
-/// and handed to the HSPs whose block opens. The other programs count on the letters as read in
+/// and handed to the HSPs. The other programs count on the letters as read in
 /// their engines, so the rows and the engine agree.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-980
@@ -1120,8 +1124,8 @@ pub(super) fn write_blastp_tax_report(
     warnings: Option<&mut QueryWarnings<'_>>,
     html: bool,
 ) -> Result<()> {
-    use crate::report::tax_report::{report_batch, write_report, TaxQuery};
-    let queries: Vec<TaxQuery<'_>> = hit_lists
+    use crate::report::tax_report::{name_joined_hits, report_batch, write_report, TaxQuery};
+    let mut queries: Vec<TaxQuery<'_>> = hit_lists
         .iter()
         .enumerate()
         .map(|(q_idx, hit_list)| TaxQuery {
@@ -1136,6 +1140,7 @@ pub(super) fn write_blastp_tax_report(
         })
         .collect();
     let (parsed, plain, loads) = tax_subjects(tab);
+    name_joined_hits(&mut queries, parsed);
     let holders = holder_tax_lines(&tab.subjects, &queries, None);
     let seen = TaxScopes {
         subjects: &tab.subjects,
@@ -1397,7 +1402,7 @@ pub(super) fn write_phi_tax_report(
     Ok(())
 }
 
-/// rpsblast's report (`write_tabular_rows` with the gate of its rows on NCBI's alignment block,
+/// rpsblast's report (`write_tabular_rows` with the rows that its identities are counted on,
 /// `needs_rows`). Cold and out of line (no NCBI counterpart: code placement only), so that
 /// blastp's and psiblast's writer keeps the default path's code.
 #[cold]
@@ -1423,8 +1428,8 @@ fn repeat_query_length(repeat_lengths: &[usize], q_idx: usize, query_length: usi
     repeat_lengths.get(q_idx).copied().unwrap_or(query_length)
 }
 
-/// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities and
-/// handed only to the HSPs whose alignment block opens (`needs_rows`).
+/// `write_blastp_tabular`; `RPS`: rpsblast's report, whose rows are read for its identities
+/// (`needs_rows`).
 fn write_tabular_rows<const RPS: bool>(
     tab: &BlastpTabular<'_>,
     hit_lists: &[Option<BlastpHitList>],
@@ -1461,20 +1466,19 @@ fn write_tabular_rows<const RPS: bool>(
             }
         }
     }
-    // rpsblast's options carry no matrix name (the `.aux` matrix goes to the search's options
-    // only), so NCBI's formatter has no matrix and counts the identities as the positives.
-    // deltablast's formatter, which also writes the domain sections of `-show_domain_hits`, has
-    // deltablast's `-matrix` (`formatter_app`).
+    // rpsblast's formatter has no matrix (`RPS_FORMATTER_MATRIX`). deltablast's formatter, which
+    // also writes the domain sections of `-show_domain_hits`, has deltablast's `-matrix`
+    // (`formatter_app`).
     //
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:238
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3552-3556
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1017-1020
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     let table = TabularWriter::new(
         spec,
         crate::blastinput::app::Program::Blastp,
         tab.program_version,
-        (tab.formatter_app != BlastpApp::Rpsblast).then_some(tab.matrix),
+        match tab.formatter_app {
+            BlastpApp::Rpsblast => RPS_FORMATTER_MATRIX,
+            _ => Some(tab.matrix),
+        },
     );
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.
@@ -1680,18 +1684,16 @@ fn write_tabular_rows<const RPS: bool>(
                     }
                 }
                 let rows = match query_rows {
-                    // rpsblast's identities: the rows inside NCBI's alignment block only (`nident`
-                    // alone opens it on the engine's count, `needs_rows`).
-                    Some(_) if RPS && !spec.opens_counts(&seqalign_num_ident) => None,
                     Some(rows) => Some(hsp_rows(rows, row_index, hsp)?),
                     None => None,
                 };
                 row_index += 1;
-                let mut row = tabular_hsp(hsp, qcovhsp, rows);
-                // Outside NCBI's alignment block `nident` is the 0 of `x_ResetFields`: with
-                // `nident` the block stays closed only on a Seq-align count of 0, which is that 0.
-                if !spec.opens_counts(&seqalign_num_ident) {
-                    row.num_ident = seqalign_num_ident;
+                let mut row = tabular_hsp(hsp, seqalign_num_ident, qcovhsp, rows);
+                if spec.keeps_engine_count(seqalign_num_ident, || {
+                    let query = tab.occurrences_of.unwrap_or(hsp.q_idx);
+                    tab.engine_counts.shows_other(query, hsp.s_idx)
+                }) {
+                    row = row.closed();
                 }
                 // One printed row is one HSP; the probe marks it without changing it.
                 if let Some(probe) = probe.as_deref_mut() {
@@ -1780,6 +1782,7 @@ fn hsp_rows<'r>(
 /// protein HSP runs forward on both sequences: the frames are 1.
 fn tabular_hsp<'r>(
     hsp: &'r BlastpHsp,
+    engine_ident: usize,
     coverage: QueryCoveragePerHsp,
     rows: Option<(&'r [u8], &'r [u8])>,
 ) -> TabularHsp<'r> {
@@ -1802,6 +1805,7 @@ fn tabular_hsp<'r>(
         gap_opens,
         gaps,
         num_ident: hsp.num_ident,
+        engine_ident,
         q_frame: 1,
         s_frame: 1,
         rows,

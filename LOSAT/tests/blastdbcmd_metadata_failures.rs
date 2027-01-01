@@ -16,18 +16,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::ncbi_windows_paths::canonical;
-
-fn run_dir() -> PathBuf {
-    canonical(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastdbcmd"))
-}
-
-/// The 64-bit FNV-1a hash of `bytes` (the fixture's `file_fnv1a64`).
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
+use crate::support::dbcmd::run_dir;
+use crate::support::dbfiles::fnv1a64;
+use crate::support::{clean, scratch};
 
 /// One row: blastdbcmd on `db/p4` with a prefix of `prefix` bytes, its JSON to standard output
 /// (`std`) or `-out` in `dir`, which is `/dev/full` (`limit` "full") or a file of at most `limit`
@@ -56,6 +47,7 @@ fn run(where_: &str, prefix: usize, limit: &str, dir: &Path) -> (i32, Vec<u8>, O
         PathBuf::from("/dev/null")
     };
     let mut command = Command::new("sh");
+    clean(&mut command);
     command
         .arg("-c")
         .arg(r#"trap '' XFSZ; t=$1; l=$2; shift 2; if [ "$l" = full ]; then exec "$@" > "$t"; else exec prlimit --fsize="$l" -- "$@" > "$t"; fi"#)
@@ -64,12 +56,6 @@ fn run(where_: &str, prefix: usize, limit: &str, dir: &Path) -> (i32, Vec<u8>, O
         .arg(limit)
         .arg(env!("CARGO_BIN_EXE_losat"))
         .args(&words);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text == "BLASTDB" {
-            command.env_remove(&name);
-        }
-    }
     let output = command
         .env("NCBI_CONFIG_PATH", dir)
         .current_dir(run_dir())
@@ -83,22 +69,9 @@ fn run(where_: &str, prefix: usize, limit: &str, dir: &Path) -> (i32, Vec<u8>, O
     (output.status.code().unwrap(), stderr, file)
 }
 
-/// The run's temporary directory, removed when the test ends (also when it fails).
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn a_metadata_write_that_fails_is_reported_as_ncbi_reports_it() {
-    let temp = TempDir(
-        std::env::temp_dir().join(format!("losat-metadata-failures-{}", std::process::id())),
-    );
-    let dir = &temp.0;
-    fs::create_dir_all(dir).unwrap();
+    let dir = &scratch("losat-metadata-failures");
     // NCBI's rows were taken on a file system of 4096-byte blocks: standard output's buffer (and
     // so where a write of the `std` rows fails) follows the block of the file it writes to.
     assert_eq!(

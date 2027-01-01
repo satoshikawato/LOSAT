@@ -85,8 +85,7 @@ impl ListedSubjects {
                     continue;
                 }
                 let rank = hsp_list.oid as usize;
-                let ordinal = self.ordinals[rank];
-                let stored = match parsed.read(database, &headers, rank, ordinal, query, ranks) {
+                let stored = match parsed.read(database, &headers, rank, query, &self.ordinals) {
                     Ok(stored) => stored,
                     Err(error) => {
                         parsed.hold(error, headers.batch_start(query))?;
@@ -112,6 +111,7 @@ impl ListedSubjects {
             parsed: parsed.by_rank,
             title_refusal: parsed.refused,
             program: database.program,
+            own: database.own_records,
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,

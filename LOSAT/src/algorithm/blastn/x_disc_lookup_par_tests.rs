@@ -2,26 +2,13 @@ use super::super::{build_disc_mb_lookup, compute_mb_pv_params};
 use super::*;
 use crate::algorithm::blastn::disc_lookup::{get_disc_template_type, DiscWordType};
 use crate::utils::dust::MaskedInterval;
+use crate::utils::random_tests::Random;
 use std::collections::BTreeSet;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:785-786,803-804
 // Random queries (with runs of ambiguity codes, masks, queries shorter than the template and
 // queries without a mask list) through the original loop and through the partitioned fill:
 // every element of every table must be the same.
-struct Lcg(u64);
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
-    }
-}
-
 struct Case {
     queries: Vec<Vec<u8>>,
     offsets: Vec<i32>,
@@ -31,7 +18,7 @@ struct Case {
 /// One to four queries in BLASTNA: lengths 1..3,000 (one in four shorter than any template),
 /// half of the letters from a short repeated motif (long chains), 2 % ambiguity codes (some in
 /// runs), random masks or none; the last query may have no mask list at all.
-fn random_case(rng: &mut Lcg) -> Case {
+fn random_case(rng: &mut Random) -> Case {
     let n_queries = 1 + rng.below(4) as usize;
     let mut queries = Vec::new();
     let mut offsets = Vec::new();
@@ -332,7 +319,7 @@ fn assert_not_trivial(b: &Built, two_templates: bool) {
 // function's (which runs the original loop on this test thread, which is no pool worker).
 #[test]
 fn helper_builds_what_build_disc_mb_lookup_builds() {
-    let mut rng = Lcg(0xD15C_0001);
+    let mut rng = Random::lcg(0xD15C_0001);
     for combo in combos() {
         let case = random_case(&mut rng);
         let query_refs: Vec<&[u8]> = case.queries.iter().map(Vec::as_slice).collect();
@@ -362,7 +349,7 @@ fn helper_builds_what_build_disc_mb_lookup_builds() {
 // positions (one per part count, rotating by round): the same tables as the original loop.
 #[test]
 fn partitioned_fill_builds_the_same_tables() {
-    let mut rng = Lcg(0xD15C_5EED);
+    let mut rng = Random::lcg(0xD15C_5EED);
     let mut chains = 0;
     for round in 0..3 {
         for combo in combos() {
@@ -395,7 +382,7 @@ fn partitioned_fill_builds_the_same_tables() {
 // the same tables as the original loop, for 1, 3 and 16 parts.
 #[test]
 fn chunk_boundaries_anywhere() {
-    let mut rng = Lcg(0xC4A2_B0DE);
+    let mut rng = Random::lcg(0xC4A2_B0DE);
     for case_no in 0..6 {
         let case = random_case(&mut rng);
         let combo = [
@@ -434,7 +421,7 @@ fn short_and_unmasked_queries() {
         }
     }
     // One long query without masks (`masks` empty), then the same with an empty list.
-    let mut rng = Lcg(0xD15C_0E11);
+    let mut rng = Random::lcg(0xD15C_0E11);
     let seq: Vec<u8> = (0..5000).map(|_| rng.below(4) as u8).collect();
     for masks in [Vec::new(), vec![Vec::new()]] {
         let case = Case {
@@ -462,7 +449,7 @@ fn short_and_unmasked_queries() {
 ))]
 #[test]
 fn fill_on_a_pool_builds_the_same_tables() {
-    let mut rng = Lcg(0xFACE_D15C);
+    let mut rng = Random::lcg(0xFACE_D15C);
     let cases: Vec<Case> = (0..6).map(|_| random_case(&mut rng)).collect();
     for threads in [1usize, 2, 3, 8] {
         crate::utils::threading::with_search_pool(threads, "blastn", |_pool| {
@@ -529,7 +516,7 @@ fn the_fill_runs_on_several_workers_of_the_pool() {
     use std::collections::BTreeSet;
     use std::sync::atomic::AtomicUsize;
 
-    let mut rng = Lcg(0x0B5E_12FE);
+    let mut rng = Random::lcg(0x0B5E_12FE);
     let case = Case {
         queries: vec![(0..20_000).map(|_| rng.below(4) as u8).collect()],
         offsets: vec![0],
@@ -634,7 +621,7 @@ fn words_of<'a>(
 // (its low `2 * template_length` bits), and the index is a cell of the table.
 #[test]
 fn template_indices_use_only_the_last_template_length_bases() {
-    let mut rng = Lcg(0x1234_5678);
+    let mut rng = Random::lcg(0x1234_5678);
     let mut uses = 0;
     for word_size in [11i32, 12] {
         for template_length in [16u8, 18, 21] {
@@ -673,12 +660,12 @@ fn template_indices_use_only_the_last_template_length_bases() {
 
 /// Random layouts: up to 12 queries with gaps of 0-2 letters between their offsets, ranges of
 /// a few letters, masks that touch or overlap, short motifs, 2 % ambiguity codes.
-fn random_layout(rng: &mut Lcg) -> Case {
+fn random_layout(rng: &mut Random) -> Case {
     let n_queries = 1 + rng.below(12) as usize;
     let mut queries = Vec::new();
     let mut offsets = Vec::new();
     let mut masks = Vec::new();
-    let mut offset = rng.below(3) as i32;
+    let mut offset = rng.between(0, 2);
     for _ in 0..n_queries {
         let len = match rng.below(5) {
             0 => rng.below(25) as usize,
@@ -712,7 +699,7 @@ fn random_layout(rng: &mut Lcg) -> Case {
             cursor = if rng.below(3) == 0 { start } else { end };
         }
         offsets.push(offset);
-        offset += len as i32 + 1 + rng.below(3) as i32;
+        offset += len as i32 + 1 + rng.below(3);
         queries.push(seq);
         masks.push(m);
     }
@@ -728,7 +715,7 @@ fn random_layout(rng: &mut Lcg) -> Case {
 // tables.
 #[test]
 fn random_layouts_partitioned_equal_the_loop() {
-    let mut rng = Lcg(0xBEEF_0001);
+    let mut rng = Random::lcg(0xBEEF_0001);
     let combos = combos();
     let mut words = 0usize;
     for round in 0..200 {
@@ -759,7 +746,7 @@ fn random_layouts_partitioned_equal_the_loop() {
 ))]
 #[test]
 fn pool_fill_in_default_chunks() {
-    let mut rng = Lcg(0xBEEF_0002);
+    let mut rng = Random::lcg(0xBEEF_0002);
     let combos = combos();
     for threads in [2usize, 5, 16] {
         crate::utils::threading::with_search_pool(threads, "blastn", |_pool| {
@@ -837,7 +824,7 @@ fn repeat_blocks(chunk: usize, blocks: usize) -> Case {
 fn bucket_memory_is_bounded() {
     let chunk = CHUNK_POSITIONS;
     let blocks = 20;
-    let mut rng = Lcg(0xBEEF_0003);
+    let mut rng = Random::lcg(0xBEEF_0003);
     let random = Case {
         queries: vec![(0..chunk * blocks).map(|_| rng.below(4) as u8).collect()],
         offsets: vec![0],
@@ -886,7 +873,7 @@ fn bucket_memory_is_bounded() {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn counter_case() -> Case {
-    let mut rng = Lcg(0xC0DE_0C01);
+    let mut rng = Random::lcg(0xC0DE_0C01);
     let mut seq: Vec<u8> = (0..60_000).map(|_| rng.below(4) as u8).collect();
     for run in 0..10usize {
         let period = 1 + run % 5;
@@ -1029,7 +1016,7 @@ fn private_counters_give_the_loops_counters() {
 ))]
 #[test]
 fn prefault_touches_the_pages_the_fill_writes() {
-    let mut rng = Lcg(0xFA17_0001);
+    let mut rng = Random::lcg(0xFA17_0001);
     let small = Case {
         queries: vec![(0..400).map(|_| rng.below(4) as u8).collect()],
         offsets: vec![0],
@@ -1190,8 +1177,8 @@ fn every_page_has_one_toucher() {
 fn the_round_runs_only_when_the_first_chunk_is_dense() {
     let k = PREFAULT_MIN_WORDS_PER_PAGE;
     assert!(k >= 1);
-    let mut rng = Lcg(0xFA17_0002);
-    let letters = |n: usize, rng: &mut Lcg| -> Case {
+    let mut rng = Random::lcg(0xFA17_0002);
+    let letters = |n: usize, rng: &mut Random| -> Case {
         Case {
             queries: vec![(0..n).map(|_| rng.below(4) as u8).collect()],
             offsets: vec![0],
@@ -1236,8 +1223,8 @@ fn the_round_runs_only_when_the_first_chunk_is_dense() {
 // some regions and not others. The tables are the loop's.
 #[test]
 fn the_round_touches_whole_regions_only() {
-    let mut rng = Lcg(0xFA17_0004);
-    let letters = |n: usize, rng: &mut Lcg| -> Case {
+    let mut rng = Random::lcg(0xFA17_0004);
+    let letters = |n: usize, rng: &mut Random| -> Case {
         Case {
             queries: vec![(0..n).map(|_| rng.below(4) as u8).collect()],
             offsets: vec![0],
@@ -1293,7 +1280,7 @@ fn the_round_touches_whole_regions_only() {
 // over 0, one round and exactly the first chunk's pages.
 #[test]
 fn the_round_at_any_page_offset() {
-    let mut rng = Lcg(0xFA17_0003);
+    let mut rng = Random::lcg(0xFA17_0003);
     let case = Case {
         queries: vec![(0..30_000).map(|_| rng.below(4) as u8).collect()],
         offsets: vec![0],
@@ -1504,7 +1491,7 @@ fn check_csr(case: &Case, combo: (usize, DiscWordType, usize), parts: usize, chu
 ))]
 #[test]
 fn csr_on_a_pool_lists_the_chains() {
-    let mut rng = Lcg(0xC5A0_0001);
+    let mut rng = Random::lcg(0xC5A0_0001);
     let one_template: Vec<_> = combos()
         .into_iter()
         .filter(|c| c.1 != DiscWordType::TwoTemplates)
@@ -1570,7 +1557,7 @@ fn csr_on_a_pool_lists_the_chains() {
 ))]
 #[test]
 fn csr_on_a_pool_at_every_short_length() {
-    let mut rng = Lcg(0xC5A0_0003);
+    let mut rng = Random::lcg(0xC5A0_0003);
     let combo = (11, DiscWordType::Coding, 16);
     for threads in [2usize, 3] {
         crate::utils::threading::with_search_pool(threads, "blastn", |_pool| {
@@ -1604,7 +1591,7 @@ fn csr_on_a_pool_at_every_short_length() {
 ))]
 #[test]
 fn a_large_table_on_a_pool_answers_from_its_csr() {
-    let mut rng = Lcg(0xC5A0_0002);
+    let mut rng = Random::lcg(0xC5A0_0002);
     let seq: Vec<u8> = (0..1_200_000)
         .map(|i| {
             if i % 7919 < 2 {

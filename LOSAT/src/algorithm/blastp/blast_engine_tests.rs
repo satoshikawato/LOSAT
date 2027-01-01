@@ -3856,7 +3856,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         };
         let shown_subjects = ShownSubjects::Records(&subjects);
         let engine_counts = report_prep::recounted_call_counts(
-            phi,
+            (phi, false),
             &mut hit_lists,
             (shown_queries, shown_subjects, ScoringMatrix::Blosum62),
             false,
@@ -4046,6 +4046,30 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+    // The count is of the holder's letters and another than the hit's own: the custom tables ask for
+    // the pair (`TabularSpec::keeps_engine_count`), also in PHI-BLAST, whose engine counts keep
+    // nothing. A recount on letters that give the count that the hit had notes no pair.
+    assert!(engine_counts.shows_other(0, 0) && !engine_counts.shows_other(0, 1));
+    let mut recounted_from = |num_ident: usize| {
+        let list = hit_lists[0].as_mut().unwrap();
+        list.hsplist_array[0].hsps[0].num_ident = num_ident;
+        let mut engine_counts = super::super::seqalign::EngineCounts::of_call(true);
+        recount_shown_identities::<true, true>(
+            &mut hit_lists,
+            ShownQueries {
+                records: &queries,
+                bioseq: None,
+                phi_shown: &[],
+            },
+            ShownSubjects::Records(&subjects),
+            ScoringMatrix::Blosum62,
+            (false, Some((&held, &query_offsets))),
+            &mut engine_counts,
+        );
+        assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 0);
+        engine_counts.shows_other(0, 0)
+    };
+    assert!(recounted_from(2) && !recounted_from(5));
 }
 
 // The holders' letters reach as far as every reader of an HSP reads them
@@ -4760,51 +4784,4 @@ fn a_batchs_one_prefetch_fails_for_every_call_where_one_calls_subject_fails_it()
     assert_eq!(others(&[false, true, false]), [true, false, true]);
     assert_eq!(others(&[true, true]), [true, true]);
     assert_eq!(others(&[false]), [false]);
-}
-
-// Line RG-KB item 12i-d3: blastp's archive listing takes the handles of the input records that the
-// run's first batch reads (`QueryBatches::input_span`), those of a later batch none (NCBI's reader
-// reads one batch at a time); a run that searches no batch, and the other programs, give `Unknown`.
-#[test]
-fn the_archive_queries_are_the_input_records_of_the_first_batch() {
-    use crate::blastinput::query_batch::QueryBatches;
-    use crate::report::db_subject::ArchiveQueries;
-    let records: Vec<FastaRecord> = (0..5)
-        .map(|index| FastaRecord::new(format!("q{index}"), b"", b"MKV"))
-        .collect();
-    let batches = |starts: Vec<(usize, usize)>, input_done: usize| QueryBatches {
-        warnings: vec![Vec::new(); records.len()],
-        input_done,
-        searched_done: starts.last().map_or(0, |&(_, searched)| searched + 1),
-        starts,
-        stop: None,
-        stop_batch: None,
-        query_scopes: None,
-        scope_refusal: false,
-        stop_set_up: None,
-        xml_refusals: Vec::new(),
-    };
-    let first = |app: BlastpApp, batches: &QueryBatches| match RunRecords::archive_queries(
-        app, &records, batches,
-    ) {
-        ArchiveQueries::FirstBatch(read) => {
-            assert!(std::ptr::eq(read.as_ptr(), records.as_ptr()));
-            Some(read.len())
-        }
-        ArchiveQueries::Unknown => None,
-    };
-    // Two batches, the first of the input records 0 to 2 (one of them not searched), and one
-    // batch that ends at the run's last searched record.
-    let two = batches(vec![(0, 0), (3, 2)], 5);
-    assert_eq!(first(BlastpApp::Blastp, &two), Some(3));
-    assert_eq!(first(BlastpApp::Blastp, &batches(vec![(0, 0)], 4)), Some(4));
-    // A run that stops in its first batch.
-    assert_eq!(first(BlastpApp::Blastp, &batches(Vec::new(), 0)), None);
-    for app in [
-        BlastpApp::Psiblast,
-        BlastpApp::Rpsblast,
-        BlastpApp::Deltablast,
-    ] {
-        assert_eq!(first(app, &two), None);
-    }
 }

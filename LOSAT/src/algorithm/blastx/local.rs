@@ -227,7 +227,6 @@ fn search_records(
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             outputs.writes_archive(),
-            crate::report::db_subject::ArchiveQueries::Unknown,
         );
         // LOSAT's refusals of the records in outfmt 0 to 4, each such format's (`FormatRefusal`).
         RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
@@ -1785,11 +1784,9 @@ fn search_database(
         .ok_or_else(app::missing_subject_error)?;
     // The handler of the database arguments reads the list before the other handlers
     // (`native::run_inner`).
-    let list = args.db_filter.resolve(
-        settings,
-        args.app_name(),
-        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
-    )?;
+    let list = held.list(Some(&name), &mut *outputs.diagnostics, archive, |writes| {
+        args.db_filter.resolve(settings, args.app_name(), writes)
+    })?;
     // `-out` (`run_to_file`) is made where the command line opens it (`native::run`).
     outputs.open_out()?;
     check_filtering(args)?;

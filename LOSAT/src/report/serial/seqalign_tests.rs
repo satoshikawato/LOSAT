@@ -1734,7 +1734,6 @@ fn a_translated_rows_leading_gap_takes_the_rows_strand() {
         let hit = crate::common::Hit {
             identity: 100.0,
             length: 285,
-            mismatch: 0,
             gapopen: 1,
             q_start: 1,
             q_end: 570,
@@ -1745,8 +1744,6 @@ fn a_translated_rows_leading_gap_takes_the_rows_strand() {
             num_ident: 190,
             query_frame: frame,
             query_length: 570,
-            q_idx: 0,
-            s_idx: 0,
             raw_score: 906,
             sort_query_offset: 0,
             sort_query_end: 0,
@@ -1755,6 +1752,7 @@ fn a_translated_rows_leading_gap_takes_the_rows_strand() {
             has_sort_offsets: true,
             gap_info: Some(ops),
             num_positives: 190,
+            ..crate::common::Hit::blank()
         };
         let mut segments = Segments::default();
         translated_row_segments(&hit, Some((frame as i8, 570)), None, &mut segments);
@@ -1786,7 +1784,6 @@ fn a_translated_rows_leading_gap_takes_the_rows_strand() {
 fn a_translated_row_past_its_records_end_keeps_the_seq_aligns_segments() {
     use super::seqalign::{translated_row_segments, Segments, Strand};
     let hit = crate::common::Hit {
-        identity: 0.0,
         length: 21,
         mismatch: 17,
         gapopen: 1,
@@ -1796,19 +1793,11 @@ fn a_translated_row_past_its_records_end_keeps_the_seq_aligns_segments() {
         s_end: 904,
         e_value: 0.8,
         bit_score: 19.2,
-        num_ident: 0,
-        query_frame: 0,
         query_length: 700,
         q_idx: 1,
-        s_idx: 0,
         raw_score: 38,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(vec![Sub(11), Del(4), Sub(6)]),
-        num_positives: 0,
+        ..crate::common::Hit::blank()
     };
     let rebuilt = |subject: (i8, usize)| {
         let mut segments = Segments::default();
@@ -1853,9 +1842,7 @@ fn a_translated_row_past_its_records_end_keeps_the_seq_aligns_segments() {
 fn a_strandless_row_from_its_high_end_keeps_the_seq_aligns_segments() {
     use super::seqalign::{translated_row_segments, Segments, Strand};
     let hit = |(q_start, q_end), (s_start, s_end), gap_info| crate::common::Hit {
-        identity: 0.0,
         length: 32,
-        mismatch: 0,
         gapopen: 1,
         q_start,
         q_end,
@@ -1863,19 +1850,9 @@ fn a_strandless_row_from_its_high_end_keeps_the_seq_aligns_segments() {
         s_end,
         e_value: 0.07,
         bit_score: 22.7,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 0,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 47,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(gap_info),
-        num_positives: 0,
+        ..crate::common::Hit::blank()
     };
     let rebuilt = |hit: &crate::common::Hit, query, subject| {
         let mut segments = Segments::default();
@@ -1933,9 +1910,7 @@ fn a_row_from_its_high_end_has_one_range_from_ops_and_segments() {
         row_residues, row_seq_range, translated_row_segments, AlignRow, Segments,
     };
     let hit = |(q_start, q_end), (s_start, s_end), gap_info| crate::common::Hit {
-        identity: 0.0,
         length: 32,
-        mismatch: 0,
         gapopen: 1,
         q_start,
         q_end,
@@ -1943,19 +1918,9 @@ fn a_row_from_its_high_end_has_one_range_from_ops_and_segments() {
         s_end,
         e_value: 0.07,
         bit_score: 22.7,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 0,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 47,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(gap_info),
-        num_positives: 0,
+        ..crate::common::Hit::blank()
     };
     let from_segments = |hit: &crate::common::Hit, query, subject, row: usize| {
         let mut segments = Segments::default();

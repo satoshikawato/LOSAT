@@ -252,6 +252,9 @@ pub(crate) struct CodedOnce {
     ids: OnceLock<Vec<crate::algorithm::common::tabular::SubjectId>>,
     /// The records as `-parse_deflines` reads them, by `-show_gis` (`FastaSubjects::parsed`).
     parsed: [ParsedOnce; 2],
+    /// Those records in a program that shows every hit as its own sequence, by `-show_gis`
+    /// (`FastaSubjects::own_parsed`).
+    own_parsed: [OnceLock<Vec<Option<Arc<ParsedSubject>>>>; 2],
 }
 
 /// The records of a set parsed as `-parse_deflines` reads them (`db_subject::parsed_records`), and
@@ -290,6 +293,7 @@ impl CodedOnce {
             keep_case,
             ids: OnceLock::new(),
             parsed: Default::default(),
+            own_parsed: Default::default(),
         }
     }
 
@@ -300,6 +304,7 @@ impl CodedOnce {
             keep_case,
             ids: OnceLock::new(),
             parsed: Default::default(),
+            own_parsed: Default::default(),
         }
     }
 }
@@ -421,6 +426,20 @@ impl<'a> FastaSubjects<'a> {
     /// and of `show_gis` only.
     pub(crate) fn parsed(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
         let all = self.parsed_set(show_gis);
+        &all[self.first..self.first + self.count]
+    }
+
+    /// [`FastaSubjects::parsed`] for a program that shows every hit as its own sequence
+    /// (`db_subject::own_records`).
+    pub(crate) fn own_parsed(self, show_gis: bool) -> &'a [Option<Arc<ParsedSubject>>] {
+        let all = self.coded.own_parsed[usize::from(show_gis)].get_or_init(|| {
+            crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
+                self.set
+                    .iter()
+                    .map(|record| (record.believed(), record.title.as_slice())),
+                show_gis,
+            ))
+        });
         &all[self.first..self.first + self.count]
     }
 

@@ -29,36 +29,10 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), each
-/// `0`, the default before, unless the search sets it: every search here runs as it was written,
-/// with the switches off that it does not name (the default runs in `default_bundle.rs`).
-const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
-    ("LOSAT_X_BPDBCUT", "0"),
-    ("LOSAT_X_BPLKPAHEAD", "0"),
-    ("LOSAT_X_BPREDOLPT", "0"),
-    ("LOSAT_X_BPREDOPAR", "0"),
-    ("LOSAT_X_DIAGLV", "0"),
-    ("LOSAT_X_PAIRPARDISC", "0"),
-    ("LOSAT_X_PAIRPARFOLD", "0"),
-    ("LOSAT_X_QPREPPAR", "0"),
-    ("LOSAT_X_RPTSTREAM", "0"),
-];
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of the test `tag` (removed first).
-fn test_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("losat-bplkpahead-{tag}-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use crate::support::{
+    fasta, losat, mejo_database, records_between, scratch, LosatCommand, Run, PREVIOUS_DEFAULT,
+};
 
 /// The queries of a search (a file of records of `MeenMJNV.faa`) and its `BATCH_SIZE`.
 struct Queries {
@@ -68,20 +42,9 @@ struct Queries {
 
 /// The records of `MeenMJNV.faa` from accession `first` to `last`, in the file `name` of `dir`.
 fn records(dir: &Path, name: &str, first: &str, last: &str) -> PathBuf {
-    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
-    let records: Vec<String> = text
-        .split('>')
-        .filter(|record| !record.is_empty())
-        .map(|record| format!(">{record}"))
-        .collect();
-    let position = |accession: &str| {
-        records
-            .iter()
-            .position(|record| record.starts_with(&format!(">{accession} ")))
-            .expect("the record is in the fixture")
-    };
     let path = dir.join(name);
-    std::fs::write(&path, records[position(first)..=position(last)].concat()).unwrap();
+    let text = records_between(&fasta("MeenMJNV.faa"), first, last);
+    std::fs::write(&path, text).unwrap();
     path
 }
 
@@ -118,68 +81,20 @@ fn room_queries(dir: &Path) -> Queries {
     }
 }
 
-/// What one run printed and how it ended.
-#[derive(Debug, PartialEq)]
-struct Run {
-    stdout: Vec<u8>,
-    stderr: String,
-    code: Option<i32>,
-}
-
-impl Run {
-    /// Standard error without the `[TIMING]` and `[X_STATS]` lines.
-    fn stderr_compared(&self) -> String {
-        self.stderr
-            .lines()
-            .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_STATS]"))
-            .map(|line| format!("{line}\n"))
-            .collect()
-    }
-
-    /// The counters of the `[X_STATS] <name>` line (`LOSAT_X_STATS`; printed only when a counter is
-    /// not zero): empty when the run printed none.
-    fn stats(&self, name: &str) -> HashMap<String, u64> {
-        let prefix = format!("[X_STATS] {name} ");
-        let Some(line) = self.stderr.lines().find(|line| line.starts_with(&prefix)) else {
-            return HashMap::new();
-        };
-        line[prefix.len()..]
-            .split(' ')
-            .filter_map(|field| field.split_once('='))
-            .map(|(key, value)| (key.to_string(), value.parse().expect("a count")))
-            .collect()
-    }
-
-    /// `stats(name)` where the line is expected: fails with the run's stderr when it is missing.
-    fn printed(&self, name: &str) -> HashMap<String, u64> {
-        let counts = self.stats(name);
-        assert!(
-            !counts.is_empty(),
-            "no [X_STATS] {name} line; stderr:\n{}",
-            self.stderr
-        );
-        counts
-    }
-
-    /// The searches of query sets that ran to their reports (`[TIMING] blastp_total` lines, with
-    /// `LOSAT_TIMING`): the blocks of a block search.
-    fn searches(&self) -> u64 {
-        self.stderr
-            .lines()
-            .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-            .count() as u64
-    }
+/// Standard error without the `[TIMING]` and `[X_STATS]` lines.
+fn stderr_compared(run: &Run) -> String {
+    run.stderr
+        .lines()
+        .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_STATS]"))
+        .map(|line| format!("{line}\n"))
+        .collect()
 }
 
 /// One blastp run (`task`) of `queries` against `subject` (`-subject FILE` or `-db NAME`; the
 /// fixture pair is two related nimavirus proteomes) with `vars` as its only `LOSAT_*` variables
 /// that choose a code path, the queries' `BATCH_SIZE`, `LOSAT_TIMING` and the arguments `extra`
 /// (`-outfmt 6` unless they name another).
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing; without the caller's value a file in `dir` is named.
 fn blastp(
-    dir: &Path,
     task: &str,
     queries: &Queries,
     subject: &[&OsStr],
@@ -187,49 +102,24 @@ fn blastp(
     vars: &[(&str, &str)],
     extra: &[&str],
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os("LOSAT_BLASTX_WORKER_LOG").is_none() {
-        command.env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
-    }
+    let mut command = losat();
     command
         .arg("blastp")
         .args(["-task", task])
-        .arg("-query")
-        .arg(&queries.file)
+        .query(&queries.file)
         .args(subject)
         .args(["-evalue", "0.001"])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(extra);
     if !extra.contains(&"-outfmt") {
         command.args(["-outfmt", "6"]);
     }
-    let output = command
+    command
         .env("BATCH_SIZE", queries.batch_size)
         .env("LOSAT_TIMING", "1")
-        .envs(PREVIOUS_DEFAULT.iter().copied())
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    Run {
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
-}
-
-/// `base` with `extra` added.
-fn with<'a>(base: &[(&'a str, &'a str)], extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-    base.iter().chain(extra).copied().collect()
+        .vars(PREVIOUS_DEFAULT)
+        .vars(vars)
+        .run()
 }
 
 const ON: (&str, &str) = ("LOSAT_X_BPLKPAHEAD", "1");
@@ -248,7 +138,6 @@ const REDOPAR: (&str, &str) = ("LOSAT_X_BPREDOPAR", "1");
 /// lines) and exit code; returns the off run and the run with the switch on (which also has
 /// `LOSAT_X_STATS`).
 fn same_runs(
-    dir: &Path,
     task: &str,
     queries: &Queries,
     subject: &[&OsStr],
@@ -256,21 +145,20 @@ fn same_runs(
     base: &[(&str, &str)],
     extra: &[&str],
 ) -> (Run, Run) {
-    let off = blastp(dir, task, queries, subject, threads, base, extra);
+    let off = blastp(task, queries, subject, threads, base, extra);
     let what = format!("{task} {base:?} {extra:?} threads {threads}");
     let on = blastp(
-        dir,
         task,
         queries,
         subject,
         threads,
-        &with(base, &[ON, STATS]),
+        &[base, &[ON, STATS]].concat(),
         extra,
     );
     assert!(on.stdout == off.stdout, "{what}: the report");
     assert_eq!(
-        on.stderr_compared(),
-        off.stderr_compared(),
+        stderr_compared(&on),
+        stderr_compared(&off),
         "{what}: standard error"
     );
     assert_eq!(on.code, off.code, "{what}: exit code");
@@ -299,16 +187,16 @@ fn assert_built_ahead(counts: &HashMap<String, u64>, searches: u64, what: &str) 
 // windows of `LOSAT_X_BPREDOPAR`: the `-db` test.
 #[test]
 fn block_search_reports_with_the_switch_are_the_reports_without_it() {
-    let dir = test_dir("blocks");
-    let subject = fixture("MejoMJNV.faa");
+    let dir = scratch("losat-bplkpahead-blocks");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let (four, room) = (four_queries(&dir), room_queries(&dir));
     for (task, acts) in TASKS {
         for (queries, letters, blocks, dropped) in
             [(&room, "1", 3, 0), (&four, TWO_BATCH_BLOCKS, 2, 0)]
         {
-            let base = with(acts, &[("LOSAT_X_BPQBLOCK", letters)]);
-            let (off, on) = same_runs(&dir, task, queries, &subject, 4, &base, &[]);
+            let base = [acts, &[("LOSAT_X_BPQBLOCK", letters)]].concat();
+            let (off, on) = same_runs(task, queries, &subject, 4, &base, &[]);
             assert!(!off.stdout.is_empty(), "the fixture pair has rows");
             let what = format!("{task}, threads 4, blocks of {letters}");
             assert_eq!(off.searches(), blocks, "{what}");
@@ -320,15 +208,14 @@ fn block_search_reports_with_the_switch_are_the_reports_without_it() {
         }
     }
     // Exact blastp's pairwise report written in blocks: the build ahead beside the block's report.
-    let base = with(&EXACT_ACTS, &[("LOSAT_X_BPQBLOCK", "1")]);
-    let (off, on) = same_runs(&dir, "blastp", &four, &subject, 4, &base, &["-outfmt", "0"]);
+    let base = [&EXACT_ACTS[..], &[("LOSAT_X_BPQBLOCK", "1")]].concat();
+    let (off, on) = same_runs("blastp", &four, &subject, 4, &base, &["-outfmt", "0"]);
     assert_eq!(off.searches(), 4, "blastp -outfmt 0");
     assert_built_ahead(
         &on.printed("BPLKPAHEAD"),
         off.searches(),
         "blastp -outfmt 0, threads 4",
     );
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 // `-db`: the database search in blocks runs the same block loop and lookup region. With
@@ -339,27 +226,12 @@ fn block_search_reports_with_the_switch_are_the_reports_without_it() {
 // task) and exact blastp at four.
 #[test]
 fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
-    let dir = test_dir("db");
-    let name = dir.join("MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let (dir, name) = mejo_database("losat-bplkpahead-db", &[]);
     let subject = [OsStr::new("-db"), name.as_os_str()];
     let queries = four_queries(&dir);
     for ((task, acts), threads) in TASKS.into_iter().zip([2, 4]) {
-        let base = with(acts, &[("LOSAT_X_BPQBLOCK", "1"), REDOPAR]);
-        let (off, on) = same_runs(&dir, task, &queries, &subject, threads, &base, &[]);
+        let base = [acts, &[("LOSAT_X_BPQBLOCK", "1"), REDOPAR]].concat();
+        let (off, on) = same_runs(task, &queries, &subject, threads, &base, &[]);
         assert!(!off.stdout.is_empty(), "the fixture pair has rows");
         let what = format!("{task} -db, threads {threads}");
         assert_eq!(off.searches(), 4, "{what}");
@@ -375,7 +247,6 @@ fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
         );
         assert_built_ahead(&on.printed("BPLKPAHEAD"), off.searches(), &what);
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 // One block (blocks larger than the queries): the block plan takes the search of all queries for it
@@ -393,8 +264,8 @@ fn database_block_search_reports_with_the_switch_are_the_reports_without_it() {
 // does not take (it then builds its own, with the same report) would show too.
 #[test]
 fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
-    let dir = test_dir("one");
-    let subject = fixture("MejoMJNV.faa");
+    let dir = scratch("losat-bplkpahead-one");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let queries = four_queries(&dir);
     let [(fast, fast_acts), (exact, exact_acts)] = TASKS;
@@ -408,8 +279,8 @@ fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
         (exact, exact_acts, &[("LOSAT_X_BPQBLOCK", "0")][..], &[][..]),
         (fast, fast_acts, &[][..], &["-outfmt", "0"][..]),
     ] {
-        let base = with(acts, blocks);
-        let (off, on) = same_runs(&dir, task, &queries, &subject, 4, &base, extra);
+        let base = [acts, blocks].concat();
+        let (off, on) = same_runs(task, &queries, &subject, 4, &base, extra);
         assert_eq!(off.searches(), 1, "{task} {blocks:?} {extra:?}");
         let counts = on.stats("BPLKPAHEAD");
         assert!(
@@ -422,28 +293,27 @@ fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
                 flat["tables"], 1,
                 "{task} {blocks:?} {extra:?}: the plan's table not taken: {flat:?}"
             );
-            let no_plan = with(acts, &[("LOSAT_X_BPQBLOCK", "0")]);
+            let no_plan = [acts, &[("LOSAT_X_BPQBLOCK", "0")]].concat();
             let mut others = vec![(
                 "LOSAT_X_BPQBLOCK=0",
-                blastp(&dir, task, &queries, &subject, 4, &no_plan, extra),
+                blastp(task, &queries, &subject, 4, &no_plan, extra),
             )];
             if blocks.is_empty() {
-                let one = blastp(&dir, task, &queries, &subject, 1, &base, extra);
+                let one = blastp(task, &queries, &subject, 1, &base, extra);
                 others.push(("1 thread", one));
             }
             for (other, run) in others {
                 let what = format!("{task} {blocks:?} {extra:?} against {other}");
                 assert!(run.stdout == off.stdout, "{what}: the report");
                 assert_eq!(
-                    run.stderr_compared(),
-                    off.stderr_compared(),
+                    stderr_compared(&run),
+                    stderr_compared(&off),
                     "{what}: standard error"
                 );
                 assert_eq!(run.code, off.code, "{what}: exit code");
             }
         }
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 // Where `LOSAT_X_BPLKPFLAT` does not act on the pool's flat table (one thread, the switch =0 or
@@ -451,8 +321,8 @@ fn one_block_and_the_search_of_all_queries_build_nothing_ahead() {
 // `[X_STATS] BPLKPAHEAD` line.
 #[test]
 fn the_switch_does_not_act_without_the_pools_flat_table() {
-    let dir = test_dir("off");
-    let subject = fixture("MejoMJNV.faa");
+    let dir = scratch("losat-bplkpahead-off");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let queries = four_queries(&dir);
     let block = ("LOSAT_X_BPQBLOCK", "1");
@@ -466,7 +336,7 @@ fn the_switch_does_not_act_without_the_pools_flat_table() {
         ("blastp-fast", 4, vec![block, clut, flat_off]),
         ("blastp-fast", 4, vec![block, clut_off, flat]),
     ] {
-        let (off, on) = same_runs(&dir, task, &queries, &subject, threads, &base, &[]);
+        let (off, on) = same_runs(task, &queries, &subject, threads, &base, &[]);
         assert_eq!(off.searches(), 4, "{task} {base:?}");
         let counts = on.stats("BPLKPAHEAD");
         assert!(
@@ -474,7 +344,6 @@ fn the_switch_does_not_act_without_the_pools_flat_table() {
             "{task} threads {threads} {base:?}: {counts:?}"
         );
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 // Exact blastp where its table is not built in place by the pool's search (one thread, and
@@ -483,8 +352,8 @@ fn the_switch_does_not_act_without_the_pools_flat_table() {
 // build only). The flat table's switches do not decide it.
 #[test]
 fn the_switch_does_not_act_for_exact_blastp_without_the_in_place_table() {
-    let dir = test_dir("exact-off");
-    let subject = fixture("MejoMJNV.faa");
+    let dir = scratch("losat-bplkpahead-exact-off");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let queries = four_queries(&dir);
     let block = ("LOSAT_X_BPQBLOCK", "1");
@@ -492,7 +361,7 @@ fn the_switch_does_not_act_for_exact_blastp_without_the_in_place_table() {
         (1, vec![block]),
         (4, vec![block, ("LOSAT_DIAGNOSTICS", "1")]),
     ] {
-        let (off, on) = same_runs(&dir, "blastp", &queries, &subject, threads, &base, &[]);
+        let (off, on) = same_runs("blastp", &queries, &subject, threads, &base, &[]);
         assert_eq!(off.searches(), 4, "{base:?}");
         let counts = on.stats("BPLKPAHEAD");
         assert!(
@@ -502,13 +371,12 @@ fn the_switch_does_not_act_for_exact_blastp_without_the_in_place_table() {
     }
     // Without the flat table's switches the switch still acts for exact blastp.
     let base = [block, ("LOSAT_X_BPCLUT", "0"), ("LOSAT_X_BPLKPFLAT", "0")];
-    let (off, on) = same_runs(&dir, "blastp", &queries, &subject, 4, &base, &[]);
+    let (off, on) = same_runs("blastp", &queries, &subject, 4, &base, &[]);
     assert_built_ahead(
         &on.printed("BPLKPAHEAD"),
         off.searches(),
         "exact, BPCLUT=0 BPLKPFLAT=0",
     );
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 // Split query batches inside the blocks (`CHUNK_SIZE` 400, `OVERLAP_CHUNK_SIZE` 100: a batch is
@@ -521,8 +389,8 @@ fn the_switch_does_not_act_for_exact_blastp_without_the_in_place_table() {
 // into 3.
 #[test]
 fn query_chunks_of_split_batches_build_their_own_tables() {
-    let dir = test_dir("chunks");
-    let subject = fixture("MejoMJNV.faa");
+    let dir = scratch("losat-bplkpahead-chunks");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let queries = Queries {
         batch_size: "500",
@@ -535,8 +403,8 @@ fn query_chunks_of_split_batches_build_their_own_tables() {
     ];
     for task in ["blastp-fast", "blastp"] {
         let acts: &[(&str, &str)] = if task == "blastp" { &EXACT_ACTS } else { &ACTS };
-        let base = with(acts, &chunks);
-        let (off, on) = same_runs(&dir, task, &queries, &subject, 4, &base, &[]);
+        let base = [acts, &chunks].concat();
+        let (off, on) = same_runs(task, &queries, &subject, 4, &base, &[]);
         assert!(!off.stdout.is_empty(), "the fixture pair has rows");
         let what = format!("{task} split batches");
         assert_eq!(off.searches(), 3, "{what}");
@@ -550,7 +418,6 @@ fn query_chunks_of_split_batches_build_their_own_tables() {
             );
         }
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 // A block that fails after the next block's build has started (the report written to `/dev/full`
@@ -560,14 +427,13 @@ fn query_chunks_of_split_batches_build_their_own_tables() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_block_that_fails_after_the_next_build_started_ends_the_run_alike() {
-    let dir = test_dir("full");
-    let subject = fixture("MejoMJNV.faa");
+    let dir = scratch("losat-bplkpahead-full");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let queries = four_queries(&dir);
     for ((task, acts), threads) in TASKS.into_iter().flat_map(|t| [(t, 2), (t, 4)]) {
-        let base = with(acts, &[("LOSAT_X_BPQBLOCK", "1")]);
+        let base = [acts, &[("LOSAT_X_BPQBLOCK", "1")]].concat();
         let (off, on) = same_runs(
-            &dir,
             task,
             &queries,
             &subject,
@@ -584,5 +450,4 @@ fn a_block_that_fails_after_the_next_build_started_ends_the_run_alike() {
         assert!(off.stdout.is_empty());
         assert!(!on.stderr.contains("[X_STATS] BPLKPAHEAD"), "{}", on.stderr);
     }
-    std::fs::remove_dir_all(&dir).ok();
 }

@@ -1,10 +1,10 @@
 //! The stages of an rpsblast search (series PR, item PS11a) that differ from blastp's, called
-//! once per run from `search_cli` and `run_call` when the search is RPS-BLAST's
-//! (`ResolvedBlastpArgs::rps_search`): the check of the database's frequency ratios, the queries'
-//! contexts, and the whole RPS search (`algorithm::rps_search`) into the final hit lists, whose
-//! subjects are the profiles' consensus sequences of the database. blastp's driver does the rest
-//! (the query batches, the database's statistics, the reports). Every function is out of line
-//! and cold: blastp's default path only tests `rps_search`.
+//! by its driver when the search is RPS-BLAST's (`ResolvedBlastpArgs::rps_search`): the check of
+//! the database's frequency ratios, the queries' contexts, and the whole RPS search
+//! (`algorithm::rps_search`) into the final hit lists, whose subjects are the profiles' consensus
+//! sequences of the database. blastp's driver does the rest (the query batches, the database's
+//! statistics, the reports). Every function is out of line and cold: blastp's default path only
+//! tests `rps_search`.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:129-141
 
@@ -241,10 +241,9 @@ pub(super) struct RpsSearchRun<'a> {
     /// their alignment block), not on the masked query of the traceback's count
     /// (`rps_search::traceback::formatter_identities`). LOSAT's outfmt 0 and default tabular
     /// writers print the HSP's count, so the engine counts again for them; the tabular writer of
-    /// a field list or outfmt 10 counts on the rows itself and reads the traceback's count for
-    /// the block's gate (`tabular::needs_rows`). Decided once from the reports that the call
-    /// writes (`call_setup::requested_reports`: no `BlastpReport::CustomTabular`), so that the
-    /// count and the report read one decision.
+    /// a field list or outfmt 10 counts on the rows itself; the traceback's count says there which
+    /// subjects NCBI reads for `nident` alone (`tabular::needs_rows`). Decided once from the
+    /// formats that the search writes (`rps_counts_again`).
     pub(super) recount_identities: bool,
 }
 
@@ -475,6 +474,10 @@ pub(super) fn rps_search(
     // or DELTABLAST's main `-db` rounds.
     let mut state = database.rps_state();
     let state = &mut *state;
+    // Another scoring: the `.aux` has changed since the search that made the set-up.
+    if (state.setup.as_ref()).is_some_and(|setup| !setup.is_of(&rps.matrix_search, args.scoring)) {
+        state.setup = None;
+    }
     let setup = state.setup.get_or_insert_with(|| {
         RpsVolumeSetup::new(program)
             .with_scoring(&rps.matrix_search, args.scoring)
@@ -768,6 +771,7 @@ pub(super) fn rps_search(
             args.max_target_seqs,
             program,
             units.searches_volumes_bare(),
+            args.shows_own_records(),
         ) {
             Ok(None) => {}
             Ok(Some(dropped)) => {

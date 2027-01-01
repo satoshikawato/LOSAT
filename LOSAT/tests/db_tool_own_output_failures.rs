@@ -17,13 +17,15 @@
 
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::library_examples::example_binary;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::dbfiles::has_prlimit;
+use crate::support::temp::empty_home;
+use crate::support::unreadable::{blocked, running_as_root, RestoredDir};
+use crate::support::{clean, fixture};
 
 /// LOSAT's text of a failed write (`NativeError::write_failure`, exit status 6).
 const FAILED_WRITE: &str = "BLAST failed to write output\n";
@@ -150,64 +152,11 @@ const ROWS: &[Row] = &[
     },
 ];
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let dir = std::fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!("losat-db-own-out-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        writable(&self.0);
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn writable(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.map_while(Result::ok) {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                writable(&entry.path());
-            }
-        }
-    }
-}
-
-/// A directory at `path` that holds a directory that cannot be read: removing it fails.
-fn blocked(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir_all(path.join("u").join("x")).unwrap();
-    std::fs::set_permissions(path.join("u"), std::fs::Permissions::from_mode(0o000)).unwrap();
-}
-
-/// Whether this process reads a directory that cannot be read (root does).
-fn running_as_root() -> bool {
-    let tmp = TempDir::new("root-check");
-    blocked(&tmp.0.join("b"));
-    std::fs::read_dir(tmp.0.join("b").join("u")).is_ok()
-}
-
-fn has_prlimit() -> bool {
-    Command::new("prlimit")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
 /// The inputs of the rows in `dir`.
 fn inputs(dir: &Path) {
     std::fs::write(dir.join("p.fa"), PROTEINS).unwrap();
     std::fs::write(dir.join("n.fa"), NUCLEOTIDES).unwrap();
-    let profiles = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
+    let profiles = fixture("makeprofiledb/in");
     std::fs::create_dir_all(dir.join("in")).unwrap();
     for name in ["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"] {
         std::fs::copy(profiles.join(name), dir.join("in").join(name)).unwrap();
@@ -216,11 +165,11 @@ fn inputs(dir: &Path) {
 
 /// The run of `row` by `binary` in a directory of its own: exit status and standard error.
 fn run(binary: &Path, row: &Row, tag: &str) -> (Option<i32>, String) {
-    let tmp = TempDir::new(&format!(
-        "{tag}-{}",
+    let tmp = RestoredDir::new(&format!(
+        "losat-db-own-out-{tag}-{}",
         row.name.replace(|c: char| !c.is_ascii_alphanumeric(), "_")
     ));
-    inputs(&tmp.0);
+    inputs(&tmp);
     let mut stdout = Stdio::null();
     match row.failing {
         Failing::StdoutFull => {
@@ -230,10 +179,8 @@ fn run(binary: &Path, row: &Row, tag: &str) -> (Option<i32>, String) {
                 .unwrap()
                 .into();
         }
-        Failing::LinkFull(name) => {
-            std::os::unix::fs::symlink("/dev/full", tmp.0.join(name)).unwrap()
-        }
-        Failing::Unopenable(name) => blocked(&tmp.0.join(name)),
+        Failing::LinkFull(name) => std::os::unix::fs::symlink("/dev/full", tmp.join(name)).unwrap(),
+        Failing::Unopenable(name) => blocked(&tmp.join(name)),
         Failing::SizeLimit(_) | Failing::Named => {}
     }
     let mut command = match row.failing {
@@ -250,10 +197,10 @@ fn run(binary: &Path, row: &Row, tag: &str) -> (Option<i32>, String) {
         }
         _ => Command::new(binary),
     };
-    command.current_dir(&tmp.0);
-    empty_home(&mut command, &tmp.0);
+    clean(&mut command);
+    command.current_dir(&*tmp);
+    empty_home(&mut command, &tmp);
     let output = command
-        .env_remove("BLASTDB")
         .env("BLAST_USAGE_REPORT", "false")
         .args(row.words)
         .args(row.more)

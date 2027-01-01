@@ -1222,6 +1222,26 @@ pub struct TaxQuery<'a> {
     pub hsps: Option<Vec<TaxHsp>>,
 }
 
+/// In a program that shows every hit as its own sequence (`ParsedSubject::own_record`; `parsed`: its
+/// subjects): the copies of a record that follow each other among the HSPs of `queries` are one hit,
+/// with the names of one of them (`db_subject::named_in_hit`). Nothing in the other programs.
+pub fn name_joined_hits(
+    queries: &mut [TaxQuery<'_>],
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+) {
+    let own = |subject: usize| parsed.get(subject)?.as_ref()?.own_record();
+    for hsps in queries.iter_mut().filter_map(|query| query.hsps.as_mut()) {
+        for hit in hsps.chunk_by_mut(|a, b| {
+            own(a.subject).is_some_and(|record| own(b.subject) == Some(record))
+        }) {
+            let subjects = hit.iter().map(|hsp| hsp.subject);
+            if let Some(named) = crate::report::db_subject::named_in_hit(parsed, subjects) {
+                hit.iter_mut().for_each(|hsp| hsp.subject = named);
+            }
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4735-4736
 /// What NCBI's report of a query does that can write to standard error, in its order

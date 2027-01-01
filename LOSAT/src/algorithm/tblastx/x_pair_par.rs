@@ -2647,7 +2647,7 @@ impl<M: TbxScore> XPairPar<M> {
                 let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
                 // Scan batches until the current subject offset advances past the end bound.
                 while scan_range[1] <= scan_range[2] {
-                    if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, false, 0>(
+                    if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, 0>(
                         table,
                         subject,
                         &seq_ranges,

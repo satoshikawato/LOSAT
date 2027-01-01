@@ -485,7 +485,7 @@ class Outcome:
     reports: list[Report]
     """One report per requested format, in the requested order."""
     hsps: HspTable
-    """The final hit list, one row per HSP."""
+    """The final hit list, one row per HSP; its columns are those of `columns=`."""
     query_stats: list[QueryStats | None] = field(repr=False)
     """By query record; `None` for a query that has no statistics. With psiblast's rounds, round
     1's (`rounds`)."""
@@ -563,6 +563,17 @@ class InputRecords(Generic[_QueryRecords, _SubjectRecords]):
 
 def _formats(outfmt: str | Sequence[str]) -> list[str]:
     return [outfmt] if isinstance(outfmt, str) else list(outfmt)
+
+
+def _columns(
+    columns: Sequence[str] | None, formats: list[str]
+) -> _pylosat.TableColumns | None:
+    """The columns asked for, checked before any input is read."""
+    if columns is None:
+        return None
+    if isinstance(columns, (str, bytes)):
+        raise TypeError(f"columns takes a list of names, such as ['evalue'], not {columns!r}")
+    return _pylosat.TableColumns(list(columns), formats)
 
 
 def _outcome(row: _pylosat._OutcomeRow) -> Outcome:
@@ -857,6 +868,7 @@ class Search:
         outfmt: str | Sequence[str] = (),
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
         subject_rows: bool = False,
+        columns: Sequence[str] | None = None,
     ) -> Outcome:
         """Runs the search; `outfmt` names the reports, as the values of `-outfmt`.
 
@@ -870,16 +882,43 @@ class Search:
         reports `reports`, the bytes of each requested report up to
         the failure (a search that fails in a later query batch has written the reports of the
         batches before, as the command line has; a format whose search did not start has `b""`).
+
+        `columns` names the columns of `Outcome.hsps`; without it the table has its usual 32. A name
+        is a field of `-outfmt 6`, `std` (its twelve default fields), or `query_strand`, `sum_n` or
+        `comp_adjust_method`. The table has each once, in the order asked, and always ends with
+        `index`, `q_idx`, `s_idx`, `rank`, `round` and `occurrence`, which may be named too and
+        keep their place. Any other name raises `ArgumentError` before an input is read.
+
+        27 fields come only where they are asked for: `ppos` (not rounded, as `pident`), and 26 of
+        the titles, the taxonomy, the coverages, `btop`, `frames` and the other forms of the ids.
+        These 26 need a call without `outfmt`, else `ArgumentError`. They hold what the command
+        line's `-outfmt "6 std <columns>"` writes: `qgi`, `sgi`, `staxid`, `qcovs`, `qcovhsp` and
+        `qcovus` as whole numbers, null for `N/A`, the others as text, with lists joined as there.
+        Bytes that are not UTF-8 are replaced as in the ids (`HspTable`).
+        `sscinames` and `scomnames` have an `N/A` for each taxid without a name, as beside `staxids`.
+
+        They change no HSP, but the search also gives the messages of that report (`diagnostics`: of
+        a missing taxonomy database, for example) and fails where it fails (`sallacc`, where a
+        definition line of a subject has no id). Of a subject that the report cannot look up, the
+        values are those of the row that NCBI BLAST+ writes for it (`frames` `0/0`, an empty `btop`,
+        the title of the subject before it). The command line searches all queries in one run, this
+        call one query batch at a time: after the first batch a value can differ where a database
+        sequence has the id of another or the generated id of a query (`Query_2`), and `qcovs` and
+        `qcovus` can be refused where only a later batch shows that two sequences with matching ids
+        are copies of one record.
         """
+        formats = _formats(outfmt)
+        chosen = _columns(columns, formats)
         return _outcome(
             _pylosat.run(
                 self._program,
                 list(self._argv),
                 _query(query),
                 _subject(subject),
-                _formats(outfmt),
+                formats,
                 _pattern(phi_pattern),
                 subject_rows,
+                chosen,
             )
         )
 
@@ -933,7 +972,8 @@ class Search:
         `output.write(data)` gets a `bytes` object and returns how many bytes it took, from 1 to
         `len(data)`; the rest is written again. `None` means that it took them all, except from an
         `io.RawIOBase`, where it means none, which raises `BlockingIOError`. A search that ends, well
-        or not, flushes `output` where it has a `flush`; it is never closed. Every call of `output`
+        or not, flushes `output` where it has a `flush`; it is never closed. A FASTA input that cannot
+        be read raises before the search, and `output` is not used. Every call of `output`
         comes from the calling thread, while the search runs on a thread of its own and waits for a
         slow `output`; `output` may call pylosat itself.
 
@@ -974,13 +1014,15 @@ class Search:
         *,
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
         subject_rows: bool = False,
+        columns: Sequence[str] | None = None,
     ) -> Batches:
         """The search as an iterator of `Batch`, one of NCBI's query batches at a time;
-        `phi_pattern` and `subject_rows` as `run`'s. A failure of the inputs or of the search's
-        start raises `LosatError` here (a start's with the messages it wrote in
+        `phi_pattern`, `subject_rows` and `columns` as `run`'s. A failure of the inputs or of the
+        search's start raises `LosatError` here (a start's with the messages it wrote in
         `diagnostics_bytes`), one of a batch from the step that meets it (`Batches`).
         An `out_ascii_pssm` file that cannot be written does not stop the search: the step after
         the last batch raises its error."""
+        chosen = _columns(columns, [])
         return Batches(
             _pylosat.Batches(
                 self._program,
@@ -989,6 +1031,7 @@ class Search:
                 _subject(subject),
                 _pattern(phi_pattern),
                 subject_rows,
+                chosen,
             )
         )
 
@@ -1098,11 +1141,14 @@ class Session:
         outfmt: str | Sequence[str] = (),
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
         subject_rows: bool = False,
+        columns: Sequence[str] | None = None,
     ) -> Outcome:
         """`Search.run` against the session's database."""
+        formats = _formats(outfmt)
+        chosen = _columns(columns, formats)
         return _outcome(
             self._session.run(
-                _query(query), _formats(outfmt), _pattern(phi_pattern), subject_rows
+                _query(query), formats, _pattern(phi_pattern), subject_rows, chosen
             )
         )
 
@@ -1143,9 +1189,13 @@ class Session:
         *,
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
         subject_rows: bool = False,
+        columns: Sequence[str] | None = None,
     ) -> Batches:
         """`Search.batches` against the session's database."""
-        return Batches(self._session.batches(_query(query), _pattern(phi_pattern), subject_rows))
+        chosen = _columns(columns, [])
+        return Batches(
+            self._session.batches(_query(query), _pattern(phi_pattern), subject_rows, chosen)
+        )
 
     def close(self) -> None:
         """Closes the database, after the call that another thread runs. A `Batches` that has not

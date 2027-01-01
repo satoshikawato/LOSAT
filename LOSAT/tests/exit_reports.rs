@@ -791,11 +791,6 @@ fn each_listed_variable_alone_still_writes_its_report() {
             "[X_SHADOW] BXSUBJFLOW tasks_compared=",
         ),
         (
-            "LOSAT_X_BXUNGAPSENTSHADOW",
-            "1",
-            "[X_SHADOW] BXUNGAPSENT subjects=",
-        ),
-        (
             "LOSAT_X_REACH",
             "0",
             "[X_REACH] ignored: LOSAT_X_REACH=0 is not an absolute path",

@@ -775,7 +775,7 @@ pub(crate) fn open_for_rows<'h>(
 /// query's hits `ordered` in the order that it reads them (`pairwise_read_order`,
 /// `PairwiseReads::named_subjects`), but those that no report reaches (`HitLoads::reached`: a load that
 /// throws has read the candidates' headers, `common::database::load_read_texts`). Each is the key by
-/// which the writer asks for the read, and the subject read (`copies`, `shared::CopyReads::of_query`).
+/// which the writer asks for the read, and the subject read (`copies`, `shared::CopyReads::report_reads`).
 pub(crate) fn read_ordinals(
     shown: &[&TblastxHsp],
     ordered: &[TblastxHsp],
@@ -790,7 +790,7 @@ pub(crate) fn read_ordinals(
             .into_iter()
             .map(|ordinal| (ordinal, ordinal))
             .collect(),
-        None => copies.of_query(shown.iter().map(|hsp| hsp.hit.s_idx as usize), parsed),
+        None => copies.report_reads(shown.iter().map(|hsp| hsp.hit.s_idx as usize), parsed),
     };
     (reads.into_iter())
         .map(|(key, ordinal)| (key as u32, ordinal as u32))

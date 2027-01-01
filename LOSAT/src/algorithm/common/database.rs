@@ -12028,7 +12028,7 @@ impl CopyReads {
     /// The reads of a query's report whose subjects are `ranks`, in its order
     /// ([`one_by_one_query_reads`]): each the key by which the writer asks for it, and the subject
     /// that is read.
-    pub(crate) fn of_query<'p>(
+    pub(crate) fn report_reads<'p>(
         self,
         ranks: impl IntoIterator<Item = usize>,
         parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,

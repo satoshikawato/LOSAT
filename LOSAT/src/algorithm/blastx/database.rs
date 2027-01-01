@@ -1370,7 +1370,7 @@ impl ReportedSubjects {
                     .into_iter()
                     .map(|rank| (rank, rank))
                     .collect(),
-                    None => copies.of_query(
+                    None => copies.report_reads(
                         lists
                             .iter()
                             .filter(|list| super::report::reads_list(list, gapped, rows))

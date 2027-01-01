@@ -4074,18 +4074,18 @@ fn one_by_one_query_reads_reads_each_own_record_once_as_its_first_copy() {
     use crate::blastinput::app::ReportFormat;
     use crate::report::archive::options::RequestKind;
     use crate::report::tabular::TabularSpec;
-    let of_query = |outfmt: &str| {
+    let report_reads = |outfmt: &str| {
         let choice = crate::blastinput::app::parse_formatting_string(outfmt).unwrap();
         let format = ReportFormat::from_number(choice.number).unwrap();
         let fields = TabularSpec::of_app(format, &choice, RequestKind::Blastx);
         CopyReads::of_first_format(Some(format), fields.as_ref())
-            .of_query([3, 1, 2, 0], |rank| Some(&subjects[rank]))
+            .report_reads([3, 1, 2, 0], |rank| Some(&subjects[rank]))
     };
     for hits in ["0", "3", "5", "8", "12", "15", "18"] {
-        assert_eq!(of_query(hits), [(1, 1), (0, 0)], "{hits}");
+        assert_eq!(report_reads(hits), [(1, 1), (0, 0)], "{hits}");
     }
     for table in ["6", "7", "10", "20", "6 nident", "7 sseqid stitle"] {
-        assert_eq!(of_query(table), [(3, 1), (0, 0)], "{table}");
+        assert_eq!(report_reads(table), [(3, 1), (0, 0)], "{table}");
     }
     for table in [
         "6 staxid",
@@ -4094,7 +4094,7 @@ fn one_by_one_query_reads_reads_each_own_record_once_as_its_first_copy() {
         "20 sseqid sskingdoms",
     ] {
         let each = [(3, 3), (1, 1), (2, 2), (0, 0)];
-        assert_eq!(of_query(table), each, "{table}");
+        assert_eq!(report_reads(table), each, "{table}");
     }
 }
 

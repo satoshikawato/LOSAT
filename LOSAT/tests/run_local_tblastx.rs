@@ -64,7 +64,6 @@ impl Inputs {
         Files::new(Program::Tblastx, &self.query.0, &self.subject.0).collect(formats, extra)
     }
 }
-}
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:429-467
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188

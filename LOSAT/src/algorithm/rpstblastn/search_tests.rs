@@ -40,7 +40,7 @@ fn the_frames_of_a_query_are_blastxs_contexts() {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     assert_eq!(queries.len(), 2);
     let frames: Vec<i8> = queries[0].frames.iter().map(|f| f.frame).collect();
     assert_eq!(frames, [1, 2, 3, -1, -2, -3]);
@@ -81,7 +81,7 @@ fn options_and_frames(extra: &[&str]) -> Vec<usize> {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     for frame in &queries[0].frames {
         assert_eq!(frame.valid, frame.length() > 0);
     }
@@ -97,7 +97,7 @@ fn the_preliminary_stat_length_is_the_last_frame_with_letters() {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     // Frames of 59 letters: +1 19, +2 19, +3 19, -1 19, -2 19, -3 19 ((59 - i) / 3).
     assert_eq!(queries[0].stat_length(), queries[0].frames[5].length());
     let options_plus = options(&["-strand", "plus"]);
@@ -105,7 +105,7 @@ fn the_preliminary_stat_length_is_the_last_frame_with_letters() {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     assert_eq!(queries[0].stat_length(), 19);
     // A query of 4 letters: one letter in frames +1, -1 only (frames +2, +3: (4 - 1) / 3 =
     // 1, (4 - 2) / 3 = 0 letters).
@@ -113,7 +113,7 @@ fn the_preliminary_stat_length_is_the_last_frame_with_letters() {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     let lengths: Vec<usize> = queries[0].frames.iter().map(RpsFrame::length).collect();
     assert_eq!(lengths, [1, 1, 0, 1, 1, 0]);
     assert_eq!(queries[0].stat_length(), 1);
@@ -131,7 +131,7 @@ fn the_translation_buffer_has_ncbis_layout() {
         let parameters = score_block(&prepared);
         let masked = vec![None; prepared.contexts.len()];
         let segs = RpsFrameSegs::new(prepared.contexts.len());
-        let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+        let queries = frame_queries(&prepared, &parameters, &masked, &segs);
         let first = prepared.contexts[0].offset;
         let contexts: Vec<(usize, usize)> = prepared.contexts[..NUM_FRAMES]
             .iter()
@@ -360,7 +360,6 @@ fn an_ungapped_search_is_refused() {
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     assert!(search.check_options().is_ok());
     search.search.sum_stats = true;
@@ -528,9 +527,18 @@ fn window_errors(
     database: &BlastxDatabase,
     batches: &[&[FastaRecord]],
 ) -> Vec<Option<std::result::Result<(), String>>> {
+    next_window_errors(search, database, batches, &mut RpsVolumeSetup::new(PROGRAM))
+}
+
+/// `window_errors` of a window of a run whose windows before have left `setup`.
+fn next_window_errors(
+    search: &TranslatedRpsSearch,
+    database: &BlastxDatabase,
+    batches: &[&[FastaRecord]],
+    setup: &mut RpsVolumeSetup,
+) -> Vec<Option<std::result::Result<(), String>>> {
     let options = options(&[]);
     let volumes = RpsVolumeSet::of(database.x_seqdb());
-    let setup = RpsVolumeSetup::new(PROGRAM);
     let units = RpsUnits::of(database.x_seqdb(), database.statistics(), 0, 0, PROGRAM).unwrap();
     search
         .search_window(
@@ -539,7 +547,7 @@ fn window_errors(
             database,
             &volumes,
             &units,
-            &setup,
+            setup,
             &crate::utils::threading::SearchPool::x_serial(),
             &RpsWorkers::new(1),
         )
@@ -579,7 +587,6 @@ fn a_volumes_refusal_leaves_the_earlier_batches_to_meet_later_volumes() {
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     search.search.x_drop_gapped_bits = Some(1e9);
     let n_only = [record("n", &[b'N'; 210])];
@@ -636,7 +643,6 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
             strategy_db_length: None,
             units: None,
             strategy: false,
-            setup: None,
         };
         search.search.sum_stats = sum_stats;
         let outcome = window_errors(&search, &database, &[&n_only, &valid]);
@@ -683,7 +689,6 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     let outcome = window_errors(&search, &missing, &[&n_only, &valid]);
     assert!(
@@ -712,7 +717,6 @@ fn a_missing_freq_file_fails_the_first_batch_before_the_options_refusals() {
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     search.search.sum_stats = true;
     search.search.requested_cbs = 1;
@@ -1016,7 +1020,6 @@ fn a_batchs_cutoff_refusal_comes_before_an_earlier_querys_search_error() {
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     search.search.x_drop_ungapped_bits = Some(9e6);
     let repeat = b"TGGTGTTGC".repeat(20);
@@ -1052,4 +1055,38 @@ fn only_the_first_footer_shows_the_redos_k() {
         footer_gapped_k(&[None, None], &karlin_k, 0.041, true),
         [0.041; 2]
     );
+}
+
+// A window opens each volume's files anew: a file that changed since the window before is read
+// and checked again (`RpsVolumeSetup::open`; `reopen` would search on with what is kept).
+#[test]
+fn a_file_changed_between_two_windows_of_a_run_is_checked_again() {
+    let (dir, database) = rps_database("rps_mini", &[], "win");
+    let search = TranslatedRpsSearch {
+        search: RpsSearch::default(),
+        ungapped: false,
+        several_volumes: false,
+        costs: None,
+        strategy_db_length: None,
+        units: None,
+        strategy: false,
+    };
+    let hit = [hit_record()];
+    let mut setup = RpsVolumeSetup::new(PROGRAM);
+    for _ in 0..2 {
+        let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
+        assert!(matches!(outcome[0], Some(Ok(()))), "{outcome:?}");
+    }
+    let aux = dir.join("rps_mini.aux");
+    let text = std::fs::read_to_string(&aux).unwrap();
+    let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
+    // The set-up reads a file again where its times differ.
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    std::fs::write(&aux, format!("BLOSUM45\n14\n2\n{values}")).unwrap();
+    let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
+    assert!(
+        matches!(&outcome[0], Some(Err(error)) if error.contains("whose volumes differ in the matrix")),
+        "{outcome:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }

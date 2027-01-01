@@ -43,8 +43,8 @@ pub(super) fn is_protein(program: Program, role: Role) -> bool {
         (Program::Blastp | Program::Psiblast | Program::Rpsblast, _) => true,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
-        (Program::Blastx, Role::Query) => false,
-        (Program::Blastx, Role::Subject) => true,
+        (Program::Blastx | Program::Rpstblastn, Role::Query) => false,
+        (Program::Blastx | Program::Rpstblastn, Role::Subject) => true,
     }
 }
 
@@ -516,8 +516,9 @@ impl QueryError {
 
     /// The reader's messages about the failing record, which it wrote before the error: the bytes
     /// that [`run`](super::run()) and [`run_to_file`](super::run_to_file) of the records write to
-    /// their diagnostics (tblastx and rpsblast with `-logfile`: to that file) before the error
-    /// ([`search_error`](Self::search_error)), after the messages of the records of that batch.
+    /// their diagnostics (tblastx, rpsblast and rpstblastn with `-logfile`: to that file) before
+    /// the error ([`search_error`](Self::search_error)), after the messages of the records of that
+    /// batch.
     /// The error of [`run_collect_written`](super::run_collect_written) holds them the same way
     /// (`Failed::diagnostics`), and the batch that fails leaves them in
     /// [`Batches::failed_diagnostics`](super::Batches::failed_diagnostics), of
@@ -605,10 +606,8 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
         Commands::Blastx(args) => args.parse_deflines,
         Commands::Psiblast(args) => args.parse_deflines,
         Commands::Rpsblast(args) => args.parse_deflines,
-        Commands::Deltablast(_)
-        | Commands::Rpstblastn(_)
-        | Commands::Makedb(_)
-        | Commands::Rpsbproc(_) => false,
+        Commands::Rpstblastn(args) => args.parse_deflines,
+        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
     }
 }
 
@@ -619,6 +618,7 @@ fn strand_of(command: &Commands) -> Option<&str> {
         Commands::Blastn(args) => Some(args.strand.as_str()),
         Commands::Blastx(args) => Some(args.strand.as_str()),
         Commands::Tblastx(args) => Some(args.strand.as_str()),
+        Commands::Rpstblastn(args) => Some(args.strand.as_str()),
         _ => None,
     }
 }

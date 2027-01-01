@@ -1251,8 +1251,8 @@ impl RpsVolumeSetup {
     }
 
     /// The files of `volume` (with its frequency ratios when `cbs`, composition-based
-    /// statistics) after LOSAT's checks (`check`): `Ok(Err(error))` is NCBI's own error of the
-    /// files, which the caller reports where NCBI's search raises it; `Err` is LOSAT's refusal.
+    /// statistics) after LOSAT's checks (`check_files`): `Ok(Err(error))` is NCBI's own error of
+    /// the files, which the caller reports where NCBI's search raises it; `Err` is LOSAT's refusal.
     /// The profiles' letters come when the search needs them (`ProfileLetters`). A volume that this
     /// set-up has checked opens as `reopen` opens it where its files are still those it checked
     /// (asked after they are open), and NCBI's own errors of them come again where each search
@@ -1297,24 +1297,14 @@ impl RpsVolumeSetup {
         }
     }
 
-    /// LOSAT's checks of `volume` alone, once per run before the first byte of output
-    /// (rpstblastn, which maps the volumes again for each query batch: `reopen`).
+    /// `open`'s checks of `volume` alone, before the first byte of output (rpstblastn, which opens
+    /// the volumes again for each window of query batches).
     pub(crate) fn check(
         &mut self,
         volume: &Volume,
         cbs: bool,
     ) -> Result<std::result::Result<(), RpsVolumeError>> {
-        let stamps = volume_stamps(volume.base());
-        let files = match self.files(volume, cbs)? {
-            Ok(files) => files,
-            Err(error) => return Ok(Err(error)),
-        };
-        self.check_files(&files)?;
-        self.checked.insert(
-            recorded_volume_path(volume.base()),
-            CheckedVolume::new(&files, stamps),
-        );
-        Ok(Ok(()))
+        Ok(self.open(volume, cbs)?.map(drop))
     }
 
     /// The files of `volume` as NCBI's set-up of a batch's search opens them (its RPS files, the
@@ -1336,10 +1326,10 @@ impl RpsVolumeSetup {
         Ok(Ok(()))
     }
 
-    /// The files of `volume`, which `check` has checked in this run, opened again for a search
-    /// (the profiles' letters: `ProfileLetters`) without LOSAT's checks of `check` (series PR, item
-    /// PS12s, D6); NCBI's own errors of the files come where its
-    /// search of a batch meets them.
+    /// The files of `volume`, which this set-up has checked, opened again (the profiles' letters:
+    /// `ProfileLetters`) without LOSAT's checks and without a look whether they have changed: a
+    /// search takes `open`. NCBI's own errors of the files come where its search of a batch meets
+    /// them.
     pub(crate) fn reopen(
         &self,
         volume: &Volume,

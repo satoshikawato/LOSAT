@@ -294,25 +294,37 @@ fn blastx_and_tblastn_refuse_a_query_and_a_subject_with_one_id() {
     );
 }
 
-// The pairwise report (outfmt 0) of BLASTN and BLASTP shows a `-subject` record that NCBI's scope
+// The pairwise report (outfmt 0) of BLASTP shows a `-subject` record that NCBI's scope
 // finds as a query with the query's title, in its heading and its description line, and not the
 // record's own title (line RG-XT item X7-6 fix round F3, review RR-a3 N1): a record without an id
 // (generated id `lcl|Subject_1`) found by the query `>Subject_1 a`, and the record
 // `lcl|Subject_1 subjtitle` found by the query `lcl|Subject_1 later`. The rows
-// `db.x76.{blastn,blastp}.gen.f0` and `db.x76.blastp.subj1_titled.f0` hold NCBI's bytes.
+// `db.x76.blastp.gen.f0` and `db.x76.blastp.subj1_titled.f0` hold NCBI's bytes. BLASTN shows the
+// record's own title, or the one that is made for a record without a title.
 #[test]
-fn blastn_and_blastp_outfmt_0_show_a_subject_found_as_a_query_with_the_query_s_title() {
+fn outfmt_0_shows_a_subject_with_a_query_s_id_with_its_own_title_in_blastn_the_query_s_in_blastp() {
     for &(program, query_letters, subject_letters) in &PROGRAMS[..2] {
-        for (tag, queries, subjects, title, own_title) in [
-            ("gen0", ["Subject_1 a"], [""], "a", None),
+        let own = program == "blastn";
+        for (tag, queries, subjects, query_title, subject_title) in [
+            (
+                "gen0",
+                ["Subject_1 qtitle"],
+                [""],
+                "qtitle",
+                "unnamed protein product",
+            ),
             (
                 "titled0",
                 ["lcl|Subject_1 later"],
                 ["lcl|Subject_1 subjtitle"],
                 "later",
-                Some("subjtitle"),
+                "subjtitle",
             ),
         ] {
+            let (title, other) = match own {
+                true => (subject_title, query_title),
+                false => (query_title, subject_title),
+            };
             let (status, stdout, stderr) = run(
                 tag,
                 program,
@@ -340,9 +352,11 @@ fn blastn_and_blastp_outfmt_0_show_a_subject_found_as_a_query_with_the_query_s_t
                 lines[table + 2].starts_with(&format!("{title} ")),
                 "{program} {tag}: {stdout}"
             );
-            if let Some(own_title) = own_title {
-                assert!(!stdout.contains(own_title), "{program} {tag}: {stdout}");
-            }
+            // The other title stands at most in the line `Query= `.
+            let elsewhere = (lines.iter())
+                .filter(|line| !line.starts_with("Query= "))
+                .any(|line| line.contains(other));
+            assert!(!elsewhere, "{program} {tag}: {stdout}");
         }
     }
 }

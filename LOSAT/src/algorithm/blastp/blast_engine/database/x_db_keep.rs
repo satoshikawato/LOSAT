@@ -36,7 +36,7 @@
 use anyhow::Result;
 
 use crate::algorithm::common::database::ScanEnd;
-use crate::seqdb::{BlockRange, SeqDb, SequenceBlock};
+use crate::seqdb::{BlockLister, BlockRange, SeqDb, SequenceBlock};
 use crate::utils::threading::SearchPool;
 
 use super::{
@@ -145,10 +145,11 @@ where
     let mut bytes = Vec::new();
     let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
+    let mut blocks = BlockLister::new();
     let stop = pool.stop();
     #[cfg(test)]
     stop.note("database blocks");
-    'blocks: while let Some(range) = db.next_block(next_ordinal, block_bytes) {
+    'blocks: while let Some(range) = blocks.next(db, next_ordinal, block_bytes) {
         let block = x_read_search_block_into(db, range, &mut bytes, database.program)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         let (read, stopped) = (block.len(), block.stopped_at_negative());

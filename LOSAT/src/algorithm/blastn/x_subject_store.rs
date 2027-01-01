@@ -326,8 +326,8 @@ pub(crate) fn x_blastna_into_pool(
 }
 
 // No NCBI counterpart: LOSAT's speed (`x_record_blastna_pieces`).
-/// The bases that `x_record_blastna_pieces` decodes as one piece of work: 128 Ki, those of a piece
-/// of `PackedNucleotide::blastna_into_par`.
+/// The letters that `x_record_blastna_pieces` decodes as one part of the work: 128 Ki, those of a
+/// piece of `PackedNucleotide::blastna_into_par`.
 const WORK_BASES: usize = 128 * 1024;
 
 // No NCBI counterpart: NCBI has a `-subject` record whole; the letters inside the pieces are the
@@ -335,9 +335,10 @@ const WORK_BASES: usize = 128 * 1024;
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): the blastna letters of `pieces` of a subject set's record of
 /// `length` bases, from its packed subject `store` or its `letters`, one byte each and one piece
 /// after another, in place of what `out` held. The first and the last byte of a piece are
-/// `FENCE_SENTRY` where the piece does not reach that end of the record. Each byte of `out` is
-/// touched first by the thread that decodes it: on the threads of `pool` when the pieces hold more
-/// than `WORK_BASES` bases.
+/// `FENCE_SENTRY` where the piece does not reach that end of the record. The work is cut by the
+/// places in `out`, not by the pieces, of which there can be thousands: each byte of `out` is
+/// written only by the thread that decodes its part, on the threads of `pool` when there is more
+/// than one part.
 pub(crate) fn x_record_blastna_pieces(
     store: Option<&PackedNucleotide>,
     letters: Option<&[u8]>,
@@ -352,26 +353,32 @@ pub(crate) fn x_record_blastna_pieces(
     let bases = pieces.bases();
     out.clear();
     out.reserve(bases);
-    let mut work: Vec<(usize, &mut [MaybeUninit<u8>])> = Vec::new();
-    let mut rest = &mut out.spare_capacity_mut()[..bases];
-    for (from, to) in pieces.iter() {
-        let (piece, after) = std::mem::take(&mut rest).split_at_mut(to - from);
-        for (index, part) in piece.chunks_mut(WORK_BASES).enumerate() {
-            work.push((from + index * WORK_BASES, part));
-        }
-        rest = after;
-    }
-    let decode = |(from, part): (usize, &mut [MaybeUninit<u8>])| {
+    let buffer = &mut out.spare_capacity_mut()[..bases];
+    let decode = |(index, part): (usize, &mut [MaybeUninit<u8>])| {
         part.fill(MaybeUninit::new(0));
         // SAFETY: the line above wrote every byte of `part`, and `MaybeUninit<u8>` has the layout
         // of `u8`.
         let part = unsafe { &mut *(part as *mut [MaybeUninit<u8>] as *mut [u8]) };
-        match (store, letters) {
-            (Some(store), _) => store.blastna_range_into(from, part),
-            (None, Some(letters)) => {
-                encode_iupac_to_blastna_into(&letters[from..from + part.len()], part)
+        let first = index * WORK_BASES;
+        let end = first + part.len();
+        for (from, to, place) in pieces.at_places(first, end) {
+            let place_end = place + (to - from);
+            let (low, high) = (place.max(first), place_end.min(end));
+            let held = &mut part[low - first..high - first];
+            let base = from + (low - place);
+            match (store, letters) {
+                (Some(store), _) => store.blastna_range_into(base, held),
+                (None, Some(letters)) => {
+                    encode_iupac_to_blastna_into(&letters[base..base + held.len()], held)
+                }
+                (None, None) => unreachable!("a subject set's record is packed or has its letters"),
             }
-            (None, None) => unreachable!("a subject set's record is packed or has its letters"),
+            if from > 0 && low == place {
+                held[0] = FENCE_SENTRY;
+            }
+            if to < length && high == place_end {
+                held[high - low - 1] = FENCE_SENTRY;
+            }
         }
     };
     #[cfg(all(
@@ -381,9 +388,10 @@ pub(crate) fn x_record_blastna_pieces(
     {
         use rayon::prelude::*;
         if pool.enabled() && bases > WORK_BASES {
-            pool.install(|| work.into_par_iter().for_each(decode));
+            let parts = buffer.par_chunks_mut(WORK_BASES).enumerate();
+            pool.install(|| parts.for_each(decode));
         } else {
-            work.into_iter().for_each(decode);
+            buffer.chunks_mut(WORK_BASES).enumerate().for_each(decode);
         }
     }
     #[cfg(not(all(
@@ -392,19 +400,11 @@ pub(crate) fn x_record_blastna_pieces(
     )))]
     {
         let _ = pool;
-        work.into_iter().for_each(decode);
+        buffer.chunks_mut(WORK_BASES).enumerate().for_each(decode);
     }
-    // SAFETY: the pieces hold `bases` bases, and the work above, which is all of them, wrote every
-    // byte of the first `bases`, within the capacity reserved above.
+    // SAFETY: the parts above are the first `bases` bytes, within the capacity reserved above, and
+    // each was written.
     unsafe { out.set_len(bases) };
-    for (from, to) in pieces.iter() {
-        if from > 0 {
-            out[pieces.place(from)] = FENCE_SENTRY;
-        }
-        if to < length {
-            out[pieces.place(to - 1)] = FENCE_SENTRY;
-        }
-    }
 }
 
 /// EXPERIMENT (LOSAT_X_BNSTORE): the subject records (`read_subjects` without a range), each one's

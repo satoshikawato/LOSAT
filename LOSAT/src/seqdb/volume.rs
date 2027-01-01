@@ -3302,39 +3302,76 @@ impl BasePieces {
     }
 
     /// The pieces that hold each of `spans` (`[from, to)`, in any order) and `pad` bases on both
-    /// sides of it, within a sequence of `length` bases. Pieces at most `JOIN` bases apart are one,
-    /// so the tables of the finished pieces take no more than the bases that they leave out. The spans
-    /// are joined as they come: the list made here has room for 1,024 or for a few times the most
-    /// pieces that there are at one time, not for all the spans.
+    /// sides of it, within a sequence of `length` bases: the runs of the blocks of 128 bases that
+    /// these have a base in. The spans are marked in a map of one bit a block, not listed and sorted:
+    /// of a long sequence with many HSPs that was a part of every query batch that one thread made
+    /// while the others waited. Two pieces are a block apart at least, so the tables of the finished
+    /// pieces take no more than the bases that they leave out.
     pub fn around(
         spans: impl IntoIterator<Item = (usize, usize)>,
         pad: usize,
         length: usize,
     ) -> Self {
-        /// Above the bytes of one piece in `parts`, `pieces` and a decode's list of work, with the
-        /// room that a growing list has to spare.
-        const JOIN: usize = 128;
-        fn join(parts: &mut Vec<(usize, usize)>) {
-            parts.sort_unstable();
-            parts.dedup_by(|next, last| {
-                let joined = next.0 <= last.1 + JOIN;
-                if joined {
-                    last.1 = last.1.max(next.1);
+        const BLOCK: usize = 128;
+        /// The first block from `at` on that is marked in `held` (`marked`) or is not; the end of
+        /// the map where there is none.
+        fn next(held: &[u64], at: usize, marked: bool) -> usize {
+            let mut from = !0u64 << (at % 64);
+            for (word, &bits) in held.iter().enumerate().skip(at / 64) {
+                let found = (if marked { bits } else { !bits }) & from;
+                if found != 0 {
+                    return word * 64 + found.trailing_zeros() as usize;
                 }
-                joined
-            });
-        }
-        let mut parts: Vec<(usize, usize)> = Vec::with_capacity(1024);
-        for (from, to) in spans {
-            if parts.len() == parts.capacity() {
-                join(&mut parts);
-                // Room for as many new ones as there are pieces, so that each join pays for itself.
-                parts.reserve(parts.len());
+                from = !0;
             }
-            parts.push((from.saturating_sub(pad), (to + pad).min(length)));
+            held.len() * 64
         }
-        join(&mut parts);
-        Self::new(parts, length)
+        let mut held = vec![0u64; length.div_ceil(64 * BLOCK)];
+        for (from, to) in spans {
+            let (from, to) = (from.saturating_sub(pad), (to + pad).min(length));
+            if from >= to {
+                continue;
+            }
+            let (first, last) = (from / BLOCK, (to - 1) / BLOCK);
+            let (low, high) = (!0u64 << (first % 64), !0u64 >> (63 - last % 64));
+            if first / 64 == last / 64 {
+                held[first / 64] |= low & high;
+            } else {
+                held[first / 64] |= low;
+                held[first / 64 + 1..last / 64].fill(!0);
+                held[last / 64] |= high;
+            }
+        }
+        let mut before = 0;
+        let count = held.iter().map(|&bits| {
+            let starts = bits & !(bits << 1 | before);
+            before = bits >> 63;
+            starts.count_ones() as usize
+        });
+        let mut pieces = Vec::with_capacity(count.sum());
+        let (mut block, mut place) = (next(&held, 0, true), 0);
+        while block < held.len() * 64 {
+            let end = next(&held, block, false);
+            let (from, to) = (block * BLOCK, (end * BLOCK).min(length));
+            pieces.push((from, to, place));
+            place += to - from;
+            block = next(&held, end, true);
+        }
+        Self { pieces }
+    }
+
+    /// The pieces that have a letter at the places `[from, to)` of the buffer: the bases
+    /// `[from, to)` of each and the place of its first one, in order.
+    pub fn at_places(
+        &self,
+        from: usize,
+        to: usize,
+    ) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+        let first = self
+            .pieces
+            .partition_point(|piece| piece.2 + (piece.1 - piece.0) <= from);
+        let pieces = self.pieces[first..].iter().copied();
+        pieces.take_while(move |piece| piece.2 < to)
     }
 
     /// The bases `[from, to)` of each piece, in order.

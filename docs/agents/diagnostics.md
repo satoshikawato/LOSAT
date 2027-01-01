@@ -2253,12 +2253,13 @@ Rebuilding less:
   Before, every query batch decoded the whole record again for its traceback, and an `-ungapped` search once more for the
   re-evaluation of its HSPs (`prelim_subject.rs` `finish_ungapped_prelim`; both now decode the HSPs with the pad). The
   letters come from the packed subject (`LOSAT_X_BNSTORE`) or from the record's letters (`-subject_loc`, `-outfmt 11`),
-  in parts of 128 Ki bases, each touched first by the thread of the search pool that decodes it (`x_subject_store.rs`
-  `x_record_blastna_pieces`). The buffer is an ordinary allocation with room for the whole record, written only as far as
-  the pieces need, and the list of the pieces is joined as it is made (`BasePieces::around`). Measured before with other
+  in parts of 128 Ki letters of the buffer, each written only by the thread of the search pool that decodes it
+  (`x_subject_store.rs` `x_record_blastna_pieces`). The buffer is an ordinary allocation with room for the whole record,
+  written only as far as the pieces need, and the pieces come from a map of one bit for 128 bases (`BasePieces::around`). Measured before with other
   forms (all cDNAs against 3R): a mapped buffer +3 MB and one of the pieces' own size for every batch +4 MB max RSS
   against the whole letters on one thread; the database's two traces, in a buffer zeroed on one thread, x1.027 of the
-  time at 16 threads (4 of 19 batches were traced twice).
+  time at 16 threads (4 of 19 batches were traced twice); a list of the spans sorted and the fences written on one
+  thread, x1.010 for 200,000 reads (45 rounds, a copy of dev 0.998).
   Tests: `tests/blastn_subject_ranges.rs` (every task, `-ungapped` and `-subject_loc`, one and four threads, also with
   `LOSAT_X_BNTBRANGEPAD=16`), the two tests of `tests/blastn_db_search.rs` whose extension passes an end of the ranges,
   the unit tests of `x_record_blastna_pieces` and `BasePieces::around`. Measured

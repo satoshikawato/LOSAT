@@ -908,9 +908,9 @@ class Search:
         the title of the subject before it). The command line searches all queries in one run, this
         call one query batch at a time: after the first batch a value can differ where a database
         sequence has the id of another or the generated id of a query (`Query_2`; not with `blastx`,
-        `rpstblastn` and `tblastx`, which show every record as itself), and `qcovs` and `qcovus` can
-        be refused where only a later batch shows that two sequences with matching ids are copies of
-        one record.
+        `rpstblastn` and `tblastx`, which show every record as itself), and outside these three
+        programs `qcovs` and `qcovus` can be refused where only a later batch shows that two
+        sequences with matching ids are copies of one record.
         """
         formats = _formats(outfmt)
         chosen = _columns(columns, formats)

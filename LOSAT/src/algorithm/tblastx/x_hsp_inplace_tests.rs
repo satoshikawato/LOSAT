@@ -402,8 +402,7 @@ fn linking_in_place_equals_the_reference_call() {
             rev_compare_hsps_tbx,
             x_link_sort::Site::First(false),
         );
-        most_groups =
-            most_groups.max(group_starts(&sorted).len() + usize::from(!sorted.is_empty()));
+        most_groups = most_groups.max(sorted.chunk_by(same_group).count());
     }
     if cases >= 400 {
         // The lists must exercise chains and every group of two queries.

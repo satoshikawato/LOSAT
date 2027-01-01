@@ -133,10 +133,11 @@
 //! linking call. The per-group linking and the unit path already wait this way. The sort sites
 //! hold nothing such a job takes: the thread-local flags of `x_hsp_inplace.rs` are taken before
 //! a sort starts, the timer's flag (`x_link_timing.rs`) at the start of the linking call it
-//! times, the scratch `POOLS` is borrowed only inside a per-group call, which sorts through
+//! times, the short arrays (`X_SHORT_INDICES`) are borrowed only while one is taken or
+//! given back, the scratch `POOLS` is borrowed only inside a per-group call, which sorts through
 //! neither site and uses no pool, and no lock is held at a sort site (the lock of the
 //! pool `X_INDICES` is held only while an array is taken or given back; the files that sort have
-//! no other lock and no other thread-local). In a search with several subjects the `sort` and
+//! no other lock). In a search with several subjects the `sort` and
 //! `final_sorts` stages of `LOSAT_TIMING`, and `reap` and `merge` of `x_subject`, can therefore
 //! hold time of another subject, as `kernels` can.
 //!
@@ -153,12 +154,32 @@
 //! With `LOSAT_X_STATS`, `main` prints
 //! `[X_STATS] LINKSORT sorts= indices= parallel_sorts= parallel_indices= composite_sorts=`.
 
+use crate::utils::x_kept::XKept;
 use crate::utils::x_mapped::{x_pool_idle_bytes, x_sort_by_mapped, XPool};
 
 // No NCBI counterpart: chooses only where the index arrays lie.
 /// The mapped index arrays of a linking call that are done (`x_hsp_inplace.rs`, and the scratch of
 /// the sorts here), for its next one; `sort_in_place` and `link_in_place` free them.
 pub(super) static X_INDICES: XPool<usize> = XPool::new(x_pool_idle_bytes);
+
+thread_local! {
+    /// No NCBI counterpart: the thread's short index arrays that are done, for its next ones.
+    static X_SHORT_INDICES: XKept<usize> = const { XKept::new() };
+}
+
+// No NCBI counterpart: chooses only where the index arrays lie.
+/// An empty index array with room for `n` positions: a short one that the thread keeps, else one of
+/// `X_INDICES`.
+pub(super) fn x_index_room(n: usize) -> Vec<usize> {
+    let short = X_SHORT_INDICES.with(|kept| kept.take(n));
+    short.unwrap_or_else(|| X_INDICES.x_with_room(n))
+}
+
+// No NCBI counterpart: chooses only where the index arrays lie.
+/// Gives an array of `x_index_room` back. Returns whether `X_INDICES` holds it now.
+pub(super) fn x_give_indices(indices: &mut Vec<usize>) -> bool {
+    !X_SHORT_INDICES.with(|kept| kept.give(indices)) && X_INDICES.give(indices)
+}
 
 use super::{fwd_compare_hsps_transl, rev_compare_hsps_transl, UngappedHit};
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1297

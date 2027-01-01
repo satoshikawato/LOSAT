@@ -70,7 +70,7 @@ pub(super) enum LinkStage {
     Reset,
     /// The sort of the list by reverse position (`sort_in_place`, `rev_compare_hsps_tbx`).
     Sort,
-    /// The cut of the sorted list into its groups as sub-slices (`group_starts`, `group_slices`).
+    /// The cut of the sorted list into its groups as sub-slices (`group_slices`).
     Groups,
     /// The per-group linking, serial or on the pool, with the results back in group order.
     Kernels,

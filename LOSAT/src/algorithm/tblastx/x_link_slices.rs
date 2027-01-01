@@ -25,11 +25,10 @@
 //! 1. The slices are the reference's groups (same test, same order). The reference body starts
 //!    a group at a record whose `translated_context_group` or sign of `s_frame` differs from the
 //!    record before it, so its group k holds the records at positions [s_k, s_{k+1}) of the
-//!    sorted list, in list order, with s_0 = 0 and the last end at n. `link_groups_as` takes the
-//!    starts s_k from `x_hsp_inplace::group_starts`, the same two tests on the same neighbours of
-//!    the same sorted list (the reset and the sort before it are `link_in_place`'s), and
-//!    `group_slices` splits with `split_at_mut(s)` from the last start down, the head last,
-//!    reversed: slice k is positions [s_k, s_{k+1}) of the same list. The same records in the same
+//!    sorted list, in list order, with s_0 = 0 and the last end at n. `group_slices` splits the
+//!    same sorted list (the reset and the sort before it are `link_in_place`'s) with
+//!    `chunk_by_mut` wherever `x_hsp_inplace::same_group`, the same two tests on the same
+//!    neighbours, is false: slice k is positions [s_k, s_{k+1}) of the list. The same records in the same
 //!    order; only where they lie differs (the reference moves them into Vecs of their own, a
 //!    bitwise move; the slices leave them in the list).
 //! 2. A kernel's result depends only on its group's records, the shared arguments and its
@@ -89,7 +88,7 @@
 //!
 //! In the cut form, at the end of the kernels the linked groups (one Vec each, exactly sized) and
 //! the new list of capacity n are alive together while the list is filled. Here the one list stays,
-//! and the only allocation of the group step is the vector of `starts.len() + 1` slices.
+//! and the only allocation of the group step is the list of the slices, when threads share them.
 //!
 //! Measured once on 2026-10-13 (one binary; a loaded machine). massif, AP027131 x AP027133
 //! (genetic code 4, one thread), heap requested: with the cut the peak is 107.3 MiB in the
@@ -103,7 +102,7 @@
 
 #[cfg(test)]
 use super::x_hsp_inplace::x_assert_same_hits;
-use super::x_hsp_inplace::{buffer_pools, group_starts, GroupArgs};
+use super::x_hsp_inplace::{buffer_pools, same_group, GroupArgs};
 use super::{
     diagnostics_enabled, legacy_linking_requested, link_hsp_group_incremental_slice,
     link_hsp_group_ncbi, link_shadow_enabled, BufferPools, KarlinParams, LinkHspCutoffs,
@@ -211,26 +210,24 @@ pub(super) struct Call<'a> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:522-531
 // NCBI's groups are sublists of the sorted array: `hp_frame_start[k]` and `hp_frame_number[k]`.
-// The runs between the starts of `group_starts`, as views of the list: disjoint sub-slices of the
-// one sorted list, not copies (module doc, item 1).
+// The maximal runs of `same_group`, as views of the list: disjoint sub-slices of the one sorted
+// list, not copies (module doc, item 1).
 /// The groups of `hits` (maximal runs of one `translated_context_group` and one sign of
-/// `s_frame`, whose starts after the first are `starts`) as disjoint sub-slices, in list order.
-fn group_slices<'h>(hits: &'h mut [UngappedHit], starts: &[usize]) -> Vec<&'h mut [UngappedHit]> {
-    if hits.is_empty() {
-        return Vec::new();
-    }
-    let mut groups: Vec<&'h mut [UngappedHit]> = Vec::with_capacity(starts.len() + 1);
-    let mut rest: &'h mut [UngappedHit] = hits;
-    for &start in starts.iter().rev() {
-        // `start >= 1` and below the length of what is left (the starts increase): the tail is
-        // the run from `start` to the end of what is left.
-        let (head, tail) = std::mem::take(&mut rest).split_at_mut(start);
-        groups.push(tail);
-        rest = head;
-    }
-    // What is left is the first group.
-    groups.push(rest);
-    groups.reverse();
+/// `s_frame`) as disjoint sub-slices, in list order.
+fn group_slices(hits: &mut [UngappedHit]) -> impl Iterator<Item = &mut [UngappedHit]> {
+    hits.chunk_by_mut(same_group)
+}
+
+// No NCBI counterpart: `group_slices` as a list.
+/// The `group_count` groups of `hits` for the threads that share them (a call that links them on its
+/// own thread needs no list).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn listed_groups(hits: &mut [UngappedHit], group_count: usize) -> Vec<&mut [UngappedHit]> {
+    let mut groups = Vec::with_capacity(group_count);
+    groups.extend(group_slices(hits));
     groups
 }
 
@@ -288,9 +285,10 @@ struct Scratch {
 // The groups in frame_index order with one scratch, or on the pool with one scratch per worker
 // thread, as the reference body does (module doc, items 2 and 4). Each kernel runs once, on its
 // own slice, timed by the kernel clock.
-/// Links every group; `true` when the pool ran them.
+/// Links the `group_count` groups of `hits`; `true` when the pool ran them.
 fn link_slices(
-    groups: Vec<&mut [UngappedHit]>,
+    hits: &mut [UngappedHit],
+    group_count: usize,
     args: &GroupArgs<'_>,
     scratch: Scratch,
     kernel_times: &KernelTimes,
@@ -303,12 +301,18 @@ fn link_slices(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if (on_pool || x_helped_now())
-        && groups.len() > 1
+        && group_count > 1
         && rayon::current_thread_index().is_some()
         && rayon::current_num_threads() > 1
     {
         if let Some((board, _)) = crate::algorithm::tblastx::x_work_board::current() {
-            x_link_board(board, groups, args, &scratch, kernel_times);
+            x_link_board(
+                board,
+                listed_groups(hits, group_count),
+                args,
+                &scratch,
+                kernel_times,
+            );
             return on_pool;
         }
     }
@@ -317,28 +321,30 @@ fn link_slices(
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     if on_pool {
-        groups.into_par_iter().for_each(|group| {
-            POOLS.with(|pools| {
-                let mut pools_opt = pools.borrow_mut();
-                let pool = pools_opt.get_or_insert_with(|| {
-                    buffer_pools(
-                        scratch.initial_lh_size,
-                        scratch.total_hits,
-                        scratch.literal_port,
-                    )
-                });
-                kernel_times.time(|| link_one_slice(group, args, pool));
-            })
-        });
+        listed_groups(hits, group_count)
+            .into_par_iter()
+            .for_each(|group| {
+                POOLS.with(|pools| {
+                    let mut pools_opt = pools.borrow_mut();
+                    let pool = pools_opt.get_or_insert_with(|| {
+                        buffer_pools(
+                            scratch.initial_lh_size,
+                            scratch.total_hits,
+                            scratch.literal_port,
+                        )
+                    });
+                    kernel_times.time(|| link_one_slice(group, args, pool));
+                })
+            });
         return true;
     }
-    let _ = on_pool;
+    let _ = (on_pool, group_count);
     let mut pools = buffer_pools(
         scratch.initial_lh_size,
         scratch.total_hits,
         scratch.literal_port,
     );
-    for group in groups {
+    for group in group_slices(hits) {
         kernel_times.time(|| link_one_slice(group, args, &mut pools));
     }
     false
@@ -450,12 +456,10 @@ fn link_groups_as(
     // back here, a long one gets the capacity that keeps it mapped.
     x_fit_list(&mut hits);
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
-    let starts = group_starts(&hits);
-    let groups = group_slices(&mut hits, &starts);
+    let group_count = hits.chunk_by(same_group).count();
     lap.lap(LinkStage::Groups);
-    lap.sizes(total_hits, groups.iter().map(|group| group.len()));
+    lap.sizes(total_hits, hits.chunk_by(same_group).map(<[_]>::len));
     let kernel_times = lap.kernels();
-    let group_count = groups.len();
 
     crate::utils::threading::report_stage(
         "tblastx",
@@ -488,7 +492,8 @@ fn link_groups_as(
         literal_port,
     };
     let on_pool = link_slices(
-        groups,
+        &mut hits,
+        group_count,
         &args,
         scratch,
         &kernel_times,

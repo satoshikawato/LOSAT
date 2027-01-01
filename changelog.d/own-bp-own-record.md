@@ -8,4 +8,4 @@
   `FIRST_OID`, `LAST_OID` or `OIDLIST`). Scores, E-values and the hits found do not change (apart from
   `-max_target_seqs` in multi-volume `rpsblast` when two profiles share an ID). With `-db_soft_mask` or
   `-db_hard_mask`, `blastp` `-outfmt 0`–`4` show each hit's own masked letters rather than another sequence's
-  ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md)).
+  ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2709.md)).

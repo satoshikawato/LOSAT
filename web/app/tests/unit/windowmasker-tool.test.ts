@@ -1011,7 +1011,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
   it('marks the tool runs of the development build, and no others', async () => {
     const engine = new FakeEngine();
     const { data } = makeData();
-    // One numbering: both coordinators write their runs to `data`.
+    // One numbering: the coordinators all write their runs to `data`.
     const newRunId = numbered('run');
     const completedRun = async (path: 'serial' | 'fake', request: ToolRequest) => {
       const coordinator = testCoordinator({ engine, data, now: () => 10_000, newRunId, toolRuntime: { path, engineBuild: path === 'fake' ? 'fake-engine' : 'serial-build' } });

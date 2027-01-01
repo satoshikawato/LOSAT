@@ -1,5 +1,4 @@
-// The services of the page that the tests of its application layer share: the data layer, the run coordinator and the search
-// form. Each is built from fakes that are enough for a test that reads none of them; a test gives what it checks itself (its
+// The services of the page that the unit tests share: the data layer, the run coordinator and the search form. Each is built from fakes that are enough for a test that reads none of them; a test gives what it checks itself (its
 // engine, a store, the clock, a downloader that records, …). The types are the constructors' own, so a service that gets a
 // new required dependency is completed here and not in every test.
 import { sha256Hex } from 'losat';

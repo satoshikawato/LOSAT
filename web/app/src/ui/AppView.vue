@@ -37,6 +37,7 @@ import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
 import type { RunSnapshot } from '../domain/run';
 import { announce } from './announcer';
+import { copyCommand } from './copy-command';
 import { fastaFiles } from './fasta-files';
 import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
@@ -534,6 +535,7 @@ onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));
   window.addEventListener('dragover', keep);
   window.addEventListener('drop', keep);
+  document.addEventListener('copy', copyCommand);
   window.addEventListener('popstate', onPopState);
   stopHold = holdWhilePressed(
     () => mainArea.value,
@@ -547,6 +549,7 @@ onUnmounted(() => {
   for (const cancel of [...pendingRefStops]) cancel();
   window.removeEventListener('dragover', keep);
   window.removeEventListener('drop', keep);
+  document.removeEventListener('copy', copyCommand);
   window.removeEventListener('popstate', onPopState);
   stopHold();
 });

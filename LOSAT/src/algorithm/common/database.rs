@@ -3683,8 +3683,7 @@ impl BatchLoads {
     /// subjects of the batch's Seq-aligns before the reports); where it is off, each query whose
     /// report NCBI writes, alone: not one whose outfmt 5 report NCBI's XML stream cut before its
     /// hits (`cuts`), which loads nothing. The one walk of a batch's reports for the run's record
-    /// ([`LoadedBefore::subjects`], BLASTX's `ReportedSubjects::note_loaded`; review 7 of line DBID
-    /// loadord, L2).
+    /// ([`LoadedBefore::subjects`]; review 7 of line DBID loadord, L2).
     pub(crate) fn report_spans<'c>(
         self,
         cuts: XmlCuts<'c>,
@@ -4123,11 +4122,8 @@ impl BatchPrefetch {
     /// [`BatchPrefetch::loads_one_by_one`], `ReportRead::prefetch_fails`), in agreement with its
     /// warning ([`BatchPrefetch::warns_among`]): line DBID dlz-thr-f0, where the failure without
     /// the finds had made the reports load one by one and throw where NCBI writes the query's
-    /// record. BLASTP, PSIBLAST, DELTABLAST, BLASTN and TBLASTX, which note every query that a
-    /// scope finds for a reported subject, pass those finds ([`PrefetchQueries::of_finds`]);
-    /// BLASTX and RPSTBLASTN, which note theirs after this answer
-    /// (`blastx::database::ReportedSubjects::refuse_ids_of_queries`), pass the batch's scope itself
-    /// (line DBID pig-rps-range). The finds, the scope and the ordinal ids are asked only of a subject whose
+    /// record. BLASTP, PSIBLAST, DELTABLAST and BLASTN, which note every query that a scope finds
+    /// for a reported subject, pass those finds ([`PrefetchQueries::of_finds`]). The finds, the scope and the ordinal ids are asked only of a subject whose
     /// lookup throws on the id: none on an ordinary run.
     pub(crate) fn prefetch_fails_in<'s, K>(
         subjects: impl IntoIterator<Item = (K, Option<&'s crate::report::db_subject::ParsedSubject>)>,
@@ -6081,18 +6077,18 @@ impl<'s> DisplayIdScope<'s> {
     }
 }
 
-/// The scope of the batch of a query for `refuse_display_ids_of_queries` (BLASTN, TBLASTN, TBLASTX
-/// and BLASTX; BLASTP's own is `ListedTitles::refuse_display_ids_of_queries`): the one scope of
+/// The scope of the batch of a query for `refuse_display_ids_of_queries` (BLASTN and TBLASTN;
+/// BLASTP's own is `ListedTitles::refuse_display_ids_of_queries`): the one scope of
 /// the run's reader (`scopes`: made where the reports show the queries' Seq-ids, with
 /// `-parse_deflines` or a TBLASTN `-in_pssm` query shown with its ids, `believed_queries`), whose
 /// queries are every record of a batch, those that a `-query_loc` range skips too (NCBI's scope
 /// holds them: a sequence whose display id is a skipped record's shows that record's title, as for
 /// a searched query's; BLASTN's description lines write it, `found_records`, and ask only for the
-/// other sequences, `pairwise_unshown_ranks`; BLASTX, TBLASTN and TBLASTX refuse it); else the
+/// other sequences, `pairwise_unshown_ranks`; TBLASTN refuses it); else the
 /// generated local ids (`Query_N`) of the batch's records (`shown`). `scopes` is `None` exactly
 /// when no query record has Seq-ids of its own (`QueryScopes::of_search`), so the records of
-/// `shown` never have any: the callers of the four builders (BLASTN `report_write`, BLASTX
-/// `write_pairwise`, TBLASTN `stage_e_report`, TBLASTX `anchored`) read the run's queries, and
+/// `shown` never have any: the callers (BLASTN `report_write`, TBLASTN `stage_e_report`) read the
+/// run's queries, and
 /// `blast_formatter` (archives) writes its reports with its own writers (`blast_formatter::pairwise`),
 /// which none of them reaches (line RG item X7-3 b-6, review B6b L1).
 fn display_id_scope_of<'s>(
@@ -7399,13 +7395,7 @@ impl<'d> ShownHolders<'d> {
     /// data loader is asked, so the writers write the query's record or LOSAT refuses it as for
     /// any subject
     /// (`report::query_bioseq`; BLASTP, BLASTN, TBLASTN and TBLASTX, probe L-a of line DBID
-    /// hr-2a, by a `-parse_deflines` id or a generated id). BLASTX passes none: it notes its
-    /// scopes' queries after its holders (`blastx::database::ReportedSubjects::refuse_ids_of_queries`),
-    /// its writers then write the query's record for each query whose scope finds the subject
-    /// (`ReportedSubjects::seen_of`), as NCBI's BLASTX does too (review 2 of phase B, L1: `slen`
-    /// the nucleotide query's length, `stitle` `N/A`), and LOSAT also checks the holder, which can
-    /// refuse a subject though NCBI never reads it; a generated id refuses every BLASTX table
-    /// (`report::query_bioseq::FoundWriters::generated_effect`). LOSAT's
+    /// hr-2a, by a `-parse_deflines` id or a generated id). LOSAT's
     /// refusals: a database with a positive list (its Seq-aligns' `use_this_seqid`), a header read
     /// with a UTF8String or a taxonomy database whose texts of NCBI's load of the holder can differ
     /// from those of LOSAT's prefetch load of the subject (`PrefetchLookups::load_differs`, the
@@ -11897,9 +11887,11 @@ pub(crate) fn subject_read_texts<'s>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:877-890
 /// Filters a single query's one-by-one report subject keys (`ranks`, in hit-list order) to match
 /// the `Hit` reads NCBI actually makes:
-/// - When `joins_copies` is true (BLAST XML, XML2, JSON), drops the keys that join the `Hit`
-///   before them as the same record as its first (`joins_as_copy`, matching
-///   `blast_xml::hit_ranges`).
+/// - When `joins_copies` is true (BLAST XML, XML2, JSON; the organism report of BLASTX and
+///   TBLASTX), a `Hit` is read once: the keys that join its first (`joins_in_hit`, as
+///   `blast_xml::hit_ranges`) are dropped. In a program that shows every hit as its own sequence
+///   (`ParsedSubject::own_record`) the read is that of the copy of the lowest ordinal id, which
+///   NCBI's lookup loads, and by which the writers name the `Hit`.
 /// - Drops keys never reached by any report (`HitLoads::reached`).
 /// - When `ends_on_throw` is true (`AfterThrow::EndsReport` / `EndsRun`), truncates immediately
 ///   after the first key whose lookup throws in the query's report (`ScopeLoads::stops_report` of
@@ -11927,10 +11919,17 @@ where
                     || matches!(
                         (parsed(first), parsed(rank)),
                         (Some(earlier), Some(later))
-                            if crate::report::db_subject::joins_as_copy(&earlier, &later)
+                            if crate::report::db_subject::joins_in_hit(&earlier, &later)
                     )
             });
             if joins {
+                // Every `Hit` of a subject that is its own record is read, so the last read is
+                // this `Hit`'s.
+                if parsed(rank).is_some_and(|subject| subject.own_record().is_some()) {
+                    if let Some(read) = out.last_mut() {
+                        *read = rank.min(*read);
+                    }
+                }
                 continue;
             }
             first = Some(rank);
@@ -11944,6 +11943,37 @@ where
         }
     }
     out
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-699 (cited at `batch_map`)
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396
+// The prefetch loads each Seq-align id once, and the lookup gives the copy of a record with the
+// lowest ordinal id: it never loads the others, nor asks for their taxids.
+/// The subjects by which the reports that join copies name their `Hit`s, in a program that shows
+/// every hit as its own sequence ([`one_by_one_query_reads`] of each of `queries`, the subjects of
+/// a query's hit list): the other copies of a `Hit` are not shown, and neither a batch's prefetch
+/// nor a `Hit`'s lookups ask for their taxids.
+pub(crate) fn named_hit_subjects<'p>(
+    queries: impl IntoIterator<Item = impl IntoIterator<Item = usize>>,
+    parsed: impl Fn(usize) -> Option<&'p crate::report::db_subject::ParsedSubject>,
+) -> std::collections::BTreeSet<usize> {
+    let loads = crate::report::db_subject::HitLoads::default();
+    queries
+        .into_iter()
+        .flat_map(|ranks| one_by_one_query_reads(ranks, &parsed, loads.merged(), true, false))
+        .collect()
+}
+
+/// Whether the sequence `ordinal` with the definition lines `parsed` is a copy of a record that an
+/// earlier sequence of the run's reports is too ([`read_own_header`]): without one, no `Hit` shows
+/// more than one subject.
+pub(crate) fn is_later_copy(
+    ordinal: u32,
+    parsed: Option<&crate::report::db_subject::ParsedSubject>,
+) -> bool {
+    parsed
+        .and_then(crate::report::db_subject::ParsedSubject::own_record)
+        .is_some_and(|record| record != ordinal)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
@@ -12420,8 +12450,8 @@ pub(crate) struct PrefetchQueries<'a> {
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
     /// The query Bioseqs that the scopes of the run's queries find for reported subjects (none:
-    /// the default; BLASTX's and TBLASTN's, whose reports note them in their own walk,
-    /// `ReportedSubjects::seen_of` and `ShownSubjects::reported_finds`, line RG item X7-3).
+    /// the default; TBLASTN's, whose reports note them in their own walk,
+    /// `ShownSubjects::reported_finds`, line RG item X7-3).
     found: crate::report::query_bioseq::FoundFrom<'a>,
     /// `found` narrowed to this batch's searched queries (`FoundFrom::narrow`).
     batch_found: crate::report::query_bioseq::FoundFrom<'a>,

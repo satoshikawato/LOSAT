@@ -543,11 +543,171 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &["-task", "megablast"],
         "16",
     ),
+    // Two copies of one record in two databases (`cp`): NCBI loads the first database's alone, at
+    // the hit's first read, and writes its texts there. The copies are of taxid 9606; in `u` only
+    // the first database's has a taxid, and in `n` only the second's, which nothing loads. The
+    // second copy comes first in the hit list.
+    (
+        "blastx.cp5",
+        "bad_magic",
+        "blastx",
+        "txr_p ids/txr_s",
+        "txr_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp5u",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp5n",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.cp0",
+        "bad_magic",
+        "blastx",
+        "txr_p ids/txr_s",
+        "txr_q.fna",
+        &["-num_alignments", "0"],
+        "0",
+    ),
+    (
+        "blastx.cp0a",
+        "bad_magic",
+        "blastx",
+        "pdup_tu",
+        "ndup_q.fna",
+        &["-num_descriptions", "0"],
+        "0",
+    ),
+    (
+        "tblastx.cp5",
+        "bad_magic",
+        "tblastx",
+        "txr_n ids/txr_sn",
+        "txr_q.fna",
+        &["-max_hsps", "1"],
+        "5",
+    ),
+    (
+        "tblastx.cp5n",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "5",
+    ),
+    (
+        "tblastx.cp0",
+        "bad_magic",
+        "tblastx",
+        "txr_n ids/txr_sn",
+        "txr_q.fna",
+        &["-num_alignments", "0"],
+        "0",
+    ),
 ];
 
-/// Runs a case at `threads` threads with standard output and standard error into one file (in a
-/// fresh directory of the target's temporary space) and returns that file's bytes.
-fn merged(case: &(&str, &str, &str, &str, &str, &[&str], &str), threads: &str) -> Vec<u8> {
+/// Cases with the prefetch on, in the form of [`CASES`]: of the two copies of one record that one
+/// hit joins only the second has a taxid, which NCBI, whose prefetch loads the first alone, never
+/// looks up. The damaged `bad_magic` writes no text (outfmt 0, 5 and 16); the organism report opens
+/// it itself at the hit, after the `Query=` block.
+const PREFETCHED: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
+    (
+        "blastx.pf0",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "0",
+    ),
+    (
+        "blastx.pf5",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastx.pf16",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "16",
+    ),
+    (
+        "blastx.pf18",
+        "bad_magic",
+        "blastx",
+        "pdupe_at",
+        "ndup_q.fna",
+        &[],
+        "18",
+    ),
+    (
+        "tblastx.pf0",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "0",
+    ),
+    (
+        "tblastx.pf5",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "5",
+    ),
+    (
+        "tblastx.pf16",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "16",
+    ),
+    (
+        "tblastx.pf18",
+        "bad_magic",
+        "tblastx",
+        "ndup_at",
+        "ndup_q.fna",
+        &["-max_hsps", "1"],
+        "18",
+    ),
+];
+
+/// Runs a case at `threads` threads, with `PRE_FETCH_SEQS_LIMIT` set to `limit`, with standard
+/// output and standard error into one file (in a fresh directory of the target's temporary space)
+/// and returns that file's bytes.
+fn merged(
+    case: &(&str, &str, &str, &str, &str, &[&str], &str),
+    threads: &str,
+    limit: Option<&str>,
+) -> Vec<u8> {
     let (name, taxdb, program, db, query, options, outfmt) = *case;
     let dir = scratch(&format!("losat-taxonomy-read-order-{name}-{threads}"));
     let mut command = losat();
@@ -558,8 +718,10 @@ fn merged(case: &(&str, &str, &str, &str, &str, &[&str], &str), threads: &str) -
         .args(["-query", &format!("ids/{query}")])
         .args(options)
         .args(["-outfmt", outfmt, "-num_threads", threads])
-        .env("BLASTDB", format!("../seqdb/taxdb/{taxdb}"))
-        .env("PRE_FETCH_SEQS_LIMIT", "0");
+        .env("BLASTDB", format!("../seqdb/taxdb/{taxdb}"));
+    if let Some(limit) = limit {
+        command.env("PRE_FETCH_SEQS_LIMIT", limit);
+    }
     empty_home(&mut command, &dir);
     let (status, bytes) = merged_in_file(&mut command, &dir.join("merged"));
     assert!(
@@ -572,11 +734,13 @@ fn merged(case: &(&str, &str, &str, &str, &str, &[&str], &str), threads: &str) -
 
 #[test]
 fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
-    for case in CASES {
+    let off = CASES.iter().map(|case| (case, Some("0")));
+    let on = PREFETCHED.iter().map(|case| (case, None));
+    for (case, limit) in off.chain(on) {
         // NCBI's frozen bytes in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
         let expected = expected_taxonomy_fixture(&format!("{}.txt", case.0));
         for threads in ["1", "4"] {
-            let merged = merged(case, threads);
+            let merged = merged(case, threads, limit);
             assert!(
                 merged == expected_short_btd(&expected, &merged),
                 "{} at {threads} threads:\n{}",

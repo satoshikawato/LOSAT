@@ -182,7 +182,6 @@ fn search_records(
         batch_size,
         archive.is_some() || args.strategy.is_some(),
         true,
-        // A `-subject` search keeps the run's scope for every format (`QueryScopeSpan::of`).
         xml_matrix,
         args.parse_deflines,
         args.batch_scope.as_ref(),

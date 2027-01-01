@@ -1451,7 +1451,7 @@ impl SubjectFinds {
     /// scope's lookups of its Seq-align id or display id find a query for
     /// (`QueryFinds::record_found`) and that is not that query's record (`IdScope::collision`) is
     /// refused, in this order:
-    /// 1. BLASTX and TBLASTN, where the remap's mapper takes the record and the found query for one
+    /// 1. TBLASTN, where the remap's mapper takes the record and the found query for one
     ///    sequence (`relation::mapper_synonyms` of their Seq-align ids, as
     ///    `serial::seqalign::subject_remap_stop`): NCBI stops with `eBadAlignment` in every format;
     /// 2. a find by the Seq-align id where the run writes the `-subject` archive
@@ -1490,7 +1490,7 @@ impl SubjectFinds {
     /// later query's, whatever that query's contents, and from that batch on NCBI also searches and
     /// shows the later query as the other one, which LOSAT does not. Such a find is refused, naming
     /// the other query (`RefusedFind::query`). A run that resolves each batch once it is read
-    /// (BLASTN, TBLASTX, BLASTX) has reported the batches before by then, with the find, and stops
+    /// (BLASTN) has reported the batches before by then, with the find, and stops
     /// at the later query's; one that reads its queries before it searches
     /// (`QueryBatches::resolve_run_finds`) stops at the other query's batch, before it reports one
     /// with the find: its reports ask the run's scope, which holds the later query already.

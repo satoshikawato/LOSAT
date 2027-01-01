@@ -9353,8 +9353,7 @@ impl RecordHits {
 /// (by the format's index among them): each format's reports are those of its command line's run
 /// (a library search that writes several formats, `api::local_blast`), whose scope holds what that
 /// run's batches read, its reports by its own rows. A program whose reads depend on the format
-/// keeps one for the run: blastx (`RecordsParsed::hits`; its reports read the records where the
-/// format's lookups do) and blastp, psiblast and deltablast (`BlastpReports::record_hits`; each
+/// keeps one for the run: blastp, psiblast and deltablast (`BlastpReports::record_hits`; each
 /// format's reports read the rows that it shows, `report_prep::RecordReads::format_loads`, and
 /// the PSSM reads every format's). Line DBID item s7wk-pscut, combined review S1
 /// (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): a later format's check in a later call missed the
@@ -10680,6 +10679,26 @@ impl PairwiseReads {
             .filter(|&place| !std::mem::replace(&mut read[place], true))
             .filter_map(|place| loads[place])
             .collect()
+    }
+
+    /// [`Self::subjects`] in a program that shows every hit as its own sequence
+    /// ([`ParsedSubject::into_own`]): the subjects of a hit are copies of one record, and NCBI's
+    /// lookup loads the one of the lowest ordinal id, which names the hit
+    /// (`x_pairwise_par::QueryGroup::named_subject`). One read for each hit, at its description
+    /// line or else at its first alignment.
+    pub fn named_subjects(&self) -> Vec<usize> {
+        let mut read = vec![false; self.hits.len()];
+        let described = self.described.iter().map(|&(hit, _)| hit);
+        (described.chain(0..self.aligned))
+            .filter(|&hit| !std::mem::replace(&mut read[hit], true))
+            .filter_map(|hit| self.hits[hit].iter().min().copied())
+            .collect()
+    }
+
+    /// The subject that names each hit, as [`Self::named_subjects`], of every hit, shown or not:
+    /// those that the batch's prefetch loads, which reads every Seq-align.
+    pub fn every_named_subject(&self) -> impl Iterator<Item = usize> + '_ {
+        (self.hits.iter()).filter_map(|subjects| subjects.iter().min().copied())
     }
 
     /// The loads of the report by its Seq-align ids, one per subject and hit: the first subject of

@@ -3,6 +3,8 @@ use super::super::tests::mock_hit;
 use super::*;
 use crate::algorithm::tblastx::blast_gapalign::score_compare_ungapped_hits_ncbi;
 use crate::utils::random_tests::Random;
+use crate::utils::x_kept::X_KEPT_BYTES;
+use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
 
 type Compare = fn(&UngappedHit, &UngappedHit) -> Ordering;
 
@@ -349,4 +351,22 @@ fn the_pool_decision_follows_the_flag_or_the_calling_thread() {
             assert_eq!(size, threads);
         }
     }
+}
+
+// No NCBI counterpart: where the index arrays lie. `sort_in_place` frees the idle arrays of
+// `X_INDICES` when `x_give_indices` says that it holds the one given back.
+#[test]
+fn a_short_index_array_is_the_threads_own() {
+    let short = X_KEPT_BYTES / std::mem::size_of::<usize>();
+    let mut a = x_index_room(3);
+    a.extend([1, 2, 3]);
+    let at = a.as_ptr();
+    assert!(!x_give_indices(&mut a));
+    assert_eq!(a.capacity(), 0);
+    let b = x_index_room(short);
+    assert!(b.is_empty());
+    assert_eq!(b.as_ptr(), at);
+    let mut long = x_index_room(X_MAPPED_FROM);
+    assert!(long.capacity() >= X_MAPPED_FROM);
+    assert_eq!(x_give_indices(&mut long), X_MAPPED_ALLOCATOR);
 }

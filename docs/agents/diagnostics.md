@@ -3633,7 +3633,7 @@ Rebuilding less:
   earlier form cut the sorted list into one Vec per group, linked each and copied the linked groups into a
   new list of the whole size, so the list existed twice while the new one was filled (AP027131 x AP027133,
   genetic code 4: 49 MiB twice in the first linking call, where the heap of that search peaks). The groups
-  are the same runs (the same start test, `group_starts`), each kernel writes fields of its own records in
+  are the same runs (the same start test, `same_group`), each kernel writes fields of its own records in
   place and changes no order, and the list after the kernels is the reference's concatenated list, record
   for record; no second list is made. The kernels, their arguments, the per-thread scratch and the pool
   condition (`allow_parallel` and more than one group) are the reference's; `LOSAT_LINKING_LEGACY` and the

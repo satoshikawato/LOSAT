@@ -890,8 +890,8 @@ fn link_group<'g, K: LinkKey>(
     let ignore_small_gaps = cutoffs.ignore_small_gaps();
 
     // No NCBI counterpart: the group's arrays lie in one block (`XBlock`), cut in the order below;
-    // the arrays that are done before the rounds use the room of the trees, which are cut last (the
-    // key tree alone has 2 n words or more, and none of those arrays needs more than n).
+    // the arrays that are done before the rounds use the room of the trees and the lists, which are
+    // cut last (the key tree alone has 2 n words or more, and none of those arrays needs more than n).
     let above = |cutoff: i32| {
         group_hits
             .iter()

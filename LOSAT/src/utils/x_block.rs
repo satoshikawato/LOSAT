@@ -29,7 +29,7 @@ pub(crate) fn x_free_idle_blocks() {
 /// work, on whichever thread, so that its pages are not faulted again for each, until
 /// `x_free_idle_blocks`. A smaller one comes from the heap: a mapping for each of many
 /// small groups costs time in the kernel, where the threads wait for each other. A block of up to
-/// `x_kept::X_KEPT_BYTES` is one that its thread keeps, so that the small groups allocate nothing.
+/// `x_kept::X_KEPT_BYTES` is one that its thread keeps, so that no small group allocates its block.
 /// Second field: the words asked for (the capacity of a mapped or kept block is larger).
 pub(crate) struct XBlock(Vec<u128>, usize);
 

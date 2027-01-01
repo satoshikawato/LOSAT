@@ -6074,6 +6074,7 @@ fn search_query_batch<S: TbxScore>(
         cutoff_score_min,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         query_stats,
         linking_params_for_cutoff,
         option_spaces,
@@ -6517,6 +6518,7 @@ fn search_query_batch<S: TbxScore>(
             subject_frame_bases: &subject_frame_bases,
             length_adj_per_context: statistics.length_adj_per_context,
             eff_searchsp_per_context: statistics.eff_searchsp_per_context,
+            log_k_by_ctx: &log_k_by_ctx,
             x_link_on_pool,
         };
         let stage_args = subject_link::SubjectStageArgs {

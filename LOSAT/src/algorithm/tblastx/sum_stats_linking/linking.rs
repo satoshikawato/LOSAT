@@ -446,6 +446,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
 ) -> Vec<UngappedHit> {
     if hits.is_empty() {
@@ -467,6 +468,7 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         allow_parallel,
     ) {
         Ok(linked) => return linked,
@@ -516,15 +518,6 @@ pub fn apply_sum_stats_even_gap_linking_with_parallel(
     // 2. Scan sorted list and detect frame boundaries (lines 514-534)
     // 3. Process each frame group SEQUENTIALLY (lines 553-982)
     // =======================================================================
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2722-2725
-    //
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:750-752,865-867
-    // Keep per-context logK available for the exact NCBI xsum expression below.
-    let log_k_by_ctx: Vec<f64> = query_contexts
-        .iter()
-        .map(|ctx| ctx.karlin_params.k.glibc_ln())
-        .collect();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:483-486
     sort_hsps_by_ncbi_link_order(&mut hits, rev_compare_hsps_tbx);
@@ -791,6 +784,7 @@ pub(crate) fn link_one_hit_with_int4_ends(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
 ) -> Vec<UngappedHit> {
     if hits.is_empty() {
@@ -805,6 +799,7 @@ pub(crate) fn link_one_hit_with_int4_ends(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         allow_parallel,
     )
 }

@@ -88,7 +88,7 @@
 //!
 //! In the cut form, at the end of the kernels the linked groups (one Vec each, exactly sized) and
 //! the new list of capacity n are alive together while the list is filled. Here the one list stays,
-//! and the only allocation of the group step is the list of the slices, when threads share them.
+//! and the groups themselves take no memory but the list of the slices, when threads share them.
 //!
 //! Measured once on 2026-10-13 (one binary; a loaded machine). massif, AP027131 x AP027133
 //! (genetic code 4, one thread), heap requested: with the cut the peak is 107.3 MiB in the
@@ -378,7 +378,7 @@ fn x_link_board(
     let run = |i: usize, _: &mut crate::algorithm::tblastx::x_work_board::XTaker| {
         let (ptr, len) = slices[i];
         // SAFETY: the slices are disjoint parts of the list this call borrows mutably (`groups`
-        // came from `split_at_mut`); the board runs index `i` once, and `run_groups` returns only
+        // came from `chunk_by_mut`); the board runs index `i` once, and `run_groups` returns only
         // after every index has run.
         let group = unsafe { std::slice::from_raw_parts_mut(ptr as *mut UngappedHit, len) };
         POOLS.with(|pools| {

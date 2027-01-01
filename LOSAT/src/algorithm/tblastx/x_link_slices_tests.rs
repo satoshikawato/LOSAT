@@ -377,6 +377,7 @@ fn the_slices_give_the_reference_list_serially_and_on_pools() {
                 &[0; 6],
                 &[49; 12],
                 &[9_372_428_362; 12],
+                &log_k,
                 allow_parallel,
             );
             let (linked, _) =

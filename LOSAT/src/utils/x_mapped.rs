@@ -35,9 +35,9 @@
 //! and, while a `-db` stream is open, TBLASTN's large frames (`X_BYTES` too,
 //! `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound), the
-//! arrays of TBLASTX's linking (`x_block.rs`, a group's; `tblastx/x_link_sort.rs` `X_INDICES`; the
-//! short ones are the thread's own, `x_kept.rs`; each
-//! freed when the sort or the step of the linking call that lends them is done) and its lists of
+//! arrays of TBLASTX's linking (`x_block.rs`, a group's; `tblastx/x_link_sort.rs` `X_INDICES`; each
+//! freed when the sort or the step of the linking call that lends them is done; the short ones
+//! stay with their thread, `x_kept.rs`) and its lists of
 //! final HSPs (`tblastx/hit_collector.rs` `X_HIT_LISTS`, its own bound, freed after the last
 //! batch), and the arenas of
 //! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,

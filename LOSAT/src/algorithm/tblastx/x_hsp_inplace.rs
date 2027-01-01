@@ -75,11 +75,10 @@
 //! sub-slices of the one sorted list (its header has the argument).
 
 use super::*;
-use crate::utils::glibc_fma_libm::GlibcLibm;
 // Diagnostic (LOSAT_TIMING): the clock of a linking call (tblastx/x_link_timing.rs). It reads
 // the clock only in a call the batch function armed, and the linking reads nothing from it.
 use crate::algorithm::tblastx::x_link_timing::{LinkLap, LinkStage};
-use crate::utils::x_block::{x_free_idle_blocks, x_words, XBlock};
+use crate::utils::x_block::x_free_idle_blocks;
 use crate::utils::x_mapped::x_is_mapped;
 use crate::utils::x_order::apply_permutation_in_place;
 #[cfg(test)]
@@ -452,6 +451,7 @@ fn link_in_place<C, M>(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
     compare: C,
     link_modes: M,
@@ -477,14 +477,6 @@ where
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:492-493
     let cutoffs = linking_params.cutoffs;
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:751-752
-    // Per-context logK, as in the reference.
-    let contexts = query_contexts.len();
-    let mut log_k_block = XBlock::new(x_words::<f64>(contexts));
-    let log_k_by_ctx: &[f64] = log_k_block.room().array(contexts, |ctx| {
-        query_contexts[ctx].karlin_params.k.glibc_ln()
-    });
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:483-486
     // The reference's `sort_hsps_by_ncbi_link_order(&mut hits, rev_compare_hsps_tbx)`.
@@ -557,6 +549,7 @@ pub(super) fn link_in_place_int4(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
 ) -> Vec<UngappedHit> {
     LINKINGS.fetch_add(1, AtomicOrdering::Relaxed);
@@ -569,6 +562,7 @@ pub(super) fn link_in_place_int4(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         allow_parallel,
         rev_compare_hsps_tbx_int4,
         || (true, false),
@@ -589,6 +583,7 @@ pub(super) fn linking_dispatch(
     subject_frame_bases: &[i32],
     length_adj_per_context: &[i64],
     eff_searchsp_per_context: &[i64],
+    log_k_by_ctx: &[f64],
     allow_parallel: bool,
 ) -> Result<Vec<UngappedHit>, Vec<UngappedHit>> {
     // A unit test's call for the reference body (`tests::reference_linking`).
@@ -610,6 +605,7 @@ pub(super) fn linking_dispatch(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         allow_parallel,
         rev_compare_hsps_tbx,
         x_link_slices::link_modes,

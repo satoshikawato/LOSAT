@@ -16,8 +16,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::support::dbfiles::{digest_row, listing, table_lines};
+use crate::support::{clean, copy_tree, fixture, losat, scratch, TestDir};
+
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cleanup_blastdb_volumes")
+    fixture("cleanup_blastdb_volumes")
 }
 
 struct Case {
@@ -28,10 +31,8 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    let table = fs::read_to_string(fixtures().join("cases.tsv")).unwrap();
-    table
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
+    table_lines(&fixtures().join("cases.tsv"))
+        .iter()
         .map(|line| {
             let fields: Vec<&str> = line.split('\t').collect();
             assert_eq!(fields.len(), 4, "{line}");
@@ -61,25 +62,6 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
 fn rel_posix(path: &Path, root: &Path) -> String {
     path.strip_prefix(root)
         .unwrap()
@@ -87,22 +69,6 @@ fn rel_posix(path: &Path, root: &Path) -> String {
         .map(|part| part.as_os_str().to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-fn listing(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(at) = stack.pop() {
-        for entry in fs::read_dir(&at).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else {
-                found.insert(rel_posix(&path, dir), fs::read(&path).unwrap());
-            }
-        }
-    }
-    found
 }
 
 /// Records `fs::read_dir` entry index per `(directory_rel, file_name)` for every directory in
@@ -128,13 +94,6 @@ fn readdir_positions(root: &Path) -> BTreeMap<String, BTreeMap<String, usize>> {
     out
 }
 
-fn normalize_run_dir(dir: &Path) -> String {
-    let text = dir.to_string_lossy();
-    #[cfg(windows)]
-    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
-    text.to_string()
-}
-
 fn replace_run_dir(bytes: &[u8], run_str: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(bytes);
     #[cfg(windows)]
@@ -151,13 +110,6 @@ fn replace_run_dir(bytes: &[u8], run_str: &str) -> Vec<u8> {
     replaced.into_bytes()
 }
 
-fn scratch(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "cleanup-blastdb-volumes-{name}-{}",
-        std::process::id()
-    ))
-}
-
 fn base_command(cwd: &Path, empty_home: &Path) -> Command {
     command_through(&[], cwd, empty_home)
 }
@@ -165,32 +117,17 @@ fn base_command(cwd: &Path, empty_home: &Path) -> Command {
 /// [`base_command`] started through `wrapper` (a program and its words, such as
 /// `prlimit --fsize=10 --`), which then runs LOSAT.
 fn command_through(wrapper: &[&str], cwd: &Path, empty_home: &Path) -> Command {
-    let bin = env!("CARGO_BIN_EXE_losat");
     let mut cmd = match wrapper.split_first() {
         Some((program, words)) => {
             let mut cmd = Command::new(program);
-            cmd.args(words).arg(bin);
+            cmd.args(words).arg(env!("CARGO_BIN_EXE_losat"));
+            clean(&mut cmd);
             cmd
         }
-        None => Command::new(bin),
+        None => losat(),
     };
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || text.starts_with("BLAST")
-            || text == "HOME"
-            || text == "USERPROFILE"
-            || text == "HOMEDRIVE"
-            || text == "HOMEPATH"
-            || text == "COLUMNS"
-        {
-            cmd.env_remove(&name);
-        }
-    }
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        cmd.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
+    // Windows's other names of the home directory.
+    cmd.env_remove("HOMEDRIVE").env_remove("HOMEPATH");
     cmd.env("HOME", empty_home)
         .env("USERPROFILE", empty_home)
         .env("TZ", "UTC")
@@ -313,12 +250,9 @@ fn canonicalize_stdout(
 fn cleanup_blastdb_volumes_matches_frozen_ncbi_oracle() {
     let mut differ = Vec::new();
     for case in cases() {
-        let dir = scratch(&case.name);
-        let _ = fs::remove_dir_all(&dir);
+        let dir = TestDir::new(&format!("cleanup-blastdb-volumes-{}", case.name));
         copy_tree(&fixtures().join("in"), &dir.join("in"));
-        let dir = dir.canonicalize().unwrap();
-        let run_str = normalize_run_dir(&dir);
-        let dir = PathBuf::from(&run_str);
+        let run_str = dir.to_string_lossy().into_owned();
         // Expand `<RUN>` in config fixture files.
         for entry in fs::read_dir(dir.join("in")).unwrap() {
             let path = entry.unwrap().path();
@@ -356,11 +290,7 @@ fn cleanup_blastdb_volumes_matches_frozen_ncbi_oracle() {
         let mut files = String::new();
         for (path, bytes) in &after {
             if before.get(path) != Some(bytes) {
-                files.push_str(&format!(
-                    "{path}\t{}\t{:016x}\n",
-                    bytes.len(),
-                    fnv1a64(bytes)
-                ));
+                files.push_str(&digest_row(path, bytes));
             }
         }
         for path in before.keys().filter(|path| !after.contains_key(*path)) {
@@ -405,8 +335,8 @@ fn cleanup_blastdb_volumes_matches_frozen_ncbi_oracle() {
                 want_files
             );
             differ.push(case.name);
-        } else {
-            let _ = fs::remove_dir_all(&dir);
+            // The directory of a row that differs stays to be looked at.
+            std::mem::forget(dir);
         }
     }
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
@@ -416,9 +346,7 @@ fn cleanup_blastdb_volumes_matches_frozen_ncbi_oracle() {
 // name and version (the Owner 2026-12-10 「Q-VERLINE=A」).
 #[test]
 fn version_prints_ncbis_line_and_losats_version() {
-    let dir = scratch("version");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("cleanup-blastdb-volumes-version");
     let expected = format!(
         "cleanup-blastdb-volumes.py 1.0{}\n",
         losat::wording::VERSION_LINE_SUFFIX
@@ -461,15 +389,12 @@ fn version_prints_ncbis_line_and_losats_version() {
             "{columns}"
         );
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]
 #[test]
 fn broken_symlinks_in_orphan_volume_are_removed() {
-    let dir = scratch("symlinks");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("cleanup-blastdb-volumes-symlinks");
     fs::write(dir.join("db.pal"), b"DBLIST db.00\n").unwrap();
     fs::write(dir.join("db.00.pin"), b"x").unwrap();
     fs::write(dir.join("db.01.pin"), b"x").unwrap();
@@ -495,7 +420,6 @@ fn broken_symlinks_in_orphan_volume_are_removed() {
     assert!(fs::symlink_metadata(dir.join("db.01.psq")).is_err());
     assert!(fs::symlink_metadata(dir.join("db.01.tar.gz.md5")).is_err());
     assert!(dir.join("db.00.pin").exists());
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -504,8 +428,7 @@ fn non_utf8_directory_path_and_volume_sort_match_python() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    let dir = scratch("nonutf8");
-    let _ = fs::remove_dir_all(&dir);
+    let dir = scratch("cleanup-blastdb-volumes-nonutf8");
     let sub = dir.join(OsString::from_vec(b"dir_\xff".to_vec()));
     fs::create_dir_all(&sub).unwrap();
     fs::write(sub.join("mydb.pal"), b"DBLIST mydb.00\n").unwrap();
@@ -531,15 +454,12 @@ fn non_utf8_directory_path_and_volume_sort_match_python() {
     expected.extend_from_slice(b"Will remove extra volume dir_\xff/mydb.\xf0\x9f\x98\x80\n");
     assert_eq!(out.stdout, expected);
     assert!(out.stderr.is_empty());
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn closed_pipe_and_dev_full_match_python_buffering() {
-    let dir_small = scratch("full-small");
-    let _ = fs::remove_dir_all(&dir_small);
-    fs::create_dir_all(&dir_small).unwrap();
+    let dir_small = scratch("cleanup-blastdb-volumes-full-small");
     fs::write(dir_small.join("db.pal"), b"DBLIST db.01\n").unwrap();
     for name in [
         "db.01.pin",
@@ -567,12 +487,9 @@ fn closed_pipe_and_dev_full_match_python_buffering() {
         "Exception ignored on flushing sys.stdout:\nOSError: [Errno 28] No space left on device\n"
     );
     assert_eq!(fs::read_dir(&dir_small).unwrap().count(), 2);
-    let _ = fs::remove_dir_all(&dir_small);
 
     // `-h` and `-version` to `/dev/full` fail on exit flush with exit 120.
-    let dir_hv = scratch("full-hv");
-    let _ = fs::remove_dir_all(&dir_hv);
-    fs::create_dir_all(&dir_hv).unwrap();
+    let dir_hv = scratch("cleanup-blastdb-volumes-full-hv");
     for flag in ["-h", "-version"] {
         let dev_full = fs::OpenOptions::new()
             .write(true)
@@ -590,12 +507,9 @@ fn closed_pipe_and_dev_full_match_python_buffering() {
             "{flag}"
         );
     }
-    let _ = fs::remove_dir_all(&dir_hv);
 
     // Output exceeding 8 KiB stops mid-run at exact 8192-byte flush boundary (410th of 600 files).
-    let dir_large = scratch("full-large");
-    let _ = fs::remove_dir_all(&dir_large);
-    fs::create_dir_all(&dir_large).unwrap();
+    let dir_large = scratch("cleanup-blastdb-volumes-full-large");
     fs::write(dir_large.join("db.pal"), b"DBLIST db.0000\n").unwrap();
     fs::write(dir_large.join("db.0000.pin"), b"").unwrap();
     for v in 1..=200 {
@@ -618,26 +532,24 @@ fn closed_pipe_and_dev_full_match_python_buffering() {
     assert!(!stderr.contains("Exception ignored"));
     // 2 kept (`db.pal`, `db.0000.pin`) + 600 - 410 = 192 remaining files (matches Python 3.13).
     assert_eq!(fs::read_dir(&dir_large).unwrap().count(), 192);
-    let _ = fs::remove_dir_all(&dir_large);
 }
 
 #[cfg(unix)]
 #[test]
 fn removed_cwd_fails_when_config_fallback_runs() {
-    let dir = scratch("removed-cwd");
-    let _ = fs::remove_dir_all(&dir);
+    let dir = scratch("cleanup-blastdb-volumes-removed-cwd");
     let gone = dir.join("gone");
     fs::create_dir_all(&gone).unwrap();
     let bin = env!("CARGO_BIN_EXE_losat");
-    let out = Command::new("/bin/sh")
+    let mut shell = Command::new("/bin/sh");
+    clean(&mut shell);
+    let out = shell
         .arg("-c")
         .arg("cd \"$1\" && rmdir \"$1\" && exec \"$2\" cleanup-blastdb-volumes.py -db missing -dbtype prot")
         .arg("sh")
         .arg(&gone)
         .arg(bin)
         .env("HOME", &dir)
-        .env_remove("BLASTDB")
-        .env_remove("NCBI")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -645,7 +557,6 @@ fn removed_cwd_fails_when_config_fallback_runs() {
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("cannot determine current working directory")
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[cfg(target_os = "linux")]
@@ -653,9 +564,7 @@ fn removed_cwd_fails_when_config_fallback_runs() {
 fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_status() {
     let bin = env!("CARGO_BIN_EXE_losat");
     let make_db = |label: &str, nvol: usize| {
-        let dir = scratch(label);
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let dir = scratch(&format!("cleanup-blastdb-volumes-{label}"));
         let pal_path = dir.join("db.pal");
         fs::write(pal_path, b"DBLIST db.00\n").unwrap();
         for v in 0..nvol {
@@ -676,15 +585,15 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
     //    (10 volumes) and multi-chunk (300 volumes) runs.
     for nvol in [10usize, 300] {
         let dir = make_db(&format!("unlink-order-{nvol}"), nvol);
-        let out = Command::new("/bin/sh")
+        let mut shell = Command::new("/bin/sh");
+        clean(&mut shell);
+        let out = shell
             .arg("-c")
             .arg("\"$1\" cleanup-blastdb-volumes.py -db db -dbtype prot 2>&1 | cat")
             .arg("sh")
             .arg(bin)
             .current_dir(&dir)
             .env("HOME", &dir)
-            .env_remove("BLASTDB")
-            .env_remove("NCBI")
             .output()
             .unwrap();
         let text = String::from_utf8(out.stdout).unwrap();
@@ -697,7 +606,6 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
             !after_err.contains("Removed "),
             "nvol={nvol}: no stdout lines may appear after error: {after_err:?}"
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 
     // 2. Closed pipe across all four sizes (~600 B, ~6 KiB, ~9 KiB, ~18 KiB):
@@ -710,12 +618,10 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
     ] {
         let dir = make_db(&format!("unlink-pipe-{nvol}"), nvol);
         let err_file = fs::File::create(dir.join("err.txt")).unwrap();
-        let status = Command::new(bin)
+        let status = losat()
             .args(["cleanup-blastdb-volumes.py", "-db", "db", "-dbtype", "prot"])
             .current_dir(&dir)
             .env("HOME", &dir)
-            .env_remove("BLASTDB")
-            .env_remove("NCBI")
             .stdin(Stdio::null())
             .stdout(crate::closed_pipe::closed_pipe())
             .stderr(err_file)
@@ -732,7 +638,6 @@ fn unlink_failure_flushes_stdout_before_stderr_and_matches_closed_pipe_exit_stat
             want_exc_ignored,
             "nvol={nvol}, err={err_text:?}"
         );
-        let _ = fs::remove_dir_all(&dir);
     }
 }
 
@@ -742,9 +647,7 @@ fn stderr_escapes_non_utf8_and_non_printable_arguments_like_python() {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
 
-    let dir = scratch("stderr-escape");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("cleanup-blastdb-volumes-stderr-escape");
 
     let out = base_command(&dir, &dir)
         .arg("-db")
@@ -767,8 +670,6 @@ fn stderr_escapes_non_utf8_and_non_printable_arguments_like_python() {
     assert!(String::from_utf8(out2.stderr)
         .unwrap()
         .ends_with("argument -dbtype: invalid choice: '\\udc80' (choose from prot, nucl)\n"));
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Standard error open only for reading, and standard descriptors closed at the start, as NCBI's
@@ -778,9 +679,7 @@ fn stderr_escapes_non_utf8_and_non_printable_arguments_like_python() {
 #[cfg(unix)]
 #[test]
 fn standard_descriptors_read_only_or_closed_match_python() {
-    let dir = scratch("closed-fds");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("cleanup-blastdb-volumes-closed-fds");
     let missing: &[&str] = &["-db", "nodb", "-dbtype", "prot"];
     // Standard error open only for reading: each of its writes fails (`EBADF`), and the failed
     // last flush makes the status 120.
@@ -843,7 +742,6 @@ fn standard_descriptors_read_only_or_closed_match_python() {
         closed("1>&- 2>&-", missing),
         (Some(1), Vec::new(), Vec::new())
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A directory as standard input, standard output or standard error when the program starts:
@@ -852,9 +750,7 @@ fn standard_descriptors_read_only_or_closed_match_python() {
 #[cfg(unix)]
 #[test]
 fn a_standard_descriptor_that_is_a_directory_stops_the_run_before_it_removes_anything() {
-    let dir = scratch("directory-fds");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("cleanup-blastdb-volumes-directory-fds");
     fs::write(dir.join("db.pal"), b"DBLIST db.00\n").unwrap();
     fs::write(dir.join("db.00.pin"), b"x").unwrap();
     fs::write(dir.join("db.01.pin"), b"x").unwrap();
@@ -889,7 +785,6 @@ fn a_standard_descriptor_that_is_a_directory_stops_the_run_before_it_removes_any
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(out.stdout, b"Removed db.01.pin\n");
     assert!(!dir.join("db.01.pin").exists());
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A file size limit (`RLIMIT_FSIZE`, here `prlimit --fsize`) with SIGXFSZ at its default action,
@@ -958,8 +853,7 @@ fn file_size_limit_with_the_default_signal_action_matches_python() {
             files.contains('o'),
             files.contains('e'),
         );
-        let root = scratch(&format!("fsize-{row}"));
-        let _ = fs::remove_dir_all(&root);
+        let root = scratch(&format!("cleanup-blastdb-volumes-fsize-{row}"));
         let dir = root.join("d");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("d.pal"), b"DBLIST d.k\n").unwrap();
@@ -1020,7 +914,6 @@ fn file_size_limit_with_the_default_signal_action_matches_python() {
             );
         }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), left, "{row}");
-        let _ = fs::remove_dir_all(&root);
     }
 }
 

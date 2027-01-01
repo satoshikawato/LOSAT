@@ -41,10 +41,11 @@ use std::process::{Command, Stdio};
 
 use crate::masker_fixtures::{shell_words, take_variables};
 use crate::ncbi_windows_paths::ncbi_paths_on_windows;
+use crate::support::{copy_tree, losat, test_file, TestDir};
 
 /// `tests/blastn_mb_index`.
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blastn_mb_index")
+    test_file("blastn_mb_index")
 }
 
 /// One row of the table.
@@ -202,33 +203,14 @@ fn cases() -> Vec<Case> {
     cases
 }
 
-/// A command of LOSAT with no LOSAT, NCBI or BLAST variable, run in `dir` (the worker log of
-/// the `blastx-worker-probe` feature is kept: its threaded searches write to it).
+/// LOSAT in a cleaned environment, run in `dir`.
 fn command(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI_")
-            || text.starts_with("BLAST")
-        {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = losat();
     command
         .env("NCBI_CONFIG_PATH", dir)
         .current_dir(dir)
         .stdin(Stdio::null());
     command
-}
-
-/// Copies the files of `from` into `to`.
-fn copy_dir(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
-    }
 }
 
 /// The sequence lines of the FASTA file `bytes` (each with its end of line).
@@ -352,13 +334,8 @@ fn without_stack_trace(text: &str) -> String {
 fn rows_that_differ() -> Vec<String> {
     let mut differ = Vec::new();
     for case in cases() {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "blastn-mb-index-{}-{}",
-            case.name,
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        copy_dir(&fixtures().join("in"), &dir);
+        let dir = TestDir::new(&format!("blastn-mb-index-{}", case.name));
+        copy_tree(&fixtures().join("in"), &dir);
         for step in &case.setup {
             setup(step, &dir);
         }
@@ -437,9 +414,7 @@ fn rows_that_differ() -> Vec<String> {
                 same
             }
         };
-        if matches {
-            let _ = fs::remove_dir_all(&dir);
-        } else {
+        if !matches {
             if case.refusal.is_some() {
                 eprintln!(
                     "--- {}: LOSAT status {:?}, stderr {stderr:?}",
@@ -448,6 +423,8 @@ fn rows_that_differ() -> Vec<String> {
                 );
             }
             differ.push(case.name.clone());
+            // The directory of a row that differs stays to be looked at.
+            std::mem::forget(dir);
         }
     }
     differ

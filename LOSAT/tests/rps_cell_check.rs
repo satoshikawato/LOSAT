@@ -6,11 +6,9 @@
 //! queries are a serpin, which has the word GLP, and a kinase, which has it in no frame.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod reach_support;
-mod temp_support;
-use temp_support::{empty_home, unique_dir, worker_log_if_unset, TempPath};
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, losat, scratch, test_file, Reach, Run, TempPath};
 
 const PROGRAMS: [&str; 3] = ["rpsblast", "rpstblastn", "deltablast"];
 const SERPIN: &str = "q_serpin.faa";
@@ -19,12 +17,8 @@ const KINASE: &str = "q_pk.faa";
 const CELLS: usize = 40;
 const OVERFLOW: usize = CELLS + ((1 << 15) + 1) * 16;
 
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
-
 fn delta(file: &str) -> PathBuf {
-    root().join("tests/db_search/delta").join(file)
+    test_file("db_search/delta").join(file)
 }
 
 /// The place in the file of the cell of a word of NCBIstdaa letters.
@@ -42,7 +36,7 @@ fn write_int4(bytes: &mut [u8], at: usize, value: i32) {
 
 /// A copy of `deltatest` whose `.loo` file `edit` changed, in a directory of its own.
 fn database(name: &str, edit: impl FnOnce(&mut Vec<u8>)) -> (TempPath, PathBuf) {
-    let dir = unique_dir(&format!("rps_cell_check_{name}"));
+    let dir = scratch(&format!("rps_cell_check_{name}"));
     for extension in [
         "aux", "freq", "obsr", "phr", "pin", "psd", "psi", "psq", "rps", "wcounts",
     ] {
@@ -95,22 +89,13 @@ fn queries(program: &str, files: &[&str]) -> String {
     text
 }
 
-struct Run {
-    status: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
 fn run(program: &str, db: &Path, files: &[&str], args: &[&str], env: &[(&str, &str)]) -> Run {
     let query = db.with_file_name("query.fa");
     std::fs::write(&query, queries(program, files)).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    empty_home(&mut command, root());
-    let _log = worker_log_if_unset(&mut command, "rps_cell_check");
+    let mut command = losat();
+    empty_home(&mut command, crate_dir());
     command
-        .current_dir(root())
-        .env_remove("BLASTDB")
-        .env_remove("BATCH_SIZE")
+        .current_dir(crate_dir())
         .envs(env.iter().copied())
         .arg(program)
         .arg("-query")
@@ -124,15 +109,14 @@ fn run(program: &str, db: &Path, files: &[&str], args: &[&str], env: &[(&str, &s
         command.arg("-db").arg(db);
     }
     let output = command.args(args).output().expect("runs losat");
-    Run {
-        status: output.status.code(),
-        stdout: String::from_utf8(output.stdout).unwrap(),
-        stderr: String::from_utf8(output.stderr).unwrap(),
-    }
+    // The reports and the messages are UTF-8.
+    std::str::from_utf8(&output.stdout).expect("a UTF-8 report");
+    std::str::from_utf8(&output.stderr).expect("UTF-8 messages");
+    output.into()
 }
 
 fn assert_refused(run: &Run, program: &str, word: usize, case: &str) {
-    assert_eq!(run.status, Some(1), "{case}: {}", run.stderr);
+    assert_eq!(run.code, Some(1), "{case}: {}", run.stderr);
     let refusal = format!(
         "a profile database whose .loo word {word} names a position outside the profiles' rows is not supported by LOSAT's {}",
         program.to_uppercase()
@@ -180,8 +164,8 @@ fn a_bad_cell_is_refused_where_a_query_has_its_word() {
             let args = ["-num_threads", threads, "-outfmt", "7 qseqid sseqid evalue"];
             let expected = [KINASE, SERPIN].map(|file| {
                 let run = run(program, &plain, &[file], &args, &[]);
-                assert_eq!(run.status, Some(0), "{}", run.stderr);
-                run.stdout
+                assert_eq!(run.code, Some(0), "{}", run.stderr);
+                run.text()
             });
             for (glp, _dir, db) in &bad {
                 let case = format!("{program} {threads} threads {}", db.display());
@@ -189,15 +173,15 @@ fn a_bad_cell_is_refused_where_a_query_has_its_word() {
                 let as_plain =
                     |text: &str| text.replace(db.to_str().unwrap(), plain.to_str().unwrap());
                 let kinase = run(program, db, &[KINASE], &args, &[]);
-                assert_eq!(kinase.status, Some(0), "{case}: {}", kinase.stderr);
-                assert_eq!(as_plain(&kinase.stdout), expected[0], "{case}");
+                assert_eq!(kinase.code, Some(0), "{case}: {}", kinase.stderr);
+                assert_eq!(as_plain(&kinase.text()), expected[0], "{case}");
                 let serpin = run(program, db, &[SERPIN], &args, &[]);
                 if *glp {
                     assert_refused(&serpin, program, GLP_INDEX, &case);
-                    assert_eq!(serpin.stdout, "", "{case}");
+                    assert_eq!(serpin.text(), "", "{case}");
                 } else {
-                    assert_eq!(serpin.status, Some(0), "{case}: {}", serpin.stderr);
-                    assert_eq!(as_plain(&serpin.stdout), expected[1], "{case}");
+                    assert_eq!(serpin.code, Some(0), "{case}: {}", serpin.stderr);
+                    assert_eq!(as_plain(&serpin.text()), expected[1], "{case}");
                 }
             }
         }
@@ -215,13 +199,14 @@ fn the_batches_before_the_bad_cell_are_reported() {
             let case = format!("{program} {threads} threads");
             let args = ["-num_threads", threads, "-outfmt", "7 qseqid sseqid evalue"];
             let first = run(program, &db, &[KINASE], &args, &single);
-            assert_eq!(first.status, Some(0), "{case}: {}", first.stderr);
+            assert_eq!(first.code, Some(0), "{case}: {}", first.stderr);
             // (The last line counts the queries of the run.)
-            let (first, _) = first.stdout.rsplit_once("# BLAST processed").unwrap();
+            let first = first.text();
+            let (first, _) = first.rsplit_once("# BLAST processed").unwrap();
             assert!(!first.is_empty(), "{case}");
             let refused = run(program, &db, &[KINASE, SERPIN, KINASE], &args, &single);
             assert_refused(&refused, program, GLP_INDEX, &case);
-            assert_eq!(refused.stdout, first, "{case}");
+            assert_eq!(refused.text(), first, "{case}");
         }
     }
 }
@@ -249,21 +234,21 @@ fn a_batch_refused_in_a_later_block_writes_what_the_search_of_all_queries_writes
                 let (blocks, all) = (arm(letters), arm("0"));
                 assert_refused(&all, "rpsblast", GLP_INDEX, &case);
                 assert!(!all.stdout.is_empty(), "{case}: the reports before");
-                assert_eq!(blocks.status, all.status, "{case}");
+                assert_eq!(blocks.code, all.code, "{case}");
                 assert_eq!(blocks.stderr, all.stderr, "{case}");
                 assert!(blocks.stdout == all.stdout, "{case}: the reports");
             }
         }
         // A run that fails writes no reach file: on the database as it was, the same queries are
         // searched in these blocks.
-        let reach = reach_support::Reach::new("rps_cell_check");
+        let reach = Reach::new("rps_cell_check");
         let vars = [
             ("BATCH_SIZE", "10"),
             ("LOSAT_X_BPQBLOCK", letters),
             reach.var(),
         ];
         let plain = run("rpsblast", &plain, &files, &["-outfmt", "7"], &vars);
-        assert_eq!(plain.status, Some(0), "{}", plain.stderr);
+        assert_eq!(plain.code, Some(0), "{}", plain.stderr);
         assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, false), "{letters}");
     }
 }
@@ -278,13 +263,13 @@ fn a_cut_table_is_refused_whatever_the_queries() {
     });
     for program in PROGRAMS {
         let run = run(program, &db, &[KINASE], &["-outfmt", "6"], &[]);
-        assert_eq!(run.status, Some(1), "{program}: {}", run.stderr);
+        assert_eq!(run.code, Some(1), "{program}: {}", run.stderr);
         assert!(
             run.stderr
                 .contains("names a position outside the profiles' rows"),
             "{program}: {}",
             run.stderr
         );
-        assert_eq!(run.stdout, "", "{program}");
+        assert_eq!(run.text(), "", "{program}");
     }
 }

@@ -21,55 +21,24 @@
 //! there; README.md of that fixture directory), compared in LOSAT's words (outfmt 0's version
 //! line).
 //!
-//! The run writes about 15 MB into a temporary directory, removed when the test ends (also when
-//! an assert fails), and searches the query three times.
+//! The run writes about 15 MB into a temporary directory, which stays when it fails, and searches
+//! the query three times.
 
 use std::fmt::Write as _;
-use std::io::Read as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `blastn_db_search.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// xorshift64*: the query's bases, codons and inserted residues, the same on every host.
-struct Prng(u64);
+use crate::support::nucl::Prng;
+use crate::support::rps::{
+    below, inflate_database, AMINO_ACIDS, BASES, CODE, RPS_MINI as PROFILES,
+};
+use crate::support::{fixture, losat, LosatCommand, RunDir};
 
 /// The PRNG's seed (see the module's text).
 const SEED: u64 = 2;
 
-impl Prng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() >> 33) as usize % n
-    }
-}
-
 /// The query's length: every frame has more than 5,000,000 residues (two chunks, the second from
 /// residue 4,999,900).
 const LENGTH: usize = 15_003_000;
-
-/// The sequences of the three profiles of `rps_mini` (CDD:101, CDD:102, CDD:103).
-const PROFILES: [&str; 3] = [
-    "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD",
-    "IFNVSVKKVSQGGDKRRGAAAIYISDWHLDVKDFIDCRKNAGNEDLRTRDLFPAIWVSDLFMERVKAGKNWSLMCPHECPGLSDVHGEEFKALYEKYEAEGKGKEVVKARALFDQINSARIETGTPYVCFKDTINRKSNQENVGIIKSSNLCTEIVQYSDSEETAVCNLASIAVNKFVKY",
-    "HRQIMQLRDRLVLEKMKNKTTDSLLLLDVIDECNQIVLSEYRPIDIAVASWKNSNSNRQTPITRIEESLGLRFIENLDAEKTNNKTWCTNTSPNMNVTAAGMDYFPEIVCDINMQFAAKVNDDMHIAPASLEYMLQVLPIMLIDRPYIGAHITAGKCRTLEDILSELEKDFSVEKDEEIIRTHWTFKGQK",
-];
 
 /// The copies: frame, first residue in the frame, profile, and the residues inserted (positive)
 /// or deleted (negative) after the profile's residue `at`. The gaps of the first two fall in the
@@ -82,11 +51,6 @@ const COPIES: [(i8, usize, usize, i32, usize); 3] = [
     // Far from the edge.
     (1, 1_000_000, 1, 0, 0),
 ];
-
-/// The standard genetic code in NCBI's order (`TCAG` for each base of the codon).
-const CODE: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
-const BASES: &[u8; 4] = b"TCAG";
-const AMINO_ACIDS: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
 
 fn complement(base: u8) -> u8 {
     match base {
@@ -113,12 +77,12 @@ fn translate(bases: &[u8]) -> Vec<u8> {
 /// codons drawn by the PRNG.
 fn write_query(dir: &Path) {
     let mut prng = Prng(SEED);
-    let mut query: Vec<u8> = (0..LENGTH).map(|_| BASES[prng.below(4)]).collect();
+    let mut query: Vec<u8> = (0..LENGTH).map(|_| BASES[below(&mut prng, 4)]).collect();
     let mut placed: Vec<(usize, usize)> = Vec::new();
     for &(frame, residue, profile, gap, at) in &COPIES {
         let profile = PROFILES[profile].as_bytes();
         let residues: Vec<u8> = if gap > 0 {
-            let inserted = (0..gap).map(|_| AMINO_ACIDS[prng.below(AMINO_ACIDS.len())]);
+            let inserted = (0..gap).map(|_| AMINO_ACIDS[below(&mut prng, AMINO_ACIDS.len())]);
             profile[..at]
                 .iter()
                 .copied()
@@ -136,7 +100,7 @@ fn write_query(dir: &Path) {
         let mut bases = Vec::with_capacity(3 * residues.len());
         for &residue in &residues {
             let codons: Vec<usize> = (0..64).filter(|&i| CODE[i] == residue).collect();
-            let codon = codons[prng.below(codons.len())];
+            let codon = codons[below(&mut prng, codons.len())];
             bases.extend([codon / 16, codon / 4 % 4, codon % 4].map(|base| BASES[base]));
         }
         let shift = usize::from(frame.unsigned_abs()) - 1 + 3 * residue;
@@ -173,70 +137,20 @@ fn write_query(dir: &Path) {
     std::fs::write(dir.join("lq.fna"), fasta).unwrap();
 }
 
-/// The profile database `rps_mini`, inflated into `dir` (the `.gz` files of
-/// `tests/db_search/rps`, as `tests/db_search_fixtures.py` inflates them).
-fn inflate_rps_mini(dir: &Path) -> PathBuf {
-    let rps = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/rps");
-    for entry in std::fs::read_dir(&rps).expect("read tests/db_search/rps") {
-        let file = entry.unwrap().file_name().into_string().unwrap();
-        if let Some(plain) = file
-            .strip_prefix("rps_mini.")
-            .and_then(|rest| rest.strip_suffix(".gz"))
-        {
-            let mut bytes = Vec::new();
-            flate2::read::GzDecoder::new(std::fs::File::open(rps.join(&file)).unwrap())
-                .read_to_end(&mut bytes)
-                .unwrap();
-            std::fs::write(dir.join(format!("rps_mini.{plain}")), bytes).unwrap();
-        }
-    }
-    dir.join("rps_mini")
-}
-
 /// The frozen NCBI rows of an output format in LOSAT's words (`losat::wording::losat_output_bytes`,
 /// AGENTS.md rule 3: outfmt 0's version line names LOSAT).
 fn expected(outfmt: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/rpstblastn_long")
-        .join(format!("lq.{outfmt}.out"));
+    let path = fixture("rpstblastn_long").join(format!("lq.{outfmt}.out"));
     let frozen = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     losat::wording::losat_output_bytes(&frozen).into_owned()
 }
 
-/// The run's directory, removed when the test ends, also when an assert fails, unless
-/// `RPSTBLASTN_LONG_DIR` names it (kept), as in `blastn_db_hard_long.rs`.
-struct RunDir {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl Drop for RunDir {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
 #[test]
 fn frames_above_max_dbseq_len_are_searched_in_ncbi_chunks() {
-    let run_dir = match std::env::var_os("RPSTBLASTN_LONG_DIR") {
-        Some(dir) => RunDir {
-            path: PathBuf::from(dir),
-            keep: true,
-        },
-        None => RunDir {
-            path: std::env::temp_dir().join(format!(
-                "losat-rpstblastn-long-query-{}",
-                std::process::id()
-            )),
-            keep: false,
-        },
-    };
-    let dir = &run_dir.path;
-    std::fs::create_dir_all(dir).unwrap();
+    let run_dir = RunDir::new("RPSTBLASTN_LONG_DIR", "losat-rpstblastn-long-query");
+    let dir: &Path = &run_dir;
     write_query(dir);
-    let db = inflate_rps_mini(dir);
+    let db = inflate_database("rps_mini", dir);
     let mut failed = Vec::new();
     for (outfmt, threads) in [("6", 1), ("6", 4), ("0", 1)] {
         let output = losat()
@@ -246,13 +160,7 @@ fn frames_above_max_dbseq_len_are_searched_in_ncbi_chunks() {
             .arg("-db")
             .arg(&db)
             .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
-            .output()
-            .expect("run losat rpstblastn");
-        assert!(
-            output.status.success() && output.stderr.is_empty(),
-            "-outfmt {outfmt} at {threads} threads: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .silent();
         if output.stdout != expected(outfmt) {
             let mut text = format!("-outfmt {outfmt} at {threads} threads");
             if outfmt == "6" {

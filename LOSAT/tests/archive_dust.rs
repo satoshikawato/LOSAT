@@ -32,11 +32,10 @@
 //! masks the reports made again) and that `=0` did not (no line).
 
 use std::ops::Range;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::worker_log_if_unset;
+use crate::support::nucl::random_bases;
+use crate::support::{argument, losat, scratch, test_file, write_fasta, LosatCommand, Run};
 
 const OFF: (&str, &str) = ("LOSAT_X_ARCHDUST", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
@@ -45,36 +44,6 @@ const RUN_WIDE: (&str, &str) = ("LOSAT_X_RPTSTREAM", "0");
 
 /// Variables of a run (name, value).
 type Env = [(&'static str, &'static str)];
-
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-/// A FASTA file of `records` (title, letters) at `path`.
-fn write_fasta(path: &Path, records: &[(&str, Vec<u8>)]) {
-    let mut text = Vec::new();
-    for (title, letters) in records {
-        text.extend_from_slice(format!(">{title}\n").as_bytes());
-        for line in letters.chunks(60) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(path, text).expect("write FASTA");
-}
-
-/// Letters of A, C, G and T from a fixed sequence (xorshift), `length` of them.
-fn letters(seed: u64, length: usize) -> Vec<u8> {
-    let mut state = seed;
-    (0..length)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            b"ACGT"[(state % 4) as usize]
-        })
-        .collect()
-}
 
 fn repeat(unit: &[u8], length: usize) -> Vec<u8> {
     unit.iter().copied().cycle().take(length).collect()
@@ -87,58 +56,31 @@ fn lower(mut letters: Vec<u8>, ranges: &[Range<usize>]) -> Vec<u8> {
     letters
 }
 
-#[derive(PartialEq)]
-struct Run {
-    status: Option<i32>,
-    archive: Vec<u8>,
-    stderr: Vec<u8>,
-}
-
-/// One `blastn -outfmt 11` run with `args`, whose only `LOSAT_*`, `BATCH_SIZE`, `CHUNK_SIZE` and
-/// `OVERLAP_CHUNK_SIZE` variables are `env`. `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with
-/// the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name
-/// as soon as a search has more than one thread, and it selects nothing (it is set to a file of
-/// this run when the environment has none). With `out`, the archive is that file's bytes (standard
-/// output must then be empty).
+/// One `blastn -outfmt 11` run with `args` and the variables `env`. With `out`, the run's
+/// `stdout` is that file's bytes (standard output must then be empty).
 fn blastn(args: &[&str], env: &[(&str, &str)], out: Option<&Path>) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let _log = worker_log_if_unset(&mut command, "archive_dust_worker");
+    let mut command = losat();
     command
         .arg("blastn")
         .args(args)
         .args(["-outfmt", "11"])
-        .envs(env.iter().copied());
+        .vars(env);
     if let Some(out) = out {
         let _ = std::fs::remove_file(out);
         command.arg("-out").arg(out);
     }
-    let output = command.output().expect("run LOSAT");
-    let archive = match out {
-        Some(out) => {
-            assert!(output.stdout.is_empty(), "{args:?}: output beside -out");
-            std::fs::read(out).unwrap_or_default()
-        }
-        None => output.stdout,
-    };
-    Run {
-        status: output.status.code(),
-        archive,
-        stderr: output.stderr,
+    let mut run = command.run();
+    if let Some(out) = out {
+        assert!(run.stdout.is_empty(), "{args:?}: output beside -out");
+        run.stdout = std::fs::read(out).unwrap_or_default();
     }
+    run
 }
 
 /// The counts of the `[X_STATS] ARCHDUST queries=N again=M` line of `stderr`; `None` when it has
 /// none.
-fn archdust_counts(stderr: &[u8]) -> Option<(u64, u64)> {
-    String::from_utf8_lossy(stderr).lines().find_map(|line| {
+fn archdust_counts(stderr: &str) -> Option<(u64, u64)> {
+    stderr.lines().find_map(|line| {
         let counts = line.strip_prefix("[X_STATS] ARCHDUST queries=")?;
         let (queries, again) = counts.split_once(" again=")?;
         Some((queries.parse().ok()?, again.parse().ok()?))
@@ -147,11 +89,10 @@ fn archdust_counts(stderr: &[u8]) -> Option<(u64, u64)> {
 
 #[test]
 fn the_archive_does_not_depend_on_the_switch() {
-    let temp = temp_support::unique_dir("losat-archdust");
-    let dir = temp.path();
+    let dir = scratch("losat-archdust");
     // The repeat of `-filtering_db`'s `rep`: the first 150 letters of `fdb_q.fna`
     // (`blastdbcheck_fixtures.rs`, `nonasc_filtering_db_repeat_search_runs_one_thread`).
-    let fdb = engine().join("tests/fixtures/blastdbcheck/nonasc_xprog");
+    let fdb = test_file("fixtures/blastdbcheck/nonasc_xprog");
     let fdb_query = std::fs::read(fdb.join("fdb_q.fna")).expect("read fdb_q.fna");
     let in_repeat: Vec<u8> = fdb_query
         .split(|&byte| byte == b'\n')
@@ -164,38 +105,43 @@ fn the_archive_does_not_depend_on_the_switch() {
     let queries: Vec<(&str, Vec<u8>)> = vec![
         (
             "dust",
-            [letters(1, 60), repeat(b"CA", 80), letters(2, 60)].concat(),
+            [random_bases(1, 60), repeat(b"CA", 80), random_bases(2, 60)].concat(),
         ),
         (
             "lower",
             lower(
-                [letters(3, 50), repeat(b"A", 70), letters(4, 50)].concat(),
+                [random_bases(3, 50), repeat(b"A", 70), random_bases(4, 50)].concat(),
                 &[60..90],
             ),
         ),
         (
             "gat",
             lower(
-                [letters(5, 40), repeat(b"GAT", 90), letters(6, 40)].concat(),
+                [random_bases(5, 40), repeat(b"GAT", 90), random_bases(6, 40)].concat(),
                 &[0..20, 120..170],
             ),
         ),
-        ("plain", lower(letters(7, 200), &[10..40])),
+        ("plain", lower(random_bases(7, 200), &[10..40])),
         (
             "ambiguous",
             [
-                letters(8, 30),
+                random_bases(8, 30),
                 b"NNNNRYKM".to_vec(),
                 repeat(b"AC", 60),
-                letters(9, 80),
+                random_bases(9, 80),
             ]
             .concat(),
         ),
-        ("all_lower", letters(10, 160).to_ascii_lowercase()),
+        ("all_lower", random_bases(10, 160).to_ascii_lowercase()),
         (
             "repeat",
             lower(
-                [letters(11, 20), in_repeat.clone(), letters(12, 50)].concat(),
+                [
+                    random_bases(11, 20),
+                    in_repeat.clone(),
+                    random_bases(12, 50),
+                ]
+                .concat(),
                 &[0..10, 150..190],
             ),
         ),
@@ -206,19 +152,19 @@ fn the_archive_does_not_depend_on_the_switch() {
     short.push(("short", b"ACGTNacg".to_vec()));
     let big = lower(
         [
-            letters(13, 3000),
+            random_bases(13, 3000),
             repeat(b"CA", 400),
-            letters(14, 3000),
+            random_bases(14, 3000),
             repeat(b"A", 300),
-            letters(15, 3000),
-            letters(16, 5000),
+            random_bases(15, 3000),
+            random_bases(16, 5000),
         ]
         .concat(),
         &[100..900, 6500..7000],
     );
     // `-parse_deflines` with a repeated id (dev's RG-KB 7d shape, wux3a dust/in/mk_d2.py
     // `pdl_rep`): `q1` twice, the second with other letters and other lower case.
-    let s2 = letters(13, 3000);
+    let s2 = random_bases(13, 3000);
     let repeated = vec![
         ("q0 first", lower(s2[500..650].to_vec(), &[20..50])),
         (
@@ -228,7 +174,7 @@ fn the_archive_does_not_depend_on_the_switch() {
                 &[50..80, 320..340],
             ),
         ),
-        ("q1 b", lower(letters(14, 100), &[10..40])),
+        ("q1 b", lower(random_bases(14, 100), &[10..40])),
         (
             "q2 last",
             lower(
@@ -248,7 +194,9 @@ fn the_archive_does_not_depend_on_the_switch() {
         (
             "s1",
             [
-                (1..=12).map(|seed| letters(seed, 50)).collect::<Vec<_>>(),
+                (1..=12)
+                    .map(|seed| random_bases(seed, 50))
+                    .collect::<Vec<_>>(),
                 vec![in_repeat],
             ]
             .concat()
@@ -256,7 +204,12 @@ fn the_archive_does_not_depend_on_the_switch() {
         ),
         (
             "s2",
-            [letters(13, 3000), letters(14, 3000), letters(15, 3000)].concat(),
+            [
+                random_bases(13, 3000),
+                random_bases(14, 3000),
+                random_bases(15, 3000),
+            ]
+            .concat(),
         ),
     ];
     let (query, short_query, long_query, repeated_query, subject) = (
@@ -266,19 +219,21 @@ fn the_archive_does_not_depend_on_the_switch() {
         dir.join("qrep.fa"),
         dir.join("s.fa"),
     );
-    write_fasta(&query, &queries);
-    write_fasta(&short_query, &short);
-    write_fasta(&long_query, &long);
-    write_fasta(&repeated_query, &repeated);
-    write_fasta(&subject, &subjects);
+    write_fasta(query.clone(), &queries, 60);
+    write_fasta(short_query.clone(), &short, 60);
+    write_fasta(long_query.clone(), &long, 60);
+    write_fasta(repeated_query.clone(), &repeated, 60);
+    write_fasta(subject.clone(), &subjects, 60);
+    let [query, short_query, long_query, repeated_query, subject] =
+        [query, short_query, long_query, repeated_query, subject].map(|path| argument(&path));
     let (query, short_query, long_query, repeated_query, subject) = (
-        query.to_str().unwrap(),
-        short_query.to_str().unwrap(),
-        long_query.to_str().unwrap(),
-        repeated_query.to_str().unwrap(),
-        subject.to_str().unwrap(),
+        query.as_str(),
+        short_query.as_str(),
+        long_query.as_str(),
+        repeated_query.as_str(),
+        subject.as_str(),
     );
-    let window_masker = engine().join("tests/winmask/counts/mg1655_u9.obinary");
+    let window_masker = test_file("winmask/counts/mg1655_u9.obinary");
     let window_masker = window_masker.to_str().unwrap();
     let repeats = fdb.join("fdb/rep");
     let repeats = repeats.to_str().unwrap();
@@ -380,13 +335,8 @@ fn the_archive_does_not_depend_on_the_switch() {
                 "{label} (-out: {}, LOSAT_X_RPTSTREAM=0: {run_wide})",
                 sink.is_some()
             );
-            assert_eq!(
-                on.status,
-                Some(0),
-                "{what}: {}",
-                String::from_utf8_lossy(&on.stderr)
-            );
-            let archive = String::from_utf8_lossy(&on.archive);
+            assert_eq!(on.code, Some(0), "{what}: {}", on.stderr);
+            let archive = on.text();
             assert!(archive.contains("LCaseMask"), "{what}: no masks");
             assert!(on == off, "{what}: the archive differs from =0's");
             if cfg!(feature = "xstats") {

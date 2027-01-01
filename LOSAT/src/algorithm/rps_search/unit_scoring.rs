@@ -6,8 +6,6 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
 
-use std::ops::Range;
-
 use anyhow::Result;
 
 use crate::algorithm::pssm_search::in_pssm::query_ungapped_block;
@@ -65,18 +63,16 @@ pub(crate) struct QueryBlocks {
 }
 
 impl QueryBlocks {
-    /// `queries` with the block of their batches (`batches`, ranges of queries).
-    pub(crate) fn new(queries: Vec<Option<KarlinParams>>, batches: &[Range<usize>]) -> Self {
-        let mut first_valid = vec![KarlinParams::default(); queries.len()];
-        for batch in batches {
-            if let Some(&block) = queries[batch.clone()].iter().flatten().next() {
-                first_valid[batch.clone()].fill(block);
-            }
+    /// `queries` with the block of their batches, which `batch_firsts` names by the first query of
+    /// each query's batch.
+    pub(crate) fn new(queries: Vec<Option<KarlinParams>>, batch_firsts: &[usize]) -> Self {
+        let mut batches = Vec::with_capacity(queries.len());
+        for same in batch_firsts.chunk_by(|a, b| a == b) {
+            let blocks = &queries[batches.len()..][..same.len()];
+            let first_valid = blocks.iter().flatten().next().copied().unwrap_or_default();
+            batches.resize(batches.len() + same.len(), first_valid);
         }
-        Self {
-            queries,
-            batches: first_valid,
-        }
+        Self { queries, batches }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2778-2786
@@ -85,7 +81,7 @@ impl QueryBlocks {
     pub(crate) fn of_matrix<'a>(
         matrix: ScoringMatrix,
         letters: impl Iterator<Item = Option<&'a [u8]>>,
-        batches: &[Range<usize>],
+        batch_firsts: &[usize],
     ) -> Self {
         let block = |letters: Option<&[u8]>| {
             let block = query_ungapped_block(matrix, letters?)?;
@@ -96,7 +92,7 @@ impl QueryBlocks {
                 ..KarlinParams::default()
             })
         };
-        Self::new(letters.map(block).collect(), batches)
+        Self::new(letters.map(block).collect(), batch_firsts)
     }
 }
 

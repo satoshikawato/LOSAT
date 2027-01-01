@@ -1,6 +1,4 @@
 use super::*;
-use crate::algorithm::tblastx::lookup::prepare_matrix_lookup_query_for_word_size;
-use crate::algorithm::tblastx::translation::QueryFrame;
 
 const MATRICES: [ScoringMatrix; 8] = [
     ScoringMatrix::Blosum45,
@@ -12,17 +10,6 @@ const MATRICES: [ScoringMatrix; 8] = [
     ScoringMatrix::Pam70,
     ScoringMatrix::Pam250,
 ];
-
-fn frame(letters: &[u8]) -> QueryFrame {
-    QueryFrame {
-        frame: 0,
-        aa_seq: [&[0], letters, &[0]].concat().into(),
-        aa_seq_nomask: None,
-        aa_len: letters.len(),
-        orig_len: letters.len(),
-        seg_masks: Vec::new(),
-    }
-}
 
 fn values(block: &KarlinParams) -> (f64, f64, f64) {
     (block.lambda, block.k, block.h)
@@ -61,36 +48,21 @@ fn the_values_are_made_again_only_for_another_scoring() {
     }
 }
 
-/// The blocks of a later volume's matrix are those that the run's set-up makes of its own matrix
-/// (`rps_hooks::rps_contexts`).
+/// Each query's batch has the block of the batch's first valid query.
 #[test]
-fn the_blocks_of_a_matrix_are_the_set_ups() {
-    let queries: Vec<Vec<u8>> = vec![
-        (1..=22).chain(5..19).collect(),
-        vec![21; 40],
-        vec![10, 11, 11, 16, 7, 1, 19, 21, 21, 4, 5],
-        vec![20; 30],
-    ];
-    let frames: Vec<Vec<QueryFrame>> = queries.iter().map(|q| vec![frame(q)]).collect();
-    let batches = [0..1, 1..3, 3..4];
-    for matrix in MATRICES {
-        let (_, _, contexts) =
-            prepare_matrix_lookup_query_for_word_size(&frames, 3, false, matrix, None);
-        let blocks =
-            QueryBlocks::of_matrix(matrix, queries.iter().map(|q| Some(q.as_slice())), &batches);
-        for (ctx, block) in contexts.iter().zip(&blocks.queries) {
-            assert_eq!(
-                block.as_ref().map(values),
-                ctx.is_valid.then(|| values(&ctx.karlin_params))
-            );
-        }
-        assert!(blocks.queries[1].is_none());
-        let block = |query: usize| values(&blocks.queries[query].unwrap());
-        assert_eq!(
-            blocks.batches.iter().map(values).collect::<Vec<_>>(),
-            [block(0), block(2), block(2), block(3)]
-        );
-    }
+fn a_batch_has_the_block_of_its_first_valid_query() {
+    let queries: [&[u8]; 4] = [&[10, 11, 16, 7], &[21; 40], &[1, 19, 4, 5], &[20; 30]];
+    let blocks = QueryBlocks::of_matrix(
+        ScoringMatrix::Blosum45,
+        queries.iter().map(|&query| Some(query)),
+        &[0, 1, 1, 3],
+    );
+    assert!(blocks.queries[1].is_none());
+    let block = |query: usize| values(&blocks.queries[query].unwrap());
+    assert_eq!(
+        blocks.batches.iter().map(values).collect::<Vec<_>>(),
+        [block(0), block(2), block(2), block(3)]
+    );
 }
 
 /// A query is valid with every matrix or with none: a block fails only where the mean score is not

@@ -412,6 +412,11 @@ pub(super) fn rps_search(
     } = RpsVolumeSet::with_order(db, units.order().to_vec());
     let cbs = cbs_mode(args);
     let searchsp = args.searchsp.unwrap_or(0);
+    // The first query of each query's batch.
+    let mut batch_firsts = vec![0usize; run.contexts.len()];
+    for batch in &run.batches {
+        batch_firsts[batch.clone()].fill(batch.start);
+    }
     // The scoring of the unit being searched and the queries' blocks with its matrix: the run's
     // set-up made the first unit's (`take_scoring`).
     let mut scoring = UnitScoring::of(args.scoring, cbs > 0)?;
@@ -419,7 +424,7 @@ pub(super) fn rps_search(
         (run.contexts.iter())
             .map(|ctx| (ctx.is_valid && ctx.aa_len > 0).then_some(ctx.karlin_params))
             .collect(),
-        &run.batches,
+        &batch_firsts,
     );
     // Each query's effective search space in the unit being searched, with the scoring and the
     // effective lengths of the unit it was computed for (`RpsUnits::eff_lengths`): the set-up's are
@@ -444,13 +449,6 @@ pub(super) fn rps_search(
     let x_drops = rps.x_drop_bits();
     // The reports' identities (`RpsSearchRun::recount_identities`).
     let recount_identities = run.recount_identities;
-    // The length of the first query of each query's batch (`-qcov_hsp_perc`).
-    let mut first_query_length = vec![0usize; run.contexts.len()];
-    for batch in &run.batches {
-        if let Some(first) = run.contexts.get(batch.start) {
-            first_query_length[batch.clone()].fill(first.aa_len);
-        }
-    }
     let mut gapped_k = Vec::new();
     let mut moved_lengths = Vec::new();
     // The volumes' set-up kept from search to search of the database (`RpsRunState`); worker
@@ -505,7 +503,7 @@ pub(super) fn rps_search(
                 run.contexts.iter().map(|ctx| {
                     (ctx.is_valid && ctx.aa_len > 0).then(|| &ctx.aa_seq[1..ctx.aa_seq.len() - 1])
                 }),
-                &run.batches,
+                &batch_firsts,
             );
         }
         // The unit's Gumbel block (none with `-searchsp`, at any value, or `OLD_FSC`), from its
@@ -595,7 +593,7 @@ pub(super) fn rps_search(
             queries: run
                 .contexts
                 .iter()
-                .zip(&first_query_length)
+                .zip(&batch_firsts)
                 .zip(&masked)
                 .zip(blocks.queries.iter().zip(&blocks.batches))
                 .zip(search_spaces)
@@ -607,7 +605,7 @@ pub(super) fn rps_search(
                             aa_seq: masked.as_deref().unwrap_or(&ctx.aa_seq),
                             valid: block.is_some(),
                             kbp_std: block.unwrap_or_default(),
-                            first_query_length: first,
+                            first_query_length: run.contexts[first].aa_len,
                             // The letters as read where the searched ones are masked: before
                             // SEG and the lower-case masks (`aa_seq_nomask`), else before the
                             // 26-column mask. The tabular report with a field list counts its

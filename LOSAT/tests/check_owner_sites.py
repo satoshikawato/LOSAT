@@ -706,7 +706,7 @@ NEGATED_RE = re.compile(r"!\s*(?:[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\s*\))?\s*\.\s*)*
 XDIAG_RE = re.compile(r"\bxdiag\s*::")
 CONTROL_RE = re.compile(r"\b(?:if|while)\b")
 LOSAT_LITERAL_RE = re.compile(r'(?:[bc]?r#*)?"LOSAT_')
-# "[X_REACH] ...": a debug tag. Not "[11] database disk image is malformed" (an SQLite code the
+# "[X_REACH] ...": a debug tag. Not "[266] disk I/O error" (an SQLite code the
 # user reads, seqdb/tax_sqlite.rs), so the tag starts with a letter.
 TAG_LITERAL_RE = re.compile(r'(?:[bc]?r#*)?"\[[A-Z][A-Z0-9_]*\]')
 TAG_MACROS = frozenset({"eprintln", "eprint", "format", "println", "print", "diag_line"})

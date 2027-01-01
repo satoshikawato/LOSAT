@@ -7899,13 +7899,13 @@ Scheduling (each value computed by one thread with the original function; order 
   for words of 2 and 4 letters, as it had for 3; `=0` has them too, and so have blastp (`blastp-short` by default),
   blastx and tblastn at those word sizes: one protein against the fly genome, tblastn `-word_size 4`, takes ×0.95 of
   dev's time on Neoverse N2, ×0.82 on V3, ×0.95 on AMD EPYC 9V74, ×0.98 to 0.99 on Intel Xeon 8573C and ×1.00 to 1.01
-  on EPYC 9V45 (above dev in 13 of 21 rounds on each of two runners, which chance gives too); the blastp and blastx
-  searches timed take ×0.97 to 1.01. One thread, GitHub's runners, paired rounds against dev 870de3861f, reports equal
-  (arm64: Neoverse N2; x86-64: AMD and Intel; 2027-01-01), against E. coli EDL933 and the fly genome: wall time with a
-  query of 1,500 bases ×0.79 to 0.82 on arm64 and ×0.73 to 0.77 on x86-64, with five such queries ×0.82 to 0.85 and
-  ×0.77 to 0.85, with 300 bases ×0.98 to 0.99 and ×0.95 to 0.97; at `-word_size 4` with 1,500 bases ×0.80 to 0.83 and
-  ×0.72 to 0.79, with five ×0.82 to 0.84 and ×0.89 to 0.90, with 300 bases ×0.97 to 0.99 and ×0.95 to 0.97; at
-  `-word_size 2` with 300 bases ×0.85 to 0.86 on both. Max RSS ×0.997 to 1.006.
+  on three EPYC 9V45 runners (above dev in 33 of 49 rounds: a loss of up to 1 % is not ruled out there); the blastp
+  and blastx searches timed take ×0.97 to 1.01. One thread, GitHub's runners, paired rounds against dev 870de3861f,
+  reports equal (arm64: Neoverse N2; x86-64: AMD and Intel; 2027-01-01), against E. coli EDL933 and the fly genome:
+  wall time with a query of 1,500 bases ×0.79 to 0.82 on arm64 and ×0.73 to 0.77 on x86-64, with five such queries
+  ×0.82 to 0.85 and ×0.77 to 0.85, with 300 bases ×0.98 to 0.99 and ×0.95 to 0.97; at `-word_size 4` with 1,500 bases
+  ×0.80 to 0.83 and ×0.72 to 0.79, with five ×0.82 to 0.84 and ×0.89 to 0.90, with 300 bases ×0.97 to 0.99 and ×0.95
+  to 0.97; at `-word_size 2` with 300 bases ×0.85 to 0.86 on both. Max RSS ×0.997 to 1.006.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

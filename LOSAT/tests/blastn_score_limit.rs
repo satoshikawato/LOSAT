@@ -4,16 +4,14 @@
 //! One letter less gives the hit, which NCBI's megablast loses from a score of 2^30 on.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-mod run_local_support;
-mod temp_support;
-
+use crate::support::run_local::Files;
+use crate::support::{self, unique_dir};
 use losat::api::Program;
-use run_local_support::Files;
 
 fn losat(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_losat"))
+    support::losat()
         .current_dir(dir)
         .args(args)
         .output()
@@ -81,7 +79,7 @@ fn search(dir: &Path, name: &str, how: &str, subject: &str, scores: (usize, i32)
 
 #[test]
 fn a_score_past_the_limit_ends_the_search_with_an_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit");
+    let dir = unique_dir("blastn_score_limit");
     // The last length whose score fits, the first whose score does not, and one past 2^32.
     for (hows, scores, lengths) in [
         (GREEDY_ZERO, (16_383, -32_766), [131_080, 131_081, 262_200]),
@@ -118,7 +116,7 @@ fn a_score_past_the_limit_ends_the_search_with_an_error() {
 /// 2^31 - 1, the mark of a score past the limit: a short hit, which the search scores again.
 #[test]
 fn a_short_hit_whose_score_wraps_to_the_limit_is_no_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit_wrap");
+    let dir = unique_dir("blastn_score_limit_wrap");
     let queries = [
         ("q1", &b"GGATCACAGTCTACACTGCT"[..]),
         ("q2", b"GTTCCGTGTCTATACGAGG"),
@@ -148,7 +146,7 @@ const SCORING: &str =
 /// extension between them, the final one (100 bits) does not, so only the traceback passes the limit.
 #[test]
 fn a_score_that_only_the_traceback_takes_past_the_limit_is_an_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit_traceback");
+    let dir = unique_dir("blastn_score_limit_traceback");
     let query = sequence(80_000);
     let mut subject = query.clone();
     for letter in &mut subject[40_000..40_030] {
@@ -177,7 +175,7 @@ fn error_output(dir: &Path, query: &str, subject: &str, threads: usize, chunk: &
         "blastn -task megablast -query {query}.fa -subject {subject}.fa {SCORING} \
          -num_threads {threads}"
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+    let output = support::losat()
         .current_dir(dir)
         .env("CHUNK_SIZE", chunk)
         .args(line.split_whitespace())
@@ -193,7 +191,7 @@ fn error_output(dir: &Path, query: &str, subject: &str, threads: usize, chunk: &
 /// in its second, so that the score passes the limit only where the lists of the chunks merge.
 #[test]
 fn a_score_that_two_subject_chunks_take_past_the_limit_is_the_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit_subject_chunks");
+    let dir = unique_dir("blastn_score_limit_subject_chunks");
     let subject = sequence(5_050_000);
     write_fasta(&dir.path().join("s.fa"), &[("s", &subject)]);
     write_fasta(&dir.path().join("q.fa"), &[("q", &subject[4_940_000..])]);
@@ -206,7 +204,7 @@ fn a_score_that_two_subject_chunks_take_past_the_limit_is_the_error() {
 /// `CHUNK_SIZE` less the overlap of 100 twice): what the search without them writes.
 #[test]
 fn a_score_that_two_query_chunks_take_past_the_limit_is_the_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit_query_chunks");
+    let dir = unique_dir("blastn_score_limit_query_chunks");
     write_fasta(&dir.path().join("q.fa"), &[("q", &sequence(110_000))]);
     for threads in [1, 4] {
         let split = error_output(dir.path(), "q", "q", threads, "50000");
@@ -218,7 +216,7 @@ fn a_score_that_two_query_chunks_take_past_the_limit_is_the_error() {
 /// The library gives the error too, and the thread pool runs the next search.
 #[test]
 fn the_library_returns_the_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit_library");
+    let dir = unique_dir("blastn_score_limit_library");
     let options: Vec<&str> = SCORING.split_whitespace().collect();
     let run = |letters: usize| {
         let path = dir.path().join(format!("{letters}.fa"));

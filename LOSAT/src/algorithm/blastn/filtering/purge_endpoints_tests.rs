@@ -87,7 +87,10 @@ fn the_identity_test_counts_letters_and_gaps() {
         len: 11,
     };
     assert!(!blast_hsp_test_identity_and_length(
-        &mut hsp, query, &subject, 0.0
+        &mut hsp,
+        query,
+        (&subject[..], 0),
+        0.0
     ));
     let counts = (hsp.num_ident, hsp.mismatch, hsp.gapopen, hsp.length);
     assert_eq!(counts, (9, 1, 2, 13));

@@ -769,15 +769,12 @@ pub(super) enum HandOver {
     Quiet { len: u32 },
     /// Searched without the history: its chunks, to check.
     Searched(Packed),
-    /// A long sequence whose chunks the pool searched without the history: its chunks, to check and
-    /// to merge (`OrdinalCheck::passes_apart`).
+    /// A long sequence whose chunks the pool searched without the history: its chunks, to check
+    /// (`OrdinalCheck::passes_apart`) and then to merge.
     Apart(Box<Apart>),
     /// Searched or merged on the one-thread table (`begin_first`): the lengths after it.
     After(Box<ChainLengths>),
 }
-
-/// What the pool found in a chunk of a long subject: its list, and what its search hands over.
-pub(super) type ChunkFound = (Vec<PrelimHit>, HandOver);
 
 /// A chunk of a worker's long sequence before the merge: what the merge reads of it, its list, and what
 /// its search handed over until it is settled.

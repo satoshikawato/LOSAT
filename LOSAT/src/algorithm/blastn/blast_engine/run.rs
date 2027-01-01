@@ -1024,7 +1024,7 @@ struct DiagHashTable {
     spec: Option<Box<diag_spec::Spec>>,
     // No NCBI counterpart: what the pool found in the chunks of a long sequence, not merged yet
     // (`diag_spec.rs`): on a worker's table from their search to the sequence's hand-over, and on the
-    // hand-over's table until they are merged. Empty at every other time.
+    // hand-over's table until they are settled. Empty at every other time.
     apart: Vec<diag_spec::KeptChunk>,
 }
 

@@ -10,7 +10,7 @@
 //! LOSAT_X_BNFEWSUBJ's serial chunks, on this thread; else the batch's jobs on the pool, a scratch
 //! per worker, each job's chunks in order), and each chunk's list merged into the subject's in
 //! chunk order (`merge_prelim_hit_lists`; the pool's lists of a worker's subject on a one-hit
-//! diagonal hash at the subject's hand-over, `diag_spec.rs`), then the subject best-hit filter; then the subject's
+//! diagonal hash after the subject's hand-over, by any thread, `diag_spec.rs`), then the subject best-hit filter; then the subject's
 //! list reaped by the preliminary e-value or, under matrix-only scoring, by raw score
 //! (`reap_prelim`), and, in an ungapped search, finished (`finish_ungapped_prelim`).
 //!
@@ -50,7 +50,7 @@ use std::sync::atomic::AtomicU64;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use super::{
-    diag_spec::{self, ChainLengths, ChunkFound, HandOver, OrdinalCheck},
+    diag_spec::{self, ChainLengths, HandOver, OrdinalCheck},
     x_few_subj, MAX_DBSEQ_LEN,
 };
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
@@ -2483,7 +2483,7 @@ impl<'m> ChunkMerge<'m> {
         subject: &PrelimSubject<'_>,
         soft_ranges: &[(i32, i32)],
         chunk: &SubjectChunk,
-        (mut hits, mut found): ChunkFound,
+        (mut hits, mut found): (Vec<PrelimHit>, HandOver),
     ) -> bool {
         if DEFERRED && self.deferred.is_some_and(StageBlock::x_failed) {
             // (The block's error is what the subject hands over.)

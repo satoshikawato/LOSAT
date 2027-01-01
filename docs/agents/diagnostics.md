@@ -1962,9 +1962,11 @@ Rebuilding less:
   that finished the next subject, megablast of 100 16S queries against 336,000 short subjects took 1.2 % more
   cycles and 8 MiB more than with `=0` at 16 threads); another thread takes it only where that
   can open an item: when it finds the window full, or after an item it claimed half a window past the last item
-  handed over while the window does not reach the last item. The thread that holds it when no item is left hands over
+  handed over while the window does not reach the last item (with long sequences also at the end, below). The thread that
+  holds it when no item is left hands over
   the rest, so a pass that fits in its window (a database of a few blocks) is handed over by its caller alone, unless
-  the waiting bytes narrow the window (`LOSAT_X_BNDBWIDE`; never at 2 blocks per thread or fewer). A thread with no
+  the waiting bytes narrow the window (`LOSAT_X_BNDBWIDE`; never at 2 blocks per thread or fewer) or a long sequence
+  waits to be settled. A thread with no
   item to claim runs a pending job of the pool (also on the `-subject` path, whose `=0` loop runs none), else sleeps
   until there is an item to claim (woken by the thread that hands over, once for a run of results that are
   there or at half an open window, not after each of them; 20 us doubling to 1 ms without a wakeup;

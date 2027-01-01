@@ -14,8 +14,8 @@
 //! job of the pool (`rayon::yield_now`), so that the chunks of a long subject that another
 //! thread's search hands out (a nested parallel stage) are searched by the waiting threads too, as
 //! the idle workers of a `par_iter` would; it spins or sleeps only when no job is pending. The jobs
-//! it can run are those nested stages' (the loops are broadcast jobs, which no other thread runs),
-//! and they end on their own.
+//! it can run are those nested stages' and those that finish a long item (`Window::ticket`; the loops
+//! are broadcast jobs, which no other thread runs), and they end on their own.
 //!
 //! No item is searched before every thread has started its loop (`wait_for_every_loop`): a
 //! thread also runs its own broadcast job inside a wait for a nested job, so a loop started after
@@ -28,7 +28,8 @@
 //! found it held is not left behind). The hand-over belongs to the thread that calls the
 //! pass, and then to the one that held it last. Another thread takes it only where that can give a
 //! thread an item to claim: where it finds the window full, or, while the window does not reach the
-//! last item, after an item it claimed half a window ahead (`Window::hands_over`). The thread that
+//! last item, after an item it claimed half a window ahead (`Window::hands_over`); or, with no item
+//! left, while a long item waits to be settled (`Window::settle_last`). The thread that
 //! holds it when no item is left hands over the rest. With 336,000 short subjects the hit lists went
 //! from core to core for every one of them. With a first holder left to chance they grew in the heap
 //! of another thread in every pass. Where a thread also took the hand-over with no item left, or
@@ -633,7 +634,8 @@ impl<'a, R, U: Send> Window<'a, R, U> {
     /// every thread but the one that holds the hand-over, which leaves when every item is handed
     /// over. One thread always stays until then: the holder is the thread of the pass that wrote
     /// `holder` last (at first the one that calls the pass), and that thread reads its own index here,
-    /// because it wrote it before it came here and nobody wrote after it.
+    /// because it wrote it before it came here and nobody wrote after it. A thread asks this after its
+    /// last call of `hand_over_ready`, which can write `holder` without a step to take.
     fn leaves(&self, me: usize) -> bool {
         self.holder.0.load(Ordering::Relaxed) != me
             || self.handed.0.load(Ordering::SeqCst) >= self.n
@@ -643,8 +645,8 @@ impl<'a, R, U: Send> Window<'a, R, U> {
     /// (`hand_over_ready`, whether it took a step) while an item with a finish waits to be settled,
     /// whoever held the hand-over: that one may be in a finish or a long search itself, and this
     /// thread and those that left would have no finish to take meanwhile. It does so before it takes
-    /// a finish and before it leaves. Where it took a step it holds the hand-over now and stays
-    /// (`leaves`). Where an item before the one that waits is not there yet, the thread that stores it
+    /// a finish and before it leaves. Where it got the hand-over, with a step to take or without one, it
+    /// is the holder now and stays (`leaves`). Where an item before the one that waits is not there yet, the thread that stores it
     /// comes here next: it stores the item (`ready`), then a fence (`wake_holder`), then reads the
     /// count; the other counted its item, then a fence, then read `ready`. One of them sees the other.
     fn settle_last<H: InOrder<usize, R, Settled = U> + ?Sized>(
@@ -672,7 +674,8 @@ impl<'a, R, U: Send> Window<'a, R, U> {
     /// after a finish where it held the hand-over last. While there is a step to take (`next_step`: the result at
     /// the start of the window is there, or the next one to settle), it takes the hand-over (if another
     /// thread holds it, that thread takes this step) and hands over the results in item order while
-    /// they are there, as the owner did, and looks again after letting go. Whether it took a step.
+    /// they are there, as the owner did, and looks again after letting go. Whether it took a step: it can
+    /// be the holder after `false` too, where another thread took the step before it.
     ///
     /// No result is left behind: with no item left the holder calls this until every item is handed
     /// over (`leaves`), and before that a thread that finds the window full calls it, whoever holds
@@ -864,8 +867,9 @@ impl<'a, R, U: Send> Window<'a, R, U> {
                 // pass takes it as a free worker)
                 Claim::Done if self.leaves(me) => {
                     self.wake_holder();
-                    // (again after the fence of `wake_holder`, and now no item is left)
-                    if self.settle_last(me, in_turn) {
+                    // (again after the fence of `wake_holder`, and now no item is left; it may make
+                    // this thread the holder also where another one took the last step before it)
+                    if self.settle_last(me, in_turn) || !self.leaves(me) {
                         continue;
                     }
                     return;

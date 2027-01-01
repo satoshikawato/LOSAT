@@ -1060,6 +1060,7 @@ fn with_sh1_ids(volume: &str, read: impl for<'a> Fn(&ObjectInputs<'a>, &ScopeBio
     let inputs = ObjectInputs {
         settings: &ApplicationSettings::default(),
         options: &options,
+        searched: &options,
         believe: false,
         choice: &FormatChoice {
             number: 0,

@@ -1062,6 +1062,13 @@ impl<'r, 'o> Run<'r, 'o> {
         let alignments = search.results.alignments();
         let ids_tell = HitIds::default();
         let iteration = Self::iteration(self.psi_step, search_options.program);
+        // The hits of a `-subject` object are shown with its own records, so their letters are
+        // read by the genetic codes of its own search. NCBI keeps the first search's: a TBLASTN
+        // search after a BLASTP one has code 0, whose exception ends the report.
+        let own_options = match request.subject {
+            Subject::Database(_) => None,
+            _ => archive_request(request).ok(),
+        };
         let args = super::structured::ObjectArgs {
             queries: &request.queries,
             subject: &request.subject,
@@ -1073,6 +1080,7 @@ impl<'r, 'o> Run<'r, 'o> {
             masks: &masks,
             settings: self.settings,
             options: search_options,
+            searched: own_options.as_ref().unwrap_or(search_options),
             database,
             taxdb: &self.taxdb,
             loaders: &self.loaders,
@@ -1272,6 +1280,7 @@ impl<'r, 'o> Run<'r, 'o> {
         let inputs = super::tabular::ObjectInputs {
             settings: self.settings,
             options: search_options,
+            searched: search_options,
             believe: self.options.parse_deflines,
             choice: &formatting.choice,
             formatter: self
@@ -1399,6 +1408,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 masks: &masks,
                 settings: self.settings,
                 options: search_options,
+                searched: search_options,
                 database: database.map(|d| &d.db),
                 taxdb: &self.taxdb,
                 loaders: &self.loaders,

@@ -220,7 +220,7 @@ pub fn render_subjects(
         }
         // The letters' errors come before the refusal of the id, as when the id was read from
         // the whole record.
-        check_setup_letters(bioseq, bioseq, protein)?;
+        check_setup_letters(bioseq, protein)?;
         check_subject_letters(
             &sequence_map(sequence.inst, sequence.length)?,
             sequence.length,

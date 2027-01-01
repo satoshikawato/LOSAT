@@ -356,6 +356,7 @@ impl DocHead {
         ObjectInputs {
             settings: args.settings,
             options: args.options,
+            searched: args.searched,
             believe: self.believe,
             choice: &self.choice,
             formatter: &self.formatter,
@@ -465,6 +466,8 @@ pub(super) struct ObjectArgs<'a> {
     pub(super) masks: &'a [Vec<MaskRange<'a>>],
     pub(super) settings: &'a ApplicationSettings,
     pub(super) options: &'a BuiltOptions,
+    /// The options of the object's genetic codes (`tabular::ObjectInputs::searched`).
+    pub(super) searched: &'a BuiltOptions,
     pub(super) database: Option<&'a SeqDb>,
     pub(super) taxdb: &'a TaxdbRun,
     /// What the archive's earlier objects left in NCBI's database loaders
@@ -1140,7 +1143,7 @@ impl Document {
             scope: &scope,
             lookups: &lookups,
             inputs: &inputs,
-            codes: report_genetic_codes(inputs.options, is_xml2),
+            codes: report_genetic_codes(inputs.searched, is_xml2),
             letters: LetterCache::new(inputs.formats()),
             map_bufs: MapBuffers::default(),
             made,

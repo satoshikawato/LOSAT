@@ -466,7 +466,7 @@ pub(super) fn prove(
     hits: Hits,
 ) -> Result<HitIds> {
     let first_object = inputs.loaders.first_object();
-    let (ungapped, codes) = (!inputs.formatter.gapped, genetic_codes(inputs.options));
+    let (ungapped, codes) = (!inputs.formatter.gapped, genetic_codes(inputs.searched));
     // NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:79-95
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:800-810
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1462-1464
@@ -1014,7 +1014,7 @@ pub(super) fn prove_located(
         // Where the prefetch fails, each lookup below is made for itself.
         let _ = prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None);
     }
-    let (of_scope, codes) = (inputs.scope(), genetic_codes(inputs.options));
+    let (of_scope, codes) = (inputs.scope(), genetic_codes(inputs.searched));
     let mut cache = LetterCache::new(format);
     // The counts of rpsblast and rpstblastn leave out the letters that the search masked.
     let masked = matches!(

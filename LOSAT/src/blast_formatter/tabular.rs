@@ -118,6 +118,10 @@ pub(super) struct ObjectInputs<'a> {
     pub(super) settings: &'a ApplicationSettings,
     /// The options of the first search object (`m_CBOH`).
     pub(super) options: &'a BuiltOptions,
+    /// The options whose genetic codes the letters of the object's hits are read by: those of its
+    /// own search for a later `-subject` object of the formats 5 and 13 to 16, as its hits are
+    /// shown with its own records (`own_record`), else `options`, as NCBI's formatter does.
+    pub(super) searched: &'a BuiltOptions,
     /// blast_formatter's `-parse_deflines` (`m_BelieveQuery`).
     pub(super) believe: bool,
     pub(super) choice: &'a FormatChoice,

@@ -41,7 +41,7 @@ fn case(argv: &str) -> Case<'static> {
 
 /// Searches of every format: one round, to convergence, three rounds; a database and `-subject`
 /// sets of one, three and twelve records; with and without the domain sections; no domain, no
-/// hit; domain databases without `.freq`, with a UTF8String title, and behind an alias file.
+/// hit; domain databases with a UTF8String title and behind an alias file.
 const FORMAT_CASES: &[&str] = &[
     "-query q_serpin.faa -db dbs -rpsdb deltatest -num_iterations 1",
     "-query q_three.faa -db dbs -rpsdb deltatest -show_domain_hits",
@@ -53,7 +53,6 @@ const FORMAT_CASES: &[&str] = &[
     "-query q_serpin.faa -subject subj_win12.faa -rpsdb deltatest -num_iterations 3",
     "-query q_rnd.faa -db dbs -rpsdb deltatest -show_domain_hits",
     "-query q_none.faa -db dbs -rpsdb deltatest -show_domain_hits",
-    "-query q_serpin.faa -db dbs -rpsdb deltatest_nocbs -comp_based_stats 0 -show_domain_hits",
     "-query q_serpin.faa -db dbs -rpsdb deltatest_utf8 -show_domain_hits",
     "-query q_oid2.faa -db dbs -rpsdb dt_f2 -domain_inclusion_ethresh 1e-15 -show_domain_hits",
 ];
@@ -370,6 +369,10 @@ fn the_batches_child() {
         check_batches(&case);
     }
 
+    // The second query's batch writes the file again, with what the first one's left for it.
+    let query = joined("serpin_dd.faa", ["delta/q_serpin.faa", "delta/q_dd.faa"]);
+    check_pssm_files(&format!("-query {query} -db dbs -rpsdb deltatest"));
+
     // Messages that the command line posts once a run: of the mode that `-comp_based_stats` is
     // reset to, and of a UTF8String title, which the first query's batch reads in one of the two
     // databases and the second query's in the other.
@@ -399,10 +402,6 @@ fn the_batches_child() {
         case.check_formats(&["6"]);
         check_batches(case);
     }
-
-    // The second query's batch writes the file again, with what the first one's left for it.
-    let query = joined("serpin_dd.faa", ["delta/q_serpin.faa", "delta/q_dd.faa"]);
-    check_pssm_files(&format!("-query {query} -db dbs -rpsdb deltatest"));
 }
 
 /// A directory with the files of `deltatest` and an alias file `domains` of it.

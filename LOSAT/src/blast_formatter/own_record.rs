@@ -30,8 +30,10 @@ use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
 use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{iter_set, PairDenseg, ReadAlign};
-use crate::report::tabular_seqalign::{pair_denseg, row_extent, GeneticCodes, RowLetters};
-use crate::seqdb::SeqType;
+use crate::report::tabular_seqalign::{
+    pair_denseg, row_extent, GeneticCodes, RowLetters, RowSource,
+};
+use crate::seqdb::{MaskRanges, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::relation::weak_match_may_hold;
 use crate::seqid::ParsedSeqId;
@@ -630,6 +632,49 @@ fn whole_queries(
     .collect()
 }
 
+/// The integer of the object's own option `name`.
+fn integer_param(request: &Request, name: &[u8]) -> Option<i64> {
+    let mut params = request.params().iter().filter(|param| param.name == name);
+    params.find_map(|param| match param.value().choice() {
+        ("integer", value) => Some(value.int()),
+        _ => None,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:234-239
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1518-1539
+/// The algorithm whose masks the search wrote over the letters of a database's proteins before it
+/// counted the identical ones (`-db_hard_mask`; the counts of blastn and tblastx are of hits that
+/// end at the masks).
+fn hard_mask(request: &Request) -> Option<i32> {
+    let hard = integer_param(request, b"SubjectMaskingType") == Some(2);
+    let algorithm = integer_param(request, b"DbFilteringAlgorithmId").filter(|_| hard);
+    algorithm.and_then(|id| i32::try_from(id).ok())
+}
+
+/// The letters `held` of the protein `ordinal` of `db`, from its place `from` on, with `X` over
+/// those that `algorithm` masked; `None` where its masks do not read.
+fn masked_letters(
+    db: &SeqDb,
+    ordinal: u32,
+    algorithm: i32,
+    (held, from): (&[u8], u64),
+) -> Option<Vec<u8>> {
+    db.mask_algorithms().ok()?;
+    let at = db.locate_oid(db.oid(ordinal).get()).ok()?;
+    let MaskRanges::Ranges(ranges) = db.mask_ranges_at(at, algorithm).ok()? else {
+        return None;
+    };
+    let mut letters = held.to_vec();
+    let place = |at: u32| u64::from(at).saturating_sub(from).min(held.len() as u64) as usize;
+    for (start, end) in ranges {
+        if let Some(masked) = letters.get_mut(place(start)..place(end)) {
+            masked.fill(b'X');
+        }
+    }
+    Some(letters)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:586-607
 /// The id of the query location `loc` where it does not end as one of a record of `length` letters
 /// does, at the last letter or by a `-query_loc`: the record is not the query's. The `-query_loc`
@@ -638,12 +683,7 @@ fn whole_queries(
 /// than a later one, and none where it leaves that one whole (a later query that it cuts is
 /// refused then).
 fn other_end<'r>(loc: &V<'r>, request: &Request, length: i64) -> Option<&'r ParsedSeqId> {
-    let required = (request.params().iter())
-        .filter(|param| param.name == b"RequiredEnd")
-        .find_map(|param| match param.value().choice() {
-            ("integer", end) => Some(end.int() & 0xFFFF_FFFF),
-            _ => None,
-        });
+    let required = integer_param(request, b"RequiredEnd").map(|end| end & 0xFFFF_FFFF);
     let ends = required.map_or(length - 1, |end| end.min(length - 1))..length;
     match loc.choice() {
         ("int", int) if !ends.contains(&int.field(member::seq_interval::TO).int()) => {
@@ -848,7 +888,8 @@ pub(super) fn hit_ids(request: &Request, alignments: &[V<'_>], first_object: boo
 /// [`prove`] for the queries that are locations in an object with a database: NCBI's formatter
 /// takes the database's record of a location's id as the query, also where the query was another
 /// sequence. The lookups are the report's own, in its order, on a copy of the run's loaders (the
-/// report makes them again). A hit whose lookup fails is not proved: the report ends there, or its
+/// report makes them again). A letter that the search masked in the database may count or not
+/// ([`hard_mask`]). A hit whose lookup fails is not proved: the report ends there, or its
 /// limit of hits leaves that one out.
 pub(super) fn prove_located(
     inputs: &ObjectInputs<'_>,
@@ -888,6 +929,7 @@ pub(super) fn prove_located(
         inputs.options.program,
         EProgram::RpsBlast | EProgram::RpsTblastn
     );
+    let hard_mask = hard_mask(request);
     let ungapped = !inputs.formatter.gapped;
     let mut locs = request.queries.seq_locs();
     for (q, set) in sets.iter().enumerate() {
@@ -922,7 +964,21 @@ pub(super) fn prove_located(
                 let (range, plus) = (row_extent(&pair, 1), Some([true; 2]));
                 let row = (at, entry);
                 let letters = cache.letters(range, plus, codes, &scope, inputs, source, row);
-                letters_alike(&pair, nucleotide, &letters.ok()?)
+                let mut letters = letters.ok()?;
+                let masked = match (hard_mask, source, inputs.database, letters.subject.letters) {
+                    (
+                        Some(algorithm),
+                        &SubjectSource::Database { ordinal, .. },
+                        Some((_, db)),
+                        RowSource::Held(held, from),
+                    ) if protein => masked_letters(db, ordinal, algorithm, (held, from))
+                        .map(|masked| (masked, from)),
+                    _ => None,
+                };
+                if let Some((masked, from)) = &masked {
+                    letters.subject.letters = RowSource::Held(masked, *from);
+                }
+                letters_alike(&pair, nucleotide, &letters)
             });
             if !range.is_some_and(|(low, high)| (masked || low <= count) && count <= high) {
                 return Err(lost(query));

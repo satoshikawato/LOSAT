@@ -570,6 +570,24 @@ fn reported_queries(text: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+// blastp -parse_deflines -db_hard_mask: the counts leave the letters out that the database masks (49
+// and 46, where 70 and 67 are alike). The other letters tell whether the record is the query.
+#[test]
+fn a_location_is_proved_by_the_letters_that_a_hard_mask_left() {
+    let text = archive_with_db("own_hmask");
+    assert_written(&text, &FORMATS);
+    let counts = report_of(&text, "6 sseqid nident");
+    assert_eq!(counts, "gb|AAA00001.1|\t70\ngb|AAA00002.1|\t67\n");
+    let other = text.replacen("value int 49", "value int 48", 1);
+    let (before, masking) = text.split_at(text.find("SubjectMaskingType").unwrap());
+    let soft = before.to_owned() + &masking.replacen("value integer 2", "value integer 1", 1);
+    let lost = "does not hold the sequence of gb|AAA00001.1| ";
+    for changed in [other, soft] {
+        assert_ne!(changed, text);
+        assert_refused(&changed, &FORMATS, lost);
+    }
+}
+
 // Two searches, each of a query `Query_1`; psiblast with two queries `lcl|qa`, two rounds each; the
 // two rounds of one query of deltablast. The ids match in all three: only the rounds are one report.
 #[test]

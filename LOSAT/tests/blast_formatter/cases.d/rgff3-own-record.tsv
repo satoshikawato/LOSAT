@@ -25,3 +25,7 @@ ownrec_equal_11	-archive in/own_equal.asn -outfmt 11
 ownrec_batch_0	-archive in/own_batch.asn -outfmt 0
 ownrec_batch_6	-archive in/own_batch.asn -outfmt 6
 ownrec_batch_15	-archive in/own_batch.asn -outfmt 15
+# ownrec_hmask (PR #2577, 2027-01-01): blastp -parse_deflines -db db/ownmask -db_hard_mask 21 of gb|AAA00001.1| "the query" (70 letters, 21 of them masked in the database), which the database holds under the same id, title and letters, with gb|AAA00002.1| "relative" (3 letters changed). db/ownmask: segmasker -outfmt maskinfo_asn1_bin, then makeblastdb -dbtype prot -parse_seqids -mask_data -title ownmask. The archive holds the query as a location and counts 49 and 46 identical letters, without the masked ones; the tables of NCBI's search show 70 and 67. No file in ncbi/, as for ownrec_loc.
+ownrec_hmask_0	-archive in/own_hmask.asn -outfmt 0
+ownrec_hmask_6	-archive in/own_hmask.asn -outfmt '6 sseqid nident pident length'
+ownrec_hmask_15	-archive in/own_hmask.asn -outfmt 15

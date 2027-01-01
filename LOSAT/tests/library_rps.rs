@@ -58,11 +58,11 @@ fn losat_as_here() -> Command {
 const BATCHES_CHILD: &str = "LOSAT_TEST_LIBRARY_RPS_BATCHES";
 
 /// A directory of the inflated files of `tests/db_search/rps`, removed at the end of its test.
-struct Databases(PathBuf);
+pub(crate) struct Databases(PathBuf);
 
 impl Databases {
     /// The files of the databases `names`: the `.gz` files inflated, the aliases as they are.
-    fn of(names: &[&str]) -> Self {
+    pub(crate) fn of(names: &[&str]) -> Self {
         static CALLS: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "losat_library_rps_{}_{}",
@@ -94,7 +94,7 @@ impl Databases {
     }
 
     /// The `-db` value of the database `name`.
-    fn name(&self, name: &str) -> String {
+    pub(crate) fn name(&self, name: &str) -> String {
         self.0.join(name).to_str().unwrap().to_string()
     }
 

@@ -32,8 +32,8 @@
 //!   opening's error (`RunLog::end`), one of a call the call's.
 //! - `-dryrun`: the opening ends after the start, the parse and the settings and opens no database;
 //!   each call ends as `run`'s dry run.
-//! - psiblast's PSSM files (`-out_pssm`, `-out_ascii_pssm`, `-save_each_pssm`): each call writes
-//!   them and numbers them from its first round, as `run`.
+//! - The PSSM files of psiblast and deltablast (`-out_pssm`, `-out_ascii_pssm`, `-save_each_pssm`):
+//!   each call writes them and numbers them from its first round, as `run`.
 //! - A run that NCBI ends without a word while it opens the database (`RunEnd::WithoutPost`) leaves
 //!   the session without an open database: each call opens it again and ends as `run`.
 //!

@@ -10118,7 +10118,7 @@ fn x_has_repeat_counts(
     has_views
         || matches!(
             batch_scope,
-            Some(crate::blastinput::query_batch::BatchScope::Repeats(_))
+            Some(crate::blastinput::query_batch::BatchScope::Repeats { .. })
         )
 }
 

@@ -118,8 +118,8 @@ pub struct HspRecord {
     pub s_idx: usize,
     /// 0-based position of the HSP among the HSPs of its query in its round (`round`).
     pub rank: usize,
-    /// psiblast's round that found the HSP (1-based, NCBI's `Results from round N` and outfmt 7's
-    /// `# Iteration: N`); 1 in a search without rounds. The HSPs of each round of a query follow
+    /// The round of psiblast or deltablast that found the HSP (1-based, NCBI's `Results from round
+    /// N` and outfmt 7's `# Iteration: N`); 1 in a search without rounds. The HSPs of each round of a query follow
     /// those of the round before, each round's in the order of its own hit list.
     pub round: u32,
     /// psiblast's PHI-BLAST round (`Inputs::phi_pattern`): the pattern occurrence in the query
@@ -200,9 +200,9 @@ pub struct HspRecord {
     /// 0 none, 1 `Composition-based stats`, 2 `Compositional matrix adjust`.
     pub comp_adjust_method: Option<u8>,
     /// The aligned query row, `-` for gaps, where the search renders it. Its masked letters are in
-    /// lower case where outfmt 0 shows them so: in every program but psiblast, whose rounds show
-    /// none of the query (its PHI-BLAST round does), and tblastn with a PSSM. To compare the letters
-    /// of the two rows, compare them in one case.
+    /// lower case where outfmt 0 shows them so: in every program but psiblast and deltablast, whose
+    /// rounds show none of the query (psiblast's PHI-BLAST round does), and tblastn with a PSSM. To
+    /// compare the letters of the two rows, compare them in one case.
     pub query_aligned: Option<String>,
     /// The aligned subject row, `-` for gaps, where the search renders it. Its masked letters
     /// (`-lcase_masking`, `-db_soft_mask`, `-db_hard_mask`) are in lower case where outfmt 0 shows
@@ -281,8 +281,8 @@ impl QueryStats {
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_results.hpp:211-215
 // Each round of psiblast is a result set of its own, with its own ancillary data: a PSSM round's
 // Karlin-Altschul values are the PSSM's.
-/// The rounds of one query of a search: psiblast's rounds (`-num_iterations` other than 1),
-/// one round for the other searches.
+/// The rounds of one query of a search: those of psiblast or deltablast (`-num_iterations` other
+/// than 1), one round for the other searches.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct QueryRounds {
@@ -311,8 +311,8 @@ pub struct QueryRounds {
 pub struct QueryMessage {
     /// 0-based index of the query record in the inputs, as `HspRecord::q_idx`.
     pub q_idx: usize,
-    /// psiblast's round whose result has the message, as `HspRecord::round`: a query has its
-    /// messages again in each round. 1 in a search without rounds.
+    /// The round whose result has the message, as `HspRecord::round`: in psiblast a query has its
+    /// messages again in each round, in deltablast in round 1 only. 1 in a search without rounds.
     pub round: u32,
     /// The severity of the message: `MessageSeverity::Warning` in every result of LOSAT, as NCBI
     /// ends the search at an error, or LOSAT refuses it.

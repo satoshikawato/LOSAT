@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The bases of `letters` one letter at a time: `base_value` of each, its runs of 0, and the
 /// values minus 1 packed four to a byte.
@@ -31,14 +32,12 @@ fn letter_by_letter(letters: &[u8]) -> (Vec<u8>, Vec<(u32, u32)>) {
 /// Letters of every kind, in runs of both lengths around a byte, from a fixed generator.
 fn letters(len: usize) -> Vec<u8> {
     const KINDS: &[u8] = b"ACGTACGTACGTNRYacgtn-*\x00\xc1";
-    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let mut out = Vec::with_capacity(len);
     while out.len() < len {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        let r = KINDS[(state % KINDS.len() as u64) as usize];
-        let run = 1 + ((state >> 32) % 9) as usize;
+        let value = random.next();
+        let r = KINDS[(value % KINDS.len() as u64) as usize];
+        let run = 1 + ((value >> 32) % 9) as usize;
         out.extend(std::iter::repeat_n(r, run.min(len - out.len())));
     }
     out

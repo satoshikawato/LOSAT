@@ -1,22 +1,10 @@
 use super::*;
 use crate::algorithm::blastp::extension::{extend_one_hit, extend_two_hit};
 use crate::config::ScoringMatrix;
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// A sequence of `len` residues from `lo..hi` with the sentinel 0 at both ends.
-fn random_seq(rng: &mut Rng, len: usize, lo: u8, hi: u8) -> Vec<u8> {
+fn random_seq(rng: &mut Random, len: usize, lo: u8, hi: u8) -> Vec<u8> {
     let mut v = vec![0u8];
     for _ in 0..len {
         v.push(lo + rng.below((hi - lo) as u64) as u8);
@@ -26,7 +14,7 @@ fn random_seq(rng: &mut Rng, len: usize, lo: u8, hi: u8) -> Vec<u8> {
 }
 
 /// A mutated copy of `base` (substitutions with probability `1/rate`).
-fn mutate(rng: &mut Rng, base: &[u8], rate: u64) -> Vec<u8> {
+fn mutate(rng: &mut Random, base: &[u8], rate: u64) -> Vec<u8> {
     base.iter()
         .enumerate()
         .map(|(i, &c)| {
@@ -50,7 +38,7 @@ fn check_call(q: &[u8], s: &[u8], sl: usize, sr: usize, qr: usize, d: i32, w: us
     assert_eq!(got, expect, "one_hit qr={qr} sr={sr} d={d} w={w}");
 }
 
-fn check_pair(q: &[u8], s: &[u8], rng: &mut Rng, calls: usize, dmax: i32) -> u64 {
+fn check_pair(q: &[u8], s: &[u8], rng: &mut Random, calls: usize, dmax: i32) -> u64 {
     for _ in 0..calls {
         let w = 1 + rng.below(4) as usize;
         let d = 1 + rng.below(dmax as u64) as i32;
@@ -69,7 +57,7 @@ fn check_pair(q: &[u8], s: &[u8], rng: &mut Rng, calls: usize, dmax: i32) -> u64
 /// Random sequences, related sequences (long walks), all codes, short and long.
 #[test]
 fn fast_extensions_equal_the_reference_on_random_inputs() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut compared = 0u64;
     for round in 0..400 {
         let len = match round % 4 {
@@ -100,7 +88,7 @@ fn fast_extensions_equal_the_reference_on_random_inputs() {
 /// best value exactly, drops that equal the dropoff, repeated patterns.
 #[test]
 fn fast_extensions_equal_the_reference_at_boundaries_and_ties() {
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift(0xD1B5_4A32_D192_ED03);
     let mut compared = 0u64;
     // Two-letter alphabets give plus, zero and minus steps in equal measure, so the score
     // returns to the same value over and over (ties) and meets best - score == dropoff.
@@ -153,7 +141,7 @@ fn fast_extensions_equal_the_reference_at_boundaries_and_ties() {
 /// ends, and walks that start next to either end.
 #[test]
 fn fast_extensions_equal_the_reference_on_very_long_walks() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     // 9000 tryptophans: 99,000 > 2^16 (W-W = 11)
     let mut q = vec![0u8];
     q.extend(std::iter::repeat_n(20u8, 9000));
@@ -180,7 +168,7 @@ fn fast_extensions_equal_the_reference_on_very_long_walks() {
         let qr = 1 + rng.below(8990) as usize;
         let sr = 1 + rng.below(8990) as usize;
         let sl = sr.saturating_sub(rng.below(30) as usize);
-        let d = 20 + rng.below(100) as i32;
+        let d = rng.between(20, 119);
         check_call(&q, &s, sl, sr, qr, d, 3);
     }
 }
@@ -189,7 +177,7 @@ fn fast_extensions_equal_the_reference_on_very_long_walks() {
 /// to either end of a sequence.
 #[test]
 fn fast_extensions_equal_the_reference_for_sentinels_in_words() {
-    let mut rng = Rng(0x1234_5678_9ABC_DEF1);
+    let mut rng = Random::xorshift(0x1234_5678_9ABC_DEF1);
     for _ in 0..20_000 {
         let len = 12 + rng.below(40) as usize;
         let mut q = random_seq(&mut rng, len, 1, 28);
@@ -202,7 +190,7 @@ fn fast_extensions_equal_the_reference_for_sentinels_in_words() {
             }
         }
         let w = 1 + rng.below(11) as usize;
-        let d = 1 + rng.below(127) as i32;
+        let d = rng.between(1, 127);
         let qr = rng.below(q.len() as u64) as usize;
         let sr = rng.below(s.len() as u64) as usize;
         let sl = sr.saturating_sub(rng.below(8) as usize);
@@ -301,7 +289,7 @@ fn matrix_tables_hold_the_reference_scores() {
 /// to the reference.
 #[test]
 fn matrix_walks_equal_the_reference_for_every_matrix() {
-    let mut rng = Rng(0x5851_F42D_4C95_7F2D);
+    let mut rng = Random::xorshift(0x5851_F42D_4C95_7F2D);
     for matrix in ScoringMatrix::ALL {
         let m = matrix_table(matrix).unwrap();
         let (bq, bs) = (1..28u8)
@@ -330,7 +318,7 @@ fn matrix_walks_equal_the_reference_for_every_matrix() {
             }
             for _ in 0..40 {
                 let w = 1 + rng.below(m.max_word_size as u64) as usize;
-                let d = 1 + rng.below(127) as i32;
+                let d = rng.between(1, 127);
                 let qr = rng.below(q.len() as u64) as usize;
                 let sr = rng.below(s.len() as u64) as usize;
                 let sl = sr.saturating_sub(rng.below(8) as usize);

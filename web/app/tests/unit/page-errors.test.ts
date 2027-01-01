@@ -15,9 +15,9 @@ function said(...errors: ReadonlyArray<{ name: string; message: string }>): Prom
 test("WebKit's own notices are no exceptions", async () => {
   const notices = [
     { name: '', message: 'ResizeObserver loop completed with undelivered notifications.' },
-    { name: 'Fetch API cannot load http', message: '//localhost:4173/release.json due to access control checks.' },
-    { name: 'XMLHttpRequest cannot load http', message: '//localhost:4173/release.json due to access control checks.' },
-    { name: 'Cannot load http', message: '//localhost:4173/assets/engine-worker.js due to access control checks.' },
+    { name: 'Fetch API cannot load http', message: '/localhost:4173/release.json due to access control checks.' },
+    { name: 'XMLHttpRequest cannot load http', message: '/localhost:4173/release.json due to access control checks.' },
+    { name: 'Cannot load http', message: '/localhost:4173/assets/engine-worker.js due to access control checks.' },
   ];
   expect(await said(...notices)).toBeUndefined();
   expect(await said(...notices, { name: 'TypeError', message: 'Load failed' })).toMatch(/threw 1 exception that .*\nTypeError: Load failed$/s);

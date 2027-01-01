@@ -22,7 +22,7 @@
 //
 // A test of the `context` (or support/profile.ts's `profile`) fixture also fails where the page threw an exception that
 // LOSAT Web did not catch and that could be read (support/page-errors.ts), but for a test whose own script throws
-// (`throwsItself`).
+// (`throwsItself`, which the `context` fixture alone reads).
 import { test as base, type TestInfo } from '@playwright/test';
 import { RENAMED_NAMES_FILE, renameUnuploadable } from './artifact-names';
 import { watchStalledTest } from './browser-threads';

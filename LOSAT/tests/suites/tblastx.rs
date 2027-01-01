@@ -16,6 +16,8 @@ mod tblastx_avg0_one_subject;
 mod tblastx_band;
 #[path = "../tblastx_batch_pipe.rs"]
 mod tblastx_batch_pipe;
+#[path = "../tblastx_cell_map.rs"]
+mod tblastx_cell_map;
 #[path = "../tblastx_chunk_merge.rs"]
 mod tblastx_chunk_merge;
 #[path = "../tblastx_ctx_table.rs"]

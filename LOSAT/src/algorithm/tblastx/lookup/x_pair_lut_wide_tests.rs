@@ -56,16 +56,16 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
         q_min: if table.longest_chain > 0 { q_min } else { 0 },
         q_max,
         table,
-        rank: Vec::new(),
+        cells: XCellIndex::Full,
     }
 }
 
 /// Asserts that `wide` equals `reference` (a table of the full backbone), compacting the
 /// reference where the wide table is compacted.
 fn assert_same(g: usize, wide: &XPairLutGroup, mut reference: XPairLutGroup) {
-    if !wide.rank.is_empty() {
-        let rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut reference.table);
-        assert_eq!(wide.rank, rank, "table {g}: rank differs");
+    if wide.cells.x_is_compacted() {
+        let cells = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut reference.table);
+        assert_eq!(wide.cells, cells, "table {g}: cell index differs");
     } else {
         assert!(
             !crate::algorithm::tblastx::x_scan_bf::x_scan_bf_choice(&reference.table),
@@ -138,8 +138,8 @@ fn check(
         );
         for (g, (a, b)) in wide.iter().zip(&striped).enumerate() {
             assert_eq!(
-                a.rank, b.rank,
-                "table {g}: rank differs with stripes of 2^{bits} cells"
+                a.cells, b.cells,
+                "table {g}: cell index differs with stripes of 2^{bits} cells"
             );
             x_assert_same_group(
                 g,
@@ -159,8 +159,8 @@ fn check(
         if x_direct_covers(word) {
             let direct = q.x_build_group(&locations[g], &XRegions::new());
             assert_eq!(
-                direct.rank, table.rank,
-                "table {g}: rank differs from x_build_group"
+                direct.cells, table.cells,
+                "table {g}: cell index differs from x_build_group"
             );
             x_assert_same_group(
                 g,
@@ -172,7 +172,7 @@ fn check(
         }
         seen.with_entries += usize::from(table.table.longest_chain > 0);
         seen.in_overflow += table.table.overflow.len();
-        seen.compacted += usize::from(!table.rank.is_empty());
+        seen.compacted += usize::from(table.cells.x_is_compacted());
     }
     if starts == [0] {
         // One group: the full table itself.
@@ -182,7 +182,7 @@ fn check(
         let reference = XPairLutGroup {
             q_min: entries.iter().map(|&q| q as u32).min().unwrap_or(0),
             q_max: entries.iter().map(|&q| q as u32).max().unwrap_or(0),
-            rank: Vec::new(),
+            cells: XCellIndex::Full,
             table: BlastAaLookupTable {
                 backbone: full.backbone.clone(),
                 overflow: full.overflow.clone(),
@@ -615,8 +615,8 @@ fn assert_same_tables(at: &str, built: &[XPairLutGroup], reference: &[XPairLutGr
     assert_eq!(built.len(), reference.len(), "{at}: tables");
     for (g, (a, b)) in built.iter().zip(reference).enumerate() {
         assert_eq!(
-            (a.q_min, a.q_max, &a.rank),
-            (b.q_min, b.q_max, &b.rank),
+            (a.q_min, a.q_max, &a.cells),
+            (b.q_min, b.q_max, &b.cells),
             "{at}: table {g}"
         );
         x_assert_same_table_as(&format!("{at}: table {g}:"), &a.table, &b.table);

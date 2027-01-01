@@ -240,6 +240,7 @@ use crate::algorithm::common::x_key_walk::KeyTable;
 use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
+use crate::algorithm::tblastx::x_scan_bf::XCellIndex;
 use crate::algorithm::tblastx::x_work_board::XTaker;
 use crate::utils::x_mapped::{self, X_MAPPED_BYTES};
 use crate::utils::x_regions::XRegions;
@@ -669,6 +670,7 @@ fn add_ns(counter: &AtomicU64, t0: Option<Instant>) {
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub fn print_summary() {
     x_kmerge::print_summary();
+    crate::algorithm::tblastx::x_scan_bf::print_summary();
     // LOSAT_X_SEEDCOMPACT: printed whenever the switch is on, so also when the unit path does not
     // run (zero counters). `bytes_saved` is what the unit outputs no longer
     // request: records x (size of `InitHSP` - size of `XUnitHsp`).
@@ -1361,15 +1363,16 @@ impl<'a> XSubject<'a> {
 
 /// One unit-context group: its contexts' lookup entries and their query-offset bounds.
 struct XGroup {
-    /// The group's table. With `rank` not empty its backbone holds only the cells with entries
+    /// The group's table. With a compacted `cells` its backbone holds only the cells with entries
     /// (`x_scan_bf::x_compact`): it is read through `scan` and `hits`, never by index.
     lookup: BlastAaLookupTable,
     q_min: u32,
     q_max: u32,
     /// EXPERIMENT (LOSAT_X_TBXSCANBF): `x_scan_bf_for(&lookup)`, decided once per table.
     scan_bf: bool,
-    /// The presence-vector rank of a compacted table, empty for a table of the full backbone.
-    rank: Vec<u32>,
+    /// Where the scan finds a word's cell: the cell map of a compacted table (its presence-vector
+    /// rank with LOSAT_X_TBXCELLMAP off), or `Full`.
+    cells: XCellIndex,
     /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table of the full backbone that
     /// NCBI's loop scanned and the scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`),
     /// `None` for the others. `XPairPar::prepare` makes them (`x_make_presence`) when every table of
@@ -1395,10 +1398,10 @@ impl XGroup {
     /// presence bytes when LOSAT_X_TBXSCANBYTE scans them (`x_make_presence`).
     fn new(mut lookup: BlastAaLookupTable, q_min: u32, q_max: u32) -> Self {
         let scan_bf = crate::algorithm::tblastx::x_scan_bf::x_scan_bf_for(&lookup);
-        let rank = if scan_bf {
+        let cells = if scan_bf {
             crate::algorithm::tblastx::x_scan_bf::x_compact(&mut lookup)
         } else {
-            Vec::new()
+            XCellIndex::Full
         };
         if scan_bf {
             crate::algorithm::tblastx::x_scan_bf::x_reach_scan_byte_not_taken();
@@ -1408,7 +1411,7 @@ impl XGroup {
             q_min,
             q_max,
             scan_bf,
-            rank,
+            cells,
             presence: None,
         }
     }
@@ -1417,11 +1420,11 @@ impl XGroup {
     // `new` would compact it).
     /// The group of a direct table (`XPairLutQuery::x_build_group`).
     fn from_direct(g: XPairLutGroup) -> Self {
-        let scan_bf = if g.rank.is_empty() {
-            crate::algorithm::tblastx::x_scan_bf::x_scan_bf_for(&g.table)
-        } else {
+        let scan_bf = if g.cells.x_is_compacted() {
             crate::algorithm::tblastx::x_scan_bf::x_reach_scan_bf(true);
             true
+        } else {
+            crate::algorithm::tblastx::x_scan_bf::x_scan_bf_for(&g.table)
         };
         if scan_bf {
             crate::algorithm::tblastx::x_scan_bf::x_reach_scan_byte_not_taken();
@@ -1431,7 +1434,7 @@ impl XGroup {
             q_min: g.q_min,
             q_max: g.q_max,
             scan_bf,
-            rank: g.rank,
+            cells: g.cells,
             presence: None,
         }
     }
@@ -1450,8 +1453,8 @@ impl XGroup {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:504-505
     /// One scan call of this group's table: `x_scan_subject_byte` on a table with presence bytes
-    /// (LOSAT_X_TBXSCANBYTE), `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or
-    /// `x_scan_subject_compact` on a compacted table. The offset array holds
+    /// (LOSAT_X_TBXSCANBYTE), `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or on a compacted
+    /// table `x_scan_subject_map` (`x_scan_subject_compact` with LOSAT_X_TBXCELLMAP off). The offset array holds
     /// `x_offset_pairs_len(array_size)` entries. Every subject offset is written plus `base`, the
     /// unit's bias (`XHitCtx::bias`): a scan adds it once a range, a block of words or a word, not
     /// to a hit; `scan_range` has no base.
@@ -1466,7 +1469,7 @@ impl XGroup {
         base: u32,
     ) -> i32 {
         if let Some(presence) = &self.presence {
-            crate::algorithm::tblastx::x_scan_bf::x_scan_subject_byte(
+            return crate::algorithm::tblastx::x_scan_bf::x_scan_subject_byte(
                 &self.lookup,
                 presence,
                 subject,
@@ -1475,9 +1478,10 @@ impl XGroup {
                 array_size,
                 scan_range,
                 base,
-            )
-        } else if self.rank.is_empty() {
-            crate::algorithm::tblastx::x_scan_bf::x_scan_subject(
+            );
+        }
+        match &self.cells {
+            XCellIndex::Full => crate::algorithm::tblastx::x_scan_bf::x_scan_subject(
                 self.scan_bf,
                 &self.lookup,
                 subject,
@@ -1486,34 +1490,42 @@ impl XGroup {
                 array_size,
                 scan_range,
                 base,
-            )
-        } else {
-            crate::algorithm::tblastx::x_scan_bf::x_scan_subject_compact(
+            ),
+            XCellIndex::Rank(rank) => crate::algorithm::tblastx::x_scan_bf::x_scan_subject_compact(
                 &self.lookup,
-                &self.rank,
+                rank,
                 subject,
                 seq_ranges,
                 offset_pairs,
                 array_size,
                 scan_range,
                 base,
-            )
+            ),
+            XCellIndex::Map16(_) | XCellIndex::Map32(_) => {
+                crate::algorithm::tblastx::x_scan_bf::x_scan_subject_map(
+                    &self.lookup,
+                    &self.cells,
+                    subject,
+                    seq_ranges,
+                    offset_pairs,
+                    array_size,
+                    scan_range,
+                    base,
+                )
+            }
         }
     }
 
     /// The entries of cell `index` (none for a cell without its presence bit).
     #[cfg(test)]
     fn hits(&self, index: usize) -> &[i32] {
-        if self.rank.is_empty() {
+        if !self.cells.x_is_compacted() {
             return self.lookup.get_hits(index);
         }
-        let word = index >> crate::algorithm::tblastx::lookup::PV_ARRAY_BTS;
-        let bit = index & crate::algorithm::tblastx::lookup::PV_ARRAY_MASK;
-        if (self.lookup.pv[word] >> bit) & 1 == 0 {
+        if !crate::algorithm::tblastx::lookup::pv_test(&self.lookup.pv, index) {
             return &[];
         }
-        let below = self.lookup.pv[word] & ((1u32 << bit) - 1);
-        let cell = &self.lookup.backbone[self.rank[word] as usize + below.count_ones() as usize];
+        let cell = &self.lookup.backbone[self.cells.x_place(&self.lookup.pv, index)];
         let num = cell.num_used as usize;
         if num <= AA_HITS_PER_CELL {
             &cell.entries[..num]

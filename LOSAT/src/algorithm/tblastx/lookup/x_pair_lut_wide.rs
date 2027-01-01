@@ -61,8 +61,8 @@
 //! starts at its first position and takes `count_t[w]` offsets), and the cells' runs of the overflow
 //! are disjoint. `num_used`, the pv bits, the inline entries or the overflow cursor, the overflow
 //! array and `longest_chain` are `BlastAaLookupFinalize`'s function of these chains; the compaction
-//! keeps the cells with entries in index order (`x_scan_bf::x_compact`) with the rank of the
-//! presence vector (`x_scan_bf::x_rank`); `q_min` and `q_max` are the least and greatest offset of a
+//! keeps the cells with entries in index order (`x_scan_bf::x_compact`) with the map of their places
+//! (`x_scan_bf::XCellIndex`); `q_min` and `q_max` are the least and greatest offset of a
 //! source word with a target, as in `x_build_group`; the header fields are the expressions of
 //! `x_build_group`. Only the scheduling (ranges, stripes, the pool's threads) differs, and it changes
 //! no value.
@@ -1254,7 +1254,7 @@ impl XPairLutQuery {
     ) -> BlastAaLookupTable {
         let tables = [self.prepared.lookup_locations.clone()];
         let mut built = self.x_build_tables_wide_with(&tables, on, None, None, false, buffers);
-        debug_assert!(built.len() == 1 && built[0].rank.is_empty());
+        debug_assert!(built.len() == 1 && !built[0].cells.x_is_compacted());
         built.pop().expect("one table").table
     }
 
@@ -1431,7 +1431,11 @@ impl XPairLutQuery {
                 );
                 let compact = compactable
                     && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
-                let backbone_len = if compact { used } else { backbone_size };
+                let backbone_len = if compact {
+                    used + X_COMPACT_END
+                } else {
+                    backbone_size
+                };
                 XWideTable {
                     backbone: match full_blocks {
                         Some(blocks) => blocks.x_backbone(backbone_len),
@@ -1476,7 +1480,15 @@ impl XPairLutQuery {
                 });
                 cursor_base += stripe[t].overflow;
             }
-            debug_assert!(cells_left.is_empty() && overflow_left.is_empty());
+            // The empty cells after a compacted backbone's kept ones.
+            debug_assert_eq!(
+                cells_left.len(),
+                if table.compact { X_COMPACT_END } else { 0 }
+            );
+            for cell in cells_left {
+                cell.write(BackboneCell::default());
+            }
+            debug_assert!(overflow_left.is_empty());
             // The stripes take the words of the backbone's cells; the words left are those past
             // them (`x_pv_words`), whose bits stay clear.
             debug_assert_eq!(
@@ -1628,7 +1640,8 @@ impl XPairLutQuery {
             .zip(q_bounds)
             .map(|(table, (q_min, q_max))| {
                 // SAFETY: 3 (c) wrote every cell of the backbone (each stripe its part: all its
-                // cells, or, compacted, its cells with entries, which the totals counted) and
+                // cells, or, compacted, its cells with entries, which the totals counted; 3 (b) the
+                // empty ones after them) and
                 // every entry of the overflow (each stripe's part, as it asserted after its
                 // appends; the parts cover the overflow).
                 let (backbone, overflow) = unsafe {
@@ -1639,15 +1652,15 @@ impl XPairLutQuery {
                 };
                 let longest_chain = i32::try_from(table.longest)
                     .expect("NCBI BLAST lookup chain hit count must fit Int4");
-                let rank = if table.compact {
-                    crate::algorithm::tblastx::x_scan_bf::x_rank(&table.pv)
+                let cells = if table.compact {
+                    XCellIndex::x_of_compacted(&table.pv, backbone.len() - X_COMPACT_END, regions)
                 } else {
-                    Vec::new()
+                    XCellIndex::Full
                 };
                 XPairLutGroup {
                     q_min: if longest_chain > 0 { q_min } else { 0 },
                     q_max,
-                    rank,
+                    cells,
                     table: BlastAaLookupTable {
                         backbone,
                         overflow,

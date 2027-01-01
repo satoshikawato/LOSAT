@@ -1127,7 +1127,7 @@ fn x_scan_byte_stops_on_presence_bytes_of_a_larger_table() {
     let lookup = lookup_for(std::slice::from_ref(&query), 11);
     let presence = x_build_presence(&lookup);
     let mut compact = lookup_for(&[query], 11);
-    let _rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut compact);
+    let _cells = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut compact);
     assert!(compact.backbone.len() < lookup.backbone.len());
     scan_once(&compact, &presence, &[0u8; 10], (0, 7));
 }

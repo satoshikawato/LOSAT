@@ -618,7 +618,7 @@ fn sub_lookup_chains_remerge_to_the_full_chain() {
     // The tables of 300-letter contexts are sparse: with LOSAT_X_TBXSCANBF they keep only
     // their cells with entries (`XGroup::new`), read here through `XGroup::hits`.
     assert_eq!(
-        groups.iter().all(|g| !g.rank.is_empty()),
+        groups.iter().all(|g| g.cells.x_is_compacted()),
         crate::algorithm::tblastx::x_scan_bf::x_tbx_scan_bf()
     );
     for idx in 0..lookup.backbone.len() {

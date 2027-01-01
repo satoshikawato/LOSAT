@@ -15,13 +15,13 @@ use anyhow::Result;
 use super::bioseq::{BioseqInput, BioseqLetters};
 use super::masks::{Frame, MaskEntry};
 use super::strategy::StrategyExport;
-use super::writer::{RequestInputs, RequestQueries};
+use super::writer::{RequestInputs, RequestQueries, SubjectBioseqs};
 use crate::blastinput::seq_range::RecordPlacement;
 use crate::report::serial::pssm::PssmWithParameters;
 
 /// What a request reads of a query or subject record. No NCBI counterpart: LOSAT has two record
 /// types (`blastinput::fasta_reader::FastaRecord`, BLASTX's `blastx::input::FastaRecord`).
-pub(crate) trait RequestRecord {
+pub(crate) trait RequestRecord: Sync {
     /// The record as the Bioseq of a request, of molecule `protein`, with its defline line (the
     /// line as read, else `>` and the title); a query of `-parse_deflines` with an id that is not
     /// local also as the Seq-loc of its searched interval (`seq_loc`).
@@ -196,13 +196,14 @@ impl<'a, R: RequestRecord + 'a> FoundQueries<'a, R> {
 }
 
 /// The requests of a run's query batches (or of the batches of one call that writes their
-/// archives): the policy, the `-subject` records as the Bioseqs that every request holds (made
-/// once; `None` for `-db`), the record that the archive lists in each one's place (`with_listing`),
+/// archives): the policy, the `-subject` records, whose Bioseqs every request holds (each made where
+/// it is written; `None` for `-db`), the record that the archive lists in each one's place
+/// (`with_listing`),
 /// the found queries' Bioseqs in the places of the records the scope finds as queries (`with_found`)
 /// and the PSSM of a PSSM query (`with_pssm_query`).
 pub(crate) struct RunRequests<'a> {
     policy: RequestPolicy,
-    subjects: Vec<BioseqInput<'a>>,
+    subjects: Option<Box<dyn SubjectBioseqs + 'a>>,
     /// The run's `db_subject::archive_listed` of the `-subject` records, which the archive writes
     /// (`with_listing`); each record its own for the search strategy and for `-db`.
     listed: &'a crate::report::db_subject::ArchiveListing,
@@ -214,23 +215,41 @@ pub(crate) struct RunRequests<'a> {
     pssm: Option<Arc<PssmWithParameters>>,
 }
 
-impl<'a> RunRequests<'a> {
-    /// The requests of a run of `policy`, with the `-subject` records `subjects` (`None` for `-db`),
-    /// whose Bioseqs are made here once for every request.
-    pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
-        let subjects = subjects
-            .unwrap_or_default()
-            .iter()
-            .map(|record| BioseqInput {
-                seq_loc: None,
-                ..record.bioseq(policy.subject_protein)
-            })
-            .collect();
-        Self::of_bioseqs(policy, subjects)
+/// `-subject` records of molecule `protein`.
+struct Records<'a, R> {
+    records: &'a [R],
+    protein: bool,
+}
+
+impl<R: RequestRecord> SubjectBioseqs for Records<'_, R> {
+    fn count(&self) -> usize {
+        self.records.len()
     }
 
-    /// `new` of the Bioseqs `subjects` of the `-subject` records (none for `-db`).
-    pub(crate) fn of_bioseqs(policy: RequestPolicy, subjects: Vec<BioseqInput<'a>>) -> Self {
+    fn bioseq(&self, index: usize) -> BioseqInput<'_> {
+        BioseqInput {
+            seq_loc: None,
+            ..self.records[index].bioseq(self.protein)
+        }
+    }
+}
+
+impl<'a> RunRequests<'a> {
+    /// The requests of a run of `policy`, with the `-subject` records `subjects` (`None` for `-db`).
+    pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
+        let protein = policy.subject_protein;
+        let subjects = subjects.map(|records| Records { records, protein });
+        Self::of_subjects(
+            policy,
+            subjects.map(|records| Box::new(records) as Box<dyn SubjectBioseqs + 'a>),
+        )
+    }
+
+    /// `new` of `-subject` records that make their Bioseqs themselves (`None` for `-db`).
+    pub(crate) fn of_subjects(
+        policy: RequestPolicy,
+        subjects: Option<Box<dyn SubjectBioseqs + 'a>>,
+    ) -> Self {
         RunRequests {
             policy,
             listed: crate::report::db_subject::ArchiveListing::own(),
@@ -306,7 +325,7 @@ impl<'a> RunRequests<'a> {
         if let Some(pssm) = self.pssm.as_deref() {
             return each(&RequestInputs {
                 queries: RequestQueries::Pssm(pssm),
-                subjects: &self.subjects,
+                subjects: self.subjects.as_deref(),
                 listed_subjects: self.listed,
                 found_subjects: &self.found,
                 required: None,
@@ -339,7 +358,7 @@ impl<'a> RunRequests<'a> {
             .map_or_else(Vec::new, |frames| frames.masks(queries));
         each(&RequestInputs {
             queries: RequestQueries::Bioseqs(&query_inputs),
-            subjects: &self.subjects,
+            subjects: self.subjects.as_deref(),
             listed_subjects: self.listed,
             found_subjects: &self.found,
             required,

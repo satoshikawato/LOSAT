@@ -3,6 +3,7 @@
 //! records are between, so that a record of 2^30 letters and more, and many long records, fit in the 4 GiB
 //! of a wasm32 module (docs/web/abi_v2.md §3). The runs that gap lines stand for have their place in it.
 //! The index scan's list of the records takes blocks up to one length, however many records there are.
+//! What `register` keeps has no room beyond its records, and a run makes no list of its subjects' Bioseqs.
 //! The holes between blocks are the allocator's: tests/v_abi.js looks at the module's own size.
 //!
 //! No NCBI counterpart: the memory of LOSAT Web's engine.
@@ -15,6 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use losat::web_adapter::{read_all, BytesReader, FastaInputSource, ReaderConfig, ToTheEnd};
 use losat_web_adapter::input::{double, HostInput, Input};
+use losat_web_adapter::run::{self, Program};
 use losat_web_adapter::scan::{read_scanned, RecordList, ScanRecord, WithDeflines};
 use losat_web_adapter::store;
 
@@ -80,6 +82,8 @@ unsafe impl GlobalAlloc for Counted {
 static ALLOCATOR: Counted = Counted;
 
 const MIB: usize = 1 << 20;
+/// The width of `lines` with every letter on one line.
+const ONE_LINE: usize = usize::MAX;
 
 /// The memory of one `register` of `text`: the most held at a time, the longest block, and what stays.
 fn registered(program: &str, role: u32, text: Vec<u8>, case: &str) -> (usize, usize, usize) {
@@ -102,6 +106,52 @@ fn registered(program: &str, role: u32, text: Vec<u8>, case: &str) -> (usize, us
     let kept = HELD.load(Relaxed) - before;
     store::release(handle).unwrap();
     (peak, longest, kept)
+}
+
+/// A handle for `text`, read as an input of `role` of blastn.
+fn handle(role: u32, text: Vec<u8>) -> u32 {
+    let input = text.len();
+    double::set(double::Host {
+        inputs: vec![text],
+        window: MIB,
+        ..Default::default()
+    });
+    let failed = Cell::new(false);
+    let host = HostInput::new(0, input, &failed);
+    store::register("blastn", role, true, false, &host)
+        .unwrap()
+        .0
+}
+
+/// The longest block that a BLASTN run with every output takes for `subjects` short subjects.
+fn longest_of_a_run(subjects: usize) -> usize {
+    let letters = lines(600, ONE_LINE, "\n", false);
+    let query = handle(0, [b">q\n", &letters[..]].concat());
+    let subject = handle(1, b">s\nACGTTGCAACACGTTGCAAC\n".repeat(subjects));
+    let words = [
+        "blastn",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-num_threads",
+        "1",
+    ];
+    LONGEST.store(0, Relaxed);
+    store::with_inputs(
+        Program::Blastn,
+        query,
+        subject,
+        &words,
+        Some(true),
+        |queries, end, subjects, _| run::run(&words, queries, end, subjects),
+    )
+    .unwrap()
+    .unwrap();
+    let longest = LONGEST.load(Relaxed);
+    store::release(query).unwrap();
+    store::release(subject).unwrap();
+    longest
 }
 
 /// `letters` letters in lines of `width`, each with its end of line; runs of 300 upper-case and 200
@@ -144,7 +194,7 @@ impl BytesReader for Longer<'_> {
 fn a_record_takes_one_block_that_its_input_bounds() {
     /// The window, the buffers of a line (2 MiB) and of letters, and the lists of masked letters.
     const SMALL: usize = 6 * MIB;
-    const ONE: usize = usize::MAX;
+    const ONE: usize = ONE_LINE;
     // What a block has beyond the input's end (`to_the_end` of the reader's stream).
     let slack = |input: usize| input / 32_768;
     // `long` records with 15 short ones behind each.
@@ -261,6 +311,27 @@ fn a_record_takes_one_block_that_its_input_bounds() {
     assert_eq!(scanned.unwrap().unwrap().0.records.len(), 1 + SHORT);
     let block = RecordList::BLOCK * size_of::<ScanRecord>();
     assert_eq!(longest, block, "the longest block of the scan");
+
+    // The records kept, behind a number of them that the doubling list has just room for and behind one
+    // that leaves much of it empty.
+    let kept_each = |records: usize| {
+        let text = b">s\nACGT\n".repeat(records);
+        registered("blastn", 1, text, "short records").2 / records
+    };
+    let (full, part) = (kept_each(65_536), kept_each(40_000));
+    assert!(
+        part <= full + 1,
+        "{part} bytes a record, {full} in a full list"
+    );
+
+    // A run's longest list with one entry a subject is that of its preliminary hits' lists; an entry with
+    // each subject's Bioseq would be several times as long.
+    const SUBJECTS: usize = 200_000;
+    let longest = longest_of_a_run(SUBJECTS);
+    assert!(
+        longest <= SUBJECTS * size_of::<Vec<u8>>(),
+        "a block of {longest} for {SUBJECTS} subjects"
+    );
 
     // More bytes to come than a block can hold: the request is bounded, and where there is no memory for
     // it the letters grow as they can.

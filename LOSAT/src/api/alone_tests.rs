@@ -1287,7 +1287,7 @@ fn strategy_batches(
         }];
         let request = RequestInputs {
             queries: RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,

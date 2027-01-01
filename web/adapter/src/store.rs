@@ -212,7 +212,7 @@ pub fn register<'a>(
     let mut store = store().lock().expect("input store");
     let handle = store.next_handle()?;
     write_answer(&mut response, handle, scanned.records.len(), &end);
-    store.entries.insert(
+    store.keep(
         handle,
         Registered {
             role,
@@ -246,6 +246,13 @@ impl Store {
             .checked_add(1)
             .ok_or_else(|| "input handle space exhausted".to_string())?;
         Ok(self.next)
+    }
+
+    /// Keeps `input` under `handle`. The reader's list of records grew by doubling: what it has beyond
+    /// its records goes back to the memory, where a run finds it.
+    fn keep(&mut self, handle: u32, mut input: Registered) {
+        input.records.shrink_to_fit();
+        self.entries.insert(handle, input);
     }
 }
 
@@ -520,7 +527,7 @@ pub fn register_inputs<'a>(
         (subject_handle, ROLE_SUBJECT, subjects, QueryEnd::Input),
     ];
     for (handle, role, records, end) in inputs.into_iter().filter(|(handle, ..)| *handle != 0) {
-        store.entries.insert(
+        store.keep(
             handle,
             Registered {
                 role,
@@ -560,7 +567,7 @@ fn register_unread(words: &[&str]) -> Result<(u32, u32, String), String> {
         let _ = write!(response, "\"{name}\":");
         // No records: no column of the input is sent (docs/web/abi_v2.md §5).
         write_answer(&mut response, handle, 0, &QueryEnd::Input);
-        store.entries.insert(
+        store.keep(
             handle,
             Registered {
                 role,

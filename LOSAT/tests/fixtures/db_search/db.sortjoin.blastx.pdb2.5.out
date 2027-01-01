@@ -50,8 +50,17 @@
       <Hsp_hseq>GLDALLGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF</Hsp_hseq>
       <Hsp_midline>G    LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQINFKDDMDQCDWFHVRIGHMTHVWFWNWRVF</Hsp_midline>
     </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>pdb|1ABC| </Hit_id>
+  <Hit_def>chain record</Hit_def>
+  <Hit_accession>1ABC</Hit_accession>
+  <Hit_len>160</Hit_len>
+  <Hit_hsps>
     <Hsp>
-      <Hsp_num>2</Hsp_num>
+      <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>131.339</Hsp_bit-score>
       <Hsp_score>329</Hsp_score>
       <Hsp_evalue>7.9963e-42</Hsp_evalue>
@@ -72,7 +81,7 @@
   </Hit_hsps>
 </Hit>
 <Hit>
-  <Hit_num>2</Hit_num>
+  <Hit_num>3</Hit_num>
   <Hit_id>pdb|1ABC|BB</Hit_id>
   <Hit_def>chain record</Hit_def>
   <Hit_accession>1ABC_BB</Hit_accession>

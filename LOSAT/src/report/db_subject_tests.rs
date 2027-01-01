@@ -8096,7 +8096,7 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
 // end only in the programs of approved exception 2 of PD-LOSAT-NCBI-DEFECTS, BLASTN, TBLASTX and
 // TBLASTN (a nucleotide database): BLASTX and RPSTBLASTN refuse a found nucleotide query's, where
 // NCBI BLAST+ 2.17.0 crashes (review D4 NEW MEDIUM-1, decision KB-F1-5 of line RG-KB; row
-// db.x73.bx.own_lcl.punct.f0.reject).
+// db.x73.bx.own_lcl.punct.f0).
 #[test]
 fn a_found_query_title_takes_the_rules_of_its_own_molecule() {
     use crate::algorithm::common::database::check_shown_parsed_subject;

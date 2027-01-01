@@ -674,14 +674,56 @@ fn masked_letters(
     let MaskRanges::Ranges(ranges) = db.mask_ranges_at(at, algorithm).ok()? else {
         return None;
     };
+    let ranges = ranges.iter().map(|&(start, end)| (start.into(), end.into()));
+    let letter = if protein { b'X' } else { b'N' };
+    Some(written_over((held, from), ranges, letter))
+}
+
+/// The letters `held` of a sequence, from its place `from` on, with `letter` over the half-open
+/// `ranges` of the sequence.
+fn written_over(
+    (held, from): (&[u8], u64),
+    ranges: impl Iterator<Item = (u64, u64)>,
+    letter: u8,
+) -> Vec<u8> {
     let mut letters = held.to_vec();
-    let place = |at: u32| u64::from(at).saturating_sub(from).min(held.len() as u64) as usize;
+    let place = |at: u64| at.saturating_sub(from).min(held.len() as u64) as usize;
     for (start, end) in ranges {
         if let Some(masked) = letters.get_mut(place(start)..place(end)) {
-            masked.fill(if protein { b'X' } else { b'N' });
+            masked.fill(letter);
         }
     }
-    Some(letters)
+    letters
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:90-127
+/// The half-open ranges of the query `id` that `-lcase_masking` masked in a deltablast search,
+/// whose PSSM has `X` for each of their letters: its counts leave them out. None in the other
+/// programs, which count the letters of the query itself.
+fn masked_in_pssm<'r>(
+    request: &'r Request,
+    id: &'r ParsedSeqId,
+) -> impl Iterator<Item = (u64, u64)> + 'r {
+    let delta = request.service == b"delta_blast";
+    let params = request.params().iter().filter(move |_| delta);
+    params
+        .filter(|param| param.name == b"LCaseMask")
+        .filter_map(|param| match param.value().choice() {
+            ("query-mask", mask) => Some(mask.field(member::blast4_mask::LOCATIONS).items()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|loc| match loc.choice() {
+            ("packed-int", ranges) => Some(ranges.items()),
+            _ => None,
+        })
+        .flatten()
+        .filter(move |int| int.field(member::seq_interval::ID).seq_id() == id)
+        .map(|int| {
+            let end = |at| int.field(at).int().max(0) as u64;
+            let (from, to) = (member::seq_interval::FROM, member::seq_interval::TO);
+            (end(from), end(to) + 1)
+        })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:586-607
@@ -918,7 +960,8 @@ pub(super) fn hit_ids(request: &Request, alignments: &[V<'_>], first_object: boo
 /// takes the database's record of a location's id as the query, also where the query was another
 /// sequence. The lookups are the report's own, in its order, on a copy of the run's loaders (the
 /// report makes them again). A letter that the search masked in the database may count or not
-/// ([`hard_mask`]). A hit whose lookup fails is not proved: the report ends there, or its
+/// ([`hard_mask`]), and so may one of the query that a PSSM does not hold ([`masked_in_pssm`]). A
+/// hit whose lookup fails is not proved: the report ends there, or its
 /// limit of hits leaves that one out.
 pub(super) fn prove_located(
     inputs: &ObjectInputs<'_>,
@@ -967,11 +1010,14 @@ pub(super) fn prove_located(
             return Ok(());
         };
         let block = lookups.entry(&queries, block);
-        if let Some(loc) = locs.next().filter(|_| block.found()) {
-            if let Some(id) = other_end(&loc, request, block.length) {
+        let loc = locs.next();
+        if let Some(loc) = loc.as_ref().filter(|_| block.found()) {
+            if let Some(id) = other_end(loc, request, block.length) {
                 return Err(lost(id));
             }
         }
+        let lower_case: Vec<(u64, u64)> = (loc.as_ref().and_then(super::tabular::location_id))
+            .map_or_else(Vec::new, |id| masked_in_pssm(request, id).collect());
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             let (Ok(query), Ok(id)) = (align.seq_id(0), align.seq_id(1)) else {
                 continue;
@@ -1005,6 +1051,16 @@ pub(super) fn prove_located(
                 };
                 if let Some((masked, from)) = &masked {
                     letters.subject.letters = RowSource::Held(masked, *from);
+                }
+                let in_pssm = match letters.query.letters {
+                    RowSource::Held(held, from) if !lower_case.is_empty() => {
+                        let ranges = lower_case.iter().copied();
+                        Some((written_over((held, from), ranges, b'X'), from))
+                    }
+                    _ => None,
+                };
+                if let Some((masked, from)) = &in_pssm {
+                    letters.query.letters = RowSource::Held(masked, *from);
                 }
                 letters_alike(&pair, nucleotide, &letters)
             });

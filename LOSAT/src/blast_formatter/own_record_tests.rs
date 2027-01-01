@@ -595,6 +595,43 @@ fn a_location_is_proved_by_the_letters_that_a_hard_mask_left() {
     }
 }
 
+// deltablast -lcase_masking: its PSSM has `X` for the lower-case letters of the query, so the counts
+// leave them out (the same 49 and 46, as of a query with letters 30 to 51 in lower case).
+#[test]
+fn a_location_is_proved_by_the_letters_that_the_lower_case_left() {
+    let mut text = archive_with_db("own_hmask");
+    let mask = "program-options {\n        {\n          name \"LCaseMask\",\n          value query-mask \
+                {\n            locations {\n              packed-int {\n                {\n                  \
+                from 29,\n                  to 50,\n                  id genbank {\n                    \
+                accession \"AAA00001\",\n                    version 1\n                  }\n                \
+                }\n              }\n            },\n            frame notset\n          }\n        },";
+    for (plain, masked) in [
+        ("service \"plain\"", "service \"delta_blast\""),
+        ("program-options {", mask),
+        ("value integer 2\n", "value integer 1\n"),
+    ] {
+        let at = match plain {
+            "value integer 2\n" => text.find("SubjectMaskingType").unwrap(),
+            _ => 0,
+        };
+        let (before, after) = text.split_at(at);
+        assert!(after.contains(plain), "{plain}");
+        text = before.to_owned() + &after.replacen(plain, masked, 1);
+    }
+    let counts = report_of(&text, "6 sseqid nident");
+    assert_eq!(counts, "gb|AAA00001.1|\t70\ngb|AAA00002.1|\t67\n");
+    let lost = "does not hold the sequence of gb|AAA00001.1| ";
+    for (whole, changed) in [
+        ("value int 49", "value int 47"),
+        ("service \"delta_blast\"", "service \"plain\""),
+        ("accession \"AAA00001\",\n                    version 1", "accession \"AAA00003\",\n                    version 1"),
+    ] {
+        let changed = text.replacen(whole, changed, 1);
+        assert_ne!(changed, text);
+        assert_refused(&changed, &FORMATS, lost);
+    }
+}
+
 // Two searches, each of a query `Query_1`; psiblast with two queries `lcl|qa`, two rounds each; the
 // two rounds of one query of deltablast. The ids match in all three: only the rounds are one report.
 #[test]

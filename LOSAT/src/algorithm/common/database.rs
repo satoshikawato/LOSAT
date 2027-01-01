@@ -2174,8 +2174,10 @@ pub(crate) fn report_sum_refusal(
 // error of the setup, "The average subject length is too short", probe p5_pr_sum2#6 of line RG
 // D1a-3) never reaches the documents' sums. The documents' refusals are LOSAT's report writers'
 // (`StructuredXml::start` of `report::blast_xml::writer` and `report::blast_xml2::writer`), made
-// before the first byte of the document (the XML2 and JSON documents' start included, which NCBI
-// writes before the search: `report::blast_xml::StartFirst`).
+// before the document's first report. The start of an XML2 or JSON document, which NCBI writes into
+// its stream's buffer before the search, is not written then (`report::blast_xml::StartFirst`),
+// but where a warning before flushed it, and in BLASTX on standard output also a read of the query
+// from standard input or a terminal (`blastx::blast_xml::refuses_report`).
 /// LOSAT's refusal of the database counts of the report of `outfmt` that NCBI's sums overflow
 /// (`report_sum_refusal`): its own type, which BLASTX's documents tell from the errors after which
 /// their start stands (`blastx::blast_xml::refuses_report`).
@@ -10932,8 +10934,9 @@ impl TaxonomyRefusal {
     /// ([`TaxonomyRefusal::ncbi_crashes`]), which fails the query batch whose loads make it after
     /// the reports of the batches before ([`batch_loads_error`]; the start of an XML2 or JSON
     /// document stands: BLASTX, `blast_xml::refuses_report`). Any other refusal is returned as it is: each program's
-    /// loop places it, after the reports of the batches before in BLASTN's and TBLASTX's streams
-    /// (TBLASTX: D-SO-5), before the run's first byte where the program models every batch first.
+    /// loop places it, after the reports of the batches before in BLASTN's, BLASTX's and TBLASTX's
+    /// streams (BLASTX: OBX-1; TBLASTX: D-SO-5), before the run's first byte where the program models
+    /// every batch first.
     pub(crate) fn fails_its_batch(error: &anyhow::Error) -> bool {
         error
             .downcast_ref::<TaxonomyRefusal>()

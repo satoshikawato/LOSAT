@@ -8,19 +8,21 @@
 /// (LOSAT's refusal of the first report) leaves nothing. The start is written before the call's
 /// first write, NCBI flush or region of the output (`emit`), and the call's other writes pass
 /// through unchanged.
-pub(crate) struct StartFirst<'w> {
-    inner: &'w mut dyn crate::report::ostream::ReportWrite,
+pub(crate) struct StartFirst<W: crate::report::ostream::ReportWrite> {
+    inner: W,
     start: Vec<u8>,
 }
 
-impl<'w> StartFirst<'w> {
+impl<W: crate::report::ostream::ReportWrite> StartFirst<W> {
     /// `inner`, with the document's start `start` (none: it was written before) before its first
     /// write.
-    pub(crate) fn new(
-        inner: &'w mut dyn crate::report::ostream::ReportWrite,
-        start: Vec<u8>,
-    ) -> Self {
+    pub(crate) fn new(inner: W, start: Vec<u8>) -> Self {
         StartFirst { inner, start }
+    }
+
+    /// The document starts now, with `start` (empty: nothing waits any longer).
+    pub(crate) fn set_start(&mut self, start: Vec<u8>) {
+        self.start = start;
     }
 
     /// Whether the start is not written yet.
@@ -38,7 +40,7 @@ impl<'w> StartFirst<'w> {
     }
 }
 
-impl std::io::Write for StartFirst<'_> {
+impl<W: crate::report::ostream::ReportWrite> std::io::Write for StartFirst<W> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         if bytes.is_empty() {
             return Ok(0);
@@ -70,7 +72,7 @@ impl std::io::Write for StartFirst<'_> {
     }
 }
 
-impl crate::report::ostream::ReportWrite for StartFirst<'_> {
+impl<W: crate::report::ostream::ReportWrite> crate::report::ostream::ReportWrite for StartFirst<W> {
     fn site(&mut self, site: crate::report::ostream::Site) -> std::io::Result<()> {
         self.emit()?;
         self.inner.site(site)

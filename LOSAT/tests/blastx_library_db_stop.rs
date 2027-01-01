@@ -276,6 +276,128 @@ fn a_library_run_with_an_unreported_taxonomy_name_writes_ncbis_bytes() {
     }
 }
 
+/// The query `z1` of `tests/db_search/tchar/tc_qv5z.fna`, whose first frame is the only sequence of
+/// `tchar/tc_v5z_p`: a database made with parsed Seq-ids, whose `lcl|` id holds the byte 0xE9.
+fn parsed_refused_record() -> String {
+    let records = std::fs::read_to_string(crate_dir().join("tests/db_search/tchar/tc_qv5z.fna"))
+        .expect("the query fixture");
+    records[records.find(">qz ").expect("the query z1")..].to_owned()
+}
+
+/// A reported sequence whose stored Seq-id LOSAT refuses (`ParsedRefusal`; NCBI BLAST+ 2.17.0 writes the
+/// byte as `#`). In the second query batch: the library leaves the first batch's report or its side
+/// file, and no file of the refused one, as the refusal comes before the first report of its batch.
+/// In the first batch: no byte. Both as the command line.
+#[test]
+fn a_refused_stored_seqid_leaves_the_batches_before() {
+    let dir = test_dir("parsed");
+    let db = "tests/db_search/tchar/tc_v5z_p";
+    let refused = parsed_refused_record();
+    let (later, first) = (dir.join("later.fna"), dir.join("first.fna"));
+    std::fs::write(&later, format!(">q1 no hit\n{NO_HIT}\n{refused}")).expect("write an input");
+    std::fs::write(&first, &refused).expect("write an input");
+    for outfmt in ["5", "13", "14", "15", "16"] {
+        for (query, batch) in [(&later, "second"), (&first, "first")] {
+            let what = format!("outfmt {outfmt}, refused in the {batch} batch");
+            let more = ["-evalue", "1e-20"];
+            let library = search(&dir, true, db, query, outfmt, &[EACH], &more);
+            assert_eq!(library.code, Some(1), "{what}: {}", library.stderr);
+            assert!(
+                library
+                    .stderr
+                    .contains("has a stored Seq-id with a byte outside"),
+                "{what}: {}",
+                library.stderr
+            );
+            let stdout = String::from_utf8_lossy(&library.stdout);
+            match outfmt {
+                _ if batch == "first" => assert!(library.wrote_nothing(), "{what}: {stdout}"),
+                "13" | "14" => {
+                    let side_files = library.side_files();
+                    assert_eq!(side_files.len(), 1, "{what}: {side_files:?}");
+                }
+                "5" => assert_eq!(stdout.matches("<Iteration>").count(), 1, "{what}"),
+                "15" => assert_eq!(stdout.matches("\"report\": {").count(), 1, "{what}"),
+                _ => assert_eq!(stdout.matches("\n<BlastOutput2>").count(), 1, "{what}"),
+            }
+            let cli = search(&dir, false, db, query, outfmt, &[EACH], &more);
+            same_as_command_line(&what, &library, &cli);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+/// Where the report and the messages go to one place, the start of an XML2 or JSON document comes
+/// before the first warning, as NCBI writes it (its post flushes standard output) and as the
+/// command line does. A first report that LOSAT refuses leaves the start and the warning before
+/// it, or without a warning the message alone.
+#[test]
+fn the_start_of_a_document_comes_before_the_first_warning() {
+    const WARNING: &str = "FASTA-Reader: Ignoring invalid residues";
+    let dir = test_dir("merged");
+    let merged = |library: bool, query: &Path, outfmt: &str| {
+        let mut command = if library {
+            example_command(&dir.join("home"))
+        } else {
+            let mut command = losat();
+            empty_home(&mut command, &dir.join("home"));
+            command
+        };
+        let path = dir.join("merged.txt");
+        let file = std::fs::File::create(&path).expect("the file of both streams");
+        command
+            .current_dir(crate_dir())
+            .args(["blastx", "-db", "tests/db_search/ids/prot_v5"])
+            .args(["-evalue", "1e-20", "-num_threads", "1", "-outfmt", outfmt])
+            .arg("-query")
+            .arg(query)
+            .stdout(file.try_clone().expect("the file's second handle"))
+            .stderr(file)
+            .status()
+            .expect("run the search");
+        let text = std::fs::read(&path).expect("what the run wrote");
+        String::from_utf8_lossy(&text).replace("Error: ", "")
+    };
+    let query = |name: &str, records: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, records).expect("write an input");
+        path
+    };
+    // A `J` is no nucleotide letter: the reader drops it with a warning.
+    let written = query("written.fna", &format!(">q1\n{NO_HIT}J\n>q2\n{NO_HIT}\n"));
+    let warned = query("warned.fna", &format!(">{PUNCTUATION}\n{NO_HIT}J\n"));
+    let refused = query("refused.fna", &format!(">{PUNCTUATION}\n{NO_HIT}\n"));
+    for (outfmt, start) in [("15", "{\n\"BlastOutput2\": ["), ("16", "<?xml version=")] {
+        for (name, query) in [
+            ("written", &written),
+            ("warned", &warned),
+            ("refused", &refused),
+        ] {
+            let what = format!("outfmt {outfmt}, {name}");
+            let library = merged(true, query, outfmt);
+            if name == "refused" {
+                assert!(library.starts_with(TITLE_REFUSAL), "{what}: {library}");
+            } else {
+                assert!(library.starts_with(start), "{what}: {library}");
+                let (before, after) = library.split_once(WARNING).expect("the warning");
+                let report = if outfmt == "15" {
+                    "\"report\""
+                } else {
+                    "<report>"
+                };
+                assert!(!before.contains(report), "{what}: {library}");
+                assert_eq!(
+                    (after.contains(report), after.contains(TITLE_REFUSAL)),
+                    (name == "written", name == "warned"),
+                    "{what}: {library}"
+                );
+            }
+            assert_eq!(library, merged(false, query, outfmt), "{what}");
+        }
+    }
+}
+
 /// A query title that LOSAT refuses in the second query batch: the library leaves the first batch's
 /// report, or its side file (and the refused report's, which NCBI opens first, empty), as the command
 /// line does.

@@ -218,8 +218,7 @@ impl Diagonals {
     /// query, down to one entry: NCBI's loop starts at 1 and never doubles for a sum of 1 or less.
     fn array_length(query_length: usize, window: i32) -> Result<usize> {
         let query_length = i32::try_from(query_length).unwrap_or(i32::MAX);
-        crate::blastinput::app::check_diag_table_window(query_length, window, "BLASTX")
-            .map_err(crate::blastinput::app::ErrorAfterBatchReports::new)?;
+        crate::blastinput::app::check_diag_table_window(query_length, window, "BLASTX")?;
         let wanted = (i64::from(query_length) + i64::from(window)).max(1);
         Ok(usize::try_from(wanted)?.next_power_of_two())
     }

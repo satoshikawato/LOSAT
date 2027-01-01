@@ -814,13 +814,21 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
     );
     let mut joined = vec![Some(hit_list(&[twin, copy, other]))];
     assert_eq!(
-        report_ordinal_ids(db, &mut joined, 1, PROGRAM, true).unwrap(),
+        report_ordinal_ids(db, &mut joined, 1, PROGRAM, true, false).unwrap(),
         None
     );
     assert_eq!(oids(&joined), [1, 1, 0]);
+    // A program that shows every hit as its own sequence counts the copy so too, and keeps it
+    // as itself.
+    let mut joined = vec![Some(hit_list(&[twin, copy, other]))];
+    assert_eq!(
+        report_ordinal_ids(db, &mut joined, 1, PROGRAM, true, true).unwrap(),
+        None
+    );
+    assert_eq!(oids(&joined), [1, db.outside_ordinal(copy).unwrap(), 0]);
     let mut apart = vec![Some(hit_list(&[twin, other, copy]))];
     assert_eq!(
-        report_ordinal_ids(db, &mut apart, 1, PROGRAM, true)
+        report_ordinal_ids(db, &mut apart, 1, PROGRAM, true, false)
             .unwrap()
             .map(|dropped| dropped.hsps),
         Some(vec![1])
@@ -829,7 +837,7 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
     let database = open(1, "dup");
     let db = database.x_seqdb();
     let mut unfound = vec![Some(hit_list(&[twin, copy, other]))];
-    let error = report_ordinal_ids(db, &mut unfound, 1, PROGRAM, true).unwrap_err();
+    let error = report_ordinal_ids(db, &mut unfound, 1, PROGRAM, true, false).unwrap_err();
     assert!(
         error.to_string().contains(&format!(
             "a hit of the profile of OID {twin} outside the RPS-BLAST database's alias files' FIRST_OID, LAST_OID and OIDLIST (NCBI BLAST+ 2.17.0's report does not find it"
@@ -858,13 +866,24 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
         let database = open(2, copy_dir);
         let db = database.x_seqdb();
         let mut found_other = vec![Some(hit_list(&[twin, copy, other]))];
-        let error = report_ordinal_ids(db, &mut found_other, 1, PROGRAM, true).unwrap_err();
+        let error = report_ordinal_ids(db, &mut found_other, 1, PROGRAM, true, false).unwrap_err();
         assert!(
             error.to_string().contains(&format!(
                 "a hit of the profile of OID {copy} outside the RPS-BLAST database's alias files' FIRST_OID, LAST_OID and OIDLIST, whose Seq-id NCBI BLAST+ 2.17.0's report finds in another record or other letters (the profile of OID {twin})"
             )),
             "{copy_dir}: {error}"
         );
+        // A program that shows every hit as its own sequence counts the two as two subjects: the
+        // second is past the cut.
+        let mut two = vec![Some(hit_list(&[twin, copy, other]))];
+        assert_eq!(
+            report_ordinal_ids(db, &mut two, 1, PROGRAM, true, true)
+                .unwrap()
+                .map(|dropped| dropped.hsps),
+            Some(vec![1]),
+            "{copy_dir}"
+        );
+        assert_eq!(oids(&two), [1, 0], "{copy_dir}");
     }
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -908,7 +927,7 @@ fn a_profile_out_of_the_range_whose_id_lookup_throws_is_kept_by_its_oid() {
             num_hits: 0,
         })];
         assert_eq!(
-            report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false).unwrap(),
+            report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false, false).unwrap(),
             None,
             "{alias}"
         );
@@ -964,7 +983,7 @@ fn a_profile_out_of_the_range_past_the_cut_keeps_its_list_where_its_id_lookup_th
         hsplist_current: 0,
         num_hits: 0,
     })];
-    let unlisted = report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false)
+    let unlisted = report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false, false)
         .unwrap()
         .unwrap();
     assert_eq!(unlisted.hsps, [1]);

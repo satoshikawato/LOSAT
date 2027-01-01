@@ -3880,8 +3880,8 @@ fn only_copies_of_one_record_are_one_hit() {
         let (mut titles, mut records) = (std::collections::BTreeMap::new(), OwnRecords::default());
         for &(ordinal, title) in read {
             let subject = std::sync::Arc::new(one_line_subject("gb|E00001.1|", title));
-            let run = (&titles, &mut records);
-            let title = into_own(&db, run, ordinal, subject, "tblastx").unwrap();
+            let read = |first: u32| titled_parsed(&titles, first as usize);
+            let title = into_own(&db, (&read, &mut records), ordinal, subject, "tblastx").unwrap();
             titles.insert(ordinal, title);
         }
         titles

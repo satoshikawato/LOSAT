@@ -1005,16 +1005,11 @@ fn psiblast_archive_joined_with_ranges_is_its_formats_alone() {
     }
 }
 
-// Review rv2_b59 LOW-A of line RG-KB item b5-2, at its entry: a call that writes outfmt 5 beside
-// the pairwise report (LOSAT Web's call of several formats) gives the description line outfmt 5's
-// scope of the run (`QueryScopeSpan::Run`), and a `-query_loc` range that skips no input record
-// leaves no record of that scope before a searched query (`query_bioseq::span_skipped`). The
-// database sequence `gi|91008|lcl|kcd8` of `kb12c/kcp`, whose display id is the second batch's
-// query `lcl|kcd8` (row `db.x73.bp.disp.mp1d.ql.f0` of NCBI BLAST+ 2.17.0 alone), takes that
-// query's title on the description line as in outfmt 0 alone; LOSAT refused it (exit 1) where
-// it bounded the searched queries whenever a range was given.
+// A call that writes outfmt 5 beside the pairwise report, under a `-query_loc` range that skips no
+// input record: the database sequence `gi|91008|lcl|kcd8` of `kb12c/kcp`, whose display id is the
+// second batch's query `lcl|kcd8`, has its own title on outfmt 0's description line, as alone.
 #[test]
-fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_none() {
+fn blastp_outfmt_0_beside_5_names_a_hit_itself_not_a_later_batchs_query() {
     let search = validate(
         Program::Blastp,
         &[
@@ -1052,8 +1047,8 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
     let outcome = run_collect(&search, inputs, &["0", "5"]).unwrap();
     let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
     assert!(
-        pairwise.contains("\nkcd8 q disp pos1 "),
-        "the description line of gi|91008|lcl|kcd8 takes the query's title: {pairwise}"
+        pairwise.contains("\nkcd8 kc12c disp subject "),
+        "the description line of gi|91008|lcl|kcd8 is the sequence's own: {pairwise}"
     );
     each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], "blastp -query_loc");
 }
@@ -1246,7 +1241,7 @@ fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_abo
         [b">", id, b" ", title, b"\n", &PROTEIN[..length], b"\n"].concat()
     };
     let query = [b">q\n", PROTEIN, b"\n"].concat();
-    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let search = validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let subjects = [
         subject(b"pdb|1ABC|A", b"one", 66),
         subject(b"gb|AB999998.1|", b"Bad \x81 name", 58),
@@ -1267,6 +1262,42 @@ fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_abo
     let heading = report.subject_headings[0].clone().unwrap();
     assert_eq!(&report.bytes[heading], b">1ABC_A one\nLength=66\n\n");
     assert_eq!(report.subject_headings[2], report.subject_headings[0]);
+}
+
+// The same in BLASTP, which shows every subject as itself: `pdb|1ABC|` is another record than
+// `pdb|1ABC|A`, with a heading of its own.
+#[test]
+fn a_subject_after_one_not_shown_has_the_range_of_its_own_heading() {
+    let subject = |id: &[u8], title: &[u8], length: usize| {
+        [b">", id, b" ", title, b"\n", &PROTEIN[..length], b"\n"].concat()
+    };
+    let query = [b">q\n", PROTEIN, b"\n"].concat();
+    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let subjects = [
+        subject(b"pdb|1ABC|A", b"one", 66),
+        subject(b"gb|AB999998.1|", b"Bad \x81 name", 58),
+        subject(b"pdb|1ABC|", b"three", 50),
+    ]
+    .concat();
+    let (queries, subjects) = crate::api::read_inputs(&search, &query, &subjects).unwrap();
+    let outcome = run_collect(&search, Inputs::new(&queries, &subjects), &["0"]).unwrap();
+    let shown: Vec<usize> = outcome.hsps.iter().map(|hsp| hsp.s_idx).collect();
+    assert_eq!(shown, [0, 1, 2]);
+    let report = &outcome.reports[0];
+    let skipped = report.spans[1].clone().unwrap();
+    assert!(report.bytes[skipped].ends_with(b"...alignment skipped\n"));
+    assert!(report.subject_headings[1].clone().unwrap().is_empty());
+    for hsp in [0, 2] {
+        assert!(report.bytes[report.spans[hsp].clone().unwrap()].starts_with(b" Score ="));
+    }
+    let heading = report.subject_headings[0].clone().unwrap();
+    assert_eq!(&report.bytes[heading], b">1ABC_A one\nLength=66\n\n");
+    let own = report.subject_headings[2].clone().unwrap();
+    let own = String::from_utf8_lossy(&report.bytes[own]);
+    assert!(
+        own.starts_with(">1ABC") && own.ends_with(" three\nLength=50\n\n"),
+        "{own}"
+    );
 }
 
 #[test]

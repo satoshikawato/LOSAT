@@ -375,8 +375,8 @@ fn query_blocks_do_not_change_the_archives() {
 /// `LOSAT/` with `env`; standard error empty). Standard output holds NCBI's first `written`
 /// archives (LOSAT's bytes of them): those of the batches before the one LOSAT refuses.
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastp and tblastx, which do not give the archive writer their query records yet
-/// (`report::db_subject::ArchiveQueries::Unknown`).
+/// searches other than blastp and tblastx, whose archives list every record as itself
+/// (`report::db_subject::archive_listed`).
 /// `ONE_SEQUENCE`: a query and a `-subject` record of one Seq-id, which another rule refuses at
 /// the batch of that query (`b20_qqn_s3a`: the query of the second batch, after the first batch's
 /// archive). rpsblast takes no `-subject`, so its refusal cannot be reached.

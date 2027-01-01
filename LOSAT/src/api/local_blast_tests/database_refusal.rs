@@ -260,8 +260,8 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             &[("lcl|qz earlier", false, true), ("lcl|qh", true, false)],
             PARSE,
             |argv| {
-                // TBLASTX looks no display id up among the queries: the title is the hit's own.
-                if search.program == "tblastx" {
+                // BLASTP and TBLASTX look no display id up among the queries: the title is the hit's own.
+                if matches!(search.program, "blastp" | "tblastx") {
                     for formats in [["0", "5"], ["5", "0"]] {
                         assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
                     }
@@ -385,6 +385,12 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                     .skip_while(|line| !line.starts_with("Sequences producing"))
                     .nth(2)
                     .expect("outfmt 0's description line");
+                // BLASTP's line shows the sequence's own title.
+                let title = if search.program == "blastp" {
+                    "database sequence"
+                } else {
+                    title
+                };
                 assert!(line.contains(title), "outfmt 0 alone: {line}");
                 for formats in [["0", "5"], ["5", "0"]] {
                     assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
@@ -433,7 +439,9 @@ const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
 /// show that sequence with its own title and letters, and the later query with its own name and
 /// length.
 fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
-    let own = OwnRecord::new(&format!("{id} database sequence"), &drawn(true, 11));
+    let letters = drawn(argv[1] == "tblastx", 11);
+    let length = letters.len().to_string();
+    let own = OwnRecord::new(&format!("{id} database sequence"), &letters);
     assert_rows_show_their_records(argv, &[own], &[id]);
     let (result, sinks, _) = search_refusing(argv, &[("5", false)]);
     assert_eq!(result, Ok(()), "outfmt 5 alone");
@@ -445,9 +453,13 @@ fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
             .collect()
     };
     assert_eq!(values("Hit_def"), ["database sequence"], "{id}");
-    assert_eq!(values("Hit_len"), ["360"], "{id}");
+    assert_eq!(values("Hit_len"), [length.as_str()], "{id}");
     assert_eq!(values("Iteration_query-def")[1..], ["later"], "{id}");
-    assert_eq!(values("Iteration_query-len")[1..], ["360"], "{id}");
+    assert_eq!(
+        values("Iteration_query-len")[1..],
+        [length.as_str()],
+        "{id}"
+    );
 }
 
 // A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
@@ -479,13 +491,13 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
             &[("lcl|qh", true, true), ("lcl|qz later", false, false)],
             &["-parse_deflines"],
             |argv| {
-                let xml = ("5", search.program != "tblastx");
+                let xml = ("5", !matches!(search.program, "blastp" | "tblastx"));
                 for other in others {
                     for formats in [[(other, false), xml], [xml, (other, false)]] {
                         assert_formats_as_alone(argv, &formats);
                     }
                 }
-                if search.program == "tblastx" {
+                if matches!(search.program, "blastp" | "tblastx") {
                     assert_seq_align_id_shown_as_itself(argv, "lcl|qz");
                 }
             },
@@ -499,7 +511,7 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
             &["-parse_deflines"],
             |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
-                let xml = ("5", search.program != "tblastx");
+                let xml = ("5", !matches!(search.program, "blastp" | "tblastx"));
                 assert_eq!(refuses("5"), xml.1, "{}: outfmt 5 alone", search.program);
                 for other in others {
                     let other = (other, refuses(other));
@@ -507,7 +519,7 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
                         assert_formats_as_alone(argv, &formats);
                     }
                 }
-                if search.program == "tblastx" {
+                if matches!(search.program, "blastp" | "tblastx") {
                     assert_seq_align_id_shown_as_itself(argv, "pir|KCPIR7|");
                 }
             },
@@ -781,15 +793,7 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
     }
     const FIXTURES: &str = "tests/db_search/x72h";
     // The formats of the call, each with whether its command line alone refuses.
-    let web = |xml: bool| {
-        [
-            ("5", xml),
-            ("6", false),
-            ("7", false),
-            ("11", false),
-            ("0", false),
-        ]
-    };
+    let web = ["5", "6", "7", "11", "0"].map(|outfmt| (outfmt, false));
     for (program, query, database) in [
         ("blastp", "self_p.faa", "self_p"),
         ("blastn", "self_n.fna", "self_n"),
@@ -809,11 +813,11 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
             &database,
             "-parse_deflines",
         ];
-        assert_formats_as_alone_with(&argv, &web(false), true);
-        if program == "tblastx" {
-            let own = fasta_own_records(&["tests/db_search/x72h/self_n.fna"]);
+        assert_formats_as_alone_with(&argv, &web, true);
+        if matches!(program, "blastp" | "tblastx") {
+            let own = fasta_own_records(&[&query]);
             let argv = [&argv[..], &["-evalue", "1e-10"]].concat();
-            assert_rows_show_their_records(&argv, &own, &["v3n1", "v3n2", "v3n3"]);
+            assert_rows_show_their_records(&argv, &own, &[]);
         }
     }
     let query = format!("{FIXTURES}/self_p_title.faa");
@@ -827,15 +831,8 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
         &database,
         "-parse_deflines",
     ];
-    let refusal = search_refusing(&argv, &[("5", false)])
-        .0
-        .expect_err("outfmt 5 alone of another title");
-    assert!(
-        refusal.contains(
-            "database sequence 2 has the Seq-id of a query read with -parse_deflines (or of the \
-             PSSM query of -in_pssm) in the query batch that reports it"
-        ),
-        "{refusal}"
-    );
-    assert_formats_as_alone_with(&argv, &web(true), true);
+    // The queries' titles are not the hits': each hit shows its own.
+    let own = fasta_own_records(&["tests/db_search/x72h/self_p.faa"]);
+    assert_rows_show_their_records(&argv, &own, &[]);
+    assert_formats_as_alone_with(&argv, &web, true);
 }

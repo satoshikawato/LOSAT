@@ -1550,8 +1550,8 @@ fn the_batches_of_a_call_write_the_posts_of_one_opening_of_the_database() {
 // a search that opens the database itself. What the blocks keep from block to block starts again
 // with each search (`seqdb::held`, `BlastpDatabase::begin_own_fields`): the released header blobs,
 // which decide the title posts (803.7), and the warning of a UTF8String title once a run (803.10);
-// also after a search that fails in a later block (the prefetch of `f3` and of `u4`, after the
-// report of `g1`).
+// also after a search that fails in a later block (the title without a Seq-id that `n1` hits, after
+// the report of `n0`).
 #[test]
 fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
     use crate::api::held::HeldDatabases;
@@ -1585,6 +1585,14 @@ fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
     );
     let [fails, last_fails, ends, utf8] =
         [&fails, &last_fails, &ends, &utf8].map(|file| file.0.to_str().unwrap());
+    // The hit of the second query has a definition line without a Seq-id, which the format refuses
+    // after the row of the first (row `db.il.bp.ln.qwb1.rej.6`).
+    const SALLACC: &str = "6 qseqid sallacc";
+    let [n0, n1] = ["lnq0", "lnq1"]
+        .map(|name| super::support::fixture_letters(&format!("tests/db_search/idlist/{name}.faa")));
+    let writes = TempFasta::new("held_blocks_writes.faa", &[("n0", &n0), ("n2", &n0)]);
+    let refused = TempFasta::new("held_blocks_refused.faa", &[("n0", &n0), ("n1", &n1)]);
+    let [writes, refused] = [&writes, &refused].map(|file| file.0.to_str().unwrap());
     let keep = "tests/db_search/tchar/tc_qkeep.faa";
     let three =
         "tests/db_search/multidb/pa tests/db_search/ids/noacc_v5 tests/db_search/t5/pdo5_same";
@@ -1605,10 +1613,10 @@ fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
             three,
             &[
                 (ends, "6", true, ""),
-                (fails, "6", false, ""),
-                (last_fails, "6", false, ""),
+                (fails, "6", true, ""),
+                (last_fails, "6", true, ""),
                 (ends, "0", true, ""),
-                (fails, "0", false, ""),
+                (fails, "0", true, ""),
             ],
         ),
         (
@@ -1620,7 +1628,7 @@ fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
             ],
         ),
     ];
-    for (db, calls) in cases {
+    let check = |(db, calls): (&str, &[Search<'_>])| {
         let search = |databases: &mut HeldDatabases, (query, outfmt, ..): Search<'_>| {
             let argv = [
                 "losat", "blastp", "-db", db, "-query", query, "-evalue", "1e-10", "-outfmt",
@@ -1665,7 +1673,8 @@ fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
             );
         }
         assert_eq!(opened, 1, "{db}: one opening for the searches of the call");
-    }
+    };
+    cases.into_iter().for_each(check);
     // Every search ran in blocks (`x_query_blocks::x_reach_block_search`).
     crate::utils::xreach::write_report();
     let sides = std::env::var_os("LOSAT_X_REACH").unwrap();
@@ -1676,6 +1685,16 @@ fn a_search_in_blocks_of_a_held_database_is_that_of_a_fresh_opening() {
         .find(|row| row.starts_with("LOSAT_X_BPQBLOCK\t"))
         .expect("the switch's row");
     assert!(row.starts_with("LOSAT_X_BPQBLOCK\t1\t0\t"), "{row}");
+    // A block that LOSAT refuses hands the run over to the search of all queries.
+    check((
+        "tests/db_search/idlist/ln",
+        &[
+            (writes, SALLACC, true, ""),
+            (refused, SALLACC, false, ""),
+            (writes, SALLACC, true, ""),
+            (refused, SALLACC, false, ""),
+        ],
+    ));
 }
 
 // A database restricted by a list of Seq-ids or taxids, or with a database mask, is restricted

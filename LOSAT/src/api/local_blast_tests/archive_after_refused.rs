@@ -216,19 +216,14 @@ fn assert_archives_have_every_query() {
             argv.extend(["-num_iterations", "1"]);
         }
         let table = search_called_to(&argv, &[("6", false)], false, None, None, false);
-        if program == "tblastx" {
+        if matches!(program, "blastp" | "tblastx") {
             assert_eq!(table.result, Ok(()), "{program}: outfmt 6 alone");
             let own = [
-                (
-                    "gnl|PIG|x001 throwing record",
-                    "tests/db_search/t5/hd_q1.fna",
-                ),
-                (
-                    "gb|DUP00001.1| subject record",
-                    "tests/db_search/t5/hd_q0.fna",
-                ),
+                ("gnl|PIG|x001 throwing record", "hd_q1"),
+                ("gb|DUP00001.1| subject record", "hd_q0"),
             ]
-            .map(|(defline, letters)| OwnRecord::new(defline, &fixture_letters(letters)));
+            .map(|(defline, name)| (defline, format!("tests/db_search/t5/{name}.{letters}")))
+            .map(|(defline, letters)| OwnRecord::new(defline, &fixture_letters(&letters)));
             assert_rows_show_their_records(&argv, &own, &["gnl|PIG|x001", "gb|DUP00001.1|"]);
         } else {
             assert!(table.result.is_err(), "{program}: outfmt 6 alone writes");

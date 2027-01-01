@@ -1,6 +1,6 @@
 //! TBLASTX's query-anchored section of a query record that is also a subject under `-parse_deflines`
 //! (line RG T3c fix 1, `aln_mix`: one `CAlnMixSeq` of both rows with `fForceTranslation`). The first
-//! tests compare each a recorded section of NCBI BLAST+ 2.17.0, the case of its name in
+//! tests each compare a recorded section of NCBI BLAST+ 2.17.0, the case of its name in
 //! `LOSAT/tests/unit/query_anchored_cases/t3c_self.tsv`, where a comment says what it shows; then
 //! come the sections on which NCBI's merge throws (line RG T3c fix 2), whose sequences are in the
 //! same file, and those on which it does not end.

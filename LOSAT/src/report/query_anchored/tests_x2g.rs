@@ -1,5 +1,5 @@
 //! The query-anchored section of BLASTX's ungapped HSPs of length 0 (line RG T3c after dev's X2g). Four
-//! tests compare each a recorded section of NCBI BLAST+ 2.17.0, the case of its name in
+//! tests each compare a recorded section of NCBI BLAST+ 2.17.0, the case of its name in
 //! `LOSAT/tests/unit/query_anchored_cases/x2g.tsv`, where a comment says what it shows; the others
 //! ask the merge and the writer of such HSPs.
 

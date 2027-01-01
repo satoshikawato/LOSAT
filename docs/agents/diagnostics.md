@@ -6864,8 +6864,8 @@ Scheduling (each value computed by one thread with the original function; order 
   at that word and the next call resumes there, as NCBI's `s_BlastAaScanSubject`
   (`blast_aascan.c:75-127`) does, so every call returns NCBI's pairs and scan range (test
   `x_scan_bf_equals_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject_one_range` on
-  random subjects, with offset arrays down to the longest chain). A backbone cell's hits are copied
-  as three pairs, so the offset array has three entries more. Before, `LOSAT_X_TBNSCANBF=0` scanned with the reference
+  random subjects, with offset arrays down to the longest chain). The hits of a cell of up to three
+  are written as four pairs (`LOSAT_X_TBXCELLCOPY`; three with `=0`), so the offset array has three entries more. Before, `LOSAT_X_TBNSCANBF=0` scanned with the reference
   loop; that call went from `x_scan_unit` (the loop stays in `tblastx/blast_aascan.rs` for the unit tests
   and the other programs). Tblastx and blastp keep their scans, and blastx scans
   this way always (BXSCANBF, graduated 2026-10-26). With `LOSAT_X_STATS=1` a line `[X_STATS] TBNSCANBF
@@ -7679,8 +7679,10 @@ Scheduling (each value computed by one thread with the original function; order 
   TBLASTX's unit path is scanned (the tables of short queries), and, since 2027-01-02, in the branch-free scan of a table of
   the full backbone (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`: TBLASTN's units and BLASTX's direct loop
   where the scan on presence bytes does not run, that is at `-word_size 2` and `4`, and at 3 for tables that are not
-  sparse on CPUs without its vector forms; TBLASTX's reference frame loop), on every target. The scans branched, for
-  every candidate word, on whether the cell's hits are its own entries or a run of the overflow array, a branch that is hard to predict. Now
+  sparse on CPUs without its vector forms (for BLASTX on x86-64 and wasm32 only the tables `LOSAT_X_BXDIAG`'s fused loop
+  does not take, those of short queries); TBLASTX's reference frame loop), on every target. The scans branched, for
+  every candidate word, on whether the cell's hits are its own entries or a run of the overflow array, a branch that is
+  hard to predict. Now
   the hits of a block of 256 words are copied in two steps: the four integers of every candidate's cell (its entries
   and its count) are written as four pairs, and the place of the pairs of a cell of more than three hits is listed;
   then the runs of the listed cells are written in those places, four pairs at a time, with the cursor and the count

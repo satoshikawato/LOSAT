@@ -32,9 +32,9 @@
 //! branch-free scan of a table of the full backbone, `x_aascan_bf.rs` `x_scan_one_range_bf`, which
 //! tblastn and blastx use too): the scans branched, for every candidate, on whether the cell's hits
 //! are its own entries or a run of the overflow array; the sizes of the cells of most tables make
-//! that branch hard to predict. `x_copy_block` copies a block's hits in two steps without it: the
-//! four integers of every candidate's cell, then the runs of those with more than
-//! `AA_HITS_PER_CELL` hits.
+//! that branch hard to predict. From a block's first run on `x_copy_block` copies the hits in two
+//! steps without it: the four integers of every candidate's cell, then the runs of those with more
+//! than `AA_HITS_PER_CELL` hits.
 //!
 //! LOSAT_X_TBXSCANBF is read once; it is in the strict set (`utils/xswitch.rs`: on by default,
 //! `=0` turns it off). It acts on the scans of the unit path (`x_pair_par.rs`)
@@ -758,8 +758,8 @@ pub(super) unsafe fn x_copy_block(
 /// last ones more than once).
 const X_RUN_FIXED: usize = 16;
 
-// `x_put4` writes four pairs: with the one hit a kept cell has at least, three past `array_size`. A
-// cell is its count and its three entries.
+// `x_put4` writes four pairs: with the one hit a candidate's cell has at least, three past
+// `array_size`. A cell is its count and its three entries.
 const _: () = assert!(
     X_SCAN_BF_SLACK >= 3
         && AA_HITS_PER_CELL == 3

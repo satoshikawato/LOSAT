@@ -70,7 +70,9 @@ pub struct ResolvedDatabase {
 ///
 /// `inputs` are those of the search: [`Inputs::database`] with a name (the query records can be
 /// empty: `Inputs::database(&[], "core_nt")`), or [`Inputs::strategy`] for the database of a
-/// search strategy. The query is not read. Inputs of subject records are an [`Error::Argv`].
+/// search strategy. The query is not read; with a name alone (no query records, query file or
+/// pattern), a psiblast search with the options of an alignment query (`-msa_master_idx`,
+/// `-ignore_msa_master`) resolves too. Inputs of subject records are an [`Error::Argv`].
 ///
 /// The error is the one of [`run`](super::run()) for the same failure of the start or of the
 /// database (no such database, an id list that the database cannot serve, the id of a masking
@@ -98,6 +100,13 @@ pub struct ResolvedDatabase {
 ///   the indexes of the ids, and their protein forms) is not checked. A search that comes to read
 ///   one that is missing fails there; [`ResolvedDatabase::files`] does not have its name. The ids
 ///   of the hits, which a search looks up in its database, are not looked up here.
+/// - The profile files of an `rpsblast` database (`.aux`, `.loo`, `.rps`, `.freq`) are neither
+///   checked nor in [`ResolvedDatabase::files`], and the warning of missing `.freq` files is the
+///   search's alone. With composition-based statistics (the default) the search looks for the
+///   `.freq` files before it opens the database. Where it cannot resolve a name of `-db`, its error
+///   is then "Cannot retrieve path to RPS database", as NCBI's rpsblast writes it, also for a name
+///   in double quotes that holds a space, which this function finds. The error here says what
+///   failed, as the search with `-comp_based_stats 0` does.
 /// - Errors and warnings of the other options (`-matrix`, `-word_size`, `-outfmt`), which `run`
 ///   may report before those of the database, the warnings of a search strategy's import, and
 ///   LOSAT's refusals after the opening (of a report's format, the word size, the data of the
@@ -121,6 +130,16 @@ pub fn resolve_database(
                 .into(),
         ));
     }
+    // A name alone is read as the opening of a session reads it, with a query of the kind that the
+    // argv's options need (`Search::opening`).
+    let name_alone = inputs.query.is_empty()
+        && inputs.query_file.is_none()
+        && inputs.phi_pattern.is_none()
+        && inputs.strategy.is_none();
+    let inputs = match name_alone {
+        true => search.opening(inputs.subject_name),
+        false => inputs,
+    };
     let mut start = CallStart::new(search, inputs, &[], None, &mut *diagnostics)?;
     // The call's own diagnostic stream, which `run_end` reads.
     let _run = start.enter();
@@ -153,8 +172,10 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             app: args.app().ncbi_name(),
         },
         Commands::Blastp(args) => blastp_options(args),
-        // Its search is blastp's engine's, of these arguments (`run::psiblast_args`).
+        // Their searches are blastp's engine's, of these arguments (`run::psiblast_args`,
+        // `run::run_local_database`).
         Commands::Psiblast(args) => blastp_options(&args.clone().into_blastp_args()?),
+        Commands::Rpsblast(args) => blastp_options(&args.clone().into_blastp_args()?),
         Commands::Blastx(args) => DatabaseOptions {
             name: args.database_name(),
             seqtype: HeldBlastx::SEQTYPE,
@@ -179,8 +200,7 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             program: args.app().name(),
             app: args.app().ncbi_name(),
         },
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => match program {
@@ -191,7 +211,8 @@ fn options_of(program: Program, command: &Commands) -> anyhow::Result<DatabaseOp
             | Program::Blastx
             | Program::Tblastn
             | Program::Tblastx
-            | Program::Psiblast => {
+            | Program::Psiblast
+            | Program::Rpsblast => {
                 unreachable!("Program::parse admits the search programs only")
             }
         },

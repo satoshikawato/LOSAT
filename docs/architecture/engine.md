@@ -31,7 +31,8 @@ The same engine is reached three ways. Each of the five programs blastn, blastp,
 and tblastx has three entry functions: `run` for the command line (`BlastxArgs::run` and
 `TblastnArgs::run` in blastx and tblastn), `run_local` for records in memory against records, and
 `run_local_database` for records against a BLAST database. psiblast and rpsblast have only `run`,
-which runs blastp's; the library runs psiblast through blastp's `run_local*`.
+which runs blastp's; the library runs psiblast through blastp's `run_local*`, and rpsblast through
+its `run_local_database`.
 
 ```mermaid
 flowchart LR
@@ -155,7 +156,7 @@ the diagram leaves out also close the cycle: `core` → `common` (`GapEditOp`), 
 | `tblastn` | `TblastnArgs::run` | `run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | |
 | `tblastx` | `blast_engine::run` | `run_local`, `run_local_database` | `lookup/` is the protein word lookup that the other protein programs also use |
 | `psiblast` | `psiblast::run` → `blastp::run` | through `api` as `Program::Psiblast` | PSSM build and files, rounds, `-in_pssm` |
-| `rpsblast` | `rpsblast::run` → `blastp::run` | none | arguments only |
+| `rpsblast` | `rpsblast::run` → `blastp::run` | the library: through `api` as `Program::Rpsblast`, databases only; LOSAT Web: none | arguments only |
 | `pssm_search` | none | none | the search of a query given as a PSSM, reached from blastp's hooks |
 | `rps_search` | none | none | the search of a profile database, reached from blastp's hooks |
 | `common` | none | none | `-db` glue (`database.rs`), masks, tabular helpers, chaining |
@@ -283,7 +284,7 @@ flowchart LR
 | input | `CBlastInput::GetNextSeqBatch`; subjects as a `BlastSeqSrc` (`MultiSeqBlastSeqSrcInit`, `SeqDbBlastSeqSrcInit`) | `read_cli_subjects` or `open_search_database`, then `search_cli` reads the queries | the same names in `blast_engine.rs` |
 | query batches | `CBatchSizeMixer` (blastn), `GetQueryBatchSize` | `run_in_pool` with the adaptive `BatchSizeMixer` (`blastinput/query_batch.rs`) | a fixed size: 10,000 letters unless `BATCH_SIZE` is set; psiblast one query |
 | masking, encoding | `Blast_FindDustFilterLoc`, `BlastSetUp_Filter`, `SetupQueries_OMF` | `blastn/coordination.rs` (`query_masks`); the encoding in `batch_setup.rs` (`encode_query_block`) | SEG in `blastp/encoding.rs` |
-| setup | `BlastSetup_ScoreBlkInit`, `BLAST_CalcEffLengths`, `BlastInitialWordParametersUpdate` | `batch_setup.rs` (the encoding, the lookup tables, the preliminary stage's search spaces in `batch_spaces`, the cutoffs of the batch in `batch_cutoffs` and `batch_cutoff_set`, the statistics of one subject in `subject_statistics`), `context_statistics.rs` and `subject_env.rs`, called from the head of `search_query_batch` | `call_scoring` (`blast_engine/call_setup.rs`; the contexts' Karlin blocks with the lookup table in `call_lookup`; the database's length and number of subjects in `db_extent`, the search spaces in `call_search_spaces`, the preliminary cutoffs in `prelim_cutoffs`, the statistics of each subject in `subject_parameters` and the scan's X-drops and sizes in `scan_shape`) |
+| setup | `BlastSetup_ScoreBlkInit`, `BLAST_CalcEffLengths`, `BlastInitialWordParametersUpdate` | `batch_setup.rs` (the encoding, the lookup tables, the preliminary stage's search spaces in `batch_spaces`, the cutoffs of the batch in `batch_cutoffs` and `batch_cutoff_set`, the statistics of one subject in `subject_statistics`), `batch_shape.rs` (the lookup table's kind and width, the diagonal container and the gapped X-dropoffs of the batch), `context_statistics.rs` and `subject_env.rs`, called from the head of `search_query_batch` | `call_scoring` (`blast_engine/call_setup.rs`; the contexts' Karlin blocks with the lookup table in `call_lookup`; the database's length and number of subjects in `db_extent`, the search spaces in `call_search_spaces`, the preliminary cutoffs in `prelim_cutoffs`, the statistics of each subject in `subject_parameters` and the scan's X-drops and sizes in `scan_shape`) |
 | lookup table | `LookupTableWrapInit` (`BlastMBLookupTableNew`, `BlastAaLookupTableNew`, ...) | `build_lookup_tables` (`blastn/coordination.rs`); discontiguous tables in `disc_lookup.rs` | `blastp_aa_lookup` or `blastp_compressed_lookup` (blastp-fast); PSSM and RPS tables through the hooks; the call's choice among them in `call_lookup` (`blast_engine/call_setup.rs`) |
 | scan, ungapped | `BlastNaWordFinder` with `s_BlastNaExtend`, or `s_BlastNaExtendDirect` for a table whose width is the word size (in LOSAT: a small or na table in `na_scan.rs`; megablast-kind and discontiguous tables of that width in `pair_extend.rs`); `BlastAaWordFinder` with `s_BlastAaExtendTwoHit` | `scan_subject_kmers_with_ranges`; for a two-stage table the scan that collects the offset pairs in `two_stage_scan.rs` (`scan_two_stage_lookup`) and their extension in `pair_extend.rs` (`extend_offset_pairs`, with the word extension `word_extend_pair` and the off-diagonal search `off_diagonal_found`), for the other tables the scan with the steps of each seed in `na_scan.rs` (`scan_na_lookup`); and `blastn/extension.rs` | `x_seed_fused` (the scan and the two-hit test in one loop) and `blastp/extension.rs` |
 | gapped (score only) | `BLAST_GetGappedScore`; greedy `BLAST_GreedyGappedAlignment` for megablast | `prelim_hsp_list.rs` (`gapped_hsp_list`, its loop `gapped_score_list`, per subject chunk) with `alignment/gapped.rs` or the greedy aligner | `extend_preliminary_blastp_hit` |

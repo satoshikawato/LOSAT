@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn api_owned_options_are_not_described_and_search_options_are() {
-    for program in Program::ALL {
+    for &program in Program::ALL {
         let description = describe(program);
         assert_eq!(description.program, program);
         let flags: Vec<&str> = description
@@ -54,7 +54,7 @@ fn task_choices_are_the_tasks_the_parser_accepts() {
         crate::cli::try_parse_from(argv).is_ok()
     };
     // Every -task lists its tasks: the default among them, each one accepted.
-    for program in Program::ALL {
+    for &program in Program::ALL {
         let description = describe(program);
         let Some(task) = description
             .parameters
@@ -117,7 +117,7 @@ fn genetic_codes_are_listed_for_the_translated_programs_only() {
 // every code below 64 that describe ran before K4i-2a).
 #[test]
 fn the_genetic_codes_are_those_that_the_parser_takes() {
-    for program in Program::ALL {
+    for &program in Program::ALL {
         let description = describe(program);
         for (name, listed) in [
             ("-query_gencode", &description.query_gencodes),
@@ -150,7 +150,7 @@ fn the_genetic_codes_are_those_that_the_parser_takes() {
 // the tables' types; psiblast's `-out_pssm` and `-out_ascii_pssm`, NCBI's output files, are paths.
 #[test]
 fn the_described_options_are_those_that_the_command_line_reads() {
-    for program in Program::ALL {
+    for &program in Program::ALL {
         let tool = crate::cli::reader::tool(program.name())
             .expect("every API program is a program of the CLI");
         let mut read: Vec<String> = crate::cli::reader::options_tests::names_read(tool)

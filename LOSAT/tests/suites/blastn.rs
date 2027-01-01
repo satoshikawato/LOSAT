@@ -123,3 +123,5 @@ mod blastn_window_masker;
 mod blastn_xml_stream;
 #[path = "../run_local_blastn.rs"]
 mod run_local_blastn;
+#[path = "../support/mod.rs"]
+mod support;

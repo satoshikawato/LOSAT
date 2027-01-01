@@ -1,0 +1,5 @@
+WARNING:   is not a valid seqid string.
+WARNING:   is not a valid seqid string.
+Warning: [deltablast] Query_1 qo serpin with O: One or more O characters replaced by X for alignment score calculations at positions 30, 120, 250 
+WARNING:   is not a valid seqid string.
+Warning: [deltablast] Query_2 qpk kinase with O: One or more O characters replaced by X for alignment score calculations at positions 12, 140 

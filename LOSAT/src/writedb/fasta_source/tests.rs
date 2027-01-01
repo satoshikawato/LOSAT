@@ -8,6 +8,7 @@
 
 mod makeblastdb_cases;
 
+use crate::utils::random_tests::Random;
 use std::io::Read;
 
 use super::line_reader::BUFFER_SIZE;
@@ -612,15 +613,7 @@ fn stale_peek_after_cr_lf_across_buffers() {
 }
 
 fn random_bases(count: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed;
-    (0..count)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            b"ACGT"[(state % 4) as usize]
-        })
-        .collect()
+    Random::xorshift(seed).picks(b"ACGT", count)
 }
 
 fn fasta_lines(sequence: &[u8], width: usize) -> Vec<u8> {
@@ -765,13 +758,8 @@ fn record_past_32_bits() {
 /// for the letters, each gap as `N`.
 #[test]
 fn delta_literals_of_both_codings_are_the_table() {
-    let mut state = 0x2545_f491_4f6c_dd1d_u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = move || random.next();
     for round in 0..300 {
         let mut input = format!(">r{round}\n").into_bytes();
         let mut letters = Vec::new();
@@ -1403,13 +1391,8 @@ fn random_fasta(next: &mut impl FnMut(u64) -> u64, records: usize) -> Vec<u8> {
 /// (`>?4294967295`), sizes at the length limit, empty records and gaps only.
 #[test]
 fn the_nucleotide_reader_is_the_reader_of_letters() {
-    let mut state = 0x5851_f42d_4c95_7f2d_u64;
-    let mut next = move |bound: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % bound
-    };
+    let mut random = Random::xorshift(0x5851_f42d_4c95_7f2d);
+    let mut next = move |bound: u64| random.below(bound);
     for _ in 0..60 {
         let records = 1 + next(6) as usize;
         assert_same_as_letters(&random_fasta(&mut next, records), &MODULI);

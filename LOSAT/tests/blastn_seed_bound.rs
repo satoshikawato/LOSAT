@@ -39,115 +39,15 @@
 //! query files and subjects of the other cases are cut from it too.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::OnceLock;
+
+use crate::support::nucl::{
+    cut_queries, few_seed_queries, process_file, seed_queries, subject_letters,
+};
+use crate::support::{fasta, losat, makeblastdb, test_file, LosatCommand};
 
 const OFF: (&str, &str) = ("LOSAT_X_BNSEEDBOUND", "0");
 const FLANKS_OFF: (&str, &str) = ("LOSAT_X_BNFLANKS", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-fn reverse_complement(seq: &[u8]) -> Vec<u8> {
-    seq.iter()
-        .rev()
-        .map(|&b| match b {
-            b'A' => b'T',
-            b'C' => b'G',
-            b'G' => b'C',
-            b'T' => b'A',
-            other => other,
-        })
-        .collect()
-}
-
-/// The letters of the subject fixture LC738868 (306,008 bases, no ambiguity).
-fn subject_letters() -> Vec<u8> {
-    let text = std::fs::read(fixture("LC738868.fasta")).expect("subject fixture");
-    text.split(|&b| b == b'\n')
-        .skip(1)
-        .flatten()
-        .copied()
-        .filter(u8::is_ascii_alphabetic)
-        .map(|b| b.to_ascii_uppercase())
-        .collect()
-}
-
-/// A query file written once per test binary: `count` queries cut from the subject at evenly
-/// spaced offsets, of the lengths `length(i)`, every third one reverse-complemented, and every
-/// fortieth with its first ten letters in lower case.
-fn query_file(name: &str, count: usize, length: impl Fn(usize) -> usize) -> PathBuf {
-    let subject = subject_letters();
-    let step = (subject.len() - 40) / count;
-    let mut text = String::new();
-    for i in 0..count {
-        let len = length(i);
-        let mut seq = subject[i * step..i * step + len].to_vec();
-        if i % 3 == 1 {
-            seq = reverse_complement(&seq);
-        }
-        if i % 40 == 7 {
-            seq[..10].make_ascii_lowercase();
-        }
-        text.push_str(&format!(
-            ">{name}_{i}\n{}\n",
-            String::from_utf8(seq).unwrap()
-        ));
-    }
-    write_file(&format!("{name}.fa"), &text)
-}
-
-/// The file `name` with `text` in this process's directory.
-fn write_file(name: &str, text: &str) -> PathBuf {
-    // One directory per process: nextest runs each test in a process of its own, and a
-    // process that wrote these files again while another one's search read them cut its input.
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("blastn_seed_bound")
-        .join(std::process::id().to_string());
-    std::fs::create_dir_all(&dir).expect("work directory");
-    let file = dir.join(name);
-    std::fs::write(&file, text).expect("input file");
-    file
-}
-
-/// 600 24-mers, then 200 queries of 18 to 30 letters, then 20 more 24-mers (19,673 letters: a
-/// query block over 8000 letters takes the diagonal hash).
-fn queries() -> &'static PathBuf {
-    static FILE: OnceLock<PathBuf> = OnceLock::new();
-    FILE.get_or_init(|| {
-        query_file("short", 820, |i| {
-            if (600..800).contains(&i) {
-                18 + (i * 7) % 13
-            } else {
-                24
-            }
-        })
-    })
-}
-
-/// 100 24-mers (2,400 letters: a query block under 8000 letters takes the diagonal array).
-fn few_queries() -> &'static PathBuf {
-    static FILE: OnceLock<PathBuf> = OnceLock::new();
-    FILE.get_or_init(|| query_file("few", 100, |_| 24))
-}
-
-/// LOSAT with the given variables as its only `LOSAT_*` variables. `LOSAT_BLASTX_WORKER_LOG` stays: a
-/// binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI)
-/// needs that file name as soon as a search has more than one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
 
 /// One search of `query` against `target` (`-subject` or `-db` with its path), `-outfmt 6` on
 /// standard output. Returns the report, the standard error and the exit status.
@@ -158,19 +58,17 @@ fn blastn(
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String, Option<i32>) {
-    let output = losat(switches)
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .arg(target.0)
         .arg(target.1)
         .args(args)
         .args(["-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    (output.stdout, stderr, output.status.code())
+        .threads(threads)
+        .vars(switches)
+        .run();
+    (run.stdout, run.stderr, run.code)
 }
 
 /// The count `N` of the line `[X_STATS] BNSEEDBOUND rejected=N` in `stderr`, if it has one.
@@ -249,7 +147,7 @@ fn check_on(query: &Path, target: (&str, &Path), args: &[&str], thread_counts: &
 /// `check_on` of a search against LC738868 at e-value 0.001, where the cutoff is the same in every
 /// context (the gap trigger's), so that the batch's thresholds reject what a context's would.
 fn check(query: &Path, task_args: &[&str], thread_counts: &[u32]) {
-    let subject = fixture("LC738868.fasta");
+    let subject = fasta("LC738868.fasta");
     let args = [task_args, &["-evalue", "0.001"]].concat();
     let target = ("-subject", subject.as_path());
     check_on(query, target, &args, thread_counts, By::Batch);
@@ -261,13 +159,13 @@ fn check(query: &Path, task_args: &[&str], thread_counts: &[u32]) {
 /// threads in a debug build of the change).
 #[test]
 fn blastn_short_gives_the_same_search_on_the_diagonal_hash() {
-    check(queries(), &["-task", "blastn-short"], &[1, 2]);
+    check(seed_queries(), &["-task", "blastn-short"], &[1, 2]);
 }
 
 /// As above, on the diagonal array (109,596 rejected at 1 and 2 threads).
 #[test]
 fn blastn_short_gives_the_same_search_on_the_diagonal_array() {
-    check(few_queries(), &["-task", "blastn-short"], &[1, 2]);
+    check(few_seed_queries(), &["-task", "blastn-short"], &[1, 2]);
 }
 
 /// `-task blastn` scores reward 2 and penalty -3; its `x_limit` is 24 too and the raw X-drop a
@@ -275,7 +173,11 @@ fn blastn_short_gives_the_same_search_on_the_diagonal_array() {
 /// mismatches is rejected: few, but more than none (8,754 at 1 and 2 threads).
 #[test]
 fn blastn_word_7_gives_the_same_search() {
-    check(queries(), &["-task", "blastn", "-word_size", "7"], &[1, 2]);
+    check(
+        seed_queries(),
+        &["-task", "blastn", "-word_size", "7"],
+        &[1, 2],
+    );
 }
 
 /// Reward 2 and penalty -3 under blastn-short's word of 7, as `blastn_word_7_gives_the_same_search`
@@ -283,7 +185,7 @@ fn blastn_word_7_gives_the_same_search() {
 #[test]
 fn blastn_short_reward_2_gives_the_same_search() {
     check(
-        queries(),
+        seed_queries(),
         &["-task", "blastn-short", "-reward", "2", "-penalty", "-3"],
         &[1, 2],
     );
@@ -297,7 +199,7 @@ fn blastn_short_reward_2_gives_the_same_search() {
 #[test]
 fn blastn_short_two_hit_gives_the_same_search_on_the_diagonal_hash() {
     check(
-        queries(),
+        seed_queries(),
         &["-task", "blastn-short", "-window_size", "40"],
         &[1],
     );
@@ -307,7 +209,7 @@ fn blastn_short_two_hit_gives_the_same_search_on_the_diagonal_hash() {
 #[test]
 fn blastn_short_two_hit_gives_the_same_search_on_the_diagonal_array() {
     check(
-        few_queries(),
+        few_seed_queries(),
         &["-task", "blastn-short", "-window_size", "40"],
         &[1],
     );
@@ -317,7 +219,7 @@ fn blastn_short_two_hit_gives_the_same_search_on_the_diagonal_array() {
 /// of 18 to 30 letters, one of 1,500, the subject's first and last 24 letters (seeds without eight
 /// letters on one side), and one of 5, shorter than a word, whose contexts are not valid.
 fn mixed_queries(name: &str, count: usize) -> PathBuf {
-    let file = query_file(name, count, |i| 18 + (i * 7) % 13);
+    let file = cut_queries(name, count, |i| 18 + (i * 7) % 13);
     let subject = subject_letters();
     let mut text = std::fs::read_to_string(&file).unwrap();
     for (id, piece) in [
@@ -328,14 +230,14 @@ fn mixed_queries(name: &str, count: usize) -> PathBuf {
     ] {
         text.push_str(&format!(">{id}\n{}\n", String::from_utf8_lossy(piece)));
     }
-    write_file(&format!("{name}.fa"), &text)
+    process_file(&format!("{name}.fa"), &text)
 }
 
 /// Contexts with cutoffs of their own on the diagonal hash: some seeds that the smallest cutoff
 /// leaves are rejected by their context's.
 #[test]
 fn contexts_with_unequal_cutoffs_give_the_same_search_on_the_diagonal_hash() {
-    let subject = fixture("LC738868.fasta");
+    let subject = fasta("LC738868.fasta");
     check_on(
         &mixed_queries("mixed", 400),
         ("-subject", &subject),
@@ -349,7 +251,7 @@ fn contexts_with_unequal_cutoffs_give_the_same_search_on_the_diagonal_hash() {
 /// word's score: the batch's thresholds then reject nothing, and the contexts decide alone.
 #[test]
 fn contexts_with_unequal_cutoffs_give_the_same_search_on_the_diagonal_array() {
-    let subject = fixture("LC738868.fasta");
+    let subject = fasta("LC738868.fasta");
     let query = mixed_queries("few_mixed", 60);
     for (evalue, by) in [("10", By::Both), ("1000", By::Context)] {
         check_on(
@@ -371,9 +273,9 @@ fn short_subjects_give_the_same_search() {
         .iter()
         .map(|&n| format!(">s{n}\n{}\n", String::from_utf8_lossy(&letters[..n])))
         .collect();
-    let subjects = write_file("ends_subject.fa", &text);
+    let subjects = process_file("ends_subject.fa", &text);
     check_on(
-        few_queries(),
+        few_seed_queries(),
         ("-subject", &subjects),
         &["-task", "blastn-short", "-evalue", "0.001"],
         &[1, 2],
@@ -384,14 +286,7 @@ fn short_subjects_give_the_same_search() {
 /// The database `name` of `fasta`, beside it.
 fn make_database(fasta: &Path, name: &str) -> PathBuf {
     let db = fasta.with_file_name(name);
-    let made = losat(&[])
-        .args(["makeblastdb", "-dbtype", "nucl", "-in"])
-        .arg(fasta)
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .expect("run LOSAT");
-    assert!(made.status.success(), "{made:?}");
+    makeblastdb(fasta, "nucl", &db, &[]);
     db
 }
 
@@ -418,15 +313,15 @@ fn sequences_with_cutoffs_of_their_own_give_the_same_search() {
         String::from_utf8_lossy(&letters),
         String::from_utf8_lossy(&own)
     );
-    let fasta = write_file("own_db.fa", &text);
-    make_database(&fasta, "own_db");
-    write_file("own.nal", "TITLE own\nDBLIST own_db\nNSEQ 2\nLENGTH 0\n");
-    let db = fasta.with_file_name("own");
+    let subjects = process_file("own_db.fa", &text);
+    make_database(&subjects, "own_db");
+    process_file("own.nal", "TITLE own\nDBLIST own_db\nNSEQ 2\nLENGTH 0\n");
+    let db = subjects.with_file_name("own");
     let args = ["-task", "blastn-short", "-evalue", "0.01"];
-    check_on(few_queries(), ("-db", &db), &args, &[1, 2], By::Batch);
+    check_on(few_seed_queries(), ("-db", &db), &args, &[1, 2], By::Batch);
     // The same on the diagonal hash, at 4 threads also without the history of the one-thread table.
-    check_on(queries(), ("-db", &db), &args, &[1, 4], By::Batch);
-    let report = blastn(few_queries(), ("-db", &db), &args, 1, &[]).0;
+    check_on(seed_queries(), ("-db", &db), &args, &[1, 4], By::Batch);
+    let report = blastn(few_seed_queries(), ("-db", &db), &args, 1, &[]).0;
     let gapped = String::from_utf8(report)
         .unwrap()
         .lines()
@@ -498,8 +393,8 @@ fn database_sequences_scanned_a_second_time_give_the_same_search() {
         text.push_str(&format!(">s{length}\n{piece}\n"));
         start += length;
     }
-    let db = make_database(&write_file("history_db.fa", &text), "history_db");
-    check_history(queries(), &db, By::Both, false);
+    let db = make_database(&process_file("history_db.fa", &text), "history_db");
+    check_history(seed_queries(), &db, By::Both, false);
     // Two hits: a worker's hash lacks the history too, and decides alike without it.
     let args = [
         "-task",
@@ -509,8 +404,8 @@ fn database_sequences_scanned_a_second_time_give_the_same_search() {
         "-evalue",
         "10",
     ];
-    check_on(queries(), ("-db", &db), &args, &[1, 4], By::Both);
-    let report = |threads| blastn(queries(), ("-db", &db), &args, threads, &[]).0;
+    check_on(seed_queries(), ("-db", &db), &args, &[1, 4], By::Both);
+    let report = |threads| blastn(seed_queries(), ("-db", &db), &args, threads, &[]).0;
     assert!(report(4) == report(1), "two hits: one thread's report");
 }
 
@@ -519,12 +414,10 @@ fn database_sequences_scanned_a_second_time_give_the_same_search() {
 #[test]
 fn a_database_sequence_searched_again_gives_the_same_search() {
     let dense = |name: &str| {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/diag_history")
-            .join(name);
+        let file = test_file("fixtures/diag_history").join(name);
         std::fs::read_to_string(file).expect("fixture")
     };
-    let query = write_file("dense_query.fa", &dense("query.fa"));
-    let db = make_database(&write_file("dense_db.fa", &dense("db.fa")), "dense_db");
+    let query = process_file("dense_query.fa", dense("query.fa"));
+    let db = make_database(&process_file("dense_db.fa", dense("db.fa")), "dense_db");
     check_history(&query, &db, By::Batch, true);
 }

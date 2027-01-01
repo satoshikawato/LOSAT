@@ -32,6 +32,7 @@ use crate::algorithm::common::unknown_matrix::UNKNOWN_MATRIX;
 use crate::blastinput::ncbi_environment::MatrixSearch;
 use crate::config::ProteinScoringSpec;
 use crate::seqdb::{DbStatistics, SeqDb, Volume};
+use crate::utils::files_read::Stamp;
 
 /// The volumes of a profile database in the order of their search.
 pub(crate) struct RpsVolumeSet<'a> {
@@ -1087,9 +1088,12 @@ impl<'a> ProfileLetters<'a> {
     }
 }
 
-/// What the searches of a run have checked of the parts of a volume that they use.
+/// What the searches of a run have checked of the parts of a volume that they use, and the files
+/// that they checked: both go together where one of the files changes (`RpsVolumeSetup::open`).
 #[derive(Debug, PartialEq)]
 struct CheckedVolume {
+    /// The files before the first of these checks opened them.
+    stamps: VolumeStamps,
     /// The profiles whose scores were checked (`ScoreCheck`).
     profiles: CheckedMarks,
     /// The cells of the lookup table whose hits were checked (`CellCheck`).
@@ -1097,8 +1101,9 @@ struct CheckedVolume {
 }
 
 impl CheckedVolume {
-    fn new(files: &RpsVolumeFiles) -> Self {
+    fn new(files: &RpsVolumeFiles, stamps: VolumeStamps) -> Self {
         Self {
+            stamps,
             profiles: CheckedMarks::new(files.offsets().len() - 1),
             cells: CheckedMarks::new(crate::seqdb::rps::RPS_BACKBONE_SIZE),
         }
@@ -1114,10 +1119,11 @@ pub(crate) struct RpsVolumeSetup {
     /// What NCBI's search opens, which names the volumes in its errors of their files
     /// (`with_database`).
     opens: SearchOpens,
-    /// The volumes (`recorded_volume_path`) whose files `check` or `open` has checked: `open`
-    /// opens them again as `reopen` does (series PR, item PS13a: deltablast's domain search opens
-    /// the volume for each query batch, with this set-up kept from search to search,
-    /// `engine::RpsRunState`). Each with what the searches have checked of it since.
+    /// The volumes (`recorded_volume_path`) whose files `check` or `open` has checked, each with
+    /// what the files were before that and what the searches have checked of them since: `open`
+    /// opens a volume whose files did not change again as `reopen` does (series PR, item PS13a:
+    /// deltablast's domain search opens the volume for each query batch, with this set-up kept from
+    /// search to search, `engine::RpsRunState`).
     checked: std::collections::BTreeMap<Vec<u8>, CheckedVolume>,
     /// Where NCBI looks for the file of a matrix name that its tables do not have.
     matrix_search: MatrixSearch,
@@ -1125,6 +1131,26 @@ pub(crate) struct RpsVolumeSetup {
     /// `check_files` refuses a volume of another.
     scoring: ProteinScoringSpec,
 }
+
+/// What the files that LOSAT's checks of a volume read are: its `.aux`, `.loo` and `.rps`. `None`
+/// where one is not a regular file, whose bytes no later look can know.
+type VolumeStamps = Option<[Stamp; 3]>;
+
+/// The [`VolumeStamps`] of the volume `base` now.
+fn volume_stamps(base: &std::path::Path) -> VolumeStamps {
+    let stamp = |extension: &str| {
+        let mut path = base.as_os_str().to_os_string();
+        path.push(extension);
+        Stamp::at(path.as_ref())
+    };
+    Some([stamp(".aux")?, stamp(".loo")?, stamp(".rps")?])
+}
+
+/// How often the searches of this process have opened a volume of which nothing was checked yet
+/// (`RpsVolumeSetup::open`), which a test counts in a child process of its own.
+#[cfg(test)]
+pub(crate) static CHECKS_BEGUN: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:341-346, 380-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-529, 594-601
@@ -1155,6 +1181,11 @@ impl RpsVolumeSetup {
             matrix_search: MatrixSearch::default(),
             scoring: ProteinScoringSpec::default(),
         }
+    }
+
+    /// Whether this set-up was made for a search of these values (`with_scoring`).
+    pub(crate) fn is_of(&self, search: &MatrixSearch, scoring: ProteinScoringSpec) -> bool {
+        self.matrix_search == *search && self.scoring == scoring
     }
 
     /// With the settings by which NCBI looks for the file of an unknown matrix name, and the
@@ -1198,23 +1229,33 @@ impl RpsVolumeSetup {
     /// statistics) after LOSAT's checks (`check`): `Ok(Err(error))` is NCBI's own error of the
     /// files, which the caller reports where NCBI's search raises it; `Err` is LOSAT's refusal.
     /// The profiles' letters come when the search needs them (`ProfileLetters`). A volume that this
-    /// set-up has checked opens as `reopen` opens it: its files are those it checked (the run's),
-    /// and NCBI's own errors of them come again where each search opens them.
+    /// set-up has checked opens as `reopen` opens it where its files are still those it checked
+    /// (asked after they are open), and NCBI's own errors of them come again where each search
+    /// opens them. A volume with a changed file is checked again, and what the searches have
+    /// checked of its old files is forgotten.
     pub(crate) fn open(
         &mut self,
         volume: &Volume,
         cbs: bool,
     ) -> Result<std::result::Result<RpsVolumeFiles, RpsVolumeError>> {
         let path = recorded_volume_path(volume.base());
-        if self.checked.contains_key(&path) {
-            return self.reopen(volume, cbs);
+        if let Some(checked) = self.checked.get(&path) {
+            let reopened = self.reopen(volume, cbs);
+            if checked.stamps.is_some() && volume_stamps(volume.base()) == checked.stamps {
+                return reopened;
+            }
+            self.checked.remove(&path);
         }
+        #[cfg(test)]
+        CHECKS_BEGUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stamps = volume_stamps(volume.base());
         let files = match self.files(volume, cbs)? {
             Ok(files) => files,
             Err(error) => return Ok(Err(error)),
         };
         self.check_files(&files)?;
-        self.checked.insert(path, CheckedVolume::new(&files));
+        self.checked
+            .insert(path, CheckedVolume::new(&files, stamps));
         Ok(Ok(files))
     }
 
@@ -1238,6 +1279,7 @@ impl RpsVolumeSetup {
         volume: &Volume,
         cbs: bool,
     ) -> Result<std::result::Result<(), RpsVolumeError>> {
+        let stamps = volume_stamps(volume.base());
         let files = match self.files(volume, cbs)? {
             Ok(files) => files,
             Err(error) => return Ok(Err(error)),
@@ -1245,7 +1287,7 @@ impl RpsVolumeSetup {
         self.check_files(&files)?;
         self.checked.insert(
             recorded_volume_path(volume.base()),
-            CheckedVolume::new(&files),
+            CheckedVolume::new(&files, stamps),
         );
         Ok(Ok(()))
     }

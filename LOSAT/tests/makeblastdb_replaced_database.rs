@@ -24,30 +24,16 @@
 #![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
-mod temp_support;
-use temp_support::{empty_home, unique_dir, TempPath};
+use crate::support::dbfiles::{file_bytes, names_with, tagged_proteins, undated_log};
+use crate::support::temp::empty_home;
+use crate::support::{canonical, losat, scratch, TempPath};
 
 /// The files of a new database of one volume of the protein input.
 const NEW_FILES: [&str; 8] = [
     "db.pdb", "db.phr", "db.pin", "db.pjs", "db.pot", "db.psq", "db.ptf", "db.pto",
 ];
-
-/// The sequences that the probe's script writes: `count` of `length` residues, named `<tag><i>`.
-fn fasta(tag: char, count: usize, length: usize) -> String {
-    const RESIDUES: &[u8; 20] = b"ACDEFGHIKLMNPQRSTVWY";
-    let mut text = String::new();
-    for i in 0..count {
-        text.push_str(&format!(">{tag}{i} {tag}\n"));
-        text.extend(
-            (0..length)
-                .map(|j| RESIDUES[(j * (i + 3) + j / 7 + j / 3 + tag as usize) % 20] as char),
-        );
-        text.push('\n');
-    }
-    text
-}
 
 /// The nucleotide sequences that probe P-D41OA-O1's script writes: `count` of `length` bases,
 /// named `N<i>`.
@@ -59,24 +45,6 @@ fn nucleotides(count: usize, length: usize) -> String {
         text.push('\n');
     }
     text
-}
-
-/// `text` with the time of the log head and the seconds of "Adding sequences" masked.
-fn masked(text: &str) -> String {
-    let mut out = String::new();
-    for line in text.split_inclusive('\n') {
-        if line.starts_with("Building a new DB, current time: ") {
-            out.push_str("Building a new DB, current time: <T>\n");
-        } else if let (Some(at), Some(end)) = (line.find(" sequences in "), line.rfind(" seconds."))
-        {
-            out.push_str(&line[..at + " sequences in ".len()]);
-            out.push_str("<S>");
-            out.push_str(&line[end..]);
-        } else {
-            out.push_str(line);
-        }
-    }
-    out
 }
 
 /// The log of a build of 2 sequences titled `title` that removed the old database `db` first.
@@ -101,32 +69,6 @@ fn log_of_build(db: &Path, title: &str) -> String {
     )
 }
 
-/// The names of the files of `dir` that start with `db.`, in order.
-fn db_files(dir: &Path) -> Vec<String> {
-    let mut files: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("db."))
-        .collect();
-    files.sort();
-    files
-}
-
-/// The files (not the folders) of `dir` with their bytes, in the order of their names.
-fn file_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
-    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap())
-        .filter(|entry| entry.file_type().unwrap().is_file())
-        .map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            (name, std::fs::read(entry.path()).unwrap())
-        })
-        .collect();
-    files.sort();
-    files
-}
-
 /// A test's folder (its links resolved, as the log names it) with an empty home and the inputs
 /// `<tag>.fa` of `inputs` (tag, count, length) in `in`.
 struct Layout {
@@ -136,14 +78,14 @@ struct Layout {
 
 impl Layout {
     fn new(label: &str, inputs: &[(char, usize, usize)]) -> Layout {
-        let guard = unique_dir(label);
-        let root = std::fs::canonicalize(guard.path()).unwrap();
+        let guard = scratch(label);
+        let root = canonical(&guard);
         std::fs::create_dir(root.join("home")).unwrap();
         std::fs::create_dir(root.join("in")).unwrap();
         for &(tag, count, length) in inputs {
             std::fs::write(
                 root.join("in").join(format!("{tag}.fa")),
-                fasta(tag, count, length),
+                tagged_proteins(tag, count, length),
             )
             .unwrap();
         }
@@ -157,15 +99,9 @@ impl Layout {
         self.root.join("in").join(format!("{tag}.fa"))
     }
 
-    /// `losat <args>` run in `dir`, without LOSAT's variables, `BLASTDB` and `NCBI`.
+    /// `losat <args>` run in `dir`.
     fn losat(&self, dir: &Path, args: &[&str]) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("LOSAT_") {
-                command.env_remove(name);
-            }
-        }
-        command.env_remove("BLASTDB").env_remove("NCBI");
+        let mut command = losat();
         empty_home(&mut command, self.root.join("home"));
         command.current_dir(dir).args(args).output().unwrap()
     }
@@ -237,7 +173,7 @@ fn old_database(layout: &Layout, dir: &Path, volumes: usize) {
         }
         made.extend(["db.pal", "db.pdb", "db.pjs", "db.pot", "db.ptf", "db.pto"].map(String::from));
     }
-    assert_eq!(db_files(dir), made);
+    assert_eq!(names_with(dir, "db."), made);
 }
 
 /// makeblastdb over an old database of one volume or of three, in a folder whose name has a
@@ -294,7 +230,7 @@ fn a_database_in_a_folder_with_a_space_or_a_double_quote_is_replaced_whole() {
             assert_eq!(
                 (
                     output.status.code(),
-                    masked(&String::from_utf8_lossy(&output.stdout)),
+                    undated_log(&String::from_utf8_lossy(&output.stdout)),
                     String::from_utf8_lossy(&output.stderr).into_owned(),
                 ),
                 (
@@ -304,7 +240,7 @@ fn a_database_in_a_folder_with_a_space_or_a_double_quote_is_replaced_whole() {
                 ),
                 "{case}"
             );
-            assert_eq!(db_files(&dir), NEW_FILES, "{case}");
+            assert_eq!(names_with(&dir, "db."), NEW_FILES, "{case}");
             assert_ne!(
                 std::fs::read(dir.join("db.pjs")).unwrap(),
                 old_pjs,
@@ -370,7 +306,7 @@ fn another_database_stays_where_the_output_name_has_a_space_or_a_double_quote() 
         assert_eq!(
             (
                 output.status.code(),
-                masked(&String::from_utf8_lossy(&output.stdout)),
+                undated_log(&String::from_utf8_lossy(&output.stdout)),
                 String::from_utf8_lossy(&output.stderr).into_owned(),
             ),
             (
@@ -569,7 +505,7 @@ fn a_fresh_build_in_a_folder_with_a_space_or_a_double_quote_ends_with_its_metada
         };
         let title = format!("new{}", build.tag);
         let output = layout.build(cwd, build.tag, build.dbtype, out, &title, build.extra);
-        let stdout = masked(&String::from_utf8_lossy(&output.stdout));
+        let stdout = undated_log(&String::from_utf8_lossy(&output.stdout));
         assert_eq!(
             (
                 output.status.code(),
@@ -584,7 +520,7 @@ fn a_fresh_build_in_a_folder_with_a_space_or_a_double_quote_ends_with_its_metada
             log = log.replace(from, to);
         }
         assert_eq!(stdout, log, "{case}");
-        assert_eq!(db_files(&dir), build.files, "{case}");
+        assert_eq!(names_with(&dir, "db."), build.files, "{case}");
         assert_eq!(
             std::fs::read_dir(&top).unwrap().count(),
             1,
@@ -648,7 +584,7 @@ fn the_volumes_removed_are_those_beside_the_alias_file() {
     assert_eq!(
         (
             output.status.code(),
-            masked(&String::from_utf8_lossy(&output.stdout)),
+            undated_log(&String::from_utf8_lossy(&output.stdout)),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         ),
         (
@@ -661,7 +597,7 @@ fn the_volumes_removed_are_those_beside_the_alias_file() {
         file_bytes(&cwd) == kept,
         "the files of the working directory changed"
     );
-    assert_eq!(db_files(&b), NEW_FILES);
+    assert_eq!(names_with(&b, "db."), NEW_FILES);
     let info = layout.info(&b, "prot", "D2");
     assert!(
         info.starts_with("Database: newC\n\t2 sequences; 120 total residues\n"),

@@ -40,7 +40,7 @@ pub enum Role {
 pub(super) fn is_protein(program: Program, role: Role) -> bool {
     match (program, role) {
         (Program::Blastn, _) | (Program::Tblastx, _) => false,
-        (Program::Blastp | Program::Psiblast, _) => true,
+        (Program::Blastp | Program::Psiblast | Program::Rpsblast, _) => true,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
         (Program::Blastx, Role::Query) => false,
@@ -515,7 +515,7 @@ impl QueryError {
 
     /// The reader's messages about the failing record, which it wrote before the error: the bytes
     /// that [`run`](super::run()) and [`run_to_file`](super::run_to_file) of the records write to
-    /// their diagnostics (tblastx with `-logfile`: to that file) before the error
+    /// their diagnostics (tblastx and rpsblast with `-logfile`: to that file) before the error
     /// ([`search_error`](Self::search_error)), after the messages of the records of that batch.
     /// The error of [`run_collect_written`](super::run_collect_written) holds them the same way
     /// (`Failed::diagnostics`), and the batch that fails leaves them in
@@ -603,8 +603,8 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
         Commands::Tblastx(args) => args.parse_deflines,
         Commands::Blastx(args) => args.parse_deflines,
         Commands::Psiblast(args) => args.parse_deflines,
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Rpsblast(args) => args.parse_deflines,
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => false,
@@ -946,8 +946,8 @@ pub struct Inputs<'a> {
     /// The file whose sequence is the one query (`-in_pssm`, `-in_msa`), in place of query
     /// records.
     pub(crate) query_file: Option<QueryFile<'a>>,
-    /// Whether these are the inputs of a session's opening, whose queries later calls name
-    /// (`Search::opening`): no query, of any kind.
+    /// Whether these are the inputs of an opening without a search (`Search::opening`), a
+    /// session's, whose queries later calls name, or a resolution's: no query, of any kind.
     pub(crate) opening: bool,
     /// The search strategy whose queries and subject (or database) these are
     /// (`Inputs::strategy`).

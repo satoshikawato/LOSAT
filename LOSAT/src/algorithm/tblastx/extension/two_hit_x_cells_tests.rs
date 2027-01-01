@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 // No NCBI counterpart (a statistics helper). The counting copy returns what the extension
 // returns, on random NCBIstdaa sequences, offsets and X-drops, with the scores and the word
@@ -6,13 +7,8 @@ use super::*;
 // words of 2, 3 and 4 letters (`extend_hit_two_hit_reference`).
 #[test]
 fn the_counting_copy_returns_what_the_extension_returns() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = move |n: u64| random.below(n);
     let tables: Vec<crate::algorithm::tblastx::scoring::MatrixScore> = [2, 3, 4]
         .into_iter()
         .flat_map(|word| {

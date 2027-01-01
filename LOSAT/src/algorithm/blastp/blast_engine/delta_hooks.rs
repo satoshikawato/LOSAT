@@ -555,8 +555,8 @@ impl DeltaRun {
     }
 
     /// What the query batches before this search left to it: nothing in a run's first search, which
-    /// is no later query batch. (The first batch can search no query, `-query_loc`: a later one
-    /// then finds nothing either.)
+    /// is no later query batch. (A batch can search no query, `-query_loc`, and passes on what it
+    /// got.)
     pub(super) fn take_carried(&self) -> Carried {
         let carried = std::mem::take(&mut self.options.domain_run.held().carried);
         match self.first_query_ordinal {

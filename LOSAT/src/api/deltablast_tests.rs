@@ -259,8 +259,8 @@ type QueriesCase<'a> = (
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
 /// What a query batch leaves to the next one (`Carried`), in batches of one query: the mode that a
 /// PSSM search reset, whose warning comes once, and the values that the next ASCII PSSM prints. The
-/// counts and the values are those of runs of NCBI BLAST+ 2.17.0 with `BATCH_SIZE=1`. In the cases
-/// of `-query_loc 400-1094` the first batch has no query to search (`q_serpin.faa` has 364 letters).
+/// counts and the values are those of runs of NCBI BLAST+ 2.17.0 with `BATCH_SIZE=1`. `-query_loc
+/// 400-1094` leaves `q_serpin.faa` (364 letters) out: the first or the second batch searches nothing.
 #[test]
 fn a_query_batch_goes_on_with_what_the_batches_before_left() {
     let test = "a_query_batch_goes_on_with_what_the_batches_before_left";
@@ -273,11 +273,12 @@ fn a_query_batch_goes_on_with_what_the_batches_before_left() {
     let each = ["-num_iterations", "2", "-save_each_pssm"];
     let [serpin, dd, tail] = ["q_serpin.faa", "q_dd.faa", "q_tail.faa"];
     let (serpins, dds) = ("0.2008 0.3177", "0.1630 0.3197");
-    let cases: [QueriesCase<'_>; 5] = [
+    let cases: [QueriesCase<'_>; 6] = [
         (&[serpin, dd], &[], 0, &[("p", serpins)]),
         (&[dd], &[], 0, &[("p", dds)]),
         (&[serpin, dd], &reset, 1, &[("p", serpins)]),
         (&[serpin, dd, tail], &range, 1, &[("p", "0.1456 0.3215")]),
+        (&[dd, serpin, tail], &range, 1, &[("p", "0.1456 0.3215")]),
         // The numbers of the files go on over the batches; a run with rounds keeps no values.
         (
             &[serpin, dd],

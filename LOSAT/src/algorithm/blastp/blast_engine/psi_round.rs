@@ -237,6 +237,10 @@ pub(super) fn search_rounds(
             }
         } else {
             write_reports_without_queries(args, subject_source, subject_label, outputs)?;
+            // A batch that `-query_loc` leaves no query passes on what it got.
+            if let Some(delta) = args.delta.as_deref() {
+                delta.leave_carried(carried);
+            }
         }
     } else {
         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());

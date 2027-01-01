@@ -1061,9 +1061,9 @@ describe('pointedPlace: a row of buttons', () => {
     expect(height()).toBe(38);
   });
 
-  /** The plot below the row, which has the focus. */
-  function focusedPlotBelow() {
-    const { canvas, focusable } = plot({ at: 400 });
+  /** The plot below the row, `at` px from the window's top, which has the focus. */
+  function focusedPlotBelow(at = 400) {
+    const { canvas, focusable } = plot({ at });
     page.activeElement = focusable;
     return { canvas, focusable };
   }
@@ -1080,6 +1080,24 @@ describe('pointedPlace: a row of buttons', () => {
     act('pointermove', { clientX: 310, clientY: 20, target: null });
     expect(height()).toBe(38);
   });
+
+  for (const [where, at, left] of [
+    ['on the screen, where the key was pressed: it stays held', 400, 60],
+    ['off the screen: it gets shorter', 4000, 38],
+  ] as const) {
+    it(`the notice held as the pointer rests on the row, after a key with the focus in a place below ${where} once the pointer leaves`, async () => {
+      win.scrollY = 0;
+      const { text, height, button } = noticeAndRow(100);
+      act('pointermove', { clientX: 300, clientY: 170, target: button });
+      const { canvas } = focusedPlotBelow(at);
+      act('keydown', { key: 'ArrowDown' });
+      expect(readerAnchor()).toBe(at === 400 ? canvas : undefined);
+      await keepInPlace(NOWHERE, () => (text.words = 38));
+      expect(height()).toBe(60);
+      act('pointermove', { clientX: 310, clientY: 20, target: null });
+      expect(height()).toBe(left);
+    });
+  }
 
   it('the notice held for a place below with the focus stays held as the pointer comes to the row and leaves it', async () => {
     win.scrollY = 0;

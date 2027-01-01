@@ -49,7 +49,7 @@
 //! A result can have work that needs no order: a long sequence's chunks are checked in ordinal order
 //! against the history of NCBI's one-thread table, but the merge of their lists, the filters and the
 //! `-ungapped` finish read that sequence only (`diag_spec.rs`). The hand-over has three steps for such
-//! an item (`InOrder`): it is settled in item order, by the thread that holds the hand-over;
+//! an item (`x_in_order::InOrder`): it is settled in item order, by the thread that holds the hand-over;
 //! finished by any thread, several items at once (`Window::finish_open`); and saved in item order, again
 //! by the thread that holds the hand-over. Items after it are settled while its finish runs, and wait
 //! with it in their slots: the window and its bound count from the last item saved. A thread of the
@@ -85,6 +85,8 @@ pub(super) fn x_bn_hand_any() -> bool {
 
 use crate::utils::xahead::Padded;
 
+use super::x_in_order::{Finish, InOrder};
+
 /// No NCBI counterpart (scheduling only): what narrows a window while many bytes of results wait
 /// to be handed over. Past `floor` items after the last one handed over, an item is claimed only
 /// while `waiting_bytes` (kept by the caller) is at most `max_bytes`. The item at the start of the
@@ -95,70 +97,6 @@ pub(super) struct WaitingBound<'a> {
     pub(super) floor: usize,
     pub(super) waiting_bytes: &'a AtomicUsize,
     pub(super) max_bytes: usize,
-}
-
-/// No NCBI counterpart (scheduling only): the hand-over in item order of results `R` of items `I` (an
-/// index, or a database's ordinal id). A closure hands each item over at once.
-pub(super) trait InOrder<I, R>: Send {
-    /// An item that is settled and not yet saved.
-    type Settled: Send;
-    type Finish: Finish<I, R, Self::Settled>;
-
-    /// What finishes the items whose `settle_next` says so.
-    fn finisher(&self) -> Self::Finish;
-
-    /// Settles and saves item `i`: every item before it is saved, and it has no finish.
-    fn hand_over(&mut self, i: I, found: R);
-
-    /// What of item `i` needs the items before it settled: what is left of it, and whether that has
-    /// work for `finisher`.
-    fn settle_next(&mut self, i: I, found: R) -> (Self::Settled, bool);
-
-    /// Saves item `i`, finished: every item before it is saved.
-    fn save(&mut self, i: I, settled: Self::Settled);
-}
-
-/// No NCBI counterpart (scheduling only): the work of settled items that needs no order: any thread,
-/// several items at once.
-pub(super) trait Finish<I, R, U>: Sync + Send {
-    /// Whether `found` has such work, and so goes through `InOrder::settle_next`.
-    fn has_finish(&self, found: &R) -> bool;
-
-    fn finish(&self, i: I, settled: &mut U);
-}
-
-/// The items of a closure have no finish.
-pub(super) struct NoFinish;
-
-impl<I, R> Finish<I, R, std::convert::Infallible> for NoFinish {
-    fn has_finish(&self, _: &R) -> bool {
-        false
-    }
-
-    fn finish(&self, _: I, settled: &mut std::convert::Infallible) {
-        match *settled {}
-    }
-}
-
-impl<I, R, F: FnMut(I, R) + Send + ?Sized> InOrder<I, R> for F {
-    type Settled = std::convert::Infallible;
-    type Finish = NoFinish;
-
-    fn finisher(&self) -> NoFinish {
-        NoFinish
-    }
-
-    fn hand_over(&mut self, i: I, found: R) {
-        self(i, found);
-    }
-
-    fn settle_next(&mut self, _: I, _: R) -> (Self::Settled, bool) {
-        unreachable!("no item has a finish")
-    }
-
-    fn save(&mut self, _: I, settled: Self::Settled) {
-        match settled {}
-    }
 }
 
 /// No NCBI counterpart (scheduling only): hands `results`, all there, over in item order from this

@@ -130,6 +130,18 @@ mod x_few_subj;
 #[path = "x_bnunits.rs"]
 mod x_bnunits;
 
+// The steps of a hand-over in item order (`x_in_order::InOrder`). A build without threads calls one of
+// them.
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
+#[path = "x_in_order.rs"]
+mod x_in_order;
+
 // EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the pool threads in
 // OID order with a bounded window of results handed over in OID order (by the owner with
 // LOSAT_X_BNHANDANY=0, else by one of the threads, at first the one that calls the pass,

@@ -1467,7 +1467,7 @@ fn wait_until(done: impl Fn() -> bool) {
 
 impl Finish<usize, u64, u64> for Slow<'_> {
     fn has_finish(&self, found: &u64) -> bool {
-        found % 3 == 0
+        found.is_multiple_of(3)
     }
 
     // The first finishes wait for each other: one thread at a time would never end.
@@ -1532,7 +1532,7 @@ fn finishes_run_beside_each_other_and_their_items_are_saved_in_order() {
                 let shared = Window::new(n, window, true, None);
                 drive(hand_any, shared, &|| (), &search, &mut steps);
             });
-            let finished = |i: usize| i as u64 + if i % 3 == 0 { 1_000_000 } else { 0 };
+            let finished = |i: usize| i as u64 + if i.is_multiple_of(3) { 1_000_000 } else { 0 };
             let want: Vec<_> = (0..n).map(|i| (i, finished(i))).collect();
             assert_eq!(steps.0.saved, want, "{hand_any} {threads} {n}");
             assert!(steps.0.settled.iter().copied().eq(0..n), "settled in order");
@@ -1555,7 +1555,14 @@ fn results_that_are_all_there_are_settled_finished_and_saved_in_order() {
     let mut steps = WithFinish(Steps::default(), slow);
     pool(4).install(|| hand_over_all(results, &mut steps));
     assert!(steps.0.settled.iter().copied().eq(0..39));
-    let finished = |found: u64| found + if found % 3 == 0 { 1_000_000 } else { 0 };
+    let finished = |found: u64| {
+        found
+            + if found.is_multiple_of(3) {
+                1_000_000
+            } else {
+                0
+            }
+    };
     let want: Vec<_> = (0..39).map(|i| (i, finished(i as u64 + 1))).collect();
     assert_eq!(steps.0.saved, want);
 }
@@ -1589,7 +1596,6 @@ fn the_thread_that_hands_over_leaves_a_finish_to_the_others() {
     // Declined under the hand-over, then started again and taken after it.
     assert_eq!(started.load(Ordering::SeqCst), 2);
     assert_eq!(shared.handed.0.load(Ordering::SeqCst), 2);
-    drop(in_turn);
     assert_eq!(steps.0.saved, [(0, 1_000_000), (1, 1)]);
 }
 

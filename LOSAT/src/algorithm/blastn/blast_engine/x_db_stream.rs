@@ -96,7 +96,8 @@ use anyhow::Result;
 use crate::seqdb::{BlockRange, SeqDb};
 use crate::utils::threading::SearchPool;
 
-use super::super::x_bnstream::{search_in_order_bounded, Finish, InOrder, WaitingBound};
+use super::super::x_bnstream::{search_in_order_bounded, WaitingBound};
+use super::super::x_in_order::{Finish, InOrder};
 use super::{
     search_kept, BlastnDatabase, BlastnSubjectRef, BlockCut, KeptBlock, KeptResult, ScanEnd,
     ScratchUse, XWaitingBytes, XWorker, BLOCK_BYTES,

@@ -50,7 +50,7 @@ fn a_failed_read_in_a_finish_is_the_first_in_item_order_and_leaves_the_other_lis
         let mut steps = ListSteps {
             settle: |item: usize, found: Found| {
                 settled.push(item);
-                if found.0 % 2 == 0 {
+                if found.0.is_multiple_of(2) {
                     return Settled::List(list(item, 0));
                 }
                 let chunks = (0..3).map(|chunk| KeptChunk {

@@ -134,7 +134,7 @@
 //! that refuses it, alone. So the threads' timing decides nothing here. The chunks' lists are then the
 //! one-thread ones, and what follows reads this sequence only: any thread merges them in chunk order,
 //! filters, reaps and, with `-ungapped`, finishes the list while the hand-over goes on with the next
-//! sequences (`x_bnstream::InOrder`; `prelim_subject::merge_settled`), and the list is saved in ordinal
+//! sequences (`x_in_order::InOrder`; `prelim_subject::merge_settled`), and the list is saved in ordinal
 //! order.
 //!
 //! Most sequences pass with any lengths: every reach of their chunks is 0. Such a sequence is never

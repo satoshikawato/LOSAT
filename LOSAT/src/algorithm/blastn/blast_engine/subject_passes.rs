@@ -28,9 +28,9 @@ use super::X_BNSTREAM_SUBJECTS_PER_THREAD;
 use super::{
     besthit, culling, database, diag_spec, listed_prelim_hits, prelim_hits_by_subject,
     ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
-    x_bnstream, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch,
-    LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits,
-    SubjectScratch, SubjectSource, XQuerySlots,
+    x_bnstream, x_in_order, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord,
+    GapAlignScratch, LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx,
+    SubjectHits, SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use anyhow::Result;
@@ -143,7 +143,7 @@ enum Settled<L> {
 }
 
 /// No NCBI counterpart (scheduling only): the steps of the hand-over in ordinal order of the results of
-/// the preliminary stage (`x_bnstream::InOrder`): `settle` makes a result's decisions the one-thread
+/// the preliminary stage (`x_in_order::InOrder`): `settle` makes a result's decisions the one-thread
 /// ones, `finish` gives the list of a long one's chunks, `save` passes a list on.
 struct ListSteps<S, F, V> {
     settle: S,
@@ -151,7 +151,7 @@ struct ListSteps<S, F, V> {
     save: V,
 }
 
-impl<I, R, L, S, F, V> x_bnstream::InOrder<I, R> for ListSteps<S, F, V>
+impl<I, R, L, S, F, V> x_in_order::InOrder<I, R> for ListSteps<S, F, V>
 where
     I: Copy,
     R: HasFinish,
@@ -215,7 +215,7 @@ impl<L> HasFinish for (L, diag_spec::HandOver) {
 /// The finish of `ListSteps`.
 struct ListFinish<F>(F);
 
-impl<I, R, L, F> x_bnstream::Finish<I, R, Settled<L>> for ListFinish<F>
+impl<I, R, L, F> x_in_order::Finish<I, R, Settled<L>> for ListFinish<F>
 where
     R: HasFinish,
     F: Fn(I, Vec<diag_spec::KeptChunk>) -> L + Send + Sync,

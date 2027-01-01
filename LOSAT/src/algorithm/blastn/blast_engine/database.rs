@@ -58,7 +58,7 @@ use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
 
 use super::traceback_subject::TracedLetters;
-use super::x_bnstream::{self, InOrder};
+use super::x_in_order::InOrder;
 use super::{BlastnSubjectRef, SubjectPacked};
 
 /// Bytes of the sequence file that one block of the preliminary stage holds at most
@@ -169,7 +169,7 @@ pub(super) trait KeptResult<T>: XWaitingBytes + Sized {
     fn end_of_block(scratch: &mut T) -> Option<Self>;
 
     /// Whether it has work that needs no order, which any thread can do after the hand-over settled
-    /// it (`x_bnstream::InOrder`).
+    /// it (`x_in_order::InOrder`).
     #[cfg_attr(
         not(all(
             feature = "parallel",
@@ -2169,7 +2169,7 @@ where
         // The sequences that keep nothing change no hit list, so the order of the
         // merges is the one-thread order.
         let mut blocks = x_db_stream::BlockSteps::new(merge);
-        pool.install(|| x_bnstream::hand_over_all(found, &mut blocks));
+        pool.install(|| super::x_bnstream::hand_over_all(found, &mut blocks));
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
         if end.extend(blocks.end()?) {
             return Ok(end);

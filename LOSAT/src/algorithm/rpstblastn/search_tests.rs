@@ -356,7 +356,6 @@ fn an_ungapped_search_is_refused() {
         search: RpsSearch::default(),
         ungapped: false,
         several_volumes: false,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
@@ -583,7 +582,6 @@ fn a_volumes_refusal_leaves_the_earlier_batches_to_meet_later_volumes() {
         search: RpsSearch::default(),
         ungapped: false,
         several_volumes: true,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
@@ -639,7 +637,6 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
             search: RpsSearch::default(),
             ungapped,
             several_volumes: false,
-            costs: None,
             strategy_db_length: None,
             units: None,
             strategy: false,
@@ -685,7 +682,6 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
         search: RpsSearch::default(),
         ungapped: true,
         several_volumes: true,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
@@ -713,7 +709,6 @@ fn a_missing_freq_file_fails_the_first_batch_before_the_options_refusals() {
         search: RpsSearch::default(),
         ungapped: false,
         several_volumes: false,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
@@ -997,7 +992,6 @@ fn a_batchs_cutoff_refusal_comes_before_an_earlier_querys_search_error() {
         search: RpsSearch::default(),
         ungapped: false,
         several_volumes: false,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
@@ -1039,35 +1033,45 @@ fn only_the_first_footer_shows_the_redos_k() {
 }
 
 // A window opens each volume's files anew: a file that changed since the window before is read
-// and checked again (`RpsVolumeSetup::open`; `reopen` would search on with what is kept).
+// and checked again (`RpsVolumeSetup::open`; `reopen` would search on with what is kept). Another
+// scoring of the first or the last volume is refused, which the run took before its first window;
+// a volume between them is searched with its new one.
 #[test]
 fn a_file_changed_between_two_windows_of_a_run_is_checked_again() {
-    let (dir, database) = rps_database("rps_mini", &[], "win");
-    let search = TranslatedRpsSearch {
-        search: RpsSearch::default(),
-        ungapped: false,
-        several_volumes: false,
-        costs: None,
-        strategy_db_length: None,
-        units: None,
-        strategy: false,
-    };
-    let hit = [hit_record()];
-    let mut setup = RpsVolumeSetup::new(PROGRAM);
-    for _ in 0..2 {
+    for (name, volume, searched) in [
+        ("rps_mini", "rps_mini", false),
+        ("rps_mini3v", "rps_mini3v.00", false),
+        ("rps_mini3v", "rps_mini3v.01", true),
+        ("rps_mini3v", "rps_mini3v.02", false),
+    ] {
+        let (dir, database) = rps_database(name, &[], &format!("win_{volume}"));
+        let search = TranslatedRpsSearch {
+            search: RpsSearch::default(),
+            ungapped: false,
+            several_volumes: name != volume,
+            strategy_db_length: None,
+            units: None,
+            strategy: false,
+        };
+        let hit = [hit_record()];
+        let mut setup = RpsVolumeSetup::new(PROGRAM);
+        for _ in 0..2 {
+            let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
+            assert!(matches!(outcome[0], Some(Ok(()))), "{volume}: {outcome:?}");
+        }
+        let aux = dir.join(format!("{volume}.aux"));
+        let text = std::fs::read_to_string(&aux).unwrap();
+        let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
+        // The set-up reads a file again where its times differ.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        std::fs::write(&aux, format!("BLOSUM45\n14\n2\n{values}")).unwrap();
         let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
-        assert!(matches!(outcome[0], Some(Ok(()))), "{outcome:?}");
+        let expected = match &outcome[0] {
+            Some(Ok(())) => searched,
+            Some(Err(error)) => !searched && error.contains("or changes during the run"),
+            None => false,
+        };
+        assert!(expected, "{volume}: {outcome:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
-    let aux = dir.join("rps_mini.aux");
-    let text = std::fs::read_to_string(&aux).unwrap();
-    let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
-    // The set-up reads a file again where its times differ.
-    std::thread::sleep(std::time::Duration::from_millis(40));
-    std::fs::write(&aux, format!("BLOSUM45\n14\n2\n{values}")).unwrap();
-    let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
-    assert!(
-        matches!(&outcome[0], Some(Err(error)) if error.contains("whose volumes differ in the matrix")),
-        "{outcome:?}"
-    );
-    let _ = std::fs::remove_dir_all(dir);
 }

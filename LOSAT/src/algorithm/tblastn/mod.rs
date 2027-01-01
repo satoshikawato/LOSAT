@@ -14,6 +14,10 @@ pub(crate) mod search_seed;
 // encoder).
 #[cfg(test)]
 mod x_scan_bf_tests;
+// Readers of NCBI's frozen trace files for the unit tests of the stages. No NCBI counterpart: test
+// plumbing.
+#[cfg(test)]
+mod trace_tests;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1072,1084-1086:
 // Translates compressed subject nucleotide frames via `BLAST_TranslateCompressedSequence`.
 // The subject frames read from tables.

@@ -7,17 +7,11 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use anyhow::{ensure, Context, Result};
 
 use crate::common::GapEditOp;
-#[cfg(test)]
-use crate::core::blast_encoding::encode_iupac_to_blastna;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_anchored::{shown_residue, LocRow, MaskSeek};
 use crate::report::row_letters::{shown_gap_columns, ColumnRuns, RowSide};
-use crate::stats::{
-    compute_karlin_params_ungapped, score_freq_profile_from_probabilities, KarlinParams,
-};
 use crate::utils::dust::MaskedInterval;
 
-use super::alignment::build_blastna_matrix;
 use super::hsp::{BlastnHitList, BlastnHsp, BlastnHspList};
 use super::lookup::reverse_complement_in_place;
 use super::x_subject_store::{hold_gap_character, SubjectLetters};
@@ -913,72 +907,6 @@ fn set_subject_row_masks<O: Fn(usize) -> bool>(
         (from as u32, to as u32, 0)
     });
     masks.set_row_met(1, 0, own, None::<LocRow<'_, fn(usize) -> bool>>);
-}
-
-/// The ungapped Karlin-Altschul block of a blastn query, from its composition; `None`
-/// when NCBI cannot compute it and marks the query invalid.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2778-2792
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2004-2013
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:346-350
-/// The residues are counted in BLASTNA without `N` and the gap, normalized, and paired
-/// with the standard composition (A, C, G, T at 0.25; `Blast_ResFreqStdComp`) through the
-/// BLASTNA matrix (`BlastScoreFreqCalc`, blast_stat.c:2151-2205). The minus strand of a
-/// query (its reverse complement) has the same residues in another order, so its block
-/// can differ in the last bits; the search computes one per strand (`scoring.rs`). A
-/// query of `N` only has no counted residue, so every score probability is 0 and the
-/// calculation fails.
-#[cfg(test)]
-pub(crate) fn query_ungapped_karlin(
-    query: &[u8],
-    reward: i32,
-    penalty: i32,
-) -> Option<KarlinParams> {
-    query_ungapped_karlin_blastna(
-        &encode_iupac_to_blastna(&query.to_ascii_uppercase()),
-        reward,
-        penalty,
-    )
-}
-
-/// `query_ungapped_karlin` of a context already in BLASTNA (the search holds its contexts
-/// only in that encoding).
-pub(crate) fn query_ungapped_karlin_blastna(
-    blastna: &[u8],
-    reward: i32,
-    penalty: i32,
-) -> Option<KarlinParams> {
-    const BLASTNA_N: usize = 14;
-    const BLASTNA_GAP: usize = 15;
-    let mut counts = [0f64; 16];
-    for &code in blastna {
-        counts[(code & 0x0f) as usize] += 1.0;
-    }
-    counts[BLASTNA_N] = 0.0;
-    counts[BLASTNA_GAP] = 0.0;
-    let sum: f64 = counts.iter().sum();
-    if sum == 0.0 {
-        return None;
-    }
-    let matrix = build_blastna_matrix(reward, penalty);
-    // At most 16 residues x 4 bases: a fixed array in place of a vector grown for each query.
-    let mut probabilities = [(0i32, 0f64); 64];
-    let mut num_probabilities = 0usize;
-    for (residue, &count) in counts.iter().enumerate() {
-        if count == 0.0 {
-            continue;
-        }
-        for base in 0..4 {
-            probabilities[num_probabilities] = (matrix[residue * 16 + base], count / sum * 0.25);
-            num_probabilities += 1;
-        }
-    }
-    let sfp = score_freq_profile_from_probabilities(
-        penalty.min(reward),
-        reward.max(penalty),
-        &probabilities[..num_probabilities],
-    );
-    compute_karlin_params_ungapped(&sfp).ok()
 }
 
 #[cfg(test)]

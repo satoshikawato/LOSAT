@@ -438,39 +438,6 @@ fn a_callers_query_gap_character_is_a_residue_of_its_row() {
     }
 }
 
-// A context in BLASTNA (either letter case, no uppercase copy) gives the block of the
-// letters it was encoded from.
-#[test]
-fn karlin_of_blastna_equals_karlin_of_letters() {
-    for seq in [
-        &b"ACGTACGTTTGA"[..],
-        b"acgtnACGTRYKMSWBDHVnn-",
-        b"NNNN",
-        b"",
-        b"aaaaCCCCggggTTTTUu",
-    ] {
-        let blastna = encode_iupac_to_blastna(seq);
-        let from_letters = query_ungapped_karlin(seq, 2, -3);
-        let from_blastna = query_ungapped_karlin_blastna(&blastna, 2, -3);
-        match (from_letters, from_blastna) {
-            (None, None) => {}
-            (Some(a), Some(b)) => {
-                assert_eq!(a.lambda.to_bits(), b.lambda.to_bits());
-                assert_eq!(a.k.to_bits(), b.k.to_bits());
-                assert_eq!(a.h.to_bits(), b.h.to_bits());
-            }
-            other => panic!("{seq:?}: {other:?}"),
-        }
-    }
-}
-
-#[test]
-fn an_all_n_query_has_no_ungapped_block() {
-    assert!(query_ungapped_karlin(b"NNNN", 2, -3).is_none());
-    let acgt = query_ungapped_karlin(b"ACGTACGTTTGA", 2, -3).unwrap();
-    assert!((acgt.lambda - 0.634).abs() < 5e-4);
-}
-
 // A mask lies on its own sequence's row, whatever ids the two have (`PD-LOSAT-NCBI-DEFECTS`): NCBI's
 // `x_FillLocList` places a mask that misses its own row at the other row's columns where the two
 // ids match (showalign.cpp:4299-4326). Here the query and the subject have one id; each has a mask

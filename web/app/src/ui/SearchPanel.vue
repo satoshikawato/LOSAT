@@ -107,7 +107,7 @@ const blastpTaskField = programById('blastp').sections[0]!.fields[0]!;
 const proteinAlgorithmChoices = [...BLASTP_TASK_CHOICES, 'psiblast'] as const;
 const proteinAlgorithmLabel = (choice: string): string =>
   choice === 'psiblast' ? PSIBLAST_ALGORITHM_LABEL : (blastpTaskField.choiceLabels?.[choice] ?? choice);
-const taskSelection = ref<HTMLFieldSetElement>();
+const taskSelection = ref<HTMLFieldSetElement | null>(null);
 /**
  * The Algorithm radio that switches between BLASTP and PSI-BLAST (PSI-BLAST in blastp's -task row; BLASTP, -fast or
  * -short in psiblast's) goes as it is chosen: the fieldset draws the other program's row. The focus on it goes to the
@@ -167,8 +167,8 @@ watch(
 /** Where the latest search was asked for: its message is shown next to that button, while it is shown. */
 const submittedFrom = ref<'top' | 'bottom'>('top');
 /** The two buttons, which get the focus of the Cancel beside them as it goes. */
-const runTop = ref<HTMLButtonElement>();
-const runBottom = ref<HTMLButtonElement>();
+const runTop = ref<HTMLButtonElement | null>(null);
+const runBottom = ref<HTMLButtonElement | null>(null);
 const messageBelow = computed(() => submittedFrom.value === 'bottom' && open.value);
 
 /**
@@ -190,9 +190,9 @@ announceMessages(() => state.value.message);
 
 // --- "Save settings", "Load settings…" and "Edit Search" ----------------------------------
 
-const settingsInput = ref<HTMLInputElement>();
+const settingsInput = ref<HTMLInputElement | null>(null);
 /** Gets the focus of the Cancel under it as that goes. */
-const settingsLoad = ref<HTMLButtonElement>();
+const settingsLoad = ref<HTMLButtonElement | null>(null);
 /** Settings are on their way into the form, also those of an "Edit Search" that still reads, or its search is starting: none may change under another. */
 const settingsBusy = computed(() => settingsState.value.busy || settingsState.value.asking === true || state.value.submitting);
 const settingsMessage = (from: SettingsMessageText['from']): SettingsMessageText | undefined => {

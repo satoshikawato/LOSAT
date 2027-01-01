@@ -1537,7 +1537,7 @@ pub(super) fn xml_matrix_failure(
         .collect();
     crate::report::blast_xml::matrix::xml_formatting_failure(
         outfmts.iter().map(String::as_str),
-        &formats.first()?.matrix,
+        formats.first()?.epilog_scoring().0,
         subject_set,
         false,
     )
@@ -1580,7 +1580,8 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     // `xml_matrix_failure` at its query of the read-ahead scopes, `QueryScopes::xml_failing_query`),
     // in the batch of that query (`BLAST engine error:`, exit 3), before any byte of the reports; a
     // batch before it writes nothing (its reader messages and request posts are the batch loop's).
-    let Some(positives) = FormattingMatrix::new(&options.matrix) else {
+    let (matrix, (gap_open, gap_extend)) = options.epilog_scoring();
+    let Some(positives) = FormattingMatrix::new(matrix) else {
         let failure =
             xml_matrix.context("LOSAT internal error: no run decision for an XML matrix")?;
         if failure.fails_in(queries_before..queries_before + queries.len()) {
@@ -1615,10 +1616,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         ),
         reference: REFERENCE_GAPPED_BLAST,
         db_name: &db_name,
-        matrix: Some(&options.matrix),
+        matrix: Some(matrix),
         expect: options.evalue,
-        gap_open: options.gap_open,
-        gap_extend: options.gap_extend,
+        gap_open,
+        gap_extend,
         reward_penalty: None,
         filter: &filter,
         pattern: None,

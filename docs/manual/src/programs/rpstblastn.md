@@ -15,7 +15,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 ## Input
 
 - **Query.** `-query FILE` reads one or more nucleotide FASTA queries (default `-` for stdin), translated as in [blastx](blastx.md) using `-query_gencode N` (default `1`) and `-strand` (`both` default, `plus`, or `minus`). `-query_loc START-STOP` searches a subrange.
-- **Database.** `-db NAME` (without extension) names a single-volume or `.pal` multi-volume profile database from [makeprofiledb](makeprofiledb.md), such as CDD (see [rpsblast](rpsblast.md#input)).
+- **Database.** `-db NAME` (without extension) names a single-volume or `.pal` multi-volume profile database from [makeprofiledb](makeprofiledb.md), such as CDD (see [rpsblast](rpsblast.md#input)). Databases with different matrices or gap costs can be searched together as in [rpsblast](rpsblast.md#input).
 
 ## Common options
 

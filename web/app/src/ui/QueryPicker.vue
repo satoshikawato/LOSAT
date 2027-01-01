@@ -17,7 +17,7 @@ const total = computed(() => (props.state.loaded === undefined ? 0 : runInputRec
 
 // The list keeps its place, not the row that a key is pressed on: a row that the list scrolls back into view as it is chosen
 // moves in the list, and the page stays.
-const picker = ref<HTMLElement>();
+const picker = ref<HTMLElement | null>(null);
 usePreferredPlace({ region: () => picker.value, anchor: () => picker.value });
 
 function setText(event: Event): void {

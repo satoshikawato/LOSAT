@@ -22,7 +22,7 @@ const text = computed(() => offlineText(props.offline));
 /** From a press of "Try again" until its outcome; the button stays meanwhile, and keeps the focus (WA2-AX-04). */
 const trying = ref(false);
 const canTry = computed(() => props.offline.kind === 'unavailable' && props.offline.retry);
-const state = ref<HTMLElement>();
+const state = ref<HTMLElement | null>(null);
 
 function tryAgain(): void {
   if (!canTry.value) return;

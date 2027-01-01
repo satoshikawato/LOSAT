@@ -46,7 +46,7 @@ const emit = defineEmits<{ gutter: [px: number] }>();
 defineSlots<{ row(props: { position: number; tabindex: 0 | -1 }): unknown }>();
 
 const SPARE_ROWS = 6;
-const viewport = ref<HTMLElement>();
+const viewport = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
 const heightPx = computed(() => Math.max(1, Math.min(props.count, props.maxRows)) * props.rowPx);
 const first = computed(() => Math.max(0, Math.floor(scrollTop.value / props.rowPx) - SPARE_ROWS));
@@ -92,7 +92,7 @@ function scrollTo(top: number): void {
 watch(
   scrollRequests,
   () => {
-    if (scrollTarget !== undefined && viewport.value !== undefined) viewport.value.scrollTop = scrollTarget;
+    if (scrollTarget !== undefined && viewport.value !== null) viewport.value.scrollTop = scrollTarget;
     scrollTarget = undefined;
   },
   { flush: 'post' },
@@ -102,7 +102,7 @@ watch(
  * (no layout is read). False when the list is not shown (`display: none`).
  */
 function revealPosition(position: number): boolean {
-  if (viewport.value === undefined || !shown) return false;
+  if (viewport.value === null || !shown) return false;
   const top = position * props.rowPx;
   if (top < scrollTop.value) scrollTo(top);
   else if (top + props.rowPx > scrollTop.value + heightPx.value) scrollTo(top + props.rowPx - heightPx.value);
@@ -123,7 +123,7 @@ watch(
   () => [props.revealKey, props.orderKey, props.count] as const,
   () => {
     active.value = undefined;
-    if (viewport.value === undefined || !viewport.value.contains(document.activeElement)) focused.value = undefined;
+    if (viewport.value === null || !viewport.value.contains(document.activeElement)) focused.value = undefined;
   },
 );
 watch(
@@ -139,7 +139,7 @@ watch(
 
 /** The position of the row that holds `target`, if it is in this list. */
 function positionOf(target: EventTarget | null): number | undefined {
-  if (!(target instanceof Element) || viewport.value === undefined || !viewport.value.contains(target)) return undefined;
+  if (!(target instanceof Element) || viewport.value === null || !viewport.value.contains(target)) return undefined;
   const holder = target.closest<HTMLElement>('[data-position]');
   return holder === null ? undefined : Number(holder.dataset['position']);
 }
@@ -217,7 +217,7 @@ function onKeydown(event: KeyboardEvent): void {
 let gutter: number | undefined;
 function measureGutter(): void {
   const element = viewport.value;
-  if (element === undefined) return;
+  if (element === null) return;
   const style = getComputedStyle(element);
   const borders = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
   const width = Math.max(0, element.offsetWidth - element.clientWidth - borders);
@@ -235,7 +235,7 @@ watch(() => props.count, measureGutter, { flush: 'post' });
 function onResize(): void {
   measureGutter();
   const element = viewport.value;
-  if (element === undefined) return;
+  if (element === null) return;
   const was = shown;
   shown = element.clientHeight > 0;
   if (!shown || was) return;
@@ -246,7 +246,7 @@ function onResize(): void {
 let observer: ResizeObserver | undefined;
 onMounted(() => {
   observer = new ResizeObserver(onResize);
-  if (viewport.value !== undefined) observer.observe(viewport.value);
+  if (viewport.value !== null) observer.observe(viewport.value);
   measureGutter();
   // A list drawn again (the results' tabs mount their tables) shows its selected row.
   revealSelected();

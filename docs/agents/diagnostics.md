@@ -6051,8 +6051,8 @@ Scheduling (each value computed by one thread with the original function; order 
   jobs are not). Exact because the encoding of a query is a function of its letters, its two context offsets and the block
   length (constant tables, and the reverse-complement table, a `OnceLock` that every caller fills with the same 256
   bytes), and the block of a context is a function of its score profile (`compute_karlin_params_ungapped`), which its letter
-  counts, the reward and the penalty give. Each thread keeps the blocks of the last 32 profiles it met, by the profile's
-  bits (`blastn/query_karlin.rs`, with or without this switch: 31,168 cDNAs have 62,336 contexts and 20 profiles), so a
+  counts, the reward and the penalty give. Each thread keeps the blocks of the last 32 profiles it computed, by the profile's
+  bits (`blastn/query_karlin.rs`, with or without this switch: 31,168 cDNAs have 62,336 contexts and at most 20 profiles), so a
   kept block is the one that the context alone gives. There is no counter or random generator, results are collected in
   order, and no floating-point operation changes order (the sums are inside one context). It acts only with a pool of two or more threads and two or more queries (encoding) or contexts (blocks);
   with one thread, a build without the `parallel` feature, WebAssembly without `wasm-threads`, or

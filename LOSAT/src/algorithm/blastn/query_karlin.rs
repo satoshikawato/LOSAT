@@ -2,9 +2,9 @@
 //!
 //! NCBI computes one block per context. The scores of a query of A, C, G, T and N are a match and a
 //! mismatch, with the probabilities 1/4 and 3/4 whatever its letters, up to the rounding of their
-//! sums, so the contexts of a search share few score profiles (31,168 cDNAs, 62,336 contexts: 20).
+//! sums, so the contexts of a search share few score profiles (31,168 cDNAs, 62,336 contexts: at most 20).
 //! The block is a function of the profile alone: each thread keeps the blocks of the last profiles
-//! it met, computed with NCBI's operations, and a context with one of them takes the same bits
+//! it computed, with NCBI's operations, and a context with one of them takes the same bits
 //! (`Blocks`).
 
 use crate::stats::{

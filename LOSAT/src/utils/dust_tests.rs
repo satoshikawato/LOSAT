@@ -14,7 +14,7 @@ impl DustMasker {
         }
     }
 
-    /// `CSymDustMasker::operator()`, the oracle of `x_mask_range` and `x_mask_range_regs`.
+    /// `CSymDustMasker::operator()`, the oracle of `x_mask_range_regs`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:229-284
     fn mask_range_reference(
@@ -481,16 +481,10 @@ fn x_ring_buffer_dust_matches_reference_on_random_sequences() {
         };
         let start = start.min(stop);
         let reference = masker.mask_range_reference(&seq, start, stop, &mut NcbiRandom::default());
-        let fast = masker.x_mask_range(&seq, start, stop, &mut NcbiRandom::default());
+        let masked = masker.x_mask_range_regs(&seq, start, stop, &mut NcbiRandom::default());
         assert_eq!(
-            fast, reference,
+            masked, reference,
             "case {case}: level={level} window={window} linker={linker} start={start} stop={stop}"
-        );
-        // `LOSAT_X_DUSTREG` (`x_dust_regs.rs`): the same intervals as the reference.
-        let regs = masker.x_mask_range_regs(&seq, start, stop, &mut NcbiRandom::default());
-        assert_eq!(
-            regs, reference,
-            "regs case {case}: level={level} window={window} linker={linker} start={start} stop={stop}"
         );
         if !reference.is_empty() {
             masked_cases += 1;

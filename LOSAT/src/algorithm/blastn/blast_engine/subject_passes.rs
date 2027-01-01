@@ -173,7 +173,7 @@ where
         self.save(i, settled);
     }
 
-    fn settle(&mut self, i: I, found: R) -> (Self::Settled, bool) {
+    fn settle_next(&mut self, i: I, found: R) -> (Self::Settled, bool) {
         match (self.settle)(i, found) {
             Settled::Apart(chunks) if chunks.iter().all(|chunk| chunk.hits.is_empty()) => {
                 (Settled::List(L::default()), false)

@@ -419,11 +419,11 @@ where
         self.saved(end, bytes);
     }
 
-    fn settle(&mut self, _: usize, found: Result<KeptBlock<R>>) -> (Self::Settled, bool) {
+    fn settle_next(&mut self, _: usize, found: Result<KeptBlock<R>>) -> (Self::Settled, bool) {
         let (results, end, bytes) = self.next(found);
         let results: Vec<_> = (results.into_iter())
             .map(|(ordinal, result)| {
-                let (settled, open) = self.merge.settle(ordinal, result);
+                let (settled, open) = self.merge.settle_next(ordinal, result);
                 (ordinal, settled, open)
             })
             .collect();

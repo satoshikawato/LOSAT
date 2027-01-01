@@ -104,7 +104,7 @@ pub(super) trait InOrder<I, R>: Send {
     type Settled: Send;
     type Finish: Finish<I, R, Self::Settled>;
 
-    /// What finishes the items whose `settle` says so.
+    /// What finishes the items whose `settle_next` says so.
     fn finisher(&self) -> Self::Finish;
 
     /// Settles and saves item `i`: every item before it is saved, and it has no finish.
@@ -112,7 +112,7 @@ pub(super) trait InOrder<I, R>: Send {
 
     /// What of item `i` needs the items before it settled: what is left of it, and whether that has
     /// work for `finisher`.
-    fn settle(&mut self, i: I, found: R) -> (Self::Settled, bool);
+    fn settle_next(&mut self, i: I, found: R) -> (Self::Settled, bool);
 
     /// Saves item `i`, finished: every item before it is saved.
     fn save(&mut self, i: I, settled: Self::Settled);
@@ -121,7 +121,7 @@ pub(super) trait InOrder<I, R>: Send {
 /// No NCBI counterpart (scheduling only): the work of settled items that needs no order: any thread,
 /// several items at once.
 pub(super) trait Finish<I, R, U>: Sync + Send {
-    /// Whether `found` has such work, and so goes through `InOrder::settle`.
+    /// Whether `found` has such work, and so goes through `InOrder::settle_next`.
     fn has_finish(&self, found: &R) -> bool;
 
     fn finish(&self, i: I, settled: &mut U);
@@ -152,7 +152,7 @@ impl<I, R, F: FnMut(I, R) + Send + ?Sized> InOrder<I, R> for F {
         self(i, found);
     }
 
-    fn settle(&mut self, _: I, _: R) -> (Self::Settled, bool) {
+    fn settle_next(&mut self, _: I, _: R) -> (Self::Settled, bool) {
         unreachable!("no item has a finish")
     }
 
@@ -176,7 +176,7 @@ pub(super) fn hand_over_all<R, H: InOrder<usize, R> + ?Sized>(results: Vec<R>, s
         if waiting.is_empty() && !finish.has_finish(&found) {
             steps.hand_over(i, found);
         } else {
-            waiting.push((i, steps.settle(i, found)));
+            waiting.push((i, steps.settle_next(i, found)));
         }
     }
     waiting.par_iter_mut().for_each(|(i, (settled, open))| {
@@ -536,7 +536,7 @@ impl<'a, R, U: Send> Window<'a, R, U> {
             matches!(&stored, Stored::Found(found) if in_turn.finish.has_finish(found));
         match stored {
             Stored::Found(found) if !at_start || has_finish => {
-                let (settled, open) = steps.settle(i, found);
+                let (settled, open) = steps.settle_next(i, found);
                 if has_finish {
                     self.ahead.0.unsettled.fetch_sub(1, Ordering::SeqCst);
                 }

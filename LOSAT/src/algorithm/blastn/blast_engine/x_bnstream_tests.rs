@@ -1496,7 +1496,7 @@ impl<'a> InOrder<usize, u64> for WithFinish<'a> {
         self.0.saved.push((i, found));
     }
 
-    fn settle(&mut self, i: usize, found: u64) -> (u64, bool) {
+    fn settle_next(&mut self, i: usize, found: u64) -> (u64, bool) {
         self.0.settled.push(i);
         (found, self.1.has_finish(&found))
     }
@@ -1650,7 +1650,7 @@ impl InOrder<usize, usize> for Panics<'_> {
         unreachable!("every item has a finish");
     }
 
-    fn settle(&mut self, _: usize, found: usize) -> (usize, bool) {
+    fn settle_next(&mut self, _: usize, found: usize) -> (usize, bool) {
         (found, true)
     }
 

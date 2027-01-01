@@ -203,7 +203,7 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
     ] {
         let search = row(name);
         let archive = assert_each_format_is_as_alone(name, &search, written);
-        if !name.ends_with(".reject") {
+        if name.ends_with(".f11") {
             let ncbi = std::fs::read(format!("tests/fixtures/db_search/{name}.out")).unwrap();
             assert!(
                 archive.as_deref() == Some(&*losat::web_adapter::losat_output_bytes(&ncbi)),

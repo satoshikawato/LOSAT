@@ -41,9 +41,9 @@ literals against lifetimes), not with regular expressions, and refuses, changing
 - a path of a `#[path]` is not decided by the Rust reference's rules (a `mod.rs`, a crate root, or a
   file that a `#[path]` loads, owns its directory; a module of another file inside an inline
   module is looked for under the file's name and the inline modules' names).
-Run `cargo fmt` after `--fix` (the dedented lines may fit one more level of rustfmt's width), and
-`check_foreign_quotes.py --fix`, which reads the moved files too. `--fix` also rewrites the
-`losat_test` paths of docs/evidence/ncbi_unit_cases/LEDGER.tsv that name a test it moved.
+Run `cargo fmt` after `--fix` (the dedented lines may fit one more level of rustfmt's width).
+`--fix` also rewrites the `losat_test` paths of docs/evidence/ncbi_unit_cases/LEDGER.tsv that name a
+test it moved.
 
 Usage: python3 LOSAT/tests/check_inline_test_modules.py --root . [--fix]
 """

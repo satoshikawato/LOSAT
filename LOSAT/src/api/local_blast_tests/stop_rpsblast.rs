@@ -108,8 +108,6 @@ fn a_stopped_search_leaves_the_rest_of_its_units(program: Program, test: &'stati
             ("1", "rps units"),
             ("1", "rps merge"),
             ("1", "rps gapped"),
-            ("1", "rps redo"),
-            ("0", "rps traceback"),
         ] {
             // (rpstblastn makes its score blocks as blastx does, with the first volume.)
             if program == Program::Rpstblastn && path == "query statistics" {
@@ -135,6 +133,15 @@ fn a_stopped_search_leaves_the_rest_of_its_units(program: Program, test: &'stati
                     "{opened} of {volumes} volumes after {path} at {threads} threads"
                 );
             }
+        }
+        // One query against one volume: its profiles are one loop's.
+        let volume = profile_database("rps_mini");
+        let case = self::case(program, 1, &volume.join("rps_mini"));
+        for (statistics, path) in [("1", "rps redo"), ("0", "rps traceback")] {
+            let options = [&MANY_HITS[..], &["-comp_based_stats", statistics]].concat();
+            let search = search(program, &options, 1);
+            let [[all, stopped]] = times_from_a_stop_at(&search, &case, path, [path]);
+            assert!(all > 1 && stopped == 1, "{stopped} of {all} {path}");
         }
     });
 }

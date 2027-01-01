@@ -115,6 +115,12 @@ fn ends_at(
     }
 }
 
+/// Whether `program` follows NCBI's loads of the reported subjects by their Seq-ids: TBLASTX shows
+/// each hit as the sequence that it is aligned to (`ParsedSubject::into_own`) and looks none up.
+fn walks_loads(program: Program) -> bool {
+    program != Program::Tblastx
+}
+
 /// The units of the report stage that `program` takes through `run_collect`: with `-subject` and
 /// several formats, or with a `-db` of parsed Seq-ids, a taxonomy database on the search path and
 /// one format (the loads of formats that end apart where a load throws, `FormatThrow::and`, take
@@ -125,12 +131,10 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
         paths.push("writes");
     }
     if database {
-        paths.extend([
-            "walked reports",
-            "prefetched subjects",
-            "mapped subjects",
-            "library subjects",
-        ]);
+        paths.extend(["mapped subjects", "library subjects"]);
+        if walks_loads(program) {
+            paths.extend(["walked reports", "prefetched subjects"]);
+        }
         paths.extend(match program {
             Program::Tblastx | Program::Tblastn => &["reported subjects", "reported sequences"][..],
             Program::Blastn | Program::Blastx => &["reported subjects"],
@@ -185,7 +189,10 @@ fn a_stop_after_the_search_ends_each_step_of_the_reports() {
                             run_collect(&search, case.inputs().stop(signal), case.formats).map(drop)
                         },
                     );
-                    if database && !matches!(program, Program::Blastp | Program::Psiblast) {
+                    if database
+                        && walks_loads(program)
+                        && !matches!(program, Program::Blastp | Program::Psiblast)
+                    {
                         let name = format!("{name}, two formats");
                         ends_at(&mut wrong, &name, threads, UNORDERED, &|signal| {
                             run_collect(&search, case.inputs().stop(signal), &["0", "6"]).map(drop)
@@ -453,7 +460,7 @@ fn a_stopped_call_writes_no_diagnostics_after_the_stop() {
                 }
             }
             for (path, stops) in stops {
-                if stops == 0 {
+                if stops == 0 && (walks_loads(program) || path != "prefetched subjects") {
                     wrong.push(format!("{}: no warning and {path}", program.name()));
                 }
             }

@@ -12,8 +12,6 @@ fn make_hit(
     BlastnHsp {
         identity: 100.0,
         length: q_end - q_start + 1,
-        mismatch: 0,
-        gapopen: 0,
         q_start,
         q_end,
         s_start,
@@ -24,8 +22,6 @@ fn make_hit(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1122-1132
         query_frame,
         query_length: 1000,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: score,
         internal_q_offset_0: if query_frame < 0 {
             1000usize.saturating_sub(q_end) as i32
@@ -39,9 +35,8 @@ fn make_hit(
         },
         internal_s_offset_0: s_start.min(s_end).saturating_sub(1),
         internal_s_end_0: s_start.max(s_end),
-        internal_query_context_offset: 0,
-        gap_info: None,
         num_positives: q_end - q_start + 1,
+        ..BlastnHsp::blank()
     }
 }
 

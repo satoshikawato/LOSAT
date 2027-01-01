@@ -8,7 +8,6 @@ fn hit(q: (usize, usize), s: (usize, usize), s_idx: u32) -> Hit {
         identity: 50.0,
         length: q.1 - q.0 + 1,
         mismatch: 2,
-        gapopen: 0,
         q_start: q.0,
         q_end: q.1,
         s_start: s.0,
@@ -16,18 +15,10 @@ fn hit(q: (usize, usize), s: (usize, usize), s_idx: u32) -> Hit {
         e_value: 1.0e-10,
         bit_score: 40.5,
         num_ident: q.1 - q.0 - 1,
-        query_frame: 0,
         query_length: 100,
-        q_idx: 0,
         s_idx,
         raw_score: 90,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 0,
+        ..Hit::blank()
     }
 }
 

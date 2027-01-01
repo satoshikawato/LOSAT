@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::{resolve_database, Molecule, ResolvedDatabase};
+use crate::api::session::profile_files_tests::profile_database;
 use crate::api::{
     read_fasta, run, run_makeblastdb, validate, Error, FastaRecord, Inputs, Program, Role,
 };
@@ -40,14 +41,23 @@ fn coding() -> String {
 fn protein(program: Program) -> bool {
     matches!(
         program,
-        Program::Blastp | Program::Blastx | Program::Psiblast
+        Program::Blastp | Program::Blastx | Program::Psiblast | Program::Rpsblast
     )
+}
+
+/// The programs that search databases of sequences: all but rpsblast, which has no option of a
+/// list or a mask and whose search needs a database of profiles (`rpsblasts_resolution_does_not_read_the_profile_files`).
+fn sequence_programs() -> impl Iterator<Item = Program> {
+    let programs = Program::ALL.iter().copied();
+    programs.filter(|&program| program != Program::Rpsblast)
 }
 
 /// One valid query of `program`.
 fn query(program: Program) -> Vec<FastaRecord> {
     let letters = match program {
-        Program::Blastp | Program::Psiblast | Program::Tblastn => PROTEIN.to_string(),
+        Program::Blastp | Program::Psiblast | Program::Rpsblast | Program::Tblastn => {
+            PROTEIN.to_string()
+        }
         _ => coding(),
     };
     read_fasta(program, Role::Query, format!(">q\n{letters}\n").as_bytes()).unwrap()
@@ -166,7 +176,7 @@ fn names(paths: &[PathBuf]) -> Vec<&str> {
 #[test]
 fn each_program_resolves_the_database_that_it_searches() {
     let files = Files::new();
-    for program in Program::ALL {
+    for &program in Program::ALL {
         let protein = protein(program);
         let kind = if protein { "p" } else { "n" };
         let one = files.name(protein, "one");
@@ -260,7 +270,7 @@ fn the_errors_and_warnings_are_the_searchs() {
     ];
     let (mut errors, mut warned, mut fine) = (Vec::new(), 0, 0);
     let mut failed = Vec::new();
-    for program in Program::ALL {
+    for program in sequence_programs() {
         let protein = protein(program);
         let kind = if protein { "p" } else { "n" };
         let alias = |name: &str, lines: &str| {
@@ -337,12 +347,51 @@ fn the_errors_and_warnings_are_the_searchs() {
     }
 }
 
+/// The database of rpsblast resolves without its profile files, which its search needs; the errors
+/// of the database itself are the search's, but for the text of a search that looks for the
+/// `.freq` files first (`rps_hooks::check_freq_ratio_file`, with composition-based statistics).
+#[test]
+fn rpsblasts_resolution_does_not_read_the_profile_files() {
+    let program = Program::Rpsblast;
+    let dir = profile_database("rps_mini3v");
+    let path = dir.join("rps_mini3v");
+    let name = path.to_str().unwrap();
+    let (result, diagnostics) = resolved(program, &[], name);
+    let database = result.unwrap();
+    assert_eq!(diagnostics, "");
+    assert_eq!(database.molecule, Molecule::Protein);
+    let volumes = ["rps_mini3v.00", "rps_mini3v.01", "rps_mini3v.02"];
+    assert_eq!(names(&database.volumes), volumes);
+    assert_eq!(names(&database.alias_files), ["rps_mini3v.pal"]);
+    assert_eq!(searched(program, &[], name), (Ok(()), String::new()));
+
+    std::fs::remove_file(dir.join("rps_mini3v.01.aux")).unwrap();
+    assert_eq!(resolved(program, &[], name), (Ok(database), String::new()));
+    assert!(searched(program, &[], name).0.is_err());
+
+    std::fs::remove_file(dir.join("rps_mini3v.02.pin")).unwrap();
+    for name in [name, "absent"] {
+        let (result, diagnostics) = resolved(program, &[], name);
+        let error = result.unwrap_err();
+        let no_composition = ["-comp_based_stats", "0"];
+        assert_eq!(
+            searched(program, &no_composition, name),
+            (Err(error), diagnostics)
+        );
+        let text = searched(program, &[], name).0.unwrap_err().to_string();
+        assert!(
+            text.contains("Cannot retrieve path to RPS database"),
+            "{text}"
+        );
+    }
+}
+
 /// A first header that ends before NCBI's read enters its elements ends the search with exit
 /// status 0 and no message, where a report reads it; no step of a resolution meets it.
 #[test]
 fn a_header_that_ends_a_search_without_a_message_is_no_error() {
     let files = Files::new();
-    for program in Program::ALL {
+    for program in sequence_programs() {
         let protein = protein(program);
         let kind = if protein { "p" } else { "n" };
         files.make(protein, "cut", &["lcl|cut"], &["-blastdb_version", "4"]);
@@ -454,14 +503,18 @@ fn a_resolution_opens_its_database_once_on_the_search_path() {
     use std::sync::atomic::Ordering::Relaxed;
     let openings = &crate::algorithm::common::database::SEARCH_OPENINGS;
     let directory = Path::new(directory).canonicalize().unwrap();
-    for program in Program::ALL {
+    for &program in Program::ALL {
         let volumes = match protein(program) {
             true => ["p5", "p5n"],
             false => ["n5", "n5"],
         };
         let before = openings.load(Relaxed);
         let name = volumes.join(" ");
-        let database = resolved(program, &["-taxids", "9606"], &name).0.unwrap();
+        let options: &[&str] = match program {
+            Program::Rpsblast => &[],
+            _ => &["-taxids", "9606"],
+        };
+        let database = resolved(program, options, &name).0.unwrap();
         assert_eq!(openings.load(Relaxed) - before, 1, "{program}");
         assert_eq!(database.name, OsStr::new(&name));
         assert_eq!(names(&database.volumes)[0], volumes[0]);

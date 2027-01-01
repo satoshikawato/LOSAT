@@ -151,7 +151,10 @@ def test_bytes_that_are_no_table_are_refused():
 
 
 def test_a_damaged_stream_is_refused_or_read(blastp):
-    """One flipped bit in each byte of a table's stream: `ValueError`, or a table of other values."""
+    """One flipped bit in each byte of a table's stream: `ValueError`, or a table that works.
+
+    Its values are the same or others.
+    """
     stream = blastp.hsps[:2].__reduce__()[1][0]
     refused = 0
     for at in range(len(stream)):

@@ -2738,8 +2738,9 @@ Rebuilding less:
   one thread too), so that a kept buffer stays in its worker's arena instead of a mapping of its own beside it (a
   block of 1 MiB or more, a protein of a million residues or more, takes a buffer of `X_BYTES` and gives it back,
   `SeqDb::x_read_block_into`, as BLASTN's blocks; the worker keeps its own buffer);
-  (2) the workers take the blocks one at a time in ordinal order and put each block's results into a window of 8
-  blocks per worker; the worker that ends the oldest block not yet merged merges it and the later blocks already
+  (2) the workers take the blocks in ordinal order, in units of as many blocks as fit 96 KiB together (`XUnits`: one
+  block of a whole database; many where a list such as `-seqidlist` leaves sequences out, which ends a block at each
+  of them), and put each unit's results into a window of 8 units per worker (below, a block is a unit); the worker that ends the oldest block not yet merged merges it and the later blocks already
   ended, in ordinal order, and a worker takes block j only once the blocks before j - W are merged (W, the window).
   No round ends, where every worker waited for the round's last block and its merge: with 96 KiB blocks the rounds
   were 11 times as many (Swiss-Prot at 16 threads 2 -> 17, UniRef50 at 32 threads about 74 -> 794);

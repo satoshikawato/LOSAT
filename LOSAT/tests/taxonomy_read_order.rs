@@ -880,7 +880,7 @@ fn a_found_sequence_with_a_taxid_is_not_looked_up_but_by_tblastn_and_tblastx() {
 }
 
 // Line RG item X7-1r (NCBI 2.17.0, probe x71r cells `{bp,tn}.nsecond.b1.bad.f6t`; rows
-// `db.x7.bp.tax.n2.f5.reject` and `db.x7.tn.tax.n2.f6.reject`): with `BATCH_SIZE=1` the found
+// `db.x7.bp.tax.n2.f5.reject` and `db.x7.tn.tax.n2.f6`): with `BATCH_SIZE=1` the found
 // query is the second batch's (`x7r/r4qna.fa`: qn without hits, then qa, whose database copy
 // lcl|Query_2 NCBI's scope finds as that query), whose prefetch loads lcl|other3 (taxid 9606).
 // NCBI writes batch 1's texts, then that load's text of the damaged `bad_magic`, before it formats

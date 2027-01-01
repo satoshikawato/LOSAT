@@ -546,7 +546,6 @@ export LOSAT_X_TBNUNGAP=1
 export LOSAT_X_TBNUNITXLATE=1
 export LOSAT_X_TBNXLATE128=1
 export LOSAT_X_TBNXLATESIMD=1
-export LOSAT_X_TBXBAND=1
 export LOSAT_X_TBXBOARD=1
 export LOSAT_X_TBXCTXTABLE=1
 export LOSAT_X_TBXEXTBATCH=256
@@ -808,7 +807,8 @@ What runs per target:
 - wasm32 (built with simd128): the simd128 X-drop DP (the `DPW128` kernels),
   the megablast lookup fill in batches (`LOSAT_X_MBFILL`) instead of the prefetch, the Dekker product in
   the ErfC emulation (`DEKKER`, graduated), the vector forms of the scan on presence bytes for every table, as with
-  AVX2 (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`); everything else is the same Rust as on
+  AVX2 (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`), and the block scan of tblastn's and
+  blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`); everything else is the same Rust as on
   x86_64 without AVX2.
 - aarch64: the NEON X-drop DP (blastn's score-only kernel `DPNTSO`, the two-register `DPNEON2` kernels, the
   `DPW128` kernels where they decline; no 256-bit AVX2 kernel), the megablast lookup fill with the prefetch
@@ -2830,13 +2830,11 @@ Rebuilding less:
   cells after its backbone and eight zero hits after its overflow array so that the load stays inside the allocation
   (the padding is in no count, `longest_chain` or presence bit). The spares of the block search keep the vectors of one
   width (`XAaSpares::give16`, `x_make_room` with the width); a spare of the other width is dropped, not reused.
-  `LOSAT_X_BPLK16SHADOW=1` (diagnostic, never in the set): for each table of 16-bit hits the reference builder also
-  builds the table of 32-bit hits and the two are compared cell by cell (same `num_used`, same hit list, same pv,
-  `longest_chain` and fields; the padding is zero), panicking with the cell's index on a difference. Lib tests
-  `table_of_u16_hits_equals_the_table_of_i32_hits` (short queries, a low-complexity query, the block at 65,535 and
-  65,536 letters), `spares_serve_the_builds_of_both_widths` and
-  `scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits` (every cell test and scan of the fused
-  loop). The tables and loops of 32-bit hits are the generic instances for `BackboneCell`/`i32`, whose reads are the
+  Lib tests: `table_of_u16_hits_equals_the_table_of_i32_hits` (short queries, a low-complexity query, the block at
+  65,535 and 65,536 letters) and `spares_serve_the_builds_of_both_widths` compare the two tables cell by cell (same
+  `num_used`, same hit list, same pv, `longest_chain` and fields; the padding is zero);
+  `scans_of_the_table_of_u16_hits_equal_the_scans_of_the_table_of_i32_hits` compares every cell test and scan of the
+  fused loop. The tables and loops of 32-bit hits are the generic instances for `BackboneCell`/`i32`, whose reads are the
   expressions the code had before; with the switch off, every program runs the instructions of the code before
   (`perf stat` instructions:u of the dev base and of `=0` x1.0000 on three blastp cases and a blastx one).
   Evidence (ws, binary 4bcbaf70 on dev 03528945 against `=0` and the dev base, reports identical; v4-D12 s20): peak
@@ -3084,12 +3082,12 @@ Rebuilding less:
   environments have one length (UniRef50 10 queries 16,056 / 16,058 KiB, tblastn-fast 30 proteins 36,724 / 36,740
   KiB, medians of 4; an environment variable of another length had moved it by up to 56 KiB).
 - `LOSAT_X_CLUTBLOCK=1` tblastn, blastx (speed; in the strict set from the pull request that added it, 2026-12-24,
-  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, and since 2026-12-31
-  little-endian aarch64 (NEON); `tblastx/lookup/x_clut_scan.rs`
-  `XFlatCompressedLookup::x_scan_by_blocks`, `x_clut_scan_blocks.rs` `x_list_avx2`, `x_list_neon`) scans the flat compressed
-  tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and `-word_size` 5 to 7 of
-  tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks of 4,096 word starts
-  instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
+  line SPD-TBN item C6; `=0` turns it off; class platform: x86-64 CPUs with AVX2 and POPCNT, since 2026-12-31
+  little-endian aarch64 (NEON) and since 2027-01-01 wasm32 with simd128; `tblastx/lookup/x_clut_scan.rs`
+  `XFlatCompressedLookup::x_scan_by_blocks`, `x_clut_scan_blocks.rs` `x_list_avx2`, `x_list_neon`, `x_list_wasm`) scans
+  the flat compressed tables of word sizes 5 to 7 (`-task tblastn-fast` and `-task blastx-fast`, word size 5, and
+  `-word_size` 5 to 7 of tblastn and blastx; tblastn's `x_scan_compressed_call`, BLASTX's `x_compressed_scan`) by blocks
+  of 4,096 word starts instead of `scan_subject`'s loop. The structural cause: `scan_subject` handles one word start a step, a chain of a
   table load of the next letter, a reciprocal multiply for the index, a presence-bit load and a branch on it, so every
   start costs the chain's latency whether it has hits or not. The block lister lists eight starts a step (AVX2): the 16
   letters from the first start mapped to digits by two `pshufb` halves, each start's index formed from the digits
@@ -3109,7 +3107,7 @@ Rebuilding less:
   (`calls`: the calls of `x_scan_by_blocks`, the scans of those tables; `by_blocks`: the calls that ran by blocks, all
   of them on such CPUs by default, none with `=0` or on other CPUs; counted once per call);
   `the_default_scans_by_blocks_and_zero_does_not` reads it for `-task tblastn-fast` and `-task blastx-fast`. It holds
-  for every input of these tables on such CPUs. Other CPUs and WebAssembly run `scan_subject`: the portable
+  for every input of these tables on such CPUs. Other CPUs run `scan_subject`: the portable
   form of the same lister (a scalar rolled index with a branch-free list) took x1.13 of dev's cycles on one protein x
   the human genome `-task tblastn-fast`, so it is not used. blastp-fast's scans of the same tables do not call it.
   On aarch64 the lister takes sixteen starts a step: the block's letters are first mapped to digits and to marks of
@@ -3123,6 +3121,20 @@ Rebuilding less:
   to x0.647, 40 proteins x0.408 to x0.594; tblastn 4 proteins x the fly genome `-threshold 21`, `-word_size 6` x0.406
   to x0.436, `-word_size 7` x0.442 to x0.499; blastx-fast of 50 kb x0.606 to x0.714 and of 300 bases x0.855 to x0.876;
   max RSS x0.988 to x0.997.
+  On wasm32 the lister takes sixteen starts a step in the same way: the digits come from two byte shuffles of the
+  32-entry map, the pairs of digits are formed once for the block in an array of their own, and the presence bits are
+  read by scalar loads; no cache hints are given there (`X_HINT`). The digits kept from the last call are used again
+  where the table's 256 scaled letters (`i32`) are those they were made from. `x_same_matrix` compares them on wasm32
+  in one XOR and OR pass over the letters: `==` of two arrays is wasi-libc's `memcmp` there, a loop over the 1,024
+  bytes, which took more than the lister's gain on a 300-base query x SwissProt (a scan call per short subject).
+  Measured 2027-01-01 on the workstation (the threaded WASI command under Node 26 with one search thread, one booked
+  core, 3bd01c6b14 against its base 7fa0e376c2, a warm-up and 8 rounds, arms rotated, medians of the per-round ratios
+  of wall time, every output the same bytes): tblastn-fast one protein x 69 Mb of the fly genome x0.731, 20 proteins
+  x0.704, 20 proteins x zebrafish cDNAs x0.715, 300 E. coli proteins x E. coli x0.788; tblastn 20 proteins x the same
+  69 Mb `-word_size 6 -threshold 21` x0.649, `-word_size 7 -threshold 23` x0.689; blastx-fast x SwissProt 300 bases
+  x0.885, 2.1 kb x0.823, 10 kb x0.851, 400 resistance genes x the 4,300 proteins of E. coli `-db` x0.946, `-subject`
+  x0.951. A second base arm took x0.997 to x1.006, `=0` x0.997 to x1.019; max RSS x0.976 to x1.016 (the second base
+  arm x0.992 to x1.012).
   Measured 2026-12-24 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, a probe build with
   the forms as build-time arms against a dev build and a second dev build for the spread, a warm-up and 5 rounds, arms
   rotated; every output the same bytes as dev's, 66 rows): cycles of dev's x0.816 on one protein x the human genome
@@ -8527,10 +8539,16 @@ Scheduling (each value computed by one thread with the original function; order 
   with a subject of more than one chunk), for `-window_size 0`, for a lower-case subject under
   `-lcase_masking` and for a masked `-db` (`-db_soft_mask`, `-db_hard_mask`); then ("fallback:
   guard") when `slack` (diagonal table size minus query length) plus twice the longest subject chunk
-  reaches 2^29 (only with `-window_size` near 2^29) or, without `LOSAT_X_TBXBAND` (`=0`), no query
-  context and no subject chunk is at most `slack` long. Otherwise the units run, at every thread
+  reaches 2^29 (only with `-window_size` near 2^29). Otherwise the units run, at every thread
   count and query length (until #2451 a cost rule, with the switches of PAIRPARGATE and PAIRPARN1,
-  also sent short batches to the reference loop; both are removed).
+  also sent short batches to the reference loop; both are removed). Until #2696 `LOSAT_X_TBXBAND=0`
+  also sent the band batches there, those whose longest query context and longest subject chunk are both
+  longer than `slack` (one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells, one range
+  at every doubling: ..., 0.88-1.0 kb, 1.76-2.0 kb, 3.5-4.1 kb, ..., 0.90-1.05 Mb, 1.8-2.1 Mb, ...;
+  multi-query batches whose letters lie just below a power of two), as the unit path did before
+  2026-10-19; the switch is removed, and the default, the units for these batches too, is as it was.
+  Measured then, units against the frame loop: Sakai 1 Mb x MG1655 1 Mb x0.682 at 1 thread and x0.098 at
+  16, Sakai 1-3.9 Mb x MG1655 x0.49 and x0.084.
   `LOSAT_X_STATS=1` counts `fallback_guard` / `fallback_gate` and `units` in
   `[X_STATS] PAIRPAR`, which is how the tests tell the frame loop from the units; `LOSAT_TIMING`
   prints one `x_pairpar` line. The shadow (`LOSAT_X_PAIRPARSHADOW=1`: the unit path and the reference
@@ -8540,40 +8558,6 @@ Scheduling (each value computed by one thread with the original function; order 
   `tests/tblastx_unit_gate.rs` and through the frozen NCBI bytes of the fast fixtures. The tests that
   need the frame loop reach it with `LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS=1` (a gate at every thread
   count) and assert `units=0`.
-- `LOSAT_X_TBXBAND=1` (TBLASTX, speed; in the strict set from the pull request that added it,
-  2026-10-19; `=0` turns it off; acts where the unit path runs) the unit path no longer applies
-  its first guard (every query context, or every subject chunk, at most `slack` long). That guard
-  came from a looser form of item 3 of the exactness argument in `tblastx/x_pair_par.rs`; the
-  argument holds without it: the last right extension of a raw diagonal, started at query offset
-  q0, ends at the end of q0's context, at most `query_length - q0` letters right of its seed, while
-  a hit of a diagonal that shares its masked cell lies at least `table size - q0` letters right of
-  it, so that hit is never masked. The batches the guard sent to the reference frame loop, which
-  searches a subject on one thread, are those whose longest context and longest subject chunk are
-  both longer than `slack`: for one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k
-  cells (1.76-2.0 kb, 7.0-8.2 kb, ..., 56-65 kb, 112-131 kb, 225-262 kb, 0.45-0.52 Mb, 0.90-1.05 Mb,
-  1.8-2.1 Mb, 3.6-4.2 Mb), and multi-query batches whose letters lie just below a power of two,
-  each against a subject frame longer than `slack`. Those whose longest subject chunk has at most
-  as many letters as the reference table has cells (subjects of up to about six times the query's
-  bases) now take the unit path like any other batch. The others keep the reference loop without `LOSAT_X_TBXUNITMASK` (with it,
-  masked unit tables; next entry): a memory rule (`x_band_fits`), since a
-  unit's diagonal table has a cell for every raw diagonal of its query group and subject chunk, one
-  table per thread, against the reference's one table of 2^k cells per subject in flight.
-  `LOSAT_X_STATS=1` adds `band=` (such batches the units took) to the `[X_STATS] PAIRPAR` line.
-  `tests/tblastx_band.rs` runs a
-  band batch through the binary. Measured (workstation node 1, 16 or 8 booked cores or one, each
-  run after a 3 s warm-up of its cores, alternating order, medians of 3 runs unless noted, every
-  report equal across arms), against `=0`: Sakai 1 Mb x MG1655 1 Mb at 1 thread 27.27 -> 18.59 s
-  (x0.682), 8 threads 24.85 -> 3.28 s (x0.132), 16 threads 24.69 -> 2.42 s (x0.098), max RSS 184 ->
-  129 / 148 / 167 MiB; Sakai 1-3.9 Mb x MG1655 at 1 thread 668 -> 325 s (x0.49, one run each),
-  8 threads 616 -> 63.3 s (x0.10, 1 and 2 runs), 16 threads 624 -> 52.2 s (x0.084, 2 runs), max
-  RSS 1,035 -> 700 MiB at 1 thread and 1,389 -> 1,348 MiB at 8 and 16. Outside the band, Sakai
-  0.88 Mb x MG1655 1 Mb against the binary before the switch x0.965-0.977 (the same path; build
-  differences), max RSS equal. Without the rule, 3 fruit fly transcripts (2,005 bases) against the
-  fruit fly genome database ran 1.91 -> 1.41 s at 8 threads and 1.93 -> 0.87 s at 16 but its max
-  RSS grew from 318 to 600-650 and 873 MiB (NCBI BLAST+ 2.17.0: 368 MiB at 8 threads), and a 1.9 kb
-  query against MG1655 0.30 -> 0.10 s and 0.31 -> 0.09 s with 21 -> 68-82 and 111 MiB; without
-  `LOSAT_X_TBXUNITMASK` the rule leaves both on the reference loop (as before); with it (the default)
-  they take the units on masked tables (next entry).
 - `LOSAT_X_TBXUNITMASK=256` (TBLASTX, speed and memory; a value switch, in the strict set from the
   pull request that added it, 2026-10-21; `=0` turns it off, `1` or unset is the built-in 256, `=N`
   N KiB; acts where the unit path runs) a unit of the unit path takes a diagonal table of P
@@ -8581,10 +8565,11 @@ Scheduling (each value computed by one thread with the original function; order 
   a hit's cell as (q - s - lo) & (P - 1), instead of a table with a cell for every raw diagonal of its
   group and subject chunk: where the unmasked one has at least four times P cells and P is at most
   the switch's KiB at eight threads or more, at most 8,192 cells below (until #2451 4,096 at two to
-  seven), and, in a batch whose first guard fails
-  (`LOSAT_X_TBXBAND`), wherever the subject chunk is longer than the reference table has cells, so
-  that `LOSAT_X_TBXBAND`'s memory rule (`x_band_fits`) no longer keeps such batches on the reference
-  frame loop (until 2026-12-31 one whose groups `LOSAT_X_TBXQSLICE` cut still went there; such a batch is no longer cut). Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
+  seven), and, in a band batch (`band=` in the `[X_STATS] PAIRPAR` line; the entry of the unit path
+  above), wherever the subject chunk is longer than the reference table has cells (`x_band_fits`, a memory rule: with
+  unmasked tables 3 fruit fly transcripts against the fruit fly genome database took 600-873 MiB, the reference
+  frame loop 318). `LOSAT_X_TBXQSLICE` cuts no such batch. With `=0` every unit takes an unmasked table (until
+  #2696 such batches then went to the reference frame loop). Exact by item 3's masked-aliasing argument applied to the group (`tblastx/x_pair_par.rs`
   module doc): two raw diagonals that share a masked cell lie at least P minus the group's extent,
   at least the window, apart along the subject, so the first hit of the later one leaves the cell as
   it leaves a fresh cell. A batch whose groups `LOSAT_X_TBXQSLICE`'s rule cuts keeps unmasked tables
@@ -8890,7 +8875,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the whole group's scan (with `LOSAT_X_TBXPREFETCH` where the table is large) is as fast or faster.
   On aarch64 (2026-12-31) a group is cut into the same slices where its span reaches 640 Ki letters (one query of about
   2 Mb), whatever the threads; on other targets never. On both, since 2026-12-31, a batch whose units need masked
-  tables (`LOSAT_X_TBXUNITMASK`: `LOSAT_X_TBXBAND`'s batches with a subject chunk longer than the reference table, such as
+  tables (`LOSAT_X_TBXUNITMASK`: band batches with a subject chunk longer than the reference table, such as
   a 2 Mb query against one sequence of more than 12.6 Mb) is not cut: the slices cannot use such tables, and a cut
   batch went to the reference frame loop, one thread a subject.
   `=N` (2 to 2^30) cuts every group of more than N letters into slices of at most N, whatever the

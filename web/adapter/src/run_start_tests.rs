@@ -3349,7 +3349,18 @@ fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
                     let streams =
                         run(outfmt, title).unwrap_or_else(|error| panic!("{context}: {error}"));
                     assert_eq!(names(&streams[&0]), expected, "{context}");
-                    assert_eq!(streams.get(&STREAM_DISCARD), None, "{context}");
+                    // The archive alone fails: LOSAT's TBLASTN has none of a PSSM query.
+                    let signal = [STREAM_ARCHIVE, STREAM_DIAGNOSTICS].map(u32::to_le_bytes);
+                    assert_eq!(
+                        streams.get(&STREAM_DISCARD),
+                        Some(&signal.concat()),
+                        "{context}"
+                    );
+                    let messages = text(&streams[&STREAM_DIAGNOSTICS]);
+                    assert!(
+                        messages.contains("output format 11 with -in_pssm is not supported"),
+                        "{context}: {messages}"
+                    );
                 }
             }
             continue;

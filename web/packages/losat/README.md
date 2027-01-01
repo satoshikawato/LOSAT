@@ -225,11 +225,11 @@ copying them into the browser's storage. A run keeps what it read in one shared 
 that stays kept is read from the Blob once for all threads. Files read in order are read ahead, up to 2 MiB at a
 time (1 MiB with one thread); a read elsewhere takes only the pages that hold it.
 
-The store begins with 8 MiB per thread and grows only when the run reads again what had to make room, to at most
-1 GiB (less where the browser has no memory for it) and never past the size of the run's files; the run lets go
-of it at its end, and the browser frees it at its next garbage collection. A search that reads a database once
-stays within that starting size; one that goes over it for each query batch keeps it whole where it fits. With
-one thread (the serial instance), it uses the same code and rule.
+The store begins with 8 MiB per thread and grows once reading again has cost clearly more than the memory
+would, to at most 1 GiB (less where the browser has no memory for it) and never past the size of the run's
+files; the run lets go of it at its end, and the browser frees it at its next garbage collection. Reading a
+database in order a few times stays within that starting size; runs with many query batches keep it whole
+where it fits. With one thread (the serial instance), it uses the same code and rule.
 
 BLASTN's `-filtering_db` (a database of repeats that masks the query) runs the same way, with `-db` or
 with a `-subject`: give the run the repeat database's files (every file of that database, as for `-db`)

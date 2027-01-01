@@ -21,146 +21,8 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-552
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::{worker_log_if_unset, TempFile};
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The mode and counts of one `[TIMING] x_bpdiag` line.
-#[derive(Clone, Debug)]
-struct DiagCounts {
-    mode: String,
-    cells: u64,
-    hits: u64,
-    candidates: u64,
-}
-
-/// One blastp run of `query` against `subject` with the given variables as its only `LOSAT_*`
-/// variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the
-/// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
-/// soon as a search has more than one thread, and it selects nothing; without the caller's value
-/// a file of the tests is named. `BATCH_SIZE` is the test's own. The run must exit with 0.
-/// Returns the standard output and the `[TIMING] x_bpdiag` lines' counts.
-fn blastp(
-    query: &Path,
-    subject: &Path,
-    threads: u32,
-    vars: &[(&str, &str)],
-    extra: &[&str],
-) -> (Vec<u8>, Vec<DiagCounts>, Option<TempFile>) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastp_diag_defer_worker");
-    let output = command
-        .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
-        .args(["-evalue", "0.001"])
-        .args(["-num_threads", &threads.to_string()])
-        .args(extra)
-        .env("LOSAT_TIMING", "1")
-        .env("BATCH_SIZE", "100000")
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{vars:?} threads {threads}: {stderr}"
-    );
-    let counts = stderr
-        .lines()
-        .filter_map(|line| line.strip_prefix("[TIMING] x_bpdiag: mode="))
-        .map(|rest| {
-            let (mode, rest) = rest.split_once(" cells=").expect("cells");
-            let (cells, rest) = rest.split_once(" batched_hits=").expect("hits");
-            let (hits, candidates) = rest.split_once(" candidates=").expect("candidates");
-            DiagCounts {
-                mode: mode.to_string(),
-                cells: cells.parse().expect("a count of cells"),
-                hits: hits.parse().expect("a count of hits"),
-                candidates: candidates.parse().expect("a count of candidates"),
-            }
-        })
-        .collect();
-    (output.stdout, counts, log)
-}
-
-fn next(seed: &mut u64) -> u32 {
-    *seed = seed
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    (*seed >> 33) as u32
-}
-
-/// A generated query and subject set in a directory of the calling test (`test`; the tests run in
-/// parallel, so they must not share files): random proteins, a protein with
-/// long repeats (lookup cells far above three hits, so batches of eight and the overflow array),
-/// and subjects that are copies of the queries with every sixth letter changed (two hits on a
-/// diagonal, extensions with and without a reset of the diagonal), plus unrelated proteins.
-fn generated_pair(test: &str) -> (PathBuf, PathBuf) {
-    const AMINO: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("blastp_diag_defer")
-        .join(test);
-    std::fs::create_dir_all(&dir).expect("test directory");
-    let mut seed = 0xd1a9_u64;
-    let mut protein = |n: usize| -> Vec<u8> {
-        (0..n)
-            .map(|_| AMINO[next(&mut seed) as usize % AMINO.len()])
-            .collect()
-    };
-    let mut queries: Vec<Vec<u8>> = (0..12).map(|i| protein(120 + 37 * i)).collect();
-    let mut repeats = Vec::new();
-    for _ in 0..12 {
-        repeats.extend_from_slice(b"KLSEELLKKAEE");
-    }
-    repeats.extend(protein(60));
-    for _ in 0..10 {
-        repeats.extend_from_slice(b"GSGSPGTPGS");
-    }
-    queries.push(repeats);
-    let mut subjects: Vec<Vec<u8>> = queries
-        .iter()
-        .map(|q| {
-            q.iter()
-                .enumerate()
-                .map(|(i, &a)| if i % 6 == 5 { AMINO[(i * 7) % 20] } else { a })
-                .collect()
-        })
-        .collect();
-    subjects.extend((0..8).map(|i| protein(90 + 61 * i)));
-    let write = |name: &str, seqs: &[Vec<u8>], tag: &str| {
-        let mut text = String::new();
-        for (i, seq) in seqs.iter().enumerate() {
-            text.push_str(&format!(">{tag}{i}\n{}\n", String::from_utf8_lossy(seq)));
-        }
-        let path = dir.join(name);
-        std::fs::write(&path, text).expect("write FASTA");
-        path
-    };
-    (
-        write("query.faa", &queries, "q"),
-        write("subject.faa", &subjects, "s"),
-    )
-}
+use crate::support::{diag_search, fasta, letters, repeat_proteins, write_fasta, DiagCounts};
 
 /// The reference: the per-hit fused loop, without the batches and without their line.
 const REFERENCE: &[(&str, &str)] = &[("LOSAT_X_BPDIAG", "0")];
@@ -203,7 +65,7 @@ fn one_line(counts: &[DiagCounts], what: &str) -> DiagCounts {
 
 #[test]
 fn deferred_calls_give_the_reports_and_counts_of_the_batches() {
-    let (query, subject) = generated_pair("reports");
+    let (_dir, query, subject) = repeat_proteins("blastp_diag_defer_reports");
     // The generated pair (0.01 CPU s a search) at one and four threads with tabular rows; the
     // fixture pair (7-12 CPU s a search) at four threads with the pairwise report (outfmt 0), which
     // shows the alignments too and, with 124 subjects (under the 250 alignments shown), every HSP
@@ -211,19 +73,14 @@ fn deferred_calls_give_the_reports_and_counts_of_the_batches() {
     // `BATCHES` and its pairwise reports of the per-hit loop and the default.
     let pairs = [
         (query, subject, &[1, 4][..], "6"),
-        (
-            fixture("MeenMJNV.faa"),
-            fixture("MejoMJNV.faa"),
-            &[4][..],
-            "0",
-        ),
+        (fasta("MeenMJNV.faa"), fasta("MejoMJNV.faa"), &[4][..], "0"),
     ];
     for (query, subject, thread_counts, outfmt) in &pairs {
         let extra = ["-outfmt", *outfmt];
         for &threads in *thread_counts {
             let what = format!("{} threads {threads}", query.display());
-            let (reference, reference_counts, _log) =
-                blastp(query, subject, threads, REFERENCE, &extra);
+            let (reference, reference_counts) =
+                diag_search(query, subject, threads, REFERENCE, &extra);
             // Rows, or a pairwise report with a subject's alignments (it has a header and says
             // "No hits found" for a query without them).
             let has_hits = if *outfmt == "0" {
@@ -236,12 +93,12 @@ fn deferred_calls_give_the_reports_and_counts_of_the_batches() {
                 reference_counts.is_empty(),
                 "{what}: no line in the reference"
             );
-            let (batched, batched_counts, _log) = blastp(query, subject, threads, BATCHES, &extra);
+            let (batched, batched_counts) = diag_search(query, subject, threads, BATCHES, &extra);
             assert!(batched == reference, "{what}: the batches differ");
             let b = one_line(&batched_counts, &what);
             // The run with the deferred calls, by default.
             let what = format!("{what} {DEFAULT:?}");
-            let (report, counts, _log) = blastp(query, subject, threads, DEFAULT, &extra);
+            let (report, counts) = diag_search(query, subject, threads, DEFAULT, &extra);
             assert!(report == reference, "{what}: the report differs");
             let d = one_line(&counts, &what);
             if avx2() {
@@ -269,15 +126,15 @@ fn deferred_calls_give_the_reports_and_counts_of_the_batches() {
 fn the_switch_acts_only_on_the_avx2_batches() {
     // These runs' cell tests (the per-hit loop, the scalar batch) are chosen once per run from the
     // variables and the CPU (`x_diag_mode`), not from the input: the generated pair.
-    let (query, subject) = generated_pair("only_avx2");
-    let (reference, _, _log) = blastp(&query, &subject, 1, REFERENCE, &["-outfmt", "6"]);
+    let (_dir, query, subject) = repeat_proteins("blastp_diag_defer_only_avx2");
+    let (reference, _) = diag_search(&query, &subject, 1, REFERENCE, &["-outfmt", "6"]);
     assert!(!reference.is_empty(), "the pair has a report");
     // Without LOSAT_X_BPDIAG (the reference): the per-hit fused loop, no line.
-    let (_, counts, _log) = blastp(&query, &subject, 1, REFERENCE, &["-outfmt", "6"]);
+    let (_, counts) = diag_search(&query, &subject, 1, REFERENCE, &["-outfmt", "6"]);
     assert!(counts.is_empty(), "without BPDIAG: {counts:?}");
     // With the scalar batch (LOSAT_X_BPDIAG_SIMD=0): the scalar batch, its calls per batch.
     let vars: &[(&str, &str)] = &[("LOSAT_X_BPDIAG_SIMD", "0")];
-    let (rows, counts, _log) = blastp(&query, &subject, 1, vars, &["-outfmt", "6"]);
+    let (rows, counts) = diag_search(&query, &subject, 1, vars, &["-outfmt", "6"]);
     assert!(rows == reference, "scalar batch {vars:?}: rows differ");
     assert_eq!(one_line(&counts, "scalar batch").mode, "scalar");
 }
@@ -285,31 +142,32 @@ fn the_switch_acts_only_on_the_avx2_batches() {
 /// The first 60 letters of the first query of `query` (a random protein, its copy among the
 /// subjects) in a file beside it: a lookup table with about one hit per used cell.
 fn short_query(query: &Path) -> PathBuf {
-    let text = std::fs::read_to_string(query).expect("read the query set");
-    let first = text.lines().nth(1).expect("the first protein");
-    let short = query.with_file_name("short.faa");
-    std::fs::write(&short, format!(">short\n{}\n", &first[..60])).expect("write FASTA");
-    short
+    let first = letters(query);
+    write_fasta(
+        query.with_file_name("short.faa"),
+        &[("short", &first[..60])],
+        60,
+    )
 }
 
 /// A short query's sparse lookup table (cells of one or two hits) takes the same deferred cell test
 /// as every other table, with the per-hit loop's report and the batches' counts.
 #[test]
 fn a_short_query_gives_the_report_and_counts_of_the_batches() {
-    let (query, subject) = generated_pair("short");
+    let (_dir, query, subject) = repeat_proteins("blastp_diag_defer_short");
     let short = short_query(&query);
     for threads in [1, 4, 8, 16] {
         let what = format!("short query threads {threads}");
-        let run = |vars| blastp(&short, &subject, threads, vars, &["-outfmt", "6"]);
-        let (reference, _, _log) = run(REFERENCE);
+        let run = |vars| diag_search(&short, &subject, threads, vars, &["-outfmt", "6"]);
+        let (reference, _) = run(REFERENCE);
         assert!(
             !reference.is_empty(),
             "{what}: the short query has a report"
         );
-        let (batched, batched_counts, _log) = run(BATCHES);
+        let (batched, batched_counts) = run(BATCHES);
         assert!(batched == reference, "{what}: the batches differ");
         let b = one_line(&batched_counts, &what);
-        let (report, counts, _log) = run(DEFAULT);
+        let (report, counts) = run(DEFAULT);
         assert!(report == reference, "{what}: the report differs");
         let d = one_line(&counts, &what);
         assert_eq!(
@@ -336,7 +194,7 @@ fn the_128_bit_batches_give_the_reports_of_the_reference() {
         eprintln!("no SSSE3, SSE4.1 and POPCNT on this CPU: the 128-bit batches are not compared");
         return;
     }
-    let (query, subject) = generated_pair("cell128");
+    let (_dir, query, subject) = repeat_proteins("blastp_diag_defer_cell128");
     let short = short_query(&query);
     const SCALAR: &[(&str, &str)] = &[("LOSAT_X_BPDIAG_SIMD", "0")];
     const CELL128: &[(&str, &str)] = &[("LOSAT_X_BPCELL128", "2")];
@@ -350,13 +208,13 @@ fn the_128_bit_batches_give_the_reports_of_the_reference() {
     ];
     for (q, threads) in runs {
         let what = format!("{} threads {threads}", q.display());
-        let run = |vars| blastp(q, &subject, threads, vars, &["-outfmt", "6"]);
-        let (reference, _, _log) = run(REFERENCE);
+        let run = |vars| diag_search(q, &subject, threads, vars, &["-outfmt", "6"]);
+        let (reference, _) = run(REFERENCE);
         assert!(!reference.is_empty(), "{what}: the pair has a report");
-        let (rows, counts, _log) = run(SCALAR);
+        let (rows, counts) = run(SCALAR);
         assert!(rows == reference, "{what} {SCALAR:?}: rows differ");
         let scalar = one_line(&counts, &what);
-        let (rows, counts, _log) = run(CELL128);
+        let (rows, counts) = run(CELL128);
         assert!(rows == reference, "{what} {CELL128:?}: rows differ");
         let c = one_line(&counts, &what);
         assert_eq!(c.mode, "w128", "{what}");

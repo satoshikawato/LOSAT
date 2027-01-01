@@ -2465,6 +2465,7 @@ pub(super) fn write_custom_tabular(
         },
         names: names.as_ref(),
         engine_counts,
+        occurrences_of: None,
         query_other_coding: args
             .psi_search
             .as_ref()
@@ -2616,6 +2617,7 @@ pub(super) fn write_custom_tabular(
                 unsearched: &unsearched,
                 hits_found: None,
                 epilog: (reports.epilog && last).then_some(0),
+                occurrences_of: Some(searched as u32),
                 ..tab
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2054

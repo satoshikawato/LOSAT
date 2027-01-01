@@ -1379,8 +1379,8 @@ fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
 /// which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
 /// inputs of the tests below: outfmt 6 with `qseqid evalue bitscore` writes "Error pre-fetching
 /// sequence data" and its rows; 6 and 7 write that line and stop with a null pointer (exit status
-/// 255; LOSAT refuses them); 8 and 11 write no such line. BLASTX and TBLASTX, which show each hit's own
-/// record and look no sequence up, have no such line in any format and refuse none.
+/// 255; LOSAT refuses them); 8 and 11 write no such line. BLASTN, BLASTX and TBLASTX, which show each hit's
+/// own record and look no sequence up, have no such line in any format and refuse none.
 fn assert_archive_without_prefetch_lines(argv: &[&str]) {
     let throws = !super::support::shows_own_records(argv[1]);
     let served = "6 qseqid evalue bitscore";

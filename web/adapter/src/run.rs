@@ -4561,7 +4561,7 @@ pub(crate) mod tests {
                 )));
                 assert!(streams.get(&6) == Some(&ncbi), "{id}: stream 6");
                 let found = found_subjects(&streams);
-                if ["blastn", "tblastx"].contains(&program) {
+                if ["blastn", "blastx", "tblastx"].contains(&program) {
                     assert!(found.is_empty(), "{id}: each record is itself");
                 }
                 found_rows += usize::from(!found.is_empty());

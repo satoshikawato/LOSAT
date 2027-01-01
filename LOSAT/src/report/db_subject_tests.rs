@@ -2882,8 +2882,8 @@ fn a_hit_handed_on_is_checked_against_the_record_that_its_call_wrote() {
 // refusal of a subject whose lookup throws is the call's, over every format of the call
 // (`FormatThrow::of_search` with `ReportOutputs::other_outfmts`), so that the split by
 // `-num_descriptions` and `-num_alignments` does not change it; a search keeps its own answer
-// where the call does not refuse. BLASTN, BLASTX, TBLASTN and TBLASTX keep this rule: a search of
-// theirs gives one answer for all of its formats. BLASTP's programs no longer take it: each format
+// where the call does not refuse. TBLASTN keeps this rule: a search of its
+// gives one answer for all of its formats. BLASTP's programs no longer take it: each format
 // of their calls answers as its run alone, in every search (`blastp::report_prep`'s `run_answers`).
 #[test]
 fn the_call_refuses_a_throw_over_all_its_searches() {

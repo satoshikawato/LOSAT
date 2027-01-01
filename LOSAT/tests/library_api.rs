@@ -1407,8 +1407,8 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
 /// length, identities and letters, as the command line's (rows `db.x76.blastp.own_lcl.p2.f*`,
 /// `db.x76.blastp.weak_unver.p2.f6`, `db.x76.blastn.own_lcl.p2.f*`, `db.x76.tblastx.own_lcl.p2.f*`),
 /// and so do those of a database sequence found as a query (rows `db.x72.bp.own_lcl.*`,
-/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; TBLASTN's id and length). BLASTX's and TBLASTX's
-/// hold the record's own.
+/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; TBLASTN's id and length). BLASTN's, BLASTX's and
+/// TBLASTX's hold the record's own.
 #[test]
 fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
     let fixture = |name: &str| {

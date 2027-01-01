@@ -231,7 +231,8 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// and `-subject` files: the records that `read_fasta` gives, and with `-parse_deflines` in the
 /// search's argv the ids of their deflines. The subjects come first, in one scope of ids with the
 /// queries, as NCBI reads them: a query and a subject with one id are one sequence to the reports, but for
-/// BLASTX and TBLASTX, which write each hit with its own record.
+/// BLASTN, BLASTX and TBLASTX, which write each hit with its own record. In BLASTN a query whose id a
+/// subject with other contents has is refused here all the same.
 ///
 /// A search with `-parse_deflines` takes its records from here; a search of a database gives no
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error

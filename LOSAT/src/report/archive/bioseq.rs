@@ -300,8 +300,13 @@ pub fn write_seq_loc<E: Encoder>(enc: &mut E, loc: &QuerySeqLoc<'_>) {
 
 /// Writes the Bioseq as the element it is in a `SEQUENCE OF` / `SET OF` (the caller has
 /// called `element()`; a Seq-entry wrapper is the caller's too): its Seq-ids, the
-/// `CFastaReader` user object and the title, and the letters (`report::serial::bioseq`).
-pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
+/// `CFastaReader` user object and the title, and the letters (`report::serial::bioseq`, with its
+/// `hand_on`).
+pub fn write_bioseq<E: Encoder>(
+    enc: &mut E,
+    bioseq: &BioseqInput<'_>,
+    hand_on: &mut dyn FnMut(&mut E),
+) {
     use crate::blastinput::fasta_reader::believed::range_hist;
     let ids: Vec<SeqId<'_>> = match bioseq.ids {
         Some(ids) => ids.iter().map(SeqId::Db).collect(),
@@ -366,7 +371,7 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
         },
         hist,
     };
-    crate::report::serial::bioseq::write_bioseq(enc, &ids, &descr, &inst);
+    crate::report::serial::bioseq::write_bioseq(enc, &ids, &descr, &inst, hand_on);
 }
 
 #[cfg(test)]

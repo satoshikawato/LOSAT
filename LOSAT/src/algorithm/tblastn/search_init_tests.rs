@@ -3,6 +3,7 @@ use crate::algorithm::tblastn::search_gapped::{
     preliminary_stages, preliminary_stages_of, word_finder_profile,
 };
 use crate::sequence::packed_subject::SubjectNt;
+use crate::utils::random_tests::Random;
 use std::fs;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:259-310,478-487:
@@ -873,13 +874,8 @@ fn x_word_pairs(
 // after a right extension) happen on many diagonals.
 #[test]
 fn x_two_hit_table_kept_across_units_gives_the_hits_of_a_cleared_table() {
-    let mut seed = 0x2545_f491_u64;
-    let mut next = move |bound: usize| {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((seed >> 33) as usize) % bound
-    };
+    let mut lcg = Random::lcg(0x2545_f491);
+    let mut next = move |bound: usize| lcg.below(bound);
     const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
     fn random(length: usize, next: &mut dyn FnMut(usize) -> usize) -> Vec<u8> {
         (0..length).map(|_| RESIDUES[next(20)]).collect()
@@ -1091,13 +1087,8 @@ fn x_packs_takes_the_windows_whose_values_fit() {
 // the reference extension.
 #[test]
 fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
-    let mut seed = 0x9e37_79b9_u64;
-    let mut next = move |bound: usize| {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((seed >> 33) as usize) % bound
-    };
+    let mut lcg = Random::lcg(0x9e37_79b9);
+    let mut next = move |bound: usize| lcg.below(bound);
     const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
     fn random(length: usize, next: &mut dyn FnMut(usize) -> usize) -> Vec<u8> {
         (0..length).map(|_| RESIDUES[next(20)]).collect()
@@ -1274,13 +1265,8 @@ fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
 // (BLOSUM62's walks or the matrix's table).
 #[test]
 fn x_byte_table_walks_give_the_reference_hits_and_table() {
-    let mut seed = 0x9e37_79b9_u64;
-    let mut next = move |bound: usize| {
-        seed = seed
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        ((seed >> 33) as usize) % bound
-    };
+    let mut lcg = Random::lcg(0x9e37_79b9);
+    let mut next = move |bound: usize| lcg.below(bound);
     const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
     const SUBJECT_LETTERS: &[u8] = b"ACDEFGHIKLMNPQRSTVWYX*";
     fn random(letters: &[u8], length: usize, next: &mut dyn FnMut(usize) -> usize) -> Vec<u8> {
@@ -1383,17 +1369,10 @@ fn every_matrix_takes_the_byte_table_walks() {
     }
 }
 
-/// `length` random residues from the generator state `seed`.
-fn x_negative_letters(length: usize, seed: &mut u64) -> Vec<u8> {
+/// `length` random residues drawn from `random`.
+fn x_negative_letters(length: usize, random: &mut Random) -> Vec<u8> {
     const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-    (0..length)
-        .map(|_| {
-            *seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            RESIDUES[((*seed >> 33) as usize) % RESIDUES.len()]
-        })
-        .collect()
+    random.picks(RESIDUES, length)
 }
 
 /// A subject's residues as the word finder reads them (the encoded letters, no sentinel).
@@ -1492,8 +1471,8 @@ fn the_last_hit_of_a_cell_keeps_its_low_31_bits_as_a_signed_number() {
 // extends from its first word on: the table carries from one call to the next.
 #[test]
 fn a_negative_windows_one_hit_finder_skips_the_words_before_its_window_and_carries_its_table() {
-    let mut seed = 0x51ed_270b_u64;
-    let query_letters = x_negative_letters(120, &mut seed);
+    let mut random = Random::lcg(0x51ed_270b);
+    let query_letters = x_negative_letters(120, &mut random);
     let (query, offsets) = x_concatenated(&[&query_letters]);
     let subject = x_negative_encoded(&query_letters[10..90]);
     let pairs = x_word_pairs(&query, &subject);
@@ -1545,10 +1524,10 @@ fn a_negative_windows_one_hit_finder_skips_the_words_before_its_window_and_carri
 #[test]
 fn a_negative_windows_table_shorter_than_the_query_shares_cells_between_diagonals() {
     use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
-    let mut seed = 0x2f6b_8e03_u64;
-    let query_letters = x_negative_letters(70, &mut seed);
+    let mut random = Random::lcg(0x2f6b_8e03);
+    let query_letters = x_negative_letters(70, &mut random);
     let (query, offsets) = x_concatenated(&[&query_letters]);
-    let subject = x_negative_encoded(&x_negative_letters(200, &mut seed));
+    let subject = x_negative_encoded(&x_negative_letters(200, &mut random));
     let x_dropoffs = [16];
     let cutoffs = [i32::MAX];
     let window = -8;

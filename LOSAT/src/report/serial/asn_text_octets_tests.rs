@@ -5,7 +5,7 @@
 //! two upper-case hex digits; before `'H` the same test.
 
 use super::asn_text::AsnTextEncoder;
-use super::encoder::Encoder;
+use super::encoder::{Encoder, OCTETS_PART};
 
 /// An independent model of the rule, byte by byte.
 fn model(start_column: usize, data: &[u8]) -> String {
@@ -18,7 +18,9 @@ fn model(start_column: usize, data: &[u8]) -> String {
             out.push('\n');
             column = 0;
         }
-        out.push_str(&format!("{byte:02X}"));
+        for digit in [byte >> 4, byte & 0xf] {
+            out.push(char::from(b"0123456789ABCDEF"[usize::from(digit)]));
+        }
         column += 2;
     }
     if column >= 78 {
@@ -48,6 +50,41 @@ fn octets_wrap_at_every_start_column() {
             assert_eq!(
                 octets_after(start_column, &data[..length]),
                 model(start_column, &data[..length]),
+                "column {start_column} length {length}"
+            );
+        }
+    }
+}
+
+/// A string longer than one part (`Encoder::octets_part`) wraps as the rule says at every column
+/// where it can start, with its bytes handed on between its parts.
+#[test]
+fn the_parts_of_a_long_string_wrap_at_every_start_column() {
+    let data: Vec<u8> = (0..2 * OCTETS_PART + 39)
+        .map(|i| (i * 37 + 11) as u8)
+        .collect();
+    for start_column in 0..=100 {
+        for (length, parts) in [
+            (OCTETS_PART, 1),
+            (OCTETS_PART + 1, 2),
+            (2 * OCTETS_PART, 2),
+            (data.len(), 3),
+        ] {
+            let data = &data[..length];
+            let (mut buf, mut out) = (Vec::new(), Vec::new());
+            let mut enc = AsnTextEncoder::new(&mut buf);
+            enc.enumerated(&"x".repeat(start_column), 0);
+            let mut at = enc.octets_part(data, 0);
+            let mut written = 1;
+            while at < length {
+                enc.flush_to(&mut out, false).unwrap();
+                at = enc.octets_part(data, at);
+                written += 1;
+            }
+            enc.flush_to(&mut out, true).unwrap();
+            assert_eq!(written, parts, "length {length}");
+            assert!(
+                out[start_column..] == *model(start_column, data).as_bytes(),
                 "column {start_column} length {length}"
             );
         }

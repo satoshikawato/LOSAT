@@ -771,7 +771,9 @@ impl RpsVolumeFiles {
         // (on Windows each `\r\n` read as `\n`, and nothing after a Ctrl-Z; elsewhere the file's
         // bytes). Only a stream that does not open is this error: a directory, which opens on
         // Linux and whose read fails, is an `.aux` of no token (`files::read_text_file`).
-        let aux_text = crate::ncbi_app::files::read_text_file(with(".aux"))
+        let aux_path = with(".aux");
+        crate::utils::files_read::note_file(&aux_path);
+        let aux_text = crate::ncbi_app::files::read_text_file(aux_path)
             .map_err(|_| RpsOpenError::Ncbi(aux_open_message(&shown())))?;
         let map = |extension: &str| {
             MappedFile::open(&with(extension))

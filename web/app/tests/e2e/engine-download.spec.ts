@@ -11,6 +11,7 @@ import { ENTRY_FOLDER } from '../../src/domain/release';
 import { DATA_START_LIMIT_MS } from '../../src/infra/data-worker/gateway';
 import { formatBytes } from '../../src/ui/format';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
+import { navigate, reload } from './support/navigate';
 import { described, openToolTab, paste, runMessage, submit, waitStatus, type DescribedPanel, type ToolTabName } from './support/search';
 import { DeployedSite, DIST, releaseIn } from './support/site';
 import { test as base } from './support/test';
@@ -63,7 +64,7 @@ test('the form and a run say how much of the engine came; a download that stops 
   site.stalledOnce.add(serial.path);
   // Its download starts before the run. Each request brings half of what is missing, so none of them ends it.
   site.stalled.add(threads.path);
-  await page.goto(`${site.origin}/`);
+  await navigate(page, `${site.origin}/`);
   await expect(form(page)).toHaveText(orAskedAgain(half(serial.size)), { timeout: 20_000 });
   // The next requests are not answered, and the page says that it asked.
   await expect(form(page)).toHaveText(`${half(serial.size)}, asked again`, { timeout: 20_000 });
@@ -96,7 +97,7 @@ test('an engine file that never comes ends with its name and the remedy, and the
   shortLimit(site);
   const serial = engineFile('serial');
   site.silent.add(serial.path);
-  await page.goto(`${site.origin}/`);
+  await navigate(page, `${site.origin}/`);
   await expect(form(page)).toHaveText(orAskedAgain(words('no data yet')), { timeout: 20_000 });
   // Read while the page still waits: what the form asks for them waits for the same download.
   await page.getByTestId('query-input').fill(QUERY);
@@ -119,7 +120,7 @@ test('an engine file that was missing for a moment is asked again at the next pr
   // The site gives a 404 under /engine/ with the `immutable` of public/_headers, as losat.app does: the browser keeps it.
   const serial = engineFile('serial');
   site.instead.set(serial.path, undefined);
-  await page.goto(`${site.origin}/`);
+  await navigate(page, `${site.origin}/`);
   await expect(page.getByTestId('losat-unavailable')).toHaveText(`LOSAT could not download its engine file ${serial.path} (HTTP 404). Reload the page.`, { timeout: 20_000 });
   // Until the reads of the texts have ended, refused too: the press would share the failure of one that still runs.
   await paste(page, 'query', QUERY);
@@ -139,12 +140,12 @@ for (const [name, extension] of [['script', '.js'], ['style sheet', '.css']] as 
     const whole = (on: Page) =>
       on.evaluate(() => ({ app: document.querySelector('#app')!.childElementCount > 0, styles: getComputedStyle(document.body).fontFamily.includes('Inter') }));
     site.instead.set(path!, undefined);
-    await page.goto(`${site.origin}/`);
+    await navigate(page, `${site.origin}/`);
     expect(await whole(page)).toEqual({ app: extension !== '.js', styles: extension !== '.css' });
     site.instead.delete(path!);
     const other = await page.context().newPage();
-    await other.goto(`${site.origin}/`);
-    await page.reload();
+    await navigate(other, `${site.origin}/`);
+    await reload(page);
     for (const on of [other, page]) {
       await expect(on.getByTestId('run-losat')).toBeVisible();
       expect(await whole(on)).toEqual({ app: true, styles: true });
@@ -157,7 +158,7 @@ test('a search whose module loader gets no script fails at the limit', async ({ 
   await page.addInitScript(SHORT_LIMIT);
   const script = `/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^module-loader-worker-.*\.js$/.test(file))!}`;
   site.silent.add(script);
-  await page.goto(`${site.origin}/`);
+  await navigate(page, `${site.origin}/`);
   await described(page, 'search-panel', 'ready');
   await paste(page, 'query', QUERY);
   await paste(page, 'subject', SUBJECT);
@@ -170,7 +171,7 @@ test('a search whose Engine worker gets no script fails at the limit; in WebKit 
   await page.addInitScript(SHORT_LIMIT);
   const script = `/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^engine-worker-.*\.js$/.test(file))!}`;
   site.silent.add(script);
-  await page.goto(`${site.origin}/`);
+  await navigate(page, `${site.origin}/`);
   await described(page, 'search-panel', 'ready');
   await paste(page, 'query', QUERY);
   await paste(page, 'subject', SUBJECT);
@@ -189,7 +190,7 @@ test('the page says that the part that keeps the results could not start when it
   await page.addInitScript(SHORT_LIMIT.replace(`${DOWNLOAD_STALL_MS}`, `${DATA_START_LIMIT_MS}`));
   site.silent.add(`/assets/${readdirSync(join(DIST, 'assets')).find((file) => /^data-worker-.*\.js$/.test(file))!}`);
   // Firefox gives no `load` while the request for the script is open.
-  await page.goto(`${site.origin}/`, { waitUntil: 'commit' });
+  await navigate(page, `${site.origin}/`, 'commit');
   await expect(page.getByTestId('losat-unavailable')).toHaveText('LOSAT could not start the part that keeps the results. Reload the page.', { timeout: 20_000 });
 });
 
@@ -204,7 +205,7 @@ test('each tool tab says how much of the engine came', async ({ page, site }) =>
   // The limit as it is: the page shows one half for two minutes, and the server sends the rest when all tabs were read.
   const serial = engineFile('serial');
   site.stalledOnce.add(serial.path);
-  await page.goto(`${site.origin}/`);
+  await navigate(page, `${site.origin}/`);
   for (const [tab, panel] of TOOLS) {
     await openToolTab(page, tab);
     await expect(page.getByTestId(panel).getByTestId('engine-loading'), tab).toHaveText(orAskedAgain(half(serial.size)), { timeout: 20_000 });
@@ -223,7 +224,7 @@ test('Run LOSAT on the makeblastdb tab waits for one download that fails, and sa
   shortLimit(site);
   const serial = engineFile('serial');
   site.silent.add(serial.path);
-  await page.goto(`${site.origin}/`);
+  await navigate(page, `${site.origin}/`);
   await openToolTab(page, 'makeblastdb');
   const line = page.getByTestId('mk-panel').getByTestId('engine-loading');
   await expect(line).toHaveText(words('no data yet, asked again'), { timeout: 20_000 });
@@ -242,7 +243,7 @@ test('a server that is gone for three seconds in the middle of the engine file d
   // The limit and the pauses as they are: the requests that find no server are 2 and 8 seconds apart.
   const serial = engineFile('serial');
   site.stalled.add(serial.path);
-  await page.goto(`${site.origin}/`);
+  await navigate(page, `${site.origin}/`);
   // The half has come before the connection breaks: a browser drops what it had not handed on by then. The page has its own
   // files by now.
   await expect(form(page)).toHaveText(half(serial.size), { timeout: 20_000 });

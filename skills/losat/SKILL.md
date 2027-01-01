@@ -33,11 +33,15 @@ If `losat` is not installed, **ask the user before installing** unless they alre
   ```bash
   conda install -c bioconda -c conda-forge losat
   ```
+- **PyPI** (Linux, macOS, and Windows; `pipx install losat` and `uv tool install losat` also work):
+  ```bash
+  pip install losat
+  ```
 - **crates.io** (requires Rust 1.92+, not 1.97.0):
   ```bash
   cargo install --locked losat
   ```
-- **Windows, pre-built archives (Linux, macOS, Windows, WASI), and source builds:** see [Installation](https://satoshikawato.github.io/LOSAT/installation.html) and [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases).
+- **Pre-built archives (Linux, macOS, Windows, WASI) and source builds:** see [Installation](https://satoshikawato.github.io/LOSAT/installation.html) and [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases).
 
 `pylosat` is a Python library only and does not provide the `losat` command. Existing pipelines that call `blastn` or `makeblastdb` directly can use `losat --install-shims [DIR]` (ask first; see [Coming from NCBI BLAST+](https://satoshikawato.github.io/LOSAT/from-ncbi-blast.html)).
 

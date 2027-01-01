@@ -14,31 +14,21 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:888-899
 
-mod temp_support;
-
 use std::path::Path;
 use std::process::{Command, Output};
 
-use temp_support::{home_and_worker_log, unique_dir, Finished, RunFiles};
-
-fn fixture(name: &str) -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/db_search")
-        .join(name)
-        .to_str()
-        .expect("fixture path is UTF-8")
-        .to_string()
-}
+use crate::support::reports::{many_records, run_on_pipe, NUCLEOTIDES, RESIDUES};
+use crate::support::{db_search, losat_with_home, unique_dir, TempPath};
 
 /// The nine programs: name, its query (protein or nucleotide) and its database arguments.
 fn programs() -> Vec<(&'static str, String, Vec<String>)> {
-    let protein = fixture("ids/ids_q.faa");
-    let nucleotide = fixture("ids/ids_q.fna");
-    let nucl_db = || vec!["-db".to_string(), fixture("ids/nucl_v5")];
-    let prot_db = || vec!["-db".to_string(), fixture("ids/prot_v5")];
-    let domain_db = || vec!["-db".to_string(), fixture("delta/deltatest")];
+    let protein = db_search("ids/ids_q.faa");
+    let nucleotide = db_search("ids/ids_q.fna");
+    let nucl_db = || vec!["-db".to_string(), db_search("ids/nucl_v5")];
+    let prot_db = || vec!["-db".to_string(), db_search("ids/prot_v5")];
+    let domain_db = || vec!["-db".to_string(), db_search("delta/deltatest")];
     let mut delta = prot_db();
-    delta.extend(["-rpsdb".to_string(), fixture("delta/deltatest")]);
+    delta.extend(["-rpsdb".to_string(), db_search("delta/deltatest")]);
     vec![
         ("blastn", nucleotide.clone(), nucl_db()),
         ("blastp", protein.clone(), prot_db()),
@@ -52,33 +42,20 @@ fn programs() -> Vec<(&'static str, String, Vec<String>)> {
     ]
 }
 
-/// LOSAT of `args` in the directory `dir`, with an empty home, a worker log and, if `variable`,
-/// `SEQ_ID_AVOID_GI=1` (no other `LOSAT_`, `NCBI`, `SEQ_ID_` or batch variable of the test's
-/// environment): the command, and its files, which live until the run ends.
-fn losat(dir: &Path, args: &[String], variable: bool) -> (Command, RunFiles) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("SEQ_ID_") {
-            command.env_remove(name);
-        }
-    }
-    for name in ["BATCH_SIZE", "CHUNK_SIZE", "BLASTDB"] {
-        command.env_remove(name);
-    }
-    let files = home_and_worker_log(&mut command, "losat_seq_id_formatter");
+/// LOSAT of `args` in the directory `dir`, with an empty home and, if `variable`,
+/// `SEQ_ID_AVOID_GI=1`: the command, and its home, which lives until the run ends.
+fn losat(dir: &Path, args: &[String], variable: bool) -> (Command, TempPath) {
+    let (mut command, home) = losat_with_home("losat_seq_id_formatter_home", dir, args);
     if variable {
         command.env("SEQ_ID_AVOID_GI", "1");
     }
-    command.current_dir(dir).args(args);
-    (command, files)
+    (command, home)
 }
 
 /// The run of `losat`.
-fn run(dir: &Path, args: &[String], variable: bool) -> Finished<Output> {
-    let (mut command, files) = losat(dir, args, variable);
-    let output = command.output().expect("run LOSAT");
-    Finished::new(output, files)
+fn run(dir: &Path, args: &[String], variable: bool) -> Output {
+    let (mut command, _home) = losat(dir, args, variable);
+    command.output().expect("run LOSAT")
 }
 
 fn command_line(program: &str, query: &str, database: &[String], outfmt: &str) -> Vec<String> {
@@ -178,18 +155,8 @@ fn assert_ends_at_its_formatter_before_it_reads_a_query(
     residues: &str,
     cases: &[(Vec<String>, &str, bool, &str)],
 ) {
-    use std::io::Write;
-    use std::process::Stdio;
     let dir = unique_dir(&format!("losat_seq_id_formatter_stdin_{program}"));
-    // 4 MiB of records: more than a pipe holds (64 KiB on Linux by default, 1 MiB at most for a
-    // process without privileges).
-    let line = format!("{}\n", residues.repeat(80 / residues.len()));
-    let mut records = String::new();
-    let mut ordinal = 0;
-    while records.len() < 4 << 20 {
-        ordinal += 1;
-        records.push_str(&format!(">q{ordinal}\n{}", line.repeat(12)));
-    }
+    let records = many_records(residues);
     let file = dir.join("queries.fa");
     std::fs::write(&file, &records).expect("write the queries");
     let file = file.to_str().expect("temp path is UTF-8").to_string();
@@ -201,31 +168,12 @@ fn assert_ends_at_its_formatter_before_it_reads_a_query(
             &command_line(program, &file, subjects, outfmt),
             variable,
         );
-        let (mut command, _files) = losat(
+        let (mut command, _home) = losat(
             &dir,
             &command_line(program, "-", subjects, outfmt),
             variable,
         );
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("run LOSAT");
-        let mut input = child.stdin.take().expect("the queries' pipe");
-        let bytes = records.clone().into_bytes();
-        let writer = std::thread::spawn(move || {
-            let mut written = 0;
-            for chunk in bytes.chunks(4096) {
-                if input.write_all(chunk).is_err() {
-                    break;
-                }
-                written += chunk.len();
-            }
-            written
-        });
-        let output = child.wait_with_output().expect("wait for LOSAT");
-        let written = writer.join().expect("the queries' writer");
+        let (output, written) = run_on_pipe(&mut command, &records);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             (output.status.code(), stderr.as_ref()),
@@ -269,11 +217,6 @@ fn formatter_cases(
     cases
 }
 
-/// The letters of the generated nucleotide queries of (d).
-const NUCLEOTIDES: &str = "ACGT";
-/// The letters of the generated protein queries of (d).
-const RESIDUES: &str = "ACDEFGHIKLMNPQRSTVWY";
-
 /// (d) for BLASTN. Until form (b) of #2207 (line D35-E1), BLASTN read every query before its
 /// formatter.
 #[test]
@@ -282,8 +225,8 @@ fn blastn_ends_at_its_formatter_before_it_reads_a_query() {
         "blastn",
         NUCLEOTIDES,
         &formatter_cases(
-            vec!["-db".to_string(), fixture("ids/nucl_v5")],
-            Some(vec!["-subject".to_string(), fixture("ids/ids_q.fna")]),
+            vec!["-db".to_string(), db_search("ids/nucl_v5")],
+            Some(vec!["-subject".to_string(), db_search("ids/ids_q.fna")]),
         ),
     );
 }
@@ -296,8 +239,8 @@ fn blastp_ends_at_its_formatter_before_it_reads_a_query() {
         "blastp",
         RESIDUES,
         &formatter_cases(
-            vec!["-db".to_string(), fixture("ids/prot_v5")],
-            Some(vec!["-subject".to_string(), fixture("ids/ids_q.faa")]),
+            vec!["-db".to_string(), db_search("ids/prot_v5")],
+            Some(vec!["-subject".to_string(), db_search("ids/ids_q.faa")]),
         ),
     );
 }
@@ -310,8 +253,8 @@ fn psiblast_ends_at_its_formatter_before_it_reads_a_query() {
         "psiblast",
         RESIDUES,
         &formatter_cases(
-            vec!["-db".to_string(), fixture("ids/prot_v5")],
-            Some(vec!["-subject".to_string(), fixture("ids/ids_q.faa")]),
+            vec!["-db".to_string(), db_search("ids/prot_v5")],
+            Some(vec!["-subject".to_string(), db_search("ids/ids_q.faa")]),
         ),
     );
 }
@@ -322,7 +265,7 @@ fn rpsblast_ends_at_its_formatter_before_it_reads_a_query() {
     assert_ends_at_its_formatter_before_it_reads_a_query(
         "rpsblast",
         RESIDUES,
-        &formatter_cases(vec!["-db".to_string(), fixture("delta/deltatest")], None),
+        &formatter_cases(vec!["-db".to_string(), db_search("delta/deltatest")], None),
     );
 }
 
@@ -330,10 +273,10 @@ fn rpsblast_ends_at_its_formatter_before_it_reads_a_query() {
 /// domain search, which these runs never reach).
 #[test]
 fn deltablast_ends_at_its_formatter_before_it_reads_a_query() {
-    let domain = || ["-rpsdb".to_string(), fixture("delta/deltatest")];
-    let mut database = vec!["-db".to_string(), fixture("ids/prot_v5")];
+    let domain = || ["-rpsdb".to_string(), db_search("delta/deltatest")];
+    let mut database = vec!["-db".to_string(), db_search("ids/prot_v5")];
     database.extend(domain());
-    let mut subject = vec!["-subject".to_string(), fixture("ids/ids_q.faa")];
+    let mut subject = vec!["-subject".to_string(), db_search("ids/ids_q.faa")];
     subject.extend(domain());
     assert_ends_at_its_formatter_before_it_reads_a_query(
         "deltablast",
@@ -349,8 +292,8 @@ fn tblastx_ends_at_its_formatter_before_it_reads_a_query() {
         "tblastx",
         NUCLEOTIDES,
         &formatter_cases(
-            vec!["-db".to_string(), fixture("ids/nucl_v5")],
-            Some(vec!["-subject".to_string(), fixture("ids/ids_q.fna")]),
+            vec!["-db".to_string(), db_search("ids/nucl_v5")],
+            Some(vec!["-subject".to_string(), db_search("ids/ids_q.fna")]),
         ),
     );
 }

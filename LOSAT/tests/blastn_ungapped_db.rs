@@ -23,43 +23,20 @@
 //! re-evaluation, with `-subject` too.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `blastn_db_search.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
+use crate::support::nucl::Prng;
+use crate::support::{
+    argument, fixture, losat, makeblastdb, scratch, write_fasta, LosatCommand, RunDir, TempPath,
+};
+
+/// One of `ACGT`, from a number below 4.
+fn random_letter(prng: &mut Prng) -> u8 {
+    b"ACGT"[prng.below(4)]
 }
 
-/// xorshift64*: the inputs' letters and mutations, the same on every host.
-struct Prng(u64);
-
-impl Prng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, end: usize) -> usize {
-        (self.next() >> 32) as usize % end
-    }
-
-    fn letter(&mut self) -> u8 {
-        b"ACGT"[self.below(4)]
-    }
-
-    fn letters(&mut self, length: usize) -> Vec<u8> {
-        (0..length).map(|_| self.letter()).collect()
-    }
+fn letters(prng: &mut Prng, length: usize) -> Vec<u8> {
+    (0..length).map(|_| random_letter(prng)).collect()
 }
 
 const SEQUENCES: usize = 600;
@@ -70,18 +47,18 @@ const MAX_FILE_SZ: &str = "64000";
 /// `dir`.
 fn write_inputs(dir: &Path) {
     let mut prng = Prng(20_261_227);
-    let queries: Vec<Vec<u8>> = (0..4).map(|_| prng.letters(450)).collect();
-    let mut fasta = String::new();
+    let queries: Vec<Vec<u8>> = (0..4).map(|_| letters(&mut prng, 450)).collect();
+    let mut records = Vec::new();
     let mut locations = Vec::new();
     for i in 0..SEQUENCES {
         let length = 500 + prng.below(300);
-        let mut sequence = prng.letters(length);
+        let mut sequence = letters(&mut prng, length);
         if i % 4 == 3 {
             let query = &queries[prng.below(4)];
             let at = prng.below(length - query.len());
             for (place, &letter) in sequence[at..].iter_mut().zip(query) {
                 *place = if prng.below(25) == 0 {
-                    prng.letter()
+                    random_letter(&mut prng)
                 } else {
                     letter
                 };
@@ -108,13 +85,9 @@ fn write_inputs(dir: &Path) {
                 ));
             }
         }
-        writeln!(fasta, ">u{} ungapped database test", i + 1).unwrap();
-        for line in sequence.chunks(80) {
-            fasta.push_str(std::str::from_utf8(line).unwrap());
-            fasta.push('\n');
-        }
+        records.push((format!("u{} ungapped database test", i + 1), sequence));
     }
-    std::fs::write(dir.join("ug.fna"), fasta).unwrap();
+    write_fasta(dir.join("ug.fna"), &records, 80);
     let mut masks = String::from(
         "Blast-db-mask-info ::= {\n  algo-id 2,\n  algo-program dust,\n  algo-options \
          \"ungapped\",\n  masks {\n    masks {\n",
@@ -139,58 +112,21 @@ const CASES: [(&str, &[&str]); 3] = [
 /// The tabular columns: those that read the subject's letters among them.
 const OUTFMT: &str = "6 qseqid sseqid length nident mismatch qstart qend sstart send evalue score";
 
-/// The run's directory, removed when the test ends, also when an assert fails, unless
-/// `UNGAPPED_DB_DIR` names it (kept).
-struct RunDir {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl Drop for RunDir {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
 #[test]
 fn ungapped_hsps_of_a_database_are_reevaluated_on_their_own_sequence_as_ncbi() {
-    let run_dir = match std::env::var_os("UNGAPPED_DB_DIR") {
-        Some(dir) => RunDir {
-            path: PathBuf::from(dir),
-            keep: true,
-        },
-        None => RunDir {
-            path: std::env::temp_dir()
-                .join(format!("losat-blastn-ungapped-db-{}", std::process::id())),
-            keep: false,
-        },
-    };
-    let dir = run_dir.path.as_path();
-    std::fs::create_dir_all(dir).unwrap();
+    let run_dir = RunDir::new("UNGAPPED_DB_DIR", "losat-blastn-ungapped-db");
+    let dir: &Path = &run_dir;
     write_inputs(dir);
-    let db = dir.join("ug").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.join("ug.fna"))
-        .args([
-            "-dbtype",
-            "nucl",
-            "-out",
-            &db,
+    let db = makeblastdb(
+        &dir.join("ug.fna"),
+        "nucl",
+        &dir.join("ug"),
+        &[
             "-max_file_sz",
             MAX_FILE_SZ,
             "-mask_data",
-        ])
-        .arg(dir.join("ug_masks.asnt"))
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
+            &argument(&dir.join("ug_masks.asnt")),
+        ],
     );
     assert!(
         dir.join("ug.01.nsq").exists() && !dir.join("ug.02.nsq").exists(),
@@ -198,9 +134,7 @@ fn ungapped_hsps_of_a_database_are_reevaluated_on_their_own_sequence_as_ncbi() {
     );
     let mut failed = Vec::new();
     for (name, args) in CASES {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search_long")
-            .join(format!("ungapped_db.{name}.6.out"));
+        let path = fixture("db_search_long").join(format!("ungapped_db.{name}.6.out"));
         let expected =
             std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         for threads in [1, 4] {
@@ -211,13 +145,7 @@ fn ungapped_hsps_of_a_database_are_reevaluated_on_their_own_sequence_as_ncbi() {
                 .args(["-db", &db, "-ungapped", "-evalue", "1e-10"])
                 .args(args)
                 .args(["-outfmt", OUTFMT, "-num_threads", &threads.to_string()])
-                .output()
-                .expect("run losat blastn");
-            assert!(
-                output.status.success() && output.stderr.is_empty(),
-                "{name} at {threads} threads: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
+                .silent();
             if output.stdout != expected {
                 failed.push(format!("{name} at {threads} threads"));
             }
@@ -318,19 +246,13 @@ const REAP_CASES: [ReapCase; 4] = [
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:885-900,1492-1535
 #[test]
 fn an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi() {
-    let run_dir = RunDir {
-        path: std::env::temp_dir()
-            .join(format!("losat-blastn-ungapped-reap-{}", std::process::id())),
-        keep: false,
-    };
-    let dir = run_dir.path.as_path();
-    std::fs::create_dir_all(dir).unwrap();
+    let dir = scratch("losat-blastn-ungapped-reap");
     for (n, (query, subject, options, expected)) in REAP_CASES.into_iter().enumerate() {
         let path = |name: &str| dir.join(format!("{name}{n}")).to_str().unwrap().to_string();
         let (query_file, subject_file, db) = (path("q"), path("s"), path("db"));
         std::fs::write(&query_file, format!(">q1\n{query}\n")).unwrap();
         std::fs::write(&subject_file, format!(">s1\n{subject}\n")).unwrap();
-        let made = losat()
+        losat()
             .args([
                 "makeblastdb",
                 "-dbtype",
@@ -340,13 +262,7 @@ fn an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi() {
                 "-out",
                 &db,
             ])
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
+            .ok();
         let targets: [&[&str]; 3] = [
             &["-subject", &subject_file],
             &["-db", &db, "-num_threads", "1"],
@@ -359,12 +275,7 @@ fn an_ungapped_list_is_reaped_before_its_reevaluation_as_ncbi() {
                 .args(options)
                 .args(["-ungapped", "-strand", "plus", "-dust", "no"])
                 .args(["-outfmt", OUTFMT])
-                .output()
-                .expect("run losat blastn");
-            assert!(
-                output.status.success() && output.stderr.is_empty(),
-                "{target:?}"
-            );
+                .silent();
             assert_eq!(
                 String::from_utf8_lossy(&output.stdout),
                 expected,
@@ -393,7 +304,7 @@ fn runs_threads() -> bool {
 /// The database `ug` of `write_inputs` with parsed ids and its masks in one volume, made in a new
 /// directory, with a negative length at `STOP`.
 struct StoppedDatabase {
-    run_dir: RunDir,
+    dir: TempPath,
     /// Its index, and where the offsets of the headers, the letters and the ambiguity data start
     /// there.
     index: Vec<u8>,
@@ -404,15 +315,8 @@ struct StoppedDatabase {
 
 impl StoppedDatabase {
     fn new(label: &str) -> Self {
-        let run_dir = RunDir {
-            path: std::env::temp_dir().join(format!(
-                "losat-blastn-ungapped-db-{label}-{}",
-                std::process::id()
-            )),
-            keep: false,
-        };
-        let dir = run_dir.path.as_path();
-        std::fs::create_dir_all(dir).unwrap();
+        let temporary = scratch(&format!("losat-blastn-ungapped-db-{label}"));
+        let dir: &Path = &temporary;
         write_inputs(dir);
         // The masks name the sequences by the ids that `-parse_seqids` stores.
         let mut masks = std::fs::read_to_string(dir.join("ug_masks.asnt")).unwrap();
@@ -423,7 +327,7 @@ impl StoppedDatabase {
             );
         }
         std::fs::write(dir.join("ug_masks.asnt"), masks).unwrap();
-        let output = losat()
+        losat()
             .arg("makeblastdb")
             .arg("-in")
             .arg(dir.join("ug.fna"))
@@ -431,13 +335,7 @@ impl StoppedDatabase {
             .arg(dir.join("ug_masks.asnt"))
             .arg("-out")
             .arg(dir.join("ug"))
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            output.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+            .ok();
         // The offsets of a version 5 index, after its three texts, the number of sequences, their
         // total length and the longest one's: of the headers, the letters and the ambiguity data.
         let mut index = std::fs::read(dir.join("ug.nin")).unwrap();
@@ -453,7 +351,7 @@ impl StoppedDatabase {
         index.copy_within(start..start + 4, ambiguities + 4 * STOP);
         std::fs::write(dir.join("ug.nin"), &index).unwrap();
         Self {
-            run_dir,
+            dir: temporary,
             index,
             headers,
             letters,
@@ -462,7 +360,7 @@ impl StoppedDatabase {
     }
 
     fn dir(&self) -> &Path {
-        &self.run_dir.path
+        &self.dir
     }
 
     fn read(&self, file: &str) -> Vec<u8> {
@@ -604,18 +502,15 @@ fn nothing_of_the_sequences_after_a_negative_length_reaches_a_multithreaded_sear
         if args.last() == Some(&"-negative_seqidlist") {
             command.arg(list);
         }
-        let output = command.output().expect("run losat blastn");
+        let output = command.run();
         // Without the advice on a seqid list in text form.
-        let messages: Vec<String> = String::from_utf8_lossy(&output.stderr)
+        let messages: Vec<String> = output
+            .stderr
             .lines()
             .filter(|line| !line.contains("To obtain better run time performance"))
             .map(str::to_string)
             .collect();
-        (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            messages.join("\n"),
-        )
+        (output.code == Some(0), output.text(), messages.join("\n"))
     };
     let mut failed = Vec::new();
     for damage in damages {
@@ -670,7 +565,7 @@ fn nothing_of_the_sequences_after_a_negative_length_sizes_the_next_query_batch()
     // Without the last query, whose copy is before the stop.
     let mut queries = queries[..queries.find(">ugq3").unwrap()].to_string();
     for n in 3..60 {
-        let letters = String::from_utf8(prng.letters(450)).unwrap();
+        let letters = String::from_utf8(letters(&mut prng, 450)).unwrap();
         writeln!(queries, ">r{n}\n{letters}").unwrap();
     }
     queries.push_str(">bad\n<<<%%%%$$$$!!!!&&&&****((((1234567890\n");
@@ -692,17 +587,14 @@ fn nothing_of_the_sequences_after_a_negative_length_sizes_the_next_query_batch()
                 .arg("-db")
                 .arg(dir.join("ug"))
                 .args(["-evalue", "1e-10", "-outfmt", "7", "-num_threads", "4"])
-                .output()
-                .expect("run losat blastn");
-            let reports = String::from_utf8_lossy(&output.stdout)
+                .run();
+            let reports = output
+                .text()
                 .lines()
                 .filter(|line| line.starts_with("# Query: "))
                 .count();
-            let case = format!(
-                "ungapped {ungapped}, rounds {rounds}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(!output.status.success(), "{case}");
+            let case = format!("ungapped {ungapped}, rounds {rounds}: {}", output.stderr);
+            assert!(output.code != Some(0), "{case}");
             assert_eq!(reports, 13, "{case}");
         }
     }
@@ -718,17 +610,7 @@ fn an_index_that_fails_after_a_negative_length_does_not_end_a_multithreaded_sear
     let database = StoppedDatabase::new("index");
     let dir = database.dir();
     let tool = |program: &str, args: &[&str]| {
-        let output = losat()
-            .current_dir(dir)
-            .arg(program)
-            .args(args)
-            .output()
-            .expect("run losat");
-        assert!(
-            output.status.success(),
-            "{program}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        losat().current_dir(dir).arg(program).args(args).ok();
     };
     // The queries as the second volume, after `ug`: a database has its volumes in the order of their
     // names.
@@ -793,13 +675,8 @@ fn an_index_that_fails_after_a_negative_length_does_not_end_a_multithreaded_sear
             .args(["blastn", "-query", "ugq.fna", "-use_index", "true"])
             .args(["-evalue", "1e-10", "-outfmt", "6", "-num_threads", threads])
             .args(args)
-            .output()
-            .expect("run losat blastn");
-        (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
+            .run();
+        (output.code == Some(0), output.text(), output.stderr)
     };
     let row = "ugq3\tu4\t93.556\t450\t29\t0\t1\t450\t29\t478\t0.0\t704\n";
     for args in [

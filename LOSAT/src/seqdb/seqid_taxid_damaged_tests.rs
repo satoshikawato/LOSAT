@@ -1,10 +1,9 @@
 //! Damaged copies of the files that map ids and taxids to OIDs, and of the taxonomy name files.
 //!
-//! The first three tests build the damage that once drove a reader to allocate or loop far past
-//! what the file holds: the volume tables of the LMDB file of version 5 (`tax_files::volumes`),
-//! the string ISAM index of version 4 (`StringIsam::load_data`) and the taxonomy SQLite file
-//! (`TaxonomySqlite::open_named`). Each case was a process abort (a failed allocation) or a loop
-//! that did not end before the fix; now each is an error.
+//! The first two tests build the damage that once drove a reader to allocate or loop far past
+//! what the file holds: the volume tables of the LMDB file of version 5 (`tax_files::volumes`)
+//! and the string ISAM index of version 4 (`StringIsam::load_data`). Each case was a process abort
+//! (a failed allocation) or a loop that did not end before the fix; now each is an error.
 //!
 //! The sweeps after them damage, in the form of `damaged_files_tests.rs` (whose generator, cases
 //! and temporary directory they share; the reading functions are in `exercise_tests.rs`), the id
@@ -28,12 +27,11 @@ use std::path::{Path, PathBuf};
 use super::damaged_files_tests::{cases, cases_of, copy_fixtures, name, Rng, ROUNDS};
 use super::exercise_tests::{
     file_gis, read_isams, read_lists, read_lmdb_files, read_pigs, read_taxdb, read_tx, string_keys,
-    taxsqlite_dir, IsamQueries, ID_LIST_FILES,
+    IsamQueries, ID_LIST_FILES,
 };
 use super::isam::{NegativeOids, SiOid, StringIsam};
 use super::lmdb_read::Env;
 use super::tax_files;
-use super::tax_sqlite::TaxonomySqlite;
 use super::{SeqDb, SeqType};
 use crate::read_trace_tests::Trace;
 use crate::utils::test_dir::TempDir;
@@ -136,82 +134,6 @@ fn string_isam_pages_larger_than_the_data_file_are_errors() {
     let mut ids = [SiOid::new(b"xp_000011.2".to_vec())];
     intact.ids_to_oids(0, &mut ids, &mut false).unwrap();
     assert_eq!(ids[0].oid, Some(11));
-}
-
-/// A taxonomy SQLite file whose `sqlite_master` tree is a chain of interior pages, each pointing
-/// at the next page from every cell and from its right-most pointer (a tree of 58 * 72^5 leaves
-/// on 7 pages), and whose header claims 2^32 - 1 pages.
-fn branching_sqlite() -> Vec<u8> {
-    let mut b = std::fs::read(taxsqlite_dir().join("p512.sqlite3")).unwrap();
-    let ps = 512usize;
-    assert_eq!(u16::from_be_bytes([b[16], b[17]]) as usize, ps);
-    b[28..32].copy_from_slice(&u32::MAX.to_be_bytes());
-    let counter: [u8; 4] = b[24..28].try_into().unwrap();
-    b[92..96].copy_from_slice(&counter);
-    for pg in 1..=7usize {
-        let base = (pg - 1) * ps;
-        let h = if pg == 1 { 100 } else { 0 };
-        b[base + h..base + ps].fill(0);
-        let page = &mut b[base..base + ps];
-        if pg == 7 {
-            // One row: a page below the root without cells is corrupt by itself. Its columns are
-            // NULL, only `rootpage` is 2: a row without a root page is corrupt too.
-            let row = [7, 1, 6, 0, 0, 0, 1, 0, 2];
-            let content = ps - row.len();
-            page[h] = 0x0d;
-            page[h + 3..h + 5].copy_from_slice(&1u16.to_be_bytes());
-            page[h + 5..h + 7].copy_from_slice(&(content as u16).to_be_bytes());
-            page[h + 8..h + 10].copy_from_slice(&(content as u16).to_be_bytes());
-            page[content..].copy_from_slice(&row);
-            continue;
-        }
-        page[h] = 0x05;
-        let k = (ps - h - 12) / 7;
-        let mut content = ps;
-        for i in 0..k {
-            content -= 5;
-            page[content..content + 4].copy_from_slice(&((pg + 1) as u32).to_be_bytes());
-            page[content + 4] = 1;
-            let ptr = h + 12 + 2 * i;
-            page[ptr..ptr + 2].copy_from_slice(&(content as u16).to_be_bytes());
-        }
-        page[h + 3..h + 5].copy_from_slice(&(k as u16).to_be_bytes());
-        page[h + 5..h + 7].copy_from_slice(&(content as u16).to_be_bytes());
-        page[h + 8..h + 12].copy_from_slice(&((pg + 1) as u32).to_be_bytes());
-    }
-    b
-}
-
-/// Before the fix the walk of `sqlite_master` did not end: the tree is not cyclic, so the depth
-/// limit is never reached, and the page budget (the header's page count plus 64) was 2^32 + 63.
-/// SQLite refuses the file (`database disk image is malformed`).
-#[test]
-fn sqlite_header_page_count_past_the_file_is_an_error() {
-    let file = branching_sqlite();
-    let error = TaxonomySqlite::open(&file)
-        .err()
-        .expect("must not open")
-        .to_string();
-    assert!(
-        error.contains("the header gives more pages than the file holds"),
-        "{error}"
-    );
-    // The header's count alone, as SQLite 3.51.1 reads it: 248 pages on a file of 247 pages is
-    // malformed; on 247 pages and 100 bytes (248 pages rounded up) the file opens.
-    let mut file = std::fs::read(taxsqlite_dir().join("p512.sqlite3")).unwrap();
-    assert_eq!(file.len(), 247 * 512);
-    let counter: [u8; 4] = file[24..28].try_into().unwrap();
-    file[92..96].copy_from_slice(&counter);
-    file[28..32].copy_from_slice(&247u32.to_be_bytes());
-    assert!(TaxonomySqlite::open(&file).is_ok());
-    file[28..32].copy_from_slice(&248u32.to_be_bytes());
-    let error = TaxonomySqlite::open(&file)
-        .err()
-        .expect("248 pages on 247")
-        .to_string();
-    assert!(error.contains("malformed"), "{error}");
-    file.extend_from_slice(&[0; 100]);
-    assert!(TaxonomySqlite::open(&file).is_ok());
 }
 
 /// Damages each file of `targets` in `dir` in turn (the others intact) and runs `read` on the

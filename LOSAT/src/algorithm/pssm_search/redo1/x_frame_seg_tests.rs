@@ -14,79 +14,62 @@ use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
 use crate::core::composition_adjustment::smith_waterman::{
     smith_waterman_redo_window, SwRedoScratch, SwSignificance, SwWindow, SwWindowRedo,
 };
+use crate::utils::random_tests::Random;
 
 const FRAMES: [i32; 6] = [1, 2, 3, -1, -2, -3];
 
-/// A small LCG, enough to vary the draws.
-struct Draws(u64);
-
-impl Draws {
-    fn next(&mut self) -> u32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) as u32
-    }
-
-    /// A value in `lo..=hi`.
-    fn range(&mut self, lo: i32, hi: i32) -> i32 {
-        lo + (self.next() % (hi - lo + 1) as u32) as i32
-    }
-
-    /// `length` letters below `letters`, in runs of random letters and of one or two letters.
-    fn letters(&mut self, length: usize, letters: i32) -> Vec<u8> {
-        let mut made = Vec::with_capacity(length + 40);
-        while made.len() < length {
-            let of_two = [self.range(0, letters - 1), self.range(0, letters - 1)];
-            let simple = self.next().is_multiple_of(3);
-            for _ in 0..self.range(1, 40) {
-                let letter = if simple {
-                    of_two[(self.next() % 2) as usize]
-                } else {
-                    self.range(0, letters - 1)
-                };
-                made.push(letter as u8);
-            }
+/// `length` letters below `letters`, in runs of random letters and of one or two letters.
+fn random_letters(draws: &mut Random, length: usize, letters: i32) -> Vec<u8> {
+    let mut made = Vec::with_capacity(length + 40);
+    while made.len() < length {
+        let of_two = [draws.between(0, letters - 1), draws.between(0, letters - 1)];
+        let simple = draws.next().is_multiple_of(3);
+        for _ in 0..draws.between(1, 40) {
+            let letter = if simple {
+                of_two[(draws.next() % 2) as usize]
+            } else {
+                draws.between(0, letters - 1)
+            };
+            made.push(letter as u8);
         }
-        made.truncate(length);
-        made
     }
+    made.truncate(length);
+    made
+}
 
-    /// The HSPs of a window of `frame`, inside the `bytes` letters of NCBI's buffer, and the
-    /// window: up to 200 letters around them, its end not past the frame's `letters`.
-    fn window(
-        &mut self,
-        frame: i32,
-        letters: i32,
-        bytes: i32,
-    ) -> (SubjectWindow, Vec<BlastpPreliminaryHsp>) {
-        // Mostly in the frame, else anywhere (`-strand plus|minus`: frames of twice the letters
-        // that NCBI's arithmetic gives them).
-        let last = if letters > 0 && !self.next().is_multiple_of(4) {
-            letters
-        } else {
-            bytes
-        };
-        let hsps: Vec<_> = (0..self.range(1, 3))
-            .map(|_| {
-                let start = self.range(0, last - 1);
-                let end = self.range(start + 1, last);
-                let mut hsp = hsp(frame, (start, end), self.range(1, 60));
-                hsp.gapped_subject_start = self.range(start, end - 1);
-                hsp
-            })
-            .collect();
-        let border = [0, 3, 200][(self.next() % 3) as usize];
-        let start = hsps.iter().map(|hsp| hsp.subject_start).min().unwrap();
-        let end = hsps.iter().map(|hsp| hsp.subject_end).max().unwrap();
-        let window = SubjectWindow {
-            begin: (start - border).max(0),
-            end: (end + border).min(letters),
-            frame,
-        };
-        (window, hsps)
-    }
+/// The HSPs of a window of `frame`, inside the `bytes` letters of NCBI's buffer, and the
+/// window: up to 200 letters around them, its end not past the frame's `letters`.
+fn random_window(
+    draws: &mut Random,
+    frame: i32,
+    letters: i32,
+    bytes: i32,
+) -> (SubjectWindow, Vec<BlastpPreliminaryHsp>) {
+    // Mostly in the frame, else anywhere (`-strand plus|minus`: frames of twice the letters
+    // that NCBI's arithmetic gives them).
+    let last = if letters > 0 && !draws.next().is_multiple_of(4) {
+        letters
+    } else {
+        bytes
+    };
+    let hsps: Vec<_> = (0..draws.between(1, 3))
+        .map(|_| {
+            let start = draws.between(0, last - 1);
+            let end = draws.between(start + 1, last);
+            let mut hsp = hsp(frame, (start, end), draws.between(1, 60));
+            hsp.gapped_subject_start = draws.between(start, end - 1);
+            hsp
+        })
+        .collect();
+    let border = [0, 3, 200][(draws.next() % 3) as usize];
+    let start = hsps.iter().map(|hsp| hsp.subject_start).min().unwrap();
+    let end = hsps.iter().map(|hsp| hsp.subject_end).max().unwrap();
+    let window = SubjectWindow {
+        begin: (start - border).max(0),
+        end: (end + border).min(letters),
+        frame,
+    };
+    (window, hsps)
 }
 
 /// What a redone alignment holds.
@@ -182,7 +165,7 @@ fn same_reads(
 // where every letter after the copy is one that scores above all others: they read none of them.
 #[test]
 fn a_windows_copy_is_the_frame_ranges_wherever_the_redo_reads() {
-    let mut draws = Draws(20_261_229);
+    let mut draws = Random::lcg(20_261_229);
     let (mut masked, mut unmasked, mut identical, mut backward, mut past_the_frame) =
         (0, 0, 0, 0, 0);
     let mut shorter_changes = 0;
@@ -190,15 +173,16 @@ fn a_windows_copy_is_the_frame_ranges_wherever_the_redo_reads() {
         let length = if case < 400 {
             case + 1
         } else {
-            draws.range(401, 1200) as usize
+            draws.between(401, 1200) as usize
         };
-        let subject = draws.letters(length, 28);
+        let subject = random_letters(&mut draws, length, 28);
         for frame in FRAMES {
             let letters = frame_letters_in_buffer(&subject, frame);
             // One memo for all windows of the frame, as the query batch keeps it.
             let seg = FrameSeg::default();
             for _ in 0..3 {
-                let (window, hsps) = draws.window(frame, letters.len() as i32, length as i32);
+                let (window, hsps) =
+                    random_window(&mut draws, frame, letters.len() as i32, length as i32);
                 let align = Align::incoming::<FrameRedo>(&hsps[0]);
                 let begin = window.begin as usize;
                 // The profile: the first alignment's letters, or others.
@@ -206,7 +190,7 @@ fn a_windows_copy_is_the_frame_ranges_wherever_the_redo_reads() {
                 let consensus: Vec<u8> = if draws.next().is_multiple_of(2) {
                     span.map(|i| letters.get(i).copied().unwrap_or(0)).collect()
                 } else {
-                    draws.letters(span.len(), 28)
+                    random_letters(&mut draws, span.len(), 28)
                 };
                 let mut run = run_of(&consensus);
                 run.matrix = QueryPssm::new(
@@ -214,7 +198,7 @@ fn a_windows_copy_is_the_frame_ranges_wherever_the_redo_reads() {
                         .iter()
                         .map(|_| {
                             let mut row = [0; BLASTAA_SIZE];
-                            row.fill_with(|| 32 * draws.range(-3, 4));
+                            row.fill_with(|| 32 * draws.between(-3, 4));
                             row[usize::from(ncbistdaa::W)] = 32 * 12;
                             row
                         })
@@ -321,11 +305,11 @@ fn the_frames_places_are_the_contexts() {
 // one reading are those of the other.
 #[test]
 fn seg_finds_the_same_with_o_and_j_as_x() {
-    let mut draws = Draws(7);
+    let mut draws = Random::lcg(7);
     let mut found = 0;
     for _ in 0..3_000 {
-        let length = draws.range(0, 300) as usize;
-        let mut letters = draws.letters(length, 28);
+        let length = draws.between(0, 300) as usize;
+        let mut letters = random_letters(&mut draws, length, 28);
         for letter in &mut letters {
             // One letter in eight O or J, one X.
             match draws.next() % 8 {
@@ -349,10 +333,10 @@ fn seg_finds_the_same_with_o_and_j_as_x() {
 // and are empty where SEG's are; SEG runs once for the frame, whatever asks later.
 #[test]
 fn a_frames_intervals_are_the_union_of_segs() {
-    let mut draws = Draws(11);
+    let mut draws = Random::lcg(11);
     for _ in 0..2_000 {
-        let length = draws.range(0, 400) as usize;
-        let letters = draws.letters(length, 28);
+        let length = draws.between(0, 400) as usize;
+        let letters = random_letters(&mut draws, length, 28);
         let intervals = SegMasker::new(10, 1.8, 2.1).mask_sequence(&letters);
         let mut want = letters.clone();
         for interval in &intervals {

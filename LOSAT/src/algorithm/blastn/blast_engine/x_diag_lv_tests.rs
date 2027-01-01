@@ -1,19 +1,6 @@
 use super::super::{advance_diag_table_offset, diag_hash_insert_window, DiagStruct};
 use super::*;
-
-struct Lcg(u64);
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
-    }
-}
+use crate::utils::random_tests::Random;
 
 fn bucket_of(diag: i32) -> usize {
     ((diag as u32).wrapping_mul(0x9E370001) % DIAGHASH_NUM_BUCKETS as u32) as usize
@@ -71,12 +58,12 @@ fn check_bounds(h: &DiagHashTable, step: usize) {
 // every bound is `i32::MIN`.
 #[test]
 fn the_bounds_hold_under_inserts_advances_and_clears() {
-    let mut rng = Lcg(0xD1A6_17C0);
+    let mut rng = Random::lcg(0xD1A6_17C0);
     for case in 0..30 {
         let window = [0, 16, 40][case % 3];
         let mut on = table(window, true);
         let mut off = table(window, false);
-        let base = rng.below(2000) as i32 - 1000;
+        let base = rng.between(-1000, 999);
         // 24 diagonals in three buckets, and (in every other case) 600 more, so that the
         // chain grows past its 256 cells between clears
         let spread = if case % 2 == 0 { 600 } else { 16 };
@@ -85,7 +72,7 @@ fn the_bounds_hold_under_inserts_advances_and_clears() {
                 if k < 24 {
                     base + 512 * (k % 8) + (k / 8) * 7
                 } else {
-                    rng.below(1_000_000) as i32 - 500_000
+                    rng.below(1_000_000) - 500_000
                 }
             })
             .collect();
@@ -124,11 +111,11 @@ fn the_bounds_hold_under_inserts_advances_and_clears() {
                 }
                 _ => {
                     let diag = diags[rng.below(diags.len() as u64) as usize];
-                    let s_off = on.offset.saturating_add(rng.below(3000) as i32);
-                    let level = s_off + rng.below(400) as i32 - 100;
-                    let hit_len = rng.below(30) as i32;
+                    let s_off = on.offset.saturating_add(rng.below(3000));
+                    let level = s_off + rng.below(400) - 100;
+                    let hit_len = rng.below(30);
                     let saved = rng.below(2) == 0;
-                    let stale = rng.below(60) as i32 - 10;
+                    let stale = rng.between(-10, 49);
                     on.insert_memo(diag, level, hit_len, saved, s_off, stale);
                     off.insert_memo(diag, level, hit_len, saved, s_off, stale);
                 }
@@ -169,7 +156,7 @@ fn decisions(
 // same cell, and walks are skipped.
 #[test]
 fn retrieve_below_makes_the_decisions_of_retrieve() {
-    let mut rng = Lcg(0x5EED_D1A6);
+    let mut rng = Random::lcg(0x5EED_D1A6);
     let configs: [(bool, usize, usize, usize); 6] = [
         (false, 28, 0, 0),
         (false, 11, 0, 0),
@@ -183,11 +170,9 @@ fn retrieve_below_makes_the_decisions_of_retrieve() {
         let diag_hash_window = diag_hash_insert_window(window_size, scan_range, word_length);
         let seeds = LvSeeds::new(two_hits, word_length, window_size);
         let mut h = table(window, true);
-        h.offset = window + rng.below(100_000) as i32;
+        h.offset = window + rng.below(100_000);
         let base = h.offset as usize;
-        let diags: Vec<i32> = (0..3000)
-            .map(|_| rng.below(20_000) as i32 - 10_000)
-            .collect();
+        let diags: Vec<i32> = (0..3000).map(|_| rng.between(-10_000, 9_999)).collect();
         let (mut skipped, mut probes, mut found_below) = (0u64, 0u64, 0u64);
         let mut s = base;
         for _ in 0..20_000 {
@@ -274,7 +259,7 @@ fn check_memo(h: &DiagHashTable, at: &str) {
 // memo answers (also for the latest insert's diagonal) where the bound does not skip.
 #[test]
 fn the_memo_makes_the_decisions_of_retrieve() {
-    let mut rng = Lcg(0x1A57_D1A6);
+    let mut rng = Random::lcg(0x1A57_D1A6);
     let configs: [(usize, usize); 4] = [(16, 0), (18, 0), (21, 0), (11, 2)];
     for (case, &(word_length, scan_range)) in configs.iter().enumerate() {
         let window_size = 40usize;
@@ -284,13 +269,13 @@ fn the_memo_makes_the_decisions_of_retrieve() {
         let mut h = table(window, true);
         h.x_lv2_start();
         let mut plain = table(window, false);
-        let base = rng.below(2000) as i32 - 1000;
+        let base = rng.between(-1000, 999);
         let diags: Vec<i32> = (0..2400)
             .map(|k| {
                 if k < 48 {
                     base + 512 * (k % 16) + (k / 16) * 7
                 } else {
-                    rng.below(20_000) as i32 - 10_000
+                    rng.below(20_000) - 10_000
                 }
             })
             .collect();

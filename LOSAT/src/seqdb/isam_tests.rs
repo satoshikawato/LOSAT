@@ -5,6 +5,7 @@
 //! for the user ids of `PROT_V4_ENTRIES` and `NUCL_V4_ENTRIES` (`-entry <id> -outfmt %o`, run
 //! once and kept here: the tests start no program).
 
+use crate::utils::random_tests::Random;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -15,21 +16,6 @@ use crate::utils::test_dir::TempDir;
 
 fn ids_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids")
-}
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
 }
 
 /// The lines of a data file: `(key, oid)` in file order.
@@ -157,7 +143,7 @@ fn check_term(isam: &StringIsam, lines: &[(Vec<u8>, u32)], term: &[u8]) {
 
 /// Terms near `key`: the key in other cases, with a byte changed, added or removed, with blanks
 /// added.
-fn variants(key: &[u8], rng: &mut Rng) -> Vec<Vec<u8>> {
+fn variants(key: &[u8], rng: &mut Random) -> Vec<Vec<u8>> {
     let mut out = vec![key.to_vec(), key.to_ascii_uppercase()];
     let mut alternate = key.to_vec();
     for (i, c) in alternate.iter_mut().enumerate() {
@@ -266,7 +252,7 @@ fn distinct_keys(lines: &[(Vec<u8>, u32)]) -> Vec<Vec<u8>> {
 /// Records for an index of several pages: keys of all lengths with long common prefixes, a key
 /// that spans pages, keys that differ by blanks, versions and the `acc` / `acc.1` pairs of the
 /// negative scan's special case.
-fn synthetic_records(rng: &mut Rng, count: usize) -> Vec<(Vec<u8>, u32)> {
+fn synthetic_records(rng: &mut Random, count: usize) -> Vec<(Vec<u8>, u32)> {
     let mut records: Vec<(Vec<u8>, u32)> = Vec::new();
     for oid in 0..count as u32 {
         let len = 3 + rng.below(12);
@@ -371,7 +357,7 @@ fn file_names_and_missing_files() {
 #[test]
 fn rejected_headers_leave_the_index_uninitialised() {
     let dir = TempDir::unique("isam-badhdr");
-    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut rng = Random::xorshift(0x1234_5678_9abc_def1);
     let records = synthetic_records(&mut rng, 300);
     let good = build_isam(&dir, "good", &records, 64);
     assert!(good.is_initialized());
@@ -443,7 +429,7 @@ fn rejected_headers_leave_the_index_uninitialised() {
 #[test]
 fn damaged_headers_are_format_errors() {
     let dir = TempDir::unique("isam-damaged");
-    let mut rng = Rng(77);
+    let mut rng = Random::xorshift(77);
     let records = synthetic_records(&mut rng, 200);
     build_isam(&dir, "good", &records, 64);
     let index = std::fs::read(dir.join("good.nsi")).unwrap();
@@ -483,7 +469,7 @@ fn damaged_headers_are_format_errors() {
 
 #[test]
 fn every_key_of_every_fixture_and_its_variants() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut tried = 0;
     for (name, protein) in VOLUMES {
         let f = fixture(name, protein);
@@ -548,7 +534,7 @@ fn blanks_after_a_key_match_the_shorter_term() {
 #[test]
 fn synthetic_index_searches_every_key() {
     let dir = TempDir::unique("isam-synsearch");
-    let mut rng = Rng(0xdead_beef_cafe_f00d);
+    let mut rng = Random::xorshift(0xdead_beef_cafe_f00d);
     let records = synthetic_records(&mut rng, 4000);
     let isam = build_isam(&dir, "syn", &records, 64);
     assert!(isam.num_samples() > 60);
@@ -567,7 +553,7 @@ fn synthetic_index_searches_every_key() {
 #[test]
 fn synthetic_index_with_other_page_sizes() {
     let dir = TempDir::unique("isam-synpages");
-    let mut rng = Rng(5150);
+    let mut rng = Random::xorshift(5150);
     let records = synthetic_records(&mut rng, 600);
     for page_size in [2usize, 3, 7, 64, 1000] {
         let isam = build_isam(&dir, &format!("p{page_size}"), &records, page_size);
@@ -582,7 +568,7 @@ fn synthetic_index_with_other_page_sizes() {
 /// The prefixes asked of `may_find_term_starting_with`: every prefix of every seventh key of
 /// `keys`, the key in upper case and with its last byte changed, short strings of the keys'
 /// letters and of others, and a few fixed ones.
-fn prefixes_of(keys: &[Vec<u8>], rng: &mut Rng) -> Vec<Vec<u8>> {
+fn prefixes_of(keys: &[Vec<u8>], rng: &mut Random) -> Vec<Vec<u8>> {
     let mut prefixes: Vec<Vec<u8>> = Vec::new();
     for key in keys.iter().step_by(7) {
         prefixes.extend((1..=key.len()).map(|len| key[..len].to_vec()));
@@ -629,7 +615,7 @@ fn starts_in_any_case(keys: &[Vec<u8>], prefix: &[u8]) -> bool {
 #[test]
 fn may_find_term_starting_with_mirrors_the_search() {
     let dir = TempDir::unique("isam-prefix");
-    let mut rng = Rng(0x0005_eed0_f4b0_0001);
+    let mut rng = Random::xorshift(0x0005_eed0_f4b0_0001);
     let records = synthetic_records(&mut rng, 600);
     let keys = distinct_keys(&records);
     let prefixes = prefixes_of(&keys, &mut rng);
@@ -1218,7 +1204,7 @@ fn expected_batch(lines: &[(Vec<u8>, u32)], si: &[u8], vol_start: u32) -> Vec<u3
         .collect()
 }
 
-fn check_batch(isam: &StringIsam, lines: &[(Vec<u8>, u32)], rng: &mut Rng, vol_start: u32) {
+fn check_batch(isam: &StringIsam, lines: &[(Vec<u8>, u32)], rng: &mut Random, vol_start: u32) {
     let mut ids: Vec<SiOid> = Vec::new();
     for key in distinct_keys(lines) {
         ids.push(SiOid::new(key.clone()));
@@ -1266,7 +1252,7 @@ fn check_batch(isam: &StringIsam, lines: &[(Vec<u8>, u32)], rng: &mut Rng, vol_s
 
 #[test]
 fn positive_batch_translates_every_key_of_the_fixtures() {
-    let mut rng = Rng(42);
+    let mut rng = Random::xorshift(42);
     for (name, protein) in VOLUMES {
         let f = fixture(name, protein);
         check_batch(&f.isam, &f.lines, &mut rng, 0);
@@ -1277,7 +1263,7 @@ fn positive_batch_translates_every_key_of_the_fixtures() {
 #[test]
 fn positive_batch_on_synthetic_indices() {
     let dir = TempDir::unique("isam-synbatch");
-    let mut rng = Rng(0xabcdef);
+    let mut rng = Random::xorshift(0xabcdef);
     let records = synthetic_records(&mut rng, 4000);
     for page_size in [64usize, 5] {
         let isam = build_isam(&dir, &format!("b{page_size}"), &records, page_size);
@@ -1392,7 +1378,7 @@ fn check_negative(
 
 #[test]
 fn negative_scan_of_every_oid_of_the_fixtures() {
-    let mut rng = Rng(7);
+    let mut rng = Random::xorshift(7);
     for (name, protein) in VOLUMES {
         let f = fixture(name, protein);
         let oids: HashSet<u32> = f.lines.iter().map(|l| l.1).collect();
@@ -1456,7 +1442,7 @@ fn negative_scan_marks_included_and_visible() {
 #[test]
 fn negative_scan_on_synthetic_indices() {
     let dir = TempDir::unique("isam-synneg");
-    let mut rng = Rng(0x5eed);
+    let mut rng = Random::xorshift(0x5eed);
     let records = synthetic_records(&mut rng, 3000);
     let keys = distinct_keys(&records);
     for page_size in [64usize, 4] {

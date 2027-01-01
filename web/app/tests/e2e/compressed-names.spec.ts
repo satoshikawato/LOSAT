@@ -255,17 +255,8 @@ test('a command with no-break spaces in a file name and in the delimiter is copi
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
-  /** What a paste gives after the text from the start of `first` to the end of `last` was selected and copied. */
-  const copied = async (first: string, last = first): Promise<string> => {
-    await page.getByTestId(first).evaluate((start, end) => {
-      const range = document.createRange();
-      range.setStart(start, 0);
-      const stop = document.querySelector(`[data-testid="${end}"]`)!;
-      range.setEnd(stop, stop.childNodes.length);
-      const selection = document.getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-    }, last);
+  /** What a paste gives after the selection was copied. */
+  const pasted = async (): Promise<string> => {
     await page.keyboard.press('ControlOrMeta+c');
     await page.evaluate(() => {
       const box = document.createElement('textarea');
@@ -280,10 +271,35 @@ test('a command with no-break spaces in a file name and in the delimiter is copi
     await box.evaluate((element) => element.remove());
     return text;
   };
+  /** The same after the text from the start of `first` to the end of `last` was selected. */
+  const copied = async (first: string, last = first): Promise<string> => {
+    await page.evaluate(
+      ([first, last]) => {
+        const end = document.querySelector(last!)!;
+        document.getSelection()!.setBaseAndExtent(document.querySelector(first!)!, 0, end, end.childNodes.length);
+      },
+      [first, last],
+    );
+    return pasted();
+  };
   const command = `blastn -query 'my${nbsp}x.fa' -subject 'my s.fa' '-outfmt=6 delim=;${nbsp} std'`;
-  expect(await copied('run-command-custom')).toBe(`losat ${command}`);
-  // Both commands and the words between them, as the browser writes them.
-  const both = await copied('run-command-custom', 'run-command-ncbi');
-  expect(both.startsWith(`losat ${command}\n`), both).toBe(true);
-  expect(both.endsWith(`NCBI BLAST+: ${command}`), both).toBe(true);
+  const own = '[data-testid="run-command-custom"]';
+  const ncbi = 'p:has([data-testid="run-command-ncbi"])';
+  expect(await copied(own)).toBe(`losat ${command}`);
+  // The line of a command with the words before it.
+  expect(await copied(ncbi)).toBe(`NCBI BLAST+: ${command}`);
+  // Part of a command: the file's name.
+  await page.locator(own).evaluate((code, name) => {
+    const texts = document.createNodeIterator(code, NodeFilter.SHOW_TEXT);
+    let text = texts.nextNode() as Text;
+    while (!text.data.includes(name)) text = texts.nextNode() as Text;
+    const from = text.data.indexOf(name);
+    document.getSelection()!.setBaseAndExtent(text, from, text, from + name.length);
+  }, `my${nbsp}x.fa`);
+  expect(await pasted()).toBe(`my${nbsp}x.fa`);
+  // A file's size beside its name has a no-break space on the page for the line's break, and a plain one in the copy.
+  expect(await page.getByTestId('run-query-file').textContent()).toMatch(new RegExp(`\\(\\S+${nbsp}\\S+\\)`));
+  expect(await copied('[data-testid="run-query-file"]')).toMatch(new RegExp(`^-query 'my${nbsp}x\\.fa' \\(\\S+ \\S+\\)$`));
+  // Two commands are the browser's own copy, with plain spaces.
+  expect(await copied(own, ncbi)).toContain(command.replaceAll(nbsp, ' '));
 });

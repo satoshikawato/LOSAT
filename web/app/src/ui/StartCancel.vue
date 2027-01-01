@@ -14,7 +14,7 @@ watch(waited, (comes) => {
   if (comes) announce('Starting…');
 });
 /** The button leaves with the wait. */
-const button = ref<HTMLButtonElement>();
+const button = ref<HTMLButtonElement | null>(null);
 useKeepFocus(button, () => emit('focus-lost'));
 </script>
 

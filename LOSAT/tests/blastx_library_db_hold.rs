@@ -261,7 +261,13 @@ fn after_no_hit(dir: &TempDir, name: &str, last: &str) -> PathBuf {
     )
 }
 
-const PARSED_REFUSAL: &str = "by which NCBI BLAST+'s formatters do not find the sequence";
+const PARSED_REFUSAL: &str = "has a stored Seq-id with a byte outside";
+/// A record whose first frame is `tchar/tc_v5z_p`'s only sequence (the query `z1` of
+/// `tchar/tc_qv5z.faa`, back-translated), whose `lcl|` id holds the byte 0xE9.
+const PARSED_REFUSED_RECORD: &str = ">qz z1\n\
+AAATCTGGTGAACACGTTCACAAATGGTTCCAGCCGCAGCCGGTTTGCCAGGGTGAACTGTCTCACCAGCGTAACGCTATG\
+AAACGTGAAATGAACAACTACCACTCTTCTCAGCAGGAATTCCTGGTTTCTACCTGGTCTTGCCCGAACGTTTGCGAATTC\
+CAGTTCAAACAGTCTTACTCTTACTTCACCATCACCCTGTACAAAAAC\n";
 const EACH: (&str, &str) = ("BATCH_SIZE", "1");
 
 /// A scientific name of the taxonomy database with a byte >= 0x80 (`tests/seqdb/taxdb/high_bytes_utf8`:
@@ -347,14 +353,19 @@ fn a_library_run_with_an_unreported_taxonomy_name_writes_ncbis_bytes() {
     }
 }
 
-/// A database with parsed Seq-ids (`ids/refuse_v5`): the second query batch reports a sequence
-/// whose Seq-align id NCBI's formatters do not find, which LOSAT refuses. The library holds the
-/// first batch's reports and its side file, and writes nothing, as the command line.
+/// A database with parsed Seq-ids (`tchar/tc_v5z_p`): the second query batch reports a sequence
+/// whose stored Seq-id holds the byte 0xE9, which LOSAT refuses (the sequences of `ids/refuse_v5`
+/// that NCBI's formatters do not find by their Seq-align id are written since BLASTX shows each hit
+/// as its own record). The library holds the first batch's reports and its side file, and writes
+/// nothing, as the command line.
 #[test]
 fn a_parsed_seqid_refusal_of_a_later_batch_follows_no_byte_of_the_library() {
     let dir = TempDir::new("parsed");
-    let db = "tests/db_search/ids/refuse_v5";
-    let query = after_no_hit(&dir, "tests/db_search/ids/refuse_disp.fna", "");
+    let db = "tests/db_search/tchar/tc_v5z_p";
+    let query = dir.write(
+        "q.fna",
+        &format!(">blhfill0 no hit\n{NO_HIT}\n{PARSED_REFUSED_RECORD}"),
+    );
     for outfmt in ["5", "13", "14", "15", "16"] {
         let what = format!("outfmt {outfmt}");
         let more = ["-evalue", "1e-20"];
@@ -453,11 +464,8 @@ fn a_library_call_with_several_formats_holds_them_all() {
     while filler.len() < 10_003 {
         filler.push_str(NO_HIT);
     }
-    let refused_record =
-        std::fs::read_to_string(engine().join("tests/db_search/ids/refuse_disp.fna"))
-            .expect("the query fixture");
-    let query = format!(">blhfill0 no hit\n{filler}\n{refused_record}");
-    let db = engine().join("tests/db_search/ids/refuse_v5");
+    let query = format!(">blhfill0 no hit\n{filler}\n{PARSED_REFUSED_RECORD}");
+    let db = engine().join("tests/db_search/tchar/tc_v5z_p");
     let search = validate(Program::Blastx, &["-evalue", "1e-20"]).expect("blastx");
     let (queries, _) = read_inputs(&search, query.as_bytes(), b"").expect("the records");
     for formats in [["6", "16"], ["16", "6"], ["5", "7"]] {

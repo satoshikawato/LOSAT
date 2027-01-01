@@ -684,30 +684,8 @@ fn x_scan_one_range_compact(
                 s_range[1] = (s_off - base) as i32;
                 return totalhits;
             }
-            // SAFETY: `totalhits + numhits <= array_size` and the array has `X_SCAN_BF_SLACK`
-            // entries after `array_size`, so both copies stay inside it; a cell of more than
-            // `AA_HITS_PER_CELL` hits has its run of `numhits` entries inside the overflow array
-            // (as in `x_scan_one_range_bf`).
-            unsafe {
-                let d = dest.add(totalhits as usize);
-                if numhits as usize <= AA_HITS_PER_CELL {
-                    for i in 0..AA_HITS_PER_CELL {
-                        *d.add(i) = BlastOffsetPair {
-                            q_off: cell.entries[i] as u32,
-                            s_off,
-                        };
-                    }
-                } else {
-                    debug_assert!(cell.cursor() + numhits as usize <= lookup.overflow.len());
-                    let src = overflow.add(cell.cursor());
-                    for i in 0..numhits as usize {
-                        *d.add(i) = BlastOffsetPair {
-                            q_off: *src.add(i) as u32,
-                            s_off,
-                        };
-                    }
-                }
-            }
+            // SAFETY: PROBE, as in `x_map_one_range`.
+            unsafe { x_copy_hits(cell, overflow, dest.add(totalhits as usize), s_off) };
             totalhits += numhits;
         }
         block_first = block_last + 1;
@@ -1065,39 +1043,7 @@ fn x_map_one_range<F: XFind, I: XWordIndex, const WORD: usize>(
                 s_range[1] = (s_off - base) as i32;
                 return totalhits;
             }
-            let hits = numhits as usize;
-            let in_cell = hits <= AA_HITS_PER_CELL;
-            debug_assert!(hits > 0);
-            debug_assert!(in_cell || cursor + hits <= lookup.overflow.len());
-            // Where the hits are: the cell's own entries, or its run in the overflow array (of a
-            // cell with its own entries `cursor` names nothing, and that address is not read).
-            let src = std::hint::select_unpredictable(
-                in_cell,
-                cell.cast::<i32>().wrapping_add(1),
-                overflow.wrapping_add(cursor),
-            );
-            // The first four of the hits, then the four that end at the last one or at the eighth
-            // (the same four again when there are at most four).
-            let second = hits.clamp(4, 8) - 4;
-            // SAFETY: Reads. In a cell `second` is 0, and the four integers from its entries on are
-            // its three entries and the first field of the cell after it, which the backbone holds
-            // also for the last kept cell (`X_COMPACT_END`). A run has four hits or more, all in
-            // the overflow array (the builders' cursors), and `second + 4 <= hits`, as are
-            // `i.min(hits - 4) + 4` below. Every integer of the cells and the runs is initialised.
-            // Writes. They end at `totalhits + max(hits, 4)`, and `totalhits + hits <= array_size`
-            // with `hits >= 1` (a kept cell has hits), so at most `X_SCAN_BF_SLACK` entries past
-            // `array_size`, which the array has (asserted above).
-            unsafe {
-                let d = dest.add(totalhits as usize);
-                x_put4(d, src, s_off);
-                x_put4(d.add(second), src.add(second), s_off);
-                let mut i = 8;
-                while i < hits {
-                    let from = i.min(hits - 4);
-                    x_put4(d.add(from), src.add(from), s_off);
-                    i += 4;
-                }
-            }
+            unsafe { x_copy_hits(cell, overflow, dest.add(totalhits as usize), s_off) };
             totalhits += numhits;
         }
         block_first = block_last + 1;
@@ -1106,6 +1052,33 @@ fn x_map_one_range<F: XFind, I: XWordIndex, const WORD: usize>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:125-127
     s_range[1] = (s_last + 1) as i32;
     totalhits
+}
+
+/// PROBE: the copy of a cell's hits.
+#[inline(always)]
+unsafe fn x_copy_hits(
+    cell: *const BackboneCell,
+    overflow: *const i32,
+    d: *mut BlastOffsetPair,
+    s_off: u32,
+) {
+    unsafe {
+        let (hits, cursor) = ((*cell).num_used as usize, (*cell).cursor());
+        let src = std::hint::select_unpredictable(
+            hits <= AA_HITS_PER_CELL,
+            cell.cast::<i32>().wrapping_add(1),
+            overflow.wrapping_add(cursor),
+        );
+        let second = hits.clamp(4, 8) - 4;
+        x_put4(d, src, s_off);
+        x_put4(d.add(second), src.add(second), s_off);
+        let mut i = 8;
+        while i < hits {
+            let from = i.min(hits - 4);
+            x_put4(d.add(from), src.add(from), s_off);
+            i += 4;
+        }
+    }
 }
 
 // `x_put4` writes four pairs: with the one hit a kept cell has at least, three past `array_size`.

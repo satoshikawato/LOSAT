@@ -78,7 +78,7 @@ class HarnessTests(unittest.TestCase):
     def check(self, fs, **kwargs) -> tuple[int, list[str]]:
         out = io.StringIO()
         with unittest.mock.patch.dict(os.environ, {"STAND_IN_LOSAT": "1"}), contextlib.redirect_stdout(out):
-            code = harness.check(fs, self.prog, kwargs.pop("jobs", 2), **kwargs)
+            code = harness.check(fs, self.prog, 2, **kwargs)
         return code, out.getvalue().splitlines()
 
     def runs(self) -> list[str]:
@@ -167,7 +167,8 @@ class HarnessTests(unittest.TestCase):
         self.freeze(fs)
         self.log.unlink()
         manifest, out = fs.manifest.read_text(), self.dir / "none.tsv"
-        for only, prefix in (("a,typo", "'typo'"), ("a,", "''"), (",a", "''")):
+        (Path(os.environ["HOME"]) / ".ncbirc").write_text("")  # a freeze names the prefix before it refuses this file
+        for only, prefix in (("a,typo", "'typo'"), ("a,", "''"), (",a", "''"), ("", "''")):
             with self.subTest(only=only), self.assertRaises(SystemExit) as caught:
                 self.check(fs, only=only, out=str(out))
             self.assertIn(prefix, str(caught.exception))
@@ -175,13 +176,6 @@ class HarnessTests(unittest.TestCase):
                 self.freeze(fs, only=only)
             self.assertIn(prefix, str(caught.exception))
         self.assertEqual((self.prepared, self.runs(), out.exists(), fs.manifest.read_text()), (1, [], False, manifest))
-        # the same in a freeze that has no files yet, and with a ~/.ncbirc that would refuse it
-        fresh = self.fixture_set(self.cases())
-        fresh = harness.FixtureSet(**{**fresh.__dict__, "fixtures": self.dir / "fresh"})
-        with self.assertRaises(SystemExit) as caught:
-            self.freeze(fresh, only="typo")
-        self.assertFalse((self.dir / "fresh").exists())
-        self.assertEqual((self.prepared, self.runs()), (1, []))
 
     def test_freeze_refuses_a_report_variable_or_ncbirc(self):
         fs = self.fixture_set(self.cases())

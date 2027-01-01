@@ -104,9 +104,9 @@ def read_manifest(path: Path) -> list[dict[str, str]]:
 
 
 def only_prefixes(only: str | None, ids) -> tuple[str, ...]:
-    """The prefixes of `--only` (empty: no `--only`). Each must match one of `ids`: a typo or a trailing comma
-    would otherwise search less, or all, in silence."""
-    prefixes = tuple(only.split(",")) if only else ()
+    """The prefixes of `--only` (empty: no `--only`). Each must match one of `ids`: a typo or an empty
+    prefix would otherwise search less, or all, in silence."""
+    prefixes = tuple(only.split(",")) if only is not None else ()
     for prefix in prefixes:
         if not prefix or not any(case_id.startswith(prefix) for case_id in ids):
             raise SystemExit(f"--only: the prefix {prefix!r} matches no case")

@@ -61,6 +61,7 @@ Details for `tblastn`: [Differences from NCBI BLAST+](../differences.md) and [th
 - **One-hit starts (`-window_size 0`, low `-threshold`).** NCBI can read past its buffers and crash; LOSAT reads the letters past the end as the end marker.
 - **Punctuation-only titles and very short sequences.** `-outfmt 0` writes a subject title made only of punctuation, and `-ungapped` with a very short query against one very short subject writes the linked hits ([short queries](../differences.md#very-many-short-queries-or-a-very-short-query-against-one-subject)); NCBI crashes on both.
 - **Compressed word-table banks (`-task tblastn-fast` or `-word_size` `5`–`7`, low `-threshold`).** LOSAT searches to the end where NCBI aborts past 1024 overflow banks ([details](../differences.md#compressed-lookup-table-that-needs-more-than-1024-overflow-banks)).
+- **Hit sequence identity and metadata.** Every hit shows the sequence that was hit—rather than looking it up again by ID as NCBI BLAST+ does—in every output format, with `-db`, `-subject`, and `-in_pssm`, keeping NCBI's E-values, scores, coordinates, and hits. When a protein query and its nucleotide gene carry the same name (for example `>gene1` under `-parse_deflines`) or two databases share an accession, LOSAT writes the report where NCBI BLAST+ can stop, drop hits, or show the other sequence ([each hit shows the sequence that was hit](../differences.md#each-hit-shows-the-sequence-that-was-hit)).
 
 ## What LOSAT refuses
 

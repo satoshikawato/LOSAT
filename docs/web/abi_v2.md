@@ -401,21 +401,22 @@ negative from 2 GiB on.
   is not refused because another stream cannot or because the run mixes formats. It is one more case of the rule
   above: a stream that is not the argv's own (stream 0, 6 or 7) fails alone when its format refuses the record, and
   a refusal of the argv's own `-outfmt` (`-outfmt 0`, stream 0, where the argv gives none) fails the run. Refused
-  in every format, as on the CLI, these cases fail the run whatever the argv's `-outfmt`: in `blastx` and
-  `tblastn`, a subject that NCBI BLAST+ maps as one sequence with the query; and a subject found as a query that is
+  in every format, as on the CLI, these cases fail the run whatever the argv's `-outfmt`: in `blastx`, a subject
+  that NCBI BLAST+ maps as one sequence with the query; and a subject found as a query that is
   not in the run's first query batch.
   With `-db`, two more cases refuse a stream that its CLI run alone writes: where the argv's `-outfmt` is 5,
   in `blastp` or `blastn` a stream 0, 6 or 7 of the same search (below) fails alone where a
   reported sequence has the id of a query of an earlier query batch and that stream would show the query apart
-  from the sequence (and, in `blastp`, `blastn`, `blastx` and `tblastn`, stream 0 of the same search
+  from the sequence (and, in `blastp`, `blastn` and `blastx`, stream 0 of the same search
   fails alone for a sequence whose description line's id is the id of a query read with `-parse_deflines` in an
   earlier batch (or, where no query of the run has it, an id that NCBI's scope can match weakly to one), or an
   id that NCBI's scope can match to several queries of the run (all by that id or all weakly), where the query
   batch that reports the sequence holds no query that NCBI's scope finds by that id); and the
   run fails where a reported sequence has an id that another sequence of the database also holds and NCBI's
   lookup gives that other sequence first.
-  `tblastx` is in none of the cases of a subject found as a query or of a shared id in these two paragraphs, with
-  `-subject` as with `-db`: every stream, the run's archive included, writes the record of the sequence that was hit.
+  `tblastn` and `tblastx` are in none of the cases of a subject found as a query or of a shared id in these two
+  paragraphs, with `-subject` as with `-db`: every stream, the run's archive included, writes the record of the
+  sequence that was hit.
 - `-num_descriptions` and `-num_alignments` are accepted (every program; `-max_target_seqs` excludes both, as on
   the command line) and described (§9). NCBI derives the hit list size of a format from them
   (`blast_args.cpp:2894-2973`): format 0 keeps the larger of `-num_descriptions` (500) and `-num_alignments` (250) where
@@ -551,9 +552,9 @@ calculates none of them. The records do not carry them: they belong to a subject
 - Subjects that NCBI's table shows in one row each have an object, with the values of that one row, whatever the formats:
   those whose HSPs follow each other in the order in which the table reads them (the search's, or that of `-sorthits` and
   `-sorthsps`), and whose Seq-align ids NCBI BLAST+ takes for one sequence (copies of one record in two databases,
-  `gb|X00001|` and `gb|X00001.1|`, or `-subject` records `emb||X` and `gb||X` under `-parse_deflines`). In `tblastx` only copies
-  of one database record share a row: `gb|X00001|` and `gb|X00001.1|`, and two `-subject` records, are rows of their own.
-  A subject whose HSPs are in more than one row has the first of them.
+  `gb|X00001|` and `gb|X00001.1|`, or `-subject` records `emb||X` and `gb||X` under `-parse_deflines`). In `tblastn` and
+  `tblastx` only copies of one database record share a row: `gb|X00001|` and `gb|X00001.1|`, and two `-subject` records,
+  are rows of their own. A subject whose HSPs are in more than one row has the first of them.
 - A subject whose total is above 99999 bits has its values too, where the `-sorthits` table itself does not get past the total
   (NCBI writes spaces without end after it, and LOSAT refuses that table).
 - TBLASTX's identity is that of BLAST+: it divides by the length in nucleotides, so identical proteins have 33.33%.
@@ -1022,3 +1023,6 @@ the record of the sequence that was hit, in every stream (PD-LOSAT-NCBI-DEFECTS,
 now write (§7).
 On stream 15 only copies of one database record share a row (§8). A `tblastx` run has no *found* response (§9). No
 field, stream or call changes its form.
+
+2027-01-01 (no ABI version bump): `tblastn` (`-in_pssm` included) follows the same change as `tblastx` in the paragraph
+above, for `-subject`, `-db`, stream 15 (§7, §8), and *found* (§9). No field, stream or call changes its form.

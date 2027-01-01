@@ -1105,8 +1105,10 @@ impl Start {
     /// of `CQueryOptionsArgs`: `None` when the command line gives `-query_loc` (its
     /// `ExtractAlgorithmOptions` sets the range again) or the strategy has none. A range without
     /// a start or an end keeps `kEmptyRange`'s bound, which `record_interval` reads as NCBI's
-    /// reader does; a range whose end comes before its start (NCBI's error at the first query)
-    /// is not modelled.
+    /// reader does. A range of one letter or of none is refused (NCBI's error at the first query,
+    /// or, for an end at the first or second letter, a search from the start on): a run saves one where
+    /// the first query ends at the start of its `-query_loc`, or one letter before it, and the range
+    /// that its other queries were searched in is then not in the file.
     fn query_range(
         &self,
         given: Option<&std::ffi::OsStr>,
@@ -1119,27 +1121,21 @@ impl Start {
         if given.is_some() {
             return Ok(None);
         }
-        let range = SequenceRange {
-            from: range.from as usize,
-            to: range.to_open.wrapping_sub(1) as usize,
-        };
-        let from = if range.from == SequenceRange::EMPTY_FROM {
+        let start = if range.from == SeqRange::EMPTY.from {
             0
         } else {
             range.from
         };
-        let to = if range.to == SequenceRange::EMPTY_TO {
-            0
-        } else {
-            range.to
-        };
-        if to > 0 && to < from {
+        if range.to_open.saturating_sub(start) < 2 {
             return Err(unported(
-                "a search strategy whose query range ends before its start",
+                "a search strategy whose saved query range has fewer than two letters",
                 program,
             ));
         }
-        Ok(Some(range))
+        Ok(Some(SequenceRange {
+            from: range.from as usize,
+            to: (range.to_open - 1) as usize,
+        }))
     }
 
     /// LOSAT's refusal of a setter that the program does not take from a strategy, the option

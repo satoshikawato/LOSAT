@@ -603,6 +603,11 @@ input[type='radio'] {
   margin: 8px 0;
 }
 
+/* What index.html says to a visitor without JavaScript: lines of a readable length. */
+.page-part.intro {
+  max-width: 46rem;
+}
+
 /* Not flush with the window's edge when it is scrolled into view. */
 .self-test-controls {
   scroll-margin-bottom: 10px;
@@ -1759,6 +1764,11 @@ details > summary {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 8px;
+}
+
+/* "Load settings…" while it reads (FileWait). */
+.parameters-body > .format-progress {
+  margin: 6px 0 0;
 }
 
 /* What "Load settings…" and "Edit Search" say (SettingsMessage). */

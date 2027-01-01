@@ -24,31 +24,23 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-mod temp_support;
-use temp_support::SYSTEM_WIDE_REGISTRY;
+use crate::support::temp::SYSTEM_WIDE_REGISTRY;
+use crate::support::{clean, fixture, scratch, TempPath};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rpsbproc")
+    fixture("rpsbproc")
 }
 
 /// A directory of its own for one test (the tests of a binary run in parallel) holding a copy
 /// of the fixture's `arch/` and `data/` and of the files of `root/` (a copy, not a link:
 /// Windows; a gzip-compressed archive `arch/<name>.asn.gz` or `arch/<name>.xml.gz` unpacked to
 /// `arch/<name>.asn` or `arch/<name>.xml`), removed at the end.
-struct RunDir(PathBuf);
+struct RunDir(TempPath);
 
 impl RunDir {
     fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_rpsbproc_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
+        let dir = scratch(&format!("losat_rpsbproc_{stem}"));
         for (from, to) in [
             ("arch", "arch"),
             ("arch/bad", "arch/bad"),
@@ -87,12 +79,6 @@ fn copy_files(from: &Path, to: &Path) {
                 fs::copy(entry.path(), to.join(&name)).unwrap();
             }
         }
-    }
-}
-
-impl Drop for RunDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -148,13 +134,10 @@ fn command(dir: &Path) -> Command {
 /// `<binary> rpsbproc` in `dir`, without LOSAT or NCBI variables and registry files.
 fn command_of(binary: &Path, dir: &Path) -> Command {
     let mut command = Command::new(binary);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") {
-            command.env_remove(&name);
-        }
-    }
+    clean(&mut command);
     command
+        // Runs with closed and full standard streams: no log of a diagnostic build either.
+        .env_remove("LOSAT_BLASTX_WORKER_LOG")
         .env("NCBI_CONFIG_PATH", dir)
         .current_dir(dir)
         .arg("rpsbproc");

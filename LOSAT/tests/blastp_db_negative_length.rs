@@ -13,23 +13,9 @@
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::TempPath;
-
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `psiblast_phi_long.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+use crate::support::{argument, losat, makeblastdb, scratch, LosatCommand, TempPath};
 
 /// xorshift64*: the inputs' residues, the same on every host.
 struct Prng(u64);
@@ -106,28 +92,15 @@ fn number(bytes: &[u8], at: usize) -> usize {
 }
 
 /// The database of `write_inputs` in a new directory, with the negative length.
-fn stopped_database(label: &str) -> (TempPath, PathBuf) {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-blastp-db-negative-{label}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let guard = TempPath::new(&dir);
+fn stopped_database(label: &str) -> TempPath {
+    let dir = scratch(&format!("losat-blastp-db-negative-{label}"));
     write_inputs(&dir);
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(dir.join("pn.faa"))
-        .args(["-dbtype", "prot", "-parse_seqids", "-mask_data"])
-        .arg(dir.join("pn_masks.asnt"))
-        .arg("-out")
-        .arg(dir.join("pn"))
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
+    let masks = argument(&dir.join("pn_masks.asnt"));
+    makeblastdb(
+        &dir.join("pn.faa"),
+        "prot",
+        &dir.join("pn"),
+        &["-parse_seqids", "-mask_data", &masks],
     );
     // The offsets of the sequences end the index of a protein volume.
     let pin = dir.join("pn.pin");
@@ -135,7 +108,7 @@ fn stopped_database(label: &str) -> (TempPath, PathBuf) {
     let start = index.len() - 4 * (SEQUENCES + 1) + 4 * STOP;
     index.copy_within(start..start + 4, start + 4);
     std::fs::write(&pin, &index).unwrap();
-    (guard, dir)
+    dir
 }
 
 /// The tabular columns.
@@ -154,22 +127,15 @@ fn search(
     if rounds {
         command.env("LOSAT_X_BPDBKEEP", "0");
     }
-    let output = command
+    let run = command
         .arg(program)
-        .arg("-query")
-        .arg(dir.join("pnq.faa"))
-        .arg("-db")
-        .arg(dir.join("pn"))
+        .query(dir.join("pnq.faa"))
+        .db(dir.join("pn"))
         .args(["-evalue", "1e-10", "-outfmt", OUTFMT])
-        .args(["-num_threads", threads])
+        .threads(threads)
         .args(args)
-        .output()
-        .expect("run losat");
-    (
-        output.status.success(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+        .run();
+    (run.code == Some(0), run.text(), run.stderr)
 }
 
 /// Whether a search with four threads runs with more than one: the scan of a database ends at a
@@ -195,7 +161,7 @@ fn assert_rows(dir: &Path, program: &str, args: &[&str], rows: &str) {
 
 #[test]
 fn nothing_of_the_masks_after_a_negative_length_reaches_a_multithreaded_blastp() {
-    let (_guard, dir) = stopped_database("masks");
+    let dir = stopped_database("masks");
     // Masks whose count of ranges passes the end of their data (the masks of both byte orders, and
     // the third number of a sequence's data).
     let offsets = std::fs::read(dir.join("pn.paa")).unwrap();
@@ -229,7 +195,7 @@ fn nothing_of_the_masks_after_a_negative_length_reaches_a_multithreaded_blastp()
 
 #[test]
 fn the_pattern_hits_after_a_negative_length_do_not_change_the_evalues_of_phi_blast() {
-    let (_guard, dir) = stopped_database("pattern");
+    let dir = stopped_database("pattern");
     let pattern = dir.join("pn.pat");
     let args = ["-phi_pattern", pattern.to_str().unwrap()];
     let rows = "pnq\tp4\t300\t258\t42\t1\t300\t41\t340\t2.19e-166\t1443\n\

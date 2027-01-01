@@ -1148,7 +1148,8 @@ impl SubjectPasses<'_> {
                             .collect()
                     },
                     // EXPERIMENT (LOSAT_X_BNTBRANGE): what the alignment of each kept HSP can
-                    // read, for the second trace of a sequence whose first one met a fence.
+                    // read: what the buffer of a sequence decoded in ranges holds, and the ranges of
+                    // the second trace of one whose first trace met a fence.
                     &|kept: &Vec<PrelimHit>, length: usize| {
                         let contexts = self.trace_batch.query_contexts;
                         kept.iter()

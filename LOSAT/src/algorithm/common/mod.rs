@@ -5,6 +5,7 @@
 //! - Diagnostic counters for tracking pipeline statistics
 //! - The search of an NCBI BLAST database (`-db`): opening, reader errors, stored titles
 //! - The `-db` database that the searches of a run share (`held_database`)
+//! - The names of the database that a search opens, without a search (`database_names`)
 //! - The subjects of the tabular reports with a field list (`report::tabular`)
 //! - A `-db` search's database read where it is searched (`x_db_stream`)
 //! - Mask helpers (`masks`)
@@ -18,6 +19,7 @@
 //!   (`x_key_walk`)
 
 pub(crate) mod database;
+pub(crate) mod database_names;
 pub(crate) mod db_mask_search;
 pub(crate) mod diag_entry;
 pub mod diagnostics;

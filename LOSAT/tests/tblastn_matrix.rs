@@ -6,10 +6,7 @@
 //! `tests/fixtures/tblastn_matrix` (`<case>.out`, `<case>.err`: `tblastn ARGS -num_threads 1`, run
 //! from LOSAT/ with `BLASTMAT` set).
 
-use std::path::Path;
-use std::process::{Command, Output};
-
-mod temp_support;
+use crate::support::{crate_dir, losat, temp::expected_losat_bytes, LosatCommand};
 
 const SUBJECT: [&str; 2] = ["-subject", "tests/db_search/tn_amb_s.fna"];
 const DB: [&str; 2] = ["-db", "tests/db_search/xslice"];
@@ -23,11 +20,9 @@ const REFUSALS: [(&str, &str); 2] = [
 ];
 
 fn fixture(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tblastn_matrix")
-        .join(name);
+    let path = crate::support::fixture("tblastn_matrix").join(name);
     let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    String::from_utf8(temp_support::expected_losat_bytes(bytes)).unwrap()
+    String::from_utf8(expected_losat_bytes(bytes)).unwrap()
 }
 
 /// LOSAT's search of the queries `query` (`<query>.faa` of the fixtures) with `-matrix matrix`: its
@@ -39,25 +34,12 @@ fn run(
     threads: &str,
     batch_size: Option<&str>,
 ) -> (Option<i32>, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI") {
-            command.env_remove(&name);
-        }
-    }
-    for name in ["BATCH_SIZE", "CHUNK_SIZE", "BLASTDB"] {
-        command.env_remove(name);
-    }
+    let mut command = losat();
     if let Some(size) = batch_size {
         command.env("BATCH_SIZE", size);
     }
-    let Output {
-        status,
-        stdout,
-        stderr,
-    } = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+    let run = command
+        .current_dir(crate_dir())
         .env("BLASTMAT", "tests/fixtures/unlisted_matrix")
         .arg("tblastn")
         .args([
@@ -67,13 +49,8 @@ fn run(
         .args(["-ungapped", "-comp_based_stats", "0", "-matrix", matrix])
         .args(["-num_threads", threads])
         .args(args)
-        .output()
-        .expect("run LOSAT");
-    (
-        status.code(),
-        String::from_utf8(stdout).unwrap(),
-        String::from_utf8(stderr).unwrap(),
-    )
+        .run();
+    (run.code, String::from_utf8(run.stdout).unwrap(), run.stderr)
 }
 
 /// LOSAT writes NCBI's bytes of `<matrix>.<case>` and exits with `status`, at 1 and 4 threads.
@@ -202,15 +179,13 @@ fn the_compressed_lookup_table_is_refused_without_a_valid_context() {
 #[test]
 fn a_name_that_is_not_utf8_is_printed_as_typed() {
     use std::os::unix::ffi::OsStrExt;
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+    let output = losat()
+        .current_dir(crate_dir())
         .args(["tblastn", "-query", "tests/fixtures/tblastn_matrix/x.faa"])
         .args(SUBJECT)
         .args(["-ungapped", "-comp_based_stats", "0", "-matrix"])
         .arg(std::ffi::OsStr::from_bytes(b"IDENTITY\xff"))
-        .output()
-        .expect("run LOSAT");
-    assert_eq!(output.status.code(), Some(0));
+        .ok();
     let line = b"\nMatrix: IDENTITY\xff\n";
     let report = output.stdout.as_slice();
     assert!(

@@ -587,7 +587,15 @@ fn an_extension_that_a_fence_stops_is_counted() {
         };
         let before = x_fence::x_fence_count();
         let deleted = reevaluate_hsp_with_ambiguities_gapped(
-            &mut hit, context, &subject, 1, -2, 0, 0, cutoff, &matrix,
+            &mut hit,
+            context,
+            (&subject, 0),
+            1,
+            -2,
+            0,
+            0,
+            cutoff,
+            &matrix,
         );
         assert_eq!(x_fence::x_fence_count() - before, fences, "case {case}");
         assert_eq!(deleted, want.is_none(), "case {case}");

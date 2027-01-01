@@ -11,11 +11,10 @@
 //! `seqid0_loaders_env_empty` rows of `tests/fasta_input_fixtures.py`. NCBI is never run here with
 //! such a line and its data loaders on.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-mod temp_support;
-use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::temp::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::{losat, scratch, TempPath};
 
 const N1: &str = "ATGCTGTGTCGCATATTTAAGGACCACTTGCATCAGGAGTGGCGCGCACCCAATATAATT";
 const N2: &str = "CTGCGGTGCCACGACGTCCTCCCCTCACGGCGTTGTGCCAACGACTCGGACATGTGGACA";
@@ -32,13 +31,8 @@ const PROGRAMS: [(&str, bool, bool); 5] = [
 ];
 
 /// A temporary directory of this test.
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-seq-id-first-line-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir(tag: &str) -> TempPath {
+    scratch(&format!("losat-seq-id-first-line-{tag}"))
 }
 
 /// Two records of the role (`q` or `s`), after the line `first` (none when empty).
@@ -65,17 +59,7 @@ fn run(
 ) -> (i32, Vec<u8>, String) {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy();
-        if (name.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || name.starts_with("NCBI")
-            || name.starts_with("BLAST")
-            || name == "BATCH_SIZE"
-        {
-            command.env_remove(&*name);
-        }
-    }
+    let mut command = losat();
     empty_home(&mut command, &home);
     let output = command
         .current_dir(dir)
@@ -167,7 +151,6 @@ fn the_five_programs_refuse_a_seq_id_first_line_with_one_text() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_scope_src.cpp:76-92
@@ -257,7 +240,6 @@ fn with_the_data_loaders_off_the_line_is_read_as_ncbi_reads_it() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // Only the input's first line is tried (a record ends before the next `>` line): a blank line or
@@ -305,7 +287,6 @@ fn only_a_first_line_that_ncbi_takes_as_a_seq_id_is_refused() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
@@ -336,5 +317,4 @@ fn the_settings_are_read_before_the_options_and_the_files() {
         }
     }
     assert!(texts.iter().all(|text| *text == texts[0]), "{texts:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

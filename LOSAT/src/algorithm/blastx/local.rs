@@ -573,7 +573,6 @@ fn reader_batches(
         hold_skipped: false,
         batch_size,
         count,
-        blank_batch: true,
     });
     for record in query_records {
         let query = from_shared_ref(record, lowercase)?;
@@ -1786,11 +1785,9 @@ fn search_database(
         .ok_or_else(app::missing_subject_error)?;
     // The handler of the database arguments reads the list before the other handlers
     // (`native::run_inner`).
-    let list = args.db_filter.resolve(
-        settings,
-        args.app_name(),
-        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
-    )?;
+    let list = held.list(Some(&name), &mut *outputs.diagnostics, archive, |writes| {
+        args.db_filter.resolve(settings, args.app_name(), writes)
+    })?;
     // `-out` (`run_to_file`) is made where the command line opens it (`native::run`).
     outputs.open_out()?;
     check_filtering(args)?;

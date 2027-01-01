@@ -18,6 +18,35 @@ fn prelim(q: (i32, i32), s: (usize, usize), seed: (i32, usize)) -> PrelimHit {
     }
 }
 
+/// The span from `adjust_subject_range` itself, called for the seed and both ends of the HSP.
+fn span_of_the_kept_ranges(hit: &PrelimHit, query_len: i32, length: usize) -> (usize, usize) {
+    let bound = length as i64;
+    let (mut from, mut to) = (hit.prelim_ss as i64, hit.prelim_se as i64);
+    let mut points = vec![
+        (hit.prelim_ss, hit.prelim_qs),
+        (hit.prelim_se, hit.prelim_qe),
+    ];
+    if (hit.seed_ss, hit.seed_qs) != (0, 0) {
+        points.push((hit.seed_ss, hit.seed_qs));
+        (from, to) = (
+            from.min(hit.seed_ss as i64 - 12),
+            to.max(hit.seed_ss as i64 + 13),
+        );
+    }
+    for (s, q) in points {
+        let (mut s_adjusted, mut kept) = (s as i32, length as i32);
+        let shift = adjust_subject_range(&mut s_adjusted, &mut kept, q, query_len);
+        for place in [
+            s as i64,
+            i64::from(shift),
+            i64::from(shift) + i64::from(kept),
+        ] {
+            (from, to) = (from.min(place), to.max(place));
+        }
+    }
+    (from.clamp(0, bound) as usize, to.clamp(0, bound) as usize)
+}
+
 // No NCBI counterpart (EXPERIMENT LOSAT_X_BNTBRANGE): `x_trace_read_span` holds the preliminary
 // HSP, the letters around its seed, and for every start that `prepare_traceback` can give the
 // start and the range that `adjust_subject_range` keeps for it (the aligners read between them),
@@ -55,6 +84,12 @@ fn the_read_span_holds_the_range_of_every_start_of_the_traceback() {
         let query_len = query_len as i32;
         let (from, to) = x_trace_read_span(&hit, query_len, length);
         assert!(from <= to && to <= length, "case {case}");
+        let kept = span_of_the_kept_ranges(&hit, query_len, length);
+        assert_eq!(
+            (from, to),
+            kept,
+            "case {case}: length {length}, query {query_len}"
+        );
         if length < 90_000 {
             assert_eq!((from, to), (0, length), "case {case}");
         } else if (from, to) != (0, length) {

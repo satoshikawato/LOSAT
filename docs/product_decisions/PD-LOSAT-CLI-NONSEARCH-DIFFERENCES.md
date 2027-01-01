@@ -430,10 +430,11 @@ BLAST+.
    too, stops LOSAT before the search, with
    `Error: -query: 'x.fa.gz' is named .gz but is not gzip data (...); LOSAT reads a file named
    .gz through gzip` (`.bz2` / bzip2, `.zst` / zstd alike; exit code 1; outfmt 11 writes the
-   error archive it writes for a file that does not open); a `.bz2` or `.zst` file whose first
-   stream or frame is cut short is read up to the bytes that makeblastdb reads of it, a later
-   one, of which makeblastdb reads nothing, by the same rule (`PD-LOSAT-DATABASE-SEARCH`,
-   `-input_type`; `PD-LOSAT-NCBI-DEFECTS`, exception 7). A plain file, or a compressed file
+   error archive it writes for a file that does not open); so does a `.bz2` or `.zst` file cut
+   short, wherever it is cut inside a stream or frame, with
+   `Error: -query: 'x.fa.zst' is named .zst but ends too early: its zstd data is cut short; get
+   the file again, or compress it again`
+   (`PD-LOSAT-NCBI-DEFECTS #2595`). A plain file, or a compressed file
    read through `-query -`, is unchanged, so no search result that NCBI can produce differs.
    The decoders are pure Rust (flate2's zlib-rs, a port of zlib's inflate, bzip2's
    libbz2-rs-sys, ruzstd). Tests:
@@ -879,7 +880,8 @@ BLAST+.
    pylosat), the Web engine and the other programs draw no bar: only the command line's
    `blastn::run` sets `BlastnArgs::progress_bar` (`LOSAT/src/algorithm/blastn/args.rs:798`,
    `blast_engine/run.rs:8018`); the library and the Web engine search through `run_local` and
-   `run_local_database`, which leave it off, and ABI v1 sets it off (`LOSAT/src/web_api.rs:364`).
+   `run_local_database`, which leave it off, and ABI v1 starts from the command line's defaults,
+   where it is off.
    The bar is made by `batch_progress_bar` (`blast_engine/subject_env.rs:49-57`: the standard error
    as its target, `ProgressFinish::AndClear` as its end, which also clears a bar dropped
    unfinished), moves on by one for each subject traced
@@ -1252,8 +1254,8 @@ BLAST+.
   does and prints NCBI's XML without the arguments refused by name (`ncbiapp.cpp:685-690`,
   `ncbiargs.cpp:3870-3950`), and the library API and the Web engine refuse it, in every program
   (line RG item E2x). The library API
-  answers `-help-full` as `-help` (the help text in its error), and the Web app and ABI v1's BLASTX
-  and TBLASTN refuse it with their other help words. Since version 1.19 the full versions are no
+  answers `-help-full` as `-help` (the help text in its error), and the Web app and ABI v1's
+  TBLASTN refuse it with their other help words. Since version 1.19 the full versions are no
   longer refused: every program prints `-version-full`, `-version-full-xml` and
   `-version-full-json` where NCBI's application reads them (`ncbiapp.cpp:980-997`, before `--`, in
   an option's value too, before the configuration and the arguments), in NCBI's forms

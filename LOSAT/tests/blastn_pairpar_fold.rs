@@ -18,25 +18,7 @@
 //! use the diagonal hash, and the one subject (LC738868) is searched by the owner of the pool,
 //! which the strips paths need.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-/// The switches that joined the default set on 2026-10-17 (perf/perfmb-default-bundle), and
-/// LOSAT_X_MBLUTONCE on 2026-10-18 (perf/bn-memory-rules), each `0`, the default before, unless the
-/// search sets it: every search here runs as it was written, with the switches off that it does not
-/// name (the default runs in `default_bundle.rs`).
-const PREVIOUS_DEFAULT: &[(&str, &str)] = &[
-    ("LOSAT_X_BPDBCUT", "0"),
-    ("LOSAT_X_BPLKPAHEAD", "0"),
-    ("LOSAT_X_BPREDOLPT", "0"),
-    ("LOSAT_X_BPREDOPAR", "0"),
-    ("LOSAT_X_DIAGLV", "0"),
-    ("LOSAT_X_MBLUTONCE", "0"),
-    ("LOSAT_X_PAIRPARDISC", "0"),
-    ("LOSAT_X_PAIRPARFOLD", "0"),
-    ("LOSAT_X_QPREPPAR", "0"),
-    ("LOSAT_X_RPTSTREAM", "0"),
-];
+use crate::support::{fasta, losat, LosatCommand, PREVIOUS_DEFAULT};
 
 const SWITCH: (&str, &str) = ("LOSAT_X_PAIRPARFOLD", "1");
 /// LOSAT_X_PAIRPARHOME (strict set, on unless `0`): the partitions' home participants; `0` the
@@ -45,74 +27,22 @@ const HOME_OFF: (&str, &str) = ("LOSAT_X_PAIRPARHOME", "0");
 const PAIRPARDISC: (&str, &str) = ("LOSAT_X_PAIRPARDISC", "1");
 const DIAGLV: (&str, &str) = ("LOSAT_X_DIAGLV", "1");
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// A directory of this test process for one test (`losat-pairparfold-<test>-<pid>`), removed
-/// when the test ends; a failing test keeps it for its files.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(test: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("losat-pairparfold-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("make the test directory");
-        TestDir(dir)
-    }
-}
-
-impl std::ops::Deref for TestDir {
-    type Target = Path;
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-}
-
 /// One search of LC738874 (query) against LC738868 (subject), `-outfmt 6` on standard output,
-/// with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays (or is set to a file of `dir`): a binary built with the
-/// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name
-/// as soon as a search has more than one thread, and it selects nothing. Returns the report and
+/// with the given variables. `LOSAT_X_MBLUTONCE` joined the default set on 2026-10-18
+/// (perf/bn-memory-rules): it is `0`, as before, with `PREVIOUS_DEFAULT`. Returns the report and
 /// the standard error.
-fn blastn(dir: &Path, task: &str, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os("LOSAT_BLASTX_WORKER_LOG").is_none() {
-        command.env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
-    }
-    let output = command
+fn blastn(task: &str, threads: u32, switches: &[(&str, &str)]) -> (Vec<u8>, String) {
+    let previous = [PREVIOUS_DEFAULT, &[("LOSAT_X_MBLUTONCE", "0")]].concat();
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(fasta("LC738874.fasta"))
-        .arg("-subject")
-        .arg(fasta("LC738868.fasta"))
+        .query(fasta("LC738874.fasta"))
+        .subject(fasta("LC738868.fasta"))
         .args(["-task", task, "-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
-        .envs(PREVIOUS_DEFAULT.iter().copied())
-        .envs(switches.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{task} {switches:?} threads {threads}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .threads(threads)
+        .vars(&previous)
+        .vars(switches)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The `chunks=`, `merges=` and `partitions=` fields of a strips stage's `[TIMING]` line (the
@@ -137,13 +67,13 @@ fn stage_fields(stderr: &str, prefix: &str, at: &str) -> (u64, u64, u64) {
 /// (`stage`, the line's prefix) says that it folded chunks in partitions, one per thread: the same
 /// bytes every time, nothing on standard error without `LOSAT_TIMING`. `extra` goes to every run
 /// but the first.
-fn check(dir: &Path, task: &str, extra: &[(&str, &str)], stage: Option<&str>) {
-    let (expected, expected_stderr) = blastn(dir, task, 1, &[]);
+fn check(task: &str, extra: &[(&str, &str)], stage: Option<&str>) {
+    let (expected, expected_stderr) = blastn(task, 1, &[]);
     assert!(!expected.is_empty(), "{task}: no hits");
     assert_eq!(expected_stderr, "", "{task}");
     for threads in [2u32, 4, 8] {
         let at = format!("{task} {extra:?} threads {threads}");
-        let (report, stderr) = blastn(dir, task, threads, extra);
+        let (report, stderr) = blastn(task, threads, extra);
         assert!(
             report == expected,
             "{at}: the report differs without the switch"
@@ -156,7 +86,7 @@ fn check(dir: &Path, task: &str, extra: &[(&str, &str)], stage: Option<&str>) {
         ] {
             let mut on = extra.to_vec();
             on.extend_from_slice(more);
-            let (report, stderr) = blastn(dir, task, threads, &on);
+            let (report, stderr) = blastn(task, threads, &on);
             assert!(report == expected, "{at}: the report differs with {more:?}");
             assert_eq!(stderr, "", "{at} {more:?}");
         }
@@ -165,7 +95,7 @@ fn check(dir: &Path, task: &str, extra: &[(&str, &str)], stage: Option<&str>) {
         };
         let mut on = extra.to_vec();
         on.extend_from_slice(&[SWITCH, ("LOSAT_TIMING", "1")]);
-        let (report, stderr) = blastn(dir, task, threads, &on);
+        let (report, stderr) = blastn(task, threads, &on);
         assert!(
             report == expected,
             "{at}: the report differs with LOSAT_TIMING"
@@ -182,21 +112,17 @@ fn check(dir: &Path, task: &str, extra: &[(&str, &str)], stage: Option<&str>) {
 
 #[test]
 fn megablast_gives_the_same_report_with_the_partitioned_fold() {
-    let dir = TestDir::new("megablast");
-    check(&dir, "megablast", &[], None);
+    check("megablast", &[], None);
 }
 
 #[test]
 fn blastn_gives_the_same_report_with_the_partitioned_fold() {
-    let dir = TestDir::new("blastn");
-    check(&dir, "blastn", &[], None);
+    check("blastn", &[], None);
 }
 
 #[test]
 fn dc_megablast_gives_the_same_report_with_the_partitioned_fold() {
-    let dir = TestDir::new("dc");
     check(
-        &dir,
         "dc-megablast",
         &[PAIRPARDISC],
         Some("[TIMING] x_pairpardisc_seed:"),
@@ -206,9 +132,8 @@ fn dc_megablast_gives_the_same_report_with_the_partitioned_fold() {
 // Without `LOSAT_X_PAIRPARDISC` dc-megablast has no strips path, so the switch changes nothing.
 #[test]
 fn dc_megablast_without_its_strips_path_is_not_taken() {
-    let dir = TestDir::new("dcoff");
-    let (expected, _) = blastn(&dir, "dc-megablast", 1, &[]);
-    let (report, stderr) = blastn(&dir, "dc-megablast", 4, &[SWITCH]);
+    let (expected, _) = blastn("dc-megablast", 1, &[]);
+    let (report, stderr) = blastn("dc-megablast", 4, &[SWITCH]);
     assert!(report == expected, "the report differs");
     assert_eq!(stderr, "");
 }
@@ -220,7 +145,6 @@ fn dc_megablast_without_its_strips_path_is_not_taken() {
 // and counts only; no duration is compared.)
 #[test]
 fn timing_lines_have_the_fold_fields_only_with_the_switch() {
-    let dir = TestDir::new("timing");
     let timing = ("LOSAT_TIMING", "1");
     for (task, extra, prefix) in [
         ("megablast", &[][..], "[TIMING] x_pairpar_seed:"),
@@ -240,7 +164,7 @@ fn timing_lines_have_the_fold_fields_only_with_the_switch() {
                 switches.push(HOME_OFF);
             }
             let at = format!("{task} switch {on} home {home}");
-            let (_, stderr) = blastn(&dir, task, 4, &switches);
+            let (_, stderr) = blastn(task, 4, &switches);
             let line = stderr
                 .lines()
                 .find(|line| line.starts_with(prefix))

@@ -12,7 +12,7 @@ Refusal reason codes used across this page:
 - `[pending]` — Not implemented yet.
 - `[scope]` — Not part of v0.3.0.
 
-A refusal found at setup comes before the first output byte; one found later comes after what NCBI writes up to that point (with LOSAT's version line), such as completed earlier reports. With `-outfmt` `0` to `4`, every program writes the report header (program/version line, references, database lines) before reading the first query batch (with `-in_pssm`, after reading the PSSM), so refusals found in a query batch, search, or report follow that header. Refusals of `-in_pssm` values read only after the search strategy request follow what NCBI writes before that stage ([Rare and pathological inputs](refusals-edge-cases.md#psiblast)).
+A refusal comes before the first output byte unless noted; in `blastn`, `blastx` and `rpstblastn` with `-outfmt 5` or `13` to `16`, one found in a later query batch comes after the reports of the earlier query batches. With `-outfmt` `0` to `4`, every program writes the report header (program/version line, references, database lines) before reading the first query batch (with `-in_pssm`, after reading the PSSM), so refusals found in a query batch, search, or report follow that header. Refusals of `-in_pssm` values read only after the search strategy request follow what NCBI writes before that stage ([Rare and pathological inputs](refusals-edge-cases.md#psiblast)). Where noted, LOSAT writes NCBI's pre-failure output (with LOSAT's version line) before stopping.
 
 ## What you see
 

@@ -137,6 +137,12 @@ export default tseslint.config(
           selector: "CallExpression[callee.object.property.name='keyboard'][callee.property.name='press'] > Literal[value=/^(Shift\\+)?Tab$/]",
           message: 'Move with tabForward or tabBack (tests/e2e/support/keyboard.ts): Tab alone passes buttons by in WebKit on macOS.',
         },
+        {
+          // WebKit now and then never ends a page's first navigation (navigate.ts says how often): engine-download.spec.ts
+          // called page.goto itself, and a CI run failed on it (run 52992486186, 2026-12-31).
+          selector: 'CallExpression[callee.property.name=/^(goto|reload)$/]',
+          message: 'Open a page with navigate or reload (tests/e2e/support/navigate.ts): WebKit now and then never ends a navigation, and they make it once more.',
+        },
       ],
     },
   },

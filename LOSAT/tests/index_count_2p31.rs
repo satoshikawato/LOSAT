@@ -10,11 +10,9 @@
 
 #![cfg(target_os = "linux")]
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::{losat_in, Run, TempPath};
 
 const PROT: &str = ">ref|NP_000001.1| a\n\
                     MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ\n\
@@ -32,36 +30,11 @@ const COUNTS: [(u32, &str, &str); 2] = [
     (u32::MAX, "-1", "-1"),
 ];
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("index-count-2p31-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+/// A new directory for one database and the files made from it (`o/`).
+fn scratch(name: &str) -> TempPath {
+    let dir = crate::support::scratch(&format!("index-count-2p31-{name}"));
     std::fs::create_dir_all(dir.join("o")).unwrap();
     dir
-}
-
-fn losat(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
-    command.env("NCBI_CONFIG_PATH", dir);
-    empty_home(&mut command, dir);
-    command
-        .env("TZ", "UTC")
-        .env("LC_ALL", "C")
-        .env("BLAST_USAGE_REPORT", "false")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// The database `db/db` of `fasta` (version 4) in `dir`, its index file's count of sequences
@@ -93,8 +66,8 @@ fn counted_db_with(dir: &Path, protein: bool, count: u32, options: &[&str]) {
         "4",
     ];
     args.extend(options);
-    let built = losat(dir, &args);
-    assert!(built.status.success(), "{}", text(&built.stderr));
+    let built = losat_in(dir, &args);
+    assert_eq!(built.code, Some(0), "{}", built.stderr);
     let index = dir.join(format!("db/db.{ext}"));
     let mut bytes = std::fs::read(&index).unwrap();
     let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
@@ -106,13 +79,13 @@ fn counted_db_with(dir: &Path, protein: bool, count: u32, options: &[&str]) {
     std::fs::write(&index, bytes).unwrap();
 }
 
-fn assert_run(output: &Output, code: i32, what: &str) {
+fn assert_run(output: &Run, code: i32, what: &str) {
     assert_eq!(
-        output.status.code(),
+        output.code,
         Some(code),
         "{what}: stdout {:?} stderr {:?}",
-        text(&output.stdout),
-        text(&output.stderr)
+        output.text(),
+        output.stderr
     );
 }
 
@@ -132,19 +105,15 @@ fn a_count_of_2_31_or_more_is_ncbis_negative_count_in_the_database_readers() {
             };
             let case = format!("{dbtype} {count}");
 
-            let info = losat(
+            let info = losat_in(
                 &dir,
                 &["blastdbcmd", "-db", "db/db", "-dbtype", dbtype, "-info"],
             );
             assert_run(&info, 0, &case);
             let line = format!("\n\t{commas} sequences; {total} total {unit}\n");
-            assert!(
-                text(&info.stdout).contains(&line),
-                "{case}: {:?}",
-                text(&info.stdout)
-            );
+            assert!(info.text().contains(&line), "{case}: {:?}", info.text());
 
-            let entry = losat(
+            let entry = losat_in(
                 &dir,
                 &[
                     "blastdbcmd",
@@ -159,18 +128,14 @@ fn a_count_of_2_31_or_more_is_ncbis_negative_count_in_the_database_readers() {
             assert_run(&entry, 0, &case);
             assert_eq!((entry.stdout.len(), entry.stderr.len()), (0, 0), "{case}");
 
-            let list = losat(
+            let list = losat_in(
                 &dir,
                 &["blastdbcmd", "-list", "db", "-list_outfmt", "%f %p %t"],
             );
             assert_run(&list, 0, &case);
-            assert_eq!(
-                text(&list.stdout),
-                format!("db/db {kind} {title}\n"),
-                "{case}"
-            );
+            assert_eq!(list.text(), format!("db/db {kind} {title}\n"), "{case}");
 
-            let alias = losat(
+            let alias = losat_in(
                 &dir,
                 &[
                     "blastdb_aliastool",
@@ -189,7 +154,7 @@ fn a_count_of_2_31_or_more_is_ncbis_negative_count_in_the_database_readers() {
                 "Created {} BLAST (alias) database o/al with {plain} sequences\n",
                 kind.to_lowercase()
             );
-            assert_eq!(text(&alias.stderr), created, "{case}");
+            assert_eq!(alias.stderr, created, "{case}");
             let pal =
                 std::fs::read_to_string(dir.join(format!("o/al.{}al", &dbtype[..1]))).unwrap();
             assert!(
@@ -197,7 +162,7 @@ fn a_count_of_2_31_or_more_is_ncbis_negative_count_in_the_database_readers() {
                 "{case}: {pal}"
             );
 
-            let copy = losat(
+            let copy = losat_in(
                 &dir,
                 &[
                     "makeblastdb",
@@ -213,18 +178,17 @@ fn a_count_of_2_31_or_more_is_ncbis_negative_count_in_the_database_readers() {
             );
             assert_run(&copy, 0, &case);
             assert!(
-                text(&copy.stdout).contains("\nNo volumes were created.\n"),
+                copy.text().contains("\nNo volumes were created.\n"),
                 "{case}: {:?}",
-                text(&copy.stdout)
+                copy.text()
             );
 
-            let mask = losat(
+            let mask = losat_in(
                 &dir,
                 &[masker, "-in", "db/db", "-infmt", "blastdb", "-out", "o/m"],
             );
             assert_run(&mask, 0, &case);
             assert_eq!(std::fs::read(dir.join("o/m")).unwrap(), b"", "{case}");
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }
@@ -248,8 +212,8 @@ fn a_count_of_2_31_or_more_is_ncbis_negative_count_in_the_searches() {
             let dir = scratch(&format!("{program}-{count}"));
             counted_db(&dir, protein, count);
             let case = format!("{program} {count}");
-            let run = losat(&dir, &[program, "-db", "db/db", "-query", query]);
-            let out = text(&run.stdout);
+            let run = losat_in(&dir, &[program, "-db", "db/db", "-query", query]);
+            let out = run.text();
             let letters = if protein { 109 } else { 144 };
             let head = format!("\n           {commas} sequences; {letters} total letters\n");
             assert!(out.contains(&head), "{case}: {out:?}");
@@ -265,13 +229,11 @@ fn a_count_of_2_31_or_more_is_ncbis_negative_count_in_the_searches() {
                 None => {
                     assert_run(&run, 3, &case);
                     assert_eq!(
-                        text(&run.stderr),
-                        "LOSAT engine error: The average subject length is too short\n",
+                        run.stderr, "LOSAT engine error: The average subject length is too short\n",
                         "{case}"
                     );
                 }
             }
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }
@@ -287,22 +249,21 @@ fn a_count_of_2_31_or_more_is_the_refused_endless_sample_of_blastdbcheck() {
             counted_db(&dir, protein, count);
             let dbtype = if protein { "prot" } else { "nucl" };
             let case = format!("{dbtype} {count}");
-            let run = losat(&dir, &["blastdbcheck", "-db", "db/db", "-dbtype", dbtype]);
-            let out = text(&run.stdout);
+            let run = losat_in(&dir, &["blastdbcheck", "-db", "db/db", "-dbtype", dbtype]);
+            let out = run.text();
             assert!(
                 out.contains("db/db / MetaData:   [ERROR] caught exception.\n"),
                 "{case}: {out:?}"
             );
             assert!(
-                text(&run.stderr).contains(
+                run.stderr.contains(
                     "a random sample of a database that includes none of its OIDs (NCBI draws \
                      OIDs without end)"
                 ),
                 "{case}: {:?}",
-                text(&run.stderr)
+                run.stderr
             );
-            assert_ne!(run.status.code(), Some(0), "{case}");
-            let _ = std::fs::remove_dir_all(&dir);
+            assert_ne!(run.code, Some(0), "{case}");
         }
     }
 }
@@ -326,7 +287,7 @@ fn a_count_2_30_above_the_built_one_or_2_30_minus_1_is_read_where_ncbi_reads_it(
         let built = scratch(&format!("count-2-30-built-{protein}"));
         counted_db_with(&built, protein, 2, &seqids);
         let entry = |dir: &Path, id: &str| {
-            losat(
+            losat_in(
                 dir,
                 &[
                     "blastdbcmd",
@@ -346,24 +307,20 @@ fn a_count_2_30_above_the_built_one_or_2_30_minus_1_is_read_where_ncbi_reads_it(
             let dir = scratch(&format!("count-2-30-{protein}-{count}"));
             counted_db_with(&dir, protein, count, &seqids);
             let case = format!("{dbtype} {count}");
-            let info = losat(
+            let info = losat_in(
                 &dir,
                 &["blastdbcmd", "-db", "db/db", "-dbtype", dbtype, "-info"],
             );
             assert_run(&info, 0, &case);
             let line = format!("\n\t{commas} sequences; {total} total {unit}\n");
-            assert!(
-                text(&info.stdout).contains(&line),
-                "{case}: {:?}",
-                text(&info.stdout)
-            );
+            assert!(info.text().contains(&line), "{case}: {:?}", info.text());
             if count == (1 << 30) + 2 {
                 for id in ids {
                     let (got, want) = (entry(&dir, id), entry(&built, id));
                     assert_run(&want, 0, &case);
                     assert_eq!(
-                        (got.status.code(), text(&got.stdout), text(&got.stderr)),
-                        (want.status.code(), text(&want.stdout), text(&want.stderr)),
+                        (got.code, got.text(), got.stderr),
+                        (want.code, want.text(), want.stderr),
                         "{case} {id}"
                     );
                 }
@@ -379,13 +336,11 @@ fn a_count_2_30_above_the_built_one_or_2_30_minus_1_is_read_where_ncbi_reads_it(
                     ""
                 };
                 assert_eq!(
-                    (text(&got.stdout).as_str(), text(&got.stderr).as_str()),
+                    (got.text().as_str(), got.stderr.as_str()),
                     (want, ""),
                     "{case}"
                 );
             }
-            let _ = std::fs::remove_dir_all(&dir);
         }
-        let _ = std::fs::remove_dir_all(&built);
     }
 }

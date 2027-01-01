@@ -5,6 +5,7 @@ use crate::core::composition_adjustment::adjust_scores::{
 use crate::core::composition_adjustment::redo_alignment::redo_calc_lambda;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::utils::matrix::{aa_char_to_ncbistdaa, ncbistdaa};
+use crate::utils::random_tests::Random;
 use crate::utils::seg::{SegMasker, SegParams};
 use std::fs;
 
@@ -193,198 +194,6 @@ fn test_blastp_traceback_builds_gap_script() {
     assert!(!result.edit_script.is_empty());
     assert!(result.score > 0);
     assert!(result.query_stop > result.query_start);
-}
-
-#[test]
-fn test_reevaluate_blastp_hit_keeps_best_subalignment() {
-    let query = [1u8, 2, 3, 4];
-    let subject = [1u8, 2, 21, 4];
-    let mut hit = Hit {
-        identity: 0.0,
-        length: 4,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 1,
-        q_end: 4,
-        s_start: 1,
-        s_end: 4,
-        e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 4,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 0,
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
-        // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: Some(vec![GapEditOp::Sub(4)]),
-        num_positives: 0,
-    };
-    let delete = reevaluate_blastp_hit_with_traceback(
-        &mut hit,
-        &query,
-        &query,
-        &subject,
-        ScoringMatrix::Blosum62,
-        11,
-        1,
-        1,
-    );
-    assert!(!delete);
-    assert!(hit.raw_score > 0);
-    assert!(hit.q_end >= hit.q_start);
-}
-
-#[test]
-fn test_reevaluate_blastp_hit_trims_partial_leading_sub_run() {
-    let matrix = ScoringMatrix::Blosum62;
-    let mismatch = (1u8..=u8::MAX)
-        .find(|&residue| protein_score(matrix, 1, residue) < 0)
-        .expect("negative mismatch for residue 1");
-    let match_score = protein_score(matrix, 1, 1);
-    let query = [1u8, 1, 1, 1];
-    let subject = [mismatch, 1, 1, 1];
-    let mut hit = Hit {
-        identity: 0.0,
-        length: 4,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 1,
-        q_end: 4,
-        s_start: 1,
-        s_end: 4,
-        e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 4,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 0,
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
-        // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: Some(vec![GapEditOp::Sub(4)]),
-        num_positives: 0,
-    };
-    let delete =
-        reevaluate_blastp_hit_with_traceback(&mut hit, &query, &query, &subject, matrix, 11, 1, 1);
-
-    assert!(!delete);
-    assert_eq!(hit.q_start, 2);
-    assert_eq!(hit.q_end, 4);
-    assert_eq!(hit.s_start, 2);
-    assert_eq!(hit.s_end, 4);
-    assert_eq!(hit.raw_score, match_score * 3);
-    assert_eq!(hit.gap_info, Some(vec![GapEditOp::Sub(3)]));
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:618-637
-#[test]
-fn test_reevaluate_blastp_hit_extends_left_over_exact_low_residue_match() {
-    let matrix = ScoringMatrix::Blosum62;
-    let mismatch = (1u8..=u8::MAX)
-        .find(|&residue| protein_score(matrix, 5, residue) < 0)
-        .expect("negative mismatch for residue 5");
-    let match_score = protein_score(matrix, 1, 1);
-    let query = [9u8, 9, 1, 1, 5];
-    let subject = [1u8, 1, mismatch];
-    let mut hit = Hit {
-        identity: 0.0,
-        length: 3,
-        mismatch: 0,
-        gapopen: 1,
-        q_start: 3,
-        q_end: 5,
-        s_start: 2,
-        s_end: 3,
-        e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: query.len(),
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 0,
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
-        // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: Some(vec![GapEditOp::Ins(1), GapEditOp::Sub(2)]),
-        num_positives: 0,
-    };
-
-    let delete =
-        reevaluate_blastp_hit_with_traceback(&mut hit, &query, &query, &subject, matrix, 11, 1, 1);
-
-    assert!(!delete);
-    assert_eq!(hit.q_start, 3);
-    assert_eq!(hit.q_end, 4);
-    assert_eq!(hit.s_start, 1);
-    assert_eq!(hit.s_end, 2);
-    assert_eq!(hit.raw_score, match_score);
-    assert_eq!(hit.gap_info, Some(vec![GapEditOp::Sub(2)]));
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:547-549
-#[test]
-fn test_reevaluate_blastp_hit_masks_query_residue_with_ncbi_k_residue_mask() {
-    use crate::utils::matrix::ncbistdaa;
-
-    let matrix = ScoringMatrix::Blosum62;
-    let query = [ncbistdaa::S];
-    let subject = [ncbistdaa::S];
-    let mut hit = Hit {
-        identity: 0.0,
-        length: 1,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 1,
-        q_end: 1,
-        s_start: 1,
-        s_end: 1,
-        e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 1,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 0,
-        // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-143
-        // BlastHSP stores query/subject BlastSeg offsets used by HSP comparators.
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: Some(vec![GapEditOp::Sub(1)]),
-        num_positives: 0,
-    };
-
-    let delete = reevaluate_blastp_hit_with_traceback(
-        &mut hit, &query, &query, &subject, matrix, 11, 1, -10,
-    );
-
-    assert!(!delete);
-    assert_eq!(
-        hit.raw_score,
-        protein_score(matrix, ncbistdaa::S & 0x0f, ncbistdaa::S)
-    );
-    assert_eq!(hit.num_ident, 1);
 }
 
 #[test]
@@ -915,13 +724,8 @@ fn test_traceback_contiguous_rows_reused_scratch_matches_fresh() {
 #[test]
 fn x_standard_tables_give_the_scalar_port_for_every_matrix() {
     use crate::utils::xdrop_simd::{xdrop_align, ColSeq, RowSeq};
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let mut below = move |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut below = move |n: u64| random.below(n);
     let mut scratch = GapAlignScratch::new();
     for matrix in ScoringMatrix::ALL {
         assert!(x_standard_tables(matrix).is_some(), "{matrix:?}");
@@ -1083,13 +887,8 @@ fn x_standard_tables_give_the_scalar_port_for_every_matrix() {
 fn x_drops_past_the_32_bit_lanes_run_ncbis_scalar_code() {
     use crate::utils::xdrop_simd::{xdrop_align, ColSeq, RowSeq};
     let (gap_open, gap_extend, x_drop) = (1 << 28, 1 << 20, (1 << 30) + (1 << 28));
-    let mut state = 0x2F6B_4A1D_9C3E_8B57u64;
-    let mut below = move |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
+    let mut random = Random::xorshift(0x2F6B_4A1D_9C3E_8B57);
+    let mut below = move |n: u64| random.below(n);
     let score_matrix = BlastpScoreMatrix::Blosum62;
     for case in 0..3 {
         let len1 = 150;

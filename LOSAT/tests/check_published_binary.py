@@ -13,9 +13,11 @@ A binary is named CHANNEL:PLATFORM:
   github:TRIPLE       the archive LOSAT-<version>-TRIPLE.tar.gz (.zip for Windows) of the newest GitHub release
   bioconda:SUBDIR     the newest version and build of the Bioconda package for SUBDIR (linux-64, osx-arm64, ...)
   crates:TOOLCHAIN    the newest version on crates.io, built by `cargo install --locked` with that rustup toolchain
-Not here: the PyPI wheel (pylosat) carries no command line (python.yml and python-wheels.yml test it), and the two WASI
-modules of the GitHub release are not native programs (the release workflow checks their archives before the release:
-SHA-256, version and the output of five searches; no workflow runs the full set of frozen outputs on them).
+Not here: the PyPI wheel `pylosat` carries no command line (python.yml and python-wheels.yml test it); the PyPI wheel
+`losat` holds the GitHub release archives' executables, byte for byte (checked under `github:` above), and
+losat-wheels.yml checks each wheel when it is made; and the two WASI modules of the GitHub release are not native
+programs (the release workflow checks their archives before the release: SHA-256, version and the output of five
+searches; no workflow runs the full set of frozen outputs on them).
 
 Each file is compared with the SHA-256 its channel publishes. Its version X.Y.Z must be a tag vX.Y.Z of this
 repository (fetched from `origin`; no caller names a ref to check out unless it gives --tag), LOSAT/Cargo.toml of
@@ -300,10 +302,12 @@ def run_fixtures(tree: Path, binary: Path, out: Path, jobs: int) -> tuple[str, l
     return ", ".join(f"{count} {key}" for key, count in sorted(totals.items())), failures
 
 
-def run_ci_regressions(tree: Path, binary: Path, out: Path, jobs: int) -> tuple[str, list[str]]:
-    """The gate of ci.yml for all programs (ci_fast_regressions.py): its last line and its failures."""
+def run_ci_regressions(tree: Path, binary: Path, out: Path, jobs: int, all_cases: bool = False) -> tuple[str, list[str]]:
+    """The gate of ci.yml for all programs (ci_fast_regressions.py), with `all_cases` the one of nightly.yml: its last line
+    and its failures."""
     run = subprocess.run([sys.executable, str(tree / "LOSAT/tests/ci_fast_regressions.py"), "--losat", str(binary),
-                          "--out", str(out), "--programs", "all", "--jobs", str(jobs)],
+                          "--out", str(out), "--programs", "all", "--jobs", str(jobs),
+                          *(["--all-cases"] if all_cases else [])],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = run.stdout.decode(errors="replace")
     (out / "ci_fast_regressions.log").write_text(text, encoding="utf-8")

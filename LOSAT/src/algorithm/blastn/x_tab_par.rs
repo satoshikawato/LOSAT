@@ -176,8 +176,9 @@
 //! No NCBI counterpart for the pieces, windows and buffers: they choose where the same bytes are
 //! made and change no value NCBI computes.
 
+use std::borrow::Cow;
 use std::io;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use crate::algorithm::common::tabular::SubjectId;
 use crate::api::local_blast::FormatProbe;
@@ -187,7 +188,6 @@ use crate::report::query_warnings::{QueryWarnings, TitleDecodes};
 use crate::report::tabular::{
     RowStop, StoppedSubject, TabularField, TabularNames, TabularSpec, TabularTaxonomy,
 };
-use crate::report::OutputConfig;
 use crate::utils::threading::SearchPool;
 
 use super::hsp::{
@@ -291,11 +291,11 @@ pub(crate) fn write_output<W: ReportWrite>(
     pool: Option<&SearchPool<'_>>,
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[SubjectId],
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
@@ -654,7 +654,7 @@ trait RowParts {
 
 /// The default fields' rows (`write_on_pool`): the query's and the subject's tabular ids.
 struct RowIds<'a> {
-    query_ids: &'a [Arc<[u8]>],
+    query_ids: &'a [&'a [u8]],
     subject_ids: &'a [SubjectId],
 }
 
@@ -696,7 +696,7 @@ struct Pieces<'a, P> {
     /// The bytes of a query's header lines besides its title (0 for a report without them),
     /// which the piece in which the query begins counts with the title, of `titles`.
     header_bytes: usize,
-    titles: &'a [Arc<[u8]>],
+    titles: &'a [Cow<'a, [u8]>],
     row: RowBytes,
     piece_bytes: usize,
     /// Whether the report has warnings, which each query's start posts (`Post::Query`).
@@ -712,7 +712,7 @@ impl<'a, P: RowParts> Pieces<'a, P> {
         hit_lists: &'a [Option<BlastnHitList>],
         parts: P,
         header_bytes: usize,
-        titles: &'a [Arc<[u8]>],
+        titles: &'a [Cow<'a, [u8]>],
         row: RowBytes,
         piece_bytes: usize,
         warns: bool,
@@ -1060,16 +1060,15 @@ fn write_on_pool<W: ReportWrite>(
     cut: Cut,
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
-    query_ids: &[Arc<[u8]>],
+    query_ids: &[&[u8]],
     subject_ids: &[SubjectId],
     output_format: BlastnOutputFormat,
-    query_titles: &[Arc<[u8]>],
+    query_titles: &[Cow<'_, [u8]>],
     subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
 ) -> io::Result<()> {
-    let config = OutputConfig::ncbi_compat();
     let budget = cut.window.saturating_mul(pool.threads().max(1));
     let (header_bytes, header_ends) = match output_format {
         BlastnOutputFormat::TabularWithComments => {
@@ -1142,7 +1141,6 @@ fn write_on_pool<W: ReportWrite>(
                     &hsps[hsp..hsp + take],
                     query_ids,
                     subject_ids,
-                    &config,
                     &mut hsp_index,
                     None,
                     None,

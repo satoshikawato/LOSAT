@@ -53,6 +53,11 @@ class LintAllowRatchetTests(unittest.TestCase):
         self.assertFalse(ratchet.has_allow_warnings("// #![allow(warnings)]\n"))
         self.assertFalse(ratchet.has_allow_warnings("/* #![allow(warnings)] */\nfn f() {}\n"))
 
+    def test_a_string_is_no_comment_and_holds_no_attribute(self) -> None:
+        # the `/*` of the glob string does not open a comment that would hide the attribute
+        self.assertTrue(ratchet.has_allow_warnings('const GLOB: &str = "src/*.rs";\n#[allow(warnings)]\nmod x;\n/* c */\n'))
+        self.assertFalse(ratchet.has_allow_warnings('let s = "#![allow(warnings)]";\n'))
+
     def test_listed_files_pass_and_a_new_one_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

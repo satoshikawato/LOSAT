@@ -97,6 +97,16 @@ impl ShownSubjects<'_> {
         }
     }
 
+    /// Whether the report counts (`KappaHspPayload::report_num_ident`) of the hits of the call's
+    /// query `q_idx` on the subject of rank `rank` are of a holder's letters, other than the
+    /// subject's own (`recount_shown_counts`).
+    pub(super) fn counts_holder(&self, q_idx: usize, rank: usize) -> bool {
+        self.scoped_at(q_idx, rank).map_or_else(
+            || self.recounted().binary_search(&rank).is_ok(),
+            |(_, held)| held.recount,
+        )
+    }
+
     /// Whether some subject has a record of some query batches only
     /// (`database::ReportedSubjects::scoped`; none for `-subject`).
     fn has_scoped(&self) -> bool {
@@ -1722,7 +1732,6 @@ fn write_tabular(
                         |kept| crate::algorithm::common::tabular::printed_id(subject_ids, kept),
                         linked.evalue,
                         payload.bit_score,
-                        &crate::report::outfmt6::OutputConfig::ncbi_compat(),
                     )?;
                     if let Some(probe) = probe.as_mut() {
                         writer.flush()?;

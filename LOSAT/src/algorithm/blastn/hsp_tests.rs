@@ -3,29 +3,20 @@ use super::*;
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 fn make_hsp(e_value: f64, raw_score: i32, s_idx: u32) -> BlastnHsp {
     BlastnHsp {
-        identity: 0.0,
-        length: 0,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 1,
         s_start: 1,
         s_end: 1,
         e_value,
-        bit_score: 0.0,
-        num_ident: 0,
         query_frame: 1,
         query_length: 1,
-        q_idx: 0,
         s_idx,
         raw_score,
         internal_q_offset_0: 0,
         internal_q_end_0: 1,
         internal_s_offset_0: 0,
         internal_s_end_0: 1,
-        internal_query_context_offset: 0,
-        gap_info: None,
-        num_positives: 0,
+        ..BlastnHsp::blank()
     }
 }
 
@@ -319,9 +310,9 @@ fn hit_list_sort_purges_empty_lists_and_prune_caps_the_size() {
 #[test]
 fn test_blastn_outfmt7_header_matches_ncbi_shape() {
     let hit_lists = vec![None];
-    let query_ids = vec![Arc::<[u8]>::from(&b"query"[..])];
-    let subject_ids = vec![Some(Arc::<[u8]>::from(&b"subject"[..]))];
-    let query_titles = vec![Arc::<[u8]>::from(&b"query full description"[..])];
+    let query_ids = [&b"query"[..]];
+    let subject_ids = vec![Some(std::sync::Arc::<[u8]>::from(&b"subject"[..]))];
+    let query_titles = [std::borrow::Cow::Borrowed(&b"query full description"[..])];
     let mut output = Vec::new();
 
     write_output_blastn_hitlists_to_writer(

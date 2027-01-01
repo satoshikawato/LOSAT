@@ -941,7 +941,7 @@ fn open_search_database(
     // `Query is Empty!` (as BLASTN's).
     let database = match args.database_name() {
         Some(name) => {
-            let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
+            let keeps_scope = crate::report::db_subject::FormatThrow::first_keeps_scope(
                 outputs.formats.first().map(|format| format.outfmt),
             );
             let database = super::database::TblastnDatabase::open_held(
@@ -961,7 +961,6 @@ fn open_search_database(
             .showing_gis(args.show_gis)
             .keeping_scope(
                 keeps_scope,
-                separate_xml2,
                 crate::report::db_subject::FormatThrow::record_keeps_scope(
                     outputs.formats.iter().map(|format| format.outfmt),
                 ),
@@ -1555,13 +1554,11 @@ fn search_database(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = args.db_filter.resolve(
-        &settings,
-        "tblastn",
-        &mut crate::report::archive::RunDiagnostics::new(
-            &mut *outputs.diagnostics,
-            args.archive.as_ref(),
-        ),
+    let list = held.list(
+        args.database_name().as_deref(),
+        &mut *outputs.diagnostics,
+        args.archive.as_ref(),
+        |writes| args.db_filter.resolve(&settings, "tblastn", writes),
     )?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run_io`); the formatting
     // handler's checks come after it.
@@ -1586,20 +1583,18 @@ fn search_database(
         &mut *held,
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let searched = search_opened_database(
-        &args,
-        resolved,
-        &outfmts,
-        &database,
-        query_records,
-        query_end,
-        outputs,
-    );
-    // The call's later searches read the database (`api::held`), after an error too: what the
-    // search changed in it is given back before the next, but for a later query batch
-    // (`HeldDatabase::open`).
-    held.give_back(database);
-    searched
+    // The call's later searches read the database (`api::held`).
+    held.search_opened(database, |database| {
+        search_opened_database(
+            &args,
+            resolved,
+            &outfmts,
+            database,
+            query_records,
+            query_end,
+            outputs,
+        )
+    })
 }
 
 /// `search_database` from the opened database `database` on.
@@ -3630,6 +3625,7 @@ fn search(
             pairwise: pairwise_reading(&resolved, &outputs.formats),
             gapped: resolved.gapped,
             seen: query_bioseqs.numbered_from(0),
+            records: outputs.hits.is_some(),
         };
         let titled = (database, &titles, reading, pssm.is_some());
         if let Some(stop) = super::database::title_stop(titled, &results, &spans, failed_at)? {
@@ -3857,9 +3853,7 @@ fn search(
                         // with identities, `database::reads_subject`). NCBI looks the taxonomy up
                         // only where it fetches a subject: in such a report, or in the prefetch of a
                         // batch with Seq-aligns (one without them loads no id, below). Every batch's
-                        // lookups are made here before any report is written, so the run's refusal
-                        // of NCBI's taxonomy cache (`shared::TaxdbRun::cache_collision`) is asked
-                        // only there: a later batch that fetches still refuses before any byte.
+                        // lookups are made here before any report is written.
                         // The reports load the batch's subjects one by one where its prefetch is off
                         // or fails at a subject whose lookup throws on the id (the one answer,
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts

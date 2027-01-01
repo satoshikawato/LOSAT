@@ -1,6 +1,7 @@
 //! Differential test: the SIMD kernels against a plain scalar
 //! transliteration of the NCBI loops, on random related sequences.
 use super::*;
+use crate::utils::random_tests::Random;
 
 const MININT: i32 = i32::MIN / 2;
 
@@ -191,33 +192,15 @@ pub(super) fn reference(
     (a_off, b_off, best_score, false, ops, cells)
 }
 
-pub(super) struct Rng(pub(super) u64);
-impl Rng {
-    pub(super) fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-    pub(super) fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-    pub(super) fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1u64 << 53) as f64
-    }
-}
-
-pub(super) fn random_problem(rng: &mut Rng, n: usize, scale: i32, len: usize) -> Problem {
+pub(super) fn random_problem(rng: &mut Random, n: usize, scale: i32, len: usize) -> Problem {
     // random symmetric-ish matrix with a positive diagonal
     let mut m = vec![0i32; n * n];
     for i in 0..n {
         for j in 0..n {
             let base = if i == j {
-                2 + rng.below(8) as i32
+                2 + rng.below(8)
             } else {
-                -(rng.below(5) as i32)
+                -(rng.below(5))
             };
             let noise = if scale > 1 {
                 rng.below(scale as u64 / 2 + 1) as i32 - scale / 4
@@ -298,7 +281,7 @@ fn simd_kernels_match_scalar_loops_on_random_problems() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(1500);
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut sc = XdropScratch::new();
     let (mut handled, mut fences, mut ops_total) = (0usize, 0usize, 0usize);
     for case in 0..cases {
@@ -313,13 +296,13 @@ fn simd_kernels_match_scalar_loops_on_random_problems() {
         let mut p = random_problem(&mut rng, n, scale, len);
         let (go, ge, x) = match rng.below(6) {
             0 => (11 * scale, scale, 38 * scale),
-            1 => (11 * scale, scale, 64 * scale + rng.below(5) as i32),
+            1 => (11 * scale, scale, 64 * scale + rng.below(5)),
             2 => (5 * scale, 2 * scale, 33 * scale),
             3 => (5 * scale, 2 * scale, 110 * scale),
             4 => (
-                rng.below(12) as i32 * scale,
-                (1 + rng.below(3) as i32) * scale,
-                (3 + rng.below(150) as i32) * scale,
+                rng.below(12) * scale,
+                (1 + rng.below(3)) * scale,
+                (3 + rng.below(150)) * scale,
             ),
             _ => (9 * scale, scale, 3 * scale),
         };
@@ -400,7 +383,7 @@ fn simd_kernels_match_scalar_loops_on_random_problems() {
 // script and cell count are equal, equal to the scalar loops, and the moved rows stay short.
 #[test]
 fn band_window_keeps_every_result() {
-    let mut rng = Rng(0x5851_F42D_4C95_7F2D);
+    let mut rng = Random::xorshift(0x5851_F42D_4C95_7F2D);
     let (mut on, mut off) = (XdropScratch::new(), XdropScratch::new());
     let (mut shifted, mut handled) = (0usize, 0usize);
     for case in 0..40 {
@@ -481,7 +464,7 @@ fn band_window_keeps_every_result() {
 // takes half its cells' bytes, rounded up.
 #[test]
 fn nibble_trace_keeps_every_result() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let (mut on, mut off) = (XdropScratch::new(), XdropScratch::new());
     (on.x_nib, off.x_nib) = (true, false);
     let mut handled = 0usize;
@@ -687,7 +670,7 @@ fn trace_chunks_keep_every_result() {
     X_TEST_SHIFT.with(|c| c.set(Some(20)));
     let mut own = XdropScratch::new();
     X_TEST_SHIFT.with(|c| c.set(None));
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let (mut handled, mut spanned) = (0usize, 0usize);
     for case in 0..40 {
         let n = if case % 2 == 0 { 16 } else { 28 };
@@ -772,9 +755,9 @@ fn trace_chunks_keep_every_result() {
 // (the packed subject of `s_BlastAlignPackedNucl`), column letters 0..3 with some N (14) and,
 // in some problems, a gap letter (15), whose row and column hold half of `INT4_MIN` as NCBI's
 // matrix does (`blast_stat.c` `BlastScoreBlkNuclMatrixCreate`); `scale` multiplies the scores.
-pub(super) fn nucleotide_problem(rng: &mut Rng, scale: i32, len: usize) -> Problem {
+pub(super) fn nucleotide_problem(rng: &mut Random, scale: i32, len: usize) -> Problem {
     let n = 16;
-    let (reward, penalty) = (1 + rng.below(5) as i32, 1 + rng.below(5) as i32);
+    let (reward, penalty) = (1 + rng.below(5), 1 + rng.below(5));
     let mut m = vec![0i32; n * n];
     for i in 0..n {
         for j in 0..n {
@@ -785,7 +768,7 @@ pub(super) fn nucleotide_problem(rng: &mut Rng, scale: i32, len: usize) -> Probl
                     -penalty
                 }
             } else {
-                -(1 + rng.below(3) as i32)
+                -(1 + rng.below(3))
             };
             m[i * n + j] = scale * v;
         }
@@ -931,15 +914,12 @@ fn clamp_bound(p: &Problem, len1: usize, len2: usize, go: i32, ge: i32) -> i64 {
 // No NCBI counterpart: gap costs of the 32-bit lanes' tests: the usual ones scaled, random
 // ones, and gap extensions the 16-bit lanes cannot hold at any X-drop (`gap_extend * 8 >
 // 32767`).
-fn wide_gap_costs(rng: &mut Rng, scale: i32) -> (i32, i32) {
+fn wide_gap_costs(rng: &mut Random, scale: i32) -> (i32, i32) {
     match rng.below(6) {
         0 => (11 * scale, scale),
         1 => (5 * scale, 2 * scale),
-        2 => (
-            rng.below(12) as i32 * scale,
-            (1 + rng.below(3) as i32) * scale,
-        ),
-        3 => (rng.below(3000) as i32, 4096 + rng.below(3000) as i32),
+        2 => (rng.below(12) * scale, (1 + rng.below(3)) * scale),
+        3 => (rng.below(3000), 4096 + rng.below(3000)),
         4 => (0, scale),
         _ => (2 * scale, scale),
     }
@@ -963,7 +943,7 @@ fn wide_lanes_match_scalar_loops_on_random_problems() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(700);
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift(0xD1B5_4A32_D192_ED03);
     let mut sc = XdropScratch::new();
     let (mut handled, mut wide, mut narrow, mut fences, mut ops_total) = (0, 0, 0, 0, 0);
     let mut forms = [0usize; 4];
@@ -989,11 +969,11 @@ fn wide_lanes_match_scalar_loops_on_random_problems() {
         }
         let r = clamp_bound(&p, len1, len2, go, ge);
         let x: i32 = match rng.below(6) {
-            0 => 26_000 + rng.below(40_000) as i32,
+            0 => 26_000 + rng.below(40_000),
             1 => (26_000 + rng.below(r.max(1) as u64) as i64).min(i32::MAX as i64 - 300) as i32,
             2 => (r - 1 + rng.below(3) as i64).clamp(1, i32::MAX as i64 - 300) as i32,
-            3 => (1 << 20) + rng.below(1 << 30) as i32,
-            4 => i32::MAX - 300 - rng.below(1000) as i32,
+            3 => (1 << 20) + rng.below(1 << 30),
+            4 => i32::MAX - 300 - rng.below(1000),
             _ => 1 + rng.below(i32::MAX as u64 - 300) as i32,
         };
         let row_form = rng.below(if nucleotide { 4 } else { 2 }) as usize;
@@ -1108,7 +1088,7 @@ fn wide_lanes_match_scalar_loops_on_random_problems() {
 // loops; one past it they decline.
 #[test]
 fn wide_lanes_hold_x_drops_up_to_their_limit() {
-    let mut rng = Rng(0x94D0_49BB_1331_11EB);
+    let mut rng = Random::xorshift(0x94D0_49BB_1331_11EB);
     let mut sc = XdropScratch::new();
     let (mut handled, mut top_handled) = (0usize, 0usize);
     for case in 0..80 {
@@ -1129,8 +1109,8 @@ fn wide_lanes_hold_x_drops_up_to_their_limit() {
         let top = (VMAX32 - (go + ge) as i64 - 3 * MAX_M32 as i64 - 1) as i32;
         let x = match case % 4 {
             0 => top,
-            1 => top - rng.below(1 << 20) as i32,
-            2 => 26_000 + rng.below(200_000) as i32,
+            1 => top - rng.below(1 << 20),
+            2 => 26_000 + rng.below(200_000),
             _ => top + 1,
         };
         let row_form = rng.below(if nucleotide { 4 } else { 2 }) as usize;
@@ -1175,7 +1155,7 @@ fn wide_lanes_hold_x_drops_up_to_their_limit() {
 // little and 2^31 - 300 are the same; and `x_drop_bound` is `R`.
 #[test]
 fn x_drop_clamp_keeps_every_scalar_result() {
-    let mut rng = Rng(0xBF58_476D_1CE4_E5B9);
+    let mut rng = Random::xorshift(0xBF58_476D_1CE4_E5B9);
     let mut compared = 0usize;
     for case in 0..400 {
         let nucleotide = case % 2 == 0;
@@ -1220,7 +1200,7 @@ fn x_drop_clamp_keeps_every_scalar_result() {
                 continue;
             }
             let at_r = reference(&p, len1, len2, go, ge, r as i32, tb, sentinel);
-            for x in [r as i32 + 1 + rng.below(1000) as i32, i32::MAX - 300] {
+            for x in [r as i32 + 1 + rng.below(1000), i32::MAX - 300] {
                 let above = reference(&p, len1, len2, go, ge, x, tb, sentinel);
                 assert_eq!(
                     above, at_r,
@@ -1238,7 +1218,7 @@ fn x_drop_clamp_keeps_every_scalar_result() {
 // results; a small problem with the same X-drops takes the 16-bit or 8-bit lanes (the clamp).
 #[test]
 fn large_x_drop_takes_the_wide_lanes() {
-    let mut rng = Rng(0x2F2E_1A3B_99C4_0D17);
+    let mut rng = Random::xorshift(0x2F2E_1A3B_99C4_0D17);
     let mut sc = XdropScratch::new();
     for (len, wide) in [(900usize, true), (20, false)] {
         let mut p = random_problem(&mut rng, 28, 32, len);
@@ -1509,15 +1489,15 @@ fn arch_32bit_lanes_match_their_definitions() {
         return;
     }
     use super::arch::*;
-    let mut rng = Rng(0x6A09_E667_F3BC_C909);
-    let lane = |rng: &mut Rng| -> i32 {
+    let mut rng = Random::xorshift(0x6A09_E667_F3BC_C909);
+    let lane = |rng: &mut Random| -> i32 {
         match rng.below(7) {
             0 => 0,
             1 => i32::MAX,
             2 => i32::MIN,
             3 => -1,
-            4 => rng.below(70_000) as i32 - 35_000,
-            5 => i16::MIN as i32 - rng.below(3) as i32 + 1,
+            4 => rng.below(70_000) - 35_000,
+            5 => i16::MIN as i32 - rng.below(3) + 1,
             _ => rng.next() as i32,
         }
     };
@@ -1588,7 +1568,7 @@ fn nibs_pairs_adjacent_codes() {
     if !is_x86_feature_detected!("ssse3") {
         return;
     }
-    let mut rng = Rng(0x0123_4567_89AB_CDEF);
+    let mut rng = Random::xorshift(0x0123_4567_89AB_CDEF);
     for _ in 0..1000 {
         let mut v = [0u8; 16];
         for b in v.iter_mut() {

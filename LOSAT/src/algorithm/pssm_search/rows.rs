@@ -10,6 +10,10 @@ use crate::core::blast_util::BLASTAA_SIZE;
 /// The source of the score rows of a PSSM search: the query's PSSM (psiblast `-in_pssm`), and
 /// later the rows of other PSSM searches (tblastn `-in_pssm`, the profiles of RPS-BLAST).
 pub(crate) trait PssmRows: Sync {
+    /// Whether the scores can be any `Int4`, so that a walk along a diagonal needs its sums checked
+    /// (`ungapped::Sum`): the rows of a profile database's `.rps` file, which a search reads where
+    /// it needs them and nothing checks before.
+    const ANY_SCORE: bool = false;
     /// The scores of query position `pos` against each residue.
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE];
     /// The number of the query's rows (the query length).

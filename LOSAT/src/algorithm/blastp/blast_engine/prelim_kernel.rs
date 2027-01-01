@@ -113,6 +113,23 @@ pub(super) struct BlastpPrelimKernel<'a> {
     pub(super) neg_batch_layout: &'a [(i32, i32)],
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+/// One subject of a call whose lookup table holds no word (`CallTableWords::is_empty`), which NCBI
+/// never makes: no hits, and the diagonal offset moved past the subject as `search_subject` moves
+/// it (a negative window moves none, `neg_window_exit_of`).
+pub(super) fn pass_subject(
+    scratch: &mut BlastpSubjectScratch,
+    s_idx: usize,
+    subject: BlastpSubjectRef<'_>,
+    subject_result: &mut BlastpSubjectResult,
+    window: i32,
+) {
+    subject_result.reset(s_idx);
+    if subject.aa_len > 0 && window >= 0 {
+        scratch.finish_subject(subject.aa_len, window);
+    }
+}
+
 /// One subject with letters as `search_subject` hands it to its gapped half (`gapped_subject`): the
 /// subject and its preliminary statistics, with the values that `search_subject` made of them,
 /// the subject's letters after the sentinel byte, its length (NCBI's `subject->length`) and the
@@ -1513,7 +1530,7 @@ impl BlastpPrelimKernel<'_> {
                 args.scoring.gap_open,
                 args.scoring.gap_extend,
                 &mut scratch.chaining_keep,
-                &mut scratch.chaining_nodes,
+                &mut scratch.chaining_scores,
             )
         } else {
             init_hsps

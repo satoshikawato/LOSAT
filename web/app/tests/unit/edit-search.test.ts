@@ -8,6 +8,7 @@ import { shellWords } from '../../src/domain/argv';
 import type { ReplaceQuestion } from '../../src/application/search-settings';
 import type { RunSnapshot } from '../../src/domain/run';
 import { fasta, folderFile, settingsForm, type SettingsForm } from './support/settings-form';
+import { until } from './support/wait';
 
 const Q = '>q1\nACGTACGTACGTACGTACGTACGTACGT\n';
 const S = '>s1\nTTGGCCAATTGGCCAATTGGCCAATTGG\n';
@@ -114,6 +115,32 @@ describe('Edit Search of a run with FASTA', () => {
     expect(more).toEqual([]);
     expect(again!.argv).toEqual(run.argv);
     expect([again!.query.sha256, again!.subject.sha256]).toEqual([run.query.sha256, run.subject.sha256]);
+  });
+
+  it('asks for the FASTA that a session file only names, unless the form has it', async () => {
+    const { form, run } = await searched();
+    const named: RunSnapshot = { ...run, query: { ...run.query, bytes: new Uint8Array(), revisionIds: [], notHeld: { size: Q.length } } };
+    const form2 = settingsForm();
+    form2.draft.addFiles('query', [fasta('q.fasta', Q)]);
+    await form2.files.edit(named);
+    // The query is the run's by its SHA-256, and the subject comes from the run.
+    expect(message(form2)).toBeUndefined();
+    await searchesAs(form2, run);
+
+    replace(form, 'query', fasta('other.fasta', TWO));
+    await form.draft.idle();
+    await form.search();
+    await form.files.edit(named);
+    expect(names(form, 'query')).toEqual([]);
+    const waits = { kind: 'partial', text: 'Loaded Run 1. Choose the query q.fasta again.' };
+    expect(message(form)).toMatchObject(waits);
+    // The form searches FASTA for the query, but has none (SearchPanel tells the roles that have their input).
+    form.files.given(['query'], []);
+    expect(message(form)).toMatchObject(waits);
+    replace(form, 'query', fasta('q.fasta', Q));
+    form.files.given(['query'], []);
+    expect(message(form)).toBeUndefined();
+    await searchesAs(form, run);
   });
 
   it('gives the inputs back to a form that has none', async () => {
@@ -465,7 +492,7 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(form.remembered.subject).toBeUndefined();
   });
 
-  it('keeps the search strategy file of the run, and asks for it where the form has another', async () => {
+  it('keeps the search strategy file of the run, and puts it back where the form has another', async () => {
     // The engine's words of a file that it is not given (run-start.spec.ts).
     const missing = 'Argument "import_search_strategy". File is not accessible:  `s.asn\'';
     const { form } = await searched({
@@ -483,14 +510,12 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     const [again] = await form.search();
     expect(again!.argv).toEqual(run!.argv);
     expect(again!.strategy).toEqual(run!.strategy);
+    // Another one, which no search has used, goes only after a question.
     form.draft.setStrategy(new File(['another strategy'], 'chosen.asn'));
     await form.draft.idle();
-    await form.files.edit(run!);
-    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-import_search_strategy s.asn (choose the file)'] });
-    expect(form.draft.state.get().extra.blastn).toBe('-import_search_strategy s.asn');
-    expect(form.draft.state.get().strategies.blastn).toBeUndefined();
-    expect(await refused(form)).toBe(missing);
-    form.draft.setStrategy(new File(['Blast4-request'], 'chosen.asn'));
+    expect(await editAndReplace(form, run!)).toBe('The search strategy file (chosen.asn) in the form has not been searched. This cannot be undone.');
+    expect(message(form)).toBeUndefined();
+    expect(form.draft.state.get().strategies.blastn?.name).toBe('chosen.asn');
     await searchesAs(form, run!);
   });
 
@@ -520,7 +545,7 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     form.draft.setConffile(new File(['[NCBI]\nx=1\n'], 'chosen.ini'));
     await form.draft.idle();
     await form.files.edit(run!);
-    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ini (choose the file)'] });
+    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ini (choose the file chosen.ini)'] });
     expect(form.draft.state.get().extra.blastn).toBe('-conffile my.ini');
     expect(form.draft.state.get().conffiles.blastn).toBeUndefined();
     expect(await refused(form)).toBe(missing);
@@ -621,6 +646,22 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     await form.draft.idle();
     expect(form.draft.readiness()).toBeUndefined();
     expect((await form.search())[0]!.argv).not.toContain('-filtering_db');
+  });
+
+  it('keeps the counts file of the form that is the one that a run of a session file names', async () => {
+    const { form } = await searched();
+    const counts = new File(['counts'], 'my.obinary', { lastModified: 5 });
+    form.draft.setFile('-window_masker_db', counts);
+    await form.draft.idle();
+    const [run] = await form.search();
+    const { file, ...windowMasker } = run!.windowMasker!;
+    expect(file).toBe(counts);
+    await form.files.edit({ ...run!, windowMasker });
+    expect(message(form)).toBeUndefined();
+    form.draft.setFile('-window_masker_db', undefined);
+    await form.files.edit({ ...run!, windowMasker });
+    expect(message(form)).toMatchObject({ kind: 'partial' });
+    expect(form.draft.state.get().files.blastn['-window_masker_db']).toBeUndefined();
   });
 
   it('waits for the repeats database of a makeblastdb run without naming a folder of the disk', async () => {
@@ -1046,13 +1087,94 @@ describe('the question of Edit Search', () => {
     replace(form, 'query', fasta('two.fa', TWO));
     await form.draft.idle();
     await form.search();
-    const inputs = await form.draft.inputsFor(run, [run]);
+    const inputs = await form.draft.inputsFor(run, [run], new AbortController().signal);
     const before = form.draft.state.get();
     const settings = { program: 'blastp', options: [], threads: 1 } as const;
     form.engine.describe = () => Promise.reject(new Error('no answer'));
     await expect(form.draft.applySettings(settings, { maxThreads: 8, downloading: () => undefined, run, inputs })).rejects.toThrow('no answer');
     expect(form.draft.state.get()).toMatchObject({ program: 'tblastx', title: before.title });
     expect(names(form, 'query')).toEqual(['two.fa']);
+  });
+
+  /** The file, whose reading ends at `answer`. */
+  const held = <T extends File>(file: T): { readonly file: T; readonly answer: () => void } => {
+    const read = file.arrayBuffer.bind(file);
+    let answer!: () => void;
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    Object.defineProperty(file, 'arrayBuffer', { value: () => gate.then(read) });
+    return { file, answer };
+  };
+  const folder = (form: SettingsForm) => {
+    const { file, answer } = held(folderFile('dbs/all.nal', 'TITLE all\nDBLIST a\n'));
+    void form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin'), file]);
+    return answer;
+  };
+  const strategy = (form: SettingsForm) => {
+    const { file, answer } = held(new File(['x'], 's.ss'));
+    form.draft.setStrategy(file);
+    return answer;
+  };
+
+  it.each([
+    ['a database folder', folder],
+    ['a search strategy file whose option is not in the words', strategy],
+    [
+      'the search strategy file of another program',
+      (form: SettingsForm) => {
+        form.draft.setProgram('tblastx');
+        const answer = strategy(form);
+        form.draft.setProgram('blastn');
+        return answer;
+      },
+    ],
+  ] as const)('takes the run where %s, which the run does not replace, is read while the question is open', async (_name, choose) => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('two.fa', TWO));
+    await form.draft.idle();
+    const answer = choose(form);
+    form.draft.setSubjectSource('fasta');
+    const editing = form.files.edit(run);
+    await asked(form);
+    const before = form.draft.state.get();
+    answer();
+    await until(() => form.draft.state.get().database !== before.database || form.draft.state.get().strategies !== before.strategies);
+    form.files.answer(true);
+    expect([await editing, message(form)?.text]).toEqual([true, undefined]);
+    expect(names(form, 'query')).toEqual(['q.fasta']);
+  });
+
+  it('leaves the form as it is where the user selected another database while the question was open', async () => {
+    const form = settingsForm();
+    form.draft.setPaste('query', PASTED);
+    void form.draft.setSubjectDatabaseFiles(['a', 'b'].flatMap((db) => ['nin', 'nhr', 'nsq'].map((ending) => folderFile(`dbs/${db}.${ending}`))));
+    form.draft.setSubjectSource('database');
+    await form.draft.idle();
+    const [run] = await form.search();
+    form.draft.setPaste('query', `${PASTED}>new\nACGTTTTTACGT\n`);
+    await form.draft.idle();
+    const editing = form.files.edit(run!);
+    await asked(form);
+    form.draft.selectSubjectDatabase('dbs/b');
+    form.files.answer(true);
+    expect(await editing).toBe(false);
+    expect(form.draft.state.get().database.selected).toBe('dbs/b');
+  });
+
+  it.each([
+    ['another search strategy file', strategy, (form: SettingsForm) => (form.draft.setExtra('-import_search_strategy t.ss'), form.draft.setStrategy(new File(['y'], 't.ss')))],
+    ['another subject', () => () => undefined, (form: SettingsForm) => replace(form, 'subject', fasta('two.fa', TWO))],
+  ] as const)('leaves the form as it is where %s was chosen while the question was open', async (_name, choose, change) => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('two.fa', TWO));
+    await form.draft.idle();
+    choose(form)();
+    await form.draft.idle();
+    const editing = form.files.edit(run);
+    await asked(form);
+    change(form);
+    form.files.answer(true);
+    expect(await editing).toBe(false);
+    expect(message(form)!.text).toBe('Run 1 was not loaded: the query, the subject or the search strategy file in the form changed meanwhile');
   });
 
   it('leaves the form as it is where its inputs changed while the question was open', async () => {
@@ -1065,7 +1187,7 @@ describe('the question of Edit Search', () => {
     form.draft.setPaste('query', PASTED);
     form.files.answer(true);
     expect(await editing).toBe(false);
-    expect(message(form)!.text).toBe('Run 1 was not loaded: the query or the subject in the form changed meanwhile');
+    expect(message(form)!.text).toBe('Run 1 was not loaded: the query, the subject or the search strategy file in the form changed meanwhile');
     await form.draft.idle();
     expect(names(form, 'query')).toEqual(['query.fa', 'two.fa']);
     expect(form.draft.state.get().values.blastn['-evalue']).toBe('3');

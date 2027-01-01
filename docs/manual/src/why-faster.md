@@ -1,3 +1,5 @@
+<!-- description: See why LOSAT is faster and uses less memory than NCBI BLAST+ with the same alignments. It explains SIMD, indexing, block reads, and where LOSAT is not ahead. -->
+
 # Why LOSAT is faster and uses less memory
 
 LOSAT runs the same algorithm as NCBI BLAST+ and makes the same decisions, so it writes the same alignments. It usually finishes sooner and uses less memory, because it changes how the computer carries out the steps, not what the algorithm decides. The searches where it is not ahead are [listed below](#where-losat-is-not-ahead).
@@ -41,7 +43,7 @@ LOSAT computes gapped alignments many cells at a time in `blastn`, `dc-megablast
 
 To extend a hit with gaps, BLAST fills a matrix. Each cell holds the best score of an alignment that ends at one query position and one database position. BLAST+ computes these cells one after another, with a test per cell. It does so twice: first for the score alone, and later again to recover the alignment itself, a step called traceback.
 
-LOSAT fills many cells at once with wide instructions. With AVX2 on x86-64, one instruction handles 16 or 32 cells. With 128-bit instructions on older x86-64, ARM NEON, or WebAssembly SIMD, it handles half as many. On other processors, and in `blastp`'s quick first pass on ARM, it computes one cell at a time. LOSAT picks the form that fits the processor by itself.
+LOSAT fills many cells at once with wide instructions. With AVX2 on x86-64, one instruction handles 16 or 32 cells. With 128-bit instructions on older x86-64, ARM NEON, or WebAssembly SIMD, it handles half as many. On other processors it computes one cell at a time. LOSAT picks the form that fits the processor by itself.
 
 <img src="images/why-gapped-alignment.svg" alt="The alignment matrix being filled: BLAST+ works on one cell in a step, LOSAT on 16 neighboring cells of the same row" width="100%">
 
@@ -59,7 +61,7 @@ Protein word scanning matters most in `blastp` and `tblastn`. In `blastp`, BLAST
 
 Nearly all hits fail that test, about 95% in one `blastp` job. They fail for one of two reasons: the earlier hit is too far away, or the two hits overlap. The reason changes from hit to hit, so the processor often guesses the next step wrong. A wrong guess costs more than the test itself.
 
-LOSAT uses no buffer. It tests the hits where they already stand, in the lookup table that lists the query positions of each word. The test is written so that the processor has nothing to guess for each hit. With AVX2, LOSAT tests eight hits at once. Without AVX2 it uses 128-bit batches, and on ARM it tests one hit at a time.
+LOSAT uses no buffer. It tests the hits where they already stand, in the lookup table that lists the query positions of each word. The test is written so that the processor has nothing to guess for each hit. With AVX2, LOSAT tests eight hits at once. Without AVX2 it uses 128-bit batches, and on ARM it tests one hit at a time. [In a browser](how-browser.md), it uses 128-bit batches on every processor, even one with AVX2.
 
 <img src="images/why-protein-word-hits.svg" alt="Word hits in the lookup table: BLAST+ copies them to a buffer and tests them one at a time, LOSAT tests eight at a time in the table" width="100%">
 
@@ -67,9 +69,9 @@ LOSAT uses no buffer. It tests the hits where they already stand, in the lookup 
 
 The result is the same because a hit changes only the record of its own diagonal. Hits that are tested together lie on different diagonals, and the hits that pass are extended in BLAST+'s order. In four `blastp` searches with a development build, this stage took LOSAT 3.0× to 3.4× fewer cycles than BLAST+.
 
-`tblastn` has to look up every word of the translated database. BLAST+ takes one word at a time, with a test for each. With AVX2, LOSAT works out where 16 words stand in the lookup table at once, and it lists those that have hits without a guess for each word. Other processors take one word at a time. The words come out in the same order, so the hits are the same.
+`tblastn` has to look up every word of the translated database. BLAST+ takes one word at a time, with a test for each. At the default word size of 3, with AVX2 on x86-64, with NEON on 64-bit ARM, or in WebAssembly, LOSAT works out where 16 words stand in the lookup table at once, and it lists those that have hits without a guess for each word. On other processors, such as older x86-64 without AVX2, it lists them one word at a time, but also without a guess for each. In every case the words come out in BLAST+'s order, so the hits are the same.
 
-We measured one human protein against the human genome (GRCh38) at 1 thread, with a development build. This step took BLAST+ 82 billion cycles and LOSAT 20 billion. The whole search took BLAST+ 45.0 seconds and LOSAT 12.6 seconds.
+We measured one human protein against the human genome (GRCh38) at 1 thread, with a development build. The search ran on an x86-64 processor with AVX2. This step took BLAST+ 82 billion cycles and LOSAT 20 billion. The whole search took BLAST+ 45.0 seconds and LOSAT 12.6 seconds.
 
 `blastx` uses the same batches as `blastp`, with less gain. `blastp-fast` and `tblastx` test one hit at a time, but also in a form that leaves the processor nothing to guess.
 

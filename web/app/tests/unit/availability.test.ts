@@ -88,7 +88,7 @@ function setup(
       }, hold.start === true);
     },
     validate: async () => ({ ok: true, dataLoaders: true, parseDeflines: false }) as const,
-    prepare: () => undefined,
+    strategyInputs: () => Promise.reject(new Error('no strategy file')), prepare: () => undefined,
   };
   const draft = new SearchDraft({
     engine,

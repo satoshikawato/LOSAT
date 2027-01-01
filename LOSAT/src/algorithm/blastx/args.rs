@@ -465,6 +465,12 @@ impl ResolvedOptions {
         }
     }
 
+    /// Whether the report takes every list of a query (`shown_lists`): the archive (11) and the
+    /// organism report (18).
+    pub(crate) fn takes_every_list(&self) -> bool {
+        matches!(self.outfmt, 11 | 18)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:184 (c++/src/app/blast/blastx_app.cpp:247-249
     // hands the sorts over too, cited at `formatting`)
     /// The sorts of the pairwise report (`-sorthits`, `-sorthsps`): BLASTX's; none for an
@@ -557,17 +563,6 @@ pub(crate) fn composition_mode(value: impl AsRef<[u8]>) -> u8 {
         Ok((CompositionMode::NoCompositionBasedStats, _)) | Err(_) => 0,
     }
 }
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:43-49
-/// The fields that ABI v1 accepts (`web::v1_outfmt`, frozen, plan TD-1): the custom fields
-/// of BLASTX's report before it wrote them through the shared tabular writer.
-#[cfg(any(losat_web_abi_v1, test))]
-pub const FIELDS: &[&str] = &[
-    "qseqid", "qacc", "qaccver", "qlen", "sseqid", "sacc", "saccver", "slen", "qstart", "qend",
-    "sstart", "send", "qseq", "sseq", "evalue", "bitscore", "score", "length", "pident", "nident",
-    "mismatch", "positive", "gapopen", "gaps", "ppos", "qframe", "sframe", "frames", "btop",
-    "stitle",
-];
-
 #[derive(Debug, Clone)]
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blastx_options.cpp:57-70
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_prot_options.cpp:131-146
@@ -799,7 +794,7 @@ impl BlastxArgs {
         self.resolve_with_format(&choice)
     }
 
-    /// `resolve` with the format already read (Web ABI v1 reads it its own way, `web.rs`).
+    /// `resolve` with the format already read (`local.rs`).
     pub(crate) fn resolve_with_format(
         &self,
         choice: &crate::blastinput::app::FormatChoice,
@@ -1111,6 +1106,17 @@ impl BlastxArgs {
     /// The program of the run's texts (`ProgramName`).
     pub(crate) fn program(&self) -> ProgramName {
         ProgramName::running(&self.rpstblastn, self.app())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:85-139
+    /// The letters of a reader batch of the run (`GetQueryBatchSize`): `BATCH_SIZE` when it is
+    /// set, else the program's default (BLASTX's, or RPSTBLASTN's for an RPSTBLASTN run).
+    pub(crate) fn query_batch_size(&self) -> Result<u32> {
+        let default = match self.rpstblastn {
+            Some(_) => super::query_setup::RPSTBLASTN_BATCH_SIZE,
+            None => super::query_setup::BATCH_SIZE,
+        };
+        crate::blastinput::app::query_batch_size(default as u32)
     }
 
     /// `-seg` as NCBI's filtering handler reads it (`app::read_seg_option`).

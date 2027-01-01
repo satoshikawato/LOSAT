@@ -8,9 +8,13 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+#[cfg(windows)]
+use std::process::Command;
+use std::process::Output;
 
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::reports::in_losat_words;
+use crate::support::{fixture, scratch, TempPath};
+
 const TWO_POW_31: u64 = 1u64 << 31;
 const AA_PATTERN: &str = "ACDEFGHIKLMNPQRSTVWY";
 /// NCBIstdaa encoding of `AA_PATTERN` (`ACDEFGHIKLMNPQRSTVWY`).
@@ -24,56 +28,13 @@ const ERR_BEYOND: &str = "Error: [blastdbcmd] Error: region beyond sequence rang
 const ERR_MKDB_NO_DATA: &str = "LOSAT database error: File error: could not get sequence data.\n";
 const ERR_M_CREATE: &str = "Error: basic_string::_M_create\n";
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir =
-            std::env::temp_dir().join(format!("losat-prot32-{tag}-{}-{nanos}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 fn losat(dir: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(BIN);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        // Keep `LOSAT_BLASTX_WORKER_LOG` so `--all-features` (`blastx-worker-probe`) runs stay valid.
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI_")
-            || text.starts_with("BLAST")
-        {
-            command.env_remove(&name);
-        }
-    }
-    let temp_worker_log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .is_none()
-        .then(|| {
-            let path = dir.join(".blastx_worker.log");
-            command.env("LOSAT_BLASTX_WORKER_LOG", &path);
-            path
-        });
-    let out = command
+    crate::support::losat()
         .env("NCBI_CONFIG_PATH", dir)
         .current_dir(dir)
         .args(args)
         .output()
-        .unwrap();
-    if let Some(path) = temp_worker_log {
-        let _ = fs::remove_file(path);
-    }
-    out
+        .unwrap()
 }
 
 fn out_str(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
@@ -265,12 +226,12 @@ fn dna_for_protein(prot: &str) -> String {
 }
 
 struct Fixture {
-    dir: TempDir,
+    dir: TempPath,
 }
 
 impl Fixture {
     fn build(tag: &str) -> Option<Self> {
-        let dir = TempDir::new(tag);
+        let dir = scratch(&format!("losat-prot32-{tag}"));
         let big = AA_PATTERN.repeat(15);
         let small = format!(
             "{}{}{}",
@@ -282,77 +243,65 @@ impl Fixture {
 
         let big_fa = format!(">big\n{big}\n");
         let small_fa = format!(">small\n{small}\n");
-        fs::write(dir.0.join("q.fa"), format!(">q\n{query}\n")).unwrap();
+        fs::write(dir.join("q.fa"), format!(">q\n{query}\n")).unwrap();
         fs::write(
-            dir.0.join("qn.fa"),
+            dir.join("qn.fa"),
             format!(">qn\n{}\n", dna_for_protein(&query)),
         )
         .unwrap();
 
-        make_prot_db(&dir.0, "dbh", &big_fa);
-        if !patch_single_prot_db(&dir.0, "dbh", TWO_POW_31, &AA_PATTERN_STDAA) {
+        make_prot_db(&dir, "dbh", &big_fa);
+        if !patch_single_prot_db(&dir, "dbh", TWO_POW_31, &AA_PATTERN_STDAA) {
             return None;
         }
 
-        make_prot_db(&dir.0, "dbg", &big_fa);
-        if !patch_single_prot_db(&dir.0, "dbg", TWO_POW_31 + 10, &AA_PATTERN_STDAA) {
+        make_prot_db(&dir, "dbg", &big_fa);
+        if !patch_single_prot_db(&dir, "dbg", TWO_POW_31 + 10, &AA_PATTERN_STDAA) {
             return None;
         }
 
-        make_prot_db(&dir.0, "db0", &big_fa);
-        assert!(patch_single_prot_db(&dir.0, "db0", 0, &[]));
+        make_prot_db(&dir, "db0", &big_fa);
+        assert!(patch_single_prot_db(&dir, "db0", 0, &[]));
 
-        make_prot_db(&dir.0, "dbs", &small_fa);
+        make_prot_db(&dir, "dbs", &small_fa);
 
-        make_prot_db(&dir.0, "dbz", &big_fa);
-        if !patch_single_prot_db(&dir.0, "dbz", TWO_POW_31, &[]) {
+        make_prot_db(&dir, "dbz", &big_fa);
+        if !patch_single_prot_db(&dir, "dbz", TWO_POW_31, &[]) {
             return None;
         }
 
-        make_prot_db(&dir.0, "dbz0", &big_fa);
-        assert!(patch_single_prot_db(&dir.0, "dbz0", 0, &[]));
+        make_prot_db(&dir, "dbz0", &big_fa);
+        assert!(patch_single_prot_db(&dir, "dbz0", 0, &[]));
 
-        make_prot_db(
-            &dir.0,
-            "db_mix1",
-            &format!(">big\n{big}\n>small\n{small}\n"),
-        );
-        if !patch_mixed_prot_db(&dir.0, "db_mix1", true) {
+        make_prot_db(&dir, "db_mix1", &format!(">big\n{big}\n>small\n{small}\n"));
+        if !patch_mixed_prot_db(&dir, "db_mix1", true) {
             return None;
         }
 
-        make_prot_db(
-            &dir.0,
-            "db_mix2",
-            &format!(">small\n{small}\n>big\n{big}\n"),
-        );
-        if !patch_mixed_prot_db(&dir.0, "db_mix2", false) {
+        make_prot_db(&dir, "db_mix2", &format!(">small\n{small}\n>big\n{big}\n"));
+        if !patch_mixed_prot_db(&dir, "db_mix2", false) {
             return None;
         }
 
-        fs::write(dir.0.join("dba.pal"), "TITLE dba\nDBLIST dbh dbs\n").unwrap();
-        fs::write(dir.0.join("dba0.pal"), "TITLE dba0\nDBLIST db0 dbs\n").unwrap();
-        fs::write(dir.0.join("dba_sz.pal"), "TITLE dba_sz\nDBLIST dbs dbz\n").unwrap();
+        fs::write(dir.join("dba.pal"), "TITLE dba\nDBLIST dbh dbs\n").unwrap();
+        fs::write(dir.join("dba0.pal"), "TITLE dba0\nDBLIST db0 dbs\n").unwrap();
+        fs::write(dir.join("dba_sz.pal"), "TITLE dba_sz\nDBLIST dbs dbz\n").unwrap();
+        fs::write(dir.join("dba_sz0.pal"), "TITLE dba_sz0\nDBLIST dbs dbz0\n").unwrap();
         fs::write(
-            dir.0.join("dba_sz0.pal"),
-            "TITLE dba_sz0\nDBLIST dbs dbz0\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.0.join("dbh_len0.pal"),
+            dir.join("dbh_len0.pal"),
             "TITLE dbh_len0\nDBLIST dbh\nLENGTH 0\n",
         )
         .unwrap();
 
-        write_oidlist(&dir.0.join("ol1.msk"), 1);
-        write_oidlist(&dir.0.join("ol2.msk"), 2);
+        write_oidlist(&dir.join("ol1.msk"), 1);
+        write_oidlist(&dir.join("ol2.msk"), 2);
         fs::write(
-            dir.0.join("dbh_ol.pal"),
+            dir.join("dbh_ol.pal"),
             "TITLE dbh_ol\nDBLIST dbh\nOIDLIST ol1.msk\n",
         )
         .unwrap();
         fs::write(
-            dir.0.join("dba_ol.pal"),
+            dir.join("dba_ol.pal"),
             "TITLE dba_ol\nDBLIST dbh dbs\nOIDLIST ol2.msk\n",
         )
         .unwrap();
@@ -361,7 +310,7 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        losat(&self.dir.0, args)
+        losat(&self.dir, args)
     }
 }
 
@@ -809,7 +758,7 @@ fn blastp_blastx_psiblast_skip_non_positive_32bit_proteins() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:378
 #[test]
 fn a_protein_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
-    let dir = TempDir::new("zero-mt");
+    let dir = scratch("losat-prot32-zero-mt");
     let big = AA_PATTERN.repeat(15);
     let small = format!(
         "{}{}{}",
@@ -818,18 +767,18 @@ fn a_protein_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
         AA_PATTERN.repeat(3)
     );
     let query = AA_PATTERN.repeat(3);
-    fs::write(dir.0.join("q.fa"), format!(">q\n{query}\n")).unwrap();
+    fs::write(dir.join("q.fa"), format!(">q\n{query}\n")).unwrap();
     fs::write(
-        dir.0.join("qn.fa"),
+        dir.join("qn.fa"),
         format!(">qn\n{}\n", dna_for_protein(&query)),
     )
     .unwrap();
-    make_prot_db(&dir.0, "db0", &format!(">big\n{big}\n"));
-    assert!(patch_single_prot_db(&dir.0, "db0", 0, &[]));
-    make_prot_db(&dir.0, "dbs", &format!(">small\n{small}\n"));
-    fs::write(dir.0.join("dba0.pal"), "TITLE dba0\nDBLIST db0 dbs\n").unwrap();
+    make_prot_db(&dir, "db0", &format!(">big\n{big}\n"));
+    assert!(patch_single_prot_db(&dir, "db0", 0, &[]));
+    make_prot_db(&dir, "dbs", &format!(">small\n{small}\n"));
+    fs::write(dir.join("dba0.pal"), "TITLE dba0\nDBLIST db0 dbs\n").unwrap();
 
-    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zero_length_mt");
+    let frozen = fixture("zero_length_mt");
     let ungapped = ["-ungapped", "-comp_based_stats", "0"];
     for (name, prog, query, extra) in [
         ("blastp", "blastp", "q.fa", &[][..]),
@@ -849,7 +798,7 @@ fn a_protein_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
             let mut args = vec![prog, "-query", query, "-db", "dba0"];
             args.extend_from_slice(extra);
             args.extend(["-num_threads", threads, "-outfmt", "6 std slen"]);
-            let out = losat(&dir.0, &args);
+            let out = losat(&dir, &args);
             assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
             assert_eq!(
                 (out_str(&out.stdout), out_str(&out.stderr)),
@@ -945,7 +894,7 @@ fn patch_nucl_db_zero_len(dir: &Path, name: &str, zero_oid: usize) {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:378
 #[test]
 fn a_nucleotide_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
-    let dir = TempDir::new("zero-mt-nucl");
+    let dir = scratch("losat-prot32-zero-mt-nucl");
     let big = dna_for_protein(&AA_PATTERN.repeat(15));
     let small = dna_for_protein(&format!(
         "{}{}{}",
@@ -960,24 +909,24 @@ fn a_nucleotide_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
         "K".repeat(30)
     ));
     let query = AA_PATTERN.repeat(3);
-    fs::write(dir.0.join("q.fa"), format!(">q\n{query}\n")).unwrap();
+    fs::write(dir.join("q.fa"), format!(">q\n{query}\n")).unwrap();
     fs::write(
-        dir.0.join("qn.fa"),
+        dir.join("qn.fa"),
         format!(">qn\n{}\n", dna_for_protein(&query)),
     )
     .unwrap();
-    make_nucl_db(&dir.0, "n0", &format!(">big\n{big}\n"));
-    patch_nucl_db_zero_len(&dir.0, "n0", 0);
-    make_nucl_db(&dir.0, "ns", &format!(">small\n{small}\n"));
-    fs::write(dir.0.join("na_0s.nal"), "TITLE na_0s\nDBLIST n0 ns\n").unwrap();
+    make_nucl_db(&dir, "n0", &format!(">big\n{big}\n"));
+    patch_nucl_db_zero_len(&dir, "n0", 0);
+    make_nucl_db(&dir, "ns", &format!(">small\n{small}\n"));
+    fs::write(dir.join("na_0s.nal"), "TITLE na_0s\nDBLIST n0 ns\n").unwrap();
     make_nucl_db(
-        &dir.0,
+        &dir,
         "ns_mid",
         &format!(">small\n{small}\n>big\n{big}\n>small2\n{small2}\n"),
     );
-    patch_nucl_db_zero_len(&dir.0, "ns_mid", 1);
+    patch_nucl_db_zero_len(&dir, "ns_mid", 1);
 
-    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zero_length_mt");
+    let frozen = fixture("zero_length_mt");
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut ran = 0usize;
     let mut runnable = 0usize;
@@ -989,10 +938,7 @@ fn a_nucleotide_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
     ];
     for db in ["na_0s", "ns_mid"] {
         for (name, prog, query, extra) in searches {
-            let expected = losat::wording::losat_output_bytes(
-                &fs::read(frozen.join(format!("{name}.{db}.out"))).unwrap(),
-            )
-            .into_owned();
+            let expected = in_losat_words(&frozen.join(format!("{name}.{db}.out")));
             let expected_err = losat::wording::losat_bytes(
                 &fs::read(frozen.join(format!("{name}.{db}.err"))).unwrap(),
             )
@@ -1007,7 +953,7 @@ fn a_nucleotide_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
                 let mut args = vec![prog, "-query", query, "-db", db];
                 args.extend_from_slice(extra);
                 args.extend(["-num_threads", &t_str, "-outfmt", "6 std slen"]);
-                let out = losat(&dir.0, &args);
+                let out = losat(&dir, &args);
                 assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
                 assert_eq!(
                     (out_str(&out.stdout), out_str(&out.stderr)),
@@ -1056,7 +1002,7 @@ fn makeblastdb_raw_copy_matches_ncbi_errors_and_partial_close() {
         ]);
         assert_rc_err(&out, rc, err, db);
         assert!(
-            !fx.dir.0.join(format!("{outname}.pin")).exists(),
+            !fx.dir.join(format!("{outname}.pin")).exists(),
             "{db} should not leave .pin"
         );
     }
@@ -1081,7 +1027,7 @@ fn makeblastdb_raw_copy_matches_ncbi_errors_and_partial_close() {
         ]);
         assert_rc_err(&out, rc, err, db);
         assert!(
-            fx.dir.0.join(format!("{outname}.pin")).exists(),
+            fx.dir.join(format!("{outname}.pin")).exists(),
             "{db} should close partial .pin"
         );
         let info = fx.run(&["blastdbcmd", "-db", &outname, "-dbtype", "prot", "-info"]);

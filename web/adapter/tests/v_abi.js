@@ -2094,10 +2094,7 @@ async function checkStrategyImports(engine, native, scratch) {
       const strategy = words[words.indexOf("-import_search_strategy") + 1];
       const input = (option) => (words.includes(option) ? fs.readFileSync(path.join(cwd, words[words.indexOf(option) + 1])) : Buffer.alloc(0));
       const bytes = fs.readFileSync(path.join(cwd, strategy));
-      const file = reactor.call("losat_web2_file_begin", 3, strategy, bytes.length);
-      assert.ok(file.status > 0, `${name}: file_begin: ${file.error}`);
-      assert.equal(reactor.call("losat_web2_file_chunk", file.status, bytes).status, 0);
-      assert.equal(reactor.call("losat_web2_file_end", file.status).status, 0);
+      const file = registerStrategy(reactor, strategy, bytes);
       for (const outfmt of [undefined, "11"]) {
         const expected = nativeOutputs(native, { program, argv, outfmt, cwd }, scratch);
         const warnings = expected.own.toString().split("\n").filter((line) => line.includes(" Overriding ")).map((line) => line.split("] ")[1]);
@@ -2124,12 +2121,66 @@ async function checkStrategyImports(engine, native, scratch) {
           rows++;
         }
       }
-      assert.equal(reactor.call("losat_web2_file_release", file.status).status, 0);
+      assert.equal(reactor.call("losat_web2_file_release", file).status, 0);
     }
   } finally {
     await close();
   }
   return rows;
+}
+
+// losat_web2_strategy (version 25): the sequences that a strategy file gives (stream 17) are those that the CLI's run of the
+// same argv searches: the CLI with them as its -query and -subject, and the range as its -query_loc, writes the same outfmt 0, 6
+// and 7 but for the name of the -subject file, which the reports of a strategy lack as NCBI's do. A strategy of a database
+// gives its name, and a file cut short the CLI's error.
+function checkStrategyInputs(reactor, native, scratch) {
+  const folder = path.join(ROOT, "LOSAT/tests/fixtures/strategy/import/ss"), directory = fs.mkdtempSync(path.join(scratch, "given."));
+  const cli = (argv) => require("node:child_process").spawnSync(native, argv, { cwd: directory, maxBuffer: 1 << 30 });
+  const read = (program, bytes, more = []) => {
+    fs.writeFileSync(path.join(directory, "s.ss"), bytes);
+    const file = registerStrategy(reactor, "s.ss", bytes);
+    const argv = [program, "-import_search_strategy", "s.ss", ...more];
+    const given = reactor.call("losat_web2_strategy", argvOf(argv)), frames = reactor.chunks.get(17) ?? [];
+    assert.equal(reactor.call("losat_web2_file_release", file).status, 0);
+    const texts = [0, 1].map((role) => Buffer.concat(frames.filter((frame) => frame.readUInt32LE(0) === role).map((frame) => frame.subarray(4))));
+    assert.ok(frames.every((frame) => frame.length > 4 && frame.length <= 1048576), "frames of at most 1 MiB");
+    return { argv, given, texts };
+  };
+  let rows = 0;
+  for (const name of ["blastn.sub", "blastn.sub_qloc", "blastn.sub_strand", "blastn.subown", "blastp.sub_range", "blastx.sub", "tblastn.sub", "tblastx.sub"]) {
+    const program = name.split(".")[0];
+    for (const more of [[], ["-parse_deflines"]]) {
+      const { argv, given, texts } = read(program, fs.readFileSync(path.join(folder, `${name}.ss`)), more);
+      assert.equal(given.status, 0, `${name}: ${given.error}`);
+      const range = name === "blastn.sub_qloc" ? [10, 100] : null;
+      assert.deepEqual(JSON.parse(given.streams.get(2).toString()), { program, query: true, query_range: range, subject: "sequences", database: null }, name);
+      ["q.fa", "s.fa"].forEach((file, role) => fs.writeFileSync(path.join(directory, file), texts[role]));
+      for (const format of ["0", "6", "7"]) {
+        const inputs = ["-query", "q.fa", "-subject", "s.fa", ...(range === null ? [] : ["-query_loc", range.join("-")])];
+        const [own, over] = [argv, [...argv, ...inputs]].map((words) => cli([...words, "-outfmt", format]));
+        assert.equal(own.status, 0, `${name}: ${own.stderr}`);
+        assert.ok(own.stdout.length > 0 && own.stdout.toString("latin1") === over.stdout.toString("latin1").replaceAll(" (Input: s.fa).", ".").replaceAll("(Input: s.fa)", "(Input: )"), `${name} ${more} -outfmt ${format}: the CLI's output with the sequences given`);
+        rows++;
+      }
+    }
+  }
+  const database = read("blastn", fs.readFileSync(path.join(folder, "blastn.db.ss")), ["-query", "q.fa"]);
+  assert.deepEqual(JSON.parse(database.given.streams.get(2).toString()), { program: "blastn", query: false, query_range: null, subject: "database", database: "tests/db_search/arch_snucl" });
+  const whole = fs.readFileSync(path.join(folder, "blastp.sub.ss")), cut = read("blastp", whole.subarray(0, whole.length >> 1));
+  assert.equal(cut.given.status, -1);
+  assert.equal(cut.given.streams.size, 0, "a file that is refused gives nothing");
+  assert.equal(cut.given.error, cli(cut.argv).stderr.toString(), "the CLI's error of a file cut short");
+  fs.rmSync(directory, { recursive: true });
+  return rows + 2;
+}
+
+// Registers `bytes` as the search strategy file `name` (kind 3) and returns its handle.
+function registerStrategy(reactor, name, bytes) {
+  const file = reactor.call("losat_web2_file_begin", 3, name, bytes.length);
+  assert.ok(file.status > 0, `${name}: file_begin: ${file.error}`);
+  assert.equal(reactor.call("losat_web2_file_chunk", file.status, bytes).status, 0);
+  assert.equal(reactor.call("losat_web2_file_end", file.status).status, 0);
+  return file.status;
 }
 
 // -logfile against the run's real files (D19, probe cases s0-* through s4-* plus registered -conffile and
@@ -3058,7 +3109,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 24);
+    assert.equal(own.exports.losat_web2_abi_version(), 25);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
@@ -3073,6 +3124,7 @@ async function main() {
     console.log(`ok ${engine.name} -export_search_strategy: ${strategyRows} runs of two or more batches as the CLI's`);
     const importRows = await checkStrategyImports(engine, options.native, scratch);
     console.log(`ok ${engine.name} -import_search_strategy: ${importRows} runs with inputs of their own as the CLI's`);
+    console.log(`ok ${engine.name} losat_web2_strategy: ${checkStrategyInputs(own, options.native, scratch)} checks of what a strategy file gives`);
     console.log(`ok ${engine.name} help and version: ${await checkPrints(engine, own, options.native)} argvs as the CLI`);
     const subjects = new Map(); // "program subject data_loaders" -> handle, kept across runs
     const subjectReactors = new Map(); // the same key -> the reactor that holds the handle (a run directory's instance has its own)

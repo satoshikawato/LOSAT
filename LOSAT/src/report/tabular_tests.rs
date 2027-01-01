@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The spec of an application whose formatter gets the custom delimiter (blastp's).
 fn blastp_spec(format: ReportFormat, choice: &FormatChoice) -> Option<TabularSpec> {
@@ -463,6 +464,7 @@ fn taxonomy_names_get_ncbis_fillers() {
             gap_opens: 0,
             gaps: 0,
             num_ident: 10,
+            engine_ident: 10,
             q_frame: 1,
             s_frame: 1,
             rows: None,
@@ -534,7 +536,7 @@ fn taxonomy_names_get_ncbis_fillers() {
             blast_name: blast.into(),
             super_kingdom: Ok(kingdom.into()),
         };
-        (taxid, (Some(names), Vec::new()))
+        (taxid, Some(names))
     };
     let found = TabularNames::of_answers(
         Some("blastp"),
@@ -570,8 +572,8 @@ fn taxonomy_names_get_ncbis_fillers() {
     );
 }
 
-// NCBI writes the texts of opening at the first lookup of the report, and a lookup's own
-// texts at each lookup: the plural names' lookups before the singular one's.
+// The texts of the lookups (of opening, and the run's one warning of a short `taxdb.btd`) come at
+// the first lookup of the report.
 #[test]
 fn row_messages_follow_the_lookups() {
     let spec = blastp_spec(
@@ -585,13 +587,8 @@ fn row_messages_follow_the_lookups() {
     .unwrap();
     let names = TabularNames::of_answers(
         Some("blastn"),
-        vec!["open".into()],
-        [
-            (99990, (None, vec!["offset".into()])),
-            (9606, (None, Vec::new())),
-        ]
-        .into_iter()
-        .collect(),
+        vec!["open".into(), "warning".into()],
+        [(99990, None), (9606, None)].into_iter().collect(),
     );
     let none = TabularTaxonomy::default();
     assert!(names.row_messages(&spec, &none).is_empty());
@@ -601,12 +598,9 @@ fn row_messages_follow_the_lookups() {
     };
     assert_eq!(
         String::from_utf8(names.row_messages(&spec, &last)).unwrap(),
-        "Error: [blastn] open\nError: [blastn] offset\nError: [blastn] offset\n"
+        "Error: [blastn] open\nError: [blastn] warning\n"
     );
-    assert_eq!(
-        String::from_utf8(names.row_messages(&spec, &last)).unwrap(),
-        "Error: [blastn] offset\nError: [blastn] offset\n"
-    );
+    assert!(names.row_messages(&spec, &last).is_empty());
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908 (the frames only with a field of `SetCounts`' block, `num_ident >
@@ -662,6 +656,7 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
             gap_opens: 0,
             gaps: 0,
             num_ident,
+            engine_ident: num_ident,
             q_frame: 1,
             s_frame: 1,
             rows,
@@ -683,7 +678,9 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
     let frames = spec(ReportFormat::Tabular, "qseqid frames sframe");
     assert_eq!(row(&frames, 3, None), "q\t0/0\t0\n");
     let counted = spec(ReportFormat::Tabular, "nident frames sframe");
-    assert_eq!(row(&counted, 0, None), "0\t0/0\t0\n");
+    // `nident` alone shows the count and the frames also of an HSP without identities, where
+    // NCBI 2.17.0's block stays closed (`TabularSpec::shows_counts`).
+    assert_eq!(row(&counted, 0, None), "0\t1/1\t1\n");
     assert_eq!(row(&counted, 3, None), "3\t1/1\t1\n");
     let positives = spec(ReportFormat::Tabular, "nident positive mismatch sstrand");
     assert_eq!(
@@ -714,6 +711,40 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
         String::from_utf8(out).unwrap(),
         "# PSIBLAST 2.17.0+\n# Iteration: 1\n# Query: q1 title\n# Database: db\n# 0 hits found\n"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// The rows that keep NCBI's 0 (`TabularSpec::keeps_engine_count`): `nident` as the only field of the
+// alignment, an engine's count of 0 and another record's letters. Any other row shows its counts,
+// and the last question is not asked for it.
+#[test]
+fn only_another_records_letters_keep_the_engines_count_of_nident_alone() {
+    let keeps = |fields: &str, engine_ident: usize, other: bool| {
+        let asked = std::cell::Cell::new(false);
+        let choice = FormatChoice {
+            number: 6,
+            spec: fields.as_bytes().to_vec(),
+            delimiter: Vec::new(),
+        };
+        let spec = blastp_spec(ReportFormat::Tabular, &choice).unwrap();
+        let kept = spec.keeps_engine_count(engine_ident, || {
+            asked.set(true);
+            other
+        });
+        (kept, asked.get())
+    };
+    for alone in ["nident", "qseqid sseqid nident frames sframe evalue"] {
+        assert_eq!(keeps(alone, 0, true), (true, true), "{alone}");
+        assert_eq!(keeps(alone, 0, false), (false, true), "{alone}");
+        assert_eq!(keeps(alone, 1, true), (false, false), "{alone}");
+    }
+    for other_fields in ["nident pident", "nident length", "qseqid frames sframe"] {
+        assert_eq!(
+            keeps(other_fields, 0, true),
+            (false, false),
+            "{other_fields}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:219-255 (`sseqid`, `sacc`, `saccver`, `sgi`: the subject's own ids) and
@@ -760,6 +791,7 @@ fn id_columns_are_the_subject_s_own() {
         gap_opens: 0,
         gaps: 0,
         num_ident: 6,
+        engine_ident: 6,
         q_frame: 1,
         s_frame: 1,
         rows: None,
@@ -824,6 +856,7 @@ fn query_and_subject_bytes_are_their_fields_bytes_in_a_row() {
         gap_opens: 0,
         gaps: 0,
         num_ident: 6,
+        engine_ident: 6,
         q_frame: 1,
         s_frame: 1,
         rows: None,
@@ -901,6 +934,7 @@ fn failed_rows(fields: &str, subjects: &[TabularSubject<'_>]) -> String {
         gap_opens: 0,
         gaps: 0,
         num_ident: 450,
+        engine_ident: 450,
         q_frame: 1,
         s_frame: 1,
         rows: None,
@@ -1332,17 +1366,16 @@ fn a_load_that_throws_writes_the_kept_row() {
 // ends the reads and gives NCBI's exception (exit status 2).
 #[test]
 fn the_default_row_of_a_throw_keeps_the_last_loaded_subject() {
-    let config = crate::report::outfmt6::OutputConfig::ncbi_compat();
     let saccver = |index: usize| ["AAA00001.1", "BBB00002.1"][index];
     let mut rows = TabularRows::default();
     assert!(rows.kept_id().is_none());
     rows.found(1);
     assert_eq!(rows.kept_id(), Some(1));
     let mut out = Vec::new();
-    rows.write_thrown_default(&mut out, b"q1", saccver, 1e-30, 55.4, &config)
+    rows.write_thrown_default(&mut out, b"q1", saccver, 1e-30, 55.4)
         .unwrap();
     rows.found(0);
-    rows.write_thrown_default(&mut out, b"q1", saccver, 0.5, 120.7, &config)
+    rows.write_thrown_default(&mut out, b"q1", saccver, 0.5, 120.7)
         .unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
@@ -1718,6 +1751,7 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
         gap_opens: 0,
         gaps: 0,
         num_ident: 10,
+        engine_ident: 10,
         q_frame: 0,
         s_frame: 0,
         rows: None,
@@ -2027,6 +2061,7 @@ fn table_counts_leave_out_the_query_rows_end_gaps() {
             gap_opens,
             gaps,
             num_ident: 190,
+            engine_ident: 190,
             q_frame: 0,
             s_frame: 0,
             rows: None,
@@ -2225,6 +2260,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         gap_opens: 0,
         gaps: 0,
         num_ident: 10,
+        engine_ident: 10,
         q_frame: 0,
         s_frame: 1,
         rows: None,
@@ -2314,12 +2350,12 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     let blastn = TabularWriter::new(&nident_spec, Program::Blastn, "BLASTN 2.17.0+", None);
     let mut rows = TabularRows::default();
     let mut buf = Vec::new();
-    hsp.num_ident = 0;
+    (hsp.num_ident, hsp.engine_ident) = (0, 0);
     assert!(tblastx
         .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
         .is_none());
     assert_eq!(buf, b"q1\t0\n");
-    hsp.num_ident = 10;
+    (hsp.num_ident, hsp.engine_ident) = (10, 10);
     let stop = tblastx
         .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
         .expect("the letters of a row with identities");
@@ -2342,7 +2378,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     };
     let mut rows = TabularRows::default();
     let mut buf = Vec::new();
-    hsp.num_ident = 0;
+    (hsp.num_ident, hsp.engine_ident) = (0, 0);
     for s_frame in [1, -1] {
         hsp.s_frame = s_frame;
         assert!(letters
@@ -2361,7 +2397,8 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         Some(RowStopKind::UnresolvedRow)
     );
     // `nident` and `sframe` of a minus-strand Std-seg row in a BLASTN report: the frame's null
-    // pointer only where the identities open the counts' block.
+    // pointer only where the engine's identities open NCBI's counts' block; without them the row
+    // shows the frame it is given (`TabularSpec::shows_counts`; NCBI's 0).
     let nident_frame_rows =
         TabularWriter::new(&nident_frame, Program::Blastn, "BLASTN 2.17.0+", None)
             .translated_rows();
@@ -2371,8 +2408,8 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     assert!(nident_frame_rows
         .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
         .is_none());
-    assert_eq!(buf, b"q1\t0\t0\n");
-    hsp.num_ident = 10;
+    assert_eq!(buf, b"q1\t0\t-1\n");
+    (hsp.num_ident, hsp.engine_ident) = (10, 10);
     assert_eq!(
         nident_frame_rows
             .row(&mut buf, &mut rows, &query, &empty_subject, None, &hsp)
@@ -2606,6 +2643,7 @@ fn subject_columns_past_int4_are_their_values() {
                     gap_opens: 0,
                     gaps: 0,
                     num_ident: 6,
+                    engine_ident: 6,
                     q_frame: 1,
                     s_frame,
                     rows: None,
@@ -2775,31 +2813,21 @@ fn row_counts_equal_the_loop_they_replaced() {
         (ident, positive)
     }
     let letters = b"ACDEFGHIKLMNPQRSTVWYXBZUO*-acgtn";
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for len in 0..300usize {
         // A subject row of mostly equal letters (a hit), one of random letters, one shorter.
-        let qrow: Vec<u8> = (0..len)
-            .map(|_| letters[(next() % letters.len() as u64) as usize])
-            .collect();
+        let qrow = rng.picks(letters, len);
         let near: Vec<u8> = qrow
             .iter()
             .map(|&q| {
-                if next() % 4 == 0 {
-                    letters[(next() % letters.len() as u64) as usize]
+                if rng.next().is_multiple_of(4) {
+                    rng.pick(letters)
                 } else {
                     q
                 }
             })
             .collect();
-        let random: Vec<u8> = (0..len)
-            .map(|_| letters[(next() % letters.len() as u64) as usize])
-            .collect();
+        let random = rng.picks(letters, len);
         let shorter = &near[..len / 2];
         for srow in [&near[..], &random[..], shorter] {
             for matrix in [None, Some(ScoringMatrix::Blosum62)] {

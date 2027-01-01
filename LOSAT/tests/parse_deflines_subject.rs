@@ -670,6 +670,41 @@ fn outfmt_0_of_one_record_with_masks_is_written() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// TBLASTX's `nident` alone for a subject that the scope finds as the query, whose HSPs (F over Y in
+// every column) have no identity: the row shows the subject's own count, 0, and the HSP's frames,
+// not the count of the query's letters against themselves (`tblastx::tabular::row_letters`). With
+// another field of the alignment NCBI's formatter reads the found query, and so does LOSAT.
+#[test]
+fn tblastx_counts_a_subject_found_as_the_query_by_its_own_letters() {
+    let (query, subject) = ("TTT".repeat(40), "TAC".repeat(40));
+    let table = |fields: &str| {
+        let extra = ["-seg", "no", "-threshold", "9"];
+        let (status, out, err) = run_with(
+            "tblastx-nident",
+            "tblastx",
+            &query,
+            &subject,
+            &["x"],
+            &["x"],
+            fields,
+            &extra,
+        );
+        assert_eq!((status, err.as_str()), (0, ""));
+        let out = String::from_utf8(out).unwrap();
+        out.lines().map(str::to_string).collect::<Vec<_>>()
+    };
+    let alone = table("6 nident sframe");
+    assert!(!alone.is_empty());
+    assert!(alone.iter().all(|row| row == "0\t1"), "{alone:?}");
+    let opened = table("6 nident sframe length");
+    assert_eq!(opened.len(), alone.len());
+    for row in &opened {
+        let cells: Vec<&str> = row.split('\t').collect();
+        assert_eq!(cells[0], cells[2], "{row}");
+    }
+}
+
 // The option reads the subject's ids; without it the same file has no conflicts.
 #[test]
 fn the_same_files_without_the_option_are_searched() {
@@ -1706,6 +1741,128 @@ fn the_messages_of_a_query_read_past_its_earlier_record_are_in_ncbi_s_order() {
                 "<Iteration_message>q1 a:  q1 a: {messages}  No hits found</Iteration_message>"
             ))),
             "{case} outfmt 5"
+        );
+    }
+}
+
+/// DELTABLAST's `-subject` set of several records read with `-parse_deflines`, searched by several
+/// queries (the first round makes one result for each query and record, which share the set's
+/// parsed records and tabular ids): each pair's row has its own record's ids (`sseqid`, `sacc`,
+/// `saccver`), whatever the pair's place among the results, and a record without a hit has none.
+/// The rows are NCBI BLAST+ 2.17.0's.
+#[test]
+fn deltablast_subject_set_rows_show_each_records_parsed_ids_for_each_query() {
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = temp_dir("deltablast_set_ids");
+    let letters: String =
+        std::fs::read_to_string(tests_dir.join("db_search/x76/qpp_weak_unver_2.faa"))
+            .unwrap()
+            .lines()
+            .skip(1)
+            .collect();
+    let queries = dir.path().join("q.fa");
+    std::fs::write(
+        &queries,
+        format!(">sp|Q00001|qa first\n{letters}\n>sp|Q00002|qb second\n{letters}\n"),
+    )
+    .unwrap();
+    let subjects = dir.path().join("s.fa");
+    std::fs::write(
+        &subjects,
+        format!(
+            ">sp|P00001|a one\n{letters}\n>emb|X00002.1|b two\n{letters}\n>plain three\n{letters}\n\
+             >sp|P00004.2|d four\nMKVLAAGIVGLLLAQWERTYHKDENPSTCWFGRRKLMDEVQ\n"
+        ),
+    )
+    .unwrap();
+    let mut expected = String::new();
+    for query in ["sp|Q00001|qa", "sp|Q00002|qb"] {
+        for row in [
+            "sp|P00001|a\tP00001\tP00001\t0.0",
+            "emb|X00002.1|b\tX00002\tX00002.1\t1.13e-62",
+            "plain\tplain\tplain\t0.0",
+        ] {
+            expected.push_str(&format!("{query}\t{row}\n"));
+        }
+    }
+    for threads in ["1", "4"] {
+        let output = losat()
+            .current_dir(&tests_dir)
+            .args(["deltablast", "-query"])
+            .arg(&queries)
+            .arg("-subject")
+            .arg(&subjects)
+            .args(["-rpsdb", "db_search/delta/deltatest", "-parse_deflines"])
+            .args(["-evalue", "1e-10", "-num_threads", threads])
+            .args(["-outfmt", "6 qseqid sseqid sacc saccver evalue"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{threads} threads: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{threads} threads"
+        );
+    }
+}
+
+/// The same with a subject that the scope finds as a query (line RG-XT item X7-6, row
+/// `db.x76.deltablast.split.p2.f6` with a second query): query `s1` has the id of subject `s1`, so
+/// the results of both queries with `s1` have the find, and their results with `s2` and `s3` have
+/// none. The rows are NCBI BLAST+ 2.17.0's.
+#[test]
+fn deltablast_subject_set_with_a_found_subject_and_two_queries_writes_ncbis_rows() {
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let dir = temp_dir("deltablast_set_found");
+    let fixtures = tests_dir.join("db_search/x76");
+    let letters = |text: &str| -> String { text.lines().skip(1).collect() };
+    let first = std::fs::read_to_string(fixtures.join("qpp_split.faa")).unwrap();
+    let subjects = std::fs::read_to_string(fixtures.join("sp_split.fa")).unwrap();
+    let records: Vec<&str> = subjects
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .collect();
+    let queries = dir.path().join("q.fa");
+    std::fs::write(
+        &queries,
+        format!(
+            "{}\n>q2 second query\n{}\n",
+            first.trim_end(),
+            letters(records[0])
+        ),
+    )
+    .unwrap();
+    let set = dir.path().join("s.fa");
+    std::fs::write(
+        &set,
+        format!(
+            "{}\n>s3 third unrelated\nMKVLAAGIVGLLLAQWERTYHKDENPSTCWFGRRKLMDEVQ\n",
+            subjects.trim_end()
+        ),
+    )
+    .unwrap();
+    let expected = "s1\ts2\t100.000\t359\t0\t0\t1\t359\t1\t359\t2.32e-109\t312\n\
+                    s1\ts1\t5.234\t363\t333\t7\t3\t358\t10\t368\t1.77e-129\t364\n\
+                    q2\ts2\t100.000\t359\t0\t0\t1\t359\t1\t359\t2.32e-109\t312\n\
+                    q2\ts1\t5.234\t363\t333\t7\t3\t358\t10\t368\t1.77e-129\t364\n";
+    for threads in ["1", "4"] {
+        let output = losat()
+            .current_dir(&tests_dir)
+            .args(["deltablast", "-query"])
+            .arg(&queries)
+            .arg("-subject")
+            .arg(&set)
+            .args(["-rpsdb", "db_search/delta/deltatest", "-parse_deflines"])
+            .args(["-evalue", "1e-10", "-num_threads", threads, "-outfmt", "6"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{threads} threads: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{threads} threads"
         );
     }
 }

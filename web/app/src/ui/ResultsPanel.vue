@@ -16,9 +16,10 @@ import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
 import type { HspId, ResultsBrowser } from '../application/results';
 import { archiveOf, archiveProblem, formatProblem, isToolRun, keptOutputsWritten } from '../application/run-kept';
-import { shellWords } from '../domain/argv';
+import type { SessionFile } from '../application/session-file';
+import { argvParts, shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
-import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
+import { fromText, inputFileLabel, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecord, runInputRecords, searchedProgram, type RunSnapshot } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
@@ -33,9 +34,10 @@ import DevelopmentBuild from './DevelopmentBuild.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
 import { runProgramText } from './run-phase';
+import FileWait from './FileWait.vue';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
-import { endOf, jumpTo, keepInPlace, NOWHERE } from './keep-in-place';
+import { endOf, jumpTo, keepInPlace, NOWHERE, pointedPlace, usePreferredPlace } from './keep-in-place';
 import LosatLoader from './LosatLoader.vue';
 import { archiveProblemParts } from './message-place-text';
 import OutputsView from './OutputsView.vue';
@@ -45,6 +47,7 @@ import ResultNotices from './ResultNotices.vue';
 import RunDetails from './RunDetails.vue';
 import RunFiles from './RunFiles.vue';
 import RunStatus from './RunStatus.vue';
+import SessionFileActions from './SessionFileActions.vue';
 import { alignmentsWaiting } from './run-phase';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
@@ -58,11 +61,14 @@ export type ResultsView = 'hits' | 'outputs' | 'details';
 const props = defineProps<{
   coordinator: Coordinator;
   results: ResultsBrowser;
+  session: SessionFile;
   files: FastaFiles;
   runs: readonly AnyRunView[];
   counts?: CountsLoader | undefined;
   /** The search form cannot take a run now (AppView). */
   editBusy: boolean;
+  /** "Edit Search" reads the files of the form (AppView). */
+  editReading: boolean;
 }>();
 /**
  * "Run a search" of the empty results page, "Edit Search" of a search run, or tool output actions ("Use in BLASTN", "Mask with these counts", "Use as
@@ -71,6 +77,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   search: [];
   'edit-search': [run: RunSnapshot];
+  'cancel-edit': [];
   'use-in-blastn': [file: File];
   'use-taxid-in-blastn': [taxid: number];
   'mask-with-counts': [entry: SessionCountsEntry];
@@ -89,7 +96,9 @@ const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const filterForm = ref<InstanceType<typeof ResultFilters>>();
 /** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
-const viewTabs = ref<{ focus: (options?: FocusOptions) => void }>();
+const viewTabs = ref<{ focus: (options?: FocusOptions) => void; $el: Element }>();
+// The notices above them come, go and change by themselves.
+usePreferredPlace(pointedPlace(() => viewTabs.value?.$el));
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -214,7 +223,7 @@ const downloads = computed(() => {
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
     const input = prints === undefined ? run?.snapshot[role] : undefined;
-    if (input?.from !== undefined) items.push({ key: `input-${role}`, input: role, label: `${input.name} (-${role})`, testid: `results-download-${role}` });
+    if (input?.from !== undefined) items.push({ key: `input-${role}`, input: role, label: inputFileLabel(run!.snapshot, role), testid: `results-download-${role}` });
   }
   (run?.record.runFiles ?? []).forEach((file, index) =>
     items.push({ key: `file-${index}`, runFile: index, label: `${file.name} (-${runFileOption(file)})`, testid: `results-download-run-file-${index}` }),
@@ -296,7 +305,8 @@ const selected = computed(() => props.runs.find((run) => run.snapshot.runId === 
 const selectedSearch = computed(() => (selected.value !== undefined && !isToolRun(selected.value) ? selected.value : undefined));
 const selectedTool = computed(() => (selected.value !== undefined && isToolRun(selected.value) ? selected.value : undefined));
 const loaded = computed(() => state.value.loaded);
-// The page keeps the reader's place (the list of queries, the plots' canvases and the tables' rows: `usePreferredPlace`) at
+// The page keeps the reader's place (the list of queries, the plots' canvases, the tables' rows, and under the pointer
+// the tabs above and the band of the Alignments: `usePreferredPlace`) at
 // each change of the results: the notice above them, the Range of the chosen HSP, the subject's heading and the alignment
 // as it is read follow it. The store says that its state changed before Vue updates the page: a watcher in a plot would run after what
 // is above it was updated, and measure the plot where that had moved it.
@@ -364,7 +374,7 @@ function runLabel(run: AnyRunView): string {
  * which CommandText quotes as on a command line, so that they can be typed again ("Additional options").
  */
 function options(run: RunView): readonly string[] {
-  return run.snapshot.argv.slice(5);
+  return argvParts(run.snapshot.argv).options;
 }
 
 /** The program and the task that the search used (the run's, `RunSnapshot.task`: the argv's, or the engine's default), once the run is read. */
@@ -421,7 +431,10 @@ function clearFilters(): void {
 
 <template>
   <section class="results" data-testid="results-panel">
-    <h2 ref="heading" data-testid="results-heading">Results</h2>
+    <div class="results-head">
+      <h2 ref="heading" data-testid="results-heading">Results</h2>
+      <SessionFileActions :session="session" :runs="runs" />
+    </div>
     <p v-if="runs.length === 0" data-testid="results-empty">
       <button type="button" class="primary-action" data-testid="results-run-a-search" @click="emit('search')">Run a search</button>
     </p>
@@ -477,6 +490,7 @@ function clearFilters(): void {
             >
               Download All
             </button>
+            <FileWait :reading="editReading" says="Reading the files…" testid="results-edit" @cancel="emit('cancel-edit')" @focus-lost="focusEditSearch" />
             <ul v-if="state.phase === 'ready' && loaded && downloadsOpen" :id="downloadsId" ref="downloadsList" class="download-list" data-testid="results-download-menu">
               <li v-for="item in downloads" :key="item.key">
                 <button type="button" :data-testid="item.testid" :disabled="item.disabled" @click="download(item)">{{ item.label }}</button>
@@ -543,7 +557,7 @@ function clearFilters(): void {
                 <dt>Query file</dt>
                 <!-- Quoted as Run details and the command write it (line WQA's D33, R2 L-d). -->
                 <dd data-testid="results-query-file">
-                  {{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}
+                  <span class="as-typed">{{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}</span>
                 </dd>
               </template>
               <template v-else-if="onlyQuery !== undefined">

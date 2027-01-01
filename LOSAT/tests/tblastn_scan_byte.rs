@@ -5,19 +5,19 @@
 //! The switch's scan returns NCBI's offset pairs and scan range on every call (the unit test
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares the calls of both forms), so a search
 //! with it gives the report of the scan before it (`LOSAT_X_TBNSCANBYTE=0`) and takes as many scan
-//! calls. The switch is on by default: the AVX2 forms where the CPU has AVX2 and POPCNT, the plain
-//! loops for sparse tables (at most three tenths of the cells with hits) on every other
-//! CPU; `=2` takes the plain loops on any CPU for every table and
+//! calls. The switch is on by default: the vector forms where the CPU has them (AVX2 and
+//! POPCNT, NEON, simd128), the plain loops for sparse tables (at most three tenths of the cells with
+//! hits) on every other CPU; `=2` takes the plain loops on any CPU for every table and
 //! `=3` for sparse tables only. It is off with `=0`;
 //! it acts in the unit path, which every search takes. These tests compare the reports and read the
-//! `[X_STATS] TBNSCANBYTE units= calls= avx2= runs= steps= holds=` line (`LOSAT_X_STATS=1`), the
+//! `[X_STATS] TBNSCANBYTE units= calls= vector= runs= steps= holds=` line (`LOSAT_X_STATS=1`), the
 //! `[X_STATS] TBNSCANBF` line of the branch-free scan before it. `LOSAT_X_CHAINRUN` (in the strict
-//! set) writes a chain's first pairs as one run in the AVX2 copy; `runs=` counts the scan calls
+//! set) writes a chain's first pairs as one run in the vector copy; `runs=` counts the scan calls
 //! whose copy did, and `the_chain_runs_change_no_report` compares it with `=0`. `LOSAT_X_LISTSTEP`
-//! (in the strict set) writes a block's candidate list eight words a step by masks in the AVX2
+//! (in the strict set) writes a block's candidate list eight words a step by masks in the vector
 //! candidate stage; `steps=` counts the scan calls that did, and `the_list_masks_change_no_report`
 //! compares it with `=0`. `LOSAT_X_COPYHOLD` (in the strict set) lists the words' subject offsets
-//! and copies on pointers held through the block in the AVX2 forms; `holds=` counts the scan calls
+//! and copies on pointers held through the block in the vector forms; `holds=` counts the scan calls
 //! that did, and `the_held_copy_changes_no_report` compares it with `=0`. The same searches check
 //! `LOSAT_X_TBNHITSTEP` (in the strict set), the two-hit loop of the units after the scan
 //! (`the_hit_steps_change_no_report`).
@@ -28,101 +28,57 @@
 //! subject is `tests/fasta/MelaMJNV.fasta`. The last test changes the offset array size
 //! (`LOSAT_X_TBNPAIRCAP`) instead.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-/// The two query files: the first protein of `PemoMJNVA.faa` (written once per test process),
-/// and the whole file.
-fn queries() -> &'static [PathBuf; 2] {
-    static FILES: std::sync::OnceLock<[PathBuf; 2]> = std::sync::OnceLock::new();
-    FILES.get_or_init(|| {
-        let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/PemoMJNVA.faa");
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tblastn_scan_byte");
-        std::fs::create_dir_all(&dir).expect("work directory");
-        let one = dir.join(format!("one.{}.faa", std::process::id()));
-        let text = std::fs::read_to_string(&all).expect("query file");
-        let second = text[1..].find('>').map_or(text.len(), |at| at + 1);
-        std::fs::write(&one, &text[..second]).expect("query file");
-        [one, all]
-    })
+use crate::support::{counted_search, counts, fasta, FirstAndAll};
+
+/// The two query files: the first protein of `PemoMJNVA.faa`, and the whole file.
+fn queries() -> FirstAndAll {
+    FirstAndAll::new("tblastn-scan-byte", fasta("PemoMJNVA.faa"), 1)
 }
 
 /// One TBLASTN run against `MelaMJNV.fasta` (`-outfmt 6` on standard output) with `variables` and
-/// `LOSAT_X_STATS` as its only `LOSAT_*` variables, except the caller's `LOSAT_BLASTX_WORKER_LOG`,
-/// which names the log of a build with the worker probe (`--all-features`). Returns the report and
-/// the standard error.
+/// `LOSAT_X_STATS`. Returns the report and the standard error.
 fn tblastn(query: &Path, threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .arg("tblastn")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/MelaMJNV.fasta"))
-        .args(["-outfmt", "6", "-num_threads", &threads.to_string()])
-        .env("LOSAT_X_STATS", "1")
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{variables:?}: {stderr}");
-    (output.stdout, stderr)
+    counted_search(
+        "tblastn",
+        query,
+        &fasta("MelaMJNV.fasta"),
+        &[],
+        threads,
+        variables,
+    )
 }
 
-/// The numbers of `fields` in the one line of `stderr` that starts with `prefix`; `None` without
-/// the line.
-fn line_fields<const N: usize>(stderr: &str, prefix: &str, fields: [&str; N]) -> Option<[u64; N]> {
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with(prefix))
-        .collect();
-    assert!(lines.len() <= 1, "one {prefix} line per process:\n{stderr}");
-    let line = lines.first()?;
-    Some(fields.map(|field| {
-        line.split_whitespace()
-            .find_map(|word| word.strip_prefix(field)?.strip_prefix('='))
-            .unwrap_or_else(|| panic!("no {field} in {line}"))
-            .parse()
-            .expect("a number")
-    }))
-}
-
-/// `[units, calls]` of the `[X_STATS] TBNSCANBYTE` line, and whether it says the AVX2 forms ran.
+/// `[units, calls]` of the `[X_STATS] TBNSCANBYTE` line, and whether it says the vector forms ran.
 fn byte_scans(stderr: &str) -> Option<([u64; 2], bool)> {
-    let counts = line_fields(stderr, "[X_STATS] TBNSCANBYTE ", ["units", "calls"])?;
-    let avx2 = stderr
+    let numbers = counts(stderr, "[X_STATS] TBNSCANBYTE ", ["units", "calls"])?;
+    let vector = stderr
         .lines()
         .find(|line| line.starts_with("[X_STATS] TBNSCANBYTE "))
         .and_then(|line| {
             line.split_whitespace()
-                .find_map(|w| w.strip_prefix("avx2="))
+                .find_map(|w| w.strip_prefix("vector="))
         })
-        .expect("avx2= in the line");
-    Some((counts, avx2 == "true"))
+        .expect("vector= in the line");
+    Some((numbers, vector == "true"))
 }
 
 /// Scan units and calls of the `[X_STATS] TBNSCANBF` line.
 fn earlier_scans(stderr: &str) -> Option<[u64; 2]> {
-    line_fields(stderr, "[X_STATS] TBNSCANBF ", ["units", "calls"])
+    counts(stderr, "[X_STATS] TBNSCANBF ", ["units", "calls"])
 }
 
-/// Whether the CPU has AVX2 and POPCNT, which the AVX2 forms of the scan take (the crate's
-/// `avx2_detected`).
-fn avx2() -> bool {
+/// Whether the CPU has the vector forms of the scan: AVX2 and POPCNT on x86-64, NEON (always there)
+/// on little-endian aarch64 (the crate's `vector_detected`).
+fn vector_forms() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt")
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        false
+        cfg!(all(target_arch = "aarch64", target_endian = "little"))
     }
 }
 
@@ -143,7 +99,7 @@ const RESUME_OFF: (&str, &str) = ("LOSAT_X_TBNSCANRESUME", "0");
 // proteins took more calls than units: the offset array filled.
 #[test]
 fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
-    for (query, many) in queries().iter().zip([false, true]) {
+    for (query, many) in queries().files.iter().zip([false, true]) {
         let (expected, stderr) = tblastn(query, 1, &[OFF]);
         assert!(
             !expected.is_empty(),
@@ -156,7 +112,7 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
             assert!(calls > units, "{query:?}: the offset array never filled");
         }
 
-        // The default scans this way where the CPU has AVX2 and POPCNT (with the AVX2 forms),
+        // The default scans this way where the CPU has the vector forms,
         // with the plain loops for the sparse table of one protein without them (`=3` on any CPU);
         // `=2` takes the plain loops on any CPU.
         let (report, stderr) = tblastn(query, 1, &[RESUME_OFF]);
@@ -177,34 +133,34 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
                     "{query:?} {what}"
                 );
             } else {
-                let (counts, ran_avx2) = byte_scans(stderr).expect("a TBNSCANBYTE line");
+                let (counts, ran_vector) = byte_scans(stderr).expect("a TBNSCANBYTE line");
                 assert_eq!(counts, [units, calls], "{query:?} {what}");
-                assert!(!ran_avx2, "{query:?} {what}: the plain loops");
+                assert!(!ran_vector, "{query:?} {what}: the plain loops");
                 assert_eq!(earlier_scans(stderr), None, "{query:?} {what}");
             }
         };
-        if avx2() {
-            let (counts, ran_avx2) = byte_scans(&stderr).expect("a TBNSCANBYTE line");
+        if vector_forms() {
+            let (counts, ran_vector) = byte_scans(&stderr).expect("a TBNSCANBYTE line");
             assert_eq!(counts, [units, calls], "{query:?}");
-            assert!(ran_avx2, "{query:?}: the default takes the AVX2 forms");
+            assert!(ran_vector, "{query:?}: the default takes the vector forms");
             assert_eq!(earlier_scans(&stderr), None, "{query:?}");
         } else {
-            plain_sparse(&stderr, "default without AVX2 or POPCNT");
+            plain_sparse(&stderr, "default without the vector forms");
         }
         let (report, stderr) = tblastn(query, 1, &[SPARSE, RESUME_OFF]);
         assert!(report == expected, "{query:?}: =3 changed the report");
         plain_sparse(&stderr, "=3");
         let (report, stderr) = tblastn(query, 1, &[PLAIN, RESUME_OFF]);
         assert!(report == expected, "{query:?}: =2 changed the report");
-        let (counts, ran_avx2) = byte_scans(&stderr).expect("a TBNSCANBYTE line with =2");
+        let (counts, ran_vector) = byte_scans(&stderr).expect("a TBNSCANBYTE line with =2");
         assert_eq!(counts, [units, calls], "{query:?}: =2");
-        assert!(!ran_avx2, "{query:?}: =2 takes the plain loops");
+        assert!(!ran_vector, "{query:?}: =2 takes the plain loops");
         assert_eq!(earlier_scans(&stderr), None, "{query:?}: =2");
 
         for variables in [&[][..], &[OFF]] {
             let (report, stderr) = tblastn(query, 4, variables);
             assert!(report == expected, "{query:?} {variables:?}: four threads");
-            let byte = variables.is_empty() && (avx2() || !many);
+            let byte = variables.is_empty() && (vector_forms() || !many);
             assert_eq!(
                 [
                     byte_scans(&stderr).is_some(),
@@ -218,21 +174,21 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-115 (the copy of a cell's hits). The
-// AVX2 copy writes the first `X_CHAIN_RUN` pairs of a chain as one run (`LOSAT_X_CHAINRUN`, on by
+// vector copy writes the first `X_CHAIN_RUN` pairs of a chain as one run (`LOSAT_X_CHAINRUN`, on by
 // default; the unit test `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares its calls with
 // NCBI's scan and with the copy before): every search gives the report of `=0`, at one and four
-// threads, with the same scan calls; with AVX2 and POPCNT every call of the default took the
+// threads, with the same scan calls; with the vector forms every call of the default took the
 // runs (`runs=` = `calls=`), with `=0` none, and without them nothing changes.
 #[test]
 fn the_chain_runs_change_no_report() {
-    for query in queries() {
+    for query in &queries().files {
         let (expected, stderr) = tblastn(query, 1, &[CHAINRUN_OFF]);
         assert!(
             !expected.is_empty(),
             "{query:?}: the search must report hits"
         );
         let off = byte_scans(&stderr).map(|(counts, _)| counts);
-        let runs_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
+        let runs_off = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
         assert!(
             runs_off.is_none_or(|[runs]| runs == 0),
             "{query:?}: =0 wrote runs"
@@ -247,15 +203,15 @@ fn the_chain_runs_change_no_report() {
             if threads == 1 {
                 assert_eq!(on, off, "{query:?}: the same scan units and calls");
             }
-            let runs = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
-            if avx2() {
-                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2 and POPCNT");
+            let runs = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
+            if vector_forms() {
+                let [_, calls] = on.expect("a TBNSCANBYTE line with the vector forms");
                 assert_eq!(runs, Some([calls]), "{query:?}: every call took the runs");
                 assert!(calls > 0, "{query:?}");
             } else {
                 assert!(
                     runs.is_none_or(|[runs]| runs == 0),
-                    "{query:?}: no AVX2 or POPCNT"
+                    "{query:?}: no vector forms"
                 );
             }
         }
@@ -263,23 +219,23 @@ fn the_chain_runs_change_no_report() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90 (the presence test of
-// each word). The AVX2 candidate stage lists a block's candidates eight words a step by masks
+// each word). The vector candidate stage lists a block's candidates eight words a step by masks
 // (`LOSAT_X_LISTSTEP`, on by default; the unit tests
 // `list_forms_equal_the_presence_bytes_at_every_density` and
 // `indexes_and_presence_equal_the_rolled_index_and_pv` compare its candidates with the presence
 // bytes and the rolled index): every search gives the report of `=0`, at one and four threads,
-// with the same scan calls; with AVX2 and POPCNT every call of the default listed by masks
+// with the same scan calls; with the vector forms every call of the default listed by masks
 // (`steps=` = `calls=`), with `=0` none, and without them nothing changes.
 #[test]
 fn the_list_masks_change_no_report() {
-    for query in queries() {
+    for query in &queries().files {
         let (expected, stderr) = tblastn(query, 1, &[LISTSTEP_OFF]);
         assert!(
             !expected.is_empty(),
             "{query:?}: the search must report hits"
         );
         let off = byte_scans(&stderr).map(|(counts, _)| counts);
-        let steps_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
+        let steps_off = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
         assert!(
             steps_off.is_none_or(|[steps]| steps == 0),
             "{query:?}: =0 listed by masks"
@@ -294,9 +250,9 @@ fn the_list_masks_change_no_report() {
             if threads == 1 {
                 assert_eq!(on, off, "{query:?}: the same scan units and calls");
             }
-            let steps = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
-            if avx2() {
-                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2 and POPCNT");
+            let steps = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
+            if vector_forms() {
+                let [_, calls] = on.expect("a TBNSCANBYTE line with the vector forms");
                 assert_eq!(
                     steps,
                     Some([calls]),
@@ -306,7 +262,7 @@ fn the_list_masks_change_no_report() {
             } else {
                 assert!(
                     steps.is_none_or(|[steps]| steps == 0),
-                    "{query:?}: no AVX2 or POPCNT"
+                    "{query:?}: no vector forms"
                 );
             }
         }
@@ -314,24 +270,24 @@ fn the_list_masks_change_no_report() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:91-123 (the copy of each
-// candidate's hits and the test of the offset array's room). The AVX2 forms list the words'
+// candidate's hits and the test of the offset array's room). The vector forms list the words'
 // subject offsets and copy on pointers held through the block (`LOSAT_X_COPYHOLD`, on by default;
 // the unit tests `the_copy_stage_equals_ncbis_statements_at_every_exit` and
 // `x_scan_byte_equals_ncbi_scan_on_random_subjects` compare both list entries with NCBI's
 // statements and scan): every search gives the report of `=0`, at one and four threads, with the
 // same scan calls (the offset array of all 115 queries fills, so calls stop and resume in their
-// blocks); with AVX2 and POPCNT every call of the default took the held copy (`holds=` =
+// blocks); with the vector forms every call of the default took the held copy (`holds=` =
 // `calls=`), with `=0` none, and without them nothing changes.
 #[test]
 fn the_held_copy_changes_no_report() {
-    for query in queries() {
+    for query in &queries().files {
         let (expected, stderr) = tblastn(query, 1, &[COPYHOLD_OFF]);
         assert!(
             !expected.is_empty(),
             "{query:?}: the search must report hits"
         );
         let off = byte_scans(&stderr).map(|(counts, _)| counts);
-        let holds_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
+        let holds_off = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
         assert!(
             holds_off.is_none_or(|[holds]| holds == 0),
             "{query:?}: =0 took the held copy"
@@ -346,9 +302,9 @@ fn the_held_copy_changes_no_report() {
             if threads == 1 {
                 assert_eq!(on, off, "{query:?}: the same scan units and calls");
             }
-            let holds = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
-            if avx2() {
-                let [_, calls] = on.expect("a TBNSCANBYTE line with AVX2 and POPCNT");
+            let holds = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["holds"]);
+            if vector_forms() {
+                let [_, calls] = on.expect("a TBNSCANBYTE line with the vector forms");
                 assert_eq!(
                     holds,
                     Some([calls]),
@@ -358,7 +314,7 @@ fn the_held_copy_changes_no_report() {
             } else {
                 assert!(
                     holds.is_none_or(|[holds]| holds == 0),
-                    "{query:?}: no AVX2 or POPCNT"
+                    "{query:?}: no vector forms"
                 );
             }
         }
@@ -372,7 +328,7 @@ fn the_held_copy_changes_no_report() {
 // report of `=0`, at one and four threads, with the same scan calls.
 #[test]
 fn the_hit_steps_change_no_report() {
-    for query in queries() {
+    for query in &queries().files {
         let (expected, stderr) = tblastn(query, 1, &[HITSTEP_OFF]);
         assert!(
             !expected.is_empty(),
@@ -412,7 +368,8 @@ fn scan_calls(stderr: &str) -> u64 {
 // at one and four threads, and takes more scan calls with each (the smaller arrays).
 #[test]
 fn the_offset_array_size_changes_only_the_scan_calls() {
-    let query = &queries()[1];
+    let files = queries();
+    let query = &files.files[1];
     let (expected, stderr) = tblastn(query, 1, &[PAIRCAP_OFF, RESUME_OFF]);
     assert!(!expected.is_empty(), "the search must report hits");
     let off = scan_calls(&stderr);
@@ -429,8 +386,9 @@ fn the_offset_array_size_changes_only_the_scan_calls() {
         "LOSAT_X_TBNSCANRESUME changed the report"
     );
     let on = scan_calls(&stderr);
-    // Without the scan on presence bytes (a CPU without AVX2 or POPCNT: this table is not sparse)
-    // the array keeps LOSAT_X_TBNPAIRCAP's size.
+    // Without the scan on presence bytes (a CPU without the vector forms: this table is not
+    // sparse) the array keeps LOSAT_X_TBNPAIRCAP's size.
+    assert_eq!(byte_scans(&stderr).is_some(), vector_forms());
     if byte_scans(&stderr).is_some() {
         assert!(
             on > cap,

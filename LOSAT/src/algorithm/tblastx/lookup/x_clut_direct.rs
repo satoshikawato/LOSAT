@@ -140,6 +140,7 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
+use crate::utils::x_hint::prefetch;
 use crate::utils::x_mapped::{x_mapped_growth, x_pool_idle_bytes, X_MAPPED_BYTES};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -162,7 +163,7 @@ pub(crate) use x_clut_par::{x_take_on_board, XBuildBoard};
 // EXPERIMENT (LOSAT_X_CLUTBLOCK): the scan of tblastn's and blastx's flat tables of word sizes 5
 // to 7 by blocks, `XFlatCompressedLookup::x_scan_by_blocks` (module text), and its line at exit.
 #[path = "x_clut_scan.rs"]
-mod x_clut_scan;
+pub(in crate::algorithm::tblastx) mod x_clut_scan;
 pub(crate) use x_clut_scan::x_clutblock_print_summary;
 
 // No NCBI counterpart: scheduling only. Without the pool's threads there is no board to post on: the
@@ -2289,7 +2290,7 @@ fn x_try_build_flat_reserving(
 }
 
 // No NCBI counterpart: how many appends ahead the count pass reads the count of a cell, and the fill
-// pass the cursor of a cell and then the slot it points to (cache hints only, `x_prefetch`).
+// pass the cursor of a cell and then the slot it points to (cache hints only).
 const X_COUNT_AHEAD: usize = 32;
 const X_FILL_STARTS_AHEAD: usize = 32;
 const X_FILL_HITS_AHEAD: usize = 16;
@@ -2316,7 +2317,7 @@ impl XCount {
         let new = &self.targets.entries[self.counted..];
         for (k, &index) in new.iter().enumerate() {
             if let Some(&ahead) = new.get(k + X_COUNT_AHEAD) {
-                x_prefetch(self.counts.as_ptr().wrapping_add(ahead as usize));
+                prefetch(self.counts.as_ptr().wrapping_add(ahead as usize));
             }
             self.counts[index as usize] += 1;
         }
@@ -2490,11 +2491,11 @@ fn x_flat_of<S: CompressedScores>(
         let end = at + appends as usize;
         for (k, &index) in targets[at..end].iter().enumerate() {
             if let Some(&ahead) = targets.get(at + k + X_FILL_STARTS_AHEAD) {
-                x_prefetch(starts.as_ptr().wrapping_add(ahead as usize + 1));
+                prefetch(starts.as_ptr().wrapping_add(ahead as usize + 1));
             }
             if let Some(&near) = targets.get(at + k + X_FILL_HITS_AHEAD) {
                 if let Some(&slot) = starts.get(near as usize + 1) {
-                    x_prefetch(hits.as_ptr().wrapping_add(slot as usize));
+                    prefetch(hits.as_ptr().wrapping_add(slot as usize));
                 }
             }
             let cursor = &mut starts[index as usize + 1];
@@ -7020,10 +7021,10 @@ fn x_narrow_flat(table: XFlatCompressedLookup) -> XFlatCompressedLookup<u16> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:343-384
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:403-404
 /// The copy of a found cell of `XFlatCompressedLookup::scan_subject` and of its scan by blocks
-/// (`x_clut_scan.rs`): the cell's `numhits` hits go whole to `offset_pairs` from `totalhits`, each
-/// with subject offset `s`, when `numhits <= array_size - totalhits`; else the array is full:
-/// `s_range[1]` becomes `s` and it returns false (the call returns `totalhits`, and the next call
-/// starts at `s`). An empty cell copies nothing.
+/// (`x_clut_scan_blocks.rs`): the cell's `numhits` hits go whole to `offset_pairs` from
+/// `totalhits`, each with subject offset `s`, when `numhits <= array_size - totalhits`; else the
+/// array is full: `s_range[1]` becomes `s` and it returns false (the call returns `totalhits`, and
+/// the next call starts at `s`). An empty cell copies nothing.
 #[inline(always)]
 fn x_copy_cell<H: XQueryOffset>(
     cell: &[H],
@@ -7328,11 +7329,11 @@ impl XFlatCompressedLookup {
             // Cache hints only: the slice bounds of a cell X_STARTS_AHEAD cells ahead, and the hits of
             // the cell X_HITS_AHEAD ahead (whose bounds were read ahead before).
             if let Some(&(_, later)) = cells.get(n + X_STARTS_AHEAD) {
-                x_prefetch(starts.as_ptr().wrapping_add(later as usize));
+                prefetch(starts.as_ptr().wrapping_add(later as usize));
             }
             if let Some(&(_, later)) = cells.get(n + X_HITS_AHEAD) {
                 let start = starts[later as usize] as usize;
-                x_prefetch(self.hits.as_ptr().wrapping_add(start));
+                prefetch(self.hits.as_ptr().wrapping_add(start));
             }
             let cell = self.cell(index as usize);
             if !cell.is_empty() {
@@ -7592,19 +7593,6 @@ unsafe fn x_pairs_loop(
 pub(crate) const X_STARTS_AHEAD: usize = 16;
 pub(crate) const X_HITS_AHEAD: usize = 8;
 const _: () = assert!(X_HITS_AHEAD <= X_STARTS_AHEAD);
-
-// No NCBI counterpart: a cache hint; it reads nothing and changes no value. `ptr` may point anywhere
-// (a prefetch does not fault).
-#[inline(always)]
-pub(crate) fn x_prefetch<T>(ptr: *const T) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch has no effect on program state and does not fault.
-    unsafe {
-        std::arch::x86_64::_mm_prefetch(ptr.cast::<i8>(), std::arch::x86_64::_MM_HINT_T0);
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = ptr;
-}
 
 /// EXPERIMENT (LOSAT_X_BPCLUT): blastp-fast's compressed lookup table as the reference builds it or
 /// flat.

@@ -58,6 +58,38 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31, 35, 37 and 39);
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
   the row's own names, and runs nothing.
+- `kind ncbi` with a part ` | ncbi-own: SIDE` of covers: the row's ids meet (two database records, or a query and a
+  database record, have ids that match), where NCBI shows one sequence's title, length or letters for a hit of the
+  other and LOSAT shows the sequence that was hit (`AGENTS.md` rule 3). The expectation is NCBI's run of the same
+  search with ids that meet nothing, the old ids put back in its output (`ncbi_own.py`, whose docstring has the rules).
+  SIDE says whose ids are new: `query`, `db` (the database's records or the `-subject` file's) or `both`. `freeze` makes
+  the inputs with new ids (a database again with makeblastdb, from its own records), runs NCBI three times (as the row
+  is, and with two sets of new ids, which must give one output) and freezes that output as for any `ncbi` row. `check`
+  compares as for any `ncbi` row, on every machine, at every thread count with the 1-thread bytes.
+  `freeze` stops with the reason where a row cannot be judged this way:
+  - by its cells: outfmt 8, 9, 11, 12 and 19 to 21, strategy files, PSSM files with ids, a query that is no FASTA file on
+    the side `query`, and on the side `db` id lists and a profile database;
+  - by its inputs: a database whose ids cannot be read (volumes that share one id index, an alias file with an unknown
+    key), or that makeblastdb does not write again byte for byte from its records; an accession without a type whose
+    digits say its database (`CAD29850.1`); too few free ids of the same form; ids that still meet with the new ids
+    (those of a side that keeps its ids, or a query file that is the `-subject` file too: give one of them as a copy),
+    where one text as accession, name, `lcl` or PDB id counts as one id, whatever the types, and an id of another type
+    (`gnl`, `gi`, `bbm`, ...) only with one of its own type;
+  - by NCBI's runs: a message that names an id, two outputs that differ, and a run with new ids that ends with an error,
+    writes a message that the plain run does not write, shows a hit of length 0, or says that it left one out: NCBI does
+    not find a sequence by its own id there either, so its run is no expectation. A table with neither `length` nor `slen`
+    runs once more with `slen` for each set of new ids: an error or a hit of length 0 there refuses the row, also where
+    the old ids give the same. outfmt 15 and 18 can leave a hit out without saying so: freeze the same search in outfmt 5
+    too, and mark the row `ncbi-own` only if that is not refused.
+  The judge decides which sequence's id, title, length and letters a hit shows. Where the new ids also change which hits
+  NCBI joins, or its statistics (NCBI joins neighbouring hits whose ids match; two queries with one id), the row is no
+  `ncbi-own` row until the cause is read in NCBI's source: compare the new freeze with NCBI's plain output first.
+  `db_search_fixtures.py own-proof --ncbi-bin DIR --jobs N --out FILE` proves the judge: it runs plain `ncbi` rows this way
+  (`--program`, `--only`, `--rows FILE`) and compares with their frozen bytes, which must be the same where no id meets
+  another (`apart`; `meet`: an id text occurs twice). It gives new ids to both sides where it can, else to the query or
+  the database alone. No CI job runs it, since it needs NCBI BLAST+.
+  `db_search_fixtures.py --rows-dir DIR freeze|check ...` takes the rows from DIR instead (a file for each program as here,
+  its frozen bytes in DIR/frozen/): rows that CI must not run yet, because the code that they need is not on the branch.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
   NCBI's native run reads past its buffers or uses uninitialised memory. Where those bytes reach the run, NCBI may crash
   or write bytes that the heap's layout decides, which the environment moves (for example one-hit gapped starts in
@@ -109,6 +141,17 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   and over psiblast's and deltablast's queries and rounds, where an archive that was written drops it except in
   deltablast's PSSM rounds 2+, which omit messages and skip `ResetMessages`, keeping posts for a later archive or
   trailing error archive).
+- `kind ncbi` with a part ` | ncbi-pident` of covers (a counted row): `nident` is the only column of the alignment in
+  the row's table (outfmt 6, 7 or 10), and NCBI prints 0 for HSPs that its engine counted without their masked letters
+  or not at all (`docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md` and its fragments, `nident` as the only column of the
+  alignment). `<row_id>.out`, `.err` and the cells stay NCBI's run of the row. `<row_id>.pident.out` is NCBI's run of the
+  row with `pident` as one more, last column (of a row that is also `ncbi-own`: NCBI's run with the new ids);
+  the expectation of standard output is that file without the column, the
+  rest is the row's own. `check` fails the row where the two outputs differ in anything but `nident`, `frames` and
+  `sframe` of the rows in which NCBI's `nident` is 0, or not at all, and where `side_sha256` is not
+  `.pident.out=<SHA-256>` of that file. `freeze` makes both runs and writes the cell. With ` | ncbi-pident but lines
+  N[,N...]` those lines of standard output stay NCBI's: two Seq-ids meet there, and one of NCBI's two
+  runs counts another record's letters.
 - `kind ncbi` with `ncbi-copies: PATH [NAME=VALUE ...]` in covers (a copy row; up to a ` | ` or the end): the
   expectation is made from NCBI's run on the oracle query file PATH (relative to LOSAT/) in place of the row's query
   file. With unified P-values (`blastp -comp_based_stats 1u`, `2u`, `3u`) NCBI BLAST+ 2.17.0 adjusts a query's E-values
@@ -207,7 +250,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   them), and the `losat-gates` skill uses the same
   checkers.
 - `db_search_fixtures.py check --library` (`examples/library_command_line`, the library API): `library-skip` for the
-  rows of rpsblast and rpstblastn, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
+  rows of deltablast, those of `-help`, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
   `-in_pssm`, those with the alignment's master options and no `-in_msa`, those with `-export_search_strategy`, those
   with a standard-input query, and those with `cwd=` or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC): the API's contract
   (`LOSAT/src/api/mod.rs:78-86`) names what a call reads of its process, and these formatter settings are not among

@@ -12,7 +12,7 @@ TypeScript host that runs them. LOSAT Web runs its searches through this package
   needs memory that is shared between threads, which a browser allows only on a cross-origin
   isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 24, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 25, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory; a `-phi_pattern` file, used with a FASTA query, goes there too). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, the search's BLAST archive (its `-outfmt 11`, unless that is the argv's own format), and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
@@ -29,20 +29,21 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.3.0 | 0.3.0 | 24 |
+| 0.3.0 | 0.3.0 | 25 |
 
 The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
 package and engine version and speak the ABI version of the row above; it refuses modules of any other.
 
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
-and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
-added around its shared-memory operations, so its own SHA-256 is the one in `ENGINE_ASSETS` (below).
+and the SHA-256 of each as it was built. The package leaves the names of the functions out of both modules
+and adds a guard around the shared-memory operations of the threaded one, so the SHA-256 of a module in the
+package is the one in `ENGINE_ASSETS` (below).
 
 ## Serving the reactors
 
 `import { ENGINE_ASSETS } from 'losat/reactors'` gives the URL of each module's file and the size and
-SHA-256 of the module (`artifactSha256` is the record's, and `transform` names the guard of the threaded
-one). The package carries each module compressed with gzip, and the URLs are
+SHA-256 of the module (`artifactSha256` is the record's, and `transform` says what the package changed in the
+module). The package carries each module compressed with gzip, and the URLs are
 `new URL('./losat-web-<serial|threads>.wasm.gzip', import.meta.url)`, a form that bundlers follow: Vite's
 production build, for one, copies both files and the five worker modules of the host into its output.
 `loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
@@ -155,8 +156,11 @@ name `StartInfo.logFileName`), the search strategy file that
 `-export_search_strategy` names (`StartInfo.strategyFile`), and whether the argv has `-dryrun`. Give the
 file of `-conffile` under that name to `engine.validate(argv, registry)` and as
 `EngineRunRequest.conffile`. The file of `-import_search_strategy` goes the same way: under the name that the argv
-gives, to `engine.validate(argv, registry, strategy)` and as `EngineRunRequest.strategy`. `reactorControl` validates them on an instance of its own, opened with its
-second argument. A run returns the `-logfile` file and the search strategy file in
+gives, to `engine.validate(argv, registry, strategy)` and as `EngineRunRequest.strategy`. `engine.strategyInputs(argv, strategy)` tells before
+the run what that file supplies to it: the program that searches, and, where the argv does not give them itself, the query and the subject
+as FASTA, the range of the query that is searched (`queryRange`, to be shown: the run takes it from the file) or the name of the
+database. Where it gives nothing (`ok` false), `message` is the command line's error for the file, or says why the argv reads no
+such file. `reactorControl` opens an instance of its own, with its second argument, for each call that gets one of these files. A run returns the `-logfile` file and the search strategy file in
 `RuntimeInfo.runFiles`, each `RunFile` with the option that names it (`runFileOption(file)`:
 `'logfile'` or `'export_search_strategy'`). When a run fails, `runFilesOf(error)` returns them. A run that the engine failed after it began to write ends
 its output with `fail` in place of `end` (`runOutputFailedOf(error)` is then true): the stream 3 that
@@ -455,7 +459,11 @@ its turn there like a run: it waits behind a run in progress. It does not make t
 check is pending, and a check may be asked during a run. When the worker that has it ends (a cancel, a renewal, a stop), the
 check goes to the next worker; a check that three workers ended through no run's doing is given up. A check whose instance
 stops ends the worker as a run's does: that check rejects, a run posted behind it on that worker fails with "Run the search
-again.", and the next run starts a new worker.
+again.", and the next run starts a new worker. `options.signal` ends a check: it rejects with the signal's reason. The read of a
+file on a disk that does not answer (a network share that is gone) ends only with the worker: when an ended check is still not
+answered one second after it was ended, or after its turn came if that was later, the worker ends too, and with it its retained
+subject and counts file. A run posted behind that check, which has not begun, goes to the next worker with its inputs, and so
+do the other checks; a run before it is not touched.
 
 `engine.describeTool(tool)` reads a tool's options, defaults, value lists, ranges and exclusions by running
 `[tool, '-xmlhelp']` (on the control reactor when `reactorControl` provides it, else through `runTool`) and parsing the
@@ -547,7 +555,7 @@ console.log(await stdout.text()); // "Building a new DB, current time: ..." and 
 // of `-db proteins` takes them as they are (`EngineRunRequest.files`, in "Databases"), as does another tool's `directory`.
 ```
 
-`engine.validateTool(argv, { directory })` makes the command line's checks of the words that come before its run starts:
+`engine.validateTool(argv, { directory, signal })` makes the command line's checks of the words that come before its run starts:
 an option that is not known, a missing `-dbtype`, a `-dbtype` that is not `nucl` or `prot`, and the registry files of the
 directory. The errors that the command line reports once it has started (a missing `-in`, a mask file that cannot be read)
 are the run's: `runTool` returns them as the command line does.

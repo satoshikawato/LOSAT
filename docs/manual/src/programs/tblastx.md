@@ -1,3 +1,5 @@
+<!-- description: Compare distant coding regions in six frames across nucleotide FASTA or BLAST databases with LOSAT tblastx, -query_gencode, and -db_gencode. -->
+
 # tblastx
 
 `tblastx` translates nucleotide queries and subjects in all six frames to find distant coding homology (such as between viral genomes or a transcript and a genome).

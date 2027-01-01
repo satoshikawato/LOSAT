@@ -30,38 +30,36 @@ fn opaque_equal_endpoint_hsps() -> (BlastnHsp, BlastnHsp) {
     let g_stats = stats_from_edit_ops(&opaque_query, &opaque_subject, 0, 0, &g_ops);
     let s_stats = stats_from_edit_ops(&opaque_query, &opaque_subject, 0, 0, &s_ops);
 
-    let make_hsp = |gap_info: Vec<GapEditOp>,
-                    (matches, mismatches, gap_opens, _gap_letters, align_length): (
-        usize,
-        usize,
-        usize,
-        usize,
-        usize,
-    )| BlastnHsp {
-        identity: matches as f64 * 100.0 / align_length as f64,
-        length: align_length,
-        mismatch: mismatches,
-        gapopen: gap_opens,
-        q_start: 6,
-        q_end: 27,
-        s_start: 12,
-        s_end: 33,
-        e_value: 1.0e-9,
-        bit_score: 31.0,
-        num_ident: matches,
-        query_frame: 1,
-        query_length: 64,
-        q_idx: 2,
-        s_idx: 3,
-        raw_score: 42,
-        internal_q_offset_0: 5,
-        internal_q_end_0: 27,
-        internal_s_offset_0: 11,
-        internal_s_end_0: 33,
-        internal_query_context_offset: 0,
-        gap_info: Some(gap_info),
-        num_positives: matches,
-    };
+    let make_hsp =
+        |gap_info: Vec<GapEditOp>,
+         (matches, mismatches, gap_opens, gap_letters): (usize, usize, usize, usize)| {
+            let align_length = matches + mismatches + gap_letters;
+            BlastnHsp {
+                identity: matches as f64 * 100.0 / align_length as f64,
+                length: align_length,
+                mismatch: mismatches,
+                gapopen: gap_opens,
+                q_start: 6,
+                q_end: 27,
+                s_start: 12,
+                s_end: 33,
+                e_value: 1.0e-9,
+                bit_score: 31.0,
+                num_ident: matches,
+                query_frame: 1,
+                query_length: 64,
+                q_idx: 2,
+                s_idx: 3,
+                raw_score: 42,
+                internal_q_offset_0: 5,
+                internal_q_end_0: 27,
+                internal_s_offset_0: 11,
+                internal_s_end_0: 33,
+                internal_query_context_offset: 0,
+                gap_info: Some(gap_info),
+                num_positives: matches,
+            }
+        };
 
     (make_hsp(g_ops, g_stats), make_hsp(s_ops, s_stats))
 }
@@ -503,4 +501,92 @@ fn test_purge_common_start_keeps_longer_end_on_score_tie() {
     assert_eq!(purged.len(), 1);
     assert_eq!(purged[0].q_end, 80);
     assert_eq!(purged[0].s_end, 80);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-646
+// The re-evaluation extends an HSP over identical letters at both ends. A fence of a subject
+// decoded in ranges stops it as a mismatch does, with the same HSP, and is counted, also where the
+// HSP then falls below the cutoff; a mismatch, and a fence beside a query letter that ends the
+// extension itself, are not.
+#[test]
+fn an_extension_that_a_fence_stops_is_counted() {
+    const MISMATCH: u8 = 100;
+    let matrix = super::super::super::alignment::gapped::build_blastna_matrix(1, -2);
+    let letters: Vec<u8> = (0..20u8).map(|i| (i / 3 + i) % 4).collect();
+    // The subject's changed letters, the query's ambiguous ones, the cutoff, the HSP (`None`:
+    // deleted) and the fences counted. The HSP starts as [8, 14) of 20 identical letters.
+    type Case<'a> = (&'a [(usize, u8)], &'a [usize], i32, Option<(i32, i32)>, u64);
+    let cases: [Case<'_>; 9] = [
+        (&[], &[], 1, Some((0, 20)), 0),
+        (&[(4, FENCE_SENTRY)], &[], 1, Some((5, 20)), 1),
+        (&[(4, MISMATCH)], &[], 1, Some((5, 20)), 0),
+        (&[(16, FENCE_SENTRY)], &[], 1, Some((0, 16)), 1),
+        (&[(16, MISMATCH)], &[], 1, Some((0, 16)), 0),
+        (
+            &[(7, FENCE_SENTRY), (14, FENCE_SENTRY)],
+            &[],
+            1,
+            Some((8, 14)),
+            2,
+        ),
+        (&[(4, FENCE_SENTRY)], &[], 16, None, 1),
+        (&[(4, FENCE_SENTRY)], &[4], 1, Some((5, 20)), 0),
+        (&[(16, FENCE_SENTRY)], &[16], 1, Some((0, 16)), 0),
+    ];
+    for (case, (changed, ambiguous, cutoff, want, fences)) in cases.into_iter().enumerate() {
+        let mut query = letters.clone();
+        for &at in ambiguous {
+            query[at] = 14;
+        }
+        let mut subject = letters.clone();
+        for &(at, letter) in changed {
+            subject[at] = if letter == MISMATCH {
+                (letters[at] + 1) % 4
+            } else {
+                letter
+            };
+        }
+        let mut hit = opaque_equal_endpoint_hsps().1;
+        hit.query_length = 20;
+        (hit.internal_q_offset_0, hit.internal_q_end_0) = (8, 14);
+        (hit.internal_s_offset_0, hit.internal_s_end_0) = (8, 14);
+        hit.gap_info = Some(vec![GapEditOp::Sub(6)]);
+        let context = ContextQuery {
+            buf: &query,
+            start: 0,
+            len: 20,
+        };
+        let before = x_fence::x_fence_count();
+        let deleted = reevaluate_hsp_with_ambiguities_gapped(
+            &mut hit,
+            context,
+            (&subject, 0),
+            1,
+            -2,
+            0,
+            0,
+            cutoff,
+            &matrix,
+        );
+        assert_eq!(x_fence::x_fence_count() - before, fences, "case {case}");
+        assert_eq!(deleted, want.is_none(), "case {case}");
+        if let Some((from, to)) = want {
+            assert_eq!(
+                (hit.internal_q_offset_0, hit.internal_q_end_0),
+                (from, to),
+                "case {case}"
+            );
+            assert_eq!(
+                (hit.internal_s_offset_0, hit.internal_s_end_0),
+                (from as usize, to as usize),
+                "case {case}"
+            );
+            assert_eq!(hit.raw_score, to - from, "case {case}");
+            assert_eq!(
+                hit.gap_info,
+                Some(vec![GapEditOp::Sub((to - from) as u32)]),
+                "case {case}"
+            );
+        }
+    }
 }

@@ -41,6 +41,7 @@ def test_a_table_is_a_sequence_of_hsps(blastp):
     assert isinstance(hsps[0], Hsp)
     assert hsps[-1] == hsps[len(hsps) - 1]
     assert [hsp.index for hsp in hsps] == list(range(len(hsps)))
+    assert next(reversed(hsps)) == hsps[-1]
     assert hsps[1:3][0] == hsps[1]
     assert len(hsps[1:3]) == 2
     assert len(hsps[5:5]) == 0

@@ -193,7 +193,9 @@ pub fn search_database_read_files(
             None,
             crate::api::Program::Blastp
             | crate::api::Program::Blastx
-            | crate::api::Program::Psiblast,
+            | crate::api::Program::Psiblast
+            | crate::api::Program::Rpsblast
+            | crate::api::Program::Rpstblastn,
         ) => crate::seqdb::SeqType::Protein,
         (
             None,
@@ -1126,12 +1128,13 @@ pub fn described_parameters(program: crate::api::Program) -> Vec<crate::api::Par
 // the command line's error archive of the argv's `-outfmt` and NCBI's message of the error
 // (`ImportFailed`). `import_before_inputs` and `import_after_database` give what that run writes
 // before it searches, for an error that the adapter meets outside it, and `after_lines` puts them
-// in front of that error.
+// in front of that error. `import_query_range` gives the range of the strategy's queries that the
+// run searches, which the host shows before it.
 pub use crate::api::error::after_lines;
 pub use crate::api::strategy::{
     after_database as import_after_database, apply as import_strategy,
     before_inputs as import_before_inputs, import_name as strategy_file_name, program_of,
-    Failed as ImportFailed,
+    query_range as import_query_range, Failed as ImportFailed,
 };
 
 // The WindowMasker unit counts of `-window_masker_db` that the adapter holds in memory under their

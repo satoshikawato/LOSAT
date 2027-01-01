@@ -12,7 +12,7 @@ import { openRunResidues, type RunResidues } from '../../src/application/residue
 import { SequenceFiles } from '../../src/application/sequence-files';
 import { DATABASE_RUN_LETTERS, oidList } from '../../src/domain/database-letters';
 import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type RecordTitle, type ResidueRequest } from '../../src/domain/extraction';
-import type { DatabaseSnapshot, RunStatus } from '../../src/domain/run';
+import type { DatabaseSnapshot, RunSnapshot, RunStatus } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
@@ -138,6 +138,12 @@ function setup() {
 const find = (coordinator: Coordinator, runId: string) =>
   coordinator.state.get().runs.find((run) => run.snapshot.runId === runId) as SearchRunView | undefined;
 
+/** Gives a run another snapshot, as a run of a session file has one. */
+function withSnapshot(coordinator: Coordinator, runId: string, change: (snapshot: RunSnapshot) => RunSnapshot): void {
+  const state = coordinator.state.get();
+  coordinator.state.set({ ...state, runs: state.runs.map((run) => (run.snapshot.runId === runId ? { ...(run as SearchRunView), snapshot: change((run as SearchRunView).snapshot) } : run)) });
+}
+
 async function reached(coordinator: Coordinator, runId: string, status: RunStatus): Promise<SearchRunView> {
   await until(() => find(coordinator, runId)?.status === status, 20_000);
   return find(coordinator, runId)!;
@@ -258,6 +264,37 @@ describe('the letters of the records of a run\'s inputs', () => {
     }
     // One index scan of each input gives the places of its records, over all of these files.
     expect(scan.mock.calls.map(([{ role }, bytes]) => [role, bytes.size])).toEqual([['query', texts.query.join('').length], ['subject', texts.subject.join('').length]]);
+  });
+
+  it('finds the records of an input whose snapshot does not say where they are, in one index scan', async () => {
+    const { coordinator, read, data } = setup();
+    const scan = vi.spyOn(data, 'indexInput');
+    const runId = await search(coordinator, { program: 'blastn', query: { text: '>a\nAC\n>b\nGGGG\n' }, subject: { text: '>x\nTT\n' }, parameters: [], requestedThreads: 'auto' });
+    withSnapshot(coordinator, runId, ({ query, ...rest }) => {
+      const { recordStarts, recordEnds, ...input } = query;
+      expect([recordStarts, recordEnds]).toEqual([Float64Array.of(0, 6), Float64Array.of(6, 14)]);
+      return { ...rest, query: input };
+    });
+    const request = (position: number, length: number): ResidueRequest => ({ runId, source: 'query', position, id: '', length, intervals: [{ from: 1, to: length }] });
+    expect(await text(read()([request(1, 4)]))).toBe('GGGG');
+    expect(await text(read()([request(0, 2), request(1, 4)]))).toBe('ACGGGG');
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it('says what a run of a session file is without: the sequences of an input, or its database', async () => {
+    const { coordinator, engine, read } = setup();
+    const runId = await search(coordinator, { program: 'blastn', query: { text: '>a\nAC\n' }, subject: { text: '>x\nTT\n' }, parameters: [], requestedThreads: 'auto' });
+    withSnapshot(coordinator, runId, (snapshot) => ({ ...snapshot, query: { ...snapshot.query, bytes: new Uint8Array(), notHeld: { size: 6 } } }));
+    const letters = text(read()([{ runId, source: 'query', position: 0, id: '', length: 2, intervals: [{ from: 1, to: 2 }] }]));
+    await expect(letters).rejects.toThrow('run 1 was opened from a session file, which does not have the sequences of its query');
+    await expect(coordinator.exportInput(runId, 'query')).rejects.toThrow('run 1 was opened from a session file, which does not have the sequences of its query');
+    const ofDatabase = await search(coordinator, databaseSearch);
+    withSnapshot(coordinator, ofDatabase, (snapshot) => ({ ...snapshot, database: { ...snapshot.database!, notHeld: true } }));
+    engine.tools.length = 0;
+    // It does not wait for the engine to say so.
+    await expect(coordinator.lettersTurn(ofDatabase)).rejects.toThrow(`run 2 was opened from a session file, which does not have the files of its database ${databaseSearch.database!.name}`);
+    await expect(coordinator.format(ofDatabase, '5')).rejects.toThrow('blast_formatter needs the files of the database');
+    expect(engine.tools).toEqual([]);
   });
 
   it('reads an input as the program that searched, which a search strategy file can name', async () => {
@@ -593,7 +630,7 @@ describe('the letters of the subjects of a -db run', () => {
       page.extract('list', { sources: [source], fileName: 'run-1.aligned.fa', region: { kind: 'hit' } });
       // The file is under way from the call, and a second one is refused; `busy` comes with its writing, once its code has loaded.
       expect(files.state.get()).not.toHaveProperty('busy');
-      expect(await files.extract({ sources: [source], fileName: 'run-1.sequences.fa', region: { kind: 'whole' } })).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
+      expect(await files.extract({ sources: [source], fileName: 'run-1.sequences.fa', region: { kind: 'whole' } })).toEqual({ ok: false, message: 'Another file is being written. Wait until it ends.' });
       await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([{ runId, runNumber: 1 }]));
       const waiting = `Waiting for run ${find(coordinator, running)!.snapshot.number}`;
       await vi.waitFor(() => expect(toldTexts).toEqual([waiting]));

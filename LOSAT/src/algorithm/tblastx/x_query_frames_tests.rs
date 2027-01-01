@@ -1,24 +1,12 @@
 use super::*;
 use crate::algorithm::tblastx::translation::{generate_frames, OwnedFrame};
 use crate::utils::genetic_code::GeneticCode;
+use crate::utils::random_tests::Random;
 use crate::utils::threading::with_search_pool;
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
 
 /// A random DNA sequence with low-complexity runs (so that SEG masks some of every frame),
 /// `N`s and other IUPAC letters; short ones too (no frame, or frames of zero or one letter).
-fn sequence(rng: &mut Rng) -> Vec<u8> {
+fn sequence(rng: &mut Random) -> Vec<u8> {
     let len = match rng.below(6) {
         0 => rng.below(8) as usize,
         1 => 8 + rng.below(60) as usize,
@@ -101,7 +89,7 @@ fn masked(frames: &[Vec<OwnedFrame>]) -> Vec<(Vec<u8>, Option<Vec<u8>>, Vec<(usi
 #[cfg(feature = "parallel")]
 #[test]
 fn pool_frames_equal_serial_frames() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut seqs: Vec<Vec<u8>> = (0..40).map(|_| sequence(&mut rng)).collect();
     seqs.push(Vec::new());
     seqs.push(b"ACG".to_vec());
@@ -147,7 +135,7 @@ fn pool_frames_equal_serial_frames() {
     ignore = "needs threads: a build without the parallel feature has none"
 )]
 fn soft_frames_keep_letters_and_hard_intervals() {
-    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let seqs: Vec<Vec<u8>> = (0..12).map(|_| sequence(&mut rng)).collect();
     let seg = SegMasker::new(12, 2.2, 2.5);
     let plain = frames_of(&seqs);

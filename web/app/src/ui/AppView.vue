@@ -31,11 +31,13 @@ import type { MaskingDraft } from '../application/masking-draft';
 import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
 import type { SearchSettingsFiles } from '../application/search-settings';
+import type { SessionFile } from '../application/session-file';
 import type { SelfTest } from '../application/self-test';
 import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
 import type { RunSnapshot } from '../domain/run';
 import { announce } from './announcer';
+import { copyCommand } from './copy-command';
 import { fastaFiles } from './fasta-files';
 import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
@@ -52,6 +54,7 @@ import ResumeNotice from './ResumeNotice.vue';
 import SearchPanel from './SearchPanel.vue';
 import PageFooter from './PageFooter.vue';
 import { useRunAnnouncements } from './run-announcements';
+import { announceSessionFile } from './session-file-announcements';
 import StorageStatus, { hasStorageNotice } from './StorageStatus.vue';
 import { tabNavigation, type MainTab } from './tab-history';
 import TabList from './TabList.vue';
@@ -61,6 +64,7 @@ const props = defineProps<{
   coordinator: Coordinator;
   draft: SearchDraft;
   searchSettings: SearchSettingsFiles;
+  sessionFile: SessionFile;
   toolDraft: ToolDraft;
   maskingDraft: MaskingDraft;
   blastFormatterDraft: BlastFormatterDraft;
@@ -114,7 +118,7 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
   ]);
   const missing = () => withRemedy(`${part} could not be loaded.`, resultsHeld.value);
   // Empty for a tab: the notice above the tabs says that it could not be loaded, and what to do.
-  const errorComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
+  const missingComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
   const failed = ref(false);
   let loading: Promise<T> | undefined;
   const load = (): Promise<T> =>
@@ -127,7 +131,9 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
         throw error;
       },
     ));
-  return { component: defineAsyncComponent({ loader: load, loadingComponent, errorComponent, delay: 400 }), failed, load };
+  // Not as its `errorComponent`: Vue then also writes the error, which the page has already said, to the console.
+  const component = defineAsyncComponent({ loader: () => load().catch(() => missingComponent as Component as T), loadingComponent, delay: 400 });
+  return { component, failed, load };
 }
 const tabName = (tab: MainTab) => `The ${[...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label} tab`;
 const resultsLazy = lazyPanel(tabName('results'), () => import('./ResultsPanel.vue'));
@@ -144,6 +150,7 @@ const draftState = useStore(props.draft.state);
 const settingsState = useStore(props.searchSettings.state);
 /** The form is being filled or read, or its search is starting: "Edit Search" waits, so that it changes neither. */
 const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy || settingsState.value.asking === true);
+const editReading = computed(() => settingsState.value.asking === true && settingsState.value.question === undefined);
 const releaseState = useStore(props.releases.state);
 /** Whether runs hold results, which a reload loses. */
 const resultsHeld = computed(() => state.value.runs.some(holdsResults));
@@ -311,6 +318,7 @@ watch(selfTestOpen, (open) => {
 const mainTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 useRunAnnouncements(state, useStore(props.results.state));
+announceSessionFile(useStore(props.sessionFile.state));
 /** The results tab's view, kept while the search tab is shown and when another run opens. */
 const resultsView = ref<ResultsView>('hits');
 
@@ -320,6 +328,8 @@ const resultsView = ref<ResultsView>('hits');
  * completes, then its results. The results panel comes into view with the focus on its heading.
  */
 async function openResults(runId: string): Promise<void> {
+  // What it says is of the runs before this one.
+  props.sessionFile.dismiss();
   tab.value = 'results';
   void props.results.open(runId);
   const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsLazy.failed);
@@ -525,6 +535,7 @@ onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));
   window.addEventListener('dragover', keep);
   window.addEventListener('drop', keep);
+  document.addEventListener('copy', copyCommand);
   window.addEventListener('popstate', onPopState);
   stopHold = holdWhilePressed(
     () => mainArea.value,
@@ -538,6 +549,7 @@ onUnmounted(() => {
   for (const cancel of [...pendingRefStops]) cancel();
   window.removeEventListener('dragover', keep);
   window.removeEventListener('drop', keep);
+  document.removeEventListener('copy', copyCommand);
   window.removeEventListener('popstate', onPopState);
   stopHold();
 });
@@ -605,12 +617,15 @@ onUnmounted(() => {
         v-model:marks="marks"
         :coordinator="coordinator"
         :results="results"
+        :session="sessionFile"
         :files="files"
         :runs="state.runs"
         :counts="counts"
         :edit-busy="editBusy"
+        :edit-reading="editReading"
         @search="showSearch"
         @edit-search="editSearch"
+        @cancel-edit="searchSettings.cancelEdit()"
         @use-in-blastn="useCountsInBlastn"
         @use-taxid-in-blastn="useTaxidInBlastn"
         @mask-with-counts="maskWithCounts"

@@ -3,10 +3,13 @@
 //! sequences and `segmasker` those of protein sequences, `windowmasker` masks the over-represented
 //! regions of nucleotide sequences by a counts file, `convert2blastmask` turns the lower case
 //! letters of FASTA input into masking information, `makembindex` writes the megablast index
-//! of a BLAST database or of FASTA input, and `blast_formatter` writes the reports of a BLAST
-//! archive (`-outfmt 11`) again. They take the command line's words,
-//! read the caller's reader where the command line reads its standard input, and write what it
-//! writes, to the caller's writers; none touches the process's standard streams.
+//! of a BLAST database or of FASTA input, `makeprofiledb` builds a database of profiles,
+//! `blastdb_aliastool` writes alias files and binary id lists, `blastdbcheck` checks BLAST
+//! databases, `blast_formatter` writes the reports of a BLAST archive (`-outfmt 11`) again, and
+//! `rpsbproc` writes the conserved domains, superfamilies and sites of an rpsblast or rpstblastn
+//! result. They take the command line's words, read the caller's reader where the command line
+//! reads its standard input, and write what it writes, to the caller's writers; none touches the
+//! process's standard streams.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1360-1363
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1295-1298
@@ -15,7 +18,11 @@
 //! NCBI reference (598d8ae6): c++/src/app/winmasker/main.cpp:39-42
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:259-263
 //! NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/main.cpp:51-54
+//! NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1920-1923
+//! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:704-707
+//! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1555-1559
 //! NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:588-592
+//! NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:1853-1871
 #![warn(missing_docs, unused)]
 
 use std::ffi::OsString;
@@ -28,6 +35,7 @@ use crate::blastinput::ncbi_environment::{
     log_file, preparse, special_log_target, ApplicationStart, DiagTarget, Preparsed,
 };
 use crate::cli::Commands;
+use crate::ncbi_app::library::LibraryTool;
 use crate::report::run_files::{OpenFiles, RunFiles, ToolLog};
 use crate::writedb::makeblastdb;
 use crate::writedb::time::LocalTime;
@@ -71,6 +79,28 @@ fn outcome(status: i32, diagnostics: Vec<u8>) -> Result<(), Error> {
     Err(Error::written(diagnostics))
 }
 
+/// A tool's run of one command line: the words after the program name, its standard input, output
+/// and error; the exit status (each tool's `run_with`).
+type Run = fn(&[OsString], &mut dyn Read, &mut dyn Write, &mut dyn Write) -> i32;
+
+/// Runs a tool with the words `argv` and gives the result of its exit status and diagnostics
+/// (`outcome`).
+fn run_tool(
+    run: Run,
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
+    let mut recorded = Recorded {
+        writer: diagnostics,
+        bytes: Vec::new(),
+    };
+    let status = run(&words, input, output, &mut recorded);
+    outcome(status, recorded.bytes)
+}
+
 /// LOSAT's refusal `reason` in a tool's run, written to its diagnostics as the command line's
 /// `main` writes it (`Error: ` and the reason; exit status 1 there), and the error of what the
 /// run wrote (`outcome`), as the tools of `ncbi_app` refuse.
@@ -105,13 +135,13 @@ pub fn run_blastdbcmd(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
-    let mut recorded = Recorded {
-        writer: diagnostics,
-        bytes: Vec::new(),
-    };
-    let status = crate::blastdbcmd::run_with(&words, input, output, &mut recorded);
-    outcome(status, recorded.bytes)
+    run_tool(
+        crate::blastdbcmd::run_with,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
 }
 
 /// Runs `dustmasker` with the words after the program name, as on the command line. `input` is what
@@ -128,13 +158,13 @@ pub fn run_dustmasker(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
-    let mut recorded = Recorded {
-        writer: diagnostics,
-        bytes: Vec::new(),
-    };
-    let status = crate::dustmasker::run_with(&words, input, output, &mut recorded);
-    outcome(status, recorded.bytes)
+    run_tool(
+        crate::dustmasker::run_with,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
 }
 
 /// Runs `segmasker` with the words after the program name, as on the command line: as
@@ -150,13 +180,7 @@ pub fn run_segmasker(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
-    let mut recorded = Recorded {
-        writer: diagnostics,
-        bytes: Vec::new(),
-    };
-    let status = crate::segmasker::run_with(&words, input, output, &mut recorded);
-    outcome(status, recorded.bytes)
+    run_tool(crate::segmasker::run_with, argv, input, output, diagnostics)
 }
 
 /// Runs `windowmasker` with the words after the program name, as on the command line: as
@@ -173,13 +197,13 @@ pub fn run_windowmasker(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
-    let mut recorded = Recorded {
-        writer: diagnostics,
-        bytes: Vec::new(),
-    };
-    let status = crate::windowmasker::run_with(&words, input, output, &mut recorded);
-    outcome(status, recorded.bytes)
+    run_tool(
+        crate::windowmasker::run_with,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
 }
 
 /// Runs `convert2blastmask` with the words after the program name, as on the command line: as
@@ -193,13 +217,13 @@ pub fn run_convert2blastmask(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
-    let mut recorded = Recorded {
-        writer: diagnostics,
-        bytes: Vec::new(),
-    };
-    let status = crate::convert2blastmask::run_with(&words, input, output, &mut recorded);
-    outcome(status, recorded.bytes)
+    run_tool(
+        crate::convert2blastmask::run_with,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
 }
 
 /// Runs `makembindex` with the words after the program name, as on the command line: as
@@ -215,13 +239,72 @@ pub fn run_makembindex(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
-    let mut recorded = Recorded {
-        writer: diagnostics,
-        bytes: Vec::new(),
-    };
-    let status = crate::makembindex::run_with(&words, input, output, &mut recorded);
-    outcome(status, recorded.bytes)
+    run_tool(
+        crate::makembindex::run_with,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
+}
+
+/// Runs `makeprofiledb` with the words after the program name, as on the command line: as
+/// [`run_dustmasker`], for a database of profiles (`-dbtype rps` for rpsblast and rpstblastn,
+/// `-dbtype delta` for deltablast) from the PSSM files that the list of `-in` names. `input` is
+/// what the command line reads as standard input (`-in -`, the list, or `-taxid_map -`), what it
+/// writes to standard output goes to `output`, what it writes to standard error to `diagnostics`,
+/// and a failure is an error whose message is that text without its last newlines. The database's
+/// files are written where the command line writes them.
+pub fn run_makeprofiledb(
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    let run: Run = |words, input, out, err| LibraryTool::Makeprofiledb.run(words, input, out, err);
+    run_tool(run, argv, input, output, diagnostics)
+}
+
+/// Runs `blastdb_aliastool` with the words after the program name, as on the command line: as
+/// [`run_dustmasker`], for the alias file of BLAST databases (`-db`, `-dblist`, `-dblist_file`,
+/// `-num_volumes`) and for the binary forms of GI and sequence id lists. `input` is what the
+/// command line reads as standard input (`-` for `-gi_file_in`, `-seqid_file_in`, `-dblist_file` or
+/// `-vdblist_file`), what it writes to standard output (`-seqid_file_info`) goes to `output`, what
+/// it writes to standard error (the `Converted ...` and `Created ...` lines too) to `diagnostics`,
+/// and a failure is an error whose message is that text without its last newlines. The files are
+/// written where the command line writes them.
+pub fn run_blastdb_aliastool(
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    let run: Run =
+        |words, input, out, err| LibraryTool::BlastdbAliastool.run(words, input, out, err);
+    run_tool(run, argv, input, output, diagnostics)
+}
+
+/// Runs `blastdbcheck` with the words after the program name, as on the command line: as
+/// [`run_dustmasker`], for the check of BLAST databases and alias files. It reads no standard
+/// input, so `input` is not read. What the command line writes to standard output (the report)
+/// goes to `output`, what it writes to standard error to `diagnostics`. A database that does not
+/// pass is a failure, as the command line's exit status is not 0 there; the error's message is the
+/// text of the diagnostics, which is empty where the report alone names the failure (the reasons are
+/// in it from `-verbosity 3` on). As on the command line, no database passes where no taxonomy
+/// database (`taxdb.bti` and `taxdb.btd`, in the working directory or along `BLASTDB`) is found.
+///
+/// With `-random N`, and with none of `-full`, `-stride`, `-random` and `-ends` (then 200), the
+/// check takes a random sample of each volume's sequences. As in NCBI's tool the clock seeds the
+/// sample, so two calls may check, and report, different sequences.
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:612-617
+pub fn run_blastdbcheck(
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    let run: Run = |words, input, out, err| LibraryTool::Blastdbcheck.run(words, input, out, err);
+    run_tool(run, argv, input, output, diagnostics)
 }
 
 /// Runs `blast_formatter` with the words after the program name, as on the command line: as
@@ -235,13 +318,42 @@ pub fn run_blast_formatter(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let words: Vec<OsString> = argv.iter().map(OsString::from).collect();
-    let mut recorded = Recorded {
-        writer: diagnostics,
-        bytes: Vec::new(),
-    };
-    let status = crate::blast_formatter::run_with(&words, input, output, &mut recorded);
-    outcome(status, recorded.bytes)
+    run_tool(
+        crate::blast_formatter::run_with,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
+}
+
+/// Runs `rpsbproc` with the words after the program name, as on the command line: as
+/// [`run_dustmasker`], for the conserved domains, superfamilies and sites of an rpsblast or
+/// rpstblastn result (`-i`, a BLAST archive or BLAST XML). `input` is what the command line reads
+/// as standard input (the result without `-i`), what it writes to standard output (the report
+/// without `-o`) goes to `output`, what it writes to standard error (its progress lines too, not
+/// with `-q`) to `diagnostics`, and a failure is an error whose message is that text without its
+/// last newlines. The data files (`cddid.tbl`, ...) are read from the disk, from `data` in the
+/// folder of `-d`, or that folder; without `-d` they are looked for where the command line looks:
+/// in `data` of the working directory, in the working directory, then at the folder of the
+/// process's program, which is the caller's program here, so give `-d`.
+///
+/// Unlike the command line, where a failed read ends the input as NCBI's does, a read of the result
+/// that fails (`input`'s, or the file's of `-i`) ends the call with an error that names it, after
+/// the sessions read before it: the report is not cut without a word.
+pub fn run_rpsbproc(
+    argv: &[&str],
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    diagnostics: &mut dyn Write,
+) -> Result<(), Error> {
+    run_tool(
+        crate::cli::reader::run_rpsbproc_with,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1041
@@ -475,8 +587,7 @@ fn makeblastdb_started(
     // (`ncbi_app::print`: exit status 6 and its text on the diagnostics).
     if let Some(text) = crate::cli::ncbi_version_request(words()) {
         let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
-        // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
-        diag.ignore_sigpipe();
+        diag.in_a_callers_process();
         let status = crate::ncbi_app::print(output, text.as_bytes(), &mut diag);
         drop(diag);
         return (status, outcome(status, recorded.bytes));
@@ -506,8 +617,7 @@ fn makeblastdb_started(
         }
     };
     let mut diag = crate::ncbi_app::Diag::new(&opened.target, &mut recorded, tool);
-    // A library run or a run of LOSAT Web is no process that SIGPIPE ends.
-    diag.ignore_sigpipe();
+    diag.in_a_callers_process();
     let read = crate::ncbi_app::read(
         tool,
         &words,
@@ -520,7 +630,9 @@ fn makeblastdb_started(
     drop(diag);
     let args = match read {
         Ok(args) => args,
-        Err(crate::ncbi_app::ReadEnd::Exit(0)) => return (0, Ok(())),
+        Err(crate::ncbi_app::ReadEnd::Exit(0)) => {
+            return ended_well(&opened.target, recorded, tool)
+        }
         // The help on `output` failed: the run's end, as the version's above.
         Err(crate::ncbi_app::ReadEnd::WriteFailed(status)) => {
             return (status, outcome(status, recorded.bytes))
@@ -536,7 +648,7 @@ fn makeblastdb_started(
     // (`cli::main_entry`).
     if dryrun {
         return match opened.start.settings() {
-            Ok(_) => (0, Ok(())),
+            Ok(_) => ended_well(&opened.target, recorded, tool),
             Err(reason) => (1, Err(refused(recorded, reason.as_bytes()))),
         };
     }
@@ -581,6 +693,7 @@ fn makeblastdb_started(
                 env: makeblastdb::MakedbEnv::from_env(&|name| std::env::var_os(name)),
                 now: now.as_ref(),
                 platform: Platform::host(),
+                log_name: log_file(argv),
             }
         }
     };
@@ -591,5 +704,26 @@ fn makeblastdb_started(
         (input, output, &mut recorded),
         files,
     );
+    if status == 0 {
+        return ended_well(&opened.target, recorded, tool);
+    }
+    (status, outcome(status, recorded.bytes))
+}
+
+/// The end of a makeblastdb run whose exit status is 0: a failed write where the file of `-logfile`
+/// (`target`) did not take a post of the configuration load, as on the command line
+/// (`cli::log_end`: `BLAST failed to write output`, exit status 6).
+fn ended_well(
+    target: &DiagTarget,
+    mut recorded: Recorded<'_>,
+    tool: &'static crate::ncbi_app::Tool,
+) -> (i32, Result<(), Error>) {
+    if !target.write_failed() {
+        return (0, Ok(()));
+    }
+    let mut diag = crate::ncbi_app::Diag::new(target, &mut recorded, tool);
+    diag.in_a_callers_process();
+    let status = diag.write_failure();
+    drop(diag);
     (status, outcome(status, recorded.bytes))
 }

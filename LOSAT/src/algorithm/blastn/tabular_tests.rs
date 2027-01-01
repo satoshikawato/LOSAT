@@ -79,29 +79,19 @@ fn hsp(
     ops: Option<Vec<GapEditOp>>,
 ) -> BlastnHsp {
     BlastnHsp {
-        identity: 0.0,
-        length: 0,
-        mismatch: 0,
-        gapopen: 0,
         q_start: q.0,
         q_end: q.1,
         s_start: s.0,
         s_end: s.1,
         e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
         query_frame: if minus { -1 } else { 1 },
         query_length: 1000,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 0,
         internal_q_offset_0: 0,
         internal_q_end_0: (q.1 - q.0 + 1) as i32,
         internal_s_offset_0: 0,
         internal_s_end_0: s.0.max(s.1) - s.0.min(s.1) + 1,
-        internal_query_context_offset: 0,
         gap_info: ops,
-        num_positives: 0,
+        ..BlastnHsp::blank()
     }
 }
 
@@ -166,8 +156,6 @@ fn list_coverages_throw_matches_qcovs_and_qcovus_per_group() {
     let make = |q_off: i32, q_end: i32, s_start: usize, s_end: usize| BlastnHsp {
         identity: 100.0,
         length: (q_end - q_off) as usize,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 100,
         s_start,
@@ -177,16 +165,12 @@ fn list_coverages_throw_matches_qcovs_and_qcovus_per_group() {
         num_ident: (q_end - q_off) as usize,
         query_frame: 1,
         query_length: 300,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 200,
         internal_q_offset_0: q_off,
         internal_q_end_0: q_end,
         internal_s_offset_0: s_start - 1,
         internal_s_end_0: s_end,
-        internal_query_context_offset: 0,
-        gap_info: None,
-        num_positives: 0,
+        ..BlastnHsp::blank()
     };
     let list = |hsps: Vec<BlastnHsp>| BlastnHspList {
         oid: 0,
@@ -438,7 +422,7 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
         .map(|s| FastaRecord::new(format!("Subject_{}", s + 1), b"a subject", &[b'A'; 400]))
         .collect();
     let ids: Vec<crate::algorithm::common::tabular::SubjectId> = (0..3)
-        .map(|s| Some(Arc::from(format!("s{s}").as_bytes())))
+        .map(|s| Some(std::sync::Arc::from(format!("s{s}").as_bytes())))
         .collect();
     let length = |s_idx: usize| 400 + s_idx;
     let spec = TabularSpec {
@@ -452,8 +436,8 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
                 .as_bytes(),
         ),
     };
-    let query_ids: Vec<Arc<[u8]>> = vec![Arc::from(&b"Query_1"[..])];
-    let query_titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"Query_1 query one"[..])];
+    let query_ids = [&b"Query_1"[..]];
+    let query_titles = [std::borrow::Cow::Borrowed(&b"Query_1 query one"[..])];
     let tab = BlastnTabular {
         spec: &spec,
         queries: &queries,

@@ -1609,7 +1609,8 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     let ranges = plan.subject.units()[unit].ranges();
     //
     // EXPERIMENT (LOSAT_X_TBNSCANBYTE): the scan on presence bytes, for a table of tblastn's shape
-    // (without AVX2 a sparse one); it writes up to X_SCAN_BYTE_SLACK entries after the capacity.
+    // (without the scan's vector forms a sparse one); it writes up to X_SCAN_BYTE_SLACK entries
+    // after the capacity.
     let scan_byte = crate::algorithm::tblastx::x_scan_byte::x_scan_byte();
     let presence = crate::algorithm::tblastx::x_scan_byte::x_presence(scan_byte, lookup);
     // EXPERIMENT (LOSAT_X_TBNSCANRESUME): a call of the scan on presence bytes that stops on a full
@@ -1746,7 +1747,7 @@ fn x_scan_compressed_call(
         XCompressedLookup::Reference(table) => {
             table.scan_subject(subject, &range, pairs, pair_capacity, scan_range)
         }
-        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with AVX2 and POPCNT, the same pairs.
+        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with vector forms, the same pairs.
         XCompressedLookup::Flat(table) => {
             table.x_scan_by_blocks::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
         }

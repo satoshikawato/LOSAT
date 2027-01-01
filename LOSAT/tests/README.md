@@ -5,8 +5,7 @@ They share the 45 historical pairs in `comparison_cases.tsv` (TBLASTX, Megablast
 BLASTN and BLASTP), and retain the familiar `.out` / Bash `time` `.log` filenames inside a fresh run
 directory. The standard Wasm comparison uses the same threaded artifact for
 n1 and nN. A small `run.json` and per-output `.run.json` bind status, argv and
-file hashes to that run. `wasm_performance.py` remains available for detailed
-performance work; these quick checks do not require profiling or certification.
+file hashes to that run. These quick checks do not require profiling or certification.
 
 From the repository root:
 
@@ -183,9 +182,9 @@ than this runner (browsers) get guarded bytes too (release v0.2.0 DECISIONS 52):
 `losat-threaded-reactor.wasm` guarded (their JSON records the unguarded SHA-256
 under `shared_memory_guard`), the release workflow guards the threaded release
 artifact, and LOSAT Web's build guards its threaded reactor (`web/app/build/reactors.ts`).
-`prepare_release_candidate_v020.py wasm` takes the threaded artifact with
+`prepare_release_candidate.py wasm` takes the threaded artifact with
 `--unguarded-binary`, refuses it unless it is the guard's output of that module,
-and records both hashes in the sidecar; `verify_release_archive_v020.py` and
+and records both hashes in the sidecar; `verify_release_archive.py` and
 `aggregate` refuse a threaded archive without a guard. The archive holds the guarded
 module without its function names (`scripts/strip_release_binary.py`, as every archive):
 `shared_memory_guard.sha256` is the archived file's hash, and
@@ -484,15 +483,6 @@ the suite it belongs to. A listed case passes only with its listed output on
 every platform and is recorded as `ALLOWED_KNOWN_MISMATCH`
 (`all_exact_canonical_raw_bytes` is then false in the platform summary).
 
-`benchmark_wasm_threading.py --candidate-dir <build-root> --artifacts <wasi-dir>
---baseline-dir <baseline-build-root> --baseline-runners <saved-test-dir>
---oracle-dir <ncbi-bin-dir> --output-dir <evidence-dir>` records five workload
-shapes, at least one warmup and five measured repetitions, and rejects incorrect
-baseline output from timing comparisons. Cold processes, explicitly reused
-compiled modules, and repeated reactor instances have separate results. Reuse
-RSS is the process lifetime maximum, not an individual search's peak. Stage
-selection never substitutes for measured worker activity.
-
 BLASTP format checks cover long titles, empty query result sets, formats 0/7,
 and custom fields through both streaming and rendered-alignment paths. `qacc`
 and `qaccver` remain distinct columns. As in NCBI local FASTA searches, `stitle`
@@ -503,9 +493,7 @@ Standard artifact/CI defaults are threaded command and reactor. The reusable or
 manually dispatched `wasm-threading.yml` workflow accepts
 `include_serial_compatibility: true` to build and check serial compatibility.
 `build_wasi_artifacts.py --include-serial` and checker `--serial` arguments are
-explicit opt-ins. `benchmark_wasm_threading.py` defaults to native/threaded;
-include `serial` in `--kinds` when comparing the compatibility build. Frozen
-v0.1.0 certification and release contracts retain their historical target scope.
+explicit opt-ins. Frozen v0.1.0 certification and release contracts retain their historical target scope.
 
 ## Rust integration tests
 
@@ -521,8 +509,20 @@ new file goes into its program's suite root (`common` for the command line, the 
 shared parts) with two lines, `#[path = "../<file>.rs"]` and `mod <file>;`; `tests/suite_layout.rs`
 checks that every file is in exactly one binary. Plain `cargo test` runs a suite's tests together, up to
 the CPU count at once; pass `-- --test-threads N` on a busy machine.
-A helper directory module (`run_local_support/`, `reach_support/`) is compiled once per file that
+What the tests share is in `tests/support/`: the binary in a cleaned environment (`losat()`), the ends
+of a run (`.run()`, `.ok()`, `.silent()`), `makeblastdb`, the paths of the test files, FASTA text and
+scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`) and
+its files write `use crate::support::{losat, LosatCommand};`. Every suite declares it, and
+a new file uses it; a run that starts the binary through another program gives that command to `clean`
+(the binary's path: `losat().get_program()`). A test that every program's output format file repeats has one
+body in `support/formats/`; the program's file keeps the `#[test]` function and calls it. The files
+that clean the environment themselves or declare the older helper directories (`temp_support/`,
+`reach_support/`, `run_local_support/`) are not converted yet. A helper module is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.
+
+The files that still start `losat` themselves or declare an older helper directory are the ones that did
+so before `check_support_module.py` (a row of `run_checks.py`, compared with the base commit): it fails
+for any other, a new file or one that goes back.
 
 The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`
 (dustmasker, segmasker, windowmasker, convert2blastmask and blast_formatter) are one per program:
@@ -597,14 +597,21 @@ docstring has the rules and the exceptions.
 ## Python tool tests
 
 The `test_*.py` files here test the Python tools beside them (regression drivers, certification
-audits, ratchets, release tooling) with small files and stand-in programs. ci.yml's `rust lint` and the
-other workflows run each file by name. `check_tests_in_ci.py` (tested by
+audits, ratchets, release tooling) with small files and stand-in programs.
+`python3 LOSAT/tests/run_checks.py --tests` (CI: `rust lint`) runs each `LOSAT/tests/test_*.py` and
+`tests/test_*.py` file in a process of its own, side by side; `python3 LOSAT/tests/run_checks.py` runs
+the read-only checks from one table (`CHECKS`: what each protects and needs; `--list`, `--only`, `--base`).
+Tests that need more than `rust lint` has (matplotlib, node, the Wasm artifacts) stand in
+`TESTS_ELSEWHERE` with the workflow that runs them, and check scripts it does not run in
+`CHECKS_ELSEWHERE`; `test_run_checks.py` fails when the tables and the files disagree.
+`check_tests_in_ci.py` (tested by
 `test_check_tests_in_ci.py`) fails `rust lint` when a `test_*.py` or `test_*.js` file of the
-repository is named in the `run:` commands of no workflow that runs on push, pull request or
+repository is neither run by `run_checks.py --tests` nor named in the `run:` commands of a workflow that
+runs on push, pull request or
 schedule (or of a workflow one of them calls); a release workflow that runs only when dispatched
 does not count. `python/tests/`, pylosat's pytest suite, runs as a directory in `python.yml`;
 web/app's vitest and Playwright files (`*.test.ts`, `*.spec.ts`) run as suites in `web.yml` and are
-not read. Add the step that runs a new test file in the same pull request, and delete a test
+not read. A new test file under `LOSAT/tests/` needs no step; delete a test
 together with the tool it tests. `check_github_yaml.py` (tested by `test_check_github_yaml.py`)
 fails `rust lint` when a YAML file under `.github/` does not load with PyYAML's safe loader, uses a
 YAML merge key (`<<`, which GitHub's workflow reader does not expand), gives a key twice in one

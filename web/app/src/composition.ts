@@ -20,6 +20,7 @@ import { SearchSettingsFiles } from './application/search-settings';
 import { SelfTest } from './application/self-test';
 import { isToolRun } from './application/run-kept';
 import { SequenceFiles } from './application/sequence-files';
+import { SessionFile } from './application/session-file';
 import { SessionFiles } from './application/session-files';
 import { Store } from './application/store';
 import { SubjectDatabase } from './application/subject-database';
@@ -28,6 +29,7 @@ import { threadLimit } from './domain/settings-file';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
 import { browserCountsChanges } from './infra/browser/counts-changes';
+import { browserCompression } from './infra/browser/compression';
 import { browserCountsLocks } from './infra/browser/counts-locks';
 import { BrowserCountsDownloader } from './infra/browser/counts-downloader';
 import { browserDatabaseMemory } from './infra/browser/db-memory';
@@ -44,6 +46,8 @@ export interface App {
   readonly draft: SearchDraft;
   /** "Save settings", "Load settings…" and "Edit Search": the draft's search conditions as a file, and those of a file or a run (S15B). */
   readonly searchSettings: SearchSettingsFiles;
+  /** "Save session" and "Open session…" (S15E). */
+  readonly sessionFile: SessionFile;
   /** The WindowMasker job being edited on the WindowMasker tab. */
   readonly toolDraft: ToolDraft;
   /** The dustmasker, segmasker or convert2blastmask job being edited on the Masking tab (WW4c). */
@@ -140,7 +144,7 @@ export function createApp(options: AppOptions = {}): App {
     engine,
     answers,
     data,
-    enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    enqueueAll: (requests, signal) => coordinator.enqueueAll(requests, signal),
     runInput: (revisionIds) => coordinator.runInput(revisionIds),
     digest: sha256Hex,
     fetcher: new BrowserAccessionFetcher(),
@@ -173,7 +177,7 @@ export function createApp(options: AppOptions = {}): App {
     engine,
     answers,
     data,
-    enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
+    enqueueToolAll: (requests, signal) => coordinator.enqueueToolAll(requests, undefined, signal),
     isBusy: () => coordinator.isBusy(),
     hasStarted: () => coordinator.hasStarted(),
     readSavedCounts: async (taxid) => (await counts.readSavedFile(taxid))?.file,
@@ -183,7 +187,7 @@ export function createApp(options: AppOptions = {}): App {
     engine,
     answers,
     data,
-    enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
+    enqueueToolAll: (requests, signal) => coordinator.enqueueToolAll(requests, undefined, signal),
     isBusy: () => coordinator.isBusy(),
     hasStarted: () => coordinator.hasStarted(),
     sessionFiles,
@@ -191,7 +195,7 @@ export function createApp(options: AppOptions = {}): App {
   const blastFormatterDraft = new BlastFormatterDraft({
     engine,
     answers,
-    enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
+    enqueueToolAll: (requests, signal) => coordinator.enqueueToolAll(requests, undefined, signal),
     getSessionArchiveFile: (runId, fileName) => coordinator.getArchiveFile(runId, fileName),
     getSessionArchiveReads: (runId) => coordinator.archiveReadsOf(runId),
     isBusy: () => coordinator.isBusy(),
@@ -200,7 +204,7 @@ export function createApp(options: AppOptions = {}): App {
   const makeblastdbDraft = new MakeblastdbDraft({
     engine,
     answers,
-    enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
+    enqueueToolAll: (requests, signal) => coordinator.enqueueToolAll(requests, undefined, signal),
     isBusy: () => coordinator.isBusy(),
     hasStarted: () => coordinator.hasStarted(),
   });
@@ -236,6 +240,19 @@ export function createApp(options: AppOptions = {}): App {
       data,
     },
     downloader,
+  });
+  const sessionFile = new SessionFile(async () => {
+    const { sessionFileWork } = await import('./application/session-file-work');
+    return sessionFileWork({
+      coordinator,
+      data,
+      compression: browserCompression,
+      downloader,
+      app: { version: __LOSAT_VERSION__, build: toolRuntime.engineBuild },
+      now: () => Date.now(),
+      newId: () => crypto.randomUUID(),
+      show: (runId) => void results.open(runId),
+    });
   });
   const attention = new Attention({
     page: browserPage,
@@ -275,6 +292,7 @@ export function createApp(options: AppOptions = {}): App {
     coordinator,
     draft,
     searchSettings,
+    sessionFile,
     toolDraft,
     maskingDraft,
     blastFormatterDraft,

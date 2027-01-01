@@ -6,7 +6,7 @@
 // opened.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { InputRole } from 'losat/domain';
-import { subjectForDatabase, type DraftState, type SearchDraft } from '../application/draft';
+import { readingProgram, subjectForDatabase, type DraftState, type SearchDraft } from '../application/draft';
 import { groupSite, raceChoice } from '../application/source-race';
 import type { SubjectDatabase } from '../application/subject-database';
 import {
@@ -52,6 +52,7 @@ import ParameterField from './ParameterField.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
 import RegionPicker from './RegionPicker.vue';
 import SourceCard from './SourceCard.vue';
+import { strategyInputText } from './strategy-input';
 import { holdFocus, rowControl, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ draft: SearchDraft; state: DraftState; role: InputRole; subjectDatabase: SubjectDatabase }>();
@@ -59,7 +60,8 @@ const formModel = computed(() => searchFormModel(props.draft, props.state));
 const title = computed(() => (props.role === 'query' ? 'Query' : 'Subject'));
 const roleState = computed(() => props.state[props.role]);
 const program = computed(() => programById(props.state.program));
-const kind = computed(() => sequenceKind(program.value, props.role));
+/** The kind of the sequences, as the program that reads them does. */
+const kind = computed(() => sequenceKind(programById(readingProgram(props.state)), props.role));
 const dragging = ref(false);
 const fileInput = ref<HTMLInputElement>();
 const openButton = ref<HTMLButtonElement>();
@@ -206,6 +208,11 @@ const fetchHelp = computed(() => {
   );
 });
 
+/** The inputs that have a card: not a box of spaces, where the search strategy file's input is searched. */
+const shownSources = computed(() => {
+  void props.state;
+  return props.draft.ownSources(props.role);
+});
 const readySources = computed(() => roleState.value.sources.filter((source) => source.status === 'ready'));
 /** The Subject FASTA that `Make database` is offered for: on its card for one input, under the cards for several (Combined). */
 const databaseOffer = computed(() => (props.role === 'subject' ? subjectForDatabase(props.state) : undefined));
@@ -213,11 +220,17 @@ const regionRecord = computed(() => {
   void props.state;
   return props.draft.regionRecord(props.role);
 });
+const regionReading = computed(() => {
+  void props.state;
+  return props.draft.readRecord(props.role) === undefined;
+});
 const region = computed(() => {
   void props.state;
   return props.draft.region(props.role);
 });
 
+/** What the search takes from its search strategy file for the role, or searches in its place (`state` for its changes). */
+const strategyInput = computed(() => (props.state.supply === undefined ? undefined : strategyInputText(props.draft, props.role)));
 /** Whether this panel is showing the local BLAST database picker (`-db`) instead of FASTA inputs. */
 const isDatabase = computed(() => props.role === 'subject' && props.state.subjectSource === 'database');
 /** Query input sources supported by the current program (`fasta`, plus `msa`/`pssm` for psiblast, `pssm` for tblastn). */
@@ -502,6 +515,8 @@ function onDrop(event: DragEvent): void {
       </label>
     </div>
 
+    <p v-if="strategyInput !== undefined" class="note" role="status" :data-testid="`${role}-strategy`">{{ strategyInput }}</p>
+
     <template v-if="isQueryFile">
       <div class="subject-db-block" data-testid="query-file-block">
         <div class="entry-label">
@@ -613,12 +628,12 @@ function onDrop(event: DragEvent): void {
       <div class="subject-db-block" data-testid="subject-db-block">
         <div class="entry-label">
           <span>Local BLAST database</span>
-          <span class="kind">{{ kind }}</span>
+          <span class="kind">{{ program.subject }}</span>
         </div>
         <DatabasePicker
           :pick="state.database"
           flag="-db"
-          :molecule-kind="kind"
+          :molecule-kind="program.subject"
           :context-label="program.label"
           test-id-prefix="subject-db"
           @files="draft.setSubjectDatabaseFiles($event)"
@@ -668,7 +683,7 @@ function onDrop(event: DragEvent): void {
                       autocomplete="off"
                       spellcheck="false"
                       :aria-label="dbMaskAlgorithmLabel"
-                      :placeholder="dbMaskPlaceholder(kind)"
+                      :placeholder="dbMaskPlaceholder(program.subject)"
                       :value="dbMask.value"
                       v-bind="dbRefusedMark(dbMask.flag!)"
                       data-testid="db-mask-algorithm"
@@ -934,6 +949,7 @@ function onDrop(event: DragEvent): void {
           :role="role"
           :title="`${title} subrange`"
           :record="regionRecord"
+          :reading="regionReading"
           :region="region"
           :unit="residueUnit(kind)"
         />
@@ -982,9 +998,9 @@ function onDrop(event: DragEvent): void {
       </div>
     </div>
 
-    <ul v-if="roleState.sources.length > 0" ref="sourceItems" class="sources">
+    <ul v-if="shownSources.length > 0" ref="sourceItems" class="sources">
       <SourceCard
-        v-for="source in roleState.sources"
+        v-for="source in shownSources"
         :key="source.key"
         :draft="draft"
         :state="state"

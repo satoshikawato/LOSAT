@@ -70,6 +70,7 @@ import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
 import { servedHashing } from './support/hashing';
 import { MemoryOpfs } from './support/memory-opfs';
+import { DiskFile } from './support/disk-file';
 import { NodeInflater } from './support/node-inflater';
 import { renderHtml } from './support/ssr';
 import RunStatusBlock from '../../src/ui/RunStatus.vue';
@@ -189,6 +190,10 @@ class ManualEngine implements EngineGateway {
   async start(): Promise<StartResult> {
     return this.startResult;
   }
+  strategyInputs(): Promise<never> {
+    return Promise.reject(new Error('unused'));
+  }
+
   async validate(_argv?: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> {
     this.registries.push(registry);
     this.strategies.push(strategy);
@@ -1831,6 +1836,26 @@ describe('the saved counts of a taxonomy ID, held by the runs that read them', (
     expect(queued.ok).toBe(true);
     expect(viewOf(coordinator, queued.runId!)?.snapshot.number).toBe(1);
     expect(await held()).toBe(1);
+  });
+
+  it('holds nothing, and queues nothing, once the start is cancelled while the counts are read', async () => {
+    const { coordinator, held } = lockSetup(new ManualEngine());
+    const file = new DiskFile('1234', 'wmasker.obinary');
+    const slice = file.slice.bind(file);
+    // The reading of the last byte, which follows the lock, waits.
+    file.slice = (start, end) => {
+      file.dead = start === 3;
+      return slice(start, end);
+    };
+    const stop = new AbortController();
+    const started = coordinator.enqueueAll([counted(file)], stop.signal);
+    await vi.waitFor(() => expect(file.dead).toBe(true));
+    expect(await held()).toBe(1);
+    stop.abort(new Error('cancelled'));
+    await expect(started).rejects.toThrow('cancelled');
+    file.answer();
+    expect(await held()).toBe(0);
+    expect(coordinator.state.get().runs).toHaveLength(0);
   });
 
   it('holds nothing for a run whose counts are a chosen file (-window_masker_db) or that has none', async () => {

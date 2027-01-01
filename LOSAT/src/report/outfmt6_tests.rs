@@ -246,7 +246,6 @@ fn a_row_that_a_probe_marks_is_one_write() {
     let row = |e_value: f64, length: usize| HitFields {
         query_id: b"q1",
         subject_id: b"s1",
-        identity: 0.0,
         num_ident: 9,
         length,
         mismatch: 1,
@@ -258,14 +257,13 @@ fn a_row_that_a_probe_marks_is_one_write() {
         e_value,
         bit_score: 9.5,
     };
-    let config = OutputConfig::ncbi_compat();
     let (mut pieces, mut whole) = (Writes::default(), Writes::default());
     let mut observer = Marks::default();
     let mut probe = crate::api::local_blast::FormatProbe::new(&mut observer, 0);
     for (hsp, (e_value, length)) in [(0.052, 10), (0.0, 1000)].into_iter().enumerate() {
         let row = || row(e_value, length);
-        write_hit_row(&mut pieces, None, &config, row).unwrap();
-        write_hit_row(&mut whole, Some((&mut probe, hsp)), &config, row).unwrap();
+        write_hit_row(&mut pieces, None, row).unwrap();
+        write_hit_row(&mut whole, Some((&mut probe, hsp)), row).unwrap();
     }
     assert_eq!(observer.0, [(0, true), (0, false), (1, true), (1, false)]);
     assert_eq!(whole.0.len(), 2);

@@ -18,10 +18,11 @@ use temp_support::TempPath;
 
 use losat::api::{
     describe, read_fasta, read_input_file, read_input_records, read_inputs, run, run_batches,
-    run_blastdbcmd, run_collect, run_collect_written, run_convert2blastmask, run_dustmasker,
-    run_makeblastdb, run_makembindex, run_segmasker, run_to_file, run_windowmasker, validate,
-    Error, FastaRecord, HspRecord, Inputs, MessageSeverity, Outcome, Program, QueryMessage, Role,
-    Strand, TableRow, ValueKind, API_OWNED,
+    run_blastdb_aliastool, run_blastdbcheck, run_blastdbcmd, run_collect, run_collect_written,
+    run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_makeprofiledb,
+    run_rpsbproc, run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord,
+    HspRecord, Inputs, MessageSeverity, Outcome, Program, QueryMessage, Role, Strand, TableRow,
+    ValueKind, API_OWNED,
 };
 
 /// One search: a program, two fixtures of `tests/fasta`, options and the formats to compare.
@@ -131,7 +132,7 @@ fn temp_path(name: &str) -> PathBuf {
 /// (`LOSAT_BLASTX_WORKER_LOG`, which the `blastx-worker-probe` feature requires, stays). NCBI's
 /// variables (`NCBI_*`, `BLASTDB`, ...) stay: the library's calls in this process read them at
 /// their start, as the command line does, so that both see the same environment.
-fn command(binary: &str) -> Command {
+pub(crate) fn command(binary: &str) -> Command {
     let mut command = Command::new(binary);
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -246,7 +247,7 @@ fn api(case: &Case, query: &Path, subject: &Path, extra: &[&str]) -> Outcome {
 
 /// The line ranges of a tabular report: one per row (not the comments of outfmt 7, nor the empty
 /// line and `Search has CONVERGED!` that psiblast writes after a query's rounds converged).
-fn rows(report: &[u8]) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn rows(report: &[u8]) -> Vec<std::ops::Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
     for (at, &byte) in report.iter().enumerate() {
@@ -498,11 +499,12 @@ const RANGE_CASES: &[Case] = &[
 ];
 
 /// Every typed column of the HSP records, in the order of `check_columns`.
-const COLUMNS: &str = "6 length nident positive mismatch gapopen gaps qlen slen qstart qend \
+pub(crate) const COLUMNS: &str =
+    "6 length nident positive mismatch gapopen gaps qlen slen qstart qend \
      sstart send qframe sframe sstrand score bitscore evalue qaccver saccver pident";
 
 /// One row of `COLUMNS` against the record of its HSP.
-fn check_columns(context: &str, hsp: &HspRecord, row: &[u8]) {
+pub(crate) fn check_columns(context: &str, hsp: &HspRecord, row: &[u8]) {
     let row = std::str::from_utf8(row).unwrap().trim_end();
     let fields: Vec<&str> = row.split('\t').collect();
     assert_eq!(fields.len(), 21, "{context}: {row}");
@@ -736,9 +738,17 @@ fn the_typed_values_are_the_columns_of_the_tabular_report() {
     }
     assert_eq!(
         programs.len(),
-        Program::ALL.len(),
-        "every program is a case"
+        subject_programs().count(),
+        "every program with subject records is a case"
     );
+}
+
+/// The programs that search subject records: all but those of a profile database.
+fn subject_programs() -> impl Iterator<Item = Program> {
+    Program::ALL
+        .iter()
+        .copied()
+        .filter(|program| !matches!(program, Program::Rpsblast | Program::Rpstblastn))
 }
 
 /// `<Statistics_NAME>value` of an `Iteration` of outfmt 5.
@@ -751,7 +761,7 @@ fn statistic(iteration: &str, name: &str) -> f64 {
 
 /// Each query's statistics against the `Statistics` of its `Iteration`, the first `iterations`
 /// of the report being those of `searched`, in order; a query without a valid context prints -1.
-fn check_statistics(context: &str, outcome: &Outcome, xml: &str, searched: &[usize]) {
+pub(crate) fn check_statistics(context: &str, outcome: &Outcome, xml: &str, searched: &[usize]) {
     let iterations: Vec<&str> = xml.split("<Iteration>").skip(1).collect();
     assert_eq!(iterations.len(), searched.len(), "{context}: iterations");
     for (iteration, &query) in iterations.iter().zip(searched) {
@@ -883,7 +893,7 @@ fn the_records_and_the_statistics_change_nothing_at_the_edges_of_the_inputs() {
     // `run_collect` asks each program for its hit list and the query statistics, `run` for
     // neither: without records, without residues, or with one of them missing, both give the
     // same reports and diagnostics, or the same error.
-    for program in Program::ALL {
+    for program in subject_programs() {
         let inputs = |role: Role| -> Vec<Vec<FastaRecord>> {
             let letters = letters_of(program, role);
             [
@@ -1076,7 +1086,7 @@ fn the_batches_at_two_threads_are_the_whole_search_and_the_command_lines() {
 #[test]
 fn the_messages_of_the_run_come_once_with_the_first_batch() {
     // `-max_target_seqs 1` has a warning of the run, a subject without residues another.
-    for program in Program::ALL {
+    for program in subject_programs() {
         let options: &'static [&'static str] = &["-max_target_seqs", "1"];
         let case = Case {
             program,
@@ -2462,7 +2472,7 @@ fn records_of(program: Program, role: Role, ids: &[&[u8]], title: &[u8]) -> Vec<
 fn the_ids_are_the_bytes_of_the_tabular_report() {
     let query_ids: [&[u8]; 2] = [b"q\xE9", "q\u{e9}".as_bytes()];
     let subject_ids: [&[u8]; 2] = [b"s\x80\xFF", "s\u{e9}\u{20ac}".as_bytes()];
-    for program in Program::ALL {
+    for program in subject_programs() {
         let query = records_of(program, Role::Query, &query_ids, b" a title");
         let subject = records_of(program, Role::Subject, &subject_ids, b" a title");
         let pairs = ids_of_the_rows(program, &[], (&query, &subject), (&query_ids, &subject_ids));
@@ -2479,7 +2489,7 @@ fn the_ids_are_the_bytes_of_the_tabular_report() {
 fn a_parsed_id_stops_before_a_byte_that_is_not_ascii() {
     let deflines: [&[u8]; 2] = [b"lcl|q\xE9", b"gb|AB\xE9001.1|"];
     let (query_ids, subject_ids): ([&[u8]; 2], [&[u8]; 1]) = ([b"q", b"AB"], [b"s1"]);
-    for program in Program::ALL {
+    for program in subject_programs() {
         let query = records_of(program, Role::Query, &deflines, b" t");
         let subject = records_of(program, Role::Subject, &[b"s1"], b" t");
         let pairs = ids_of_the_rows(
@@ -2510,7 +2520,7 @@ fn the_value_kinds_read_the_defaults_of_the_options() {
         kind_of(Program::Tblastn, "-soft_masking"),
         ValueKind::Boolean
     );
-    for program in Program::ALL {
+    for &program in Program::ALL {
         for parameter in describe(program).parameters {
             let flag = format!("{program} {}", parameter.flag);
             assert_eq!(
@@ -5721,7 +5731,7 @@ fn the_api_owns_the_inputs_and_the_outputs() {
         let error = validate(program, &[&flag, "x"]).unwrap_err();
         assert!(matches!(error, Error::Argv(_)), "{flag}: {error}");
         assert!(error.to_string().starts_with(&flag), "{flag}: {error}");
-        for program in Program::ALL {
+        for &program in Program::ALL {
             assert!(
                 describe(program)
                     .parameters
@@ -5885,7 +5895,11 @@ fn cli_output(program: &str, words: &[&str]) -> std::process::Output {
 /// (`"losat"`), or the reader's error of a file that does not open (`read_input_file`: an
 /// `Error::Input` of NCBI's `Command line argument error: `) without its last newlines
 /// (`"reader"`); `None` when none gives it.
-fn failure_rule(stderr: &[u8], diagnostics: &[u8], error: &Error) -> Option<&'static str> {
+pub(crate) fn failure_rule(
+    stderr: &[u8],
+    diagnostics: &[u8],
+    error: &Error,
+) -> Option<&'static str> {
     let tail = stderr.strip_prefix(diagnostics)?;
     if tail == error.message() {
         Some("ncbi")
@@ -5961,7 +5975,7 @@ fn a_report_that_cannot_be_written_fails_as_the_command_lines_out() {
     let full = directory.join("full");
     std::os::unix::fs::symlink("/dev/full", &full).unwrap();
     let full_name = full.to_str().unwrap();
-    for program in Program::ALL {
+    for program in subject_programs() {
         let (query, subject) = small_inputs(program);
         let (query_name, subject_name) = (query.to_str().unwrap(), subject.to_str().unwrap());
         let search = validate(program, &["-max_target_seqs", "1"]).unwrap();
@@ -6109,7 +6123,7 @@ fn a_directory_input_is_read_as_the_command_line_reads_it() {
     for name in names {
         std::fs::create_dir_all(directory.join(name)).unwrap();
     }
-    for program in Program::ALL {
+    for program in subject_programs() {
         let (query, subject) = small_inputs(program);
         for name in names {
             let named = directory.join(name);
@@ -6270,7 +6284,7 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
     let not_fasta = not_fasta.to_str().unwrap();
     let db = work.join("db");
     let db = db.to_str().unwrap();
-    let runs: [(&str, Tool, Vec<&str>); 7] = [
+    let runs: [(&str, Tool, Vec<&str>); 11] = [
         ("blastdbcmd", run_blastdbcmd, vec!["-db", missing, "-info"]),
         (
             "dustmasker",
@@ -6288,6 +6302,25 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
             vec!["-ustat", missing, "-in", missing],
         ),
         ("makembindex", run_makembindex, vec!["-input", missing]),
+        ("rpsbproc", run_rpsbproc, vec!["-i", missing, "-d", missing]),
+        (
+            "makeprofiledb",
+            run_makeprofiledb,
+            vec!["-in", missing, "-out", db],
+        ),
+        (
+            "blastdb_aliastool",
+            run_blastdb_aliastool,
+            vec![
+                "-db", "x", "-dbtype", "prot", "-gilist", missing, "-out", db,
+            ],
+        ),
+        // Its report goes to the output; a report file that cannot be made is an argument error.
+        (
+            "blastdbcheck",
+            run_blastdbcheck,
+            vec!["-db", "x", "-logfile", missing],
+        ),
         (
             "makeblastdb",
             run_makeblastdb,
@@ -6380,7 +6413,7 @@ fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
         &mut dyn std::io::Write,
         &mut dyn std::io::Write,
     ) -> Result<(), Error>;
-    let tools: [(&str, Tool); 8] = [
+    let tools: [(&str, Tool); 12] = [
         ("makeblastdb", run_makeblastdb),
         ("blastdbcmd", run_blastdbcmd),
         ("dustmasker", run_dustmasker),
@@ -6388,7 +6421,11 @@ fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
         ("windowmasker", run_windowmasker),
         ("convert2blastmask", run_convert2blastmask),
         ("makembindex", run_makembindex),
+        ("makeprofiledb", run_makeprofiledb),
+        ("blastdb_aliastool", run_blastdb_aliastool),
+        ("blastdbcheck", run_blastdbcheck),
         ("blast_formatter", losat::api::run_blast_formatter),
+        ("rpsbproc", run_rpsbproc),
     ];
     for (name, tool) in tools {
         for word in ["-version", "-version-full", "-help", "-h"] {
@@ -6602,7 +6639,7 @@ type ToolCall = fn(
 // read its arguments). A search has no output for it: `validate` gives the help as `Error::Argv`.
 #[test]
 fn a_help_word_is_the_tools_output_and_the_searchs_error() {
-    let tools: [(&str, ToolCall); 7] = [
+    let tools: [(&str, ToolCall); 11] = [
         ("makeblastdb", run_makeblastdb),
         ("blastdbcmd", run_blastdbcmd),
         ("dustmasker", run_dustmasker),
@@ -6610,6 +6647,10 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
         ("windowmasker", run_windowmasker),
         ("convert2blastmask", run_convert2blastmask),
         ("makembindex", run_makembindex),
+        ("makeprofiledb", run_makeprofiledb),
+        ("blastdb_aliastool", run_blastdb_aliastool),
+        ("blastdbcheck", run_blastdbcheck),
+        ("rpsbproc", run_rpsbproc),
     ];
     for (name, tool) in tools {
         for word in ["-h", "-help"] {
@@ -6645,6 +6686,241 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
         match validate(Program::Blastp, &[word]) {
             Err(Error::Argv(help)) => assert_eq!(help, cli.stdout, "blastp {word}"),
             other => panic!("blastp {word}: {other:?}"),
+        }
+    }
+}
+
+// A post of the configuration load (NCBI's warning on a malformed `-conffile`) that the file of
+// `-logfile` does not take: a help or a dry run after it ends as a failed write, on the command
+// line and in the library, a tool of `ncbi_app` and makeblastdb alike (line RG's RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A: a failed run never ends well).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_after_a_post_that_the_logfile_does_not_take_is_a_failed_write() {
+    let malformed =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rpsbproc/conf/bom2.ini");
+    let start = ["-conffile", malformed.to_str().unwrap(), "-logfile"];
+    let runs: [(&str, ToolCall, &[&str]); 4] = [
+        ("dustmasker", run_dustmasker, &["-help"]),
+        ("dustmasker", run_dustmasker, &["-dryrun"]),
+        ("makeblastdb", run_makeblastdb, &["-help"]),
+        (
+            "makeblastdb",
+            run_makeblastdb,
+            &["-dryrun", "-in", "x.fa", "-dbtype", "nucl"],
+        ),
+    ];
+    let failure = "BLAST failed to write output";
+    for (name, tool, words) in runs {
+        for (log, status) in [("/dev/null", 0), ("/dev/full", 6)] {
+            let case = format!("{name} {words:?} -logfile {log}");
+            let words = [words, &start, &[log]].concat();
+            let cli = cli_output(name, &words);
+            assert_eq!(cli.status.code(), Some(status), "{case}");
+            let text = match status {
+                0 => String::new(),
+                _ => format!("{failure}\n"),
+            };
+            assert_eq!(String::from_utf8_lossy(&cli.stderr), text, "{case}");
+            let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = tool(&words, &mut std::io::empty(), &mut output, &mut diagnostics);
+            let expected = match status {
+                0 => Ok(()),
+                _ => Err(Error::Search(failure.into())),
+            };
+            assert_eq!(result, expected, "{case}");
+            assert_eq!((output, diagnostics), (cli.stdout, cli.stderr), "{case}");
+        }
+    }
+}
+
+/// The files of `dir` by name, the build's date in them replaced
+/// (`makeprofiledb_fixtures::masked`).
+fn profile_database_files(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            let bytes = std::fs::read(entry.path()).unwrap();
+            let bytes = crate::makeprofiledb_fixtures::masked(&name, &bytes).unwrap_or(bytes);
+            (name, bytes)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Writes the list of the profiles `c1.smp`, `c2.smp` and `c3.smp` of the makeprofiledb fixtures
+/// into the folder `dir`, by their full paths; the list's path.
+fn profile_list(dir: &Path) -> String {
+    let profiles = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
+    let list: String = ["c1.smp", "c2.smp", "c3.smp"]
+        .iter()
+        .map(|name| format!("{}\n", profiles.join(name).display()))
+        .collect();
+    let path = dir.join("profiles.lst");
+    std::fs::write(&path, list).unwrap();
+    path.into_os_string().into_string().unwrap()
+}
+
+/// Two calls of `run_makeprofiledb` at the same time, one of each kind of database, both named
+/// `db` in a folder of their own: each writes the command line's files and texts.
+#[test]
+fn makeprofiledb_runs_twice_at_the_same_time() {
+    let work = TempPath::new(temp_path("profiles_at_once"));
+    std::fs::create_dir_all(work.path()).unwrap();
+    let list = profile_list(work.path());
+    let words = |kind: &str, dir: &Path| -> Vec<String> {
+        std::fs::create_dir_all(dir).unwrap();
+        let out = dir.join("db").into_os_string().into_string().unwrap();
+        ["-dbtype", kind, "-in", &list, "-title", "t", "-out", &out]
+            .map(str::to_owned)
+            .to_vec()
+    };
+    let kinds = ["rps", "delta"];
+    let expected = kinds.map(|kind| {
+        let dir = work.join(format!("cli_{kind}"));
+        let cli = command(env!("CARGO_BIN_EXE_losat"))
+            .arg("makeprofiledb")
+            .args(words(kind, &dir))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(cli.status.code(), Some(0), "{kind}: {cli:?}");
+        let files = profile_database_files(&dir);
+        assert!(files.len() > 5, "{kind}: {}", files.len());
+        (cli.stdout, cli.stderr, files)
+    });
+    for round in 0..5 {
+        let start = std::sync::Barrier::new(kinds.len());
+        std::thread::scope(|scope| {
+            for (kind, expected) in kinds.iter().zip(&expected) {
+                let dir = work.join(format!("library_{kind}_{round}"));
+                let words = words(kind, &dir);
+                let start = &start;
+                scope.spawn(move || {
+                    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                    let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+                    start.wait();
+                    run_makeprofiledb(&words, &mut std::io::empty(), &mut output, &mut diagnostics)
+                        .unwrap();
+                    assert!(
+                        (output, diagnostics, profile_database_files(&dir)) == *expected,
+                        "{kind}, round {round}: not the command line's files and texts"
+                    );
+                });
+            }
+        });
+    }
+}
+
+/// An output that fails, or whose pipe is closed, in a call of the database tools: the call
+/// returns the error of a failed write and ends no process, and the next call of the same words
+/// gives what the call before it gave (nothing of the failed call is left). In a child process
+/// (`FAILED_OUTPUT_CHILD`): no database passes blastdbcheck where no taxonomy database is found.
+#[test]
+fn a_database_tools_failed_output_is_an_error_of_that_call_alone() {
+    let taxonomy =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdbcheck/files/tax/good");
+    run_in_child(
+        "a_database_tools_failed_output_child",
+        &[
+            ("BLASTDB", taxonomy.to_str().unwrap()),
+            (FAILED_OUTPUT_CHILD, "1"),
+        ],
+    );
+}
+
+/// Marks the child process of the test above.
+const FAILED_OUTPUT_CHILD: &str = "LOSAT_TEST_FAILED_OUTPUT_CHILD";
+
+/// The run of the test above in its child process; without [`FAILED_OUTPUT_CHILD`] it does
+/// nothing.
+#[test]
+fn a_database_tools_failed_output_child() {
+    if std::env::var_os(FAILED_OUTPUT_CHILD).is_none() {
+        return;
+    }
+    struct Failing(std::io::ErrorKind);
+    impl std::io::Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+    let work = TempPath::new(temp_path("failed_output"));
+    std::fs::create_dir_all(work.path()).unwrap();
+    let list = profile_list(work.path());
+    let folder = work.join("profiles");
+    std::fs::create_dir_all(&folder).unwrap();
+    let out = folder.join("db");
+    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdb_aliastool/in");
+    let (ids, proteins) = (inputs.join("ids.bsl"), inputs.join("p4"));
+    let runs: [(&str, ToolCall, Vec<&str>); 3] = [
+        (
+            // Over a database of the name: "Deleted existing BLAST database ...".
+            "makeprofiledb",
+            run_makeprofiledb,
+            vec!["-in", &list, "-out", out.to_str().unwrap()],
+        ),
+        (
+            "blastdb_aliastool",
+            run_blastdb_aliastool,
+            vec!["-seqid_file_info", ids.to_str().unwrap()],
+        ),
+        (
+            "blastdbcheck",
+            run_blastdbcheck,
+            vec!["-db", proteins.to_str().unwrap(), "-full"],
+        ),
+    ];
+    for (name, tool, words) in runs {
+        let run = || {
+            let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = tool(&words, &mut std::io::empty(), &mut output, &mut diagnostics);
+            assert_eq!(result, Ok(()), "{name}");
+            (output, diagnostics, profile_database_files(&folder))
+        };
+        if name == "makeprofiledb" {
+            run();
+        }
+        let before = run();
+        assert!(!before.0.is_empty(), "{name}: no output to fail");
+        for kind in [std::io::ErrorKind::Other, std::io::ErrorKind::BrokenPipe] {
+            let mut diagnostics = Vec::new();
+            let error = tool(
+                &words,
+                &mut std::io::empty(),
+                &mut Failing(kind),
+                &mut diagnostics,
+            )
+            .expect_err(name);
+            assert_eq!(
+                error.to_string(),
+                "BLAST failed to write output",
+                "{name} ({kind:?})"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&diagnostics),
+                "BLAST failed to write output\n",
+                "{name} ({kind:?})"
+            );
+            let after = run();
+            assert!(
+                (&after.1, &after.2) == (&before.1, &before.2),
+                "{name}: the diagnostics and files of the call after {kind:?}"
+            );
+            // makeprofiledb stops at the closed pipe with the old database deleted, as the
+            // command line does, so the call after it finds none to delete.
+            let output = if name == "makeprofiledb" {
+                run().0
+            } else {
+                after.0
+            };
+            assert!(output == before.0, "{name}: the output after {kind:?}");
         }
     }
 }
@@ -7813,7 +8089,8 @@ impl<'a> NcbiTable<'a> {
         let (command, report) = section.split_once('\n').unwrap();
         let words: Vec<&str> = command.split(' ').collect();
         let program = Program::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|program| program.name() == words[0])
             .unwrap();
         let path = |at: usize, option: &str| {
@@ -9461,3 +9738,6 @@ fn a_call_that_fails_keeps_the_messages_given_before_the_error() {
     assert!(batches.next().unwrap().is_err());
     assert!(batches.failed_query_messages().is_empty());
 }
+
+#[path = "library_api/columns.rs"]
+mod columns;

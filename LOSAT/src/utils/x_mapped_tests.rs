@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn capacity_is_mapped_from_the_bound_on_glibc_only() {
@@ -13,6 +14,72 @@ fn capacity_is_mapped_from_the_bound_on_glibc_only() {
         assert_eq!(rows, X_MAPPED_FROM / 12 + 1);
     }
     assert_eq!(x_mapped_capacity(40 << 20, 1), 40 << 20);
+}
+
+#[test]
+fn zeros_have_their_length_and_the_mapped_capacity() {
+    for length in [
+        0,
+        1,
+        X_MAPPED_FROM - 1,
+        X_MAPPED_FROM,
+        X_MAPPED_FROM + 5000,
+        40 << 20,
+    ] {
+        let zeros = x_mapped_zeros(length);
+        assert_eq!(zeros.len(), length);
+        assert!(zeros.iter().all(|&b| b == 0));
+        assert_eq!(zeros.capacity(), x_mapped_capacity(length, 1));
+    }
+}
+
+#[test]
+fn a_lent_buffer_keeps_its_bytes_with_zeros_past_them() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let mut first = pool.x_zeros_or_lent(X_MAPPED_FROM + 10);
+    assert_eq!(first, x_mapped_zeros(X_MAPPED_FROM + 10));
+    first.fill(7);
+    let at = first.as_ptr();
+    pool.give(&mut first);
+    // A buffer below the bound is never the pool's.
+    let small = pool.x_zeros_or_lent(X_MAPPED_FROM - 1);
+    assert_eq!(small, vec![0; X_MAPPED_FROM - 1]);
+    let longer = pool.x_zeros_or_lent(X_MAPPED_FROM + 30);
+    assert_eq!(longer.len(), X_MAPPED_FROM + 30);
+    let kept = if X_MAPPED_ALLOCATOR { 7 } else { 0 };
+    assert!(longer[..X_MAPPED_FROM + 10].iter().all(|&b| b == kept));
+    assert!(longer[X_MAPPED_FROM + 10..].iter().all(|&b| b == 0));
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(longer.as_ptr(), at);
+    }
+}
+
+// A buffer lent at a shorter length gives back the pages past it, reads as zeros there when it is
+// lent longer again, and the pool counts it by the shorter length; the advice against huge pages
+// covers what `x_mapped_zeros` leaves untouched.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn a_buffer_lent_shorter_returns_the_pages_past_its_length() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let (long, short) = (3 * X_MAPPED_FROM, X_MAPPED_FROM + 10);
+    let mut lent = pool.x_zeros_or_lent(long);
+    let at = lent.as_ptr() as usize;
+    let page = rustix::param::page_size();
+    assert!(x_vm_flags_at(at + long + page).iter().any(|f| f == "nh"));
+    lent.fill(7);
+    assert!(x_page_held(at + long - page));
+    pool.give(&mut lent);
+    let mut lent = pool.x_zeros_or_lent(short);
+    assert_eq!(lent.as_ptr() as usize, at);
+    assert!(lent.iter().all(|&b| b == 7));
+    assert!(x_page_held(at + short - 1));
+    for past in (short + page..long).step_by(page) {
+        assert!(!x_page_held(at + past), "{past}");
+    }
+    pool.give(&mut lent);
+    assert_eq!(pool.x_idle(), [(at, x_mapped_capacity(long, 1), short)]);
+    let lent = pool.x_zeros_or_lent(long);
+    assert!(lent[..short].iter().all(|&b| b == 7) && lent[short..].iter().all(|&b| b == 0));
 }
 
 #[test]
@@ -32,16 +99,9 @@ fn reserve_doubles_as_vec_below_the_bound() {
 #[test]
 fn sort_by_mapped_is_stable_and_equals_sort_by() {
     // (key, position): sorted by key only, so equal keys must keep their order.
-    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for &n in &[0usize, 1, 5, 7, 9, 70_000, 200_003] {
-        let v: Vec<(u32, u32)> = (0..n as u32)
-            .map(|i| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                ((state % 1000) as u32, i)
-            })
-            .collect();
+        let v: Vec<(u32, u32)> = (0..n as u32).map(|i| (random.below(1000_u32), i)).collect();
         let mut a = v.clone();
         a.sort_by(|x, y| y.0.cmp(&x.0));
         let mut b = v.clone();
@@ -375,13 +435,8 @@ fn idle_buffers_are_kept_and_lent_by_the_bytes_they_are_told() {
 // idle buffer that the gives free left in the pool, one that they keep taken out.
 #[test]
 fn make_room_and_the_kept_gives_end_as_every_give() {
-    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-    let mut rand = |below: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % below) as usize
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut rand = |below: usize| random.below(below);
     let cap = 100;
     let mut seen = [0usize; 2];
     let mut taken_out = 0;

@@ -259,6 +259,11 @@ impl KeptSearched {
         &NO_KEPT_SEARCHED
     }
 
+    /// Whether the set has no pair.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The set of `pairs` (query index, subject index), in any order.
     pub fn of(mut pairs: Vec<(u32, u32)>) -> Self {
         pairs.sort_unstable();

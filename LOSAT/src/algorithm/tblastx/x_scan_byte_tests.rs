@@ -4,20 +4,7 @@ use crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
-
-struct XorShift(u64);
-
-impl XorShift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 const AMINO: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
 
@@ -61,7 +48,7 @@ fn lookup_for(queries: &[Vec<u8>], threshold: i32) -> BlastAaLookupTable {
 }
 
 /// The scan calls of one range as `x_scan_unit` makes them: (offset pairs, s_range[1]) after
-/// each call; `avx2` = `None` for NCBI's loop. `RESUMED` counts the calls that resume the
+/// each call; `vector` = `None` for NCBI's loop. `RESUMED` counts the calls that resume the
 /// block held by the call before: a block is held and was kept for this call's subject and
 /// `s_range` (`resume`: one `XScanHeldOf` for the range, as `LOSAT_X_TBNSCANRESUME` keeps it;
 /// else a new one per call).
@@ -77,21 +64,22 @@ fn calls(
 }
 
 /// The list entries every form runs with (LOSAT_X_COPYHOLD): `0` = `u16` (the words' positions;
-/// the plain loops, and the AVX2 forms with `=0`), `1` = `XOff` (their subject offsets, the AVX2
-/// forms' default, copied by `copy_block_hold`; with the plain loops the same values, tested too).
+/// the plain loops, and the vector forms with `=0`), `1` = `XOff` (their subject offsets, the
+/// vector forms' default, copied by `copy_block_hold`; with the plain loops the same values,
+/// tested too).
 const ENTRIES: [u8; 2] = [0, 1];
 
-/// A scan form: `scan`'s `(avx2, run, step)`, then the list entry (`ENTRIES`).
+/// A scan form: `scan`'s `(vector, run, step)`, then the list entry (`ENTRIES`).
 type Form = (bool, bool, bool, u8);
 
-/// The forms `(avx2, run, step)` with each list entry of `ENTRIES`.
+/// The forms `(vector, run, step)` with each list entry of `ENTRIES`.
 fn with_entries(forms: &[(bool, bool, bool)]) -> Vec<Form> {
     ENTRIES
         .iter()
         .flat_map(|&e| {
             forms
                 .iter()
-                .map(move |&(avx2, run, step)| (avx2, run, step, e))
+                .map(move |&(vector, run, step)| (vector, run, step, e))
         })
         .collect()
 }
@@ -149,14 +137,14 @@ fn calls_of<T: XCand>(
     while scan_range[1] <= scan_range[2] {
         let mut based_range = scan_range;
         let hits = match form {
-            Some((avx2, run, step, _)) => {
+            Some((vector, run, step, _)) => {
                 if !resume {
                     held = XScanHeldOf::<T>::new(table);
                 } else if held.next < held.n && held.at == held_at(subject, &scan_range) {
                     RESUMED.with(|r| r.set(r.get() + 1));
                 }
                 scan(
-                    avx2,
+                    vector,
                     run,
                     step,
                     subject,
@@ -179,9 +167,9 @@ fn calls_of<T: XCand>(
             .iter()
             .map(|pair| (pair.q_off, pair.s_off))
             .collect();
-        if let (Some((avx2, run, step, _)), false) = (form, resume) {
+        if let (Some((vector, run, step, _)), false) = (form, resume) {
             let based_hits = scan(
-                avx2,
+                vector,
                 run,
                 step,
                 subject,
@@ -218,12 +206,11 @@ fn calls_of<T: XCand>(
 #[test]
 fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
     RESUMED.with(|r| r.set(0));
-    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
-    // (avx2, run, step): the plain loops, the AVX2 forms with `list`, those with the chain runs
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    // (vector, run, step): the plain loops, the vector forms with `list`, those with the chain runs
     // (LOSAT_X_CHAINRUN), and the list by masks (LOSAT_X_LISTSTEP, the default) with and without
-    // the runs. `avx2_detected` asks for AVX2 and POPCNT, which the list by masks takes. Each with
-    // every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
-    let forms = with_entries(if avx2_detected() {
+    // the runs. Each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
+    let forms = with_entries(if vector_detected() {
         &[
             (false, false, false),
             (true, false, false),
@@ -339,11 +326,11 @@ fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
 // `x_table_presence` builds the bytes of the tables taken and of no other.
 #[test]
 fn table_takes_follows_the_presence_bytes() {
-    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let modes = [
         XScanByte::Off,
-        XScanByte::On { avx2: false },
-        XScanByte::On { avx2: true },
+        XScanByte::On { vector: false },
+        XScanByte::On { vector: true },
         XScanByte::Sparse,
     ];
     let mut sides = [0usize; 2];
@@ -386,7 +373,7 @@ fn table_takes_follows_the_presence_bytes() {
 // presence bytes are the bits of `pv`.
 #[test]
 fn indexes_and_presence_equal_the_rolled_index_and_pv() {
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let letters: Vec<u8> = (0..X_BLOCK + 2).map(|_| rng.next() as u8).collect();
     // Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
     let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
@@ -409,16 +396,16 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
         .chain(ends)
     {
         let block = &letters[..words + 2];
-        // (avx2, step): the plain loop, the AVX2 form with `list`, and with the list by masks
+        // (vector, step): the plain loop, the vector form with `list`, and with the list by masks
         // (LOSAT_X_LISTSTEP).
         let mut forms = vec![(false, false)];
-        if avx2_detected() {
+        if vector_detected() {
             forms.extend([(true, false), (true, true)]);
         }
-        for (avx2, step) in forms {
+        for (vector, step) in forms {
             let mut index = [MaybeUninit::<u16>::uninit(); X_BLOCK];
             let mut cand = [MaybeUninit::<u16>::uninit(); X_BLOCK];
-            let n = run_candidates(avx2, step, block, &presence, &mut index, &mut cand, 0);
+            let n = run_candidates(vector, step, block, &presence, &mut index, &mut cand, 0);
             let mut rolled = ((block[0] as usize) << 5 | block[1] as usize) & X_MASK;
             let mut want = Vec::new();
             for k in 0..words {
@@ -427,7 +414,7 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
                 let ix = unsafe { index[k].assume_init() };
                 assert_eq!(
                     ix as usize, rolled,
-                    "word {k} of {words}, avx2 {avx2} step {step}"
+                    "word {k} of {words}, vector {vector} step {step}"
                 );
                 if presence[rolled] == 1 {
                     want.push(k as u16);
@@ -438,17 +425,49 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
                 .iter()
                 .map(|c| unsafe { c.assume_init() })
                 .collect();
-            assert_eq!(got, want, "{words} words, avx2 {avx2} step {step}");
+            assert_eq!(got, want, "{words} words, vector {vector} step {step}");
         }
     }
 }
 
-/// `candidates_avx2` (listing by masks when `step`) when `avx2` (AVX2 and POPCNT detected by the
-/// caller, `avx2_detected`), else `candidates`, with the list entry `T` of the block that starts
+// No NCBI counterpart: which form of LOSAT's scan runs.
+/// The build for WebAssembly takes the vector forms for every table: the other tests run them only
+/// where they are detected, and with the plain loops no report would differ.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[test]
+fn wasm_scans_with_the_vector_forms() {
+    assert!(vector_detected());
+    for name in [
+        "LOSAT_X_TBNSCANBYTE",
+        "LOSAT_X_BXSCANBYTE",
+        "LOSAT_X_TBXSCANBYTE",
+    ] {
+        assert_eq!(x_mode(name), XScanByte::On { vector: true }, "{name}");
+    }
+    let tblastx = crate::algorithm::tblastx::x_scan_bf::x_tbx_scan_byte();
+    assert_eq!(tblastx, XScanByte::On { vector: true });
+}
+
+// No NCBI counterpart: which form of LOSAT's scan runs.
+/// The build for WebAssembly scans the compressed tables of word sizes 5 to 7 by blocks too
+/// (LOSAT_X_CLUTBLOCK), with NCBI's starts and `scan_subject`'s calls: the tests of
+/// `x_clut_scan_tests.rs`, called from this module, which CI's Wasm step runs.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[test]
+fn wasm_scans_compressed_tables_by_blocks() {
+    use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_clut_scan::blocks;
+    assert!(blocks::x_block_scan_on());
+    blocks::tests::the_kept_digits_follow_the_table();
+    blocks::tests::the_listing_equals_the_starts_ncbi_tests();
+    blocks::tests::the_block_scan_equals_scan_subject_on_every_call();
+}
+
+/// `candidates_vector` (listing by masks when `step`) when `vector` (the caller asked
+/// `vector_detected`), else `candidates`, with the list entry `T` of the block that starts
 /// at `block_first`, after checking that every presence byte is 0 or 1 (the list forms'
 /// precondition, `list`).
 fn run_candidates<T: XCand>(
-    avx2: bool,
+    vector: bool,
     step: bool,
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
@@ -460,34 +479,39 @@ fn run_candidates<T: XCand>(
         presence.iter().all(|&byte| byte <= 1),
         "presence bytes other than 0 and 1"
     );
-    #[cfg(target_arch = "x86_64")]
-    if avx2 {
-        assert!(avx2_detected(), "AVX2 forms without AVX2 and POPCNT");
-        // SAFETY: AVX2 and POPCNT were detected, and every presence byte is 0 or 1 (checked above).
+    #[cfg(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
+    ))]
+    if vector {
+        assert!(vector_detected(), "vector forms on a CPU without them");
+        // SAFETY: the vector forms were detected, and every presence byte is 0 or 1 (both checked
+        // above).
         return unsafe {
             if step {
-                candidates_avx2::<T, true>(letters, presence, index, cand, block_first)
+                vector::candidates_vector::<T, true>(letters, presence, index, cand, block_first)
             } else {
-                candidates_avx2::<T, false>(letters, presence, index, cand, block_first)
+                vector::candidates_vector::<T, false>(letters, presence, index, cand, block_first)
             }
         };
     }
-    assert!(!avx2 && !step, "AVX2 off x86-64");
+    assert!(!vector && !step, "no vector forms on this target");
     candidates(letters, presence, index, cand, block_first)
 }
 
-/// The list forms this machine runs, `(avx2, step)` of `run_candidates`: the plain loop, and with
-/// AVX2 and POPCNT the AVX2 stage with `list` and with the list by masks (LOSAT_X_LISTSTEP).
+/// The list forms this machine runs, `(vector, step)` of `run_candidates`: the plain loop, and where
+/// `vector_detected` the vector stage with `list` and with the list by masks (LOSAT_X_LISTSTEP).
 fn list_forms() -> Vec<(bool, bool)> {
     let mut forms = vec![(false, false)];
-    if avx2_detected() {
+    if vector_detected() {
         forms.extend([(true, false), (true, true)]);
     }
     forms
 }
 
 /// The candidates (as subject offsets, `XCand::s_off`) that `run_candidates` lists for the form
-/// `(avx2, step)`, the list entry `entry` (`ENTRIES`) and the block
+/// `(vector, step)`, the list entry `entry` (`ENTRIES`) and the block
 /// of `letters` that starts at `block_first`.
 fn listed(
     form: (bool, bool),
@@ -497,7 +521,7 @@ fn listed(
     block_first: usize,
 ) -> Vec<u32> {
     fn of<T: XCand>(
-        (avx2, step): (bool, bool),
+        (vector, step): (bool, bool),
         letters: &[u8],
         presence: &[u8; X_MASK + 1],
         block_first: usize,
@@ -505,7 +529,7 @@ fn listed(
         let mut index = [MaybeUninit::<u16>::uninit(); X_BLOCK];
         let mut cand = [MaybeUninit::<T>::uninit(); X_BLOCK];
         let (ix, out) = (&mut index, &mut cand);
-        let n = run_candidates(avx2, step, letters, presence, ix, out, block_first);
+        let n = run_candidates(vector, step, letters, presence, ix, out, block_first);
         // SAFETY: the first `n` entries were written.
         cand[..n]
             .iter()
@@ -519,14 +543,14 @@ fn listed(
     }
 }
 
-// No NCBI counterpart: every list form (`list`, and with AVX2 and POPCNT `list_mask`, the
-// default of LOSAT_X_LISTSTEP) lists the words whose presence byte is 1, in order, on presence
+// No NCBI counterpart: every list form (`list`, and with the vector forms `list_mask`,
+// the default of LOSAT_X_LISTSTEP) lists the words whose presence byte is 1, in order, on presence
 // bytes of every density (none, 1 % to 90 %, every one), in whole blocks, in blocks of 1 to 7 words
 // (no whole step) and of 1 to 7 words past whole steps, and the steps reach every mask of their
 // eight bytes.
 #[test]
 fn list_forms_equal_the_presence_bytes_at_every_density() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     let forms = list_forms();
     let mut seen = [false; 1 << 8];
     let mut presence = Box::new([0u8; X_MASK + 1]);
@@ -585,9 +609,14 @@ fn list_forms_equal_the_presence_bytes_at_every_density() {
 
 // No NCBI counterpart: `X_MASK_POS` holds, for each of the 256 masks of a step, the positions of
 // its set bits in ascending order (a walk over the bits), then zeros.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
+))]
 #[test]
 fn mask_positions_are_the_set_bits_of_every_mask() {
+    use vector::{MaskPositions, X_LIST_STEP, X_MASK_POS};
     assert_eq!(std::mem::size_of::<MaskPositions>(), 2048);
     assert_eq!(std::ptr::addr_of!(X_MASK_POS) as usize % 64, 0);
     for mask in 0..1usize << X_LIST_STEP {
@@ -606,13 +635,13 @@ fn mask_positions_are_the_set_bits_of_every_mask() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-115 (the copy of an
 // overflow chain).
 // Not a port of an NCBI unit case: the chain that ends the overflow array, of a length that is
-// not a multiple of four, is copied exactly (the AVX2 form then writes its last pairs one by
+// not a multiple of four, is copied exactly (the vector form then writes its last pairs one by
 // one instead of reading past the array), with offset arrays from the longest chain up (as
 // `x_scan_unit`'s: a smaller one would never hold the longest cell, and NCBI's loop would stop
 // at that word on every call).
 #[test]
 fn the_last_overflow_chain_is_copied_exactly() {
-    let mut rng = XorShift(0x5851_f42d_4c95_7f2d);
+    let mut rng = Random::xorshift(0x5851_f42d_4c95_7f2d);
     let mut tails = 0usize;
     for case in 0..64 {
         let queries: Vec<Vec<u8>> = (0..1 + case % 5)
@@ -659,7 +688,7 @@ fn the_last_overflow_chain_is_copied_exactly() {
                 "case {case}: the chain was not copied"
             );
             let mut forms = vec![(false, false, false)];
-            if avx2_detected() {
+            if vector_detected() {
                 forms.extend([
                     (true, false, false),
                     (true, true, false),
@@ -753,9 +782,9 @@ fn wide_held<'a>(held: &XScanHeldOf<'a, u16>, block_first: usize) -> XScanHeldOf
 // small cells (`copy_exits`), chains past a run and chains too near the overflow array's end.
 #[test]
 fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
-    let mut rng = XorShift(0x4f1b_bcdc_bfa5_3e0b);
-    // (avx2, run), each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
-    let forms: Vec<(bool, bool)> = if avx2_detected() {
+    let mut rng = Random::xorshift(0x4f1b_bcdc_bfa5_3e0b);
+    // (vector, run), each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
+    let forms: Vec<(bool, bool)> = if vector_detected() {
         vec![(false, false), (true, false), (true, true)]
     } else {
         vec![(false, false)]
@@ -777,12 +806,12 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             if rng.below(10) < small_tenths {
                 cell.num_used = 1 + rng.below(AA_HITS_PER_CELL) as i32;
                 for e in &mut cell.entries {
-                    *e = rng.below(100_000) as i32;
+                    *e = rng.below(100_000_i32);
                 }
             } else {
-                cell.num_used = 4 + rng.below(61) as i32;
+                cell.num_used = 4 + rng.below(61_i32);
                 cell.set_cursor(overflow.len());
-                overflow.extend((0..cell.num_used).map(|_| rng.below(100_000) as i32));
+                overflow.extend((0..cell.num_used).map(|_| rng.below(100_000_i32)));
             }
         }
         // In cases 0-3 of every 8 (each share of small cells, with and without the -1 entries
@@ -797,7 +826,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             {
                 let hits = 4 + rng.below(X_CHAIN_RUN - 4);
                 last.num_used = hits as i32;
-                overflow.resize_with(last.cursor() + hits, || rng.below(100_000) as i32);
+                overflow.resize_with(last.cursor() + hits, || rng.below(100_000_i32));
             }
         }
         if case % 2 == 0 {
@@ -896,7 +925,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             s_off: 0xfeed_f00d,
         };
         let end = array_size as usize + X_SCAN_BYTE_SLACK;
-        for (&(avx2, run), entry) in forms
+        for (&(vector, run), entry) in forms
             .iter()
             .flat_map(|f| ENTRIES.iter().map(move |&e| (f, e)))
         {
@@ -904,11 +933,11 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             pairs.resize(end + 2 * X_SCAN_BYTE_SLACK, guard);
             let p = pairs.as_mut_ptr();
             // SAFETY: every candidate's cell is in `backbone`; `pairs` has `array_size +
-            // X_SCAN_BYTE_SLACK` entries; AVX2 only where it was detected.
+            // X_SCAN_BYTE_SLACK` entries; the vector forms only where detected.
             let got = unsafe {
                 match entry {
                     0 => copy_any(
-                        avx2,
+                        vector,
                         run,
                         &table,
                         p,
@@ -919,7 +948,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
                         array_size,
                     ),
                     _ => copy_any(
-                        avx2,
+                        vector,
                         run,
                         &table,
                         p,
@@ -931,7 +960,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
                     ),
                 }
             };
-            let what = format!("case {case} form {:?} entry {entry}", (avx2, run));
+            let what = format!("case {case} form {:?} entry {entry}", (vector, run));
             assert_eq!(got, (total, stop), "{what}");
             let written: Vec<(u32, u32)> = pairs[totalhits as usize..total as usize]
                 .iter()
@@ -963,7 +992,7 @@ fn presence_bytes_are_rebuilt_for_another_table() {
     let one = Arc::new(lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11));
     let two = Arc::new(lookup_for(&[b"WWWWCCCCHHHHMMMM".to_vec()], 11));
     let same = |table: &Arc<BlastAaLookupTable>| {
-        let bytes = presence_bytes(XScanByte::On { avx2: false }, table);
+        let bytes = presence_bytes(XScanByte::On { vector: false }, table);
         assert_eq!(
             *bytes.expect("this mode takes every table"),
             *build_presence(table)
@@ -982,7 +1011,7 @@ fn presence_bytes_are_rebuilt_for_another_table() {
 // not (0.54), and `XScanByte::Sparse` scans only the sparse one this way.
 #[test]
 fn one_protein_makes_a_sparse_table_and_many_do_not() {
-    let mut rng = XorShift(0x0bad_5eed_1234_5678);
+    let mut rng = Random::xorshift(0x0bad_5eed_1234_5678);
     let mut protein = || -> Vec<u8> { (0..400).map(|_| AMINO[rng.below(AMINO.len())]).collect() };
     let one = Arc::new(lookup_for(&[protein()], 13));
     let many = Arc::new(lookup_for(
@@ -996,7 +1025,7 @@ fn one_protein_makes_a_sparse_table_and_many_do_not() {
         assert_eq!(sparse(table), ones * 10 <= cells * X_SPARSE_TENTHS);
         assert_eq!(sparse(table), want, "{ones} of {cells} cells");
         assert_eq!(x_presence(XScanByte::Sparse, table).is_some(), want);
-        let mode = XScanByte::On { avx2: false };
+        let mode = XScanByte::On { vector: false };
         assert!(x_presence(mode, table).is_some(), "{mode:?}");
         assert!(x_presence(XScanByte::Off, table).is_none());
     }
@@ -1007,8 +1036,8 @@ fn one_protein_makes_a_sparse_table_and_many_do_not() {
 // (module text), so every form gives the reference scan's pairs and `s_range[1]` on such bytes.
 #[test]
 fn x_scan_byte_equals_ncbi_scan_on_letters_past_the_alphabet() {
-    let mut rng = XorShift(0x0bad_5eed_1234_5678);
-    let forms = with_entries(if avx2_detected() {
+    let mut rng = Random::xorshift(0x0bad_5eed_1234_5678);
+    let forms = with_entries(if vector_detected() {
         &[
             (false, false, false),
             (true, false, false),

@@ -16,6 +16,7 @@ blastp	tblastx	code
 blastx	blastn	code
 blastx	blastp	code
 blastx	common	code
+blastx	rps_search	code
 blastx	tblastx	code
 deltablast	blastp	code
 deltablast	psiblast	code
@@ -27,6 +28,7 @@ psiblast	phi_search	code
 psiblast	pssm_search	code
 pssm_search	blastn	code
 pssm_search	blastp	code
+pssm_search	common	code
 pssm_search	tblastx	code
 rps_search	blastn	code
 rps_search	blastp	code

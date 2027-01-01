@@ -13,149 +13,70 @@
 //! The query is the first 12,000 bases of AP027131, the subject the first 12,000 bases of the
 //! related AP027133 (genetic code 4 for both), so there are long walks and HSPs.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::PathBuf;
 
-mod temp_support;
-use temp_support::TempPath;
+use crate::support::temp::TempPath;
+use crate::support::{fasta, losat, records, scratch, write_fasta, LosatCommand, Reach};
 
 const SWITCH: &str = "LOSAT_X_TBXUNGAPSENT";
 const OFF: (&str, &str) = ("LOSAT_X_TBXUNGAPSENT", "0");
 const REFERENCE_LOOP: (&str, &str) = ("LOSAT_TBLASTX_SERIAL_SCAN_CHUNKS", "1");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
+/// The first `n` bases of the one record of a FASTA file, as the file `path`: its title and one
+/// line of bases.
+fn bases(path: PathBuf, name: &str, n: usize) -> PathBuf {
+    let (title, letters) = records(&fasta(name)).swap_remove(0);
+    assert!(letters.len() >= n, "{name} is shorter than {n} bases");
+    write_fasta(path, &[(title, &letters[..n])], n)
 }
 
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_tblastx_ungap_sent_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// The first `n` bases of the one record of a FASTA file, as FASTA text.
-fn bases(name: &str, n: usize) -> String {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut lines = text.lines();
-    let header = lines.next().expect("a header");
-    let sequence: String = lines.flat_map(str::chars).take(n).collect();
-    assert_eq!(sequence.len(), n, "{name} is shorter than {n} bases");
-    format!("{header}\n{sequence}\n")
-}
-
-/// The query and subject files, removed when dropped.
+/// The query and subject files in a `scratch` directory.
 struct Inputs {
-    dir: PathBuf,
+    _dir: TempPath,
     query: PathBuf,
     subject: PathBuf,
 }
 
 impl Inputs {
     fn new() -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
-        let query = dir.join("query.fna");
-        let subject = dir.join("subject.fna");
-        std::fs::write(&query, bases("AP027131.fasta", 12_000)).unwrap();
-        std::fs::write(&subject, bases("AP027133.fasta", 12_000)).unwrap();
+        let dir = scratch("losat_tblastx_ungap_sent_inputs");
+        let query = bases(dir.join("query.fna"), "AP027131.fasta", 12_000);
+        let subject = bases(dir.join("subject.fna"), "AP027133.fasta", 12_000);
         Inputs {
-            dir,
+            _dir: dir,
             query,
             subject,
         }
     }
 }
 
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The binary with `env` as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` names a file of its own: a binary built with the
-/// `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs that file name as
-/// soon as a search has more than one thread, and it selects nothing.
-fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = TempPath::keep_on_failure(temp_path("worker.log"));
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied());
-    (command, log)
-}
-
-/// The sides of `switch` that a run with `LOSAT_X_REACH=dir` recorded: (new, ref).
-fn reached(dir: &Path, switch: &str) -> (bool, bool) {
-    let (mut new, mut reference) = (false, false);
-    for file in std::fs::read_dir(dir).expect("the reach directory") {
-        let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
-        for row in text.lines().skip(1) {
-            let f: Vec<&str> = row.split('\t').collect();
-            if f[0] == switch {
-                new |= f[1] == "1";
-                reference |= f[2] == "1";
-            }
-        }
-    }
-    (new, reference)
-}
-
-/// A run's report, the sides of `SWITCH` it recorded, whether the units of the branch-free hit
-/// loops ran, and its worker log. The log goes with the result: the caller drops it after its
-/// assertions, and it is kept when the test panics.
-type Run = (Vec<u8>, (bool, bool), bool, TempPath);
+/// A run's report, the sides of `SWITCH` it recorded, and whether the units of the branch-free hit
+/// loops ran.
+type Search = (Vec<u8>, (bool, bool), bool);
 
 /// `tblastx` of the inputs at `threads` with `env` and `LOSAT_X_REACH` set to a directory of its
 /// own: the report, the sides of `SWITCH` recorded, and whether the units of the branch-free hit
 /// loops ran (the new side of `LOSAT_X_TBXHITBF`, recorded only by the unit path).
-fn tblastx(inputs: &Inputs, threads: u32, env: &[(&str, &str)]) -> Run {
+fn tblastx(inputs: &Inputs, threads: u32, env: &[(&str, &str)]) -> Search {
     tblastx_args(inputs, threads, env, &[])
 }
 
 /// `tblastx` with the further options `args`.
-fn tblastx_args(inputs: &Inputs, threads: u32, env: &[(&str, &str)], args: &[&str]) -> Run {
-    let dir = TempPath::keep_on_failure(temp_path("reach"));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (mut command, log) = losat(env);
-    let output = command
-        .env("LOSAT_X_REACH", &dir)
+fn tblastx_args(inputs: &Inputs, threads: u32, env: &[(&str, &str)], args: &[&str]) -> Search {
+    let reach = Reach::new("tblastx_ungap_sent");
+    let run = losat()
+        .vars(env)
+        .vars(&[reach.var()])
         .arg("tblastx")
-        .arg("-query")
-        .arg(&inputs.query)
-        .arg("-subject")
-        .arg(&inputs.subject)
+        .query(&inputs.query)
+        .subject(&inputs.subject)
         .args(["-query_gencode", "4", "-db_gencode", "4", "-outfmt", "6"])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(args)
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "{env:?} threads {threads}: {stderr}"
-    );
-    let sides = reached(&dir, SWITCH);
-    let unit_path = reached(&dir, "LOSAT_X_TBXHITBF").0;
-    (output.stdout, sides, unit_path, log)
+        .ok();
+    let sides = reach.sides(SWITCH);
+    let unit_path = reach.sides("LOSAT_X_TBXHITBF").0;
+    (run.stdout, sides, unit_path)
 }
 
 /// The default (the unit path at 1 and 4 threads, the reference frame loop) gives the report of
@@ -163,7 +84,7 @@ fn tblastx_args(inputs: &Inputs, threads: u32, env: &[(&str, &str)], args: &[&st
 #[test]
 fn reports_do_not_depend_on_the_sentinel_walks() {
     let inputs = Inputs::new();
-    let (expected, sides, _, _log) = tblastx(&inputs, 1, &[OFF]);
+    let (expected, sides, _) = tblastx(&inputs, 1, &[OFF]);
     assert!(!expected.is_empty(), "no hits");
     assert_eq!(sides, (false, false), "=0 records nothing");
     for (name, threads, env, unit) in [
@@ -171,12 +92,12 @@ fn reports_do_not_depend_on_the_sentinel_walks() {
         ("unit path, 4 threads", 4, &[][..], true),
         ("reference frame loop", 1, &[REFERENCE_LOOP][..], false),
     ] {
-        let (report, sides, unit_path, _log) = tblastx(&inputs, threads, env);
+        let (report, sides, unit_path) = tblastx(&inputs, threads, env);
         assert_eq!(report, expected, "{name}");
         assert_eq!(sides, (true, false), "{name}: the sentinel walks ran");
         assert_eq!(unit_path, unit, "{name}: the path that ran");
     }
-    let (report, _, _, _log) = tblastx(&inputs, 1, &[OFF, REFERENCE_LOOP]);
+    let (report, _, _) = tblastx(&inputs, 1, &[OFF, REFERENCE_LOOP]);
     assert_eq!(report, expected, "reference frame loop, =0");
 }
 
@@ -189,14 +110,14 @@ fn another_matrix_takes_the_sentinel_walks_with_the_same_report() {
         "BLOSUM45", "BLOSUM50", "BLOSUM80", "BLOSUM90", "PAM30", "PAM70", "PAM250", "IDENTITY",
     ] {
         let args = ["-matrix", matrix];
-        let (expected, _, _, _log) = tblastx_args(&inputs, 1, &[OFF], &args);
+        let (expected, _, _) = tblastx_args(&inputs, 1, &[OFF], &args);
         assert!(!expected.is_empty(), "{matrix}: no hits");
         for (name, threads, env, unit) in [
             ("unit path, 1 thread", 1, &[][..], true),
             ("unit path, 4 threads", 4, &[][..], true),
             ("reference frame loop", 1, &[REFERENCE_LOOP][..], false),
         ] {
-            let (report, sides, unit_path, _log) = tblastx_args(&inputs, threads, env, &args);
+            let (report, sides, unit_path) = tblastx_args(&inputs, threads, env, &args);
             assert_eq!(report, expected, "{matrix}, {name}");
             assert_eq!(sides, (true, false), "{matrix}, {name}: the walks that ran");
             assert_eq!(unit_path, unit, "{matrix}, {name}: the path that ran");
@@ -212,7 +133,7 @@ fn another_matrix_takes_the_sentinel_walks_with_the_same_report() {
 fn chunks_of_a_frame_stay_off_the_path() {
     let inputs = Inputs::new();
     let chunks = ("LOSAT_TBLASTX_TEST_CHUNK_SIZE", "1500");
-    let (expected, _, _, _log) = tblastx(&inputs, 1, &[chunks, OFF]);
+    let (expected, _, _) = tblastx(&inputs, 1, &[chunks, OFF]);
     assert!(!expected.is_empty(), "no hits with chunks");
     for (name, threads, env, unit) in [
         ("unit path, 1 thread", 1, &[chunks][..], true),
@@ -224,7 +145,7 @@ fn chunks_of_a_frame_stay_off_the_path() {
             false,
         ),
     ] {
-        let (report, sides, unit_path, _log) = tblastx(&inputs, threads, env);
+        let (report, sides, unit_path) = tblastx(&inputs, threads, env);
         assert_eq!(report, expected, "{name}");
         assert_eq!(unit_path, unit, "{name}: the path that ran");
         assert_eq!(
@@ -249,22 +170,21 @@ fn chunks_of_a_frame_stay_off_the_path() {
 fn chunks_of_a_frame_at_word_size_2_give_the_report_of_the_reference_loop() {
     let inputs = Inputs::new();
     let args = ["-word_size", "2"];
-    let (unchunked, sides, unit_path, _log) = tblastx_args(&inputs, 1, &[], &args);
+    let (unchunked, sides, unit_path) = tblastx_args(&inputs, 1, &[], &args);
     assert!(!unchunked.is_empty(), "no hits at word size 2");
     assert!(unit_path, "unchunked: the unit path");
     assert_eq!(sides, (true, false), "unchunked: the sentinel walks ran");
-    let (report, _, unit_path, _log) = tblastx_args(&inputs, 1, &[REFERENCE_LOOP], &args);
+    let (report, _, unit_path) = tblastx_args(&inputs, 1, &[REFERENCE_LOOP], &args);
     assert_eq!(report, unchunked, "reference frame loop, unchunked");
     assert!(!unit_path, "reference frame loop: not the unit path");
     let mut reports = Vec::new();
     for size in ["103", "700", "1500"] {
         let chunks = ("LOSAT_TBLASTX_TEST_CHUNK_SIZE", size);
-        let (expected, _, unit_path, _log) =
-            tblastx_args(&inputs, 1, &[chunks, REFERENCE_LOOP], &args);
+        let (expected, _, unit_path) = tblastx_args(&inputs, 1, &[chunks, REFERENCE_LOOP], &args);
         assert!(!unit_path, "chunks of {size}: reference frame loop");
         assert!(!expected.is_empty(), "chunks of {size}: no hits");
         for threads in [1, 4, 8] {
-            let (report, sides, unit_path, _log) = tblastx_args(&inputs, threads, &[chunks], &args);
+            let (report, sides, unit_path) = tblastx_args(&inputs, threads, &[chunks], &args);
             assert_eq!(
                 report, expected,
                 "unit path, chunks of {size}, {threads} threads"

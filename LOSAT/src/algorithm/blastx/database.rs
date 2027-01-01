@@ -33,6 +33,7 @@ use super::subjects::Subjects;
 use super::PROTEIN_SUBJECTS;
 use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
 use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
+use crate::algorithm::rps_search::engine::RpsRunState;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
@@ -71,6 +72,8 @@ pub(crate) struct BlastxDatabase {
     /// those of its stream's reads and of a subject's length (`x_db_stream::XStreamDb`,
     /// `too_long`).
     pub(crate) program: &'static str,
+    /// What rpstblastn's searches of this database keep from search to search (`rps_state`).
+    rps_state: std::sync::Mutex<RpsRunState>,
 }
 
 /// The BLASTX database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened by
@@ -96,8 +99,10 @@ impl SearchDatabase for BlastxDatabase {
         &mut self.taxdb
     }
 
-    /// `program` is the opening's; no field of its own is made again. What each search sets for
-    /// itself (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
+    /// `program` is the opening's; no field of its own is made again. `rps_state` stays: it holds
+    /// what the volumes' files were when they were checked, and each search checks a changed one
+    /// again (`RpsVolumeSetup::open`). What each search sets for itself
+    /// (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
     /// `local::open_search_database` sets after the opening. The stream of the sequences
     /// (`x_db_stream::XStreamDb`) and the reported subjects (`ReportedSubjects`) are each search's
     /// own.
@@ -108,11 +113,20 @@ impl SearchDatabase for BlastxDatabase {
             taxdb: _,
             formatter_reads: _,
             program: _,
+            rps_state: _,
         } = self;
     }
 }
 
 impl BlastxDatabase {
+    /// What rpstblastn's searches of this database keep from search to search (`RpsRunState`),
+    /// held by one search at a time.
+    pub(crate) fn rps_state(&self) -> std::sync::MutexGuard<'_, RpsRunState> {
+        self.rps_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(crate) fn showing_gis(mut self, show_gis: bool) -> Self {
         self.db.set_reports_show_gis(show_gis);
@@ -133,19 +147,9 @@ impl BlastxDatabase {
         self
     }
 
-    /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
-    /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`).
-    pub(crate) fn keeping_scope(
-        mut self,
-        keeps: bool,
-        separate_xml2: bool,
-        record_keeps: Option<bool>,
-    ) -> Self {
-        self.taxdb.set_keeps_scope(keeps);
+    /// Whether NCBI's formatter keeps its scope across query batches (`SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5).
+    pub(crate) fn keeping_scope(mut self, keeps: bool, record_keeps: Option<bool>) -> Self {
         self.db.set_formatter_keeps_scope(keeps);
-        self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
@@ -191,22 +195,25 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, refusal)?;
         // rpstblastn's database is an RPS database (`ProgramName::of`).
         let profiles = if program.upper == super::args::ProgramName::RPSTBLASTN.upper {
             crate::seqdb::SearchProfiles::Rps
         } else {
             crate::seqdb::SearchProfiles::None
         };
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            profiles,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles,
+                program: refusal,
+                app: posts,
+            },
+            None,
             diagnostics,
-            refusal,
-            posts,
         )?;
         Ok(Self {
             db,
@@ -214,6 +221,7 @@ impl BlastxDatabase {
             taxdb: shared::TaxdbRun::running(posts),
             formatter_reads: shared::FormatterReads::of(settings),
             program: refusal,
+            rps_state: Default::default(),
         })
     }
 
@@ -236,7 +244,7 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
-        held.open(
+        let database = held.open(
             name,
             first_query_ordinal,
             stream,
@@ -244,7 +252,11 @@ impl BlastxDatabase {
             |diagnostics, _| {
                 Self::open_restricted(name, settings, list, mask, diagnostics, program)
             },
-        )
+        )?;
+        // RPSTBLASTN's opening gives its database other files and lines than BLASTX's
+        // (`SearchProfiles::Rps`): the searches of a call or session are one program's.
+        debug_assert_eq!(database.program, program.refusal);
+        Ok(database)
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
@@ -364,30 +376,17 @@ impl BlastxDatabase {
         shared::taxdb_may_refuse(&self.db)
     }
 
-    /// Whether the batches' fetches of the run may be refused for NCBI's taxonomy cache
-    /// (`shared::TaxdbRun::cache_may_refuse`): the prefetch of outfmt 5 and of 13 to 16, or the
-    /// reports' reads where it is off, where NCBI's order of the loads is not known, which an XML
-    /// run holds its document for.
-    pub(crate) fn cache_may_refuse(&self) -> bool {
-        self.taxdb.cache_may_refuse(&self.db)
-    }
-
     /// Whether a later query batch of a run that writes BLAST XML or an XML2 or JSON document
     /// could still be refused, which only the batch's hits show, so that the run holds what it
     /// writes until its epilog (the command line's document, `native::run_inner`; every format of
     /// a library call, `local::report_batches`) and the refusal follows no byte:
-    /// - with `taxdb.bti` on the search path, a taxonomy database record (`taxdb_may_refuse`),
-    ///   or a fetch where NCBI's taxonomy cache would repeat the offset error
-    ///   (`cache_may_refuse`: the prefetch of outfmt 5 and of 13 to 16, or the reports' reads
-    ///   where it is off);
+    /// - with `taxdb.bti` on the search path, a taxonomy database record (`taxdb_may_refuse`);
     /// - with parsed Seq-ids, one of the batch's subjects (`ReportedSubjects::for_batch`).
     ///
     /// The taxids of every sequence are looked up here, once (DECISIONS 32); the usual run, in
     /// which none would be refused, writes batch by batch.
     pub(crate) fn later_batch_may_refuse(&self) -> bool {
-        let taxdb_may_refuse =
-            self.taxdb_found() && (self.taxdb_may_refuse() || self.cache_may_refuse());
-        taxdb_may_refuse || self.parsed_seqids()
+        self.taxdb_found() && self.taxdb_may_refuse() || self.parsed_seqids()
     }
 
     /// What the `Database:` lines of outfmt 0 show (title, date, real totals).
@@ -633,6 +632,9 @@ pub(crate) struct ReportedSubjects {
     tabular_ids: Vec<Option<String>>,
     /// The ordinal id of each rank, ascending.
     ordinals: Vec<u32>,
+    /// The ranks, ascending, whose record and letters (`records`) are a holder's, another
+    /// database sequence's.
+    held: Vec<usize>,
     /// The OID of each rank, which names a sequence without parsed Seq-ids (the Seq-ids of the
     /// Seq-annots, `general { db "BL_ORD_ID", tag id <oid> }`).
     oids: Vec<crate::seqdb::Oid>,
@@ -946,6 +948,22 @@ fn cut_to_shown(
 }
 
 impl ReportedSubjects {
+    /// One reported sequence, `sseqid` `s1`, whose letters are a holder's where `held`: the unit
+    /// tests of the table (`mapped_row_range_tests`).
+    #[cfg(test)]
+    pub(crate) fn of_one(held: bool) -> Self {
+        Self {
+            tabular_ids: vec![Some("s1".to_string())],
+            held: if held { vec![0] } else { Vec::new() },
+            ..Self::default()
+        }
+    }
+
+    /// Whether the letters of the subject of rank `rank` are a holder's (`held`).
+    pub(crate) fn reads_holder(&self, rank: usize) -> bool {
+        self.held.binary_search(&rank).is_ok()
+    }
+
     /// The hit lists of the query batch `batches` (subjects named by ordinal) without the
     /// subjects that NCBI makes no Seq-align of (`shared::SeqAligned`), where its traceback
     /// makes the batch's Seq-aligns: after the cut to the hit list size (`Runtime::batch_end`),
@@ -1519,6 +1537,9 @@ impl ReportedSubjects {
                     reported.tabular_accessions[reported.ordinals.len()] =
                         Some([accession.clone(), accession]);
                 }
+            }
+            if read_oid != oid {
+                reported.held.push(reported.ordinals.len());
             }
             let encoded = subjects.read_encoded(read_oid)?;
             // A taxid list's ordinal ids are its included OIDs in order; NCBI prints the OID

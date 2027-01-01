@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The work, the margins, the end and the first word past the end of a walk over `chunks`
 /// (`(offset, length)`) of a sequence of `length` letters, for a query whose lookup table can
@@ -130,13 +131,8 @@ fn one_hit_bound_covers_a_zero_score_word() {
 /// 0 would leave an entry one past the next chunk's offset.
 #[test]
 fn walks_of_masks_apart_stay_within_the_sequence() {
-    let mut state = 0x2545_f491_4f6c_dd1d_u64;
-    let mut next = |below: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % below
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = |below: u64| random.below(below);
     for _ in 0..20_000 {
         let length = 1 + next(300) as usize;
         let mut chunks = Vec::new();

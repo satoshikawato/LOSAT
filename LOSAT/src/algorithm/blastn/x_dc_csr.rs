@@ -4,8 +4,9 @@
 //! (compressed sparse rows) instead of NCBI's `hashtable` / `next_pos`: `offsets[cell] ..
 //! offsets[cell + 1]` indexes `qs`, which holds the cell's 1-based query offsets in the order
 //! its chain lists them. A scan reads a cell's run as one slice, so a word with hits costs a
-//! miss on `offsets` and one on its run, both prefetched ahead by `Ring`, instead of one miss
-//! per chain element on `next_pos` (indexed by query offset, so in no order).
+//! miss on `offsets` and one on its run, both prefetched ahead (`Ring`, or the block scan of
+//! LOSAT_X_DCEMITHOIST), instead of one miss per chain element on `next_pos` (indexed by query
+//! offset, so in no order).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:775-786
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
@@ -58,11 +59,12 @@
 //! nothing on targets without one). Its sides are DCSEEDLEAN's pooled build's: the serial build
 //! (one thread, no pool) and `csr_on_pool` (`LOSAT_X_DCSEEDLEAN=0`) place as before.
 //!
-//! The scans of a CSR table read their words through `Ring`: each word enters a FIFO of `RING`
+//! The scans of a CSR table read their words through `Ring` (dc-megablast's strips scan only with
+//! `LOSAT_X_DCEMITHOIST=0`: by default it goes in blocks of words, `x_dc_emit.rs`): each word enters a FIFO of `RING`
 //! words and leaves it, unchanged and in order, `RING` words later. Every `GROUP` words, the
 //! group that just entered gets its `offsets[cell]` brought in, and the group `RING / 2` places
 //! back reads its offsets and gets the first and the last cache line of each run brought in
-//! (`x_ahead`: a prefetch on x86_64; on wasm32, which has no prefetch instruction, a load whose
+//! (`x_ahead`: a prefetch; on wasm32, which has no prefetch instruction, a load whose
 //! value is dropped, so the group's misses are waited for together and not one after another
 //! where `emit` reads them; elsewhere nothing). The words, and so every pair and its order, are
 //! the scan's own. A ring is made
@@ -241,12 +243,12 @@ impl Csr {
     }
 
     #[inline(always)]
-    fn offsets(&self) -> &[u32] {
+    pub(crate) fn offsets(&self) -> &[u32] {
         &self.offsets
     }
 
     #[inline(always)]
-    fn qs(&self) -> &[u32] {
+    pub(crate) fn qs(&self) -> &[u32] {
         &self.qs
     }
 
@@ -724,34 +726,19 @@ fn each_word(words: &DiscWords<'_>, mut f: impl FnMut(usize, u32)) {
     }
 }
 
-/// No NCBI counterpart (scheduling only): a hint to bring the line of `p` into the cache; no
-/// architectural access, so any address is allowed (x86_64 only).
-#[inline(always)]
-pub(crate) fn prefetch<T>(p: *const T) {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: a prefetch does not access memory architecturally; any address is allowed.
-    unsafe {
-        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(p as *const i8);
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = p;
-}
-
 /// No NCBI counterpart (scheduling only): bring the line of `s[i]` toward the core ahead of its
-/// use (`Ring`): a prefetch on x86_64; on wasm32, which has no prefetch instruction, a load of
+/// use (`Ring`): a prefetch (`x_hint`); on wasm32, which has no prefetch instruction, a load of
 /// the element whose value is dropped (nothing when `i` is out of range), so the loads of a group
-/// wait for memory together instead of one after another in the scan; elsewhere nothing.
+/// wait for memory together instead of one after another in the scan.
 #[inline(always)]
 pub(crate) fn x_ahead<T: Copy>(s: &[T], i: usize) {
-    #[cfg(target_arch = "x86_64")]
-    prefetch(s.as_ptr().wrapping_add(i));
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::utils::x_hint::prefetch(s.as_ptr().wrapping_add(i));
     #[cfg(target_arch = "wasm32")]
     if let Some(e) = s.get(i) {
         // SAFETY: `e` refers to an element of `s`.
         let _ = unsafe { core::ptr::read_volatile(e) };
     }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "wasm32")))]
-    let _ = (s, i);
 }
 
 /// The sum pass over the cells `c0 .. c1` (`c0` a multiple of 2048, `pv_array_bts >= 5`):
@@ -914,7 +901,7 @@ pub(super) fn build(
     let mut seen = 0usize;
     each_word(words, |cell, _| {
         assert!(cell < cells);
-        prefetch(ob.wrapping_add(cell));
+        crate::utils::x_hint::prefetch(ob.wrapping_add(cell));
         let slot = seen % AHEAD;
         if seen >= AHEAD {
             // SAFETY: `ring[slot] < cells` (asserted when it entered), an initialized element.
@@ -1172,9 +1159,9 @@ pub(super) fn barrier_broadcast<F: Fn(usize, &SpinBarrier) + Sync>(parts: usize,
 pub(crate) const RING: usize = 32;
 
 /// No NCBI counterpart (scheduling only): the words of a scan's FIFO get their lines brought in
-/// in groups of this many (module comment). Where `x_ahead` is a prefetch (x86_64), which does
+/// in groups of this many (module comment). Where `x_ahead` is a prefetch, which does
 /// not hold the core, each word as it enters (one word per group; 8 per group cost dc-megablast
-/// 1.4 % more cycles there); where it is a load (wasm32), 8 words together, so their misses are
+/// 1.4 % more cycles on x86_64); where it is a load (wasm32), 8 words together, so their misses are
 /// waited for at once.
 pub(crate) const GROUP: usize = if cfg!(target_arch = "wasm32") { 8 } else { 1 };
 

@@ -3,8 +3,9 @@
 // search; what the form could not take is said with the reason.
 import { failureText, type InputRole } from 'losat/domain';
 import { isUnavailable } from 'losat/ports';
+import { DB_FLAG } from '../domain/blast-db';
 import { leftOutIds } from '../domain/input-parts';
-import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
+import { isSupplied, type DatabaseSnapshot, type RunSnapshot } from '../domain/run';
 import {
   readSettings,
   settingsFileName,
@@ -13,8 +14,11 @@ import {
   settingsOfArgv,
   tooLarge,
   writeSettings,
+  type SearchSettings,
   type SettingsRead,
 } from '../domain/settings-file';
+import { seqdbNameList } from '../domain/list-flags';
+import { untilAborted } from '../domain/until-aborted';
 import type { Downloader } from '../ports/download';
 import type { RunView } from './coordinator';
 import type { CountsLoader } from './counts';
@@ -52,6 +56,8 @@ export interface SearchSettingsState {
   readonly message?: SettingsMessage;
   /** A file is being read, or the form filled. */
   readonly busy: boolean;
+  /** "Load settings" reads its file, or waits for one that the file names: `cancelLoad` ends that until the form is filled. */
+  readonly reading?: true;
   /** An "Edit Search" reads what of the form it would replace, which takes a second for hundreds of MB, or waits for the answer. */
   readonly asking?: true;
   /** "Edit Search" waits for the answer (`answer`). */
@@ -69,6 +75,14 @@ export interface SearchSettingsDeps {
   readonly counts: Pick<CountsLoader, 'downloading' | 'savedPart'>;
 }
 
+/** The settings of a run; a database that its search strategy file named, which the argv does not name, is the form's as one of `-db` is. */
+function settingsOfRun(run: RunSnapshot): SearchSettings {
+  const { program, argv, database, requestedThreads } = run;
+  const settings = settingsOfArgv(program, argv, requestedThreads);
+  if (database === undefined || !isSupplied(run, 'subject')) return settings;
+  return { ...settings, options: [DB_FLAG, seqdbNameList(DB_FLAG, [database.name]), ...settings.options] };
+}
+
 export class SearchSettingsFiles {
   readonly state = new Store<SearchSettingsState>({ busy: false });
 
@@ -78,6 +92,10 @@ export class SearchSettingsFiles {
   private loads = 0;
   /** Takes the answer to the question that the state shows. */
   private answered?: (replace: boolean) => void;
+  /** Ends the wait of an "Edit Search" that reads (`cancelEdit`). */
+  private editing?: AbortController;
+  /** Ends a "Load settings" that has not begun to fill the form (`cancelLoad`). */
+  private loading?: AbortController;
 
   constructor(private readonly deps: SearchSettingsDeps) {
     deps.draft.state.subscribe(({ unavailable }) => {
@@ -103,20 +121,30 @@ export class SearchSettingsFiles {
   async load(file: File): Promise<void> {
     let stopped: number | undefined;
     await this.work('file', `${file.name} was not loaded: `, async () => {
-      const read: SettingsRead =
-        file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await file.arrayBuffer()));
-      if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
-      const applied = await this.deps.draft.applySettings(read.settings, this.applyOptions());
-      stopped = applied.stopped;
-      this.loaded = { from: 'file', name: file.name, inputs: [], notApplied: applied.notApplied, stopped: stoppedText(stopped) };
-      return loadedMessage(this.loaded);
+      const { signal } = (this.loading = new AbortController());
+      this.state.set({ ...this.state.get(), reading: true });
+      try {
+        const read: SettingsRead =
+          file.size > SETTINGS_MAX_BYTES ? { ok: false, message: tooLarge(file.size) } : readSettings(new Uint8Array(await untilAborted(file.arrayBuffer(), signal)));
+        if (!read.ok) return { kind: 'error', from: 'file', text: `${file.name} was not loaded. ${read.message}`, notApplied: [] };
+        const applied = await this.deps.draft.applySettings(read.settings, { ...this.applyOptions(), signal, filling: () => this.readingEnded() });
+        stopped = applied.stopped;
+        this.loaded = { from: 'file', name: file.name, inputs: [], notApplied: applied.notApplied, stopped: stoppedText(stopped) };
+        return loadedMessage(this.loaded);
+      } catch (error) {
+        // The user cancelled it: there is nothing to say.
+        if (signal.aborted) return undefined;
+        throw error;
+      } finally {
+        this.readingEnded();
+      }
     });
     if (stopped !== undefined) await this.savedPart(stopped);
   }
 
   /**
    * "Edit Search": the run's program, options, threads, Job Title and FASTA into the form, which `show` brings into view. Where
-   * they would replace a query or a subject that no run has searched it asks first (`question`), and "Cancel" leaves all as it
+   * they would replace a query, a subject or a search strategy file that no run has searched it asks first (`question`), and "Cancel" leaves all as it
    * is. The message names what a run does not keep and the form does not hold: a PSSM, an alignment, a database. Resolves to
    * whether the form has the search.
    */
@@ -125,12 +153,14 @@ export class SearchSettingsFiles {
     const failed = `Run ${run.number} was not loaded: `;
     this.state.set({ ...this.state.get(), asking: true });
     let inputs: RunInputs;
+    const { signal } = (this.editing = new AbortController());
     try {
       const runs = this.deps.runs();
       const counts = runs.find(({ snapshot }) => snapshot.runId === run.runId)?.record.windowMasker;
-      inputs = await this.deps.draft.inputsFor(run, runs.map(({ snapshot }) => snapshot), counts);
+      inputs = await untilAborted(this.deps.draft.inputsFor(run, runs.map(({ snapshot }) => snapshot), signal, counts), signal);
       if (inputs.unsearched.length > 0 && !(await this.ask(replaceQuestion(run, inputs.unsearched)))) return false;
     } catch (error) {
+      if (signal.aborted) return false;
       show();
       return this.notLoaded('run', failed, error);
     } finally {
@@ -140,7 +170,7 @@ export class SearchSettingsFiles {
     }
     let stopped: number | undefined;
     const work = this.work('run', failed, async () => {
-      const applied = await this.deps.draft.applySettings(settingsOfArgv(run.program, run.argv, run.requestedThreads), {
+      const applied = await this.deps.draft.applySettings(settingsOfRun(run), {
         ...this.applyOptions(),
         run,
         inputs,
@@ -180,6 +210,23 @@ export class SearchSettingsFiles {
     this.update(busy, loadedMessage(this.loaded));
   }
 
+  /** Ends a "Load settings" that still reads: the form stays as it is, and what its disk answers later is not looked at. */
+  cancelLoad(): void {
+    this.loading?.abort();
+  }
+
+  /** "Load settings" fills the form, or has ended: there is nothing to cancel. */
+  private readingEnded(): void {
+    delete this.loading;
+    const { reading, ...rest } = this.state.get();
+    if (reading === true) this.state.set(rest);
+  }
+
+  /** Ends an "Edit Search" that still reads: the form stays as it is. Its question is answered with `answer`. */
+  cancelEdit(): void {
+    this.editing?.abort();
+  }
+
   /** The user's answer to `question`: "Replace" or "Cancel". */
   answer(replace: boolean): void {
     this.answered?.(replace);
@@ -210,8 +257,9 @@ export class SearchSettingsFiles {
   given(roles: readonly InputRole[], options: readonly string[]): void {
     const { message, busy } = this.state.get();
     if (busy || message === undefined || message.kind === 'error' || message.saved === true || this.loaded === undefined) return;
-    const inputs = this.loaded.inputs.filter(({ role }) => !roles.includes(role));
-    const { counts } = this.deps.draft.state.get();
+    const draft = this.deps.draft.state.get();
+    const { counts } = draft;
+    const inputs = this.loaded.inputs.filter(({ role, fasta }) => !roles.includes(role) || (fasta && draft[role].sources.length === 0));
     const notApplied = this.loaded.notApplied.filter((item) => stillLeftOut(item, options, counts));
     if (inputs.length === this.loaded.inputs.length && notApplied.length === this.loaded.notApplied.length) return;
     this.loaded = { ...this.loaded, inputs, notApplied };
@@ -253,7 +301,7 @@ interface LoadedSettings {
   /** The settings file or the run, as the message names it. */
   readonly name: string;
   /** The inputs of the run that the user has to choose again, as the message names them. */
-  readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly text: string }>;
+  readonly inputs: ReadonlyArray<{ readonly role: InputRole; readonly fasta: boolean; readonly text: string }>;
   readonly notApplied: readonly LeftOut[];
   readonly stopped: string | undefined;
 }
@@ -264,14 +312,22 @@ function stoppedText(taxid: number | undefined): string | undefined {
 }
 
 function inputsToChoose(run: RunSnapshot, missing: AppliedSettings['missing']): LoadedSettings['inputs'] {
-  return missing.map((role) => ({ role, text: role === 'query' ? `the query file ${run.queryFile!.name}` : `the database ${databaseText(run.database!)}` }));
+  const { query, queryFile, subject, database } = run;
+  // Without a query file or a database it is the FASTA of a run of a session file saved without its sequences.
+  return missing.map((role) => {
+    if (role === 'query') return { role, fasta: queryFile === undefined, text: queryFile === undefined ? `the query ${query.plainName ?? query.name}` : `the query file ${queryFile.name}` };
+    return { role, fasta: database === undefined, text: database === undefined ? `the subject ${subject.plainName ?? subject.name}` : `the database ${databaseText(database)}` };
+  });
 }
 
 function replaceQuestion(run: RunSnapshot, unsearched: readonly UnsearchedInput[]): ReplaceQuestion {
   const several = unsearched.length > 1;
+  const listed = (parts: readonly string[]) => (parts.length < 3 ? parts.join(' and ') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}`);
+  // A run of a search with a strategy file has the file's inputs, and one without has its own in their place.
+  const by = unsearched.some(({ role }) => role === 'search strategy file') ? 'the search' : several ? 'those' : 'that';
   return {
-    title: `Replace ${unsearched.map(({ role }) => `the ${role}`).join(' and ')} with ${several ? 'those' : 'that'} of Run ${run.number}?`,
-    text: `The ${unsearched.map(({ role, parts }) => `${role} (${leftOutIds(parts)})`).join(' and the ')} in the form ${several ? 'have' : 'has'} not been searched. This cannot be undone.`,
+    title: `Replace ${listed(unsearched.map(({ role }) => `the ${role}`))} with ${by} of Run ${run.number}?`,
+    text: `The ${listed(unsearched.map(({ role, parts }, at) => `${at === 0 ? '' : 'the '}${role} (${leftOutIds(parts)})`))} in the form ${several ? 'have' : 'has'} not been searched. This cannot be undone.`,
   };
 }
 

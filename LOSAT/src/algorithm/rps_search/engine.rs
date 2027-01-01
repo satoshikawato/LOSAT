@@ -57,8 +57,7 @@ pub struct RpsSearch {
     /// PR, item PS12c); without them NCBI's traceback does not read it.
     pub(crate) use_sw_tback: bool,
     /// Whether this RPS search is DELTA-BLAST's domain search (`CDeltaBlast::x_FindDomainHits`):
-    /// refusals name `"DELTABLAST"`, and the one-time `.loo` hit check reads the overflow array
-    /// through a 1 MiB sliding buffer so unused `.loo` pages are not faulted into the resident set.
+    /// refusals name `"DELTABLAST"`.
     pub(crate) domain_search: bool,
     /// Where NCBI looks for the file of an `.aux` matrix name that its tables do not have
     /// (rpsblast and the domain search; rpstblastn's comes with its database).
@@ -143,8 +142,10 @@ pub(crate) struct RpsFrame<'a> {
     /// The letters between two sentinels as searched (SEG, lower-case masks,
     /// `Blast_MaskUnsupportedAA`); a frame without letters is two sentinels.
     pub(crate) aa_seq: &'a [u8],
-    /// The letters as read (between two sentinels) where the searched ones differ: the reports'
-    /// identities count on them (`traceback::formatter_identities`).
+    /// The letters as read (between two sentinels) where the searched ones differ and the HSPs'
+    /// identities are counted on them again (`traceback::formatter_identities`): rpsblast's
+    /// reports read that count. rpstblastn gives none: BLASTX's reports, which write its results,
+    /// count the identities on their rows.
     pub(crate) aa_seq_nomask: Option<&'a [u8]>,
     /// Whether its Karlin-Altschul parameters exist (an invalid context gets no HSP: its cutoffs
     /// are `INT4_MAX`, blast_parameters.c:916-919).
@@ -711,13 +712,6 @@ impl RpsRun<'_> {
             return self.refused_volume(scale_overflow(scale, self.program));
         }
         let int_scale = scale as i32;
-        let table = RpsTable {
-            cells: files.cells().expect("checked when the volume was opened"),
-            overflow: files
-                .overflow()
-                .expect("checked when the volume was opened"),
-            pv: files.pv(),
-        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:558-563
         let (Some(gap_open), Some(gap_extend)) = (
             files.aux.gap_open.checked_mul(int_scale),
@@ -863,9 +857,11 @@ impl RpsRun<'_> {
                 })
                 .collect()
         });
+        let scores = letters.score_check(files);
+        let cells = letters.cell_check(files);
         // The preliminary stage of one context of a query (NCBI's frame loop: each context
-        // scanned as a subject with its own cutoffs).
-        let prelim_of = |q_idx: usize, context: usize| -> RpsPrelim<'_> {
+        // scanned as a subject with its own cutoffs), which scans `table`.
+        let prelim_of = |q_idx: usize, context: usize, table| -> RpsPrelim<'_> {
             let frame = &self.queries[q_idx].frames[context];
             let cutoffs = &cutoffs[q_idx][context];
             RpsPrelim {
@@ -884,6 +880,7 @@ impl RpsRun<'_> {
                 },
                 rows,
                 offsets,
+                scores,
                 concat_length,
                 gap_open,
                 gap_extend,
@@ -978,7 +975,11 @@ impl RpsRun<'_> {
                 None if self.options.sum_stats && !combined.is_empty() => {
                     Err(sum_stats_refusal(self.program))
                 }
-                None => Ok(prelim_of(q_idx, last).finish(&mut combined, query.stat_length())),
+                None => {
+                    // (It scans nothing.)
+                    let prelim = prelim_of(q_idx, last, RpsTable::EMPTY);
+                    Ok(prelim.finish(&mut combined, query.stat_length()))
+                }
             };
             combined.clear();
             scratch.prelim.combined = combined;
@@ -1039,13 +1040,17 @@ impl RpsRun<'_> {
                 .word
                 .prepare_for(rows.len(), concat_length, self.window, longest);
             let mut hsps = Vec::new();
-            let searched = prelim_of(q_idx, context)
-                .search_frame(
-                    &mut scratch.prelim,
-                    &frame.aa_seq[1..],
-                    frame.frame,
-                    &mut hsps,
-                )
+            let subject_seq = &frame.aa_seq[1..];
+            let searched = cells
+                .table_for(&subject_seq[..subject_seq.len() - 1])
+                .and_then(|table| {
+                    prelim_of(q_idx, context, table).search_frame(
+                        &mut scratch.prelim,
+                        subject_seq,
+                        frame.frame,
+                        &mut hsps,
+                    )
+                })
                 .map(|()| hsps);
             *searched_units[unit]
                 .lock()
@@ -1341,13 +1346,14 @@ impl RpsWorkers {
 }
 
 /// What the RPS searches of one database keep from search to search (series PR, item PS13a:
-/// deltablast's domain search searches each query batch of its run, `blast_engine::delta_hooks`):
-/// the set-up of the volumes, which checks each volume's files at its first search only
-/// (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live only for the duration of each
-/// RPS search and are dropped before the main `-db` search or report prefetch, matching NCBI's
-/// `x_FindDomainHits` lifetime. The volumes' mappings are each search's own, as NCBI maps the
-/// files for each search (`CSetupFactory::CreateRpsStructures`): their pages leave the resident
-/// set when the search ends.
+/// deltablast's domain search searches each query batch of its run, `blast_engine::delta_hooks`;
+/// rpstblastn each window of query batches; the library's batches and sessions both RPS programs):
+/// the set-up of the volumes, which keeps what the searches have checked of each volume's files
+/// until one of them changes (`RpsVolumeSetup::open`). Worker scratches (`RpsWorkers`) live only
+/// for the duration of each RPS search and are dropped before the main `-db` search or report
+/// prefetch, matching NCBI's `x_FindDomainHits` lifetime. The volumes' mappings are each search's
+/// own, as NCBI maps the files for each search (`CSetupFactory::CreateRpsStructures`): their pages
+/// leave the resident set when the search ends.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-83
 #[derive(Default)]

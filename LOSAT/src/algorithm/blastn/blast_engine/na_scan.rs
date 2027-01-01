@@ -40,7 +40,7 @@ use super::{
 };
 use crate::algorithm::blastn::extension::UngappedData;
 use crate::algorithm::blastn::x_ungap_count::{
-    extend_counted_seed, with_exact_score, SeedBound, SeedFate, SeedReach,
+    extend_checked_seed, extend_counted_seed, SeedBound, SeedFate, SeedReach,
 };
 
 /// What the scan of one subject chunk with a table that is not two-stage reads: the batch's word
@@ -140,8 +140,8 @@ fn extend_seed(
     x_dropoff: i32,
 ) -> UngappedData {
     let scan = x.scan;
-    if scan.exact_ungapped {
-        let hit = extend_counted_seed(
+    if scan.int4_seeds {
+        extend_counted_seed(
             scan.encoded_query_concat_blastna,
             x.search_seq_packed,
             q_off,
@@ -150,14 +150,18 @@ fn extend_seed(
             x_dropoff,
             scan.score_matrix,
             scan.seed_bound,
-        );
-        with_exact_score(hit, move || {
-            (
-                scan.encoded_query_concat_blastna,
-                x.search_seq_packed,
-                scan.score_matrix,
-            )
-        })
+        )
+    } else if scan.exact_ungapped {
+        extend_checked_seed(
+            scan.encoded_query_concat_blastna,
+            x.search_seq_packed,
+            q_off,
+            s_off,
+            x.s_len,
+            x_dropoff,
+            scan.score_matrix,
+            scan.seed_bound,
+        )
     } else {
         extend_hit_ungapped_approx_ncbi(
             scan.encoded_query_concat_blastna,

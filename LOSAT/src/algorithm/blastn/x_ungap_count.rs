@@ -58,7 +58,7 @@
 //! context's (`SeedBound::thresholds`, `context_rejects`).
 
 use super::extension::UngappedData;
-use crate::core::score_limit::{alignment_score, past_limit, INT4_LETTERS};
+use crate::core::score_limit::{alignment_score, int4_holds, past_limit, INT4_LETTERS};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// BLASTNA alphabet size (`blast_encoding.h:91-92`).
@@ -109,7 +109,8 @@ pub(crate) fn extend_hit_ungapped_exact_counted(
 /// word for `None` (as `extend_hit_ungapped_exact_counted`). The word comes from the bound here,
 /// not from the word finders. Inlined into their own extension calls (`na_scan::extend_seed`,
 /// `x_pair_seed_na`'s `NaInputs::extend_seed`), which read the bound where they are called, so that
-/// the finders' loops keep no value for it. The caller passes the hit to `with_exact_score`.
+/// the finders' loops keep no value for it. For a search whose scores `Int4` holds
+/// (`ScanBatch::int4_seeds`); `extend_checked_seed` is the one for the others.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(crate) fn extend_counted_seed(
@@ -132,6 +133,34 @@ pub(crate) fn extend_counted_seed(
         matrix,
         seed.map_or(DirectWord::default(), SeedBound::word),
     )
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-241
+/// `extend_counted_seed` of a search with a reward so large that a hit's score can pass `Int4`:
+/// the hit has the score of `with_exact_score`.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(crate) fn extend_checked_seed(
+    q_seq: &[u8],
+    s_seq_packed: &[u8],
+    q_off: usize,
+    s_off: usize,
+    subject_len: usize,
+    x_dropoff: i32,
+    matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
+    seed: Option<&SeedBound>,
+) -> UngappedData {
+    let hit = extend_counted_seed(
+        q_seq,
+        s_seq_packed,
+        q_off,
+        s_off,
+        subject_len,
+        x_dropoff,
+        matrix,
+        seed,
+    );
+    with_exact_score(hit, move || (q_seq, s_seq_packed, matrix))
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:148-241
@@ -275,7 +304,7 @@ fn exact_score<'a>(hit: UngappedData, letters: impl FnOnce() -> HitLetters<'a>) 
     let (q_seq, s_seq_packed, matrix) = letters();
     let walked = hit.score.min(i32::MAX - 1);
     // (a match, `matrix[0]`, has the largest score)
-    if hit.length as i64 * i64::from(matrix[0]) <= i64::from(i32::MAX) {
+    if int4_holds(hit.length, matrix[0]) {
         return walked;
     }
     let exact: i64 = (0..hit.length)

@@ -54,7 +54,7 @@ use super::{
 use crate::algorithm::blastn::extension::UngappedData;
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup};
 use crate::algorithm::blastn::x_ungap_count::{
-    extend_counted_seed, with_exact_score, Flanks, SeedBound, SeedFate, SeedThresholds,
+    extend_checked_seed, extend_counted_seed, Flanks, SeedBound, SeedFate, SeedThresholds,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -104,6 +104,8 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) nucl_score_table: &'a [i32; 256],
     /// `ScanBatch::exact_ungapped` (matrix-only scoring or a word shorter than 11 letters).
     pub(in super::super) exact_ungapped: bool,
+    /// `ScanBatch::int4_seeds` (no hit's score can pass `Int4`).
+    pub(in super::super) int4_seeds: bool,
     /// `ScanBatch::seed_bound` (LOSAT_X_BNSEEDBOUND, `x_ungap_count::SeedBound`).
     pub(in super::super) seed_bound: Option<&'a SeedBound>,
     /// `ScanBatch::seed_batch` (LOSAT_X_BNFLANKS, `SeedBound::batch_thresholds`).
@@ -157,8 +159,8 @@ impl NaInputs<'_> {
     #[inline(never)]
     fn extend_seed(&self, q_off: usize, s_off: usize, context_idx: usize) -> UngappedData {
         let x_dropoff = self.x_dropoff_scores[context_idx];
-        if self.exact_ungapped {
-            let hit = extend_counted_seed(
+        if self.int4_seeds {
+            extend_counted_seed(
                 self.encoded_query_concat_blastna,
                 self.search_seq_packed,
                 q_off,
@@ -167,14 +169,18 @@ impl NaInputs<'_> {
                 x_dropoff,
                 self.score_matrix,
                 self.seed_bound,
-            );
-            with_exact_score(hit, move || {
-                (
-                    self.encoded_query_concat_blastna,
-                    self.search_seq_packed,
-                    self.score_matrix,
-                )
-            })
+            )
+        } else if self.exact_ungapped {
+            extend_checked_seed(
+                self.encoded_query_concat_blastna,
+                self.search_seq_packed,
+                q_off,
+                s_off,
+                self.s_len,
+                x_dropoff,
+                self.score_matrix,
+                self.seed_bound,
+            )
         } else {
             extend_hit_ungapped_approx_ncbi(
                 self.encoded_query_concat_blastna,

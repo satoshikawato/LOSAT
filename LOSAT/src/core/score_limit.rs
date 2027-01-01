@@ -17,6 +17,13 @@ const LIMIT: i32 = i32::MAX;
 /// (`blastn::scoring::check_losat_limits`).
 pub(crate) const INT4_LETTERS: usize = (i32::MAX / i16::MAX as i32) as usize;
 
+/// Whether `Int4` holds the score of every alignment of up to `letters` letters, each scored
+/// `reward` at most.
+#[inline(always)]
+pub(crate) fn int4_holds(letters: usize, reward: i32) -> bool {
+    letters as i64 * i64::from(reward) <= i64::from(i32::MAX)
+}
+
 /// The score of an alignment, or the mark where `Int4` cannot hold it.
 #[inline(always)]
 pub(crate) fn alignment_score(exact: i64) -> i32 {

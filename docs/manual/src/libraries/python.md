@@ -114,9 +114,9 @@ Limits to watch for:
 - **`outcome.query_messages`**: the search messages of the queries, in query and round order, whichever formats the call asks for. Each is a `QueryMessage` with `q_idx`, `round` (`1` without rounds; `psiblast` gives a query's messages again in each round), `severity` (so far always `"Warning"`) and `text` (the warning's text without the query ID). `outcome.messages_of(q)` returns those of one `QueryHits`, or of one of its `rounds()`; a `Batch` has both too, with `q_idx` counted in the inputs. A message says [why a query was not searched](#no-hits-against-not-searched); a searched query can have one too (an `O` in a protein query replaced by `X`, a database that an ID list left empty). Warnings that belong to no query, such as the reader's, are in `diagnostics` only. `run_to_file` and `run_into` give no messages as values.
 - **`outcome.diagnostics`** / **`outcome.diagnostics_bytes`**: CLI stderr text and bytes.
 
-Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `ToolOutput.text`, `ToolOutput.diagnostics`, `str(error)`, `qaccver`, `saccver`, `hsp.query_id`, `hsp.subject_id`, `record.id`, `record.title`, `record.warnings`, `ResolvedDatabase.diagnostics`) replace each maximal ill-formed UTF-8 subpart with `U+FFFD` (`bytes.decode("utf-8", "replace")`); raw ID bytes remain in `report.bytes[report.spans[hsp.index]]`.
+Decoded CLI, ID, and table text strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `ToolOutput.text`, `ToolOutput.diagnostics`, `str(error)`, `qaccver`, `saccver`, `hsp.query_id`, `hsp.subject_id`, `record.id`, `record.title`, `record.warnings`, `ResolvedDatabase.diagnostics`, and text columns chosen with `columns=`) replace each maximal ill-formed UTF-8 subpart with `U+FFFD` (`bytes.decode("utf-8", "replace")`); raw ID bytes remain in `report.bytes[report.spans[hsp.index]]`.
 
-`HspTable` has 32 columns (unrounded engine numbers; read formatted text from `Report`; `qframe` and `sframe` are null when untranslated, where reports print a number):
+`HspTable` has 32 columns by default ([Choosing table columns](#choosing-table-columns); unrounded engine numbers; read formatted text from `Report`; `qframe` and `sframe` are null when untranslated, where reports print a number):
 
 | Columns | Meaning |
 |:---|:---|
@@ -127,6 +127,33 @@ Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `T
 `outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` groups rows by query, and `QueryHits.subjects()` groups consecutive rows by subject and round (with `phi_pattern`, also by pattern occurrence). In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
 
 `search.run(..., subject_rows=True)` and `search.batches(..., subject_rows=True)` also give each subject the values of its row in NCBI's description table of the same search, whatever `outfmt` is: `SubjectHits.row` is a `TableRow` of the table's columns Max Score, Total Score, Query Cover, E value and Per. Ident (`max_score`, `total_score`, `query_cover`, `e_value`, `percent_identity`), which `-outfmt 0 -sorthits` writes as Score (Bits), Total Score, Query cover, E Value and Max Ident (the identity as a whole number). `max_score`, `total_score`, `e_value` and `percent_identity` are unrounded, `query_cover` a whole percent (99 where the rounded value is above 100; `None`, with the text `N/A`, for a query record without letters, which the PHI-BLAST round of a `phi_pattern` search names where such a record comes before the query it searched); `row.text()` returns them as the engine writes them (`percent_identity` with two decimals, as on NCBI's web pages). `query_cover` divides by the query record's length (the report's `Length=` line; for a query id repeated under `parse_deflines`, its first record's), not by the `query_loc` range as `qcovs` and `Hsp.query_length` do, and a cover from 99.5 % to below 100 % is `100` here and `99` in `qcovs`. Where the table shows in one row subjects whose Seq-ids match but which are not one FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`, outside `tblastx`), each of them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that cover on the rows of the first and `N/A` on those of the later ones. Of two HSPs of one bit score, the row shows the one that `sorthits` and `sorthsps` put first in `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`, and the first in the hit list in `psiblast`, `rpsblast` and `rpstblastn`, whose reports sort nothing; in `psiblast`, each round's subject has that round's values, and in round 1 of a `phi_pattern` search, which has a table per pattern occurrence, those of its occurrence (`hsp.occurrence`); `percent_identity` is 0 there, because NCBI's PHI-BLAST search counts no identities for the table to read (the HSP records count those of the alignment). Subjects that the table shows in one row each have that row's values, whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+ takes for one sequence (copies of one record in two of the searched databases, or `gb|X00001|` and `gb|X00001.1|`). In `tblastx`, only copies of one database record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two subject records, each have a row of their own. A subject whose HSPs are in more than one row has the first of them. `row` is `None` without `subject_rows=True` and where NCBI's table has no row for the subject (some `blastx`, `tblastn` and gapped `blastn` HSPs whose rows the table cannot read).
+
+### Choosing table columns
+
+Pass `columns=[...]` to `run` or `batches` (on `Search` or `Session`) to choose the columns of the table yourself. Use it for the `-outfmt 6` fields that the default 32 columns lack: titles (`stitle`, `salltitles`), taxonomy, query coverages (`qcovhsp`, `qcovs`, `qcovus`), `btop`, `frames`, `ppos`, and the other ID forms; or to keep fewer columns, in your order. The table then has only the columns that you name and six index columns, so name the default ones that you still need, too. To keep all 32 and add one, pass `columns=[*outcome.hsps.columns, "stitle"]`. `run_to_file` and `run_into` return no table and do not take `columns=`.
+
+Accepted names are the 50 field names of `-outfmt 6` ([Output formats](../output-formats.md#field-names)), `std` (its 12 default fields), and `query_strand`, `sum_n`, `comp_adjust_method`. Each column appears once in the order given, followed by the six index columns (`index`, `q_idx`, `s_idx`, `rank`, `round`, `occurrence`) that every table includes (naming them too is allowed and keeps them at the end). Of the 27 fields omitted by default, `ppos` is an unrounded float, and the other 26 are integers (`qgi`, `sgi`, `staxid`, `qcovhsp`, `qcovs`, `qcovus`, null for `N/A`) or text (`"N/A"` stays text, with multi-value fields joined by `;`, or `<>` in `salltitles`). Read any column of a single row with `hsp["stitle"]`, or give the whole table to Polars, PyArrow, or pandas (`pandas.DataFrame.from_arrow(hsps)`):
+
+```python
+titled = search.run(
+    query,
+    pylosat.Database("core_nt"),
+    columns=["saccver", "evalue", "qcovs", "stitle", "ssciname"],
+)
+for hsp in titled.hsps[:5]:
+    print(hsp.subject_id, hsp.e_value, hsp["qcovs"], hsp["stitle"])
+
+titled_hits = polars.DataFrame(titled.hsps)
+```
+
+Limits to watch for:
+
+- **No `outfmt=` with the 26 extra fields:** Calls with `outfmt=` accept only the default columns and `ppos`, so asking for any of the other 26 fields alongside `outfmt=` raises `ArgumentError` before the search (omit `outfmt=`, or request the field in the report string instead, such as `outfmt="6 std stitle"`).
+- **`qcovs` and `qcovus` can be refused:** With these columns, `run` and `batches` search one query batch at a time. In rare cases, a query that matches two database sequences with matching IDs then raises `SearchError`, because only a later batch shows that they are copies of one record. Leave the two columns out, or ask for them in the report (`outfmt="6 std qcovs"`).
+- **Taxonomy names need `taxdb`:** Taxonomy name columns (`ssciname`, `scomname`, `sblastname`, `sskingdom`, and their plural forms) require the taxonomy database (`taxdb` on `BLASTDB`; [Taxonomy](../databases.md#taxonomy)) and return `"N/A"` without it, with a warning in `diagnostics` for the plural forms.
+- **No titles or taxonomy from a FASTA subject:** Against a FASTA subject (`Sequences` or `Records`), `stitle`, `salltitles`, and the taxonomy columns are `"N/A"` (`staxid` is `None`), as in `-outfmt 6`. Search a `Database` for them.
+- **Omitted columns raise `AttributeError` on `Hsp`:** Reading an `Hsp` property (such as `hsp.e_value` or `hsp.query_range`) whose column was not requested raises `AttributeError` naming that column, and indexing an omitted column (`hsp[name]`) raises `KeyError`.
+- **Wrong names are refused before the search:** Any unrecognized column name (including Python property names like `e_value` or `-`-prefixed names like `-evalue`) raises `ArgumentError` before any input is read, and passing a bare `str` or `bytes`, or a non-string entry, raises `TypeError`.
 
 ## Files and batched searches
 
@@ -146,7 +173,7 @@ with gzip.open("report.txt.gz", "wb") as file:
     written = search.run_into(query, subject, outfmt="0", output=file)
 ```
 
-`output.write(data)` runs on the calling thread, so it may call `pylosat`. It returns how many bytes it took (the rest is written again) or `None` for all of them (from an `io.RawIOBase`, `None` means none and raises `BlockingIOError`). `pylosat` never closes `output`. It flushes it at the end, also after a failed search, but not after an exception of `output`. Limits to keep in mind:
+`output.write(data)` runs on the calling thread, so it may call `pylosat`. It returns how many bytes it took (the rest is written again) or `None` for all of them (from an `io.RawIOBase`, `None` means none and raises `BlockingIOError`). `pylosat` never closes `output`. It flushes it at the end, also after a failed search, but not after an exception of `output`. Where the call raises `InputError` (a FASTA file that does not open, or a refused subject record), `output` is not used at all. Limits to keep in mind:
 
 - **Engine buffering and late first writes:** `pylosat` itself buffers at most about 3 MiB, while the engine keeps what it keeps for `run_to_file` (for example, `blastx` with `-outfmt` `5`, `15`, or `16` against a database built with `-parse_seqids` holds the whole report until the search ends). The first bytes can also arrive late if the engine finishes searching queries before writing its report, so raising from `output` may save little time.
 - **Refused outputs and formats:** Before reading any input, `run_into` refuses a path or an object without `write` (`TypeError`; use `run_to_file` for a path), a text stream (`TypeError`; open it in binary mode), and a file that is not open for writing (`io.UnsupportedOperation`). `-outfmt 13` and `14` are refused as in `run`; use `run_to_file` for them.
@@ -282,7 +309,7 @@ Ties and caps work as under [Top subjects of each query](#top-subjects-of-each-q
 
 ### Query coverage
 
-Query coverage is reported as an integer percentage in tabular output (`-outfmt` `6`, `7`, `10`, `20`; [Output formats](../output-formats.md#field-names)), not in `outcome.hsps`. LOSAT computes query-side coverage only, not subject-side coverage ([Subject coverage](#subject-coverage)):
+Query coverage is reported as an integer percentage in tabular output (`-outfmt` `6`, `7`, `10`, `20`; [Output formats](../output-formats.md#field-names)) and in `outcome.hsps` when requested with `columns=` ([Choosing table columns](#choosing-table-columns)). LOSAT computes query-side coverage only, not subject-side coverage ([Subject coverage](#subject-coverage)):
 
 | Field | Scope | Meaning |
 | :--- | :--- | :--- |

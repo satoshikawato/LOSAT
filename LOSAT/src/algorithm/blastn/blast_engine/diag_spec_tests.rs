@@ -795,7 +795,13 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
                 .map(|_| {
                     let len = 1000 + rng.below(3000);
                     let steps_back = rng.below(8) == 0;
-                    (len, chunk_hits(&mut rng, len, steps_back))
+                    let mut hits = chunk_hits(&mut rng, len, steps_back);
+                    if sequence % 8 == 7 {
+                        // Each hit again and again at its place, which every table rejects: the
+                        // rejected hits walk more letters than the chunk's own extensions.
+                        hits = hits.into_iter().flat_map(|hit| [hit; 8]).collect();
+                    }
+                    (len, hits)
                 })
                 .collect();
             let before = ncbi.offset;
@@ -803,7 +809,8 @@ fn sequences_handed_over_in_ordinal_order_give_one_thread_decisions() {
             resets += usize::from(ncbi.offset < before);
             let known = sequence == 0 && worker.begin_first();
             assert_eq!(known, sequence == 0);
-            // Every fourth sequence has room for few notes, or for few letters of rejected hits.
+            // Every fourth sequence has room for few notes, or for no more letters of rejected hits than
+            // its own extensions walk.
             let spend = match sequence % 8 {
                 3 => (250, ROOMY.1),
                 7 => (ROOMY.0, 0),
@@ -1034,7 +1041,7 @@ fn a_chunk_that_drops_its_notes_passes_by_length_or_is_searched_again() {
             for cells in [0, 1, 3, 40] {
                 let mut worker = DiagHashTable::new(0);
                 worker.begin_spec();
-                let got = search_with(&mut worker, &chunks, (150, ROOMY.1), parts);
+                let got = search_with(&mut worker, &chunks, (120, ROOMY.1), parts);
                 let found = worker.hand_over(false);
                 let HandOver::Searched(searched) = &found else {
                     panic!("a chunk that asks");

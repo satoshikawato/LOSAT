@@ -1681,22 +1681,28 @@ fn build_mb_lookup(
     } else {
         (None, x_keep)
     };
+    // No NCBI counterpart (scheduling only): the pool writes the zeros of the arrays below.
+    let x_pool = x_mb_lookup_par::pool_threads().is_some();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1262
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table, cut to this build's words, each 0
     // (`x_resident`: its pages are mapped); a fresh zeroed table, as before, when nothing is kept (the
     // loop's first build), when the kept one has less room (freed first: the keep's growth) or
     // without a keep (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the words hold 3-byte cells.
     let (mut hashtable, x_resident) = match x_keep {
-        Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
+        Some(keep) => keep.take(x_table_words, x_pool),
         None if x_csr_layout => (Vec::new(), false),
         None => (vec![0u32; x_table_words], false),
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:979
+    // After an earlier batch (`x_resident`) the room is most often heap memory that was in use,
+    // which `calloc` would write with 0 on this thread (`fresh_zeroed`).
+    let x_used_heap = x_pool && x_resident;
     let mut next_pos = if x_csr_layout {
         Vec::new()
     } else if x_h24 {
-        vec![0u32; x_mb_narrow::words_for(max_query_offset + 1)]
+        x_mb_lut_keep::fresh_zeroed(x_mb_narrow::words_for(max_query_offset + 1), x_used_heap)
     } else {
-        vec![0u32; max_query_offset + 1]
+        x_mb_lut_keep::fresh_zeroed(max_query_offset + 1, x_used_heap)
     };
     let mut pv_array = vec![0u32; pv_size];
     const K_COMPRESSION_FACTOR: usize = 2048;

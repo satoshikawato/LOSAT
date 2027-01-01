@@ -106,6 +106,26 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     }
 }
 
+// `fresh_zeroed` gives zeros also where the heap gives out an array that held other values.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_fresh_array_is_zero_on_a_pool_and_on_one_thread() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    // Around the elements of one job; the heap gives out the freed array's room again.
+    for len in [0, 1, ZERO_CHUNK - 1, ZERO_CHUNK, 3 * ZERO_CHUNK + 5] {
+        drop(std::hint::black_box(vec![u32::MAX; len]));
+        assert_eq!(fresh_zeroed(len, false), vec![0; len]);
+        drop(std::hint::black_box(vec![u32::MAX; len]));
+        assert_eq!(pool.install(|| fresh_zeroed(len, true)), vec![0; len]);
+    }
+}
+
 // After the loop's last preliminary stage the keep frees its table (`release`); a release
 // of an empty keep frees nothing, and a later build allocates its table as the first build.
 #[test]

@@ -66,9 +66,10 @@
 //! cell's head) and relies on `calloc`'s zeros; on a kept table every cell of the build's table is
 //! 0 before the fill starts (its cells that earlier builds wrote are set to 0, and no build writes
 //! past its own cells), so the fill sees what it sees in a fresh table and writes the same cells
-//! (the other arrays, `next_pos`, `pv_array` and the counters of `longest_chain`, are allocated as
-//! before). Every reader takes cells by a word's index, below `1 << 2 * lut_word_length` (the
-//! table's cells), and the table given out ends there. A CSR build writes 0 to the elements of its
+//! (the other arrays, `next_pos`, `pv_array` and the counters of `longest_chain`, are allocated for
+//! each build, `next_pos` on a kept table with its zeros written on the pool, `fresh_zeroed`).
+//! Every reader takes cells by a word's index, below `1 << 2 * lut_word_length` (the table's
+//! cells), and the table given out ends there. A CSR build writes 0 to the elements of its
 //! `offsets` before it counts the positions into them and reads no element it has not written
 //! (`x_dc_csr::build`), so a kept buffer gives the CSR of a fresh one. No floating-point operation
 //! is involved.
@@ -414,6 +415,20 @@ fn zeroed(mut table: Vec<u32>, cells: usize, on_pool: bool) -> Vec<u32> {
     // above).
     unsafe { table.set_len(cells) };
     table
+}
+
+/// A new array of `len` elements, each 0, for a table that is not kept: `next_pos` of
+/// `build_mb_lookup`, one element per query letter (30 MB for a full batch of short reads). Where
+/// the heap gives out memory that was in use before, `calloc` writes the zeros on the calling
+/// thread, and maps there every page that nothing has touched yet, while the pool waits. `on_pool`
+/// (a build after the loop's first) has the pool's threads write them. Not for the first build:
+/// its zeros are the kernel's, and pages of masked query letters stay unmapped.
+pub(super) fn fresh_zeroed(len: usize, on_pool: bool) -> Vec<u32> {
+    if on_pool {
+        zeroed(Vec::with_capacity(len), len, true)
+    } else {
+        vec![0u32; len]
+    }
 }
 
 /// Writes 0 to every element, with the pool's threads when `on_pool`.

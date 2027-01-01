@@ -19,9 +19,21 @@ Length=960
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-JHT00001.3 query one                                                  194     8e-67
+JHT00001 record one again                                             194     8e-67
+JHT00001.1 record one                                                 131     5e-42
 
 
+
+JHT00001.3  1    MSHDTHSTVFPEGMYGSIDCQEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTT  180
+JHT00001    46                                                          .LDAL  50
+JHT00001.1  21   ............................................................  80
+
+JHT00001.3  181  LGTSYREDCTASARRPFDPYRPDHAQDGPHAMFKHTGFIHPMDIMKSRNIKTYKDQRMQI  360
+JHT00001    51   ............................................................  110
+JHT00001.1  81   IM.                                                           83
+
+JHT00001.3  361  NFKDDMDQCDWFHVRIGHMTHVWFWNWRVF  450
+JHT00001    111  ..............................  140
 
 
 Lambda      K        H        a         alpha

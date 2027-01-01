@@ -186,7 +186,7 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
         ("db.x76.blastx.weak_pir.p2.f11", all),
         ("db.x76.blastx.own_nonbest.p1.f11", all),
         ("db.x76.blastx.batch_first.f11", all),
-        ("db.x76.blastx.own_lcl.p1.f11.reject", all),
+        ("db.x76.blastx.own_lcl.p1.f11", all),
         // TBLASTN: NCBI's tables fail for the found query, of the other molecule type.
         ("db.x76.tblastn.weak_pir.p1.f11", archive),
         ("db.x76.tblastn.weak_pir.p2.f11", archive),

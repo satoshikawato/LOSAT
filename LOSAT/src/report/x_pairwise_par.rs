@@ -2397,4 +2397,4 @@ fn write_parallel_with<S: QuerySections, W: ReportWrite>(
 
 #[cfg(test)]
 #[path = "x_pairwise_par_tests.rs"]
-mod tests;
+pub(crate) mod tests;

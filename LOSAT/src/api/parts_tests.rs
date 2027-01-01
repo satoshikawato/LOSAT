@@ -1,34 +1,12 @@
 use super::*;
-use crate::common::Hit;
 use crate::report::query_warnings::MessageSeverity;
+use crate::report::x_pairwise_par::tests::hit as identical_letters;
 
 /// An HSP of the call's query 0 and its subject `s_idx`, known by its raw score.
 fn hit(s_idx: u32, raw_score: i32) -> PairwiseHit {
-    PairwiseHit::from(Hit {
-        identity: 100.0,
-        length: 3,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 1,
-        q_end: 3,
-        s_start: 1,
-        s_end: 3,
-        e_value: 1e-10,
-        bit_score: 50.0,
-        num_ident: 3,
-        query_frame: 1,
-        query_length: 3,
-        q_idx: 0,
-        s_idx,
-        raw_score,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 3,
-    })
+    let mut row = identical_letters(0, s_idx, 3);
+    row.hit.raw_score = raw_score;
+    row
 }
 
 /// The values of subject `s_idx` in the description table, known by their maximal score.

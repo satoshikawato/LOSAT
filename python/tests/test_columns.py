@@ -17,6 +17,7 @@ from pylosat import (
     Sequences,
     makeblastdb,
 )
+from test_database import PROFILE_SEARCHES, profile_database
 
 ENGINE_TESTS = FASTA.parent
 IDENTITY = "index q_idx s_idx rank round occurrence".split()
@@ -116,6 +117,16 @@ def test_psiblasts_rounds_have_their_columns(losat):
     outcome = search.run(*inputs, subject_rows=True, columns=FIELDS)
     check(outcome, plain, *written)
     assert max(hsp.round for hsp in outcome.hsps) > 1
+
+
+@pytest.mark.parametrize(("program", "queries"), PROFILE_SEARCHES)
+def test_a_profile_search_has_the_command_lines_columns(program, queries, losat, tmp_path):
+    query, database = engine_file(queries), profile_database(tmp_path)
+    words = ["-query", query, "-db", database, "-outfmt", "6 " + " ".join(FIELDS)]
+    search = Search(program)
+    inputs = Sequences.from_fasta(query), Database(database)
+    rows = check(search.run(*inputs, columns=FIELDS), search.run(*inputs), *losat(program, *words))
+    assert all(row["stitle"] != "N/A" for row in rows)
 
 
 @pytest.fixture

@@ -7,7 +7,7 @@ use crate::algorithm::common::database::{batch_loads_error, prefetch_off, Prefet
 use crate::algorithm::common::translated_chunks::{translated_chunk_scan_ranges, TranslatedChunk};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::algorithm::tblastx::database::DatabaseTitles;
-use crate::algorithm::tblastx::hit_collector::HitCollector;
+use crate::algorithm::tblastx::hit_collector::{x_free_hits, HitCollector, X_HIT_LISTS};
 use crate::algorithm::tblastx::subjects::{SubjectSetNumbers, Subjects, SubjectsUnreadable};
 use crate::blastinput::report_counts::ReportCounts;
 use crate::report::diag_log::Posts;
@@ -3384,6 +3384,7 @@ fn write_tblastx_outputs(
             query_posts.write(&mut *outputs.diagnostics, run.args.archive.as_ref())?;
         }
     }
+    x_free_hits(hits);
     Ok(())
 }
 
@@ -3805,13 +3806,18 @@ fn run_in_pool(
                 let _closer = pipe.closer();
                 batch_loop(&mut |range| pipe.take(scope, range))
             });
+            // No NCBI counterpart: the lists of final HSPs that the batches lent each other (here
+            // once the scope has ended the batches that the pipe started early).
+            X_HIT_LISTS.x_clear_idle();
             for line in pipe.lines() {
                 crate::report::ostream::diag_line!("{line}");
             }
             return result;
         }
     }
-    batch_loop(&mut |range| search(range, None))
+    let result = batch_loop(&mut |range| search(range, None));
+    X_HIT_LISTS.x_clear_idle();
+    result
 }
 
 // EXPERIMENT (LOSAT_X_TBXPIPE): whether the pipe may run in this search (tblastx/x_batch_pipe.rs,
@@ -5098,10 +5104,7 @@ fn run_batch_loop(
             }
         } else {
             // The batch numbers its queries from 0.
-            done.hits.extend(batch.hits.into_iter().map(|mut hsp| {
-                hsp.hit.q_idx += start as u32;
-                hsp
-            }));
+            done.add_hits(batch.hits, start);
             done.query_stats.extend(batch.queries);
             done.searched
                 .extend(std::iter::repeat_n(batch.searched, end - start));
@@ -5161,6 +5164,23 @@ struct SearchedBatches {
 }
 
 impl SearchedBatches {
+    /// The final HSPs of the batch whose first query is `start` (the batch numbers its queries
+    /// from 0), after those of the batches before. The first batch with an HSP hands over its
+    /// vector: copied, the HSPs of a search of one batch would be held twice.
+    fn add_hits(&mut self, mut hits: Vec<TblastxHsp>, start: usize) {
+        for hsp in &mut hits {
+            hsp.hit.q_idx += start as u32;
+        }
+        if self.hits.is_empty() {
+            self.hits = hits;
+        } else {
+            let used = hits.len();
+            self.hits.append(&mut hits);
+            crate::utils::x_mapped::x_past_ceiling(&mut hits);
+            X_HIT_LISTS.x_give_touched(&mut hits, used);
+        }
+    }
+
     /// These results one batch at a time (`spans`, in order), each numbered from its first query
     /// as the batch made them (as the loop's stream takes them, `run_batch_loop`): the hits of a
     /// batch follow those of the batch before, numbered from the first span's start.

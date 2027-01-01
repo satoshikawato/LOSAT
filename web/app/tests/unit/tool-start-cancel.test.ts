@@ -2,23 +2,19 @@
 // "Run LOSAT" and the run in the queue ends with it, also one for a file on a share that does not answer, and so does the check of
 // a file that the form lets go. tests/e2e/dead-share-tools.spec.ts shows it on the page.
 import { gzipSync } from 'node:zlib';
-import { sha256Hex } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import type { ToolValidateOptions } from 'losat/ports';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
-import { Coordinator, type CoordinatorDeps, type ToolRequest } from '../../src/application/coordinator';
+import type { CoordinatorDeps, ToolRequest } from '../../src/application/coordinator';
 import { MakeblastdbDraft } from '../../src/application/makeblastdb-draft';
 import { MaskingDraft } from '../../src/application/masking-draft';
 import { SessionFiles } from '../../src/application/session-files';
 import { ToolDraft } from '../../src/application/tool-draft';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { DiskFile } from './support/disk-file';
-import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { testCoordinator, testData } from './support/services';
 import { settle, until } from './support/wait';
 
 const FASTA = '>s\nACGTACGTACGT\n';
@@ -47,16 +43,7 @@ class Reading {
  * files of the run, one queue, the session's files.
  */
 function page(locks?: CoordinatorDeps['countsLocks']) {
-  let token = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `t-${++token}`,
-  });
+  const data = testData();
   const dropped: string[] = [];
   const sessionFiles = new SessionFiles((each) => void dropped.push(each));
   const checks: Array<{ readonly argv: readonly string[]; readonly signal: AbortSignal | undefined }> = [];
@@ -69,17 +56,7 @@ function page(locks?: CoordinatorDeps['countsLocks']) {
       return fake.validateTool(argv);
     },
   });
-  let id = 0;
-  const coordinator = new Coordinator({
-    engine,
-    data,
-    downloader: { save: () => undefined },
-    now: () => 10_000,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
-    sessionFiles,
-    ...(locks === undefined ? {} : { countsLocks: locks }),
-  });
+  const coordinator = testCoordinator({ engine, data, now: () => 10_000, sessionFiles, ...(locks === undefined ? {} : { countsLocks: locks }) });
   const saved = new Reading();
   const made = new Reading();
   const deps = {

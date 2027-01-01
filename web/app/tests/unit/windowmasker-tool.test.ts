@@ -4,7 +4,6 @@
 // DataService tool output storage / OPFS-backed session inflation.
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
-import { sha256Hex } from 'losat';
 import { parseToolDescription } from 'losat/domain';
 import {
   RunCancelledError,
@@ -17,7 +16,6 @@ import {
 import { Coordinator, type CoordinatorDeps, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
 import { CountsLoader, type CountsListRead } from '../../src/application/counts';
-import { SearchDraft } from '../../src/application/draft';
 import { developmentBuildNote, ResultsBrowser } from '../../src/application/results';
 import { SessionFiles } from '../../src/application/session-files';
 import { ToolStorageSink } from '../../src/application/tool-storage-sink';
@@ -47,11 +45,10 @@ import {
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import WINDOWMASKER_XMLHELP_DOC from '../../src/infra/fake/windowmasker-xmlhelp.json';
 import { windowMaskerFormModel } from '../../src/ui/form-model';
 import { servedHashing } from './support/hashing';
-import { NodeInflater } from './support/node-inflater';
+import { numbered, testCoordinator, testData, testDraft } from './support/services';
 import { renderHtml, shownField } from './support/ssr';
 import { told } from '../../src/ui/announcer';
 import ToolCountsPicker from '../../src/ui/ToolCountsPicker.vue';
@@ -91,17 +88,7 @@ async function nextGate(gates: Array<() => void>): Promise<void> {
 }
 
 function makeData(store = new MemoryBlockStore()) {
-  let tok = 0;
-  const data = new DataService({
-    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `t-${++tok}`,
-  });
-  return { data, store };
+  return { data: testData({ store }), store };
 }
 
 function makeCoordinator(
@@ -117,14 +104,11 @@ function makeCoordinator(
       void blob.arrayBuffer().then((buf) => saved.push({ fileName, bytes: new Uint8Array(buf) }));
     },
   };
-  let id = 0;
-  const coordinator = new Coordinator({
+  const coordinator = testCoordinator({
     engine,
     data,
     downloader,
     now: () => 10_000,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
     ...(dataWorkerEnded === undefined ? {} : { dataWorkerEnded }),
     ...(countsLocks === undefined ? {} : { countsLocks }),
   });
@@ -654,16 +638,7 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
 
   it('SearchDraft.useCounts switches to BLASTN with -window_masker_db file attached', () => {
     const { data } = makeData();
-    const draft = new SearchDraft({
-      engine: new FakeEngine(),
-      data,
-      enqueueAll: async () => ({ ok: true, runIds: ['r1'] }),
-      runInput: (revisionIds) => data.buildRunInput(revisionIds),
-      digest: sha256Hex,
-      fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
-      now: () => 0,
-      debounceMs: 0,
-    });
+    const draft = testDraft({ engine: new FakeEngine(), data });
     draft.setProgram('blastp');
     const counts = new File(['counts'], 'wmasker.ascii');
     draft.useCounts(counts);
@@ -674,16 +649,7 @@ describe('ToolDraft and SearchDraft.useCounts', () => {
 
   it('SearchDraft.useTaxid switches to BLASTN with -window_masker_taxid set', () => {
     const { data } = makeData();
-    const draft = new SearchDraft({
-      engine: new FakeEngine(),
-      data,
-      enqueueAll: async () => ({ ok: true, runIds: ['r1'] }),
-      runInput: (revisionIds) => data.buildRunInput(revisionIds),
-      digest: sha256Hex,
-      fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
-      now: () => 0,
-      debounceMs: 0,
-    });
+    const draft = testDraft({ engine: new FakeEngine(), data });
     draft.setProgram('blastp');
     draft.useTaxid(562);
     expect(draft.state.get().program).toBe('blastn');
@@ -1045,17 +1011,10 @@ describe('Coordinator single queue and DataService tool storage', () => {
   it('marks the tool runs of the development build, and no others', async () => {
     const engine = new FakeEngine();
     const { data } = makeData();
-    let id = 0;
+    // One numbering: the coordinators all write their runs to `data`.
+    const newRunId = numbered('run');
     const completedRun = async (path: 'serial' | 'fake', request: ToolRequest) => {
-      const coordinator = new Coordinator({
-        engine,
-        data,
-        downloader: { save: () => undefined },
-        now: () => 10_000,
-        newRunId: () => `r-${++id}`,
-        digest: sha256Hex,
-        toolRuntime: { path, engineBuild: path === 'fake' ? 'fake-engine' : 'serial-build' },
-      });
+      const coordinator = testCoordinator({ engine, data, now: () => 10_000, newRunId, toolRuntime: { path, engineBuild: path === 'fake' ? 'fake-engine' : 'serial-build' } });
       const { runId } = await coordinator.enqueueTool(request);
       await runEnd(coordinator, runId!);
       return coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)!;
@@ -1091,16 +1050,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     });
 
     const sessionFiles = new SessionFiles((token) => void data.dropSessionFile(token).catch(() => undefined));
-    let id = 0;
-    const coordinator = new Coordinator({
-      engine,
-      data,
-      downloader: { save: () => undefined },
-      now: () => 10_000,
-      newRunId: () => `sf-${++id}`,
-      digest: sha256Hex,
-      sessionFiles,
-    });
+    const coordinator = testCoordinator({ engine, data, now: () => 10_000, sessionFiles });
     const draft = new ToolDraft({
       engine,
       data,
@@ -1208,15 +1158,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     };
 
     const engine = new FakeEngine();
-    let id = 0;
-    const coordinator = new Coordinator({
-      engine,
-      data,
-      downloader: { save: () => undefined },
-      now: () => 10_000,
-      newRunId: () => `cf-run-${++id}`,
-      digest: sha256Hex,
-    });
+    const coordinator = testCoordinator({ engine, data, now: () => 10_000 });
 
     // Case 1: Cancel during preparing (delayed openToolRun).
     openGate = new Promise<void>((resolve) => {
@@ -1383,16 +1325,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
       },
     });
     const sessionFiles = new SessionFiles((token) => void data.dropSessionFile(token).catch(() => undefined));
-    let id = 0;
-    const coordinator = new Coordinator({
-      engine,
-      data,
-      downloader: { save: () => undefined },
-      now: () => 10_000,
-      newRunId: () => `comb-${++id}`,
-      digest: sha256Hex,
-      sessionFiles,
-    });
+    const coordinator = testCoordinator({ engine, data, now: () => 10_000, sessionFiles });
     const enqueue = (reqs: readonly ToolRequest[]) => coordinator.enqueueToolAll(reqs);
     const busy = () => coordinator.isBusy();
     const draft = new ToolDraft({ engine, data, enqueueToolAll: enqueue, isBusy: busy, sessionFiles, debounceMs: 0 });

@@ -478,7 +478,7 @@ pub fn report_into<'py>(
     output: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let py = output.py();
-    // On this thread: a main thread's call takes longer where the search's thread reads large inputs.
+    // On this thread: large inputs read on the search's make a main thread's call slower.
     let call = py.detach(read).map_err(|error| {
         let written = Box::new(Written {
             bytes_written: Some(0),

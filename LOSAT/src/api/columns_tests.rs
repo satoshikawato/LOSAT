@@ -351,30 +351,38 @@ fn a_tab_in_an_id_or_a_title_moves_no_value() {
     }
 }
 
-/// A database sequence that has the generated id of the query is shown as the query: every id of
-/// it is then the first word of the query's title, which may hold a tab.
+/// In PSI-BLAST, a database sequence that has the generated id of the query is shown as the query:
+/// every id of it is then the first word of the query's title, which may hold a tab. BLASTP shows
+/// it as itself (PD-LOSAT-NCBI-DEFECTS #2709), as NCBI BLAST+ 2.17.0 does where the sequence has
+/// another id (`lcl|Zuery_1` in a copy of the database, 2027-01-02: that id in both fields).
 #[test]
 fn a_tab_of_a_query_shown_as_the_subject_moves_no_value() {
     let bytes = std::fs::read("tests/db_search/of1/qid_q1.fa").unwrap();
     let read = read_fasta(Program::Blastp, Role::Query, &bytes).unwrap();
     let query = [FastaRecord::new("Query_1", b"q\tr one", read[0].seq())];
-    let search = validate(Program::Blastp, &[]).unwrap();
     let inputs = Inputs::database(&query, "tests/db_search/of1/qid");
-    let whole = run_collect(&search, inputs, &["6 sallseqid"]).unwrap();
-    assert!(whole.reports[0].bytes.starts_with(b"q\tr\n"));
-    for names in [
-        &["sallseqid"][..],
-        &["sallacc"],
-        &["sallseqid", "staxid", "qcovs"],
-        &["sallseqid", "qseqid", "sallacc"],
+    for (program, shown) in [
+        (Program::Psiblast, &b"q\tr"[..]),
+        (Program::Blastp, &b"Query_1"[..]),
     ] {
-        let mut batches = run_batches(&search, inputs)
-            .unwrap()
-            .with_columns(Columns::parse(names).unwrap());
-        assert!(!batches.next().unwrap().unwrap().hsps.is_empty());
-        let values = batches.take_columns().unwrap();
-        for name in names.iter().filter(|name| name.starts_with("sall")) {
-            assert_eq!(text(name, &values)[0], b"q\tr", "{names:?} {name}");
+        let search = validate(program, &[]).unwrap();
+        let whole = run_collect(&search, inputs, &["6 sallseqid"]).unwrap();
+        let first = whole.reports[0].bytes.split(|&byte| byte == b'\n').next();
+        assert_eq!(first, Some(shown), "{program}");
+        for names in [
+            &["sallseqid"][..],
+            &["sallacc"],
+            &["sallseqid", "staxid", "qcovs"],
+            &["sallseqid", "qseqid", "sallacc"],
+        ] {
+            let mut batches = run_batches(&search, inputs)
+                .unwrap()
+                .with_columns(Columns::parse(names).unwrap());
+            assert!(!batches.next().unwrap().unwrap().hsps.is_empty());
+            let values = batches.take_columns().unwrap();
+            for name in names.iter().filter(|name| name.starts_with("sall")) {
+                assert_eq!(text(name, &values)[0], shown, "{program} {names:?} {name}");
+            }
         }
     }
 }

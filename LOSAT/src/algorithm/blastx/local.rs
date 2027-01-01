@@ -7,6 +7,7 @@ use super::{
     archive,
     args::{BlastxArgs, ResolvedOptions, SemanticOptionsError},
     database::{BlastxDatabase, HeldBlastx, ReportedSubjects},
+    document_starts::DocumentStarts,
     empty_rows::SubjectLoc,
     held_record::HeldRecord,
     input::FastaRecord,
@@ -539,11 +540,18 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         .collect();
     // What a refusal of each format's checks does (`FormatRefusal`), beside its writer.
     let mut refusals: Vec<&mut crate::api::local_blast::FormatRefusal> = Vec::new();
+    // The start of an XML2 or JSON document waits before its format's output, as on the command
+    // line in NCBI's buffer (`document_starts`).
+    let mut starts = DocumentStarts::new(formats.len());
     let mut writers = formats
         .iter_mut()
-        .map(|format| {
+        .zip(resolved)
+        .map(|(format, options)| {
             refusals.push(&mut format.refusal);
-            crate::cli::NcbiOstream::sink(&mut format.sink)
+            let document = super::blast_xml::xml2_kind(options.outfmt).is_some();
+            let file = format.sink.is_file();
+            let output = crate::cli::NcbiOstream::sink(&mut format.sink)?;
+            Ok(starts.output(output, document, file))
         })
         .collect::<io::Result<Vec<_>>>()?;
     // The writer of each XML2 or JSON document (outfmt 13 to 16), which the run keeps across the
@@ -566,9 +574,10 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         &mut writers,
         &mut refusals,
         &mut documents,
+        &starts,
         wants_hits,
         only_archive,
-        diagnostics,
+        &mut **diagnostics,
         html_posts,
         &mut later,
         observer,
@@ -580,24 +589,14 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
     } = match written {
         Ok(hits) => hits,
         Err(error) => {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
-            // The start of an XML2 or JSON document comes with its first report
-            // (`blast_xml::StartFirst`). A run that stops with an error before it leaves the start
-            // alone, as NCBI's exit flushes it; one of LOSAT's refusals of a report
-            // (`blast_xml::refuses_report`), where NCBI crashes, leaves nothing. A format that
-            // failed alone wrote its own end, and one that a run alone follows has it from there
-            // (`FormatRefusal::ends_alone`).
+            // The end of each document that the run still wrote: one of LOSAT's refusals of a
+            // report (`blast_xml::refuses_report`) is where NCBI crashes, and a format that a run
+            // alone follows has its end from there (`FormatRefusal::ends_alone`).
             let leaves_start = !super::blast_xml::refuses_report(&error);
             let ended = Err(error);
-            for ((writer, document), refusal) in
-                writers.iter_mut().zip(&mut documents).zip(&refusals)
-            {
-                let Some(document) = document else { continue };
-                if leaves_start && !refusal.refused() && !refusal.ends_alone(&ended) {
-                    let mut start = Vec::new();
-                    document.document_mut().start(&mut start);
-                    writer.write_all(&start)?;
-                    writer.flush()?;
+            for (index, refusal) in refusals.iter().enumerate() {
+                if !refusal.refused() {
+                    starts.end(index, leaves_start && !refusal.ends_alone(&ended))?;
                 }
             }
             return ended;
@@ -613,6 +612,15 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         }
     }
     Ok(())
+}
+
+/// Whether the document of a format that failed alone with `refusal` has its start all the same
+/// (`DocumentStarts::end`): not after LOSAT's refusal of a report, nor where the format's run alone
+/// follows (`FormatRefusal::Diverged`).
+fn leaves_start(refusal: &crate::api::local_blast::FormatRefusal) -> bool {
+    refusal
+        .refused_error()
+        .is_some_and(|error| !super::blast_xml::refuses_report(error))
 }
 
 /// The run's diagnostics as the writer of a query batch's shared warnings for one format
@@ -648,7 +656,8 @@ struct RunHits {
 }
 
 /// `report_batches` from the prologs to the epilogs, into `writers` (each format's) and
-/// `documents` (the writer of each XML2 or JSON document). `refusals` say what a
+/// `documents` (the writer of each XML2 or JSON document), whose starts wait in `starts` for the
+/// first report or the first text on `diagnostics`. `refusals` say what a
 /// refusal of each format's checks does (`FormatRefusal`): a format that fails alone writes
 /// nothing after it, and the first format that is still written writes the warnings that the
 /// formats share. `only_archive`: every format is the archive (`ReportOutputs::only_archive`).
@@ -664,9 +673,10 @@ fn write_run(
     writers: &mut [crate::cli::NcbiOstream<'_>],
     refusals: &mut [&mut crate::api::local_blast::FormatRefusal],
     documents: &mut [Option<super::blast_xml::RunXml2>],
+    starts: &DocumentStarts<'_>,
     wants_hits: bool,
     only_archive: bool,
-    diagnostics: &mut &mut (dyn Write + Send),
+    diagnostics: &mut dyn Write,
     html_posts: &mut Option<&mut (dyn Write + Send)>,
     later: &mut Option<&mut [crate::api::local_blast::LaterPosts]>,
     observer: &mut Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
@@ -693,6 +703,7 @@ fn write_run(
         xml_matrix,
         ..
     } = run;
+    let diagnostics: &mut dyn Write = &mut starts.before(diagnostics);
     // A later search of its call (`ReportOutputs::later_search`, whose `-html` posts go apart): no
     // format of it is the call's first, so none writes the batches' shared warnings; each writes
     // them to its receiver or nowhere, as a later format of the call.
@@ -742,6 +753,7 @@ fn write_run(
         if refusals[index].refused() {
             continue;
         }
+        starts.posted_by(Some(index));
         let caller_posts = html_posts
             .as_deref_mut()
             .map(|posts| posts as &mut dyn Write);
@@ -750,19 +762,25 @@ fn write_run(
         // review c C3).
         let (mut warnings, posts) = if Some(index) == first || later.is_some() {
             let place = (&mut *later, index, later_search);
-            let warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
+            let warnings = run_part_stderr(place, Some(index) == first, &mut *diagnostics);
             (warnings, caller_posts)
         } else {
             let posts =
-                crate::report::query_warnings::html_posts_sink(caller_posts, &mut **diagnostics);
+                crate::report::query_warnings::html_posts_sink(caller_posts, &mut *diagnostics);
             (crate::api::local_blast::ReportStderr::Dropped, Some(posts))
         };
         crate::report::query_warnings::unsaved(archive, || {
             report::write_prolog(writer, &mut warnings, posts, options, subjects, &shown)
         })
         .map_err(report_error)?;
+        if let Some(document) = &mut documents[index] {
+            let mut start = Vec::new();
+            document.document_mut().start(&mut start);
+            starts.begin(index, start)?;
+        }
         writer.flush()?;
     }
+    starts.posted_by(None);
     // NCBI: a batch size of 0 makes the first batch empty, and its query factory refuses it.
     if batch_size == 0 {
         return Err(engine("Empty CBlastQueryVector"));
@@ -996,6 +1014,7 @@ fn write_run(
             if refusal.refused() {
                 continue;
             }
+            starts.posted_by(Some(index));
             // The warnings that a format other than the archive writes are not the archive's
             // messages (a call with several formats, `run_local`): a run of the archive alone
             // writes none of the queries' result warnings (`write_blastx_archive`).
@@ -1146,11 +1165,15 @@ fn write_run(
             // An error of the format's report of the batch fails the call, or this format alone
             // (`FormatRefusal`), which writes nothing in the later batches.
             let written = refusal.check(rendered)?;
+            if !written {
+                starts.end(index, leaves_start(refusal))?;
+            }
             // A format refused by its checks wrote no warning (they come before its warnings and
             // rows, `report::render_queries_with`); one whose report stopped after a warning
             // wrote it.
             warned |= warns && (written || shared.wrote);
         }
+        starts.posted_by(None);
         if let Some(formats) = search_formats {
             formats.end();
         }
@@ -1234,7 +1257,7 @@ fn write_run(
             search_options,
             database.as_ref().map(|run| run.database),
             &mut read,
-            (&mut **diagnostics, archive),
+            (&mut *diagnostics, archive),
             search_error,
             &mut render,
             &mut take,
@@ -1244,7 +1267,7 @@ fn write_run(
             search_subjects,
             serial_batches,
             &mut read,
-            &mut **diagnostics,
+            &mut *diagnostics,
             search_error,
             &mut render,
             &mut take,
@@ -1275,11 +1298,12 @@ fn write_run(
         if refusal.refused() {
             continue;
         }
+        starts.posted_by(Some(index));
         if let Some(handle) = archive {
             handle.set_muted(options.outfmt != 11);
         }
         let place = (&mut *later, index, later_search);
-        let mut warnings = run_part_stderr(place, Some(index) == first, &mut **diagnostics);
+        let mut warnings = run_part_stderr(place, Some(index) == first, &mut *diagnostics);
         let ended = report::write_epilog(
             writer,
             &mut warnings,
@@ -1293,7 +1317,9 @@ fn write_run(
         .map_err(report_error)
         .and_then(|()| writer.flush().map_err(Into::into));
         // An error of the format's epilog fails the call, or this format alone (`FormatRefusal`).
-        refusal.check(ended)?;
+        if !refusal.check(ended)? {
+            starts.end(index, leaves_start(refusal))?;
+        }
     }
     if let Some(formats) = epilog_formats {
         formats.end();

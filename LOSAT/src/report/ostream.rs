@@ -2365,7 +2365,7 @@ impl ReportHandle {
     }
 
     #[inline]
-    fn insert(&self, buf: &[u8]) -> std::io::Result<()> {
+    pub(crate) fn insert(&self, buf: &[u8]) -> std::io::Result<()> {
         lock(&self.0).insert(buf)
     }
 
@@ -3711,10 +3711,10 @@ impl<W: std::io::Write + ?Sized> Insertion<'_, W> {
 /// places where a buffer could come between the report's insertions and NCBI's buffer
 /// (`ReportStream`, which counts each write as one insertion). A format's sink (`sink`: the
 /// command line's `ReportStream`, `OutputSink::Report`, the same stream of the library's
-/// `run_to_file`, or the library's and LOSAT Web's writers), blastx's command line (`report`), and
-/// blast_formatter's stream of one archive object (`formatter`). Only the command line's `-out` and
-/// standard output streams and the `-out` stream of `run_to_file` take NCBI's regions and flushes
-/// (`ReportWrite`).
+/// `run_to_file`, or the library's and LOSAT Web's writers), such a writer of blastx's behind the
+/// start of its document (`behind_start`), blastx's command line (`report`), and blast_formatter's
+/// stream of one archive object (`formatter`). Only the command line's `-out` and standard output
+/// streams and the `-out` stream of `run_to_file` take NCBI's regions and flushes (`ReportWrite`).
 pub struct NcbiOstream<'a> {
     out: Box<dyn std::io::Write + 'a>,
     /// The report stream that `out` is, written without `out`.
@@ -3764,6 +3764,16 @@ impl<'a> NcbiOstream<'a> {
             out: Box::new(stream.clone()),
             report: None,
             hold: Some(Box::new(stream)),
+        }
+    }
+
+    /// A writer of `sink`'s without a stream of NCBI's, behind the start of its XML2 or JSON
+    /// document (`blastx::document_starts`), which comes before the first write.
+    pub(crate) fn behind_start(output: impl std::io::Write + 'a) -> Self {
+        NcbiOstream {
+            out: Box::new(output),
+            report: None,
+            hold: None,
         }
     }
 

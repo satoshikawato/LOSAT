@@ -176,6 +176,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
     // another of its capacity), so that `buf` keeps its allocation for the reports.
     let start = buf.to_vec();
     buf.clear();
+    let writer: &mut dyn crate::report::ostream::ReportWrite = writer;
     let mut writer = StartFirst::new(writer, start);
     if !per_report {
         writer.emit()?;

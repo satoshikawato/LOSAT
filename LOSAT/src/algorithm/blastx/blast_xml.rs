@@ -55,8 +55,8 @@ use crate::report::blast_xml::names::{self, QueryText};
 use crate::report::blast_xml::subjects::{HitNames, SubjectNames};
 use crate::report::blast_xml::CaughtException;
 use crate::report::blast_xml::{
-    filter, hit_ranges, written_queries, BlastXmlWriter, QueryMask, StartFirst, StructuredXml,
-    XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
+    filter, hit_ranges, written_queries, BlastXmlWriter, QueryMask, StructuredXml, XmlHit, XmlHsp,
+    XmlQuery, XmlRun, XmlStats, REFERENCE_GAPPED_BLAST,
 };
 use crate::report::blast_xml2::{
     RunSideFiles, Xml2Document, Xml2Kind, Xml2Run, Xml2Target, Xml2Writer,
@@ -789,17 +789,15 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             texts.push(text);
         }
     }
-    // The refusal of the database counts that the written reports would print, and the document's
-    // start where the run has not written it with the prolog (a library call): the start waits for
-    // the output's first write (`StartFirst`), so that a refused first report leaves nothing.
-    let mut start: Vec<u8> = Vec::new();
-    document.start((reports > 0).then_some(&run), &mut start)?;
-    let mut writer = StartFirst::new(writer, start);
-    let writer = &mut writer;
-    if !per_report {
-        writer.emit()?;
-    }
+    // The refusal of the database counts that the written reports would print, and the start of
+    // BLAST XML; that of an XML2 or JSON document is made with the run's prolog, and waits in
+    // NCBI's buffer of the stream or the library's place of it (`document_starts`).
     let mut buf: Vec<u8> = Vec::new();
+    document.start((reports > 0).then_some(&run), &mut buf)?;
+    if !buf.is_empty() {
+        writer.write_all(&buf)?;
+        buf.clear();
+    }
     let loc = SubjectLoc::of(shown);
     let code = crate::utils::genetic_code::GeneticCode::from_id(options.query_gencode);
     let no_notes = TaxdbNotes::default();
@@ -1060,13 +1058,6 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             }
             buf.clear();
         }
-    }
-    if stops {
-        // The run ends here with NCBI's error, and NCBI's exit flushes its stream.
-        writer.emit()?;
-    } else if writer.holds_start() {
-        // The call wrote nothing (it holds its report): a later call or the epilog writes the start.
-        document.start_not_written();
     }
     Ok(())
 }

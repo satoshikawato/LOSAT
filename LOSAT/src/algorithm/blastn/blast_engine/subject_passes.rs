@@ -144,7 +144,15 @@ enum Settled<L> {
 
 /// No NCBI counterpart (scheduling only): the steps of the hand-over in ordinal order of the results of
 /// the preliminary stage (`x_in_order::InOrder`): `settle` makes a result's decisions the one-thread
-/// ones, `finish` gives the list of a long one's chunks, `save` passes a list on.
+/// ones, `finish` gives the list of a long one's chunks, `save` passes a list on. A build without threads
+/// has no long one whose chunks stay apart, and never finishes one.
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
 struct ListSteps<S, F, V> {
     settle: S,
     finish: F,
@@ -195,6 +203,13 @@ where
 }
 
 /// Whether a result's list is made after the hand-over settled it (`Settled::Apart`).
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
 trait HasFinish {
     fn has_finish(&self) -> bool;
 }

@@ -6,9 +6,6 @@
 // integration tests run natively only (WASI has no `std::env::temp_dir()` or `std::process::id()`)
 #![allow(clippy::disallowed_methods)]
 
-#[path = "../support/mod.rs"]
-mod support;
-
 #[path = "../blastn_batch_refusal.rs"]
 mod blastn_batch_refusal;
 #[path = "../blastn_bn_csr.rs"]

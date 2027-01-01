@@ -1655,7 +1655,7 @@ fn a_window_of_pieces_of_small_queries_holds_less_than_twice_its_budget() {
     #[cfg(target_pointer_width = "64")]
     {
         assert_eq!(std::mem::size_of::<Piece>(), 64, "the docs' Piece");
-        assert_eq!(PIECE_COST, 544, "the docs' PIECE_COST");
+        assert_eq!(PIECE_COST, 504, "the docs' PIECE_COST");
     }
     const QUERIES: usize = 12_000;
     let mut rng = Random::xorshift(0x0e_c0_57);

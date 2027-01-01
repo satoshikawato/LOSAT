@@ -3784,7 +3784,7 @@ Rebuilding less:
   two bytes a column, less than one where the columns that differ are two identities apart; the piece in which a query
   begins counts, in a report with header lines (outfmt 7), them and the query's title, and 32 bytes for each post at its
   queries' starts (where the report has warnings) and ends (the query's last flush)), the pieces are taken in windows
-  that count at least 147,456 bytes per thread, each piece at its estimated bytes, those posts and 544 (`PIECE_COST`,
+  that count at least 147,456 bytes per thread, each piece at its estimated bytes, those posts and 504 (`PIECE_COST`,
   what it holds besides them; `Piece::cost`), each piece of a window is formatted into a buffer of its own (the default
   fields by `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one query,
   `write_query_rows`, `blastn/hsp.rs`; a field list by the serial writer's own function of a query's lines,
@@ -3804,7 +3804,7 @@ Rebuilding less:
   whose id fails, and a `-db` HSP starting left of its query's record; for a field list a subject whose lookups do not
   all find what they ask (`SubjectRows::of`, which asks `SubjectValues::finds_every_lookup` once for each distinct
   subject, and once for each query whose report shows a query Bioseq for it, on the pool before the report). Memory: the
-  formatted bytes of one window (147,456 bytes x threads, less 544 and the posts at its queries' starts and ends for
+  formatted bytes of one window (147,456 bytes x threads, less 504 and the posts at its queries' starts and ends for
   each of its pieces: about 4.4 MiB at 32 threads with ~100-byte rows in queries of about 33 rows), also for one query
   of many rows or many queries without rows, and the ends of their writes, reserved by rows so that their buffer does
   not grow: 29 bytes a row of the default fields, the most writes such a row makes (24 to 29, a byte each but for a
@@ -3812,8 +3812,8 @@ Rebuilding less:
   14 for a query's outfmt 7 header lines (`HEADER_ENDS`), two bytes a row of a field list. At worst a window writes 3.5
   times its estimate (numbers and the strand are counted at six bytes with their delimiter and write at most 20
   characters and the delimiter); a piece's buffer starts at its estimate and doubles as it grows, so it holds at most 4
-  times it, and the piece's other blocks, but for the ends and the posts, at most `PIECE_COST` (544 B on a 64-bit
-  target, 2 x 64 + 336 + 32 + 32 + 16: its `Piece` twice for the growth of the window's `Vec`, its `PieceLines`, and the
+  times it, and the piece's other blocks, but for the ends and the posts, at most `PIECE_COST` (504 B on a 64-bit
+  target, 2 x 64 + 296 + 32 + 32 + 16: its `Piece` twice for the growth of the window's `Vec`, its `PieceLines`, and the
   least chunks of glibc's malloc beyond its bytes, for its ends, and beyond its posts' bytes, which `PieceLines::new`
   reserves exactly), which the window counts for each piece (a window of fewer than four pieces holds room for four in
   each of its two `Vec`s, at most ~1.6 KB, still within 4 times what it counts) (PAUD-D1B, 2026-12-25: Owner-delegated,
@@ -3821,7 +3821,7 @@ Rebuilding less:
   MiB per thread, ~18 MiB at 32 threads, and 4 times the window's last piece. Every piece but the report's last reaches
   36,864 B with its posts (a piece runs on from one query to the next; PAUD-D1B, 2026-12-25: Owner-delegated, P2 / P3 /
   P4, rejected: fewer allocations per piece of one query, a per-PR P4 exception, flushes as cuts in the piece's buffer),
-  so that a window holds at most four pieces a thread and one more and 544 is less than 1.5 % of what each counts:
+  so that a window holds at most four pieces a thread and one more and 504 is less than 1.5 % of what each counts:
   queries of few rows share their pieces, and what such a query holds besides its rows' bytes and the ends of its writes
   are its posts, 32 B at its end (its flush) and, where the report has warnings, 32 at its start, which its piece's
   estimate counts and `PieceLines::new` reserves exactly (in outfmt 6 a run of queries without rows makes a piece of

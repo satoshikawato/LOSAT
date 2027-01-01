@@ -19,68 +19,40 @@ Length=390
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-AB111111.1 a                                                          665     0.0  
+AB222222.1 b                                                          665     0.0   
+AB111111.1 a                                                          527     1e-153
 
 
->AB111111.1 a
+>AB222222.1 b
 Length=830
 
  Score = 665 bits (360),  Expect = 0.0
- Identities = 335/360 (93%), Gaps = 0/360 (0%)
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
  Strand=Plus/Plus
 
 Query  31   TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  90
-            || || ||||||||||||||||||||||||||||||| ||||||||||| ||||||||||
-Sbjct  1    TTGGAGTCAAACTAGGCCAAGATCTACCGATTACTTGCTAGAGGTCGTGGTTTAGTCCCA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  60
 
 Query  91   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGaaaaaaaaaaaaaaaaaaaa  150
-            ||||||||||||| |||||||||||||||||||||| |||||||||||| ||||||||| 
-Sbjct  61   TAGACCCTGTGGTCCAGTGTCCGAAGGGGATAATCTTAAGAAAAAAAAATAAAAAAAAAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGAAAAAAAAAAAAAAAAAAAA  120
 
 Query  151  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGATCCTCGCCGAAGTTAGGA  210
-            |||||||||||||||||||||||||||||||||||||||||| |||| ||||||||||||
-Sbjct  121  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaaaaaaaaaagaccctctccgaagtTAGGA  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGATCCTCGCCGAAGTTAGGA  180
 
 Query  211  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  270
-            |||||||||||||||||||||||||||||||||||||||| |||| | |||||||| || 
-Sbjct  181  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAGTTTGGAGACTGCGCATTTG  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  240
 
 Query  271  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  330
-            |||||| ||||||||||||||||||||||||||||| ||| |||||||||||||||||| 
-Sbjct  241  TATCCTTTCAACCTTCCTTACACTCCTTCAGCAGGCTTGGGCTGCGCTAAACCGGGGTAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  300
 
 Query  331  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  390
-             || |||||||||||||||| |||||| ||||||||||||||||||||| ||||| ||||
-Sbjct  301  TACTTCTCTCATTTTTGTGCGCGGGGCGGACTCGCAAGGTCTAACGACATCACCGATAAC  360
-
-
- Score = 527 bits (285),  Expect = 1e-153
- Identities = 335/360 (93%), Gaps = 0/360 (0%)
- Strand=Plus/Plus
-
-Query  31   TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  90
-            || || ||||||||||||||||||||||||||||||| ||||||||||| ||||||||||
-Sbjct  1    TTGGAGTCAAACTAGGCCAAGATCTACCGATTACTTGCTAGAGGTCGTGGTTTAGTCCCA  60
-
-Query  91   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGaaaaaaaaaaaaaaaaaaaa  150
-            ||||||||||||| |||||||||||||||||||||| |||||||||||| ||||||||| 
-Sbjct  61   TAGACCCTGTGGTCCAGTGTCCGAAGGGGATAATCTTAAGAAAAAAAAATAAAAAAAAAT  120
-
-Query  151  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaGATCCTCGCCGAAGTTAGGA  210
-            |||||||||||||||||||||||||||||||||||||||||| |||| ||||||||||||
-Sbjct  121  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAaaaaaaaaaagaccctctccgaagtTAGGA  180
-
-Query  211  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  270
-            |||||||||||||||||||||||||||||||||||||||| |||| | |||||||| || 
-Sbjct  181  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAGTTTGGAGACTGCGCATTTG  240
-
-Query  271  TATCCTGTCAACCTTCCTTACACTCCTTCAGCAGGCATGGCCTGCGCTAAACCGGGGTAC  330
-            |||||| ||||||||||||||||||||||||||||| ||| |||||||||||||||||| 
-Sbjct  241  TATCCTTTCAACCTTCCTTACACTCCTTCAGCAGGCTTGGGCTGCGCTAAACCGGGGTAG  300
-
-Query  331  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  390
-             || |||||||||||||||| |||||| ||||||||||||||||||||| ||||| ||||
-Sbjct  301  TACTTCTCTCATTTTTGTGCGCGGGGCGGACTCGCAAGGTCTAACGACATCACCGATAAC  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GACGTCTCTCATTTTTGTGCCCGGGGCTGACTCGCAAGGTCTAACGACAACACCGTTAAC  360
 
 
 

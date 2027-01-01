@@ -7,9 +7,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::support::run_local::{cli_out_path, read_records, Files, TempFasta, Written};
+use crate::support::run_local::{read_records, Files, TempFasta, Written};
+use crate::support::run_local_bodies as bodies;
 use crate::support::{fasta, first_records, losat, scratch, LosatCommand, TempPath};
-use losat::api::{Error, Outcome, Program};
+use losat::api::{Error, Program};
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";
@@ -37,36 +38,6 @@ impl Inputs {
             _dir: dir,
         }
     }
-
-    /// The library's search of `formats` with the options `extra`, with the files' paths as the
-    /// names that the reports show, as the CLI shows them.
-    fn collect(&self, formats: &[&str], extra: &[&str]) -> Outcome {
-        Files::new(Program::Blastp, &self.query, &self.subject).collect(formats, extra)
-    }
-
-    /// `Files::write` (`api::run`, which gives the entry no hit records and no observer, as the
-    /// command line's call) of `formats`.
-    fn write(&self, formats: &[&str], extra: &[&str]) -> Written {
-        Files::new(Program::Blastp, &self.query, &self.subject).write(formats, extra)
-    }
-
-    /// The CLI output file and standard error of one single-format run.
-    fn cli(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
-        let out = cli_out_path(&self.query, outfmt);
-        let run = losat()
-            .arg("blastp")
-            .query(&self.query)
-            .subject(&self.subject)
-            .args(extra)
-            .arg("-outfmt")
-            .arg(outfmt)
-            .arg("-out")
-            .arg(&out)
-            .ok();
-        let bytes = std::fs::read(&out).expect("CLI output");
-        let _ = std::fs::remove_file(&out);
-        (bytes, run.stderr.into_bytes())
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:225-226
@@ -74,28 +45,14 @@ impl Inputs {
 #[test]
 fn every_format_of_one_search_matches_the_cli_run_of_that_format() {
     let inputs = Inputs::new(8);
-    for extra in [&[][..], &["-max_target_seqs", "1"][..]] {
-        let together = inputs.collect(&FORMATS, extra);
-        assert!(!together.hsps.is_empty(), "the fixture must produce hits");
-        for (index, outfmt) in FORMATS.iter().enumerate() {
-            let alone = inputs.collect(&[outfmt], extra);
-            assert_eq!(
-                together.reports[index].bytes, alone.reports[0].bytes,
-                "run_collect outfmt {outfmt} {extra:?}"
-            );
-            let (cli_output, cli_stderr) = inputs.cli(outfmt, extra);
-            assert_eq!(
-                together.reports[index].bytes, cli_output,
-                "CLI outfmt {outfmt} {extra:?}"
-            );
-            assert_eq!(
-                together.diagnostics,
-                cli_stderr,
-                "warnings of {} formats equal those of the single-format CLI run {extra:?}",
-                FORMATS.len()
-            );
-        }
-    }
+    bodies::every_format(
+        Program::Blastp,
+        "blastp",
+        &inputs.query,
+        &inputs.subject,
+        &FORMATS,
+        &[&[], &["-max_target_seqs", "1"]],
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-786
@@ -112,34 +69,14 @@ fn custom_tabular_formats_of_one_search_match_the_cli_run_of_that_format() {
         "6 delim=, std",
     ];
     let inputs = Inputs::new(8);
-    for extra in [&[][..], &["-num_threads", "2"][..]] {
-        let together = inputs.collect(&TABULAR, extra);
-        // The CLI's call has neither hit records nor an observer: `run` makes that call.
-        let written = inputs.write(&TABULAR, extra);
-        written.result.as_ref().expect("run");
-        for (index, outfmt) in TABULAR.iter().enumerate() {
-            assert!(
-                !together.reports[index].bytes.is_empty(),
-                "outfmt {outfmt:?}"
-            );
-            let alone = inputs.collect(&[outfmt], extra);
-            assert!(
-                together.reports[index].bytes == alone.reports[0].bytes,
-                "run_collect outfmt {outfmt:?} {extra:?}"
-            );
-            let (cli_output, cli_stderr) = inputs.cli(outfmt, extra);
-            assert!(
-                written.outputs[index] == cli_output,
-                "run outfmt {outfmt:?} {extra:?}"
-            );
-            assert_eq!(written.diagnostics, cli_stderr, "run {outfmt:?} {extra:?}");
-            assert!(
-                together.reports[index].bytes == cli_output,
-                "CLI outfmt {outfmt:?} {extra:?}"
-            );
-            assert_eq!(together.diagnostics, cli_stderr, "{outfmt:?} {extra:?}");
-        }
-    }
+    bodies::custom_tabular(
+        Program::Blastp,
+        "blastp",
+        &inputs.query,
+        &inputs.subject,
+        &TABULAR,
+        &[&[], &["-num_threads", "2"]],
+    );
 }
 
 /// The first `count` protein sequences of a fixture, from `start` residues on.
@@ -158,14 +95,7 @@ fn cli_run(
     extra: &[&str],
     env: &[(&str, &str)],
 ) -> (Option<i32>, Vec<u8>, String) {
-    let run = losat()
-        .arg("blastp")
-        .query(query)
-        .subject(subject)
-        .args(extra)
-        .vars(env)
-        .run();
-    (run.code, run.stdout, run.stderr)
+    bodies::cli_run("blastp", query, subject, extra, env)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-640
@@ -456,62 +386,12 @@ fn what_ends_the_query_reading_comes_with_its_batch() {
     let s = protein_sequences("PajaWSV.faa", 1);
     let subject = TempFasta::new("blastp_batch_subject.faa", &[("s1", &s[0])]);
     let query = TempFasta::new("blastp_batch_query.faa", &[]);
-    let text = format!(
-        ">q1\n{}\n>q2\n{}\n",
-        String::from_utf8_lossy(&q[0]),
-        String::from_utf8_lossy(&q[1])
-    );
-    let batch = q[0].len().to_string();
-    let mut bad = text.clone().into_bytes();
-    bad.extend_from_slice(b">q3\n$%&()+= <>?@ [] {} ^~\nMKV\n");
-    std::fs::write(&query.0, &bad).expect("write query");
-    let (code, stdout, stderr) = cli_run(
+    bodies::what_ends_the_query_reading(
+        Program::Blastp,
+        "blastp",
         &query.0,
         &subject.0,
-        &["-outfmt", "7"],
-        &[("BATCH_SIZE", &batch)],
+        [&q[0], &q[1]],
+        b">q3\n$%&()+= <>?@ [] {} ^~\nMKV\n",
     );
-    assert_eq!(code, Some(1), "{stderr}");
-    let report = String::from_utf8_lossy(&stdout);
-    assert!(
-        report.contains("# Query: q1\n")
-            && report.contains("# Query: q2\n")
-            && !report.contains("# BLAST processed"),
-        "{report}"
-    );
-    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
-    assert!(
-        stderr.starts_with(&*losat::wording::losat_text(
-            "LOSAT query error: CFastaReader: "
-        )),
-        "{stderr}"
-    );
-    let (code, stdout, stderr) = cli_run(&query.0, &subject.0, &["-outfmt", "7"], &[]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stdout.is_empty(), "{stderr}");
-    let files = Files::new(Program::Blastp, &query.0, &subject.0);
-    let error = files
-        .try_collect(&["7"], &[])
-        .expect_err("the reader fails");
-    assert!(matches!(error, Error::Input(_)), "{error:?}");
-    assert!(
-        error.message().starts_with(&losat::wording::losat_bytes(
-            b"LOSAT query error: CFastaReader: "
-        )) && stderr.as_bytes().starts_with(error.message()),
-        "{error}"
-    );
-    let mut blank = text.into_bytes();
-    blank.extend_from_slice(b"\n; comment\n\n");
-    std::fs::write(&query.0, &blank).expect("write query");
-    let (code, stdout, stderr) = cli_run(
-        &query.0,
-        &subject.0,
-        &["-outfmt", "7"],
-        &[("BATCH_SIZE", &batch)],
-    );
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(String::from_utf8_lossy(&stdout).ends_with("# BLAST processed 2 queries\n"));
-    let library = Files::new(Program::Blastp, &query.0, &subject.0).collect(&["7"], &[]);
-    assert!(library.reports[0].bytes == stdout, "run_collect outfmt 7");
-    assert_eq!(library.diagnostics, stderr.as_bytes());
 }

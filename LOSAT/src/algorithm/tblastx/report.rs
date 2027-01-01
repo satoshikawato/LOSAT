@@ -17,6 +17,8 @@ use crate::report::row_letters::row_text;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::protein_display_score;
+use crate::utils::x_mapped::x_free_exact;
+use crate::utils::x_order::x_sort_stable_by_order;
 
 use super::blast_engine::{TblastxHsp, TblastxQueryStats};
 #[cfg(test)]
@@ -1829,7 +1831,7 @@ pub(crate) fn final_hit_order(
 /// list's HSPs sorted by e-value. The trees belong to the query's contexts, so the queries are
 /// culled one after another.
 pub(crate) fn culled_hit_order(
-    hits: Vec<TblastxHsp>,
+    mut hits: Vec<TblastxHsp>,
     hitlist_size: usize,
     culling_limit: i32,
     query_lengths: &[usize],
@@ -1841,7 +1843,7 @@ pub(crate) fn culled_hit_order(
     use crate::core::hspfilter_culling::CullingForest;
     type Subjects = std::collections::BTreeMap<u32, Vec<TblastxHsp>>;
     let mut lists: std::collections::BTreeMap<u32, Subjects> = std::collections::BTreeMap::new();
-    for hsp in hits {
+    for hsp in hits.drain(..) {
         lists
             .entry(hsp.hit.q_idx)
             .or_default()
@@ -1849,14 +1851,18 @@ pub(crate) fn culled_hit_order(
             .or_default()
             .push(hsp);
     }
+    x_free_exact(&mut hits);
     let prelim_max = CullingForest::<TblastxHsp>::prelim_max(culling_limit);
     let mut ordered = Vec::new();
     for (q_idx, subjects) in lists {
         let context_lengths = tblastx_context_lengths(query_lengths[q_idx as usize]);
         let mut writer = CullingWriter::new(prelim_max, context_lengths);
         for (oid, mut hsps) in subjects {
-            hsps.sort_by(|a, b| crate::common::score_compare_hsps(&a.hit, &b.hit));
+            x_sort_stable_by_order(&mut hsps, |a, b| {
+                crate::common::score_compare_hsps(&a.hit, &b.hit)
+            });
             if filters.reap_by_query_coverage(&mut hsps, &context_lengths) {
+                x_free_exact(&mut hsps);
                 continue;
             }
             writer.run(hsps, oid);
@@ -1881,8 +1887,8 @@ pub(crate) fn culled_hit_order(
         pipe_lists.hsplist_array = kept;
         pipe_lists.sort_by_evalue();
         let mut pipe = CullingWriter::new(i64::from(culling_limit), context_lengths);
-        for list in pipe_lists.hsplist_array {
-            pipe.run(list.hsps, list.oid);
+        for mut list in pipe_lists.hsplist_array {
+            pipe.run(std::mem::take(&mut list.hsps), list.oid);
         }
         let mut final_lists: HitList<TblastxHspList> = HitList::new(hitlist_size);
         for (oid, hsps) in pipe.finalize() {
@@ -1905,7 +1911,7 @@ pub(crate) fn culled_hit_order(
         final_lists.prune_by_size(hitlist_size);
         for mut list in final_lists.hsplist_array {
             HitListEntry::sort_by_evalue(&mut list);
-            ordered.extend(list.hsps);
+            ordered.append(&mut list.hsps);
         }
     }
     ordered

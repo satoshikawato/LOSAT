@@ -12,6 +12,7 @@
 
 use std::fmt::Debug;
 use std::io::Cursor;
+use std::panic::catch_unwind;
 use std::sync::Arc;
 
 use arrow_array::cast::AsArray;
@@ -196,8 +197,8 @@ pub fn of_records(
 }
 
 /// Whether `schema` is that of a table of `of_records`: the identity columns, and other columns of
-/// a table, each with its type; a column that the records do not hold has one of the two types of
-/// such columns, whichever its name has.
+/// a table, each once and with its type; a column that the records do not hold has one of the two
+/// types of such columns, whichever its name has.
 fn is_table(schema: &Schema) -> bool {
     let is_column = |field: &Field| match record_column(field.name()) {
         Some(column) => {
@@ -212,9 +213,15 @@ fn is_table(schema: &Schema) -> bool {
                 )
         }
     };
-    let has = |name| schema.field_with_name(name).is_ok();
-    IDENTITY.iter().all(|column| has(column.name))
-        && schema.fields().iter().all(|field| is_column(field))
+    let count = |name: &str| {
+        let fields = schema.fields().iter();
+        fields.filter(|field| field.name() == name).count()
+    };
+    IDENTITY.iter().all(|column| count(column.name) == 1)
+        && schema
+            .fields()
+            .iter()
+            .all(|field| is_column(field) && count(field.name()) == 1)
 }
 
 /// The batch as the bytes of an Arrow IPC stream.
@@ -229,10 +236,15 @@ fn ipc_bytes(batch: &RecordBatch) -> Result<Vec<u8>, ArrowError> {
 
 /// The batch that `ipc_bytes` wrote.
 fn of_ipc_bytes(bytes: &[u8]) -> Result<RecordBatch, ArrowError> {
-    let mut reader = StreamReader::try_new(Cursor::new(bytes), None)?;
-    reader
-        .next()
-        .ok_or_else(|| ArrowError::IpcError("no batch in the stream".to_string()))?
+    // Arrow's reader asserts on some damaged streams (such as a buffer outside the message) where it
+    // returns an error for others. What it was building is dropped with the panic.
+    catch_unwind(|| {
+        let mut reader = StreamReader::try_new(Cursor::new(bytes), None)?;
+        reader
+            .next()
+            .ok_or_else(|| ArrowError::IpcError("no batch in the stream".to_string()))?
+    })
+    .unwrap_or_else(|_| Err(ArrowError::IpcError("the stream is damaged".to_string())))
 }
 
 fn value_error(error: ArrowError) -> PyErr {
@@ -582,7 +594,7 @@ impl Hsp {
     fn plus_interval<'py>(&self, py: Python<'py>, start: i64, end: i64) -> Bound<'py, PySlice> {
         PySlice::new(
             py,
-            (start.min(end) - 1) as isize,
+            start.min(end).saturating_sub(1) as isize,
             start.max(end) as isize,
             1,
         )

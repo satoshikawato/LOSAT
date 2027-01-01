@@ -18,6 +18,103 @@ Length=300
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-Unknown                                                               555     3e-162
+ordinal id stored with a packed text tag                              555     3e-162
 
 
+>ordinal id stored with a packed text tag
+ FFF00093.1 second definition line
+Length=660
+
+ Score = 555 bits (300),  Expect = 3e-162
+ Identities = 300/300 (100%), Gaps = 0/300 (0%)
+ Strand=Plus/Minus
+
+Query  1    CATATTATGCAGCAGCGGAGCAATAGCAATATTCAGATCAGCCGGATGATATTTATGAAT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  300  CATATTATGCAGCAGCGGAGCAATAGCAATATTCAGATCAGCCGGATGATATTTATGAAT  241
+
+Query  61   ACAATGAGCCAGCGGAACAACATCTTCTTTAACACGATTGGTATCTTTCCATTTAATCTG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  240  ACAATGAGCCAGCGGAACAACATCTTCTTTAACACGATTGGTATCTTTCCATTTAATCTG  181
+
+Query  121  AGCCGGCATAGACAGTTCACGCCAAAAAGCGGTACCATAATTAGAGGTGGTACGACAAGC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  180  AGCCGGCATAGACAGTTCACGCCAAAAAGCGGTACCATAATTAGAGGTGGTACGACAAGC  121
+
+Query  181  TTTCATATCACCTTTATCACGAACAGAATTAGAAATACAAGAACAGGTTTCAACATGTTC  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  120  TTTCATATCACCTTTATCACGAACAGAATTAGAAATACAAGAACAGGTTTCAACATGTTC  61
+
+Query  241  AATTTCTTCTTCAGCAGATTCAGAATTAGCCCATTTATCAACACACGGACAGGTACCCAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  60   AATTTCTTCTTCAGCAGATTCAGAATTAGCCCATTTATCAACACACGGACAGGTACCCAT  1
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 355968
+
+
+Query= rc_qb part of the other sequence
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+FFF00094.1 an accession of another sequence                           555     3e-162
+
+
+>FFF00094.1 an accession of another sequence
+Length=600
+
+ Score = 555 bits (300),  Expect = 3e-162
+ Identities = 300/300 (100%), Gaps = 0/300 (0%)
+ Strand=Plus/Minus
+
+Query  1    ATACCAATGATTACGCTGATCATATTTCATCAGCCAAGCTTCAGCACGAATTTTAAACTG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  300  ATACCAATGATTACGCTGATCATATTTCATCAGCCAAGCTTCAGCACGAATTTTAAACTG  241
+
+Query  61   ACGACCAATATGAATAGCAGCCAGATTCAGAGCACGCCAATTCATATTTTTAGCTTCAAT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  240  ACGACCAATATGAATAGCAGCCAGATTCAGAGCACGCCAATTCATATTTTTAGCTTCAAT  181
+
+Query  121  AGAATAATCAAAATGCTGATAACGTTCGGTATACTGACGATCGGTaaaaaaaTAAAAGGT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  180  AGAATAATCAAAATGCTGATAACGTTCGGTATACTGACGATCGGTAAAAAAATAAAAGGT  121
+
+Query  181  ACGACAGGTCTGATAACAAATAATGGTGGTATCAGCATACTGACCCAGAATAACACCCAT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  120  ACGACAGGTCTGATAACAAATAATGGTGGTATCAGCATACTGACCCAGAATAACACCCAT  61
+
+Query  241  ACCCAGATCCGGATGAAAATCCAGAACATCATGAATCAGATAAAAACAACGCGGCCACAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  60   ACCCAGATCCGGATGAAAATCCAGAACATCATGAATCAGATAAAAACAACGCGGCCACAT  1
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 355968
+
+
+  Database: ntagx_t5 (parsed Seq-ids, taxid 99990)
+    Posted date:  Nov 27, 2026  12:53 PM
+  Number of letters in database: 1,260
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

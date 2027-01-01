@@ -1,30 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { sha256Hex, UnavailableError } from 'losat';
+import { UnavailableError } from 'losat';
 import type { StartResult } from 'losat/ports';
 import { ArgvAnswers } from '../../src/application/argv-answer';
 import type { EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
-import { SearchDraft } from '../../src/application/draft';
 import { MaskingDraft } from '../../src/application/masking-draft';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { NodeInflater } from './support/node-inflater';
+import { testData, testDraft } from './support/services';
 import { until } from './support/wait';
-
-function makeData() {
-  let token = 0;
-  return new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `t-${++token}`,
-  });
-}
 
 function makeRecordingEngine() {
   const fake = new FakeEngine();
@@ -47,18 +29,8 @@ function makeRecordingEngine() {
 describe('ArgvAnswers', () => {
   it('asks the engine start once per argv for the search draft and a tool draft that share it', async () => {
     const { engine, asked, answers } = makeRecordingEngine();
-    const data = makeData();
-    const search = new SearchDraft({
-      engine,
-      answers,
-      data,
-      enqueueAll: async (requests): Promise<EnqueueAllResult> => ({ ok: true, runIds: requests.map((_, i) => `s${i}`) }),
-      runInput: (revisionIds) => data.buildRunInput(revisionIds),
-      digest: sha256Hex,
-      fetcher: new FakeAccessionFetcher(),
-      now: () => 0,
-      debounceMs: 0,
-    });
+    const data = testData();
+    const search = testDraft({ engine, answers, data });
     const queued: ToolRequest[] = [];
     const masking = new MaskingDraft({
       engine,
@@ -98,7 +70,7 @@ describe('ArgvAnswers', () => {
     const masking = new MaskingDraft({
       engine: setup.engine,
       answers: setup.answers,
-      data: makeData(),
+      data: testData(),
       enqueueToolAll: async (requests): Promise<EnqueueAllResult> => ({ ok: true, runIds: requests.map((_, i) => `t${i}`) }),
       debounceMs: 0,
     });

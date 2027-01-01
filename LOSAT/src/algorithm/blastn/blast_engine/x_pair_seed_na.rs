@@ -54,7 +54,7 @@ use super::{
 use crate::algorithm::blastn::extension::UngappedData;
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup};
 use crate::algorithm::blastn::x_ungap_count::{
-    extend_counted_seed, Flanks, SeedBound, SeedFate, SeedThresholds,
+    extend_counted_seed, with_exact_score, Flanks, SeedBound, SeedFate, SeedThresholds,
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -158,7 +158,7 @@ impl NaInputs<'_> {
     fn extend_seed(&self, q_off: usize, s_off: usize, context_idx: usize) -> UngappedData {
         let x_dropoff = self.x_dropoff_scores[context_idx];
         if self.exact_ungapped {
-            extend_counted_seed(
+            let hit = extend_counted_seed(
                 self.encoded_query_concat_blastna,
                 self.search_seq_packed,
                 q_off,
@@ -167,7 +167,14 @@ impl NaInputs<'_> {
                 x_dropoff,
                 self.score_matrix,
                 self.seed_bound,
-            )
+            );
+            with_exact_score(hit, move || {
+                (
+                    self.encoded_query_concat_blastna,
+                    self.search_seq_packed,
+                    self.score_matrix,
+                )
+            })
         } else {
             extend_hit_ungapped_approx_ncbi(
                 self.encoded_query_concat_blastna,

@@ -73,7 +73,7 @@ macro_rules! xdrop_rows {
     ) => {{
         let mut cells: u64 = 0;
 
-        let mut $base: i64 = 0;
+        let mut $base: i32 = 0;
         let mut $best_rel: i32 = 0;
         let mut a_off = 0usize;
         let mut b_off = 0usize;
@@ -189,7 +189,7 @@ macro_rules! xdrop_rows {
             }
         }
 
-        let best = crate::core::score_limit::alignment_score($base + i64::from($best_rel));
+        let best = crate::core::score_limit::add_scores($base, $best_rel);
         finish::<$tb, $nib>($sc, a_off, b_off, best, fence_hit, cells)
     }};
 }

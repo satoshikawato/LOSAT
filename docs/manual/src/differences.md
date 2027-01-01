@@ -100,7 +100,7 @@ In rare settings on alignments of more than about 32,768 matched bases (gap cost
 
 ### Alignment scores past 2^31 in `blastn`
 
-NCBI BLAST+ holds an alignment's score in 32 bits. With default gap costs, `megablast` loses an alignment whose score is `2^30` (`1073741824`) or more without a message, and every `blastn` task loses one of `2^31` or more, or writes it with a much smaller score or cut short. With `-reward 21844 -penalty -32766` that begins at 49,156 matched bases; with `-reward 2` it would take more than 536 million matched bases in one alignment. LOSAT writes the alignment with its score up to `2147483646`, and from `2147483647` on it stops with `The score of an alignment is 2147483647 or more, which is too large` (exit status 3): use a smaller `-reward`, with `-penalty` and gap costs in proportion.
+NCBI BLAST+ holds an alignment's score in 32 bits. With default gap costs, or with gap costs and an odd `-reward`, `megablast` can lose an alignment whose score is `2^30` (`1073741824`) or more, or cut it short, without a message; every `blastn` task can do so from `2^31`, or write a much smaller score. With `-reward 21844 -penalty -32766` that begins at 49,156 matched bases. Rewards of 1 to 5 do not reach it below 200 million bases in one alignment. LOSAT writes the alignment with its score up to `2147483646`, and from `2147483647` on it stops with `The score of an alignment is 2147483647 or more, which is too large` (exit status 3): use a smaller `-reward`, with `-penalty` and gap costs in proportion.
 
 ### `gb`, `emb` and `dbj` ids
 

@@ -1,4 +1,4 @@
-use super::{alignment_score, past_limit};
+use super::{add_scores, alignment_score, past_limit};
 
 #[test]
 fn a_score_past_int4_is_the_mark_and_every_other_is_kept() {
@@ -10,5 +10,22 @@ fn a_score_past_int4_is_the_mark_and_every_other_is_kept() {
     // 2^32 + 5 wraps to 5.
     for exact in [limit, limit + 1, (1 << 32) + 5, i64::MAX] {
         assert!(past_limit(alignment_score(exact)));
+    }
+}
+
+#[test]
+fn a_sum_of_two_parts_past_int4_is_the_mark() {
+    for (a, b) in [(0, 0), (5, 7), (i32::MAX - 1, 0), (1 << 30, (1 << 30) - 2)] {
+        assert_eq!(add_scores(a, b), a + b);
+        assert!(!past_limit(add_scores(a, b)));
+    }
+    for (a, b) in [
+        (1 << 30, (1 << 30) - 1),
+        (1 << 30, 1 << 30),
+        (i32::MAX, 0),
+        (i32::MAX, i32::MAX),
+    ] {
+        assert!(past_limit(add_scores(a, b)));
+        assert!(past_limit(add_scores(b, a)));
     }
 }

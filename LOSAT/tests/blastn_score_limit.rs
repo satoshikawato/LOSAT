@@ -4,16 +4,14 @@
 //! One letter less gives the hit, which NCBI's megablast loses from a score of 2^30 on.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-mod run_local_support;
-mod temp_support;
-
+use crate::support::run_local::Files;
+use crate::support::{self, unique_dir};
 use losat::api::Program;
-use run_local_support::Files;
 
 fn losat(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_losat"))
+    support::losat()
         .current_dir(dir)
         .args(args)
         .output()
@@ -64,6 +62,7 @@ const OTHERS: &[&str] = &[
     "-task megablast -gapopen 98298 -gapextend 65532",
     "-task megablast -no_greedy -gapopen 98298 -gapextend 65532",
     "-task blastn -ungapped",
+    "-task blastn -ungapped -word_size 7",
 ];
 
 /// The search of `name` against itself.
@@ -80,7 +79,7 @@ fn search(dir: &Path, name: &str, how: &str, subject: &str, scores: (usize, i32)
 
 #[test]
 fn a_score_past_the_limit_ends_the_search_with_an_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit");
+    let dir = unique_dir("blastn_score_limit");
     // The last length whose score fits, the first whose score does not, and one past 2^32.
     for (hows, scores, lengths) in [
         (GREEDY_ZERO, (16_383, -32_766), [131_080, 131_081, 262_200]),
@@ -113,6 +112,31 @@ fn a_score_past_the_limit_ends_the_search_with_an_error() {
     }
 }
 
+/// An X-drop past `Int4` lets the walk of q3 pass the two sentinels before it, whose sum wraps to
+/// 2^31 - 1, the mark of a score past the limit: a short hit, which the search scores again.
+#[test]
+fn a_short_hit_whose_score_wraps_to_the_limit_is_no_error() {
+    let dir = unique_dir("blastn_score_limit_wrap");
+    let queries = [
+        ("q1", &b"GGATCACAGTCTACACTGCT"[..]),
+        ("q2", b"GTTCCGTGTCTATACGAGG"),
+        ("q3", b"GAGTCCGAGGAGAGGGTGCTTCAG"),
+    ];
+    let subject = b"GGATCACAGTCTACACTGCTCCACTCCAACCCCGGCCCCTAGAGTCCGAGGAGAGGGTGCTTCAG";
+    write_fasta(&dir.path().join("q.fa"), &queries);
+    write_fasta(&dir.path().join("s.fa"), &[("s", subject)]);
+    let line = "blastn -task blastn-short -ungapped -xdrop_ungap 1e10 -strand plus -dust no \
+                -query q.fa -subject s.fa";
+    let mut args: Vec<&str> = line.split_whitespace().collect();
+    args.extend(["-outfmt", "6 qseqid qstart qend sstart send score"]);
+    let output = losat(dir.path(), &args);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "q1\t1\t20\t1\t20\t20\nq3\t1\t24\t42\t65\t24\n"
+    );
+}
+
 /// The scoring of `OTHERS`, for a search whose query is not its subject.
 const SCORING: &str =
     "-reward 32766 -penalty -32766 -gapopen 98298 -gapextend 65532 -evalue 1e-20 \
@@ -122,7 +146,7 @@ const SCORING: &str =
 /// extension between them, the final one (100 bits) does not, so only the traceback passes the limit.
 #[test]
 fn a_score_that_only_the_traceback_takes_past_the_limit_is_an_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit_traceback");
+    let dir = unique_dir("blastn_score_limit_traceback");
     let query = sequence(80_000);
     let mut subject = query.clone();
     for letter in &mut subject[40_000..40_030] {
@@ -145,10 +169,54 @@ fn a_score_that_only_the_traceback_takes_past_the_limit_is_an_error() {
     assert_eq!(output.stdout.iter().filter(|&&b| b == b'\n').count(), 2);
 }
 
+/// The outfmt 0 output and the messages of a search that ends with the error.
+fn error_output(dir: &Path, query: &str, subject: &str, threads: usize, chunk: &str) -> Output {
+    let line = format!(
+        "blastn -task megablast -query {query}.fa -subject {subject}.fa {SCORING} \
+         -num_threads {threads}"
+    );
+    let output = support::losat()
+        .current_dir(dir)
+        .env("CHUNK_SIZE", chunk)
+        .args(line.split_whitespace())
+        .output()
+        .expect("losat runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(3), "{threads}: {stderr}");
+    assert!(stderr.contains(ERROR), "{threads}: {stderr}");
+    output
+}
+
+/// 60,000 letters of the alignment lie in the subject's first chunk (5,000,000 letters) and 50,100
+/// in its second, so that the score passes the limit only where the lists of the chunks merge.
+#[test]
+fn a_score_that_two_subject_chunks_take_past_the_limit_is_the_error() {
+    let dir = unique_dir("blastn_score_limit_subject_chunks");
+    let subject = sequence(5_050_000);
+    write_fasta(&dir.path().join("s.fa"), &[("s", &subject)]);
+    write_fasta(&dir.path().join("q.fa"), &[("q", &subject[4_940_000..])]);
+    for threads in [1, 4] {
+        error_output(dir.path(), "q", "s", threads, "");
+    }
+}
+
+/// The same for two chunks of the query, 55,050 letters each (a query is cut where it holds
+/// `CHUNK_SIZE` less the overlap of 100 twice): what the search without them writes.
+#[test]
+fn a_score_that_two_query_chunks_take_past_the_limit_is_the_error() {
+    let dir = unique_dir("blastn_score_limit_query_chunks");
+    write_fasta(&dir.path().join("q.fa"), &[("q", &sequence(110_000))]);
+    for threads in [1, 4] {
+        let split = error_output(dir.path(), "q", "q", threads, "50000");
+        let whole = error_output(dir.path(), "q", "q", threads, "");
+        assert_eq!((split.stdout, split.stderr), (whole.stdout, whole.stderr));
+    }
+}
+
 /// The library gives the error too, and the thread pool runs the next search.
 #[test]
 fn the_library_returns_the_error() {
-    let dir = temp_support::unique_dir("blastn_score_limit_library");
+    let dir = unique_dir("blastn_score_limit_library");
     let options: Vec<&str> = SCORING.split_whitespace().collect();
     let run = |letters: usize| {
         let path = dir.path().join(format!("{letters}.fa"));

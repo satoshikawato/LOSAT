@@ -7,47 +7,23 @@
 //! depend on it, and with `LOSAT_X_STATS` the `[X_STATS] DPNTSO calls= declined=` line shows that
 //! the kernel ran (the unit tests compare single extensions with the scalar port).
 
-use std::path::Path;
-use std::process::Command;
-
-mod temp_support;
-use temp_support::worker_log_if_unset;
+use crate::support::{fasta, losat, LosatCommand};
 
 const OFF: (&str, &str) = ("LOSAT_X_DPNTSO", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 const LINE: &str = "[X_STATS] DPNTSO calls=";
 
-/// One search of two related viruses with `variables` as its only `LOSAT_*` variables, except the
-/// worker log a build with the worker probe needs. Returns the report and the standard error.
+/// One search of two related viruses with `variables`. Returns the report and the standard error.
 fn blastn(options: &[&str], variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let fasta = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    let _log = worker_log_if_unset(&mut command, "blastn_dp_ntso_worker");
-    let output = command
+    let run = losat()
         .arg("blastn")
         .args(options)
-        .arg("-query")
-        .arg(fasta.join("LvMJNV.fasta"))
-        .arg("-subject")
-        .arg(fasta.join("MeenMJNV.fasta"))
+        .query(fasta("LvMJNV.fasta"))
+        .subject(fasta("MeenMJNV.fasta"))
         .args(["-outfmt", "6"])
-        .envs(variables.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(
-        output.status.success(),
-        "{options:?} {variables:?}: {stderr}"
-    );
-    (output.stdout, stderr)
+        .vars(variables)
+        .ok();
+    (run.stdout, run.stderr)
 }
 
 /// The calls the kernel ran, from the `[X_STATS] DPNTSO` line; `None` without it.

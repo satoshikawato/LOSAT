@@ -56,8 +56,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::dbfiles::{names_with, undated_log};
+use crate::support::temp::empty_home;
+use crate::support::{self, fixture};
 
 /// The log on the standard output, the time and the seconds masked.
 const STDOUT: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 2 sequences in <S> seconds.\n\n\n";
@@ -80,53 +81,9 @@ impl Drop for TempDir {
     }
 }
 
-/// `text` with the time of the log head and the seconds of "Adding sequences" masked.
-fn masked(text: &str) -> String {
-    let mut out = String::new();
-    for line in text.split_inclusive('\n') {
-        if line.starts_with("Building a new DB, current time: ") {
-            out.push_str("Building a new DB, current time: <T>\n");
-        } else if let (Some(at), Some(end)) = (line.find(" sequences in "), line.rfind(" seconds."))
-        {
-            out.push_str(&line[..at + " sequences in ".len()]);
-            out.push_str("<S>");
-            out.push_str(&line[end..]);
-        } else {
-            out.push_str(line);
-        }
-    }
-    out
-}
-
-/// The names of the files of `dir` that start with `db.`, in order.
-fn db_files(dir: &Path) -> Vec<String> {
-    let mut files: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("db."))
-        .collect();
-    files.sort();
-    files
-}
-
-/// A command of `losat` without LOSAT's variables, `BLASTDB`, `NCBI`, the `NCBI_DONT_USE` and the
-/// `NCBI_CONFIG` variables, its home `home`.
+/// `losat` with its home `home`.
 fn losat(home: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_CONFIG") {
-            command.env_remove(name);
-        }
-    }
-    for name in [
-        "BLASTDB",
-        "NCBI",
-        "NCBI_DONT_USE_NCBIRC",
-        "NCBI_DONT_USE_LOCAL_CONFIG",
-    ] {
-        command.env_remove(name);
-    }
+    let mut command = support::losat();
     empty_home(&mut command, home);
     command
 }
@@ -204,7 +161,7 @@ fn run_in_long_cwd_with(
     std::fs::rename(&deep, &short).unwrap();
     (
         output.status.code(),
-        masked(&String::from_utf8_lossy(&output.stdout)),
+        undated_log(&String::from_utf8_lossy(&output.stdout)),
         String::from_utf8_lossy(&output.stderr).into_owned(),
         short,
     )
@@ -225,7 +182,7 @@ fn a_working_directory_ncbi_does_not_read_leaves_the_name_relative() {
         (Some(2), STDOUT.to_string(), STDERR.to_string())
     );
     assert_eq!(
-        db_files(&run),
+        names_with(&run, "db."),
         ["db.pdb", "db.phr", "db.pin", "db.pot", "db.psq", "db.ptf", "db.pto"]
     );
     let index = std::fs::read(run.join("db.pin")).unwrap();
@@ -268,7 +225,7 @@ fn a_name_from_the_root_is_not_found_in_a_search_path_without_a_directory() {
         )
     );
     assert_eq!(
-        db_files(&folder),
+        names_with(&folder, "db."),
         ["db.pdb", "db.phr", "db.pin", "db.pot", "db.psq", "db.ptf", "db.pto"]
     );
 }
@@ -303,7 +260,7 @@ fn a_name_from_the_root_is_found_in_the_folder_of_blastdb() {
         )
     );
     assert_eq!(
-        db_files(&folder),
+        names_with(&folder, "db."),
         ["db.pdb", "db.phr", "db.pin", "db.pjs", "db.pot", "db.psq", "db.ptf", "db.pto"]
     );
 }
@@ -327,7 +284,10 @@ fn a_relative_name_removes_the_database_blastdb_finds() {
         .output()
         .expect("run losat makeblastdb");
     assert_eq!(old.status.code(), Some(0), "{old:?}");
-    assert_eq!(db_files(&blastdb), ["db.phr", "db.pin", "db.pjs", "db.psq"]);
+    assert_eq!(
+        names_with(&blastdb, "db."),
+        ["db.phr", "db.pin", "db.pjs", "db.psq"]
+    );
     let (status, stdout, stderr, run) = run_in_long_cwd(
         &base.0,
         "makeblastdb",
@@ -353,8 +313,8 @@ fn a_relative_name_removes_the_database_blastdb_finds() {
         (status, stdout, stderr),
         (Some(2), STDOUT_DELETED.to_string(), message)
     );
-    assert_eq!(db_files(&run), ["db.phr", "db.pin", "db.psq"]);
-    assert_eq!(db_files(&blastdb), Vec::<String>::new());
+    assert_eq!(names_with(&run, "db."), ["db.phr", "db.pin", "db.psq"]);
+    assert_eq!(names_with(&blastdb, "db."), Vec::<String>::new());
 }
 
 /// The files of the version 4 profile database `db` that makeprofiledb 2.17.0 builds of the
@@ -390,11 +350,7 @@ fn makeprofiledb_removes_a_rooted_name_along_blastdb_and_keeps_a_relative_one() 
     let smp = base.0.join("smp");
     std::fs::create_dir(&smp).unwrap();
     let profile = smp.join("pc.smp");
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp"),
-        &profile,
-    )
-    .unwrap();
+    std::fs::copy(fixture("makeprofiledb/in/pc.smp"), &profile).unwrap();
     let list = format!("{}\n", profile.to_str().unwrap());
     std::fs::write(smp.join("l0.lst"), &list).unwrap();
     let inputs: &[(&str, &[u8])] = &[("l.lst", list.as_bytes())];
@@ -410,7 +366,7 @@ fn makeprofiledb_removes_a_rooted_name_along_blastdb_and_keeps_a_relative_one() 
             .output()
             .expect("run losat makeprofiledb");
         assert_eq!(old.status.code(), Some(0), "{old:?}");
-        assert_eq!(db_files(folder), PROFILE_V4);
+        assert_eq!(names_with(folder, "db."), PROFILE_V4);
     };
     let deleted = "Deleted existing BLAST database with identical name.\n";
     // Each run has a folder of its own below `base` (`run_in_long_cwd` makes `run` in it).
@@ -437,7 +393,7 @@ fn makeprofiledb_removes_a_rooted_name_along_blastdb_and_keeps_a_relative_one() 
         (status, stdout, stderr),
         (Some(0), deleted.to_string(), String::new())
     );
-    assert_eq!(db_files(&folder), PROFILE_V5);
+    assert_eq!(names_with(&folder, "db."), PROFILE_V5);
 
     // L2v4: a name from the root, no `BLASTDB`.
     let folder = base.0.join("abs2");
@@ -456,12 +412,12 @@ fn makeprofiledb_removes_a_rooted_name_along_blastdb_and_keeps_a_relative_one() 
     );
     let mut left: Vec<&str> = PROFILE_V5.into_iter().chain(["db.psd", "db.psi"]).collect();
     left.sort_unstable();
-    assert_eq!(db_files(&folder), left);
+    assert_eq!(names_with(&folder, "db."), left);
 
     // L3v4: a relative name, `BLASTDB` naming the folder of the old database.
     let blastdb = base.0.join("b3");
     old_db(&blastdb);
-    let before: Vec<(String, Vec<u8>)> = db_files(&blastdb)
+    let before: Vec<(String, Vec<u8>)> = names_with(&blastdb, "db.")
         .into_iter()
         .map(|file| {
             let bytes = std::fs::read(blastdb.join(&file)).unwrap();
@@ -485,8 +441,8 @@ fn makeprofiledb_removes_a_rooted_name_along_blastdb_and_keeps_a_relative_one() 
             "{file} of the folder of BLASTDB changed"
         );
     }
-    assert_eq!(db_files(&blastdb), PROFILE_V4);
-    assert_eq!(db_files(&run), PROFILE_V5);
+    assert_eq!(names_with(&blastdb, "db."), PROFILE_V4);
+    assert_eq!(names_with(&run, "db."), PROFILE_V5);
 }
 
 /// The files that makeprofiledb 2.17.0 leaves in its working directory when the alias file of its
@@ -534,7 +490,7 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
     let base = temp_base("long-cwd-profile-vols");
     let smp = base.0.join("smp");
     std::fs::create_dir(&smp).unwrap();
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
+    let fixtures = fixture("makeprofiledb/in");
     for name in ["pc.smp", "c1.smp", "c2.smp"] {
         std::fs::copy(fixtures.join(name), smp.join(name)).unwrap();
     }
@@ -562,7 +518,7 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
             .output()
             .expect("run losat makeprofiledb");
         assert_eq!(old.status.code(), Some(0), "{old:?}");
-        db_files(folder)
+        names_with(folder, "db.")
             .into_iter()
             .map(|file| {
                 let bytes = std::fs::read(folder.join(&file)).unwrap();
@@ -572,7 +528,7 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
     };
     let unchanged = |folder: &Path, before: &[(String, Vec<u8>)], case: &str| {
         let names: Vec<&str> = before.iter().map(|(file, _)| file.as_str()).collect();
-        assert_eq!(db_files(folder), names, "{case}");
+        assert_eq!(names_with(folder, "db."), names, "{case}");
         for (file, bytes) in before {
             assert!(
                 std::fs::read(folder.join(file)).unwrap() == *bytes,
@@ -591,7 +547,7 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
     for (case, version, files) in [("ma5", "5", &PROFILE_V5[..]), ("ma4", "4", &PROFILE_V4[..])] {
         let blastdb = base.0.join(format!("b-{case}"));
         let before = old_db(&blastdb, version);
-        assert_eq!(db_files(&blastdb), files, "{case}");
+        assert_eq!(names_with(&blastdb, "db."), files, "{case}");
         let (status, stdout, stderr, run) = run_in_long_cwd(
             &run_base(case),
             "makeprofiledb",
@@ -600,7 +556,7 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
             Some(&blastdb),
         );
         assert_eq!((status, stdout, stderr), failed, "{case}");
-        assert_eq!(db_files(&run), TWO_VOLUMES_FAILED, "{case}");
+        assert_eq!(names_with(&run, "db."), TWO_VOLUMES_FAILED, "{case}");
         unchanged(&blastdb, before.as_slice(), case);
     }
 
@@ -615,8 +571,8 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
         Some(&blastdb),
     );
     assert_eq!((status, stdout, stderr), failed);
-    assert_eq!(db_files(&run), TWO_VOLUMES_FAILED);
-    assert_eq!(db_files(&blastdb), Vec::<String>::new());
+    assert_eq!(names_with(&run, "db."), TWO_VOLUMES_FAILED);
+    assert_eq!(names_with(&blastdb, "db."), Vec::<String>::new());
 
     // SA4-v2, SB-v2: a short working directory, `BLASTDB` naming a folder with the old version 4
     // database and an empty one.
@@ -662,7 +618,7 @@ fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
             ),
             "{case}"
         );
-        assert_eq!(db_files(&run), made, "{case}");
+        assert_eq!(names_with(&run, "db."), made, "{case}");
         let alias = std::fs::read_to_string(run.join("db.pal")).unwrap();
         assert_eq!(
             alias.find("TITLE ").map(|at| &alias[at..]),
@@ -726,7 +682,7 @@ fn makeprofiledb_in_a_long_cwd_removes_the_database_that_blastdb_dot_finds() {
             "{case}"
         );
         // NCBI leaves `db.00.psd`, `db.00.psi`, `db.01.psd` and `db.01.psi` after B4-f4.
-        assert_eq!(db_files(&run), TWO_VOLUMES_FAILED, "{case}");
+        assert_eq!(names_with(&run, "db."), TWO_VOLUMES_FAILED, "{case}");
     }
 }
 
@@ -736,7 +692,7 @@ fn makeprofiledb_in_a_long_cwd_removes_the_database_that_blastdb_dot_finds() {
 fn two_profiles(base: &Path) -> String {
     let smp = base.join("smp");
     std::fs::create_dir(&smp).unwrap();
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
+    let fixtures = fixture("makeprofiledb/in");
     for name in ["c1.smp", "c2.smp"] {
         std::fs::copy(fixtures.join(name), smp.join(name)).unwrap();
     }
@@ -783,7 +739,7 @@ fn old_database(
         .output()
         .expect("run losat");
     assert_eq!(built.status.code(), Some(0), "{case}: {built:?}");
-    assert_eq!(db_files(&old), names, "{case}");
+    assert_eq!(names_with(&old, "db."), names, "{case}");
     names
         .iter()
         .map(|file| (file.clone(), std::fs::read(old.join(file)).unwrap()))
@@ -920,7 +876,7 @@ fn makeprofiledb_in_a_long_cwd_rebuilds_as_one_volume_the_database_that_blastdb_
         );
         // NCBI also leaves `db.01.phr`, `db.01.pin` and `db.01.psq` (and the `.psd` and `.psi`
         // files of version 4).
-        assert_eq!(db_files(&run), new_names, "{case}");
+        assert_eq!(names_with(&run, "db."), new_names, "{case}");
         let text = info(&dir, &run, "prot", case);
         assert!(
             text.starts_with("Database: l.lst\n\t2 sequences; 40 total residues\n"),
@@ -1004,7 +960,7 @@ fn makeblastdb_in_a_long_cwd_rebuilds_as_one_volume_the_database_that_blastdb_do
             "{case}"
         );
         // NCBI also leaves `db.01.phr`, `db.01.pin` and `db.01.psq`.
-        assert_eq!(db_files(&run), new_names, "{case}");
+        assert_eq!(names_with(&run, "db."), new_names, "{case}");
         // NCBI leaves the old metadata file, whose description is the old title.
         let metadata = std::fs::read_to_string(run.join("db.pjs")).unwrap();
         assert!(
@@ -1102,7 +1058,7 @@ fn makeblastdb_in_a_long_cwd_with_blastdb_dot_ends_with_its_metadata() {
             "{case}"
         );
         // NCBI writes no metadata file.
-        assert_eq!(db_files(&run), names, "{case}");
+        assert_eq!(names_with(&run, "db."), names, "{case}");
         let metadata = std::fs::read_to_string(run.join(metadata_file)).unwrap();
         assert!(
             metadata.contains("\"description\": \"in.fa\",") && metadata.contains(version),
@@ -1138,7 +1094,7 @@ fn assert_rebuilt(
         (Some(0), STDOUT_DELETED.to_string(), String::new()),
         "{case}"
     );
-    assert_eq!(db_files(&run), names, "{case}");
+    assert_eq!(names_with(&run, "db."), names, "{case}");
     let metadata = std::fs::read_to_string(run.join("db.pjs")).unwrap();
     assert!(
         metadata.contains("\"description\": \"in.fa\",")
@@ -1282,7 +1238,7 @@ fn a_blastdb_dot_of_the_registry_file_removes_the_databases_that_blastdb_dot_doe
         "{case}"
     );
     // NCBI leaves `db.00.psd`, `db.00.psi`, `db.01.psd` and `db.01.psi`.
-    assert_eq!(db_files(&run), TWO_VOLUMES_FAILED, "{case}");
+    assert_eq!(names_with(&run, "db."), TWO_VOLUMES_FAILED, "{case}");
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-25 19:47 JST 「推奨通り」: Q-DELDB-LONGCFG=A)
@@ -1323,7 +1279,7 @@ fn a_blastdb_dot_of_the_registry_ends_a_fresh_build_with_its_metadata() {
             (Some(0), STDOUT.to_string(), String::new()),
             "{case}"
         );
-        assert_eq!(db_files(&run), PROTEIN_V5, "{case}");
+        assert_eq!(names_with(&run, "db."), PROTEIN_V5, "{case}");
     }
 }
 
@@ -1477,8 +1433,8 @@ fn makeblastdb_in_a_long_cwd_does_not_describe_the_database_of_another_folder() 
         );
         let mut new_names = names;
         new_names.retain(|name| name != "db.pjs");
-        assert_eq!(db_files(&run), new_names, "{case}");
-        assert_eq!(db_files(&first), first_left, "{case}");
+        assert_eq!(names_with(&run, "db."), new_names, "{case}");
+        assert_eq!(names_with(&first, "db."), first_left, "{case}");
         assert!(
             still_there(&second, &second_files) == second_files,
             "{case}"
@@ -1590,7 +1546,7 @@ fn makeprofiledb_in_a_folder_with_a_colon_rebuilds_its_own_database() {
             ),
             "{case}"
         );
-        assert_eq!(&db_files(&cwd), new_names, "{case}");
+        assert_eq!(&names_with(&cwd, "db."), new_names, "{case}");
         let mut left = other_files.clone();
         left.retain(|(file, _)| !spelled || file != "db.pal");
         assert!(still_there(&other, &other_files) == left, "{case}");
@@ -1652,7 +1608,7 @@ fn makeblastdb_of_a_rooted_name_in_a_long_cwd_takes_the_volumes_there_first() {
             (Some(2), stdout, message.to_string()),
             "{case}"
         );
-        assert_eq!(db_files(&x), names, "{case}");
+        assert_eq!(names_with(&x, "db."), names, "{case}");
         assert!(still_there(&run, &volumes) == volumes, "{case}");
         // The old metadata file stays as it was.
         if case == "old2" {
@@ -1806,7 +1762,7 @@ fn an_old_database_of_every_kind_that_blastdb_dot_finds_is_removed_whole() {
             "{case}"
         );
         // NCBI also leaves the old index files named above.
-        assert_eq!(db_files(&run), new_names, "{case}");
+        assert_eq!(names_with(&run, "db."), new_names, "{case}");
         let text = info(&dir, &run, dbtype, case);
         let head = format!("Database: {}\n\t2 sequences; {totals}\n", input.0);
         assert!(text.starts_with(&head), "{case}: {text:?}");
@@ -1856,7 +1812,7 @@ fn an_old_database_of_one_volume_that_blastdb_dot_finds_is_removed_for_two_volum
     );
     // NCBI also leaves `db.phr`, `db.pin` and `db.psq`.
     assert_eq!(
-        db_files(&run),
+        names_with(&run, "db."),
         two_volumes(&["db.phr", "db.pin", "db.psq"], &PROTEIN_V5_TOP)
     );
     let metadata = std::fs::read_to_string(run.join("db.pjs")).unwrap();
@@ -1897,7 +1853,7 @@ fn an_old_database_of_one_volume_that_blastdb_dot_finds_is_removed_for_two_volum
         )
     );
     // NCBI also leaves `db.phr`, `db.pin` and `db.psq`.
-    assert_eq!(db_files(&run), TWO_VOLUMES_FAILED);
+    assert_eq!(names_with(&run, "db."), TWO_VOLUMES_FAILED);
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-29 01:58 JST 「推奨通り」: Q-DELDB-LONG4=A)
@@ -1969,7 +1925,7 @@ fn a_blastdb_dot_of_the_registry_file_after_a_folder_with_the_database() {
             "{case}: {metadata}"
         );
         if status == 0 {
-            assert_eq!(db_files(&run), PROTEIN_V5, "{case}");
+            assert_eq!(names_with(&run, "db."), PROTEIN_V5, "{case}");
         }
         // The other folder's files, the same in both programs.
         let left: Vec<String> = match (old, other) {
@@ -1983,6 +1939,6 @@ fn a_blastdb_dot_of_the_registry_file_after_a_folder_with_the_database() {
                 .map(String::from)
                 .to_vec(),
         };
-        assert_eq!(db_files(&folder), left, "{case}");
+        assert_eq!(names_with(&folder, "db."), left, "{case}");
     }
 }

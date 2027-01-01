@@ -1,27 +1,22 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// Every byte the reader can give a nucleotide record: IUPAC letters and `-`, both cases.
 const LETTERS: &[u8] = b"ACGTMRSVWYHKDBN-acgtmrsvwyhkdbn";
 
 fn random_letters(length: usize, seed: u64, ambiguous_share: u64) -> Vec<u8> {
-    let mut state = seed
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    let mut next = || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        state >> 33
-    };
+    let mut random = Random::lcg(seed);
+    // the first number of the seed is left out
+    random.next();
     let mut out = Vec::with_capacity(length);
     while out.len() < length {
-        let letter = if next() % 100 < ambiguous_share {
-            LETTERS[(next() % LETTERS.len() as u64) as usize]
+        let letter = if random.below(100) < ambiguous_share {
+            random.pick(LETTERS)
         } else {
-            b"ACGTacgt"[(next() % 8) as usize]
+            random.pick(b"ACGTacgt")
         };
         // runs of one letter, so that the runs and intervals are longer than one base
-        let repeat = 1 + (next() % 5) as usize;
+        let repeat = 1 + random.below(5_usize);
         for _ in 0..repeat.min(length - out.len()) {
             out.push(letter);
         }
@@ -31,15 +26,7 @@ fn random_letters(length: usize, seed: u64, ambiguous_share: u64) -> Vec<u8> {
 
 /// `length` upper-case bases A, C, G, T.
 fn random_bases(length: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed;
-    (0..length)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            b"ACGT"[(state >> 33) as usize % 4]
-        })
-        .collect()
+    Random::lcg(seed).picks(b"ACGT", length)
 }
 
 fn cases() -> Vec<Vec<u8>> {
@@ -550,13 +537,8 @@ fn the_loader_store_reads_each_slice_as_its_own_rebuild() {
 /// (no run is left).
 #[test]
 fn a_view_of_stored_bytes_reads_as_their_store() {
-    let mut state = 5u64;
-    let mut next = |below: u64| {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) % below
-    };
+    let mut random = Random::lcg(5);
+    let mut next = |below: u64| random.below(below);
     let mut left_none = 0;
     for case in 0..600 {
         let length = 1 + next(300) as usize;

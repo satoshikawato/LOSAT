@@ -93,8 +93,8 @@ the 20 cases of the gbdraw P1-P2 profile, the six that use a non-default subject
 - Gate A: the six cases are classified `HSP_SET_DIFF` in
   `LOSAT/tests/platform_native_v010_canonical.tsv` (lines 39-43, 47) and
   `LOSAT/tests/platform_native_v011_canonical.tsv` (lines 42-46 and 50), and
-  `LOSAT/tests/certify_platform_native_v010.py:2323-2335` fails the certification if the
-  number of `approved_db_gencode_deviation` TBLASTX rows is not 6 or `d06` changes class.
+  `validate_native_authority_catalog` in `LOSAT/tests/certify_platform_native_v010.py` fails the
+  certification if the number of `approved_db_gencode_deviation` TBLASTX rows is not 6 or `d06` changes class.
   The class is declared, never promoted to exact parity.
 - Outfmt 0: rows `tblastx.code4.0` and `tblastx.code4.7` of `LOSAT/tests/outfmt0_manifest.tsv`
   (lines 88 and 89) carry the same contract; LOSAT must equal the NCBI `-db` output outside

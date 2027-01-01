@@ -2418,3 +2418,42 @@ fn serial_verify_data_variables_are_ignored() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `CDirEntry::GetName`: the part after the last of the platform's separators.
+#[test]
+fn a_name_is_the_part_after_the_last_separator() {
+    for (path, unix, windows) in [
+        ("in/pmv.00", "pmv.00", "pmv.00"),
+        ("pmv.00", "pmv.00", "pmv.00"),
+        ("a/b/", "", ""),
+        ("", "", ""),
+        (r"in\pmv.00", r"in\pmv.00", "pmv.00"),
+        ("C:pmv.00", "C:pmv.00", "pmv.00"),
+    ] {
+        assert_eq!(PathRules::Unix.name(path.as_bytes()), unix.as_bytes());
+        assert_eq!(PathRules::Windows.name(path.as_bytes()), windows.as_bytes());
+    }
+}
+
+/// Past the depth limit of the links NCBI follows no more of them: its path keeps the link it
+/// stopped at, and `normalize` says so with `None`.
+#[test]
+fn the_link_depth_limit_keeps_the_rest_of_the_path() {
+    let next = |link: &[u8]| -> Option<Vec<u8>> {
+        let number: usize = std::str::from_utf8(link.strip_prefix(b"/l")?)
+            .ok()?
+            .parse()
+            .ok()?;
+        Some(format!("l{}", number + 1).into_bytes())
+    };
+    let rules = PathRules::Unix;
+    assert_eq!(
+        rules.normalize_to_link_limit(b"/l0/x/../sub", Some(&next)),
+        (b"/l1024/sub".to_vec(), false)
+    );
+    assert_eq!(rules.normalize(b"/l0/x/../sub", Some(&next)), None);
+    assert_eq!(
+        rules.normalize_under(b"/a/b", b"../c/./d/", None),
+        (b"/a/c/d".to_vec(), true)
+    );
+}

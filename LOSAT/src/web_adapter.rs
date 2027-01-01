@@ -193,7 +193,9 @@ pub fn search_database_read_files(
             None,
             crate::api::Program::Blastp
             | crate::api::Program::Blastx
-            | crate::api::Program::Psiblast,
+            | crate::api::Program::Psiblast
+            | crate::api::Program::Rpsblast
+            | crate::api::Program::Rpstblastn,
         ) => crate::seqdb::SeqType::Protein,
         (
             None,

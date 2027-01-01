@@ -1,22 +1,7 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
-/// A small deterministic generator (xorshift), so the tests need no crate.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> i32 {
-        (self.next() % n) as i32
-    }
-}
-
-fn record(rng: &mut Rng) -> XUnitHsp {
+fn record(rng: &mut Random) -> XUnitHsp {
     // Few distinct values, so that ties on every key are common.
     XUnitHsp {
         q_start: rng.below(6),
@@ -53,7 +38,7 @@ fn init(r: &XUnitHsp) -> InitHSP {
 // The record's comparator is the init comparator on the expanded records.
 #[test]
 fn the_record_order_is_the_init_order() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for _ in 0..20_000 {
         let (a, b) = (record(&mut rng), record(&mut rng));
         assert_eq!(
@@ -70,7 +55,7 @@ fn the_record_order_is_the_init_order() {
 // lists among them.
 #[test]
 fn the_kway_merge_is_the_stable_sort_of_the_concatenation() {
-    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for case in 0..2_000 {
         let k = 1 + (case % 6);
         let lists: Vec<Vec<InitHSP>> = (0..k)
@@ -117,7 +102,7 @@ fn the_kway_merge_is_the_stable_sort_of_the_concatenation() {
 // around the run and pass boundaries, with a buffer of any capacity and contents.
 #[test]
 fn the_buffered_sort_is_the_stable_sort() {
-    let mut rng = Rng(0x0bad_5eed_1234_5678);
+    let mut rng = Random::xorshift(0x0bad_5eed_1234_5678);
     for n in (0..70).chain([127, 128, 129, 255, 256, 257, 1000, 4099]) {
         for _ in 0..4 {
             // seed offsets tell equal records apart
@@ -137,7 +122,7 @@ fn the_buffered_sort_is_the_stable_sort() {
     }
 }
 
-fn hit(rng: &mut Rng, order: u32) -> UngappedHit {
+fn hit(rng: &mut Random, order: u32) -> UngappedHit {
     let s = rng.below(4) as u32;
     let q = rng.below(4) as u32;
     let len = 1 + rng.below(2) as u32;
@@ -179,7 +164,7 @@ fn same_lists(a: &[UngappedHit], b: &[UngappedHit]) -> bool {
 // K1 order the full sort runs. `hsp_list_order` tells equal HSPs apart.
 #[test]
 fn the_run_wise_sort_is_the_full_sort() {
-    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let mut rng = Random::xorshift(0x0123_4567_89ab_cdef);
     for case in 0..2_000 {
         let n = rng.below(40) as u32;
         let mut list: Vec<UngappedHit> = (0..n).map(|i| hit(&mut rng, i)).collect();
@@ -198,7 +183,7 @@ fn the_run_wise_sort_is_the_full_sort() {
 // and an empty combined list.
 #[test]
 fn the_frame_merge_is_the_append_and_the_sort() {
-    let mut rng = Rng(0xdead_beef_cafe_f00d);
+    let mut rng = Random::xorshift(0xdead_beef_cafe_f00d);
     for case in 0..2_000 {
         let mut combined: Vec<UngappedHit> = (0..rng.below(30) as u32)
             .map(|i| hit(&mut rng, i))

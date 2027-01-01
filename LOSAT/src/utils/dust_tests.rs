@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 impl DustMasker {
     #[inline]
@@ -398,42 +399,30 @@ fn test_complex_sequence() {
 /// tandem repeats of every short period, homopolymer runs and Ns.
 #[test]
 fn x_ring_buffer_dust_matches_reference_on_random_sequences() {
-    struct Rng(u64);
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            self.0
-        }
-        fn below(&mut self, n: u64) -> u64 {
-            self.next() % n
-        }
-    }
     let cases: usize = std::env::var("LOSAT_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(3000);
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let bases = b"ACGT";
     let mut masked_cases = 0usize;
     for case in 0..cases {
-        let len = 1 + rng.below(1500) as usize;
+        let len = 1 + rng.below(1500_usize);
         let mut seq = Vec::with_capacity(len);
         while seq.len() < len {
-            let piece = 1 + rng.below(200) as usize;
+            let piece = 1 + rng.below(200_usize);
             match rng.below(7) {
                 0 | 1 => {
                     for _ in 0..piece {
-                        seq.push(bases[rng.below(4) as usize]);
+                        seq.push(bases[rng.below(4)]);
                     }
                 }
                 2 => {
                     // biased composition
-                    let major = bases[rng.below(4) as usize];
+                    let major = bases[rng.below(4)];
                     for _ in 0..piece {
                         seq.push(if rng.below(5) == 0 {
-                            bases[rng.below(4) as usize]
+                            bases[rng.below(4)]
                         } else {
                             major
                         });
@@ -441,28 +430,28 @@ fn x_ring_buffer_dust_matches_reference_on_random_sequences() {
                 }
                 3 => {
                     // tandem repeat with a few substitutions
-                    let period = 1 + rng.below(7) as usize;
-                    let unit: Vec<u8> = (0..period).map(|_| bases[rng.below(4) as usize]).collect();
+                    let period = 1 + rng.below(7_usize);
+                    let unit: Vec<u8> = (0..period).map(|_| bases[rng.below(4)]).collect();
                     for i in 0..piece {
                         seq.push(if rng.below(25) == 0 {
-                            bases[rng.below(4) as usize]
+                            bases[rng.below(4)]
                         } else {
                             unit[i % period]
                         });
                     }
                 }
                 4 => {
-                    let base = bases[rng.below(4) as usize];
+                    let base = bases[rng.below(4)];
                     seq.extend(std::iter::repeat_n(base, piece));
                 }
                 5 => {
-                    let n = 1 + rng.below(12) as usize;
+                    let n = 1 + rng.below(12_usize);
                     seq.extend(std::iter::repeat_n(b'N', n));
                 }
                 _ => {
                     // other IUPAC letters and lower case
                     for _ in 0..piece.min(20) {
-                        seq.push(b"acgtRYKMSWnBDHV"[rng.below(15) as usize]);
+                        seq.push(b"acgtRYKMSWnBDHV"[rng.below(15_usize)]);
                     }
                 }
             }
@@ -472,8 +461,8 @@ fn x_ring_buffer_dust_matches_reference_on_random_sequences() {
             0 => (20, 64, 1),
             1 => (
                 10 + rng.below(40) as u32,
-                8 + rng.below(57) as usize,
-                1 + rng.below(32) as usize,
+                8 + rng.below(57_usize),
+                1 + rng.below(32_usize),
             ),
             2 => (20, 64, 1),
             _ => (2 + rng.below(63) as u32, 64, 1),

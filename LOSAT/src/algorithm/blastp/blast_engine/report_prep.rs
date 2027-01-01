@@ -727,7 +727,9 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
     // the warnings go with the first written format where it writes them, and are also kept for
     // the later formats that write them where the caller takes each format's (`later`).
     // PHI-BLAST's report writes them on its output (`phi_result_warnings`).
-    let result_warnings = outputs.first_writes_query_warnings() && args.phi.is_none();
+    // deltablast's domain section in an archive is a pairwise report, which writes them.
+    let result_warnings =
+        (outputs.first_writes_query_warnings() || args.section_in_archive()) && args.phi.is_none();
     let later = outputs.keeps_later_query_warnings() && args.phi.is_none();
     let later_subject = reports.psi_round.is_some_and(|io| io.later_subject);
     (result_warnings, later, later_subject)
@@ -3145,14 +3147,12 @@ fn batch_scope_posts(
                         })
                     }
                 };
+            // (The PSSM's reads by ordinal ids too, `PssmReads::domain_reads`.)
             let pssm_asks = || {
                 pssm_made
-                    && span.clone().any(|query| {
-                        pssm_reads
-                            .one_by_one(query)
-                            .iter()
-                            .any(|&rank| asked(query..query + 1, rank))
-                    })
+                    && (pssm_reads.domain_reads(span.end).iter().enumerate())
+                        .skip(span.start)
+                        .any(|(query, ranks)| ranks.iter().any(|&r| asked(query..query + 1, r)))
             };
             scope_posts.push((batch.searched.start, lines.posts(reads || pssm_asks())));
         }
@@ -5783,9 +5783,10 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
 /// one place that makes them), after its recount (`recount_of_call` of its final lists
 /// `hit_lists`, `letters` and `searched_other_letters` as there): what every reader of the call's
 /// counts reads (`ReportValues::engine_counts`), the holders' recount adding to them
-/// (`HeldLetters::recounted`).
+/// (`HeldLetters::recounted`). An RPS search (`rps`) replaced counts of its own before
+/// (`EngineCounts::take_replaced`).
 pub(super) fn recounted_call_counts(
-    phi: bool,
+    (phi, rps): (bool, bool),
     hit_lists: &mut [Option<BlastpHitList>],
     letters: (
         ShownQueries<'_>,
@@ -5795,6 +5796,9 @@ pub(super) fn recounted_call_counts(
     searched_other_letters: bool,
 ) -> EngineCounts {
     let mut engine_counts = EngineCounts::of_call(phi);
+    if rps {
+        engine_counts.take_replaced(hit_lists);
+    }
     recount_of_call(
         phi,
         hit_lists,
@@ -8093,7 +8097,7 @@ pub(super) fn report_values<'a>(
         || args.shown_matrix() != args.scoring.matrix;
     let recounted = |hit_lists: &mut [Option<BlastpHitList>]| {
         recounted_call_counts(
-            setup.phi.is_some(),
+            (setup.phi.is_some(), args.rps_search.is_some()),
             hit_lists,
             (
                 ShownQueries::of(query_records, args, setup.phi),

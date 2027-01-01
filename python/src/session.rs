@@ -35,7 +35,8 @@ use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyBytes, PyTuple};
 
-use crate::search::{self, checked, Batches, Call, NamedQuery, Steps};
+use crate::columns::TableColumns;
+use crate::search::{self, checked, Batches, Call, NamedQuery, NamedSubject, Steps};
 use crate::{exception, Failure, Written};
 
 /// Why a session does not take a call. These are uses of the object that Python allows and the
@@ -170,7 +171,7 @@ impl Turn {
         phi_pattern: Option<PyBackedBytes>,
     ) -> Result<Call, api::Error> {
         let search = self.shared.search.clone();
-        let subject = (None, self.shared.database.clone());
+        let subject = NamedSubject::Named(None, self.shared.database.clone());
         Call::read(search, query, subject, phi_pattern, Some(self))
     }
 }
@@ -241,7 +242,7 @@ impl Session {
         PyBytes::new(py, &self.diagnostics)
     }
 
-    #[pyo3(signature = (query, formats, phi_pattern=None, subject_rows=false))]
+    #[pyo3(signature = (query, formats, phi_pattern=None, subject_rows=false, columns=None))]
     fn run<'py>(
         &self,
         py: Python<'py>,
@@ -249,9 +250,11 @@ impl Session {
         formats: Vec<String>,
         phi_pattern: Option<PyBackedBytes>,
         subject_rows: bool,
+        columns: Option<TableColumns>,
     ) -> PyResult<Bound<'py, PyTuple>> {
         let turn = self.take(py)?;
-        search::outcome(py, || turn.call(query, phi_pattern), formats, subject_rows)
+        let read = || turn.call(query, phi_pattern);
+        search::outcome(py, read, formats, subject_rows, columns)
     }
 
     #[pyo3(signature = (query, outfmt, path, phi_pattern=None))]
@@ -281,16 +284,18 @@ impl Session {
     }
 
     /// The batches keep the session until they end or drop, also after this object is gone.
-    #[pyo3(signature = (query, phi_pattern=None, subject_rows=false))]
+    #[pyo3(signature = (query, phi_pattern=None, subject_rows=false, columns=None))]
     fn batches(
         &self,
         py: Python<'_>,
         query: NamedQuery,
         phi_pattern: Option<PyBackedBytes>,
         subject_rows: bool,
+        columns: Option<TableColumns>,
     ) -> PyResult<Batches> {
         let turn = self.take(py)?;
-        let batches = Batches::start(py, || turn.call(query, phi_pattern), subject_rows)?;
+        let read = || turn.call(query, phi_pattern);
+        let batches = Batches::start(py, read, subject_rows, columns)?;
         self.shared.leave_with(batches.steps());
         Ok(batches)
     }

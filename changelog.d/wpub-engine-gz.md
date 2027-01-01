@@ -1,6 +1,6 @@
 - LOSAT Web keeps its search engine as compressed (gzip) files that the browser unpacks while it
-  downloads them: 9.7 MB for the multi-threaded engine and 8.8 MB for the single-threaded one,
-  instead of 32.9 MB and 28.3 MB. Each now fits the 25 MiB that Cloudflare's static hosting allows
+  downloads them: 10.4 MB for the multi-threaded engine and 9.6 MB for the single-threaded one,
+  instead of 36.8 MB and 32.2 MB. Each now fits the 25 MiB that Cloudflare's static hosting allows
   for one file, so the site can be published there. Searches and their results are unchanged.
   Firefox releases before 113, which cannot unpack gzip in a page, cannot load the engine; Chrome,
   Edge and Safari lose nothing.

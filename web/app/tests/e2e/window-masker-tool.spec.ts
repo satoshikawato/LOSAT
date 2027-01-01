@@ -428,6 +428,8 @@ test('WindowMasker tab: stages, -xmlhelp option filtering, -out default, BLASTN 
   await expect(page.getByTestId('wm-param-unit')).toHaveAttribute('aria-invalid', 'true');
   await page.getByTestId('wm-fasta-input').fill('>q\nACGTACGTACGT\n');
   await submitWm(page);
+  // Refused, before the next edit: one made while the press is still being answered counts for it, and it would run.
+  await expect(page.getByTestId('wm-message')).toBeVisible();
   await expect(page.getByTestId('run-1-option')).toHaveCount(0);
 
   await page.getByTestId('wm-param-unit').fill('');

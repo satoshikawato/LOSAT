@@ -1,5 +1,6 @@
 use super::*;
 use crate::core::composition_adjustment::redo_alignment::redo_calc_lambda;
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1204-1248:
 #[test]
@@ -462,13 +463,7 @@ fn test_blast_overall_p_value_matches_fisher_style_formula() {
 #[test]
 #[ignore]
 fn x_bench_newton_kernels() {
-    let mut state = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 11) as f64 / (1u64 << 53) as f64
-    };
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let workspace = BlastCompositionWorkspace::new_blosum62();
     let mut q = vec![0.0f64; COMPO_NUM_TRUE_AA * COMPO_NUM_TRUE_AA];
     for i in 0..COMPO_NUM_TRUE_AA {
@@ -482,8 +477,8 @@ fn x_bench_newton_kernels() {
             let mut col = [0.0f64; COMPO_NUM_TRUE_AA];
             let (mut sr, mut sc) = (0.0, 0.0);
             for k in 0..COMPO_NUM_TRUE_AA {
-                row[k] = BLOSUM62_BG[k] * (0.3 + 1.4 * next());
-                col[k] = BLOSUM62_BG[k] * (0.3 + 1.4 * next());
+                row[k] = BLOSUM62_BG[k] * (0.3 + 1.4 * random.unit());
+                col[k] = BLOSUM62_BG[k] * (0.3 + 1.4 * random.unit());
                 sr += row[k];
                 sc += col[k];
             }

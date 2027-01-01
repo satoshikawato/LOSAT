@@ -12,28 +12,9 @@
 //! batch a note of its own, as the stream records them). TBLASTN looks no id up: it writes each
 //! batch's own sequence, as NCBI does where the three have ids of their own.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.env_remove("BLASTDB");
-    command
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-db-stop-held-batches-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use crate::support::{losat, makeblastdb, records_between, scratch, test_file, LosatCommand, Run};
 
 /// `count` random residues after a methionine (no stop codon in their back-translation).
 fn protein(seed: u64, count: usize) -> String {
@@ -71,35 +52,19 @@ fn record(defline: &str, letters: &str) -> String {
     text
 }
 
-/// The record of `fasta` whose definition line starts with `id`.
-fn record_of(fasta: &Path, id: &str) -> String {
-    let text = format!("\n{}", std::fs::read_to_string(fasta).unwrap());
-    let start = text.find(&format!("\n>{id}")).unwrap() + 1;
-    let end = text[start..]
-        .find("\n>")
-        .map_or(text.len(), |end| start + end + 1);
-    text[start..end].to_owned()
-}
-
 #[test]
 fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let multidb = manifest.join("tests/db_search/multidb");
-    let dir = temp_dir("names");
+    let multidb = test_file("db_search/multidb");
+    let dir = scratch("losat-db-stop-held-batches-names");
     let database = |name: &str, defline: &str, letters: &str, dbtype: &str| {
         let fasta = dir.join(format!("{name}.fa"));
         std::fs::write(&fasta, record(defline, letters)).unwrap();
-        let db = dir.join(name).to_str().unwrap().to_owned();
-        let output = losat()
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&fasta)
-            .args(["-dbtype", dbtype, "-parse_seqids", "-blastdb_version", "5"])
-            .args(["-out", &db])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        db
+        makeblastdb(
+            &fasta,
+            dbtype,
+            &dir.join(name),
+            &["-parse_seqids", "-blastdb_version", "5"],
+        )
     };
     let (one, two) = (protein(81, 200), protein(82, 200));
     // The names `h1*` and `h2*` sort before `lda*` and `ldp*`, so that the sequences' OIDs follow
@@ -130,13 +95,17 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
         "q.faa",
         &one,
         &two,
-        record_of(&multidb.join("mix2_q.faa"), "P69905.2"),
+        records_between(&multidb.join("mix2_q.faa"), "P69905.2", "P69905.2"),
     );
     let nucleotides = queries(
         "q.fna",
         &coding(&one),
         &coding(&two),
-        record_of(&multidb.join("mix2_q.fna"), "ENST00000320868.9"),
+        records_between(
+            &multidb.join("mix2_q.fna"),
+            "ENST00000320868.9",
+            "ENST00000320868.9",
+        ),
     );
     let list = |a: &str, b: &str, suffix: &str| {
         format!(
@@ -145,7 +114,7 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
             multidb.join(format!("ldp{suffix}")).display()
         )
     };
-    let run = |program: &str, query: &Path, dbs: &str, stream: bool| -> Output {
+    let run = |program: &str, query: &Path, dbs: &str, stream: bool| -> Run {
         let mut command = losat();
         command
             .arg(program)
@@ -156,7 +125,7 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
         if !stream {
             command.env("LOSAT_X_RPTSTREAM", "0");
         }
-        command.output().unwrap()
+        command.run()
     };
     for (program, query, dbs, stream, accession) in [
         ("blastp", &proteins, list(&pa, &pb, ""), true, "NP_000002.1"),
@@ -177,8 +146,8 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
     ] {
         let output = run(program, query, &dbs, stream);
         let case = format!("{program} stream={stream}");
-        assert_eq!(output.status.code(), Some(1), "{case}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.code, Some(1), "{case}: {output:?}");
+        let stderr = &output.stderr;
         let last = stderr.lines().last().unwrap_or_default();
         assert!(
             last.starts_with(&format!(
@@ -190,7 +159,8 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
         );
         // BLASTN's stream writes the two batches before; the programs that hold them refuse
         // before the first byte.
-        let rows: Vec<String> = String::from_utf8_lossy(&output.stdout)
+        let rows: Vec<String> = output
+            .text()
             .lines()
             .map(|line| line.split('\t').take(2).collect::<Vec<_>>().join(" "))
             .collect();
@@ -213,5 +183,4 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
         "tblastn"
     );
     assert_eq!(output.status.code(), Some(0), "tblastn");
-    let _ = std::fs::remove_dir_all(&dir);
 }

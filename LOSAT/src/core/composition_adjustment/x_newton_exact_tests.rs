@@ -1,12 +1,5 @@
 use super::*;
-
-// No NCBI counterpart: random number generator of the test; it does not change any value NCBI computes.
-fn xorshift(state: &mut u64) -> f64 {
-    *state ^= *state << 13;
-    *state ^= *state >> 7;
-    *state ^= *state << 17;
-    (*state >> 11) as f64 / (1u64 << 53) as f64
-}
+use crate::utils::random_tests::Random;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/nlm_linear_algebra.c:143-149,151-155
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/nlm_linear_algebra.c:171-177,179-183
@@ -45,18 +38,18 @@ fn reference_factor_solve(w: &[[f64; M]; M], b: &[f64; M]) -> ([[f64; M]; M], [f
 }
 
 // No NCBI counterpart: random test input for `dinv` and the gradient; it does not change any value NCBI computes.
-fn random_parts(state: &mut u64, wide: bool) -> ([f64; NN], [f64; NN]) {
+fn random_parts(random: &mut Random, wide: bool) -> ([f64; NN], [f64; NN]) {
     let mut dinv = [0.0f64; NN];
     for v in dinv.iter_mut() {
         *v = if wide {
-            2f64.glibc_pow(xorshift(state) * 40.0 - 30.0)
+            2f64.glibc_pow(random.unit() * 40.0 - 30.0)
         } else {
-            1.0e-4 + xorshift(state) * 0.05
+            1.0e-4 + random.unit() * 0.05
         };
     }
     let mut grad = [0.0f64; NN];
     for v in grad.iter_mut() {
-        *v = xorshift(state) * 4.0 - 2.0;
+        *v = random.unit() * 4.0 - 2.0;
     }
     (dinv, grad)
 }
@@ -117,10 +110,10 @@ fn build_w(dinv: &[f64; NN], grad: &[f64; NN]) -> ([f64; N], [f64; N], [f64; M],
 // copy of these loops, and compares every entry by its bits.
 #[test]
 fn x_structured_factor_and_solve_match_reference_bitwise_on_random_newton_matrices() {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut structured = 0usize;
     for round in 0..400 {
-        let (dinv, grad) = random_parts(&mut state, round % 2 == 1);
+        let (dinv, grad) = random_parts(&mut random, round % 2 == 1);
         let (wdiag, wrow, w39, w) = build_w(&dinv, &grad);
         let parts = Wparts {
             wdiag: &wdiag,
@@ -130,7 +123,7 @@ fn x_structured_factor_and_solve_match_reference_bitwise_on_random_newton_matric
         };
         let mut b = [0.0f64; M];
         for v in b.iter_mut() {
-            *v = xorshift(&mut state) * 2.0 - 1.0;
+            *v = random.unit() * 2.0 - 1.0;
         }
         let (l_ref, x_ref) = reference_factor_solve(&w, &b);
         let mut f = Factor::new();

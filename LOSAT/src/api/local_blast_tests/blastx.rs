@@ -1540,3 +1540,88 @@ fn a_call_whose_formats_all_failed_at_the_subjects_checks_ends_there() {
     ];
     assert_failed_alone_as_alone(&argv, "0", &[]);
 }
+
+// Two copies of one record, `lcl|Subject_N`, of which the second in the order of the ordinal ids has
+// a taxid. A table prints the first word of each copy's title as its id, which hangs on the taxonomy
+// database where the title is made with the organism's name (TBLASTX, no title: `Homo` with a good
+// database) or ends in ']' (BLASTX). So with a damaged database the message that says why the id is
+// another one is there, once, with the prefetch and without it; a table without an id reads the
+// first copy alone and has no message. NCBI BLAST+ 2.17.0 writes the first copy's id twice and no message
+// (probe of review 3 of #2707, 2027-01-01).
+fn assert_a_copys_named_id_has_its_message() {
+    let folder = temp_path("named_copies");
+    std::fs::create_dir_all(&folder).expect("database folder");
+    let path = |name: &str| folder.join(name).display().to_string();
+    let query = "tests/db_search/ids/ndup_q.fna";
+    let letters = String::from_utf8(fixture_letters(query)).expect("ASCII letters");
+    let fasta = path("record.fna");
+    std::fs::write(&fasta, format!(">lcl|Subject_1\n{letters}\n")).expect("the record");
+    let made = |name: &str, taxid: &[&str]| {
+        let database = path(name);
+        let mut argv = vec!["-in", &fasta, "-dbtype", "nucl", "-parse_seqids"];
+        argv.extend(["-title", name, "-out", &database]);
+        argv.extend(taxid);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        crate::api::run_makeblastdb(&argv, &mut std::io::empty(), &mut out, &mut err)
+            .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
+        database
+    };
+    let untitled = format!("{} {}", made("an", &[]), made("bt", &["-taxid", "9606"]));
+    let bracket = super::support::db_search_volumes(&["ids/psubjb_at"]);
+    for (program, database, ids) in [
+        ("tblastx", &untitled, ["Subject_1", "Subject_1"]),
+        ("blastx", &bracket, ["alpha,", "alpha,"]),
+    ] {
+        for (outfmt, messages) in [("6", 1), ("6 sseqid evalue", 1), ("6 evalue", 0)] {
+            let argv = [
+                "losat",
+                program,
+                "-query",
+                query,
+                "-db",
+                database,
+                "-evalue",
+                "1e-20",
+                "-max_hsps",
+                "1",
+            ];
+            let (result, sinks, _, posts) =
+                super::support::search_refusing_posts(&argv, &[(outfmt, false)]);
+            let posts = String::from_utf8(posts).expect("UTF-8 messages");
+            assert_eq!(result, Ok(()), "{program} {outfmt}");
+            let found = posts.matches("wrong magic number").count();
+            assert_eq!(found, messages, "{program} {outfmt}: {posts}");
+            let rows = String::from_utf8(sinks[0].clone()).expect("UTF-8 rows");
+            let column = usize::from(outfmt == "6");
+            let shown: Vec<&str> = (rows.lines())
+                .filter_map(|row| row.split('\t').nth(column))
+                .collect();
+            assert_eq!(shown.len(), 2, "{program} {outfmt}: {rows}");
+            if messages > 0 {
+                assert_eq!(shown, ids, "{program} {outfmt}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_copys_named_id_has_its_message_with_the_prefetch() {
+    let test = "a_copys_named_id_has_its_message_with_the_prefetch";
+    let taxdb = crate_dir().join("tests/seqdb/taxdb/bad_magic");
+    let vars = [("BLASTDB", taxdb.to_str().expect("a UTF-8 path"))];
+    if crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_a_copys_named_id_has_its_message();
+    }
+}
+
+#[test]
+fn a_copys_named_id_has_its_message_without_the_prefetch() {
+    let test = "a_copys_named_id_has_its_message_without_the_prefetch";
+    let taxdb = crate_dir().join("tests/seqdb/taxdb/bad_magic");
+    let taxdb = taxdb.to_str().expect("a UTF-8 path");
+    let vars = [("BLASTDB", taxdb), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    if crate::lib_child_support::in_child(module_path!(), test, &vars) {
+        assert_a_copys_named_id_has_its_message();
+    }
+}

@@ -15,61 +15,18 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use crate::library_examples::example_binary;
-
-mod temp_support;
-use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+use crate::support::temp::SYSTEM_WIDE_REGISTRY;
+use crate::support::toolkit::{inputs_dir, run_binary_in, run_in};
+use crate::support::{bare, db_search, test_file};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
-
-fn scratch(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("losat-toolkit-files-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/outfmt11");
-    for name in [
-        "arch_bp_q.faa",
-        "arch_bp_s.faa",
-        "arch_bx_q.fna",
-        "arch_bx_s.faa",
-        "arch_tbn_q.faa",
-        "arch_tbn_s.fna",
-        "arch_tbx_q.fna",
-        "arch_tbx_s.fna",
-    ] {
-        fs::copy(inputs.join(name), dir.join(name)).unwrap();
-    }
-    dir
-}
-
-/// `losat <words>` in `dir` with an environment of NCBI's probes (`env -i PATH HOME`) and `envs`.
-fn run_in(dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
-    run_binary_in(Path::new(BIN), dir, words, envs)
-}
 
 /// `run_in` through the library API: `examples/library_command_line <words>`.
 fn library_in(dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
     run_binary_in(&example_binary("library_command_line"), dir, words, envs)
-}
-
-/// `run_in` of `binary` (the command line, or the library's example).
-fn run_binary_in(binary: &Path, dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
-    let mut command = Command::new(binary);
-    command.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut command, "/nonexistent");
-    command
-        .envs(envs.iter().copied())
-        .current_dir(dir)
-        .args(words)
-        .stdin(std::process::Stdio::null());
-    // The `--all-features` build's BLASTX diagnostic probe needs its log (as in CI).
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        command.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
-    command.output().unwrap()
 }
 
 /// The query and subject of each program's search in the probes.
@@ -128,7 +85,7 @@ fn check_library(dir: &Path, words: &[&str], envs: &[(&str, &str)], cli: &Output
 /// (appended to) in every program, the output is the same as without it.
 #[test]
 fn run_messages_go_where_ncbi_sends_them() {
-    let dir = scratch("route");
+    let dir = inputs_dir("losat-toolkit-files-route");
     for (program, search) in SEARCHES {
         let to_log = program == "tblastx";
         let warning = format!("Warning: [{program}] Examining 5 or more matches is recommended\n");
@@ -253,7 +210,6 @@ fn run_messages_go_where_ncbi_sends_them() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI's report of a registry file with the line `[x`, which ends the program (exit status 2),
@@ -271,7 +227,7 @@ fn section_report() -> String {
 /// on without it, but reads `./c.ini`.
 #[test]
 fn the_conffile_is_read_in_place_of_the_programs_ini() {
-    let dir = scratch("conf");
+    let dir = inputs_dir("losat-toolkit-files-conf");
     for (program, search) in SEARCHES {
         let mut words = vec![program];
         words.extend(search);
@@ -356,7 +312,6 @@ fn the_conffile_is_read_in_place_of_the_programs_ini() {
             &as_is,
         );
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A `-conffile` name that is not UTF-8 (no such file) is NCBI's post with the name's bytes, exit
@@ -367,7 +322,7 @@ fn the_conffile_is_read_in_place_of_the_programs_ini() {
 #[test]
 fn a_conffile_name_that_is_not_utf8_aborts_with_its_bytes() {
     use std::os::unix::ffi::OsStrExt;
-    let dir = scratch("conffile-bytes");
+    let dir = inputs_dir("losat-toolkit-files-conffile-bytes");
     let name = std::ffi::OsStr::from_bytes(b"conf\xff");
     let expected = b"Critical: (106.23) Registry file \"conf\xff\" not found, aborting.\n";
     let searches: [(&str, [&str; 2]); 3] = [
@@ -377,14 +332,8 @@ fn a_conffile_name_that_is_not_utf8_aborts_with_its_bytes() {
     ];
     for (program, input) in searches {
         for joined in [false, true] {
-            let mut command = Command::new(BIN);
-            command.env_clear().env("PATH", "/usr/bin:/bin");
-            empty_home(&mut command, "/nonexistent");
-            command
-                .current_dir(&dir)
-                .arg(program)
-                .args(input)
-                .stdin(std::process::Stdio::null());
+            let mut command = bare(BIN, &dir);
+            command.arg(program).args(input);
             if joined {
                 let mut word = b"-conffile=".to_vec();
                 word.extend_from_slice(name.as_bytes());
@@ -404,7 +353,6 @@ fn a_conffile_name_that_is_not_utf8_aborts_with_its_bytes() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0 (probes `conf_missing`, `conf_dir`, `conf_empty`, `conf_log`, `conf_h`,
@@ -413,7 +361,7 @@ fn a_conffile_name_that_is_not_utf8_aborts_with_its_bytes() {
 /// and after `-version`.
 #[test]
 fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
-    let dir = scratch("abort");
+    let dir = inputs_dir("losat-toolkit-files-abort");
     fs::create_dir_all(dir.join("sub")).unwrap();
     fs::write(dir.join("c.ini"), "[BLAST]\n").unwrap();
     let critical =
@@ -522,7 +470,6 @@ fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
     ];
     check_library(&dir, &words, &[], &made);
     assert!(!dir.join("mdb.pin").exists());
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0 (probes `conf_unread_dot`, `conf_unread_bare`, `makeblastdb.log_noval`,
@@ -532,7 +479,7 @@ fn a_conffile_that_is_not_a_file_aborts_as_ncbi_aborts() {
 #[test]
 fn an_unreadable_conffile_and_a_last_word_without_value() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = scratch("unread");
+    let dir = inputs_dir("losat-toolkit-files-unread");
     fs::write(dir.join("c.ini"), "[BLAST]\n").unwrap();
     fs::set_permissions(dir.join("c.ini"), fs::Permissions::from_mode(0o000)).unwrap();
     // A process that can open the file anyway (root) reads it as NCBI's would.
@@ -603,7 +550,6 @@ fn an_unreadable_conffile_and_a_last_word_without_value() {
         assert!(dir.join("mdb.pin").exists(), "{last}: the library");
         fs::remove_file(dir.join("mdb.pin")).unwrap();
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0 tblastx `-evalue 0 -logfile /dev/full` writes its error to the file, whose
@@ -613,7 +559,7 @@ fn an_unreadable_conffile_and_a_last_word_without_value() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_log_that_cannot_be_written_ends_the_run_as_ncbis() {
-    let dir = scratch("full");
+    let dir = inputs_dir("losat-toolkit-files-full");
     let (_, search) = SEARCHES[3];
     let mut words = vec!["tblastx"];
     words.extend(search);
@@ -624,7 +570,6 @@ fn a_log_that_cannot_be_written_ends_the_run_as_ncbis() {
         (Some(1), String::new(), String::new()),
         "{run:?}"
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0 cannot read a working directory of 4095 bytes or more (`CDir::GetCwd`'s
@@ -637,7 +582,7 @@ fn a_log_that_cannot_be_written_ends_the_run_as_ncbis() {
 #[test]
 fn a_deep_working_directory_keeps_a_log_name_relative() {
     use std::os::unix::ffi::OsStrExt;
-    let dir = scratch("deep");
+    let dir = inputs_dir("losat-toolkit-files-deep");
     let warning = "Warning: [tblastx] Examining 5 or more matches is recommended\n";
     let (_, search) = SEARCHES[3];
     let inputs: Vec<String> = search
@@ -685,7 +630,6 @@ fn a_deep_working_directory_keeps_a_log_name_relative() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// A directory under `base` whose path has `length` bytes, of components of at most 101 bytes,
@@ -735,7 +679,7 @@ fn read_under(base: &Path, deep: &Path, name: &str) -> Option<String> {
 /// file (line RG DECISIONS 32).
 #[test]
 fn losats_refusals_stay_on_the_terminal() {
-    let dir = scratch("refusal");
+    let dir = inputs_dir("losat-toolkit-files-refusal");
     let (_, search) = SEARCHES[3];
     let mut words = vec!["tblastx"];
     words.extend(search);
@@ -750,7 +694,6 @@ fn losats_refusals_stay_on_the_terminal() {
     assert!(!fs::read_to_string(dir.join("log.txt"))
         .unwrap()
         .contains("not supported by LOSAT"));
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// NCBI BLAST+ 2.17.0 (the official Linux x64 release, 2026-12-01, line RG-F3 item O-4): over
@@ -760,76 +703,72 @@ fn losats_refusals_stay_on_the_terminal() {
 /// rpsblast and rpstblastn, whose run messages go to the log file (rpstblastn's FASTA reader
 /// warning here). BLAST XML's lines of each query's openings of the database (`-outfmt 5`) are
 /// such `cerr` texts too (review R-O4-1f H2: 6, 4 and 4 lines on the standard error, none in the
-/// log file). The library gives the command line's bytes in the programs it runs
-/// (`check_library`); rpsblast and rpstblastn have no program of the library API yet
-/// (`api::Program::parse`), whose refusal is its whole answer.
+/// log file). The library gives the command line's bytes (`check_library`).
 #[test]
 fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
-    let dir = scratch("alias_list");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
-    let path = |name: &str| tests.join(name).to_str().unwrap().to_owned();
+    let dir = inputs_dir("losat-toolkit-files-alias_list");
     let line = "WARNING:  \u{c}\u{c} is not a valid seqid string.\n";
     let cases: [(&str, String, String, &[&str], &str, usize); 8] = [
         (
             "rpsblast",
-            path("idlist/dt_sqff"),
-            path("delta/q_serpin.faa"),
+            db_search("idlist/dt_sqff"),
+            db_search("delta/q_serpin.faa"),
             &["-evalue", "1e-10"],
             "6",
             3,
         ),
         (
             "rpstblastn",
-            path("idlist/dt_sqff"),
-            path("idlist/dtq.fna"),
+            db_search("idlist/dt_sqff"),
+            db_search("idlist/dtq.fna"),
             &[],
             "6",
             3,
         ),
         (
             "tblastx",
-            path("idlist/n4_sqff"),
-            path("idlist/lnq.fna"),
+            db_search("idlist/n4_sqff"),
+            db_search("idlist/lnq.fna"),
             &["-evalue", "1e-5"],
             "6",
             2,
         ),
         (
             "tblastx",
-            path("idlist/n4_sqffn"),
-            path("idlist/lnq.fna"),
+            db_search("idlist/n4_sqffn"),
+            db_search("idlist/lnq.fna"),
             &["-evalue", "1e-5"],
             "6",
             1,
         ),
         (
             "blastp",
-            path("idlist/g4_sqff"),
-            path("idlist/q.faa"),
+            db_search("idlist/g4_sqff"),
+            db_search("idlist/q.faa"),
             &["-evalue", "1e-10"],
             "6",
             2,
         ),
         (
             "rpsblast",
-            path("idlist/dt_sqff"),
-            path("delta/q_serpin.faa"),
+            db_search("idlist/dt_sqff"),
+            db_search("delta/q_serpin.faa"),
             &["-evalue", "1e-10"],
             "5",
             4,
         ),
         (
             "rpstblastn",
-            path("idlist/dt_sqff"),
-            path("idlist/dtq.fna"),
+            db_search("idlist/dt_sqff"),
+            db_search("idlist/dtq.fna"),
             &[],
             "5",
             4,
         ),
         (
             "tblastx",
-            path("idlist/n4_sqff"),
-            path("idlist/lnq.fna"),
+            db_search("idlist/n4_sqff"),
+            db_search("idlist/lnq.fna"),
             &["-evalue", "1e-5"],
             "5",
             6,
@@ -845,28 +784,11 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
         assert_eq!(text(&run.stderr), line.repeat(*lines), "{words:?}");
         let log = fs::read_to_string(dir.join("log.txt")).unwrap();
         assert!(!log.contains("valid seqid"), "{words:?}: {log}");
-        if matches!(*program, "rpsblast" | "rpstblastn") {
-            let library = library_in(&dir, &words, &[]);
-            assert_eq!(
-                (
-                    library.status.code(),
-                    text(&library.stdout),
-                    text(&library.stderr)
-                ),
-                (
-                    Some(1),
-                    String::new(),
-                    format!("{program} is not available through the library API\n")
-                ),
-                "{words:?}"
-            );
-        } else {
-            check_library(&dir, &words, &[], &run);
-        }
+        check_library(&dir, &words, &[], &run);
     }
     // blast_formatter's BLAST XML of an archive over such an alias file (review R-O4-1f H2, row
     // `lf_bf5`): NCBI's standard error is that of the run without `-logfile`, its log file empty.
-    let formatter = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter");
+    let formatter = test_file("blast_formatter");
     let log = dir.join("log.txt");
     let _ = fs::remove_file(&log);
     let words = [
@@ -886,7 +808,6 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
         "{words:?}"
     );
     assert_eq!(fs::read_to_string(&log).unwrap(), "", "{words:?}");
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// No NCBI counterpart: LOSAT refuses the settings that change NCBI's output (here
@@ -898,7 +819,7 @@ fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
 /// command line's.
 #[test]
 fn the_librarys_start_refuses_what_the_command_line_refuses() {
-    let dir = scratch("librefusal");
+    let dir = inputs_dir("losat-toolkit-files-librefusal");
     fs::write(dir.join("c.ini"), "[BLAST]\nLONG_SEQID=1\n").unwrap();
     let log = dir.join("log.txt");
     for (program, search) in SEARCHES {
@@ -949,7 +870,6 @@ fn the_librarys_start_refuses_what_the_command_line_refuses() {
             }
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The registry file `.ncbirc` in the working directory, which NCBI's start reads in every run:
@@ -964,7 +884,7 @@ fn a_search_of_records_reads_the_registry_file_as_the_command_line() {
         ("ncbircrefused", &b"[BLAST]\nLONG_SEQID=1\n"[..]),
         ("ncbircbad", b"\xef"),
     ] {
-        let dir = scratch(name);
+        let dir = inputs_dir(&format!("losat-toolkit-files-{name}"));
         fs::write(dir.join(SYSTEM_WIDE_REGISTRY), ncbirc).unwrap();
         let out = dir.join("out.txt");
         for ((program, search), to_file) in SEARCHES
@@ -1017,6 +937,5 @@ fn a_search_of_records_reads_the_registry_file_as_the_command_line() {
                 "{words:?}: the library"
             );
         }
-        let _ = fs::remove_dir_all(&dir);
     }
 }

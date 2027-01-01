@@ -549,13 +549,15 @@ pub(super) fn sort_lists(batches: &mut [BatchResults], loc: SubjectLoc) {
     }
 }
 
-/// The number of HSPs that the reports of `batches` show (`has_seqalign`).
-pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
+/// The number of the hits of `batches` (`pairwise_hits`).
+pub(super) fn reported_hsps(batches: &[BatchResults], options: &ResolvedOptions) -> usize {
     batches
         .iter()
-        .flat_map(|batch| batch.queries.iter().flatten())
-        .map(|list| list.hsps.iter().filter(|h| has_seqalign(h, gapped)).count())
-        .sum()
+        .flat_map(|batch| (0..batch.queries.len()).map(move |query| (batch, query)))
+        .flat_map(|(batch, query)| batch.hit_lists(query, options))
+        .flat_map(|list| &list.hsps)
+        .filter(|hsp| has_seqalign(hsp, options.gapped))
+        .count()
 }
 
 /// How the end of the run at a tabular row where NCBI has no result (`report::tabular::RowStop`)
@@ -975,7 +977,6 @@ fn write_pairwise(
             ),
         }
     });
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
     // The queries' gapped K where a batch gives its own (`BatchResults::gapped_k`), in the
     // reports' order of the queries; the table's K elsewhere.
     let query_gapped_k: Option<Vec<f64>> = batches
@@ -1038,7 +1039,9 @@ fn write_pairwise(
 }
 
 /// The hits of the HSPs that the reports of `batches` show (`has_seqalign`), in the order of the
-/// reports (the lists sorted by e-value, `sort_lists`); `q_idx` is the query's index in `queries`.
+/// reports (the lists sorted by e-value, `sort_lists`), of the lists that the report of `options`
+/// shows (`BatchResults::hit_lists`: the formatter's cut of RPSTBLASTN's merged lists); `q_idx` is
+/// the query's index in `queries`.
 /// Outfmt 0 writes them (`write_pairwise`), and LOSAT Web's `run_local` hands them to its caller.
 /// Under `-html` (`html_masks`) each hit's rows' masks are added to `html_masks` in the same order
 /// (`report::pairwise::HtmlRowMasks`).
@@ -1058,7 +1061,8 @@ pub(super) fn pairwise_hits(
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     for batch in batches {
-        for (qidx, lists) in batch.queries.iter().enumerate() {
+        for qidx in 0..batch.queries.len() {
+            let lists = batch.hit_lists(qidx, options);
             let absolute = batch.query_ordinal + qidx;
             let query = &queries[absolute];
             // The query's place in its Bioseq, once per query (`FastaRecord::bioseq_placement`).

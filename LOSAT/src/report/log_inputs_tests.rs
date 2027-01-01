@@ -554,6 +554,24 @@ fn lookup_candidates_of_a_resolved_database_are_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// The loader finds the database of each name of an old-style index (PD-LOSAT-NCBI-DEFECTS #2679):
+// its alias files are read.
+#[test]
+fn the_alias_files_of_an_old_style_index_are_refused() {
+    let dir = fresh_dir("old-index-alias");
+    write_volume_files(&dir, "db", &["nin", "nhr", "nsq"]);
+    std::fs::write(dir.join("one.nal"), "TITLE one\nDBLIST db\n").unwrap();
+    let one = dir.join("one").display().to_string();
+    let words = db_words(
+        &dir.join("db"),
+        &["-use_index", "true", "-index_name", &one],
+    );
+    assert_blastn_refused(&words, &dir, &["one.nal", "one.00.idx"]);
+    let unused = db_words(&dir.join("db"), &["-index_name", &one]);
+    assert!(!refused("blastn", &unused, &dir.join("one.nal")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D26 item 3: `-index_name base,,first,last` reads the volumes of the whole range.
 #[test]
 fn old_style_index_range_is_refused_whole() {

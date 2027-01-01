@@ -7,7 +7,7 @@ use crate::algorithm::common::database::{batch_loads_error, prefetch_off, Prefet
 use crate::algorithm::common::translated_chunks::{translated_chunk_scan_ranges, TranslatedChunk};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::algorithm::tblastx::database::DatabaseTitles;
-use crate::algorithm::tblastx::hit_collector::HitCollector;
+use crate::algorithm::tblastx::hit_collector::{x_free_hits, HitCollector, X_HIT_LISTS};
 use crate::algorithm::tblastx::subjects::{SubjectSetNumbers, Subjects, SubjectsUnreadable};
 use crate::blastinput::report_counts::ReportCounts;
 use crate::report::diag_log::Posts;
@@ -3384,6 +3384,7 @@ fn write_tblastx_outputs(
             query_posts.write(&mut *outputs.diagnostics, run.args.archive.as_ref())?;
         }
     }
+    x_free_hits(hits);
     Ok(())
 }
 
@@ -3805,13 +3806,18 @@ fn run_in_pool(
                 let _closer = pipe.closer();
                 batch_loop(&mut |range| pipe.take(scope, range))
             });
+            // No NCBI counterpart: the lists of final HSPs that the batches lent each other (here
+            // once the scope has ended the batches that the pipe started early).
+            X_HIT_LISTS.x_clear_idle();
             for line in pipe.lines() {
                 crate::report::ostream::diag_line!("{line}");
             }
             return result;
         }
     }
-    batch_loop(&mut |range| search(range, None))
+    let result = batch_loop(&mut |range| search(range, None));
+    X_HIT_LISTS.x_clear_idle();
+    result
 }
 
 // EXPERIMENT (LOSAT_X_TBXPIPE): whether the pipe may run in this search (tblastx/x_batch_pipe.rs,
@@ -4410,6 +4416,13 @@ fn run_batch_loop(
         .and_then(crate::api::local_blast::FormatOutput::report_format);
     let places_reads =
         first_report.is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads);
+    // How it reads the copies of one record that follow each other.
+    let copies = crate::algorithm::common::database::CopyReads::of_first_format(
+        first_report,
+        (outputs.formats.first())
+            .and_then(|format| report::output_format(format.outfmt).tabular_spec()),
+        false,
+    );
     // The pairwise reports (outfmt 0 to 4) read the subjects that they show as their writers read
     // them (for the loads); the first format places the texts in the order of its reads.
     let pairwise = super::super::database::pairwise_reading(
@@ -4888,14 +4901,25 @@ fn run_batch_loop(
                     )
                     // Numbered by the batch's first query in the run.
                     .report_read(0, start);
+                    // The subjects that the first format's hits read, each hit once.
+                    let loaded_of = |hits: &[TblastxHsp]| {
+                        super::super::database::prefetched_ordinals(
+                            hits,
+                            &reports.titles.borrow(),
+                            pairwise.filter(|_| pairwise_first),
+                            copies,
+                        )
+                    };
                     if !prefetch_off(prefetch_format, seq_aligns) && !ordered.is_empty() {
                         let queries = PrefetchQueries::without_queries(start, batch_read.batch)
                             .where_reports_unchanged_by_load_throws(
                                 reports_unchanged_by_load_throws,
                             );
+                        let loaded = loaded_of(ordered);
                         let prefetch = super::super::database::batch_prefetch(
                             database,
                             ordered,
+                            loaded.as_ref(),
                             &reports.titles.borrow(),
                             &queries,
                         );
@@ -4906,7 +4930,7 @@ fn run_batch_loop(
                             super::super::database::open_for_rows(
                                 database,
                                 row_lookups,
-                                ordered,
+                                super::super::database::loaded_hits(ordered, loaded.as_ref()),
                                 &reports.titles.borrow(),
                             )?;
                         }
@@ -4963,9 +4987,7 @@ fn run_batch_loop(
                                         &ordered[from..to],
                                         &titles,
                                         pairwise.filter(|_| pairwise_first),
-                                        first_report.is_some_and(
-                                            crate::blastinput::app::ReportFormat::joins_adjacent_copies,
-                                        ),
+                                        copies,
                                     );
                                     let texts = super::super::database::subject_read_texts(
                                         database,
@@ -4988,10 +5010,12 @@ fn run_batch_loop(
                                         &reports.titles.borrow(),
                                     )?
                                 });
+                                let hits = &ordered[from..to];
+                                let loaded = loaded_of(hits);
                                 super::super::database::open_for_rows(
                                     database,
                                     row_lookups,
-                                    &ordered[from..to],
+                                    super::super::database::loaded_hits(hits, loaded.as_ref()),
                                     &reports.titles.borrow(),
                                 )?;
                             }
@@ -5080,10 +5104,7 @@ fn run_batch_loop(
             }
         } else {
             // The batch numbers its queries from 0.
-            done.hits.extend(batch.hits.into_iter().map(|mut hsp| {
-                hsp.hit.q_idx += start as u32;
-                hsp
-            }));
+            done.add_hits(batch.hits, start);
             done.query_stats.extend(batch.queries);
             done.searched
                 .extend(std::iter::repeat_n(batch.searched, end - start));
@@ -5143,6 +5164,23 @@ struct SearchedBatches {
 }
 
 impl SearchedBatches {
+    /// The final HSPs of the batch whose first query is `start` (the batch numbers its queries
+    /// from 0), after those of the batches before. The first batch with an HSP hands over its
+    /// vector: copied, the HSPs of a search of one batch would be held twice.
+    fn add_hits(&mut self, mut hits: Vec<TblastxHsp>, start: usize) {
+        for hsp in &mut hits {
+            hsp.hit.q_idx += start as u32;
+        }
+        if self.hits.is_empty() {
+            self.hits = hits;
+        } else {
+            let used = hits.len();
+            self.hits.append(&mut hits);
+            crate::utils::x_mapped::x_past_ceiling(&mut hits);
+            X_HIT_LISTS.x_give_touched(&mut hits, used);
+        }
+    }
+
     /// These results one batch at a time (`spans`, in order), each numbered from its first query
     /// as the batch made them (as the loop's stream takes them, `run_batch_loop`): the hits of a
     /// batch follow those of the batch before, numbered from the first span's start.
@@ -5442,7 +5480,7 @@ impl BatchReports<'_> {
                     )
                 }) =>
             {
-                database.read_taxids(shown.reported)?
+                database.read_taxids(shown.reported, &hits)?
             }
             _ => Default::default(),
         };

@@ -292,6 +292,19 @@ fn tblastn_web_pair_returns_the_cli_bytes_of_the_shared_vector() {
         run_pair("tblastn", query_text, subject_text, "6", "-help-full"),
         Err("file/help arguments are unsupported for the TBLASTN web API".to_string())
     );
+    // A window with which NCBI's diagonal table never gets a length is refused, as the other
+    // programs do (`check_diag_table_window`): from 2^30 less the 1660 letters of the three queries
+    // and their sentinels, 1 more. The table's allocation ended the engine.
+    for window in ["1073740165", "2147483647"] {
+        let extra = format!("-window_size\0{window}");
+        let error = run_pair("tblastn", query_text, subject_text, "6", &extra).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "a -window_size of {window} with a query of 1660 letters ("
+            )) && error.ends_with(" is not supported by LOSAT's TBLASTN"),
+            "{error}"
+        );
+    }
     // The serial module has no threads to give (as the CLI built without them).
     #[cfg(not(feature = "parallel"))]
     assert!(run_pair(

@@ -550,9 +550,14 @@ impl FormatObserver for CountedObserver<'_> {
         self.observer.pssm_query(query);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
         self.shared += 1;
-        self.observer.round_begin(query, round);
+        self.observer.round_begin(query, round, subject);
+    }
+
+    // Not counted: it gives nothing itself, and a run alone gives it again for its own rows.
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.observer.round_result(query, round, subject);
     }
 
     fn rounds_converged(&mut self, query: usize) {
@@ -699,14 +704,19 @@ impl FormatObserver for AloneObserver<'_> {
         }
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
         // A round that the call's searches gave begins again: the events of the format's rows
         // after it fill its part.
         match self.after_given() {
-            true => self.observer.round_begin(query, round),
+            true => self.observer.round_begin(query, round, subject),
             false => self.observer.round_again(self.rounds),
         }
         self.rounds += 1;
+    }
+
+    // Also of a result that the call's searches gave: the rows after it fill its part.
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.observer.round_result(query, round, subject);
     }
 
     fn rounds_converged(&mut self, query: usize) {
@@ -2014,8 +2024,12 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.pssm_query(query);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.observer.round_begin(query, round);
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.observer.round_begin(query, round, subject);
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.observer.round_result(query, round, subject);
     }
 
     fn rounds_converged(&mut self, query: usize) {

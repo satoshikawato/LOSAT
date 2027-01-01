@@ -11,30 +11,16 @@ fn whole(letters: &[u8]) -> QueryRecord<'_> {
 
 fn hsp(frame: i32, q: (usize, usize), s: (usize, usize), ops: Option<Vec<GapEditOp>>) -> BlastnHsp {
     BlastnHsp {
-        identity: 0.0,
-        length: 0,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 0,
-        q_end: 0,
-        s_start: 0,
-        s_end: 0,
         e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
         query_frame: frame,
         // The context's length, as the engine sets it: the tests' queries have 8 letters.
         query_length: 8,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 0,
         internal_q_offset_0: q.0 as i32,
         internal_q_end_0: q.1 as i32,
         internal_s_offset_0: s.0,
         internal_s_end_0: s.1,
-        internal_query_context_offset: 0,
         gap_info: ops,
-        num_positives: 0,
+        ..BlastnHsp::blank()
     }
 }
 
@@ -547,39 +533,6 @@ fn a_callers_query_gap_character_is_a_residue_of_its_row() {
             "{strand} {range:?}"
         );
     }
-}
-
-// A context in BLASTNA (either letter case, no uppercase copy) gives the block of the
-// letters it was encoded from.
-#[test]
-fn karlin_of_blastna_equals_karlin_of_letters() {
-    for seq in [
-        &b"ACGTACGTTTGA"[..],
-        b"acgtnACGTRYKMSWBDHVnn-",
-        b"NNNN",
-        b"",
-        b"aaaaCCCCggggTTTTUu",
-    ] {
-        let blastna = encode_iupac_to_blastna(seq);
-        let from_letters = query_ungapped_karlin(seq, 2, -3);
-        let from_blastna = query_ungapped_karlin_blastna(&blastna, 2, -3);
-        match (from_letters, from_blastna) {
-            (None, None) => {}
-            (Some(a), Some(b)) => {
-                assert_eq!(a.lambda.to_bits(), b.lambda.to_bits());
-                assert_eq!(a.k.to_bits(), b.k.to_bits());
-                assert_eq!(a.h.to_bits(), b.h.to_bits());
-            }
-            other => panic!("{seq:?}: {other:?}"),
-        }
-    }
-}
-
-#[test]
-fn an_all_n_query_has_no_ungapped_block() {
-    assert!(query_ungapped_karlin(b"NNNN", 2, -3).is_none());
-    let acgt = query_ungapped_karlin(b"ACGTACGTTTGA", 2, -3).unwrap();
-    assert!((acgt.lambda - 0.634).abs() < 5e-4);
 }
 
 // Line RG item X7-2b: the rows of a reported sequence whose Bioseq NCBI's scope finds as a query

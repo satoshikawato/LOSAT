@@ -10,22 +10,17 @@ import { instantiateSerial, RunDirectory, sha256Hex } from 'losat';
 import { COUNTS_EDGE_BYTES, countsEnds, recordKeys, WINDOW_MASKER_FLAG } from 'losat/domain';
 import type { EngineRunRequest } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
-import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../src/application/coordinator';
+import type { EnqueueAllResult, SearchRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
-import { SearchDraft } from '../../src/application/draft';
 import { buildArgv } from '../../src/domain/argv';
 import { changedFields, formParameters, setField, writtenValue, type EngineOption } from '../../src/domain/parameters';
 import { programById } from '../../src/domain/programs';
-import { DataService } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
 import { countsKey, WasmEngine } from '../../../packages/losat/src/infra/engine-worker/gateway';
 import type { EngineCommand, EngineEvent, WorkerCounts, WorkerRun } from '../../../packages/losat/src/infra/engine-worker/protocol';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
-import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
+import { testCoordinator, testData, testDraft } from './support/services';
 import {
   EngineCallError,
   EngineStoppedError,
@@ -78,40 +73,19 @@ describe('the WindowMasker counts field', () => {
 // --- the draft ----------------------------------------------------------------------------------
 
 function draftSetup() {
-  let token = 0;
-  const data = new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData();
   const fake = new FakeEngine();
   const engine = { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: fake.validate.bind(fake), strategyInputs: fake.strategyInputs.bind(fake), prepare: () => undefined };
-  let id = 0;
-  const coordinator = new Coordinator({
-    engine: { ...engine, run: fake.run.bind(fake), cancel: fake.cancel.bind(fake) },
-    data,
-    downloader: { save: () => undefined },
-    now: () => 0,
-    newRunId: () => `run-${++id}`,
-    digest: sha256Hex,
-  });
+  const coordinator = testCoordinator({ engine: { ...engine, run: fake.run.bind(fake), cancel: fake.cancel.bind(fake) }, data });
   const requests: SearchRequest[] = [];
-  const draft = new SearchDraft({
+  const draft = testDraft({
     engine,
     data,
+    coordinator,
     enqueueAll: async (batch): Promise<EnqueueAllResult> => {
       requests.push(...batch);
       return coordinator.enqueueAll(batch);
     },
-    runInput: (revisionIds) => coordinator.runInput(revisionIds),
-    digest: sha256Hex,
-    fetcher: new FakeAccessionFetcher(),
-    now: () => 0,
-    debounceMs: 0,
   });
   return { draft, coordinator, requests };
 }

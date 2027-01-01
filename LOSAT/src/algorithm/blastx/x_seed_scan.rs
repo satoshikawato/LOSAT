@@ -188,12 +188,10 @@ impl Lookup {
     }
 }
 
-/// The `[X_SHADOW]` summaries of the BXDIAG, BXUNGAPSENT and BXSUBJFLOW switches (printed by `main`
-/// at exit, one line per switch that ran in shadow mode).
+/// The `[X_SHADOW]` summary of the BXSUBJFLOW switch (printed by `main` at exit where it ran in
+/// shadow mode).
 // No NCBI counterpart: prints the shadow-mode counters; it does not change any value NCBI computes.
 pub fn print_shadow_stats() {
-    super::x_seed_diag::x_print_shadow_summary();
-    super::x_ungap_sent::print_shadow_stats();
     #[cfg(feature = "parallel")]
     super::super::search::x_subject_flow::x_print_shadow_summary();
 }
@@ -284,7 +282,7 @@ fn x_word_finder_scan_with<S: BxScoring>(
     };
     // EXPERIMENT (LOSAT_X_BXDIAG): the fused loop where it acts (x_seed_diag.rs); where it does
     // not, the direct loop.
-    if super::x_seed_diag::x_bxdiag_mode() != 0 {
+    if super::x_seed_diag::x_bxdiag_on() {
         if let Some(hits) = super::x_seed_diag::x_word_finder_diag(
             scoring, batch, parameters, options, subject, lookup, diagonals, sent,
         )? {
@@ -467,7 +465,7 @@ fn x_word_finder_direct_sent<S: BxScoring, const W: usize>(
         crate::utils::xreach::x_reach!("LOSAT_X_BXHITBF", acts);
     }
     macro_rules! direct {
-        ($hit_bf:literal, $shadow:literal) => {
+        ($hit_bf:literal) => {
             x_word_finder_direct_with::<$hit_bf, _, _>(
                 batch,
                 parameters,
@@ -477,17 +475,16 @@ fn x_word_finder_direct_sent<S: BxScoring, const W: usize>(
                 diagonals,
                 scan_byte,
                 move |_: &[u8], _: &[u8], s_left_off, s_right_off, q_right_off, dropoff, _| {
-                    sent.two_hit::<$shadow, W>(s_left_off, s_right_off, q_right_off, dropoff)
+                    sent.two_hit::<W>(s_left_off, s_right_off, q_right_off, dropoff)
                 },
                 extend_one_hit_blosum62,
             )
         };
     }
-    match (acts, sent.shadow()) {
-        (true, false) => direct!(true, false),
-        (true, true) => direct!(true, true),
-        (false, false) => direct!(false, false),
-        (false, true) => direct!(false, true),
+    if acts {
+        direct!(true)
+    } else {
+        direct!(false)
     }
 }
 

@@ -561,22 +561,16 @@ mod ncbi_frozen {
         };
         let target = dir.join("rpsdb");
         std::fs::create_dir_all(&target).unwrap();
-        let src = crate_dir().join("tests/db_search/rps");
-        for entry in std::fs::read_dir(&src).unwrap() {
-            let file = entry.unwrap().file_name().to_string_lossy().into_owned();
-            let Some(stem) = file.strip_suffix(".gz") else {
-                continue;
-            };
-            if !spec
-                .split('+')
-                .any(|name| stem.starts_with(&format!("{name}.")))
-                || drop
-                    .as_deref()
-                    .is_some_and(|extension| stem.ends_with(extension))
-            {
-                continue;
+        for name in spec.split('+') {
+            rps::inflate_database(name, &target);
+        }
+        if let Some(extension) = drop {
+            for entry in std::fs::read_dir(&target).unwrap() {
+                let path = entry.unwrap().path();
+                if path.to_string_lossy().ends_with(&extension) {
+                    std::fs::remove_file(path).unwrap();
+                }
             }
-            std::fs::write(target.join(stem), rps::inflated(stem)).unwrap();
         }
         target
     }

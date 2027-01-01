@@ -10104,8 +10104,7 @@ fn the_subject_archive_keeps_the_finds_that_ncbis_rule_takes() {
     );
     // A call without the archive keeps nothing for it (`archived` empty), where the program's
     // archive would write the find: BLASTP's own find and BLASTX's weak `pir` find beside a table
-    // alone are found, not archived (BLASTX keeps, or reads again, the found records of
-    // `archived` for its archive: `blastx::native::archived_records`).
+    // alone are found, not archived.
     assert_eq!(
         resolve(own, vec![FoundWriter::Table(None)], blastp),
         Ok((vec![4], Vec::new()))

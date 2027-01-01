@@ -208,10 +208,14 @@ impl SearchDatabase for BlastpDatabase {
         &mut self.taxdb
     }
 
-    /// `program` and `rps_units` (none: the library runs no RPS-BLAST) are the opening's;
-    /// `rps_state` is made again, and so are the records of the block search's calls before
-    /// (`finds_before`, `shown_before`), which are one search's, also in a later query batch of the
-    /// run, as the records of its loads are (`shared::TaxdbRun::begin_search`).
+    /// `program` is the opening's. `rps_units` needs nothing here: each search puts in units of its
+    /// own options (`open_search_database`: `rps_hooks::with_units`). `rps_state` stays: it holds
+    /// what the searches before have checked of the profile files, and what those files were, so that
+    /// a search checks a changed one again (`RpsVolumeSetup::open`); each search opens the
+    /// files itself and gives their errors and warnings. The records of the block search's calls
+    /// before are made again (`finds_before`, `shown_before`), which are one search's, also in a
+    /// later query batch of the run, as the records of its loads are
+    /// (`shared::TaxdbRun::begin_search`).
     fn begin_own_fields(&mut self) {
         let Self {
             db: _,
@@ -220,11 +224,10 @@ impl SearchDatabase for BlastpDatabase {
             formatter_reads: _,
             program: _,
             rps_units: _,
-            rps_state,
+            rps_state: _,
             finds_before,
             shown_before,
         } = self;
-        *rps_state = Default::default();
         *finds_before = Default::default();
         *shown_before = Default::default();
     }
@@ -1021,6 +1024,14 @@ impl BlastpDatabase {
     pub(super) fn share_taxdb_of(&self, main: &BlastpDatabase) {
         self.db.share_taxdb_of(&main.db);
         self.taxdb.share_taxdb_of(&main.taxdb, &main.db);
+    }
+
+    /// The end of a search in which this database shared `-db`'s states (`share_utf8_post_of`,
+    /// `share_taxdb_of`): it has its own again, before the run's next search starts it
+    /// (`HeldDatabase::open`) and it shares `-db`'s of that search.
+    pub(super) fn end_sharing(&mut self) {
+        self.db.end_sharing();
+        self.taxdb.end_sharing();
     }
 
     /// The number of included sequences (`SeqDb::num_seqs`: the OIDs that the alias files'

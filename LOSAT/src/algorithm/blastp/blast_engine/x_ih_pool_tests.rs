@@ -1,5 +1,6 @@
 use super::super::BlastpUngappedData;
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn hit(i: usize) -> InitHSP {
     let i = i as i32;
@@ -102,11 +103,9 @@ fn threads_sharing_the_pool_keep_their_own_hits() {
             let pool = &pool;
             scope.spawn(move || {
                 let mut scratch = Vec::with_capacity(OWN_LEN);
-                let mut state = 0x9E37_79B9_7F4A_7C15u64 ^ t as u64;
+                let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15 ^ t as u64);
                 for n in 0..300usize {
-                    state ^= state << 13;
-                    state ^= state >> 7;
-                    state ^= state << 17;
+                    let state = random.next();
                     let count = match state % 10 {
                         0 => (state >> 8) as usize % 20_000,
                         1..=3 => (state >> 8) as usize % 600,

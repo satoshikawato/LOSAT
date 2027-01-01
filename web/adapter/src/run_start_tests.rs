@@ -1578,6 +1578,21 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         refusal("blastp", "taxonomy4blast.sqlite3"),
         "taxonomy4blast.sqlite3 shadowing BLASTDB: validate"
     );
+    // One that is not in NCBI's form ends the run with the command line's error.
+    let sqlite = tmp_dir.join("taxonomy4blast.sqlite3");
+    std::fs::write(&sqlite, b"no database").unwrap();
+    let mut other_form = sqlite_shadow_words[..sqlite_shadow_words.len() - 2].to_vec();
+    other_form[6] = "../../LOSAT/tests/db_search/taxfilter/tfp";
+    assert_eq!(
+        run_db_of(&other_form).0.unwrap_err(),
+        format!(
+            "{}: this file is damaged, or it is not taxonomy4blast.sqlite3 as NCBI distributes it; \
+             replace it with the one in https://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz",
+            sqlite.display()
+        ),
+        "taxonomy4blast.sqlite3 in another form: run"
+    );
+    std::fs::copy(&sqlite_fixture, &sqlite).unwrap();
     // When `taxdb.bti` exists in BLASTDB, every format of a search of a database refuses
     // `-logfile taxdb.bti`, which the run would find first, in place of BLASTDB's file (line WQA
     // D35).
@@ -3000,8 +3015,8 @@ fn a_version_comes_before_the_configuration_and_the_help_after_it() {
 #[test]
 fn range_recorder_faults_when_hit_list_count_mismatches_parts() {
     let mut recorder = RangeRecorder::new(vec![6], vec![Arc::new(AtomicU64::new(0))]);
-    recorder.round_begin(0, 1);
-    recorder.round_begin(0, 2);
+    recorder.round_begin(0, 1, 0);
+    recorder.round_begin(0, 2, 0);
     assert_eq!(recorder.parts.len(), 2);
 
     // Zero hit lists (e.g. search that handed over no hit list) or exact match is valid.
@@ -3019,7 +3034,7 @@ fn range_recorder_faults_when_hit_list_count_mismatches_parts() {
 
     // More hit lists than parts also faults.
     let mut extra = RangeRecorder::new(vec![6], vec![Arc::new(AtomicU64::new(0))]);
-    extra.round_begin(0, 1);
+    extra.round_begin(0, 1, 0);
     extra.check_hit_lists(3);
     assert_eq!(
         extra.fault.as_deref(),

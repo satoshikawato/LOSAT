@@ -87,9 +87,8 @@ pub struct BatchResults {
     /// (`empty_rows::prefetch_reads_unranged_row`).
     pub unlisted_subject_row_throws: bool,
     /// RPSTBLASTN over several volumes: the number of each query's merged lists that the
-    /// formatter's cut to the hit list size keeps, which counts following lists whose Seq-align
-    /// ids match as one subject (`database::ReportedSubjects::for_batch`,
-    /// `common::database::joined_cut`). Empty where the reports take
+    /// formatter's cut to the hit list size keeps, which counts copies of one record that follow
+    /// each other as one subject (`database::cut_to_shown`). Empty where the reports take
     /// `ResolvedOptions::shown_lists` (`BatchResults::cut_lists`).
     pub shown: Vec<usize>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:102-104
@@ -149,6 +148,17 @@ impl BatchResults {
         } else {
             self.cut_lists(query, cut)
         }
+    }
+
+    /// The lists of the query `query` that the report of `options` shows (`read_lists`): those of
+    /// the hits of outfmt 0 and of the library's hit list, whose `options` are the search's first
+    /// format's (`report::pairwise_hits`).
+    pub(crate) fn hit_lists(
+        &self,
+        query: usize,
+        options: &super::args::ResolvedOptions,
+    ) -> &[HspList] {
+        self.read_lists(query, options.shown_lists(), options.takes_every_list())
     }
 }
 

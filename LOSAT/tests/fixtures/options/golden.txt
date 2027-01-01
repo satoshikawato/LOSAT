@@ -1790,6 +1790,7 @@ batch_scope = None
 pssm_versions.asn = 1
 pssm_versions.ascii = 1
 pssm_check = Call
+domain_run = DomainRun
 domain_inclusion_ethresh = 0.05
 rpsdb = "cdd_delta"
 show_domain_hits = false
@@ -2030,6 +2031,7 @@ query_loc = None
 parse_deflines = false
 num_threads = 1
 mt_mode = None
+first_query_ordinal = 0
 [rpsblast -export_search_strategy x]
 - export_search_strategy = None
 + export_search_strategy = "x"
@@ -2168,6 +2170,7 @@ parse_deflines = false
 num_threads = 1
 mt_mode = None
 use_sw_tback = false
+first_query_ordinal = 0
 [rpstblastn -export_search_strategy x]
 - export_search_strategy = None
 + export_search_strategy = "x"

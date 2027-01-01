@@ -3985,9 +3985,9 @@ impl<W: std::io::Write> SideFileWriter<W> {
     ) -> anyhow::Result<()> {
         let pieces = if self.in_pieces { pieces() } else { Vec::new() };
         self.part(document, &pieces)?;
-        // A report written whole, after the posts of its making (blastx's held side files at
-        // their release; a report of the framing goes through `part` and `finish`, which hand
-        // the chain to the report's posts): `Close`'s chain now.
+        // A file written whole, after the posts of its report's making (the empty one of a report
+        // that is not written, `Xml2Document`; a report of the framing goes through `part` and
+        // `finish`, which hand the chain to the report's posts): `Close`'s chain now.
         match self.finish()? {
             Some(chain) => post_close_chain(&chain),
             None => Ok(()),

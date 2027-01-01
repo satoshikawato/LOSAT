@@ -11,20 +11,7 @@ use crate::algorithm::tblastx::lookup::BlastAaLookupTable;
 use crate::algorithm::tblastx::x_aascan_bf::{x_scan_one_range_bf, X_SCAN_BF_SLACK};
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
-
-struct XorShift(u64);
-
-impl XorShift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 const AMINO: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
 
@@ -90,26 +77,26 @@ fn calls(
 // stop the scan after a few words (as aascan_unit_test.cpp's ScanOffsetTest scans).
 #[test]
 fn x_scan_bf_equals_ncbi_scan_on_random_subjects() {
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut compared = 0usize;
     let mut stops = 0usize;
     for case in 0..24 {
         let num_queries = [1, 1, 3, 12][case % 4];
         let queries: Vec<Vec<u8>> = (0..num_queries)
             .map(|_| {
-                let len = 20 + rng.below(380);
+                let len = 20 + rng.below(380_usize);
                 (0..len).map(|_| AMINO[rng.below(AMINO.len())]).collect()
             })
             .collect();
         let threshold = [11, 13, 15][case % 3];
-        // Word size 3 takes the loop with constant shifts, 2 and 4 the general one.
+        // One counted loop, compiled for each of the three word sizes.
         let word_length = [3, 3, 3, 3, 2, 4][case % 6];
         let lookup = lookup_for(&queries, threshold, word_length);
         let longest = lookup.longest_chain.max(1) as usize;
         // A translated frame in ncbistdaa: residues 1..=25 (X = 21, stop = 25 included),
         // sentinel 0 after the last one.
         let len = [3, 4, 255, 256, 257, 1_000, 20_000][case % 7];
-        let mut subject: Vec<u8> = (0..len).map(|_| 1 + rng.below(25) as u8).collect();
+        let mut subject: Vec<u8> = (0..len).map(|_| 1 + rng.below(25_u8)).collect();
         subject.push(0);
         let wl = lookup.word_length;
         let last = len - wl;
@@ -163,7 +150,7 @@ fn x_scan_bf_equals_ncbi_scan_on_random_subjects() {
 // any bytes, a word's masked index reading its presence entry in bounds (`XScanCells`).
 #[test]
 fn x_scan_bf_equals_ncbi_scan_on_letters_past_the_alphabet() {
-    let mut rng = XorShift(0x0bad_5eed_1234_5678);
+    let mut rng = Random::xorshift(0x0bad_5eed_1234_5678);
     let mut compared = 0usize;
     for word_length in [3, 2, 4] {
         let queries: Vec<Vec<u8>> = (0..3)
@@ -175,9 +162,9 @@ fn x_scan_bf_equals_ncbi_scan_on_letters_past_the_alphabet() {
             let subject: Vec<u8> = (0..2_000)
                 .map(|_| {
                     if top_only {
-                        28 + rng.below(228) as u8
+                        28 + rng.below(228_u8)
                     } else {
-                        rng.below(256) as u8
+                        rng.below(256_u32) as u8
                     }
                 })
                 .collect();

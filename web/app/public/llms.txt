@@ -5,6 +5,7 @@
 Install:
 
 - CLI (Bioconda, Linux and macOS): `conda install -c bioconda -c conda-forge losat`
+- CLI (PyPI, Linux, macOS, and Windows): `pip install losat` (also `pipx install losat` or `uv tool install losat`)
 - CLI (Cargo): `cargo install --locked losat`
 - CLI (pre-built archives for Linux, macOS, Windows, WASI): [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases)
 - Python library (without the `losat` command): `pip install pylosat`
@@ -22,7 +23,7 @@ Browser (LOSAT Web): runs `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `p
 
 ## Manual
 
-- [Installation](https://satoshikawato.github.io/LOSAT/installation.html): Bioconda, Cargo, GitHub Release archives, WASI modules, and source builds.
+- [Installation](https://satoshikawato.github.io/LOSAT/installation.html): Bioconda, PyPI, Cargo, GitHub Release archives, WASI modules, and source builds.
 - [Quick start](https://satoshikawato.github.io/LOSAT/quick-start.html): Common commands for FASTA files, standard input, and BLAST databases.
 - [Coming from NCBI BLAST+](https://satoshikawato.github.io/LOSAT/from-ncbi-blast.html): Running BLAST+ commands through `losat` or `losat --install-shims`.
 - [For AI agents](https://satoshikawato.github.io/LOSAT/ai-agents.html): Reference page for AI agents using LOSAT.

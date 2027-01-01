@@ -4544,6 +4544,11 @@ fn section_hsps_of(
                 0,
                 strands,
             );
+            // Another copy of the row's record (`record_rows`).
+            let record = parsed.get(own as usize).and_then(Option::as_ref);
+            if row != own && record.is_some_and(|subject| subject.own_record().is_some()) {
+                hsps.set_copy(own);
+            }
         }
     }
     hsps
@@ -8856,6 +8861,15 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         rejoins(previous, s_idx)
     }
 
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, &self.report.parsed_subjects)
+    }
+
     fn head<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -10022,6 +10036,15 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
         let (_, rejoins) = crate::report::db_subject::rank_search_joins(self.database_parsed());
         rejoins(previous, s_idx)
+    }
+
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, self.database_parsed())
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(

@@ -2,18 +2,14 @@
 //! which a `-subject` XML2 or JSON document never writes the last query, and the scopes of the
 //! queries.
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// A record of `letters` pseudo-random nucleotides (valid contexts, as `reader_batch`'s tests
 /// make them) with the title `title`.
 fn record(title: &str, letters: usize) -> FastaRecord {
-    let mut state = letters as u64 + 12345;
+    let mut random = Random::lcg(letters as u64 + 12345);
     let sequence = (0..letters)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            b"ACGT"[(state >> 60) as usize & 3]
-        })
+        .map(|_| b"ACGT"[(random.next() >> 27) as usize & 3])
         .collect();
     FastaRecord {
         internal_id: String::new(),

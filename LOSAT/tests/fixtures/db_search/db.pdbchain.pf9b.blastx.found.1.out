@@ -11,3 +11,64 @@ protein database search programs", Nucleic Acids Res. 25:3389-3402.
 Database: pdbdualx
            3 sequences; 640 total letters
 
+
+
+Query= AB600001.1 q1
+
+Length=660
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB600001.1 first                                                      462     5e-173
+1AB1_A dual                                                           462     6e-173
+1AB1_A other                                                          14.6    4.8   
+
+
+
+For reading frame +1 of query sequence:
+
+AB600001.1  1    MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWH  180
+AB600001.1  1    ..........W.................................................  60
+1AB1_A      1    ....................W.......................................  60
+
+AB600001.1  181  TLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYC  360
+AB600001.1  61   ............................................................  120
+1AB1_A      61   ............................................................  120
+
+AB600001.1  361  HWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSM  540
+AB600001.1  121  ............................................................  180
+1AB1_A      121  ............................................................  180
+1AB1_A      12   Y.I.KQ...N                                                    21
+
+AB600001.1  541  CHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM  660
+AB600001.1  181  ........................................  220
+1AB1_A      181  ........................................  220
+
+For reading frame -1 of query sequence:
+
+AB600001.1  54  EEFGRHVSVLAEFF  13
+AB600001.1  5   K...QDWY.PT...  18
+1AB1_A      5   K...QDAY.PT...  18
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 105623
+
+
+  Database: pdbdualx
+    Posted date:  Nov 28, 2026  5:59 PM
+  Number of letters in database: 640
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

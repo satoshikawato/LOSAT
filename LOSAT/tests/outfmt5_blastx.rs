@@ -10,117 +10,31 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::Output;
 
-mod temp_support;
-use temp_support::{Finished, TempFile};
-
-fn temp_dir(stem: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before Unix epoch")
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "losat_outfmt5_blastx_{stem}_{}_{}",
-        std::process::id(),
-        nanos
-    ));
-    fs::create_dir_all(&dir).expect("temp dir");
-    dir
-}
-
-fn run_str(args: &[&str]) -> Finished<Output, TempFile> {
-    run_env(args, &[])
-}
-
-fn run_env(args: &[&str], env: &[(&str, &str)]) -> Finished<Output, TempFile> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
-            command.env_remove(name);
-        }
-    }
-    // An --all-features binary at 2+ threads keeps this variable (see the other tests).
-    let log = TempFile::keep_on_failure("losat_outfmt5_worker", "worker.log");
-    command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-    command.envs(env.iter().copied());
-    let output = command.args(args).output().expect("run LOSAT");
-    Finished::new(output, log)
-}
-
-const PROTEIN: &str = "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
-
-/// One codon per amino acid.
-fn codon(letter: char) -> &'static str {
-    match letter {
-        'A' => "GCT",
-        'C' => "TGC",
-        'D' => "GAT",
-        'E' => "GAA",
-        'F' => "TTC",
-        'G' => "GGT",
-        'H' => "CAC",
-        'I' => "ATC",
-        'K' => "AAA",
-        'L' => "CTG",
-        'M' => "ATG",
-        'N' => "AAC",
-        'P' => "CCT",
-        'Q' => "CAG",
-        'R' => "CGT",
-        'S' => "TCT",
-        'T' => "ACC",
-        'V' => "GTG",
-        'W' => "TGG",
-        'Y' => "TAC",
-        other => panic!("no codon for {other}"),
-    }
-}
-
-fn back_translate(protein: &str) -> String {
-    protein.chars().map(codon).collect()
-}
-
-fn fasta(path: &Path, records: &[(&[u8], &[u8])]) {
-    let mut text = Vec::new();
-    for (title, sequence) in records {
-        text.extend_from_slice(b">");
-        text.extend_from_slice(title);
-        text.push(b'\n');
-        text.extend_from_slice(sequence);
-        text.push(b'\n');
-    }
-    fs::write(path, text).expect("write FASTA");
-}
+#[cfg(unix)]
+use crate::support::formats::command_in;
+use crate::support::formats::xml::{self, plain_queries};
+use crate::support::formats::{
+    back_translate, fasta_bytes, refused_for_punctuation, run_in, PROTEIN, PUNCTUATION, THREADS,
+};
+use crate::support::{crate_dir, scratch};
 
 /// `document` to the end of its Iteration `n`, whose line feed comes with the next: what a run
 /// writes that stops after `n` Iterations (none: nothing, the header comes with the first).
-fn first_iterations(document: &[u8], n: usize) -> String {
+fn first_iterations(document: &[u8], n: usize) -> Vec<u8> {
     let text = std::str::from_utf8(document).expect("UTF-8");
     if n == 0 {
-        return String::new();
+        return Vec::new();
     }
     let (at, end) = text
         .match_indices("</Iteration>")
         .nth(n - 1)
         .expect("Iteration");
-    text[..at + end.len()].to_string()
+    document[..at + end.len()].to_vec()
 }
-
-fn refused_as(output: &Output, what: &str, label: &str) {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
-    assert!(
-        stderr.contains(&format!(
-            "{what} with punctuation that NCBI BLAST+ 2.17.0 crashes on when it makes the definition line is not supported by LOSAT's BLASTX"
-        )),
-        "{label}: {stderr}"
-    );
-}
-
-/// The title of punctuation that NCBI's `x_CleanAndCompress` reads past the end of.
-const PUNCTUATION: &[u8] = b", ,";
 
 /// 30 queries of about 1,500 letters (the batch holds 10,002 letters, so several batches),
 /// each the back-translation of the protein, on alternate strands.
@@ -137,58 +51,29 @@ fn many_queries(path: &Path, bad_title: Option<(usize, &[u8])>) {
             _ => 'A',
         })
         .collect();
-    let titles: Vec<String> = (0..30).map(|n| format!("q{n} plain")).collect();
-    let mut records: Vec<(&[u8], &[u8])> = Vec::new();
-    for n in 0..30 {
-        let sequence = if n % 2 == 0 { &forward } else { &reverse };
-        records.push((titles[n].as_bytes(), sequence.as_bytes()));
-    }
-    if let Some((index, title)) = bad_title {
-        records[index].0 = title;
-    }
-    fasta(path, &records);
+    plain_queries(
+        path,
+        30,
+        |n| {
+            if n % 2 == 0 {
+                forward.as_str()
+            } else {
+                reverse.as_str()
+            }
+        },
+        bad_title,
+    );
 }
 
 #[test]
 fn several_batches_make_one_document_with_global_iteration_numbers() {
-    let dir = temp_dir("batches");
+    let dir = scratch("outfmt5_blastx_batches");
     let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
     many_queries(&query, None);
-    fasta(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
-    for threads in ["1", "4", "8", "16"] {
-        let output = run_str(&[
-            "blastx",
-            "-query",
-            query.to_str().unwrap(),
-            "-subject",
-            subject.to_str().unwrap(),
-            "-outfmt",
-            "5",
-            "-num_threads",
-            threads,
-        ]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(0), "{stderr}");
-        let text = String::from_utf8(output.stdout.clone()).expect("ASCII");
-        assert_eq!(text.matches("<?xml").count(), 1);
-        assert_eq!(text.matches("<BlastOutput_program>").count(), 1);
-        assert_eq!(text.matches("<Iteration>").count(), 30);
-        for n in 1..=30 {
-            assert!(
-                text.contains(&format!("<Iteration_iter-num>{n}</Iteration_iter-num>")),
-                "{n}"
-            );
-        }
-        // the numbers rise in the order of the document
-        let numbers: Vec<u32> = text
-            .split("<Iteration_iter-num>")
-            .skip(1)
-            .map(|rest| rest.split('<').next().unwrap().parse().unwrap())
-            .collect();
-        assert_eq!(numbers, (1..=30).collect::<Vec<u32>>());
-        assert!(text.ends_with("</Iteration>\n</BlastOutput_iterations>\n</BlastOutput>\n\n"));
-    }
-    fs::remove_dir_all(dir).ok();
+    fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
+    xml::several_batches_make_one_document_with_global_iteration_numbers(
+        "blastx", &query, &subject, 30,
+    );
 }
 
 /// The run of `blastx -outfmt 5` on `query` and `subject` at 1 thread, at 4 threads, at 4
@@ -199,7 +84,7 @@ fn runs(
     query: &Path,
     subject: &Path,
     extra: &[&str],
-) -> Vec<(String, Finished<Output, TempFile>, Vec<u8>)> {
+) -> Vec<(String, Output, Vec<u8>)> {
     let mut results = Vec::new();
     let variants: [(&str, &str, &[(&str, &str)]); 3] = [
         ("1 thread", "1", &[]),
@@ -222,39 +107,33 @@ fn runs(
         args.extend_from_slice(extra);
         let mut with_out = args.clone();
         with_out.extend_from_slice(&["-out", out.to_str().unwrap()]);
-        let output = run_env(&with_out, env);
+        let output = run_in(crate_dir(), &with_out, env);
         let file = fs::read(&out).expect("the -out file is made before the search");
         results.push((what.to_string(), output, file));
-        let output = run_env(&args, env);
+        let output = run_in(crate_dir(), &args, env);
         results.push((format!("{what}, stdout"), output, Vec::new()));
     }
     results
 }
 
-/// `refused_as` for every run of `runs`: rc 1, the message, and `written` on standard output or in
-/// the `-out` file.
-fn all_refused(
-    results: &[(String, Finished<Output, TempFile>, Vec<u8>)],
-    what: &str,
-    written: &str,
-) {
+/// [`refused_for_punctuation`] for every run of `runs`: rc 1, the message, and `written` on
+/// standard output or in the `-out` file.
+fn all_refused(results: &[(String, Output, Vec<u8>)], what: &str, written: &[u8]) {
     for (variant, output, file) in results {
-        let label = format!("{what} ({variant})");
-        refused_as(output, what, &label);
-        let (stdout, file_text) = match variant.ends_with(", stdout") {
-            true => (written, ""),
-            false => ("", written),
+        let (stdout, file_text): (&[u8], &[u8]) = match variant.ends_with(", stdout") {
+            true => (written, b""),
+            false => (b"", written),
         };
-        assert_eq!(String::from_utf8_lossy(&output.stdout), stdout, "{label}");
-        assert_eq!(String::from_utf8_lossy(file), file_text, "{label}: -out");
+        refused_for_punctuation(output, "BLASTX", what, stdout, variant);
+        assert!(file == file_text, "{what} ({variant}): the -out file");
     }
 }
 
 #[test]
 fn a_bad_query_title_leaves_the_iterations_of_the_batches_before() {
-    let dir = temp_dir("later_query");
+    let dir = scratch("outfmt5_blastx_later_query");
     let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
-    fasta(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
+    fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
     many_queries(&query, None);
     let plain = runs(&dir, &query, &subject, &[]);
     // Eight queries make a batch: the second query of the fourth batch, the last of the file, one
@@ -267,7 +146,6 @@ fn a_bad_query_title_leaves_the_iterations_of_the_batches_before() {
             &first_iterations(&plain[1].1.stdout, before),
         );
     }
-    fs::remove_dir_all(dir).ok();
 }
 
 /// 30 queries: the first 25 are the back-translation of `PROTEIN` (hits for the subject `s1`),
@@ -278,14 +156,19 @@ fn late_hit_files(dir: &Path, s2_title: &[u8]) -> (PathBuf, PathBuf) {
     let padding = "ACGTTGCAAGCTTGCA".repeat(60);
     let first = format!("{}{padding}", back_translate(PROTEIN));
     let late = format!("{}{padding}", back_translate(OTHER_PROTEIN_LONG));
-    let titles: Vec<String> = (0..30).map(|n| format!("q{n} plain")).collect();
-    let mut records: Vec<(&[u8], &[u8])> = Vec::new();
-    for n in 0..30 {
-        let sequence = if n < 25 { &first } else { &late };
-        records.push((titles[n].as_bytes(), sequence.as_bytes()));
-    }
-    fasta(&query, &records);
-    fasta(
+    plain_queries(
+        &query,
+        30,
+        |n| {
+            if n < 25 {
+                first.as_str()
+            } else {
+                late.as_str()
+            }
+        },
+        None,
+    );
+    fasta_bytes(
         &subject,
         &[
             (b"s1 subject", PROTEIN.as_bytes()),
@@ -303,20 +186,24 @@ const OTHER_PROTEIN_LONG: &str =
 
 #[test]
 fn a_bad_subject_title_hit_in_a_later_batch_leaves_the_batches_before() {
-    let dir = temp_dir("later_subject");
+    let dir = scratch("outfmt5_blastx_later_subject");
     // Control: the same searches with a plain title; s2 is hit by the late queries alone.
     let (query, subject) = late_hit_files(&dir, b"s2 plain");
-    let control = run_str(&[
-        "blastx",
-        "-query",
-        query.to_str().unwrap(),
-        "-subject",
-        subject.to_str().unwrap(),
-        "-outfmt",
-        "5",
-        "-evalue",
-        "1e-10",
-    ]);
+    let control = run_in(
+        crate_dir(),
+        &[
+            "blastx",
+            "-query",
+            query.to_str().unwrap(),
+            "-subject",
+            subject.to_str().unwrap(),
+            "-outfmt",
+            "5",
+            "-evalue",
+            "1e-10",
+        ],
+        &[],
+    );
     assert_eq!(control.status.code(), Some(0));
     let text = String::from_utf8(control.stdout.clone()).expect("ASCII");
     assert_eq!(
@@ -332,19 +219,18 @@ fn a_bad_subject_title_hit_in_a_later_batch_leaves_the_batches_before() {
         "a subject title",
         &first_iterations(&control.stdout, 24),
     );
-    fs::remove_dir_all(dir).ok();
 }
 
 #[test]
 fn a_bad_subject_title_without_a_hit_gives_the_whole_document() {
-    let dir = temp_dir("subject_no_hit");
+    let dir = scratch("outfmt5_blastx_subject_no_hit");
     // No query hits s2: its title is never written, so the document is NCBI's (it equals the
     // document of the same searches with a plain title, which has been compared with
     // `blastx -outfmt 5 -num_threads 1` of NCBI BLAST+ 2.17.0), whatever the title.
     let write = |s2_title: &[u8]| {
         let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
         many_queries(&query, None);
-        fasta(
+        fasta_bytes(
             &subject,
             &[
                 (b"s1 subject", PROTEIN.as_bytes()),
@@ -377,7 +263,6 @@ fn a_bad_subject_title_without_a_hit_gives_the_whole_document() {
             }
         }
     }
-    fs::remove_dir_all(dir).ok();
 }
 
 // A query that is not a regular file (OF4b review finding 1, DECISIONS 22 and its successor of
@@ -393,19 +278,13 @@ fn one_query_files(dir: &Path) -> (Vec<u8>, PathBuf) {
         back_translate(PROTEIN),
         "ACGTTGCAAGCTTGCA".repeat(20)
     );
-    fasta(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
+    fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
     (format!(">q1 plain\n{query}\n").into_bytes(), subject)
 }
 
 /// `blastx` reading the query from a named pipe that a writer thread fills.
 #[cfg(unix)]
-fn run_fifo(
-    dir: &Path,
-    text: &[u8],
-    subject: &Path,
-    format: &str,
-    out: Option<&Path>,
-) -> Finished<Output, TempFile> {
+fn run_fifo(dir: &Path, text: &[u8], subject: &Path, format: &str, out: Option<&Path>) -> Output {
     use std::io::Write;
     let fifo = dir.join(format!("query_{format}.fifo"));
     let made = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
@@ -433,7 +312,7 @@ fn run_fifo(
     if let Some(out) = out {
         args.extend_from_slice(&["-out", out.to_str().unwrap()]);
     }
-    let output = run_str(&args);
+    let output = run_in(crate_dir(), &args, &[]);
     writer.join().expect("writer thread");
     fs::remove_file(&fifo).ok();
     output
@@ -441,25 +320,12 @@ fn run_fifo(
 
 /// `blastx -query /dev/stdin` with a pipe on standard input.
 #[cfg(unix)]
-fn run_dev_stdin(
-    text: &[u8],
-    subject: &Path,
-    format: &str,
-    env: &[(&str, &str)],
-) -> Finished<Output, TempFile> {
+fn run_dev_stdin(text: &[u8], subject: &Path, format: &str, env: &[(&str, &str)]) -> Output {
     use std::io::Write;
     use std::process::Stdio;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
-            command.env_remove(name);
-        }
-    }
-    let log = TempFile::keep_on_failure("losat_outfmt5_worker", "worker.log");
-    command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-    command.envs(env.iter().copied());
-    let mut child = command
-        .args([
+    let (mut command, _home) = command_in(
+        crate_dir(),
+        &[
             "blastx",
             "-query",
             "/dev/stdin",
@@ -469,7 +335,10 @@ fn run_dev_stdin(
             format,
             "-evalue",
             "1e-10",
-        ])
+        ],
+        env,
+    );
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -482,7 +351,7 @@ fn run_dev_stdin(
     });
     let output = child.wait_with_output().expect("wait");
     writer.join().expect("writer thread");
-    Finished::new(output, log)
+    output
 }
 
 /// The document of the same query as a regular file.
@@ -490,17 +359,21 @@ fn run_dev_stdin(
 fn regular_file_document(dir: &Path, text: &[u8], subject: &Path) -> Vec<u8> {
     let query = dir.join("q.fa");
     fs::write(&query, text).unwrap();
-    let document = run_str(&[
-        "blastx",
-        "-query",
-        query.to_str().unwrap(),
-        "-subject",
-        subject.to_str().unwrap(),
-        "-outfmt",
-        "5",
-        "-evalue",
-        "1e-10",
-    ]);
+    let document = run_in(
+        crate_dir(),
+        &[
+            "blastx",
+            "-query",
+            query.to_str().unwrap(),
+            "-subject",
+            subject.to_str().unwrap(),
+            "-outfmt",
+            "5",
+            "-evalue",
+            "1e-10",
+        ],
+        &[],
+    );
     assert_eq!(document.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&document.stdout).contains("<Hit_def>s1 subject</Hit_def>"));
     document.stdout.clone()
@@ -509,7 +382,7 @@ fn regular_file_document(dir: &Path, text: &[u8], subject: &Path) -> Vec<u8> {
 #[cfg(unix)]
 #[test]
 fn a_named_pipe_query_gives_the_regular_files_document_for_outfmt_5() {
-    let dir = temp_dir("fifo_query");
+    let dir = scratch("outfmt5_blastx_fifo_query");
     let (text, subject) = one_query_files(&dir);
     let reference = regular_file_document(&dir, &text, &subject);
     let stdout = run_fifo(&dir, &text, &subject, "5", None);
@@ -526,13 +399,12 @@ fn a_named_pipe_query_gives_the_regular_files_document_for_outfmt_5() {
     assert_eq!(tabular.status.code(), Some(0));
     let rows = String::from_utf8(tabular.stdout.clone()).unwrap();
     assert!(rows.starts_with("q1\ts1\t"), "{rows}");
-    fs::remove_dir_all(dir).ok();
 }
 
 #[cfg(unix)]
 #[test]
 fn dev_stdin_from_a_pipe_gives_the_regular_files_document_for_outfmt_5() {
-    let dir = temp_dir("dev_stdin_query");
+    let dir = scratch("outfmt5_blastx_dev_stdin_query");
     let (text, subject) = one_query_files(&dir);
     let reference = regular_file_document(&dir, &text, &subject);
     let document = run_dev_stdin(&text, &subject, "5", &[]);
@@ -543,7 +415,6 @@ fn dev_stdin_from_a_pipe_gives_the_regular_files_document_for_outfmt_5() {
     assert_eq!(tabular.status.code(), Some(0));
     let rows = String::from_utf8(tabular.stdout.clone()).unwrap();
     assert!(rows.starts_with("q1\ts1\t"), "{rows}");
-    fs::remove_dir_all(dir).ok();
 }
 
 // Where the copy cannot be made (here the temporary directory does not exist; the WASI command
@@ -552,7 +423,7 @@ fn dev_stdin_from_a_pipe_gives_the_regular_files_document_for_outfmt_5() {
 #[cfg(unix)]
 #[test]
 fn a_pipe_query_that_cannot_be_copied_is_refused_for_outfmt_5() {
-    let dir = temp_dir("dev_stdin_no_tmp");
+    let dir = scratch("outfmt5_blastx_dev_stdin_no_tmp");
     let (text, subject) = one_query_files(&dir);
     let missing = dir.join("missing");
     let refused = run_dev_stdin(
@@ -568,16 +439,15 @@ fn a_pipe_query_that_cannot_be_copied_is_refused_for_outfmt_5() {
         stderr.contains("unsupported BLASTX query input for -outfmt 5: use a regular file"),
         "{stderr}"
     );
-    fs::remove_dir_all(dir).ok();
 }
 
 /// A reader error in a later batch leaves the Iterations of the batches before, without a trailer.
 #[test]
 fn a_reader_error_leaves_the_iterations_of_the_batches_before() {
-    let dir = temp_dir("reader_error");
+    let dir = scratch("outfmt5_blastx_reader_error");
     let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
     many_queries(&query, None);
-    fasta(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
+    fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
     let plain = runs(&dir, &query, &subject, STRICT);
     let written = first_iterations(&plain[1].1.stdout, 24);
     // Eight queries make a batch: the bad record, the 31st, is in the fourth.
@@ -596,7 +466,6 @@ fn a_reader_error_leaves_the_iterations_of_the_batches_before() {
             true => &output.stdout,
             false => file,
         };
-        assert_eq!(String::from_utf8_lossy(document), written, "{variant}");
+        assert!(document == &written, "{variant}: the document");
     }
-    fs::remove_dir_all(dir).ok();
 }

@@ -1,30 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { sha256Hex } from 'losat';
 import type { FastaReader } from 'losat/domain';
 import { ChangedFileError, changedFileMessage, currentFile } from '../../src/domain/chosen-file';
 import { DataService } from '../../src/infra/data/data-service';
 import { SourceFile } from '../../src/infra/data/source-file';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { DiskFile } from './support/disk-file';
-import { NodeInflater } from './support/node-inflater';
+import { testData } from './support/services';
 
 const decoder = new TextDecoder();
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
 const PARSED: FastaReader = { ...NUCLEOTIDE, parseDeflines: true };
 
 function service(readChunkBytes?: number): DataService {
-  let token = 0;
-  return new DataService({
-    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-    ...(readChunkBytes === undefined ? {} : { readChunkBytes }),
-  });
+  return testData(readChunkBytes === undefined ? {} : { readChunkBytes });
 }
 
 const OLD = '>a\nACGTACGT\n>b\nGGCC\n>c\nTTTT\n';

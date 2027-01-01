@@ -5,8 +5,7 @@ They share the 45 historical pairs in `comparison_cases.tsv` (TBLASTX, Megablast
 BLASTN and BLASTP), and retain the familiar `.out` / Bash `time` `.log` filenames inside a fresh run
 directory. The standard Wasm comparison uses the same threaded artifact for
 n1 and nN. A small `run.json` and per-output `.run.json` bind status, argv and
-file hashes to that run. `wasm_performance.py` remains available for detailed
-performance work; these quick checks do not require profiling or certification.
+file hashes to that run. These quick checks do not require profiling or certification.
 
 From the repository root:
 
@@ -484,15 +483,6 @@ the suite it belongs to. A listed case passes only with its listed output on
 every platform and is recorded as `ALLOWED_KNOWN_MISMATCH`
 (`all_exact_canonical_raw_bytes` is then false in the platform summary).
 
-`benchmark_wasm_threading.py --candidate-dir <build-root> --artifacts <wasi-dir>
---baseline-dir <baseline-build-root> --baseline-runners <saved-test-dir>
---oracle-dir <ncbi-bin-dir> --output-dir <evidence-dir>` records five workload
-shapes, at least one warmup and five measured repetitions, and rejects incorrect
-baseline output from timing comparisons. Cold processes, explicitly reused
-compiled modules, and repeated reactor instances have separate results. Reuse
-RSS is the process lifetime maximum, not an individual search's peak. Stage
-selection never substitutes for measured worker activity.
-
 BLASTP format checks cover long titles, empty query result sets, formats 0/7,
 and custom fields through both streaming and rendered-alignment paths. `qacc`
 and `qaccver` remain distinct columns. As in NCBI local FASTA searches, `stitle`
@@ -503,9 +493,7 @@ Standard artifact/CI defaults are threaded command and reactor. The reusable or
 manually dispatched `wasm-threading.yml` workflow accepts
 `include_serial_compatibility: true` to build and check serial compatibility.
 `build_wasi_artifacts.py --include-serial` and checker `--serial` arguments are
-explicit opt-ins. `benchmark_wasm_threading.py` defaults to native/threaded;
-include `serial` in `--kinds` when comparing the compatibility build. Frozen
-v0.1.0 certification and release contracts retain their historical target scope.
+explicit opt-ins. Frozen v0.1.0 certification and release contracts retain their historical target scope.
 
 ## Rust integration tests
 
@@ -526,7 +514,9 @@ of a run (`.run()`, `.ok()`, `.silent()`), `makeblastdb`, the paths of the test 
 scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`) and
 its files write `use crate::support::{losat, LosatCommand};`. Every suite declares it, and
 a new file uses it; a run that starts the binary through another program gives that command to `clean`
-(the binary's path: `losat().get_program()`). The files
+(the binary's path: `losat().get_program()`). A test that every program's output format file repeats has one
+body in `support/formats/`, one that the `run_local_<program>.rs` files repeat in
+`support/run_local_bodies.rs`; the program's file keeps the `#[test]` function and calls it. The files
 that clean the environment themselves or declare the older helper directories (`temp_support/`,
 `reach_support/`, `run_local_support/`) are not converted yet. A helper module is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.

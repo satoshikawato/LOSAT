@@ -22,7 +22,7 @@
 //! path. The opening of the database, the reader's errors and the rules for the stored
 //! titles are shared with BLASTP, BLASTN and TBLASTN (`algorithm::common::database`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -33,9 +33,10 @@ use super::subjects::Subjects;
 use super::PROTEIN_SUBJECTS;
 use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
 use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
+use crate::algorithm::rps_search::engine::RpsRunState;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
-use crate::report::db_subject::{HitLoads, ParsedSubject};
+use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseDatabase;
 use crate::report::tabular::SubjectFetch;
 use crate::seqdb::{SeqDb, SeqType};
@@ -71,6 +72,8 @@ pub(crate) struct BlastxDatabase {
     /// those of its stream's reads and of a subject's length (`x_db_stream::XStreamDb`,
     /// `too_long`).
     pub(crate) program: &'static str,
+    /// What rpstblastn's searches of this database keep from search to search (`rps_state`).
+    rps_state: std::sync::Mutex<RpsRunState>,
 }
 
 /// The BLASTX database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened by
@@ -96,8 +99,10 @@ impl SearchDatabase for BlastxDatabase {
         &mut self.taxdb
     }
 
-    /// `program` is the opening's; no field of its own is made again. What each search sets for
-    /// itself (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
+    /// `program` is the opening's; no field of its own is made again. `rps_state` stays: it holds
+    /// what the volumes' files were when they were checked, and each search checks a changed one
+    /// again (`RpsVolumeSetup::open`). What each search sets for itself
+    /// (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
     /// `local::open_search_database` sets after the opening. The stream of the sequences
     /// (`x_db_stream::XStreamDb`) and the reported subjects (`ReportedSubjects`) are each search's
     /// own.
@@ -108,11 +113,20 @@ impl SearchDatabase for BlastxDatabase {
             taxdb: _,
             formatter_reads: _,
             program: _,
+            rps_state: _,
         } = self;
     }
 }
 
 impl BlastxDatabase {
+    /// What rpstblastn's searches of this database keep from search to search (`RpsRunState`),
+    /// held by one search at a time.
+    pub(crate) fn rps_state(&self) -> std::sync::MutexGuard<'_, RpsRunState> {
+        self.rps_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(crate) fn showing_gis(mut self, show_gis: bool) -> Self {
         self.db.set_reports_show_gis(show_gis);
@@ -207,6 +221,7 @@ impl BlastxDatabase {
             taxdb: shared::TaxdbRun::running(posts),
             formatter_reads: shared::FormatterReads::of(settings),
             program: refusal,
+            rps_state: Default::default(),
         })
     }
 
@@ -229,7 +244,7 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
-        held.open(
+        let database = held.open(
             name,
             first_query_ordinal,
             stream,
@@ -237,7 +252,11 @@ impl BlastxDatabase {
             |diagnostics, _| {
                 Self::open_restricted(name, settings, list, mask, diagnostics, program)
             },
-        )
+        )?;
+        // RPSTBLASTN's opening gives its database other files and lines than BLASTX's
+        // (`SearchProfiles::Rps`): the searches of a call or session are one program's.
+        debug_assert_eq!(database.program, program.refusal);
+        Ok(database)
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
@@ -1206,29 +1225,93 @@ impl ReportedSubjects {
         database: &BlastxDatabase,
         batches: &[BatchResults],
         gapped: bool,
+        loaded: Option<&BTreeSet<usize>>,
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_prefetch(
             &database.db,
             &database.taxdb,
             std::iter::empty::<(usize, shared::PrefetchSubject<'_>)>(),
-            self.prefetch_subjects(batches, gapped),
+            self.prefetch_subjects(batches, gapped, loaded),
             database.program,
             queries,
         )
     }
 
+    /// Whether the batch reports a copy of a record besides the record's first
+    /// (`shared::is_later_copy`).
+    fn holds_later_copies(&self) -> bool {
+        (self.ordinals.iter().enumerate())
+            .any(|(rank, &ordinal)| shared::is_later_copy(ordinal, self.parsed_subject(rank)))
+    }
+
+    /// The ranks of the sequences that the prefetch of the query batch whose hit lists are
+    /// `batches` loads for the first format, where its hits join copies of one record: the copy
+    /// that names each hit, as the reports' reads one by one (`fetch_by_query`, whose arguments
+    /// these are), and of every list, also past the formatter's cut. `None`: every reported
+    /// sequence (a table that shows each copy's own taxonomy entry, a batch without copies).
+    pub(crate) fn prefetched_ranks(
+        &self,
+        batches: &[BatchResults],
+        gapped: bool,
+        pairwise: Option<crate::report::pairwise::PairwiseReading>,
+        copies: shared::CopyReads,
+    ) -> Result<Option<BTreeSet<usize>>> {
+        if copies == shared::CopyReads::Each || !self.holds_later_copies() {
+            return Ok(None);
+        }
+        let queries = (batches.iter())
+            .flat_map(|batch| (0..batch.queries.len()).map(move |index| (batch, index)));
+        let mut loaded = BTreeSet::new();
+        for (batch, index) in queries {
+            let lists = batch.queries[index].as_slice();
+            match pairwise {
+                Some(reading) => loaded.extend(
+                    pairwise_read_order(
+                        lists,
+                        batch.prepared.original_lengths[index],
+                        gapped,
+                        |rank| self.parsed_subject(rank as usize),
+                        reading,
+                    )?
+                    .every_named_subject(),
+                ),
+                None => loaded.extend(self.named_ranks([lists], gapped, copies)),
+            }
+        }
+        Ok(Some(loaded))
+    }
+
+    /// The ranks that name the `Hit`s of the queries whose hit lists are `queries`
+    /// (`shared::named_hit_subjects`, of a report that reads the copies as `copies`).
+    fn named_ranks<'l>(
+        &self,
+        queries: impl IntoIterator<Item = &'l [super::results::HspList]>,
+        gapped: bool,
+        copies: shared::CopyReads,
+    ) -> BTreeSet<usize> {
+        let ranks = queries.into_iter().map(|lists| {
+            (lists.iter())
+                .filter(|list| super::report::reported(list, gapped))
+                .map(|list| list.oid)
+        });
+        shared::named_hit_subjects(ranks, |rank| self.parsed_subject(rank), copies)
+    }
+
     /// The sequences that the prefetch of the query batch whose hit lists are `batches` reads: of
-    /// the lists that the reports show (`report::reported`).
+    /// the lists that the reports show (`report::reported`), those of the ranks `loaded`
+    /// (`prefetched_ranks`; `None`: all).
     fn prefetch_subjects<'s>(
         &'s self,
         batches: &'s [BatchResults],
         gapped: bool,
+        loaded: Option<&'s BTreeSet<usize>>,
     ) -> impl Iterator<Item = shared::PrefetchSubject<'s>> + 's {
         batches
             .iter()
             .flat_map(|batch| batch.queries.iter().flatten())
             .filter(move |list| super::report::reported(list, gapped))
+            .filter(move |list| loaded.is_none_or(|loaded| loaded.contains(&list.oid)))
             .map(|list| {
                 shared::PrefetchSubject::unflipped(
                     self.ordinals[list.oid],
@@ -1253,8 +1336,9 @@ impl ReportedSubjects {
     /// (`query_reads`; outfmt 0, 5, 13 to 16 and the tabular rows); `row_lookups`: the rows that
     /// look a taxid up (`shared::subject_read_texts`). The subjects are read in the order of the hit
     /// lists, or, for the pairwise report (`pairwise`: how it reads them), those that it shows in
-    /// the order that it reads them (`pairwise_read_order`, `PairwiseReads::subjects`). `cut`,
-    /// `every_list`: the lists that the format reads (`BatchResults::read_lists`).
+    /// the order that it reads them (`pairwise_read_order`, `PairwiseReads::named_subjects`). `cut`,
+    /// `every_list`: the lists that the format reads (`BatchResults::read_lists`). `copies`: how it
+    /// reads the copies of one record (not asked for the pairwise report, whose hits say it).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fetch_by_query(
         &mut self,
@@ -1265,7 +1349,8 @@ impl ReportedSubjects {
         places: bool,
         row_lookups: shared::RowLookups,
         pairwise: Option<crate::report::pairwise::PairwiseReading>,
-        (cut, every_list, joins_copies, ends_on_throw): (usize, bool, bool, bool),
+        (cut, every_list): (usize, bool),
+        copies: shared::CopyReads,
     ) -> Result<()> {
         if rows == SubjectFetch::Never && shared::prefetch_always_off(format) {
             return Ok(());
@@ -1273,7 +1358,7 @@ impl ReportedSubjects {
         for batch in batches {
             for index in 0..batch.queries.len() {
                 let lists = batch.read_lists(index, cut, every_list);
-                let ranks: Vec<usize> = match pairwise {
+                let ranks: Vec<(usize, usize)> = match pairwise {
                     Some(reading) => pairwise_read_order(
                         lists,
                         batch.prepared.original_lengths[index],
@@ -1281,23 +1366,21 @@ impl ReportedSubjects {
                         |rank| self.parsed.get(rank as usize).and_then(Option::as_deref),
                         reading,
                     )?
-                    .subjects()
+                    .named_subjects()
                     .into_iter()
+                    .map(|rank| (rank, rank))
                     .collect(),
-                    None => shared::one_by_one_query_reads(
+                    None => copies.report_reads(
                         lists
                             .iter()
                             .filter(|list| super::report::reads_list(list, gapped, rows))
                             .map(|list| list.oid),
                         |rank| self.parsed_subject(rank),
-                        HitLoads::default().merged(),
-                        joins_copies,
-                        ends_on_throw,
                     ),
                 };
-                let subjects = ranks
-                    .into_iter()
-                    .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
+                let subjects = ranks.into_iter().map(|(key, rank)| {
+                    (key as u32, self.ordinals[rank], self.parsed_subject(rank))
+                });
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,
@@ -1552,11 +1635,26 @@ impl ReportedSubjects {
     /// definition line), read after the batch's prefetch or its reports' reads one by one
     /// (`native::reported_batch`), whose loads write their texts, so that the texts of opening the
     /// database that a `Hit`'s lookup makes are the `Hit`'s (`TaxdbNotes`). A taxonomy database
-    /// LOSAT cannot read as NCBI does is LOSAT's refusal of the batch's reports. Nothing for another format.
-    pub(crate) fn read_taxonomy(&mut self, database: &BlastxDatabase) -> Result<()> {
-        let Some(ranks) = self.xml_ranks.take() else {
+    /// LOSAT cannot read as NCBI does is LOSAT's refusal of the batch's reports. Nothing for another
+    /// format. Of the copies of a record that one `Hit` of the hit lists `batches` (`cut`,
+    /// `every_list`: `BatchResults::read_lists`) shows, the one that names it alone is asked for.
+    pub(crate) fn read_taxonomy(
+        &mut self,
+        database: &BlastxDatabase,
+        batches: &[BatchResults],
+        gapped: bool,
+        (cut, every_list): (usize, bool),
+    ) -> Result<()> {
+        let Some(mut ranks) = self.xml_ranks.take() else {
             return Ok(());
         };
+        if self.holds_later_copies() {
+            let lists = batches.iter().flat_map(|batch| {
+                (0..batch.queries.len()).map(move |query| batch.read_lists(query, cut, every_list))
+            });
+            let named = self.named_ranks(lists, gapped, shared::CopyReads::AtHit);
+            ranks.retain(|rank| named.contains(rank));
+        }
         (
             self.taxids,
             self.taxonomy,

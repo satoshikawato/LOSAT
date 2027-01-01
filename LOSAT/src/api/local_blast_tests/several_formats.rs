@@ -484,7 +484,7 @@ fn a_table_beside_outfmt_5_is_refused_at_a_hidden_sequence_that_no_lookup_finds(
 }
 
 /// A table of fields that read nothing of a sequence before one that reads it, in batches of one
-/// query with the prefetch off: the run's record holds what either reads (`LoadsFormat::of_all`).
+/// query with the prefetch off.
 #[test]
 fn a_blastx_table_after_one_of_query_fields_reads_its_own_loads() {
     let test = "a_blastx_table_after_one_of_query_fields_reads_its_own_loads";

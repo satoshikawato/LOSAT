@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 // No NCBI counterpart: the grid limit of a tree made for a known number of HSPs
 // (`x_grid_cells`).
@@ -69,8 +70,6 @@ fn make_tree_hsp(
         subject_offset,
         subject_end,
         score,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign,
     }
@@ -84,23 +83,11 @@ fn make_tree_hsp(
 /// indexed tree's grid limit changes between trials (`reset_with_bounds_cells`).
 #[test]
 fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
-    struct Rng(u64);
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            self.0
-        }
-        fn below(&mut self, n: u64) -> u64 {
-            self.next() % n
-        }
-    }
     let trials: usize = std::env::var("LOSAT_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(60);
-    let mut rng = Rng(0xD6E8_FEB8_6659_FD93);
+    let mut rng = Random::xorshift(0xD6E8_FEB8_6659_FD93);
     let mut contained = 0usize;
     let mut queries = 0usize;
     let mut unlinked = 0usize;
@@ -135,20 +122,20 @@ fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
                 let s_span = (base.subject_end - base.subject_offset).max(1);
                 let a = rng.below(q_span as u64) as i32;
                 let b = a + rng.below((q_span - a) as u64 + 1) as i32;
-                let shift = rng.below(5) as i32 - 2;
+                let shift = rng.between(-2, 2);
                 let mut piece = base;
                 piece.query_offset = base.query_offset + a;
                 piece.query_end = base.query_offset + b;
                 piece.subject_offset = (base.subject_offset + a.min(s_span) + shift).max(0);
                 piece.subject_end =
                     (base.subject_offset + b.min(s_span) + shift).max(piece.subject_offset);
-                piece.score = (base.score - rng.below(40) as i32 + 5).max(1);
+                piece.score = (base.score - rng.below(40) + 5).max(1);
                 (piece, offset)
             } else if kind < 5 && !added.is_empty() {
                 // shares the start or the end point of an earlier HSP
                 let (base, offset) = added[rng.below(added.len() as u64) as usize];
                 let mut other = base;
-                let change = 1 + rng.below(200) as i32;
+                let change = rng.between(1, 200);
                 if rng.below(2) == 0 {
                     other.query_end = (base.query_end + change - 100).max(base.query_offset);
                     other.subject_end = (base.subject_end + change - 100).max(base.subject_offset);
@@ -158,7 +145,7 @@ fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
                     other.subject_offset =
                         (base.subject_offset - change + 100).clamp(0, base.subject_end);
                 }
-                other.score = (base.score + rng.below(41) as i32 - 20).max(1);
+                other.score = (base.score + rng.below(41) - 20).max(1);
                 (other, offset)
             } else {
                 let longest = [50u64, 800, 20_000][rng.below(3) as usize];
@@ -166,16 +153,14 @@ fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
                 let length = length.min(q_len - 1).min(s_len - 1).max(1);
                 let query_offset = rng.below((q_len - length) as u64) as i32;
                 let subject_offset = rng.below((s_len - length) as u64) as i32;
-                let skew = rng.below(7) as i32 - 3;
+                let skew = rng.between(-3, 3);
                 (
                     TreeHsp {
                         query_offset,
                         query_end: query_offset + length,
                         subject_offset,
                         subject_end: (subject_offset + length + skew).max(subject_offset),
-                        score: length + rng.below(30) as i32,
-                        query_frame: 1,
-                        query_length: q_len,
+                        score: length + rng.below(30),
                         query_context_offset: context_offset,
                         subject_frame_sign: if rng.below(8) == 0 { -1 } else { 1 },
                     },
@@ -195,8 +180,8 @@ fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
             queries += 1;
             contained += a as usize;
             if !a || rng.below(4) == 0 {
-                walk.add_hsp(hsp, context_offset, IndexMethod::QueryAndSubject);
-                indexed.add_hsp(hsp, context_offset, IndexMethod::QueryAndSubject);
+                walk.add_hsp(hsp, context_offset);
+                indexed.add_hsp(hsp, context_offset);
                 added.push((hsp, context_offset));
             }
         }
@@ -237,18 +222,15 @@ fn x_side_indexes_agree_with_tree_walk_on_random_hsps() {
 /// having left by another way; the last assertions, if the lists no longer reach those cases.
 #[test]
 fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
-    struct Rng(u64);
-    impl Rng {
-        fn below(&mut self, n: i32) -> i32 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            (self.0 % n as u64) as i32
-        }
-    }
     /// An HSP near an earlier one (a piece of it, or one with its start or end point), or a new
     /// one of `shortest..2 * shortest` letters.
-    fn next_hsp(rng: &mut Rng, made: &[TreeHsp], q_len: i32, s_len: i32, shortest: i32) -> TreeHsp {
+    fn next_hsp(
+        rng: &mut Random,
+        made: &[TreeHsp],
+        q_len: i32,
+        s_len: i32,
+        shortest: i32,
+    ) -> TreeHsp {
         let kind = rng.below(10);
         if kind >= 5 || made.is_empty() {
             let length = shortest + rng.below(shortest);
@@ -263,7 +245,6 @@ fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
                 length + rng.below(30),
                 1,
             );
-            hsp.query_length = q_len;
             hsp.query_context_offset = context_offset;
             return hsp;
         }
@@ -283,7 +264,7 @@ fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
     }
 
     let query_of = |hsp: &TreeHsp, q_len: i32| hsp.query_context_offset / (2 * (q_len + 1));
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut task = BlastIntervalTree::new(0, 1, 0, 1);
     let (mut refused, mut only_by_replay, mut unlinked) = (0usize, 0usize, 0usize);
     for trial in 0..24 {
@@ -307,7 +288,7 @@ fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
             let hsp = next_hsp(&mut rng, &hsps, q_len, s_len, shortest);
             let inside = full.contains_hsp(&hsp, hsp.query_context_offset, separation);
             if !inside {
-                full.add_hsp(hsp, hsp.query_context_offset, IndexMethod::QueryAndSubject);
+                full.add_hsp(hsp, hsp.query_context_offset);
             }
             hsps.push(hsp);
             held.push(inside);
@@ -338,9 +319,9 @@ fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
                         }
                     }
                     if !held[i] {
-                        task.add_hsp(hsp, offset, IndexMethod::QueryAndSubject);
+                        task.add_hsp(hsp, offset);
                         if i >= cut {
-                            bare.add_hsp(hsp, offset, IndexMethod::QueryAndSubject);
+                            bare.add_hsp(hsp, offset);
                         }
                     }
                 }
@@ -370,13 +351,8 @@ fn a_querys_replayed_tree_answers_as_the_tree_of_all_queries() {
 // added. The walk itself is tested in `x_insert_inverts_agrees_with_ncbi_insertion_loop`.
 #[test]
 fn try_add_hsp_refuses_only_the_endless_split() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = |n: i32| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as i32
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = |n: i32| random.below(n);
     for round in 0..200 {
         let (q_max, s_max) = (20 + next(200), 20 + next(300));
         let mut plain = BlastIntervalTree::new(0, q_max + 1, 0, s_max + 1);
@@ -385,7 +361,7 @@ fn try_add_hsp_refuses_only_the_endless_split() {
             let (q0, s0) = (next(q_max), next(s_max));
             let (q1, s1) = (q0 + next(q_max - q0 + 1), s0 + next(s_max - s0 + 1));
             let hsp = make_tree_hsp(q0, q1, s0, s1, 1 + next(50), 1);
-            plain.add_hsp(hsp, 0, IndexMethod::QueryAndSubject);
+            plain.add_hsp(hsp, 0);
             assert!(tried.try_add_hsp(hsp, 0), "round {round}");
         }
         assert_eq!(plain.node_count(), tried.node_count(), "round {round}");
@@ -469,13 +445,7 @@ fn ncbi_insertion_capped(
             root = child as usize;
             continue;
         }
-        root = t.split_and_insert(
-            root,
-            child as usize,
-            dir,
-            subject,
-            IndexMethod::QueryAndSubject,
-        );
+        root = t.split_and_insert(root, child as usize, dir, subject);
     }
     (NcbiInsertion::Endless, checked)
 }
@@ -509,13 +479,8 @@ fn x_insert_inverts_agrees_with_ncbi_insertion_loop() {
     assert!(!tree.try_add_hsp(second, 0));
     assert_eq!(tree.node_count(), nodes, "the tree is unchanged");
 
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut next = |n: i32| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as i32
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = |n: i32| random.below(n);
     let (mut endless, mut endless_inverted, mut added) = (0, 0, 0);
     for round in 0..3000 {
         let q_root = 8 + next(120);
@@ -608,13 +573,8 @@ fn x_insert_inverts_agrees_with_ncbi_insertion_loop() {
 // meets; `try_add_hsp` answers as NCBI's loop and builds its trees.
 #[test]
 fn try_add_hsp_agrees_with_ncbi_on_query_ranges_past_the_root() {
-    let mut state = 0x6a09_e667_f3bc_c908u64;
-    let mut next = |n: i32| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as i32
-    };
+    let mut random = Random::xorshift(0x6a09_e667_f3bc_c908);
+    let mut next = |n: i32| random.below(n);
     // Root [0, 21] (`Lc` 20): [30, 40] goes to the right spine's end; [25, 26] meets it.
     let mut tree = BlastIntervalTree::new(0, 21, 0, 101);
     assert!(tree.try_add_hsp(make_tree_hsp(30, 40, 10, 20, 30, 1), 0));
@@ -706,12 +666,10 @@ fn test_interval_tree_basic() {
         subject_offset: 500,
         subject_end: 600,
         score: 100,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1,
     };
-    tree.add_hsp(hsp1, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(hsp1, 0);
 
     // Check containment of a smaller HSP within the first
     let hsp2 = TreeHsp {
@@ -720,8 +678,6 @@ fn test_interval_tree_basic() {
         subject_offset: 520,
         subject_end: 580,
         score: 50,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1,
     };
@@ -740,12 +696,10 @@ fn test_interval_tree_not_contained() {
         subject_offset: 500,
         subject_end: 600,
         score: 100,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1,
     };
-    tree.add_hsp(hsp1, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(hsp1, 0);
 
     // HSP with higher score should not be contained
     let hsp2 = TreeHsp {
@@ -754,8 +708,6 @@ fn test_interval_tree_not_contained() {
         subject_offset: 520,
         subject_end: 580,
         score: 150, // Higher score
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1,
     };
@@ -773,12 +725,10 @@ fn test_interval_tree_different_strand() {
         subject_offset: 500,
         subject_end: 600,
         score: 100,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: 1, // Forward strand
     };
-    tree.add_hsp(hsp1, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(hsp1, 0);
 
     // HSP on different strand should not be contained
     let hsp2 = TreeHsp {
@@ -787,8 +737,6 @@ fn test_interval_tree_different_strand() {
         subject_offset: 520,
         subject_end: 580,
         score: 50,
-        query_frame: 1,
-        query_length: 1000,
         query_context_offset: 0,
         subject_frame_sign: -1, // Reverse strand
     };
@@ -813,8 +761,8 @@ fn test_interval_tree_common_endpoint_prefers_shorter_equal_score_hsp() {
     let shorter_hsp = make_tree_hsp(100, 180, 500, 580, 100, 1);
     let long_only_candidate = make_tree_hsp(181, 190, 581, 590, 50, 1);
 
-    tree.add_hsp(longer_hsp, 0, IndexMethod::QueryAndSubject);
-    tree.add_hsp(shorter_hsp, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(longer_hsp, 0);
+    tree.add_hsp(shorter_hsp, 0);
 
     assert!(!tree.contains_hsp(&long_only_candidate, 0, 0));
 }
@@ -826,7 +774,7 @@ fn test_interval_tree_containment_uses_subject_frame_sign() {
     let tree_hsp = make_tree_hsp(100, 200, 500, 600, 100, 3);
     let contained_hsp = make_tree_hsp(120, 180, 520, 580, 50, 1);
 
-    tree.add_hsp(tree_hsp, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(tree_hsp, 0);
 
     assert!(tree.contains_hsp(&contained_hsp, 0, 0));
 }
@@ -836,7 +784,7 @@ fn test_interval_tree_containment_uses_subject_frame_sign() {
 fn test_containing_hsp_reports_ncbi_score_and_endpoint_semantics() {
     let mut tree = BlastIntervalTree::new(0, 1000, 0, 2000);
     let tree_hsp = make_tree_hsp(100, 200, 500, 600, 100, 1);
-    tree.add_hsp(tree_hsp, 0, IndexMethod::QueryAndSubject);
+    tree.add_hsp(tree_hsp, 0);
 
     let lower_score_inside = make_tree_hsp(120, 180, 520, 580, 50, 1);
     let equal_score_inside = make_tree_hsp(125, 175, 525, 575, 100, 1);
@@ -861,7 +809,7 @@ fn test_containment_respects_query_context_and_diag_separation() {
     let mut tree = BlastIntervalTree::new(0, 3000, 0, 2000);
     let mut tree_hsp = make_tree_hsp(100, 200, 500, 600, 100, 1);
     tree_hsp.query_context_offset = 1001;
-    tree.add_hsp(tree_hsp, 1001, IndexMethod::QueryAndSubject);
+    tree.add_hsp(tree_hsp, 1001);
 
     let same_context_far_diag = make_tree_hsp(150, 160, 500, 510, 50, 1);
     let same_context_close_diag = make_tree_hsp(149, 159, 500, 510, 50, 1);
@@ -883,8 +831,8 @@ fn test_contains_hsp_with_negative_subject_start_is_false() {
     let mut walk = BlastIntervalTree::new(0, 1001, 0, 5001);
     walk.x.usable = false;
     let saved = make_tree_hsp(0, 500, 0, 500, 200, 1);
-    indexed.add_hsp(saved, 0, IndexMethod::QueryAndSubject);
-    walk.add_hsp(saved, 0, IndexMethod::QueryAndSubject);
+    indexed.add_hsp(saved, 0);
+    walk.add_hsp(saved, 0);
 
     for (s_off, s_end) in [(-4, 7), (-5, 6), (-1, 10), (-30, -19), (-1, -1)] {
         let candidate = make_tree_hsp(10, 21, s_off, s_end, 50, 1);

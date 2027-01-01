@@ -339,8 +339,7 @@ pub struct FoundShown {
 /// first lookup; NCBI BLAST+ 2.17.0 probe `a1_it2_sdh` of `m90/fx2011ac/r44`, row
 /// `db.b5psi.dl.cdd0.it2`), and two ordinals of one Seq-id share the scope's entry.
 /// One record per run: blastp's calls carry it from call to call (`RunRecords::first_reports`),
-/// the other programs' walks hold one [`FoundShown`] for their run's batches, but blastx's holds
-/// one for each of its reader batches (`ReportedSubjects` of `algorithm::blastx::database`).
+/// the other programs' walks hold one [`FoundShown`] for their run's batches.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
     first: rustc_hash::FxHashMap<u64, usize>,
@@ -408,7 +407,7 @@ pub(crate) struct ScopeNotes {
     generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
-    /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
+    /// walk of all pairs ([`ScopeNotes::finds_in`]).
     by_ordinal: rustc_hash::FxHashMap<u32, FoundQueries>,
     /// By the searched query of the run and the ordinal id of a reported sequence whose display
     /// id (not its Seq-align id) the scope of that query finds as a query: that query's Bioseq,
@@ -2123,9 +2122,7 @@ impl FoundWriters<'_> {
     /// pairs, read by `blastp::blast_engine::anchored::AnchoredSequences` too), and BLASTN's
     /// (`blastn::blast_engine::run`'s records, its rows `blastn::pairwise::Rows::found_at`, which
     /// `blastn::anchored::AnchoredSequences` reads too). Their description tables in outfmt 1 to 4
-    /// are the pairwise report's. BLASTX's, RPSTBLASTN's too (`blastx::report`'s `found_records` and
-    /// its rows, `pairwise_hits`: the found query's nucleotide letters as they are in the protein
-    /// row's place, its length; `blastx::anchored::AnchoredSequences` reads them too), and TBLASTN's
+    /// are the pairwise report's. TBLASTN's
     /// (`tblastn::stage_e_report::render`'s `found_list` and its rows, `found_query_rows`: the found
     /// protein query's letters as the display reads and translates them in the nucleotide row's
     /// place, `query_anchored::aln_vec::read_aln_rows` as blast_formatter's, its length and frame,
@@ -2147,12 +2144,8 @@ impl FoundWriters<'_> {
     /// and writes its report (probe `pr70thr` of line RG-KB, 2026-12-23: outfmt 0 to 4 of BLASTX
     /// and TBLASTN). The Seq-annots, the archive and the organism report (outfmt 8, 9, 11, 12 and
     /// 18) read no such load and write the same bytes with the guard of `check` as without it.
-    /// BLASTX's and RPSTBLASTN's prefetch does not fail at the found sequence itself
-    /// (`common::database::BatchPrefetch::prefetch_fails_in`): their reports read one by one only
-    /// where the prefetch is off, throws at an unranged row or fails at another sequence. The guard
-    /// refuses all the same, but for a profile past RPSTBLASTN's cut, which no report reads.
-    /// Only BLASTX's walk (with RPSTBLASTN's) loads such a sequence for its reports (X7-3 PR-D);
-    /// TBLASTN's leaves it out, but its loads still count the batch's prefetch as failed, and its
+    /// BLASTX's and RPSTBLASTN's hits are their own records: no call of theirs asks this.
+    /// TBLASTN's walk leaves such a sequence out, but its loads still count the batch's prefetch as failed, and its
     /// default tables, BLAST XML and the organism report read a throw of the call's record
     /// (`common::database::BatchPrefetch::prefetch_fails_among`). BLASTP's walk
     /// leaves it out (`db_subject::CallReads::found`), as do BLASTN's and TBLASTX's, and
@@ -2174,10 +2167,9 @@ impl FoundWriters<'_> {
     /// (line RG-XT item X7-6, read by `query_batch::SubjectFinds::resolve`): BLASTP's, with
     /// psiblast's, deltablast's and rpsblast's (`blastp::blast_engine`'s `found_at` and
     /// `subject_described`, by subject index), and BLASTN's
-    /// (`blastn::blast_engine::report_write::found_records`). BLASTX's, RPSTBLASTN's, TBLASTN's
-    /// and TBLASTX's write the found query's Bioseq for a `-db` search's reported sequence
-    /// ([`Self::finds_of`], line RG item X7-3 PR-D), not for a `-subject` record: there they keep
-    /// LOSAT's refusal.
+    /// (`blastn::blast_engine::report_write::found_records`). TBLASTN's write
+    /// the found query's Bioseq for a `-db` search's reported sequence ([`Self::finds_of`], line RG
+    /// item X7-3 PR-D), not for a `-subject` record: there they keep LOSAT's refusal.
     pub(crate) fn pairwise_reads_subject_finds(&self) -> bool {
         use crate::blastinput::app::Program;
         matches!(self.program, Program::Blastp | Program::Blastn)
@@ -2458,9 +2450,7 @@ pub(crate) trait FormatRefusals {
     }
 }
 
-/// The refusals behind a reference: the call's refusals where a program's walks reach them
-/// through a cell shared by the loop's take of a batch and its report (BLASTX's
-/// `native::SubjectFinding`).
+/// The refusals behind a reference.
 impl<R: FormatRefusals + ?Sized> FormatRefusals for &mut R {
     fn len(&self) -> usize {
         (**self).len()
@@ -2596,9 +2586,7 @@ pub(crate) fn apply_alone(
 /// refuses only where its command line alone refuses, the call's error (`FailsCall`) is the first
 /// refused format's alone error (lead answer Q1; a refusal that the format's command line alone
 /// does not make, [`is_interim`], only where no format's refuses so: review RV2H-2 N3), and a
-/// format that fails alone (`FailsAlone`, LOSAT Web's) leaves the others to write. BLASTX makes
-/// these refusals in each format's report of a batch (`blastx::report::render_queries_with`),
-/// whose error its `FormatRefusal` takes.
+/// format that fails alone (`FailsAlone`, LOSAT Web's) leaves the others to write.
 pub(crate) fn refuse_pairwise_formats(
     formats: &mut [crate::api::local_blast::FormatOutput<'_>],
     views: impl IntoIterator<Item = Option<crate::report::pairwise::PairwiseView>>,
@@ -2933,8 +2921,7 @@ where
     }
 }
 
-/// [`per_format`] of the `-subject` finds that BLASTX resolves where its loop takes a batch and
-/// TBLASTN at its first batch (`query_batch::SubjectFinds::resolve`), whose refusal may be no
+/// [`per_format`] of the `-subject` finds that TBLASTN resolves at its first batch (`query_batch::SubjectFinds::resolve`), whose refusal may be no
 /// writer's (line RG item X7-2h, lead answer L12): a record that the remap's mapper takes for its
 /// found query (NCBI's `eBadAlignment`, which stops every format) or that a later batch's query
 /// finds is refused where no format is written. Such a refusal (the walk of no writer fails) is
@@ -3405,18 +3392,14 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
     /// of line RG item X7-2a-2, `db_subject::CallReads::found`), and so do psiblast's and
     /// deltablast's PSSM reads after a round's report (line RG-XT item X7-2d,
-    /// `blastp::blast_engine::database::PssmReads::after_reads`), but not the walks of BLASTX and
-    /// RPSTBLASTN (X7-3 PR-D). TBLASTN's walk leaves it out too
+    /// `blastp::blast_engine::database::PssmReads::after_reads`). TBLASTN's walk leaves it out too
     /// (`tblastn::database::found_keys`), but its prefetch and the texts of its reports' reads
     /// (`TblastnDatabase::batch_prefetch`) still read it. Its load's texts of the taxonomy
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     /// So does a load that throws (`ParsedSubject::lookup_throws`) in the pairwise report and the
-    /// query-anchored formats of BLASTX and RPSTBLASTN, which read their walk's load, and of
-    /// TBLASTN, whose loads still count the batch's prefetch as failed there
+    /// query-anchored formats of TBLASTN, whose loads still count the batch's prefetch as failed there
     /// (`FoundWriters::reads_found_loads`; a generated-id find keeps their refusal anyway,
-    /// `PAIRWISE_EFFECT`), until line RG-KB's item x73-finds passes the finds of BLASTX and
-    /// RPSTBLASTN to their walks and TBLASTN's to its prefetch (`PrefetchQueries::finding`), and
-    /// removes this guard
+    /// `PAIRWISE_EFFECT`), until TBLASTN's finds go to its prefetch (`PrefetchQueries::finding`)
     /// (`common::database::BatchPrefetch::prefetch_fails_among`'s open case).
     pub loads_found: bool,
     pub load_texts: bool,

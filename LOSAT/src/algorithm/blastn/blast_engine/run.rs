@@ -62,7 +62,7 @@ use super::super::hsp::{
     trim_by_max_hsps, update_best_evalue, BlastnHitList, BlastnHsp, BlastnHspList,
     BlastnOutputFormat, HitList, HitListEntry,
 };
-use super::super::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
+use super::super::interval_tree::{BlastIntervalTree, TreeHsp};
 use super::super::lookup::{
     build_unmasked_ranges, encode_reverse_complement_blastna_into, DiscTemplates,
 };
@@ -3316,10 +3316,10 @@ fn x_bn_pv_once(head: &x_dc_csr::XPacked<'_>) -> bool {
 const X_PV_ONCE_MAX_BITS: usize = 1 << 20;
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNEXTFIRST, in the strict set: on unless it is `0`)
-/// `pair_extend::extend_offset_pairs` extends a megablast table's lookup hit to its word before it
-/// looks up the hit's context, so a hit whose word is not found costs only its extension, as in
-/// NCBI's `s_BlastNaExtend`, where the table's lookup width is below the word size. The words and
-/// every value are the same.
+/// `pair_extend::extend_offset_pairs` looks up a hit's context later than at the hit's start: where
+/// the table's lookup width is below the word size, after the hit is extended to its word, and where
+/// it is the word size, before the ungapped extension, as NCBI does (na_ungapped.c:728-733,897-903),
+/// so a hit that is dropped earlier costs no lookup. The words and every value are the same.
 pub(super) fn x_bn_ext_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))
@@ -11404,7 +11404,7 @@ fn run_in_pool(
     // before in NCBI's scope: where the loop does not hold the input records (not
     // `x_query_stream::Queries::Records`), the scope of the batches read (`QueryIndex`, numbered
     // in the order read, `QueryIndex::extend`), kept where a prefetch of the run can stop
-    // (`BlastnDatabase::prefetch_can_stop`, as BLASTX's `BatchScopes`).
+    // (`BlastnDatabase::prefetch_can_stop`).
     let keeps_xml_scope = xml && !matches!(queries, x_query_stream::Queries::Records { .. });
     let mut xml_scope: Option<crate::seqid::relation::QueryIndex> = None;
     let grown = crate::blastinput::query_batch::GrownScope::default();

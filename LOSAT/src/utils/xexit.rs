@@ -20,9 +20,7 @@
 pub(crate) const NAMES: &[&str] = &[
     "LOSAT_TIMING",
     "LOSAT_X_BNTBRANGELOG",
-    "LOSAT_X_BXDIAGSHADOW",
     "LOSAT_X_BXSUBJFLOWSHADOW",
-    "LOSAT_X_BXUNGAPSENTSHADOW",
     "LOSAT_X_REACH",
     "LOSAT_X_STATS",
 ];

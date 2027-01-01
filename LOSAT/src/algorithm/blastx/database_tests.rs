@@ -96,6 +96,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
         program: "BLASTX",
+        rps_state: Default::default(),
     }
 }
 
@@ -249,6 +250,7 @@ fn prefetch_text(database: &BlastxDatabase, lists: &[(usize, i32)]) -> String {
         database,
         &batches,
         true,
+        None,
         &shared::PrefetchQueries::new(0, Some(0), &scope),
     );
     String::from_utf8(messages.unwrap().text()).unwrap()
@@ -367,7 +369,11 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 false,
                 crate::algorithm::common::database::RowLookups::None,
                 None,
-                (usize::MAX, false, false, false),
+                (usize::MAX, false),
+                crate::algorithm::common::database::CopyReads::AtFirstRow {
+                    ids: crate::report::tabular::PrintedIds::of(None),
+                    protein: true,
+                },
             )
             .unwrap();
         [
@@ -461,6 +467,7 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
         name: spec.into_bytes(),
         taxdb: shared::TaxdbRun::default(),
         program: "BLASTX",
+        rps_state: Default::default(),
     };
     let read = |lists: &[(usize, i32)]| {
         let batches = one_query(lists);

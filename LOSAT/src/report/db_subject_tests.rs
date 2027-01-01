@@ -4862,6 +4862,23 @@ fn a_report_loads_every_subject_of_its_hits() {
     assert_eq!(reads(&parts, 0).subjects(), [4, 2, 4]);
 }
 
+// A program that shows every hit as its own sequence reads each hit once, as the copy of the
+// lowest ordinal id: at the hit's description line, or at its first alignment.
+#[test]
+fn a_report_of_own_records_reads_each_hit_once_as_its_first_copy() {
+    let reads = |described: &[(usize, usize)], aligned| PairwiseReads {
+        hits: vec![vec![5, 2], vec![3], vec![4, 1]],
+        described: described.to_vec(),
+        aligned,
+    };
+    let lines = [(0, 0), (1, 0), (2, 1)];
+    assert_eq!(reads(&lines, 3).named_subjects(), [2, 3, 1]);
+    assert_eq!(reads(&lines[2..], 2).named_subjects(), [1, 2, 3]);
+    assert_eq!(reads(&[], 1).named_subjects(), [2]);
+    let every: Vec<usize> = reads(&[], 1).every_named_subject().collect();
+    assert_eq!(every, [2, 3, 1]);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
 // One id in two databases with other letters, joined into one hit (NCBI BLAST+ 2.17.0, rows
@@ -8096,7 +8113,7 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
 // end only in the programs of approved exception 2 of PD-LOSAT-NCBI-DEFECTS, BLASTN, TBLASTX and
 // TBLASTN (a nucleotide database): BLASTX and RPSTBLASTN refuse a found nucleotide query's, where
 // NCBI BLAST+ 2.17.0 crashes (review D4 NEW MEDIUM-1, decision KB-F1-5 of line RG-KB; row
-// db.x73.bx.own_lcl.punct.f0.reject).
+// db.x73.bx.own_lcl.punct.f0).
 #[test]
 fn a_found_query_title_takes_the_rules_of_its_own_molecule() {
     use crate::algorithm::common::database::check_shown_parsed_subject;

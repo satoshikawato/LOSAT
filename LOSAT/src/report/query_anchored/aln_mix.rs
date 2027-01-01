@@ -298,7 +298,7 @@ pub(crate) enum MixError {
     /// (found by the random HSP sets of `super::tests_ps15b2`). Two kinds of sections get there
     /// (module doc): one that mixes the widths, and TBLASTX's with the query's own Bioseq, where
     /// the distance is of whole letters and NCBI runs forever (fixture row
-    /// `db.sh1ids.tblastx.own.s4.f1.reject`). `super::write_unreadable_section`,
+    /// `db.sh1ids.tblastx.own.s4.f1`). `super::write_unreadable_section`,
     /// `super::refuse_other_row_merge` and, for a found subject or the query's own Bioseq,
     /// `super::merge_stop` refuse the report there.
     NcbiWrapsLength,

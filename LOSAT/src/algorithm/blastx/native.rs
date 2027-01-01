@@ -2402,7 +2402,8 @@ fn failed_batch_reads(
 /// engine, an error that has NCBI's report already (the exception of a query split size that
 /// NCBI cannot convert, `split::split_sizes`), or an error of a query batch's search after the
 /// reports of the batches before (`app::ErrorAfterBatchReports`: the failed or endless
-/// Smith-Waterman redo of `-use_sw_tback`, `kappa`), which `search_error_held` unwraps. The one
+/// Smith-Waterman redo of `-use_sw_tback`, `kappa`, and a window without a diagonal table,
+/// `seed::Diagonals::new`), which `search_error_held` unwraps. The one
 /// list of both callers (`database_search_error`, `local::search_records`).
 pub(super) fn search_error_as_is(error: &anyhow::Error) -> bool {
     error.is::<super::parameters::SearchSpaceOverflow>()

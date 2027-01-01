@@ -1,0 +1,20 @@
+name: SPD-ARM cp5
+on:
+  push:
+    branches: ['bench/spd-arm-cp5*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: "0b2f618359ac6d75b5828bf2bcb94b2821845484"}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0, components: "clippy, rustfmt"}
+      - run: cd LOSAT && cargo fmt --check && cargo clippy --locked --lib --bins --tests -- -D warnings
+      - run: |
+          set -o pipefail
+          (cd LOSAT && cargo test --locked --lib -- x_scan_bf x_pair_lut x_pair_par x_scan_byte x_scan_map) 2>&1 | tee t.log
+          grep -E 'test result: ok[.] [1-9]' t.log

@@ -871,7 +871,7 @@ mod tests {
         assert!(check_scan("query", &scanned, &read[..1], &end).is_ok());
         assert!(check_scan("query", &fewer, &read, &end).is_err());
         let mut stopped_early = stopped.clone();
-        stopped_early.records.truncate(1);
+        stopped_early.records = stopped.records.iter().take(1).cloned().collect();
         assert!(check_scan("query", &stopped_early, &read[..1], &end).is_ok());
         assert!(check_scan("query", &stopped_early, &read, &end).is_err());
         // The reader's error before the scan's own stop (an id under `-parse_deflines`): the scan

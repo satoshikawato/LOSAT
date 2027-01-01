@@ -6987,10 +6987,11 @@ Scheduling (each value computed by one thread with the original function; order 
   protein at one thread 0.79 (31.3 -> 24.6 s, NCBI 31.3 s). With many query proteins the bit is set
   at most words and the branch is predicted: 0.98-0.99 (fly genome x one batch at 1 / 8 threads, E.
   coli MG1655 x 16 batches at 8, 16S x one batch at 8). For tblastn's table (word size 3, 5-bit
-  letters) the candidate loop has its shifts as constants (`x_candidates::<3, 5>`; other tables take
-  the general loop): a further 0.97 of the time on the one-protein cases (cycles 96.9 G -> 93.4 G),
-  the same CPU time on the many-protein ones. With the table's mask (`0x7FFF`) it is a counted loop
-  (`x_candidates_w3c5`, #273: cycles -6.0 % on the human and zebrafish genomes x one protein). An
+  letters) the candidate loop has its shifts as constants (`x_candidates::<3, 5>`; tables of 2 and
+  4 letters have theirs since 2027-01-01, others take the general loop): a further 0.97 of the
+  time on the one-protein cases (cycles 96.9 G -> 93.4 G), the same CPU time on the many-protein
+  ones. With the table's mask (`0x7FFF`) it is a counted loop (`x_candidates_w3c5`, #273: cycles
+  -6.0 % on the human and zebrafish genomes x one protein). An
   AVX2 form of the loop (`vpgatherdd` of the presence words) cut instructions by a third but was 2-7
   % slower (IPC 3.6 -> 2.3) and is not used.
 - `LOSAT_X_TBNFLOWHELP=1` tblastn (speed; in the strict set from the pull request that added it, 2026-10-23;
@@ -7895,13 +7896,14 @@ Scheduling (each value computed by one thread with the original function; order 
   words, and `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
   `tests/tblastx_cell_copy.rs` for whole searches). `LOSAT_X_STATS` prints `[X_STATS] TBXCELLCOPY calls=`. The same
   pull request gave the word loop that lists the candidates (`x_aascan_bf.rs` `x_block_candidates`) constant shifts
-  for words of 2 and 4 letters, as it had for 3; `=0` has them too. One thread, GitHub's runners, paired rounds
-  against dev 870de3861f, reports equal (arm64: Neoverse N2; x86-64: AMD and Intel; 2027-01-01), against E. coli
-  EDL933 and the fly genome: wall time with a query of 1,500 bases ×0.79 to 0.82 on arm64 and ×0.73 to 0.77 on x86-64,
-  with five such queries ×0.82 to 0.85 and ×0.77 to 0.85, with 300 bases ×0.98 to 0.99 and ×0.95 to 0.97; at
-  `-word_size 4` with 1,500 bases ×0.80 to 0.83 and ×0.72 to 0.79, with five ×0.82 to 0.84 and ×0.89 to 0.90, with 300
-  bases ×0.97 to 0.99 and ×0.95 to 0.97; at `-word_size 2` with 300 bases ×0.85 to 0.86 on both. Max RSS ×0.997 to
-  1.006.
+  for words of 2 and 4 letters, as it had for 3; `=0` has them too, and so have blastp (`blastp-short` by default),
+  blastx and tblastn at those word sizes: on the same runners ×0.82 to 1.00 of dev's time on arm64 and ×0.98 to 1.03
+  on x86-64, where a second dev arm read ×0.99 to 1.02. One thread, GitHub's runners, paired rounds against dev
+  870de3861f, reports equal (arm64: Neoverse N2; x86-64: AMD and Intel; 2027-01-01), against E. coli EDL933 and the
+  fly genome: wall time with a query of 1,500 bases ×0.79 to 0.82 on arm64 and ×0.73 to 0.77 on x86-64, with five such
+  queries ×0.82 to 0.85 and ×0.77 to 0.85, with 300 bases ×0.98 to 0.99 and ×0.95 to 0.97; at `-word_size 4` with
+  1,500 bases ×0.80 to 0.83 and ×0.72 to 0.79, with five ×0.82 to 0.84 and ×0.89 to 0.90, with 300 bases ×0.97 to 0.99
+  and ×0.95 to 0.97; at `-word_size 2` with 300 bases ×0.85 to 0.86 on both. Max RSS ×0.997 to 1.006.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

@@ -1402,6 +1402,7 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
 /// `db.x76.blastp.weak_unver.p2.f6`, `db.x76.blastn.own_lcl.p2.f*`, `db.x76.tblastx.own_lcl.p2.f*`),
 /// and so do those of a database sequence found as a query (rows `db.x72.bp.own_lcl.*`,
 /// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; BLASTX's and TBLASTN's id and length).
+/// BLASTP (#2709) and TBLASTX write the subject's own record: its length, identities and letters.
 #[test]
 fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
     let fixture = |name: &str| {

@@ -1162,6 +1162,12 @@ pub(crate) trait ReportSequences: Sync {
         unreachable!("no query row of another sequence")
     }
 
+    /// Whether the rows of two sequences whose Seq-ids match take each other's masks
+    /// (`Sequences::rows_match`), as in NCBI BLAST+.
+    fn rows_match_by_id(&self) -> bool {
+        true
+    }
+
     /// The Seq-id of query `q_idx` in the Seq-aligns (`FastaRecord::seq_id`), which its masks and
     /// its rows have (`Sequences::rows_match`).
     fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_>;
@@ -1353,7 +1359,9 @@ impl Sequences for OfQuery<'_> {
             SeqKey::Subject(s_idx) => self.sequences.subject_seq_id(s_idx),
             SeqKey::Row(row) => self.sequences.row_seq_id(row),
         };
-        a == b || crate::seqid::relation::row_matches(id(a), id(b))
+        a == b
+            || (self.sequences.rows_match_by_id()
+                && crate::seqid::relation::row_matches(id(a), id(b)))
     }
 
     fn group_end(&self, group: usize) -> Option<GroupEnd> {

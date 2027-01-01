@@ -20,7 +20,7 @@ Length=960
 Sequences producing significant alignments:                          (Bits)  Value   N
 
 kcb6kc12c weak_pir better                                             541     2e-157  1
-pir||KCPIR7q weak_pir pos2                                            329     1e-93   1
+pir|KCPIR7|kc12c weak_pir subject                                     329     1e-93   1
 
 
 >kcb6 kc12c weak_pir better

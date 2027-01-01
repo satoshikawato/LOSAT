@@ -19,8 +19,9 @@ Length=870
                                                                       Score   Total  Query    E      Max
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   NIdent
 
+LOCUSY t                                                              146      709    17%    9e-40   1  33%       
 rnd m                                                                 78.0     429    10%    3e-19   1  32%       
-LOCUSY t                                                              352      2303   69%    7e-102  1  31%       
+LOCUSY t                                                              352      1594   51%    7e-102  2  31%       
 
 
 

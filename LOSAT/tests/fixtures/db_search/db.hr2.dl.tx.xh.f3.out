@@ -19,7 +19,7 @@ Length=240
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-XX_000001.1 X copy in Y                                               218     5e-62  1
+XX_000001.1 X protein                                                 218     5e-62  1
 YA_000001.1 Y protein                                                 20.8    0.014  1
 HB_000001.1 H protein                                                 13.9    1.6    1
 
@@ -28,54 +28,54 @@ HB_000001.1 H protein                                                 13.9    1.
 For reading frame +1 of query sequence:
 
 Query_1      1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
-XX_000001.1  1    SKTNFPANSKRYIVAYFRNGMHCWHD.MPDACTIDQ.EQFVMYVGCVGT.PYQYSSYPVA  180
+XX_000001.1  1    ............................................................  180
 HB_000001.1  180                   ...                                          188
 
 Query_1      181  ELPDAAHHCSPPQDWHKMDL  240
-XX_000001.1  181  DHKNNPLEKIMNNT.TGAPQ  240
+XX_000001.1  181  ....................  240
 
 For reading frame +2 of query sequence:
 
 Query_1      2    VFVVPGMVPLTVNVCLMFVTRVTVTLPIVVIFTLVCVGIPFCLLIVNRLIK*LPWLIGNR  181
-XX_000001.1  2    LKPTFRLTLNVTLLLTFVTVCIVGMI.CRMLVP.IS.NSLL.T.V.LVP.RTSTL.TRLL  181
+XX_000001.1  2    ...................................................*........  181
 YA_000001.1  53              .T..IVGMIPCRMLV.LISVNS.L.                          127
 
 Query_1      182  NCRMlliivlrrriGIKWI  238
-XX_000001.1  182  IIKTTRWKK.*TTP.PVLR  238
+XX_000001.1  182  ...................  238
 
 For reading frame +3 of query sequence:
 
 Query_1      3    CSSYLAWYLLR*TSV*CllpalrlryrllsylrsyalayHSVC*S*TG**NDYPG*LGTG  182
-XX_000001.1  120                                         CY.RWLCWYRSVPVLFLP.C*  182
-XX_000001.1  3    *NQLSG*L*TLHCCLLS                                             53
+XX_000001.1  120                                         ....*.*..**.....*....  182
+XX_000001.1  3    ...........*...*.                                             53
 
 Query_1      183  TAGCCSSLFSAAGLA*NGS  239
-XX_000001.1  183  S*KQPAGKNYEQH.DRCSA  239
+XX_000001.1  183  ...............*...  239
 
 For reading frame -1 of query sequence:
 
 Query_1      240  QIHFMPILRRRTMMSSIRQFRFPISQGNHFINLFTISRQNGMPTHTSVNMTTIGSVTVTR  61
-XX_000001.1  240  LRSTG.GVVHNFFQRVVFMISNRVRRVLVR.GTN.TNVH.KLF.LINGTSIRH.IMPTMH  61
+XX_000001.1  240  ............................................................  61
 
 Query_1      60   VTNIKQTFTVRGTMPGTTNT  1
-XX_000001.1  60   TVTKVSNNVTFRVSRKVGFR  1
+XX_000001.1  60   ....................  1
 
 For reading frame -2 of query sequence:
 
 Query_1      239  RSILCQSCGGEq**aasgssgsqsARVIILSTCLRSADRMVCQRIRA*I*QQSVA*P*RG  60
-XX_000001.1  164                           EYWYG.VPTQPTYITN.S.*SMVQASGM.SCQQCI  60
-XX_000001.1  239  CGAPV.VLFII                                                   207
+XX_000001.1  164                           ......................*.*.....*.*..  60
+XX_000001.1  239  ...........                                                   207
 
 Query_1      59   *QTSNRRSP*EVPCQVRRT  3
-XX_000001.1  59   PLRK*ATM*RLELAGKLVL  3
+XX_000001.1  59   *........*.........  3
 
 For reading frame -3 of query sequence:
 
 Query_1      238  DPFYANPAAENNDEQHPAVPVPNQPG*SFYQPVYDQQTEWYANAYERKYDnnr*rnrNAG  59
-XX_000001.1  238  AEHRSRCCS*FFPAGCFYDQQ.GKKSTGTDRYQHN.R.*QTVH.DQWYKHPAWYHAN..Y  59
+XX_000001.1  238  ..........................*..........................*......  59
 
 Query_1      58   NKHQTDVHRKRYHARYDEH  2
-XX_000001.1  58   RYESKQQCNV*S*PESWF*  2
+XX_000001.1  58   ...................  2
 HB_000001.1  70       ...YQI*RKTEP...  26
 
 
@@ -94,7 +94,7 @@ Sequences producing significant alignments:                          (Bits)  Val
 
 HB_000001.1 H protein                                                 206     1e-58  1
 YA_000001.1 Y protein                                                 17.1    0.18   1
-XX_000001.1 X copy in Y                                               13.9    1.6    1
+XX_000001.1 X protein                                                 13.9    1.6    1
 
 
 
@@ -118,11 +118,11 @@ For reading frame +3 of query sequence:
 
 Query_2      3    TGYFYWF*CSSGSVLR*I**TSV*KHFCLAEPDGKLQTCLLSSCWSAWYQQKP*IQTVLV  182
 HB_000001.1  3    .......*........*.**...*.............................*......  182
-XX_000001.1  52                                                              R  54
+XX_000001.1  52                                                              .  54
 
 Query_2      183  CYLDS*L*SASGSVYFFS*  239
 HB_000001.1  183  .....*.*..........*  239
-XX_000001.1  55   NG                   60
+XX_000001.1  55   ..                   60
 
 For reading frame -1 of query sequence:
 
@@ -147,11 +147,11 @@ HB_000001.1  238  .................*.....................................*....  
 HB_000001.1  211                                  ...SY...                      188
 HB_000001.1  142           ...HD...                                             119
 YA_000001.1  82                                ....N                            68
-XX_000001.1  46                                                           KQQC  35
+XX_000001.1  46                                                           ...H  35
 
 Query_2      58   QI*RKTEPDEHQNQ*KYPV  2
 HB_000001.1  58   ..*...........*....  2
-XX_000001.1  34   NV*S*P.SWF*          2
+XX_000001.1  34   RKRYHARY...          2
 
 
 Lambda      K        H

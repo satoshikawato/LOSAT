@@ -84,9 +84,9 @@ In gapped `blastn`, `blastp`, `psiblast`, `rpsblast`, `blastx`, `rpstblastn` and
 
 With `-best_hit_overhang` or `-best_hit_score_edge`, NCBI overflows `2 × size` in 32 bits from `2^30 - 50` (`2^29 - 25` with composition-based statistics, `2^30` ungapped), keeping alignments removed at smaller sizes; LOSAT gives the result of the size just below. Smaller sizes match NCBI.
 
-### `-window_size` just below 2^29 in `rpsblast`
+### `-window_size` just below 2^29 in `rpsblast` and `rpstblastn`
 
-In `rpsblast` with `-window_size` just below `2^29` (for example `536870000`) and several queries, NCBI BLAST+ 2.17.0 silently loses hits of every second query of a batch because an offset overflows a 31-bit field. NCBI reports the same query alone. LOSAT reports these hits. The default window is `40`, so ordinary searches never meet this.
+With `-window_size` just below `2^29` (for example `536870000`), an offset overflows a 31-bit field in NCBI BLAST+ 2.17.0, and hits are lost without a message: in every second query of an `rpsblast` batch, and in frames +2, -1 and -3 of every `rpstblastn` query. LOSAT reports them. The default window is `40`, so ordinary searches never meet this. Record: [approved exception #99999](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/99999.md).
 
 ### `-in_pssm` with a very small or negative gapped Lambda
 

@@ -30,93 +30,111 @@ For reading frame +1 of query sequence:
 selfx  1    SDHQWKNLPLRQHIGNWMTMVWEWVWYKTDIAGFQEQAHYHLPEKALPIAQQITRSVPAN  180
 ydup   1    ............................................................  180
 ydup   484  ............................................................  663
+selfx  1    ............................................................  180
 
 selfx  181  WSRIENVHSGSFRKHANPEC*FSILLQLAGTLRVICCAMGSAFSGR**CAVS*KPRISVL  360
 ydup   181  ....................*.........................**....*.......  360
 ydup   664  ....................*.........................**....*.......  843
+selfx  181  ....................*.........................**....*.......  360
 
 selfx  361  YQTHSHTMVIQLPMCMRKCRFFHWWQDSVRL  453
 ydup   361  ...............................  453
 ydup   844  ...............................  936
+selfx  361  ...............................  453
 
 For reading frame +2 of query sequence:
 
 selfx  2    VTTSGRTYPCDNILAIG*LWYGNGCGTRLTSLGFKSKPTIIFPKKLFR*PNRSLGASQQI  181
 ydup   2    .................*..............................*...........  181
 ydup   485  .................*..............................*...........  664
+selfx  2    .................*..............................*...........  181
 
 selfx  182  GPGSRTSTPVLSGSTLTQSADFRFCSNWQGRSV*SAVLWVVPFRAGDSVQSLENPGYPSC  361
 ydup   182  .................................*..........................  361
 ydup   665  .................................*..........................  844
+selfx  182  .................................*..........................  361
 
 selfx  362  TRPTPIPWSSSCQCACASVGSSIGGRTL*G  451
-selfx  368      .T.IPW.SS.Q..               406
-selfx  374    .I.WSS.CQ.A..                 412
 ydup   362  ............................*.  451
 ydup   845  ............................*.  934
 ydup   368      .T.IPW.SS.Q..               406
 ydup   374    .I.WSS.CQ.A..                 412
 ydup   851      .T.IPW.SS.Q..               889
 ydup   857    .I.WSS.CQ.A..                 895
+selfx  362  ............................*.  451
+selfx  368      .T.IPW.SS.Q..               406
+selfx  374    .I.WSS.CQ.A..                 412
 
 For reading frame +3 of query sequence:
 
 selfx  39   YWQLDDYGMGMGVVQD*HRWVsrasplsssrksssdsptdhsERPSKLVQDRERPLRFFP  218
-selfx  39   ................*....                                         101
 ydup   165                                            ..................  218
 ydup   648                                            ..................  701
 ydup   39   ................*....                                         101
 ydup   522  ................*....                                         584
+selfx  165                                            ..................  218
+selfx  39   ................*....                                         101
 
 selfx  219  EAR*PRVLIFDSAPIGRDAPCDLLCYG*CLFGQVIVCSLLKTPDIRLVPDPLPYHGHPVA  398
 ydup   219  ...*.......................*................................  398
 ydup   702  ...*.......................*................................  881
+selfx  219  ...*.......................*................................  398
 
 selfx  399  NVHAQV*VLPLVAGLCEV  452
 ydup   399  ......*...........  452
 ydup   882  ......*...........  935
+selfx  399  ......*...........  452
 
 For reading frame -1 of query sequence:
 
 selfx  453  QPHRVLPPMEEPTLAHAHWQLDDHGMGVGLVQDGYPGFSRDCTLSPARKGTTHSTADHTE  274
 ydup   936  ............................................................  757
 ydup   453  ............................................................  274
+selfx  453  ............................................................  274
 
 selfx  273  RPCQLEQNRKSALWVSVLPERTGVDVLDPGPICWDAPSDLLGYRKSFFGKMIVGLLLKPS  94
 ydup   756  ............................................................  577
 ydup   273  ............................................................  94
+selfx  273  ............................................................  94
 
 selfx  93   DVSLVPHPFPYHSHPIANMLSQG*VLPLVVT  1
 ydup   576  .......................*.......  484
 ydup   93   .......................*.......  1
+selfx  93   .......................*.......  1
 
 For reading frame -2 of query sequence:
 
 selfx  452  NLTESCHQWKNLHLRMHIGNWMTMVWEWVWYKTDIRGFQETAHYHLPEKALPIAQQITRS  273
 ydup   935  ............................................................  756
 ydup   452  ............................................................  273
+selfx  452  ............................................................  273
 
 selfx  272  VPANWSRIENQHSGLACFRKEPEWTFSILDQFAGTLRVICWAIGRAFSGR**WACS*NPA  93
 ydup   755  ..................................................**....*...  576
 ydup   272  ..................................................**....*...  93
+selfx  272  ..................................................**....*...  93
 
 selfx  92   MSVLYHTHSHTIVIQLPICCRRGRFFHWWS  3
 ydup   575  ..............................  486
 ydup   92   ..............................  3
+selfx  92   ..............................  3
 
 For reading frame -3 of query sequence:
 
 selfx  451  TSQSPATNGRTYTCACTLATG*PWYGSGSGTRRISGVFKRLHTITCPKRHYP*HSRSHGA  272
 ydup   934  .....................*..............................*.......  755
 ydup   451  .....................*..............................*.......  272
+selfx  451  .....................*..............................*.......  272
 
 selfx  271  SLPIGAESKISTLG*RASGKNRSGRSRSWTNLLGRSE*SVGLSEELFREDDSGLALETQR  92
 ydup   754  ..............*......................*......................  575
 ydup   271  ..............*......................*......................  92
+selfx  271  ..............*......................*......................  92
 
 selfx  91   CQSCTTPIPIP*SSNCQYVVAGVGSSTGGH  2
 ydup   574  ...........*..................  485
 ydup   91   ...........*..................  2
+selfx  91   ...........*..................  2
 
 
 Lambda      K        H

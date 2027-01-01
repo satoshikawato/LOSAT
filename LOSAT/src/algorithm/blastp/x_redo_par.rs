@@ -98,9 +98,9 @@
 //! across any split of the matches, `NRrecord_tld[tid]`). The memos return the values a
 //! computation would: the SEG store keeps the masked range a computation gives, and a Newton result
 //! prefetched by the job (solved four per vector with the exact solver's operation sequence,
-//! `x_newton_lanes.rs`) is kept in the worker thread's store and used only by a call on that
-//! thread whose input has the same bits; a call without a stored result solves its problem
-//! itself. Which matches are prefetched together changes only which results are stored. Every
+//! `x_newton_lanes.rs`) is kept by the worker thread until its next prefetch and used only by a
+//! call on that thread whose input has the same bits; a call without a kept result solves its
+//! problem itself. Which matches are prefetched together changes only which results are kept. Every
 //! step that depends on order (the test, the heaps' admission and their internal layout, and which
 //! error is reported) is replayed on the same heaps in the same sequence; a match is left out
 //! only where its replay's test is true, and a prediction that fails at a replay (above, and the

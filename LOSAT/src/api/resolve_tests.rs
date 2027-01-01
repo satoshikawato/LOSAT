@@ -7,7 +7,7 @@ use crate::api::{
     read_fasta, run, run_makeblastdb, validate, Error, FastaRecord, Inputs, Program, Role,
 };
 use crate::lib_child_support::in_child;
-use crate::utils::test_dir::TempDir;
+use crate::utils::test_dir::{ncbi_dir, TempDir};
 
 /// Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROTEIN: &str = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ";
@@ -128,8 +128,10 @@ impl Files {
         self.path(&format!("{kind}_{name}"))
     }
 
+    /// The path of `name`, as a resolution gives it: behind no link (macOS' temporary directory is).
     fn path(&self, name: &str) -> String {
-        self.0.join(name).to_str().unwrap().to_string()
+        let path = ncbi_dir(&self.0).join(name);
+        path.to_str().unwrap().to_string()
     }
 
     /// Writes `text` to the file `name` and gives its path.

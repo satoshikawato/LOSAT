@@ -26,8 +26,8 @@
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
-  <Hit_id>gi|9101|ref|YA_000001.1|</Hit_id>
-  <Hit_def>Y protein &gt;gi|9001|ref|XX_000001.1| X copy in Y</Hit_def>
+  <Hit_id>gi|9001|ref|XX_000001.1|</Hit_id>
+  <Hit_def>X protein</Hit_def>
   <Hit_accession>XX_000001</Hit_accession>
   <Hit_len>240</Hit_len>
   <Hit_hsps>
@@ -42,13 +42,13 @@
       <Hsp_hit-to>240</Hsp_hit-to>
       <Hsp_query-frame>1</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>4</Hsp_identity>
-      <Hsp_positive>12</Hsp_positive>
+      <Hsp_identity>80</Hsp_identity>
+      <Hsp_positive>80</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>80</Hsp_align-len>
       <Hsp_qseq>RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL</Hsp_qseq>
-      <Hsp_hseq>SKTNFPANSKRYIVAYFRNGMHCWHDTMPDACTIDQREQFVMYVGCVGTDPYQYSSYPVADHKNNPLEKIMNNTWTGAPQ</Hsp_hseq>
-      <Hsp_midline>        +      +        + T         R   ++       D     +    +  +          W     </Hsp_midline>
+      <Hsp_hseq>RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL</Hsp_hseq>
+      <Hsp_midline>RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEPELPDAAHHCSPPQDWHKMDL</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>2</Hsp_num>
@@ -61,13 +61,13 @@
       <Hsp_hit-to>240</Hsp_hit-to>
       <Hsp_query-frame>-1</Hsp_query-frame>
       <Hsp_hit-frame>-1</Hsp_hit-frame>
-      <Hsp_identity>6</Hsp_identity>
-      <Hsp_positive>14</Hsp_positive>
+      <Hsp_identity>80</Hsp_identity>
+      <Hsp_positive>80</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>80</Hsp_align-len>
       <Hsp_qseq>QIHFMPILRRRTMMSSIRQFRFPISQGNHFINLFTISRQNGMPTHTSVNMTTIGSVTVTRVTNIKQTFTVRGTMPGTTNT</Hsp_qseq>
-      <Hsp_hseq>LRSTGPGVVHNFFQRVVFMISNRVRRVLVRIGTNTTNVHNKLFTLINGTSIRHGIMPTMHTVTKVSNNVTFRVSRKVGFR</Hsp_hseq>
-      <Hsp_midline>     P +        +      + +    I   T +  N + T  +      G +                        </Hsp_midline>
+      <Hsp_hseq>QIHFMPILRRRTMMSSIRQFRFPISQGNHFINLFTISRQNGMPTHTSVNMTTIGSVTVTRVTNIKQTFTVRGTMPGTTNT</Hsp_hseq>
+      <Hsp_midline>QIHFMPILRRRTMMSSIRQFRFPISQGNHFINLFTISRQNGMPTHTSVNMTTIGSVTVTRVTNIKQTFTVRGTMPGTTNT</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>3</Hsp_num>
@@ -80,13 +80,13 @@
       <Hsp_hit-to>238</Hsp_hit-to>
       <Hsp_query-frame>-3</Hsp_query-frame>
       <Hsp_hit-frame>-3</Hsp_hit-frame>
-      <Hsp_identity>6</Hsp_identity>
-      <Hsp_positive>15</Hsp_positive>
+      <Hsp_identity>79</Hsp_identity>
+      <Hsp_positive>79</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>79</Hsp_align-len>
       <Hsp_qseq>DPFYANPAAENNDEQHPAVPVPNQPG*SFYQPVYDQQTEWYANAYERKYDXXXXXXXNAGNKHQTDVHRKRYHARYDEH</Hsp_qseq>
-      <Hsp_hseq>AEHRSRCCS*FFPAGCFYDQQPGKKSTGTDRYQHNQRT*QTVHADQWYKHPAWYHANNAYRYESKQQCNV*S*PESWF*</Hsp_hseq>
-      <Hsp_midline>    +   +            P +      +  ++Q+T    +A +           NA                    </Hsp_midline>
+      <Hsp_hseq>DPFYANPAAENNDEQHPAVPVPNQPG*SFYQPVYDQQTEWYANAYERKYDNNR*RNRNAGNKHQTDVHRKRYHARYDEH</Hsp_hseq>
+      <Hsp_midline>DPFYANPAAENNDEQHPAVPVPNQPG*SFYQPVYDQQTEWYANAYERKYDNNR*RNRNAGNKHQTDVHRKRYHARYDEH</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>4</Hsp_num>
@@ -99,13 +99,13 @@
       <Hsp_hit-to>238</Hsp_hit-to>
       <Hsp_query-frame>2</Hsp_query-frame>
       <Hsp_hit-frame>2</Hsp_hit-frame>
-      <Hsp_identity>10</Hsp_identity>
-      <Hsp_positive>21</Hsp_positive>
+      <Hsp_identity>79</Hsp_identity>
+      <Hsp_positive>79</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>79</Hsp_align-len>
       <Hsp_qseq>VFVVPGMVPLTVNVCLMFVTRVTVTLPIVVIFTLVCVGIPFCLLIVNRLIK*LPWLIGNRNCRMXXXXXXXXXXGIKWI</Hsp_qseq>
-      <Hsp_hseq>LKPTFRLTLNVTLLLTFVTVCIVGMIPCRMLVPLISVNSLLCTLVVLVPIRTSTLLTRLLIIKTTRWKKL*TTPGPVLR</Hsp_hseq>
-      <Hsp_midline>+     +      +       +   +P  ++  L+ V    C L+V   I+    L      +      L    G    </Hsp_midline>
+      <Hsp_hseq>VFVVPGMVPLTVNVCLMFVTRVTVTLPIVVIFTLVCVGIPFCLLIVNRLIK*LPWLIGNRNCRMLLIIVLRRRIGIKWI</Hsp_hseq>
+      <Hsp_midline>VFVVPGMVPLTVNVCLMFVTRVTVTLPIVVIFTLVCVGIPFCLLIVNRLIK*LPWLIGNRNCRMLLIIVLRRRIGIKWI</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>5</Hsp_num>
@@ -118,13 +118,13 @@
       <Hsp_hit-to>164</Hsp_hit-to>
       <Hsp_query-frame>-2</Hsp_query-frame>
       <Hsp_hit-frame>-2</Hsp_hit-frame>
-      <Hsp_identity>4</Hsp_identity>
-      <Hsp_positive>6</Hsp_positive>
+      <Hsp_identity>54</Hsp_identity>
+      <Hsp_positive>54</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>54</Hsp_align-len>
       <Hsp_qseq>RVIILSTCLRSADRMVCQRIRA*I*QQSVA*P*RG*QTSNRRSP*EVPCQVRRT</Hsp_qseq>
-      <Hsp_hseq>EYWYGSVPTQPTYITNCSR*SMVQASGMVSCQQCIPLRK*ATM*RLELAGKLVL</Hsp_hseq>
-      <Hsp_midline>     S   +      C R         V+                        </Hsp_midline>
+      <Hsp_hseq>RVIILSTCLRSADRMVCQRIRA*I*QQSVA*P*RG*QTSNRRSP*EVPCQVRRT</Hsp_hseq>
+      <Hsp_midline>RVIILSTCLRSADRMVCQRIRA*I*QQSVA*P*RG*QTSNRRSP*EVPCQVRRT</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>6</Hsp_num>
@@ -137,13 +137,13 @@
       <Hsp_hit-to>239</Hsp_hit-to>
       <Hsp_query-frame>-2</Hsp_query-frame>
       <Hsp_hit-frame>-2</Hsp_hit-frame>
-      <Hsp_identity>1</Hsp_identity>
-      <Hsp_positive>1</Hsp_positive>
+      <Hsp_identity>11</Hsp_identity>
+      <Hsp_positive>11</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>11</Hsp_align-len>
       <Hsp_qseq>RSILCQSCGGE</Hsp_qseq>
-      <Hsp_hseq>CGAPVQVLFII</Hsp_hseq>
-      <Hsp_midline>     Q     </Hsp_midline>
+      <Hsp_hseq>RSILCQSCGGE</Hsp_hseq>
+      <Hsp_midline>RSILCQSCGGE</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>7</Hsp_num>
@@ -156,13 +156,13 @@
       <Hsp_hit-to>239</Hsp_hit-to>
       <Hsp_query-frame>3</Hsp_query-frame>
       <Hsp_hit-frame>3</Hsp_hit-frame>
-      <Hsp_identity>3</Hsp_identity>
-      <Hsp_positive>6</Hsp_positive>
+      <Hsp_identity>40</Hsp_identity>
+      <Hsp_positive>40</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>40</Hsp_align-len>
       <Hsp_qseq>HSVC*S*TG**NDYPG*LGTGTAGCCSSLFSAAGLA*NGS</Hsp_qseq>
-      <Hsp_hseq>CYVRWLCWYRSVPVLFLPGC*S*KQPAGKNYEQHLDRCSA</Hsp_hseq>
-      <Hsp_midline>  V               G  +    +       L    +</Hsp_midline>
+      <Hsp_hseq>HSVC*S*TG**NDYPG*LGTGTAGCCSSLFSAAGLA*NGS</Hsp_hseq>
+      <Hsp_midline>HSVC*S*TG**NDYPG*LGTGTAGCCSSLFSAAGLA*NGS</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>8</Hsp_num>
@@ -175,13 +175,13 @@
       <Hsp_hit-to>53</Hsp_hit-to>
       <Hsp_query-frame>3</Hsp_query-frame>
       <Hsp_hit-frame>3</Hsp_hit-frame>
-      <Hsp_identity>0</Hsp_identity>
-      <Hsp_positive>2</Hsp_positive>
+      <Hsp_identity>17</Hsp_identity>
+      <Hsp_positive>17</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>17</Hsp_align-len>
       <Hsp_qseq>CSSYLAWYLLR*TSV*C</Hsp_qseq>
-      <Hsp_hseq>*NQLSG*L*TLHCCLLS</Hsp_hseq>
-      <Hsp_midline> +            +  </Hsp_midline>
+      <Hsp_hseq>CSSYLAWYLLR*TSV*C</Hsp_hseq>
+      <Hsp_midline>CSSYLAWYLLR*TSV*C</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>9</Hsp_num>
@@ -194,13 +194,13 @@
       <Hsp_hit-to>159</Hsp_hit-to>
       <Hsp_query-frame>-2</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>1</Hsp_identity>
-      <Hsp_positive>3</Hsp_positive>
+      <Hsp_identity>5</Hsp_identity>
+      <Hsp_positive>8</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>13</Hsp_align-len>
       <Hsp_qseq>ILSTCLRSADRMV</Hsp_qseq>
-      <Hsp_hseq>VMYVGCVGTDPYQ</Hsp_hseq>
-      <Hsp_midline>++       D   </Hsp_midline>
+      <Hsp_hseq>ILSADRKQVDKMI</Hsp_hseq>
+      <Hsp_midline>ILS   +  D+M+</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>10</Hsp_num>
@@ -213,13 +213,13 @@
       <Hsp_hit-to>155</Hsp_hit-to>
       <Hsp_query-frame>1</Hsp_query-frame>
       <Hsp_hit-frame>-2</Hsp_hit-frame>
-      <Hsp_identity>1</Hsp_identity>
-      <Hsp_positive>2</Hsp_positive>
+      <Hsp_identity>5</Hsp_identity>
+      <Hsp_positive>8</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>13</Hsp_align-len>
       <Hsp_qseq>ILSADRKQVDKMI</Hsp_qseq>
-      <Hsp_hseq>YGSVPTQPTYITN</Hsp_hseq>
-      <Hsp_midline>  S   +      </Hsp_midline>
+      <Hsp_hseq>ILSTCLRSADRMV</Hsp_hseq>
+      <Hsp_midline>ILS   +  D+M+</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>11</Hsp_num>
@@ -232,13 +232,13 @@
       <Hsp_hit-to>117</Hsp_hit-to>
       <Hsp_query-frame>-3</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>1</Hsp_identity>
-      <Hsp_positive>2</Hsp_positive>
+      <Hsp_identity>3</Hsp_identity>
+      <Hsp_positive>4</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>5</Hsp_align-len>
       <Hsp_qseq>RKRYH</Hsp_qseq>
-      <Hsp_hseq>DQREQ</Hsp_hseq>
-      <Hsp_midline> +R  </Hsp_midline>
+      <Hsp_hseq>RMRWH</Hsp_hseq>
+      <Hsp_midline>R R+H</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>12</Hsp_num>
@@ -251,13 +251,13 @@
       <Hsp_hit-to>34</Hsp_hit-to>
       <Hsp_query-frame>1</Hsp_query-frame>
       <Hsp_hit-frame>-3</Hsp_hit-frame>
-      <Hsp_identity>0</Hsp_identity>
-      <Hsp_positive>1</Hsp_positive>
+      <Hsp_identity>3</Hsp_identity>
+      <Hsp_positive>4</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>5</Hsp_align-len>
       <Hsp_qseq>RMRWH</Hsp_qseq>
-      <Hsp_hseq>NV*S*</Hsp_hseq>
-      <Hsp_midline> +   </Hsp_midline>
+      <Hsp_hseq>RKRYH</Hsp_hseq>
+      <Hsp_midline>R R+H</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>
@@ -641,8 +641,8 @@
 </Hit>
 <Hit>
   <Hit_num>3</Hit_num>
-  <Hit_id>gi|9101|ref|YA_000001.1|</Hit_id>
-  <Hit_def>Y protein &gt;gi|9001|ref|XX_000001.1| X copy in Y</Hit_def>
+  <Hit_id>gi|9001|ref|XX_000001.1|</Hit_id>
+  <Hit_def>X protein</Hit_def>
   <Hit_accession>XX_000001</Hit_accession>
   <Hit_len>240</Hit_len>
   <Hit_hsps>
@@ -657,13 +657,13 @@
       <Hsp_hit-to>46</Hsp_hit-to>
       <Hsp_query-frame>-3</Hsp_query-frame>
       <Hsp_hit-frame>-3</Hsp_hit-frame>
-      <Hsp_identity>2</Hsp_identity>
-      <Hsp_positive>3</Hsp_positive>
+      <Hsp_identity>6</Hsp_identity>
+      <Hsp_positive>8</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>15</Hsp_align-len>
       <Hsp_qseq>TDVYQI*RKTEPDEH</Hsp_qseq>
-      <Hsp_hseq>KQQCNV*S*PESWF*</Hsp_hseq>
-      <Hsp_midline>     +*   E    </Hsp_midline>
+      <Hsp_hseq>TDVHRKRYHARYDEH</Hsp_hseq>
+      <Hsp_midline>TDV++       DEH</Hsp_midline>
     </Hsp>
     <Hsp>
       <Hsp_num>2</Hsp_num>
@@ -676,13 +676,13 @@
       <Hsp_hit-to>60</Hsp_hit-to>
       <Hsp_query-frame>3</Hsp_query-frame>
       <Hsp_hit-frame>1</Hsp_hit-frame>
-      <Hsp_identity>0</Hsp_identity>
-      <Hsp_positive>0</Hsp_positive>
+      <Hsp_identity>3</Hsp_identity>
+      <Hsp_positive>3</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>3</Hsp_align-len>
       <Hsp_qseq>VCY</Hsp_qseq>
-      <Hsp_hseq>RNG</Hsp_hseq>
-      <Hsp_midline>   </Hsp_midline>
+      <Hsp_hseq>VCY</Hsp_hseq>
+      <Hsp_midline>VCY</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

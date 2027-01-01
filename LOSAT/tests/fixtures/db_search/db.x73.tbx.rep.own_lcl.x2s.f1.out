@@ -19,40 +19,50 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-kco1 q own_lcl pos1                                                   320     2e-91  1
+kco1 kc12c own_lcl subject                                            320     2e-91  1
 
 
 
 For reading frame +1 of query sequence:
 
 kco1  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
+kco1  1    ............................................................  180
 
 kco1  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  360
+kco1  181  ............................................................  360
 
 For reading frame +2 of query sequence:
 
 kco1  62   VSLCTVRPCAVGtvpvwltptlltvstKCVGNTsplsalgssvalsgRNTGTL*TFSVTT  241
+kco1  62   .....................................................*......  241
 
 kco1  242  RGVCARLNRNVTVWLRVLLSTKVCTSLTCTRWLS*SKWL  358
+kco1  242  ..................................*....  358
 
 For reading frame +3 of query sequence:
 
 kco1  63   FLYVRSDPVRLVRYRYG*HQRC*RFLRNAlgilhryllldlrlrylaetlVLYERFP*QP  242
+kco1  213                                                    .......*..  242
 kco1  63   .................*....*......                                 149
 
 kco1  243  VGSVPG*TET*PSGSAFFYLRRYAHR*HAPAGYHDQNGL  359
+kco1  243  ......*...*...............*............  359
 
 For reading frame -1 of query sequence:
 
 kco1  360  PSHFDHDSQRVHVSDVHTFVDRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATED  181
+kco1  360  ............................................................  181
 
 kco1  180  PRADSGEVFPTHFVETVNSVGVSHTGTVPTAQGRTVHRETGVVFGSDTVRVGVVERSVDD  1
+kco1  180  ............................................................  1
 
 For reading frame -2 of query sequence:
 
 kco1  359  QAILIMIASGCMSAMCIPS*IEERGARRSRFCLTWHRPHGLLRKTFIEYQCFCQITQPKI  180
+kco1  359  ...................*........................................  180
 
 kco1  179  QEQIAVKYSQRIS*KPLTALVSAIPVPYQPHRVGPYIEKRVWSSVAIPLEWVWWNGASM  3
+kco1  179  .............*.............................................  3
 
 For reading frame -3 of query sequence:
 
@@ -60,6 +70,7 @@ kco1  358  KPF*S**PAGACQRCAYLRR*KNAEPDGHVSV*PGTDPTGCYGKrs*stsvsar*rnrrs  179
 kco1  358  ...*.**.............*...........*...........                  227
 
 kco1  178  ksr*r*SIPNAFRRNR*QRWCQPYRYRTNRTGSDRT*RNGCGLR*RYR*SGCGGTERR*  2
+kco1  157         .........*...................*.......*...*.........*  2
 
 
 Lambda      K        H
@@ -75,47 +86,59 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-kco1 q own_lcl pos1                                                   286     4e-81  1
+kco1 kc12c own_lcl subject                                            286     4e-81  1
 
 
 
 For reading frame +1 of query sequence:
 
 kco1  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
+kco1  1    ............................................................  180
 
 kco1  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHI  318
+kco1  181  ..............................................  318
 
 For reading frame +2 of query sequence:
 
 kco1  62   VSLCTVRPCAVGtvpvwltptlltvstKCVGNTsplsalgssvalsgRNTGTL*TFSVTT  241
+kco1  62   .....................................................*......  241
 
 kco1  242  RGVCARLNRNVTVWLRVLLSTKVCTS  319
+kco1  242  ..........................  319
 
 For reading frame +3 of query sequence:
 
 kco1  63   FLYVRSDPVRLVRYRYG*HQRC*RFLRNAlgilhryllldlrlrylaetlVLYERFP*QP  242
+kco1  213                                                    .......*..  242
 kco1  63   .................*....*......                                 149
 
 kco1  243  VGSVPG*TET*PSGSAFFYLRRYAHR  320
+kco1  243  ......*...*...............  320
 
 For reading frame -1 of query sequence:
 
 kco1  318  DVHTFVDRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATEDPRADSGEVFPTHFV  139
+kco1  318  ............................................................  139
 
 kco1  138  ETVNSVGVSHTGTVPTAQGRTVHRETGVVFGSDTVRVGVVERSVDD  1
+kco1  138  ..............................................  1
 
 For reading frame -2 of query sequence:
 
 kco1  320  AMCIPS*IEERGARRSRFCLTWHRPHGLLRKtfieyqcfcqitqpkiqeqiavkYSQRIS  141
+kco1  320  ......*.....................................................  141
 
 kco1  140  *KPLTALVSAIPVPYQPHRVGPYIEKRVWSSVAIPLEWVWWNGASM  3
+kco1  140  *.............................................  3
 
 For reading frame -3 of query sequence:
 
 kco1  319  RCAYLRR*KNAEPDGHVSV*PGTDPTGCYGKRS*STSVSAR*RNRRSKSR*R*SIPNAFR  140
+kco1  157                                                        ......  140
 kco1  319  .......*...........*...........                               227
 
 kco1  139  RNR*QRWCQPYRYRTNRTGSDRT*RNGCGLR*RYR*SGCGGTERR*  2
+kco1  139  ...*...................*.......*...*.........*  2
 
 
 Lambda      K        H

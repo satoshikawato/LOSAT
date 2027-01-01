@@ -90,6 +90,15 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   the database alone. No CI job runs it, since it needs NCBI BLAST+.
   `db_search_fixtures.py --rows-dir DIR freeze|check ...` takes the rows from DIR instead (a file for each program as here,
   its frozen bytes in DIR/frozen/): rows that CI must not run yet, because the code that they need is not on the branch.
+- `kind ncbi` with a part ` | ncbi-changed: TEXT` of covers: NCBI's own run of the row writes other bytes because its
+  lookup of a hit by id fails or finds another record, and the judge above refuses the row. The expectation is NCBI's
+  run after the change that TEXT names, undone in its output: every database built in version 4 (each volume then
+  has its own id index, so no volume without an accession table stops the lookup), with or without new ids; a
+  database without an accession table built again with one; one id written in a form that NCBI finds; or new ids for a
+  search that the judge does not take (outfmt 11 and 20, a strategy file, an id that `-show_gis` writes against the title). `NCBI's bytes without ...` as TEXT: only the
+  line of standard error that it names is left out (LOSAT has read the sequence that NCBI's prefetch could not find). `freeze`
+  keeps such a row's files and cells, `own-proof` and `freeze --threads N` leave it out, and `check` compares as for any
+  `ncbi` row, at every thread count with the 1-thread bytes.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
   NCBI's native run reads past its buffers or uses uninitialised memory. Where those bytes reach the run, NCBI may crash
   or write bytes that the heap's layout decides, which the environment moves (for example one-hit gapped starts in

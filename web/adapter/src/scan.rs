@@ -47,17 +47,18 @@ pub struct ScanRecord {
 pub struct ResidueCounts(Box<[(u8, u32)]>);
 
 impl ResidueCounts {
-    /// The counts of the bytes from `first` on, those that are not 0. The scan refuses a record of
-    /// more than `MAX_RECORD_LETTERS` letters at the end of the line that passes them
-    /// (`Records::line_end`), before it takes the counts, and the engine's reader does too.
-    fn new<const N: usize>(first: u8, counts: &[u64; N]) -> Self {
-        let mut kept = Vec::with_capacity(counts.iter().filter(|&&count| count != 0).count());
+    /// The counts of the bytes from `first` on, those that are not 0, which are `present` of them. The
+    /// scan refuses a record of more than `MAX_RECORD_LETTERS` letters at the end of the line that
+    /// passes them (`Records::line_end`), before it takes the counts, and the engine's reader does too.
+    fn new<const N: usize>(first: u8, counts: &[u64; N], present: usize) -> Self {
+        let mut kept = Vec::with_capacity(present);
         for (at, &count) in counts.iter().enumerate() {
             if count != 0 {
                 let count = u32::try_from(count).expect("a record's letters fit in 32 bits");
                 kept.push((first + at as u8, count));
             }
         }
+        debug_assert_eq!(kept.len(), present);
         Self(kept.into_boxed_slice())
     }
 
@@ -97,7 +98,8 @@ impl ResidueCounts {
     /// The counts of the bytes whose count is not 0 (tests build records with it; the scan's tally is the one producer).
     #[cfg(test)]
     pub fn from_counts(counts: &[u64; 256]) -> Self {
-        Self::new(0, counts)
+        let present = counts.iter().filter(|&&count| count != 0).count();
+        Self::new(0, counts, present)
     }
 }
 

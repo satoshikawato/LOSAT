@@ -677,16 +677,19 @@ impl Tally {
         const FIRST: u8 = b'*';
         let mut counts = [0u64; (b'Z' - FIRST) as usize + 1];
         counts[(letter - FIRST) as usize] = more;
+        let mut present = usize::from(more != 0);
         for byte in LETTERS {
             // The counts of the other bytes are never read.
             let count: u64 = std::mem::take(&mut self.0[byte as usize]).iter().sum();
             if count != 0 {
                 if let Some(stored) = residues.stored(byte) {
-                    counts[(stored - FIRST) as usize] += count;
+                    let sum = &mut counts[(stored - FIRST) as usize];
+                    present += usize::from(*sum == 0);
+                    *sum += count;
                 }
             }
         }
-        ResidueCounts::new(FIRST, &counts)
+        ResidueCounts::new(FIRST, &counts, present)
     }
 
     /// The counts of the letters of `bytes`, upper-cased.

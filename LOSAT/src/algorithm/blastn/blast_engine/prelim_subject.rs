@@ -59,21 +59,22 @@ use super::database::{StageBlock, StageLetters, StageWindow};
 use super::diag_spec::KeptChunk;
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
-    calculate_blastn_context_statistics, database, diag_hash_insert_window,
-    encode_iupac_to_blastna, merge_prelim_hit_lists, na_scan, next_subject_chunk, prelim_hsp_list,
-    prelim_subject_best_hit, read_db_seq_ranges, two_stage_scan, ungapped_subject_stage, x_diag_lv,
-    x_hits_full, x_pair_seed, x_qgroup_par, BlastnSubjectRef, BlastnTiming, ContextKarlin,
-    DiagStruct, GapAlignScratch, HspListSplit, PrelimHit, PrelimReap, QueryContext,
-    QueryContextIndex, SubjectChunk, SubjectChunkStatus, SubjectCtx, SubjectPacked, SubjectScratch,
-    SubjectSplitState, UngappedHit, COMPRESSION_RATIO, DBSEQ_CHUNK_OVERLAP,
+    calculate_blastn_context_statistics, database, diag_hash_insert_window, merge_prelim_hit_lists,
+    na_scan, next_subject_chunk, prelim_hsp_list, prelim_subject_best_hit, read_db_seq_ranges,
+    two_stage_scan, ungapped_subject_stage, x_diag_lv, x_hits_full, x_pair_seed, x_qgroup_par,
+    BlastnSubjectRef, BlastnTiming, ContextKarlin, DiagStruct, GapAlignScratch, HspListSplit,
+    PrelimHit, PrelimReap, QueryContext, QueryContextIndex, SubjectChunk, SubjectChunkStatus,
+    SubjectCtx, SubjectPacked, SubjectScratch, SubjectSplitState, UngappedHit, COMPRESSION_RATIO,
+    DBSEQ_CHUNK_OVERLAP,
 };
 use crate::algorithm::blastn::alignment::gapped::BlastnaMatrix;
 use crate::algorithm::blastn::alignment::x_greedy_prelim::{XPrelimChunkCopy, XPrelimSubject};
 use crate::algorithm::blastn::coordination::{collect_lowercase_masks, LookupTables};
 use crate::algorithm::blastn::lookup::{NaLookupTable, PvDirectLookup, TwoStageLookup};
-use crate::algorithm::blastn::x_subject_store::x_blastna_into;
+use crate::algorithm::blastn::x_subject_store::x_stored_letters;
 use crate::blastinput::db_mask::ResolvedMask;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::core::blast_encoding::encode_iupac_to_blastna_into;
 use crate::utils::threading::SearchPool;
 
 /// What the preliminary search of a subject reads of its batch, in groups below. Built once per
@@ -2935,10 +2936,10 @@ pub(super) fn reap_prelim(batch: &PrelimBatch<'_>, combined_prelim_hits: &mut Ve
 }
 
 /// The finish of an ungapped (`-ungapped`) search's subject list in the preliminary stage (the
-/// traceback only keeps what it leaves): the subject again in BLASTNA without sentinel bytes (a
-/// subject set's record; a database sequence has none here, and the preliminary search's caller
-/// finishes its list, `x_ungapped_database_stage`), then each HSP re-evaluated on it with the
-/// identity test, the score sort, and the e-values with the reap (`ungapped_subject_stage`).
+/// traceback only keeps what it leaves): each HSP re-evaluated on the subject's letters in BLASTNA (a
+/// subject set's record, unpacked where the HSPs lie; a database sequence has none here, and the
+/// preliminary search's caller finishes its list, `x_ungapped_database_stage`) with the identity
+/// test, the score sort, and the e-values with the reap (`ungapped_subject_stage`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1492-1497,1521-1526,1534-1536
 /// (`BLAST_PreliminarySearchEngine`)
@@ -2955,42 +2956,42 @@ pub(super) fn finish_ungapped_prelim(
         percent_identity,
         prelim_reap,
         cutoff_scores,
+        parallel_pool,
         ..
     } = batch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
-    // The subject again, unpacked (BLASTNA, without sentinel bytes). A database
-    // sequence has none here: the preliminary search's caller unpacks it, for
-    // the sequences that keep an HSP, and finishes the list itself
+    // The subject again, unpacked (BLASTNA). A database sequence has none here: the preliminary
+    // search's caller unpacks it, for the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
-    let mut x_subject_vec: Vec<u8>;
-    let s_blastna: Option<&[u8]> = match (subject.store, subject.letters) {
-        (Some(store), _) => {
-            x_subject_vec = Vec::new();
-            x_blastna_into(store, &mut x_subject_vec);
-            Some(x_subject_vec.as_slice())
-        }
-        (None, Some(letters)) => {
-            x_subject_vec = encode_iupac_to_blastna(letters);
-            Some(x_subject_vec.as_slice())
-        }
-        (None, None) => None,
-    };
-    if let Some(s_blastna) = s_blastna {
-        // (`percent_identity` and the cutoffs are the values the traceback
-        // (`traceback_subject::traceback_subject`) reads too; the query coverage is reaped by the
-        // collector's caller.)
-        ungapped_subject_stage(
-            combined_prelim_hits,
-            s_blastna,
-            encoded_query_concat_blastna,
-            encoded_query_concat_nomask,
-            score_matrix,
-            cutoff_scores,
-            percent_identity,
-            |prelim| batch.evalue_of(prelim),
-            prelim_reap,
-        );
+    let store = subject.store.map(x_stored_letters);
+    if store.is_none() && subject.letters.is_none() {
+        return;
     }
+    let read = |from: usize, to: usize, out: &mut [u8]| match (&store, subject.letters) {
+        (Some(store), _) => store.blastna_into(from, to, out),
+        (None, Some(letters)) => {
+            encode_iupac_to_blastna_into(&letters[from..to], out);
+            Ok(())
+        }
+        (None, None) => unreachable!("a subject without letters returned above"),
+    };
+    // (`percent_identity` and the cutoffs are the values the traceback
+    // (`traceback_subject::traceback_subject`) reads too; the query coverage is reaped by the
+    // collector's caller.)
+    ungapped_subject_stage(
+        combined_prelim_hits,
+        subject.length,
+        &read,
+        parallel_pool,
+        encoded_query_concat_blastna,
+        encoded_query_concat_nomask,
+        score_matrix,
+        cutoff_scores,
+        percent_identity,
+        |prelim| batch.evalue_of(prelim),
+        prelim_reap,
+    )
+    .expect("a subject set's letters are in memory: no read of them fails");
 }
 
 #[cfg(test)]

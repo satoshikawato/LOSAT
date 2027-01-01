@@ -9416,7 +9416,7 @@ enum Subjects<'a> {
 /// The steps of NCBI's preliminary stage that finish the HSP list of one subject of an ungapped
 /// (`-ungapped`) search (`Blast_HSPListReevaluateUngapped`, the e-values, the reap by the
 /// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
-/// codes of the subject (`s_blastna`, whole, without sentinel bytes), the ones below the
+/// codes of the subject, the ones below the
 /// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
 /// score again, and the ones above the e-value are deleted. The e-value is `evalue_of` the HSP,
 /// which depends on its context and score only: an HSP that comes out of the re-evaluation with
@@ -9438,26 +9438,42 @@ enum Subjects<'a> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2716
 /// The identities are counted in the concatenated letters without masks (`query_concat_nomask`,
 /// NCBI's `sequence_nomask`) from the same start (`&query[q_off]`, c++/src/algo/blast/core/blast_hits.c:764).
+///
+/// No NCBI counterpart for the units (NCBI unpacks the whole subject and walks the list on one
+/// thread): an HSP reads the letters of its own range alone, from `prelim_ss` on and cut at the
+/// subject's end, so the work is cut by place on the subject, of `subject_length` letters. A unit is
+/// the HSPs that start in one stretch of `MAX_DBSEQ_LEN` letters (the length of the chunks they were
+/// found in); it has `letters` write the subject's BLASTNA letters from its first HSP's start to its
+/// last HSP's end (`letters(from, to, out)`), and nothing else of the subject is unpacked. The HSPs of
+/// one unit (every subject of at most that length) are done here, on the list; the units of a longer
+/// subject run on the threads of `pool` (`ungapped_units`), and what they keep stays in the list's
+/// order. Each HSP is decided by itself, so the list is that of the walk over the whole subject. The
+/// error returned is the one of the first unit, by place, whose letters could not be read; the HSPs
+/// are then to be dropped. No lock is held while a thread waits for its units.
 #[allow(clippy::too_many_arguments)]
-fn ungapped_subject_stage(
+fn ungapped_subject_stage<E: Send>(
     hits: &mut Vec<PrelimHit>,
-    s_blastna: &[u8],
+    subject_length: usize,
+    letters: &(impl Fn(usize, usize, &mut [u8]) -> std::result::Result<(), E> + Sync),
+    pool: &crate::utils::threading::SearchPool<'_>,
     query_concat: &[u8],
     query_concat_nomask: &[u8],
     score_matrix: &[i32; 256],
     word_cutoffs: &[i32],
     percent_identity: f64,
-    evalue_of: impl Fn(&PrelimHit) -> f64,
+    evalue_of: impl Fn(&PrelimHit) -> f64 + Sync,
     reap: PrelimReap,
-) {
-    hits.retain_mut(|hit| {
+) -> std::result::Result<(), E> {
+    // Re-evaluates `hit` on `s_blastna`, the subject's letters from letter `first` on, up to the
+    // HSP's end or the subject's. Returns whether the HSP stays.
+    let reevaluate = |hit: &mut PrelimHit, s_blastna: &[u8], first: usize| -> bool {
         let context_idx = hit.context_idx as usize;
         let context_start = hit.query_context_offset as isize;
         let Some(reevaluated) = ungapped::reevaluate_with_ambiguities_ungapped(
             query_concat,
             s_blastna,
             (context_start + hit.prelim_qs as isize) as usize,
-            hit.prelim_ss,
+            hit.prelim_ss - first,
             (hit.prelim_qe - hit.prelim_qs) as usize,
             word_cutoffs[context_idx],
             score_matrix,
@@ -9472,14 +9488,14 @@ fn ungapped_subject_stage(
         hit.prelim_score = reevaluated.score;
         hit.prelim_qs = (reevaluated.q_offset as isize - context_start) as i32;
         hit.prelim_qe = (reevaluated.q_end as isize - context_start) as i32;
-        hit.prelim_ss = reevaluated.s_offset;
-        hit.prelim_se = reevaluated.s_end;
+        hit.prelim_ss = first + reevaluated.s_offset;
+        hit.prelim_se = first + reevaluated.s_end;
         let align_length = (hit.prelim_qe - hit.prelim_qs) as usize;
         let identities = ungapped::count_identities_ungapped(
             query_concat_nomask,
             s_blastna,
             reevaluated.q_offset,
-            hit.prelim_ss,
+            reevaluated.s_offset,
             align_length,
         );
         // `Blast_HSPTest` (cited above); NCBI's `min_hit_length` is always 0
@@ -9498,9 +9514,128 @@ fn ungapped_subject_stage(
             "an HSP with the score it had keeps the e-value of that score"
         );
         !deleted
-    });
+    };
+    // Writes the letters that `reevaluate` reads for the HSPs of `span` into `buffer`; returns the
+    // place of the first.
+    let unpack = |span: LetterSpan, buffer: &mut Vec<u8>| {
+        let (from, to) = (span.from, span.to.max(span.from));
+        x_letters_room(buffer, to - from);
+        letters(from, to, buffer).map(|()| from)
+    };
+    let unit_of = |hit: &PrelimHit| hit.prelim_ss / MAX_DBSEQ_LEN;
+    let one_unit = subject_length <= MAX_DBSEQ_LEN || {
+        let mut units = hits.iter().map(unit_of);
+        let first = units.next();
+        units.all(|unit| Some(unit) == first)
+    };
+    if one_unit {
+        let mut span = LetterSpan::new(subject_length);
+        hits.iter().for_each(|hit| span.add(hit));
+        let mut buffer = Vec::new();
+        let first = unpack(span, &mut buffer)?;
+        hits.retain_mut(|hit| reevaluate(hit, &buffer, first));
+        database::x_done_bytes(buffer);
+    } else {
+        let mut stays = vec![false; hits.len()];
+        let mut units: Vec<(LetterSpan, Vec<(&mut PrelimHit, &mut bool)>)> = Vec::new();
+        for (hit, stays) in hits.iter_mut().zip(&mut stays) {
+            let unit = unit_of(hit);
+            if units.len() <= unit {
+                units.resize_with(unit + 1, || (LetterSpan::new(subject_length), Vec::new()));
+            }
+            units[unit].0.add(hit);
+            units[unit].1.push((hit, stays));
+        }
+        units.retain(|(_, unit)| !unit.is_empty());
+        ungapped_units(units, pool, &|(span, unit), buffer| {
+            let first = unpack(span, buffer)?;
+            for (hit, stays) in unit {
+                *stays = reevaluate(hit, buffer, first);
+            }
+            Ok(())
+        })?;
+        let mut stays = stays.into_iter();
+        hits.retain(|_| stays.next() == Some(true));
+    }
     sort_prelim_hits_by_score(hits);
     reap.reap(hits, |hit| hit.prelim_evalue);
+    Ok(())
+}
+
+/// The letters `[from, to)` of a subject that the re-evaluation of some of its HSPs reads
+/// (`ungapped_subject_stage`).
+#[derive(Clone, Copy)]
+struct LetterSpan {
+    from: usize,
+    to: usize,
+    /// The subject's length, which no HSP is read past.
+    length: usize,
+}
+
+impl LetterSpan {
+    /// The span of no HSP.
+    fn new(length: usize) -> Self {
+        Self {
+            from: length,
+            to: 0,
+            length,
+        }
+    }
+
+    /// Widens the span by what `hit` reads, cut at the subject's end as
+    /// `ungapped::reevaluate_with_ambiguities_ungapped` cuts it.
+    fn add(&mut self, hit: &PrelimHit) {
+        let end = hit.prelim_ss + (hit.prelim_qe - hit.prelim_qs) as usize;
+        self.from = self.from.min(hit.prelim_ss);
+        self.to = self.to.max(end.min(self.length));
+    }
+}
+
+/// No NCBI counterpart (scheduling only): `run` on each of `units` with a buffer for its letters:
+/// each a job of its own on the threads of `pool`, with a buffer of its own that goes back to the
+/// pool of buffers when it ends (so a thread holds one at a time), or, without threads, one after
+/// another with one buffer. The error is the first one in the order of `units`.
+fn ungapped_units<U: Send, E: Send>(
+    units: Vec<U>,
+    pool: &crate::utils::threading::SearchPool<'_>,
+    run: &(impl Fn(U, &mut Vec<u8>) -> std::result::Result<(), E> + Sync),
+) -> std::result::Result<(), E> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if pool.enabled() {
+        use rayon::prelude::*;
+        let done: Vec<std::result::Result<(), E>> = pool.install(|| {
+            (units.into_par_iter().with_max_len(1))
+                .map(|unit| {
+                    let mut buffer = Vec::new();
+                    let done = run(unit, &mut buffer);
+                    database::x_done_bytes(buffer);
+                    done
+                })
+                .collect()
+        });
+        return done.into_iter().collect();
+    }
+    let _ = pool;
+    let mut buffer = Vec::new();
+    let done = (units.into_iter()).try_for_each(|unit| run(unit, &mut buffer));
+    database::x_done_bytes(buffer);
+    done
+}
+
+/// No NCBI counterpart (only where the bytes are kept): makes `buffer` `length` bytes long, for a
+/// writer of all of them (what it held stays in it). With LOSAT_X_BNMAPPED one of 1 MiB or more
+/// comes from `utils::x_mapped::X_BYTES` (`database::x_done_bytes` gives it back).
+fn x_letters_room(buffer: &mut Vec<u8>, length: usize) {
+    if buffer.capacity() < length && x_bn_mapped() {
+        let pool = &crate::utils::x_mapped::X_BYTES;
+        pool.give(buffer);
+        buffer.clear();
+        pool.reserve(buffer, length);
+    }
+    buffer.resize(length, 0);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1542-1547

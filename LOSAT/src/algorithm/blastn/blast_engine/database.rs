@@ -629,22 +629,12 @@ fn x_done_listed(stored: XListedLetters<'_>) {
     }
 }
 
-/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna` or `x_blastna_whole` back to
-/// `utils::x_mapped::X_BYTES`.
-fn x_done_bytes(mut bytes: Vec<u8>) {
+/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna_whole` or of the `-ungapped` re-evaluation
+/// (`run::x_letters_room`) back to `utils::x_mapped::X_BYTES`.
+pub(super) fn x_done_bytes(mut bytes: Vec<u8>) {
     if super::x_bn_mapped() {
         super::x_bn_mapped_reach(bytes.len());
         crate::utils::x_mapped::X_BYTES.give(&mut bytes);
-    }
-}
-
-/// `SequenceBlock::nucleotide_blastna(i)`, mapped with LOSAT_X_BNMAPPED (`x_done_bytes` gives the
-/// letters back).
-fn x_blastna(block: &SequenceBlock, i: usize) -> Result<Vec<u8>, SeqDbError> {
-    if super::x_bn_mapped() {
-        block.x_nucleotide_blastna_mapped(i)
-    } else {
-        block.nucleotide_blastna(i)
     }
 }
 
@@ -802,66 +792,90 @@ struct WrittenBatch {
 #[derive(Default)]
 pub(super) struct SamLetterCache(RefCell<HashMap<u32, NucleotideAmbiguity>>);
 
+/// The letters of a database sequence in BLASTNA as an ungapped (`-ungapped`) search re-evaluates
+/// the sequence's HSPs on them (`BlastnDatabase::with_blastna`): decoded a range at a time, by any
+/// thread, with the masked letters of `-db_hard_mask`.
+pub(super) struct ReevaluationLetters<'a> {
+    stored: crate::seqdb::XStoredLetters<'a>,
+    /// The sequence's stored masks with `-db_hard_mask`, else none.
+    hard_masks: &'a [(u32, u32)],
+    /// `BlastnDatabase::program`.
+    program: &'static str,
+}
+
+impl ReevaluationLetters<'_> {
+    /// The number of letters of the sequence.
+    pub(super) fn length(&self) -> usize {
+        self.stored.length()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1707
+    /// The letters `[from, to)` of NCBI's fetch of the whole sequence into `letters`, every byte
+    /// written (`XStoredLetters::blastna_into`, then `mask_hard_letters`). A read error is the
+    /// preliminary search's.
+    pub(super) fn read(&self, from: usize, to: usize, letters: &mut [u8]) -> Result<()> {
+        self.stored
+            .blastna_into(from, to, letters)
+            .map_err(|error| search_read_error(error, self.program))?;
+        mask_hard_letters(letters, self.hard_masks, &[(from, to)], |at| at - from);
+        Ok(())
+    }
+}
+
 impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
     // (`Blast_HSPListReevaluateUngapped`)
-    /// Calls `use_letters` with the letters of database sequence `ordinal` in BLASTNA, without
-    /// the sentinel bytes: the subject that an ungapped (`-ungapped`) search re-evaluates its
+    /// Calls `use_letters` with the letters of database sequence `ordinal` in BLASTNA
+    /// (`ReevaluationLetters`): the subject that an ungapped (`-ungapped`) search re-evaluates its
     /// HSPs on in the preliminary stage (NCBI gets the sequence again, unpacked, for a sequence
     /// whose HSP list is not empty), with `-db_hard_mask` (the algorithm `hard_mask`) its masked
     /// letters 'B' (`mask_hard_letters`; NCBI's fetch in BLASTNA applies the masks). NCBI's second
-    /// fetch reads the mapped volume again; the letters here come from the block that the sequence
-    /// was searched in (`block`, `x_stage_blastna`), and the masks from `masks`, which holds those
-    /// of the block since the search of the sequence (`seq_ranges_into`), so no file is read, but
-    /// for a sequence of which the block holds a part only. The letters stay in the kernel's buffer
-    /// with its sentinel bytes (no copy). A read error is the preliminary search's.
+    /// fetch reads the mapped volume again and unpacks all of it. The letters here are decoded in the
+    /// ranges that `use_letters` asks for, from the block that the sequence was searched in
+    /// (`block`), which holds the stored bytes and the ambiguity data of every sequence but a long
+    /// last one (`XStageBlock::x_holding`), and that one's from the files, as `x_read_listed` reads
+    /// it. The ambiguity runs are decoded once, here, and the masks come from `masks`, which holds
+    /// those of the block since the search of the sequence (`seq_ranges_into`). A read error is the
+    /// preliminary search's; damaged ambiguity data are found here, whatever the ranges, a failed
+    /// read of a long sequence's bytes where a range needs them.
     pub(super) fn with_blastna<T>(
         &self,
         block: &StageBlock<'_>,
         ordinal: u32,
         hard_mask: Option<i32>,
         masks: &mut MaskBlock,
-        use_letters: impl FnOnce(&[u8]) -> T,
+        use_letters: impl FnOnce(&ReevaluationLetters<'_>) -> Result<T>,
     ) -> Result<T> {
         let i = (ordinal - block.range.first_ordinal) as usize;
-        // The kernel's BLASTNA has a sentinel byte at each end.
-        let mut blastna = self
-            .x_stage_blastna(block, i, ordinal)
-            .map_err(|error| search_read_error(error, self.program))?;
-        let length = blastna.len() - 2;
-        if let Some(algo_id) = hard_mask {
-            let stored = self.stored_masks(
+        let read_error = |error| search_read_error(error, self.program);
+        let mut listed = None;
+        let stored = match block.read.x_holding(i) {
+            Some(sequences) => sequences.x_stored_letters(i),
+            None => {
+                let read = x_read_listed(&self.db, ordinal).map_err(read_error)?;
+                listed.insert(read).x_stored_letters()
+            }
+        }
+        .map_err(read_error)?;
+        let hard_masks = match hard_mask {
+            Some(algo_id) => self.stored_masks(
                 block.range,
                 ordinal,
                 algo_id,
                 masks,
                 shared::search_read_error_of,
-            )?;
-            mask_hard_letters(&mut blastna, stored, &[(0, length)], |at| 1 + at);
+            )?,
+            None => &[],
+        };
+        let result = use_letters(&ReevaluationLetters {
+            stored,
+            hard_masks,
+            program: self.program,
+        });
+        if let Some(listed) = listed {
+            x_done_listed(listed);
         }
-        let result = use_letters(&blastna[1..=length]);
-        x_done_bytes(blastna);
-        Ok(result)
-    }
-
-    /// The letters of sequence `i` of `block` (`ordinal`) in BLASTNA between two sentinel bytes
-    /// (`x_blastna`), for `with_blastna`: from the block, which holds the stored bytes and the
-    /// ambiguity data of every sequence but a long last one (`XStageBlock::x_holding`); that one's
-    /// from the files, as `x_read_listed` reads it.
-    fn x_stage_blastna(
-        &self,
-        block: &StageBlock<'_>,
-        i: usize,
-        ordinal: u32,
-    ) -> Result<Vec<u8>, SeqDbError> {
-        if let Some(sequences) = block.read.x_holding(i) {
-            return x_blastna(sequences, i);
-        }
-        let stored = x_read_listed(&self.db, ordinal)?;
-        let (length, runs) = stored.block().nucleotide_stored(0)?;
-        let blastna = stored.x_blastna_whole(super::x_bn_mapped(), length, &runs)?;
-        x_done_listed(stored);
-        Ok(blastna)
+        result
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:185

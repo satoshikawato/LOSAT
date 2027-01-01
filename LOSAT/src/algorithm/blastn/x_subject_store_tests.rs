@@ -81,6 +81,34 @@ fn sets() -> Vec<Vec<FastaRecord>> {
 /// which is not reallocated, and each record's place is where its bytes begin; they are at most
 /// `8 * threads + 1`, and each but the last holds an eighth of a thread's share of the bytes, which
 /// only its last record reaches.
+/// The ranges of a packed subject's letters for the `-ungapped` re-evaluation (`x_stored_letters`,
+/// the database's decoder) are those of the record's letters, for every ncbi4na code.
+#[test]
+fn ranges_of_a_packed_subject_are_its_blastna_letters() {
+    let mut rng = Rng(0x51ed_270b_9f3c_0a47);
+    for len in [1usize, 3, 4, 5, 64, 1_001, 70_000] {
+        for ambiguous in [false, true] {
+            let mut seq = letters(&mut rng, len, ambiguous);
+            if ambiguous && len > 100 {
+                seq[40..56].copy_from_slice(b"-ACMGRSVTWYHKDBN");
+            }
+            let expected = crate::core::blast_encoding::encode_iupac_to_blastna(&seq);
+            let store = PackedNucleotide::from_subject_letters(&seq).unwrap();
+            let stored = x_stored_letters(&store);
+            assert_eq!(stored.length(), len);
+            let random = (0..200).map(|_| {
+                let from = rng.below(len as u64) as usize;
+                (from, from + rng.below((len - from) as u64 + 1) as usize)
+            });
+            for (from, to) in random.chain([(0, len)]) {
+                let mut out = vec![0xee; to - from];
+                stored.blastna_into(from, to, &mut out).unwrap();
+                assert!(out == expected[from..to], "{from}..{to} of {len}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_pieces_are_the_set_cut_by_its_bytes() {
     let of_lengths = |lengths: &[usize]| {

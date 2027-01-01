@@ -1848,9 +1848,9 @@ Rebuilding less:
   2026-11-17 (perf/dt16-nadecode); `=0` runs the previous decode) makes a database sequence's BLASTNA letters four bases
   per stored byte: each stored 2-bit byte gives its four letters at once from a table of 256 entries
   (`seqdb/volume.rs` `X_PACKED_TO_BLASTNA`, the form of `nucleotide_iupac`'s `PACKED_TO_IUPAC`), and each ambiguity run
-  writes its BLASTNA letter (`x_blastna_by_byte`), for the whole sequence (`nucleotide_blastna` and its mapped form,
-  the preliminary search's and the traceback's) and for the traceback's ranges (`x_nucleotide_blastna_ranges`,
-  `LOSAT_X_BNTBRANGE`). Cause removed: the decode made each base's NCBI8na value from its two bits one base at a time
+  writes its BLASTNA letter (`x_blastna_by_byte`), for the traceback's whole sequence (`XListedLetters::x_blastna_whole`),
+  for the traceback's ranges (`x_nucleotide_blastna_ranges`, `LOSAT_X_BNTBRANGE`) and for the ranges that the
+  `-ungapped` re-evaluation reads (`XStoredLetters`, also of a packed subject, `LOSAT_X_BNSTORE`). Cause removed: the decode made each base's NCBI8na value from its two bits one base at a time
   (a shift by the base's place in its byte, an index of the stored bytes per base) and then read and mapped every byte
   again with `NCBINA8_TO_BLASTNA8` (NCBI's `s_SeqDBMapNA2ToNA8` and `s_SeqDBMapNcbiNA8ToBlastNA8`, two passes); that map
   is per byte, so mapping each letter where it is written gives the same bytes. The form holds for every sequence
@@ -1999,7 +1999,7 @@ Rebuilding less:
   stage below) the large per-subject buffers of BLASTN are
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
-  `x_blastna` and `x_blastna_whole`), megablast's one-byte copy of a chunk, made on the chunk's first preliminary greedy call that meets a
+  `x_blastna_whole`; the ranges that an `-ungapped` search re-evaluates on, `run.rs` `x_letters_room`, also of a subject set), megablast's one-byte copy of a chunk, made on the chunk's first preliminary greedy call that meets a
   fence (`blastn/alignment/x_greedy_prelim.rs` `XPrelimChunkCopy`, from `blastn/blast_engine/prelim_subject.rs`), the
   ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`)
   and as the merge of the folded strips fills them (`x_pair_seed_part.rs`, also with `LOSAT_X_BNUNITS=0`), the
@@ -2210,8 +2210,9 @@ Rebuilding less:
   of a chunk is its block's error; what fails differently is in
   `docs/decisions/OWNER_DECISIONS.d/2411.md`. `=0` reads every block whole, as before, and no chunk reads; blocks of
   several sequences and the other sequences are read as before at both values. The traceback, and the re-evaluation of
-  an `-ungapped` search where the block does not hold all of the sequence, read only the last stored byte and the
-  ambiguity data of a sequence of `LOSAT_X_BNTBRANGEMIN` bases or more (default 1,048,576) and decode its letters from
+  an `-ungapped` search where the block does not hold all of the sequence (`BlastnDatabase::with_blastna`; it decodes
+  only where the HSPs lie, in units of 5,000,000 letters that run on the pool, `run.rs` `ungapped_subject_stage`),
+  read only the last stored byte and the ambiguity data of a sequence of `LOSAT_X_BNTBRANGEMIN` bases or more (default 1,048,576) and decode its letters from
   the file in pieces of at most 64 KiB (`seqdb/volume.rs` `XListedLetters`; `database.rs` `x_read_listed`), as NCBI
   touches only the bytes it decodes (`seqdbvol.cpp:1540-1592`); `=0`, `LOSAT_X_BNDECODE=0`, WebAssembly and a damaged database's irregular offsets read
   the sequence whole. With `LOSAT_X_STATS=1`,
@@ -4355,7 +4356,7 @@ Rebuilding less:
   are cut before the search), and so does a set with a byte that has no ncbi4na code (the CLI reader admits
   none); the library entry `run_local` (and LOSAT Web) reads the caller's records. With `LOSAT_X_STATS=1` a
   `[X_STATS] BNSTORE subjects= stored_bytes= blastna_made= rows_made=` line gives the subjects held packed, the
-  bytes of their packed forms, the times the traceback made blastna letters and the report rows made from them
+  bytes of their packed forms, the times the traceback or the `-ungapped` re-evaluation made blastna letters and the report rows made from them
   (with `-db`, `rows_made` also counts the rows made from the reported sequences' stored data, which the reports
   hold in the same packed form; `subjects` stays 0); `LOSAT/tests/blastn_subject_store.rs` compares reports and messages with and without the switch and reads it.
   Measured 2026-10-15 on the WSL machine (megablast against 28,036 16S subjects, 40.6 Mb; max RSS, one run each

@@ -144,8 +144,8 @@ let listenings = 0;
 /**
  * The page listens to the reader's acts (the pointer, the wheel, the keys) from now until the returned stop, and while
  * another listening lasts. Every view whose changes keep a place (keepInPlace) listens from when it comes into the page
- * until it leaves, so that the act before any of its changes was heard: the Alignments, and the list of queries, the plots
- * and the tables by their preferred places. As the last listening ends, the page forgets the last act, and the last keeping (placeKept):
+ * until it leaves, so that the act before any of its changes was heard: the Alignments, and the list of queries, the plots,
+ * the tables and the rows of buttons by their preferred places. As the last listening ends, the page forgets the last act, and the last keeping (placeKept):
  * its place holds the view that measured it.
  */
 export function listenToReader(): () => void {
@@ -190,7 +190,7 @@ export function usePreferredPlace(place: PreferredPlace): void {
  * The place of a row of buttons (the tabs of the results, the Alignments' Previous and Next), which keeps where it is only
  * while the pointer is over it: a click takes the button that the pointer rests on. With the focus alone in the row, the
  * place is as without this: the button that the last key was pressed on, else the caller's (readerAnchor). The pointer is
- * over it where it went to it, or a wheel's scroll brought it there; not where a change did: as a file of the
+ * over it where it went to it, or after a wheel where its box is (as for the other places); not where a change brought it: as a file of the
  * Alignments' Download is chosen, its list goes from under the pointer and the focus goes to Download, in the row, and
  * the line of the file's progress brings the row under the pointer (each file took the page 33 px up, 2027-01-01).
  */
@@ -267,7 +267,9 @@ function onScreen(element: Element): boolean {
  * page scrolled by less than what goes cannot keep the place: at its top, the plot went a line up from under the pointer
  * as the notice lost its Cancel. So the text keeps the height it had while the reader is at a place below it, or the
  * pointer rests over one: a key, or a move of the focus, takes the reader elsewhere (readerAnchor), but a click without a
- * move still goes where the pointer is. `pointed`: it is held only for a row of buttons under the pointer (pointedPlace).
+ * move still goes where the pointer is. `pointed`: at the last
+ * change it was held for a row of buttons under the pointer (pointedPlace), whatever it was held for before: a click on a
+ * subject's row holds it for the Descriptions first.
  */
 let above: (() => HTMLElement | undefined) | undefined;
 let held: { element: HTMLElement; width: number; pointed: boolean } | undefined;
@@ -295,7 +297,7 @@ function holdAbove(anchor: Element | undefined): void {
     ({ place }) => place.pointed === true && place.region() !== undefined && (anchor === undefined || anchor === place.anchor()),
   );
   element.style.minHeight = `${element.getBoundingClientRect().height}px`;
-  held = { element, width: window.innerWidth, pointed: pointed && held?.pointed !== false };
+  held = { element, width: window.innerWidth, pointed };
 }
 /** The text takes the height of its words again; what is below it stays where it is, as far as the page scrolls. */
 function endHold(): void {
@@ -310,7 +312,7 @@ function endHold(): void {
 }
 /**
  * Ends the hold once neither the pointer nor the focus is at a place below the text, whichever was used last; the focus
- * does not keep a hold that is only for a row of buttons under the pointer (a click on a subject's row leaves it in the
+ * does not keep a hold that is for a row of buttons under the pointer (a click on a subject's row leaves it in the
  * Descriptions, and the notice stayed 22 px too high after the pointer had left the buttons). It is looked at whenever that may have come: at the reader's acts, a move of the focus, a scroll, a place that leaves the
  * page. Not while a press keeps its control in its place: then as that press ends, with or without its click (a tap moves
  * no pointer after it); nor while a keeping waits, as what it keeps is not back under the pointer yet: then as it has

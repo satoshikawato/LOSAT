@@ -2,7 +2,7 @@
 // once per update, to where it is drawn where it was (press-hold.ts's scrollToDraw), and not while a press keeps the
 // pressed control in its place. The reader's place (the list of queries, a plot or a table under the pointer or with the
 // focus, with the list, its canvas or its rows on the screen; else the control that the last key was pressed on, while it
-// has the focus and is on the screen) is kept before the caller's.
+// has the focus and is on the screen; a row of buttons under the pointer) is kept before the caller's.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRenderer, defineComponent, h, nextTick } from 'vue';
 import { Store } from '../../src/application/store';
@@ -1099,21 +1099,27 @@ describe('pointedPlace: a row of buttons', () => {
     });
   }
 
-  it('the notice held for a place below with the focus stays held as the pointer comes to the row and leaves it', async () => {
-    win.scrollY = 0;
-    const { text, height, button } = noticeAndRow(100);
-    const { canvas } = focusedPlotBelow();
-    act('keydown', { key: 'ArrowDown' });
-    expect(readerAnchor()).toBe(canvas);
-    await keepInPlace(NOWHERE, () => (text.words = 38));
-    act('pointermove', { clientX: 300, clientY: 170, target: button });
-    await keepInPlace(NOWHERE, () => undefined);
-    act('pointermove', { clientX: 310, clientY: 20, target: null });
-    expect(height()).toBe(60);
-    page.activeElement = body;
-    act('focusin');
-    expect(height()).toBe(38);
-  });
+  for (const [what, changes, left] of [
+    ['with no change meanwhile: it stays held', false, 60],
+    ['which a change met there: it gets shorter', true, 38],
+  ] as const) {
+    it(`the notice held for a place below that was clicked and has the focus, as the pointer comes to the row and leaves it, ${what}`, async () => {
+      win.scrollY = 0;
+      const { text, height, button } = noticeAndRow(100);
+      const { canvas, focusable } = focusedPlotBelow();
+      act('pointerdown', { clientX: 300, clientY: 550, target: canvas });
+      page.activeElement = focusable;
+      act('pointerup', { clientX: 300, clientY: 550, target: canvas });
+      await keepInPlace(NOWHERE, () => (text.words = 38));
+      act('pointermove', { clientX: 300, clientY: 170, target: button });
+      if (changes) await keepInPlace(NOWHERE, () => undefined);
+      act('pointermove', { clientX: 310, clientY: 20, target: null });
+      expect(height()).toBe(left);
+      page.activeElement = body;
+      act('focusin');
+      expect(height()).toBe(38);
+    });
+  }
 });
 
 describe('a key that does nothing by itself, after the pointer’s last act', () => {

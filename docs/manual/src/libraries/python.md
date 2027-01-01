@@ -95,7 +95,7 @@ for evalue in (1e-5, 1e-20):
     other.run_to_file(read.query, read.subject, outfmt="6", path=f"hits_{evalue}.tsv")
 ```
 
-`Records` is a sequence (`len`, indexing, slicing to a list, iteration) with `name` and `role`, holding `Record` items (`index`, `id`, `title`, `length`, `warnings`, plus raw `id_bytes`, `title_bytes`, `warnings_bytes`). `record.id` is the ID written to reports (`qaccver` / `saccver`, such as `Query_2` when a defline is missing), except under `parse_deflines` when a query repeats an earlier query's ID or, outside `tblastx`, a subject shares a query's ID with different contents. `record.title` is the defline without whitespace at its ends, up to the first control character (a tab is one); under `parse_deflines` it has no IDs. Two `Record` objects are equal only if they refer to the same record from one `read`.
+`Records` is a sequence (`len`, indexing, slicing to a list, iteration) with `name` and `role`, holding `Record` items (`index`, `id`, `title`, `length`, `warnings`, plus raw `id_bytes`, `title_bytes`, `warnings_bytes`). `record.id` is the ID written to reports (`qaccver` / `saccver`, such as `Query_2` when a defline is missing), except under `parse_deflines` when a query repeats an earlier query's ID or, outside `blastn` and `tblastx`, a subject shares a query's ID with different contents. `record.title` is the defline without whitespace at its ends, up to the first control character (a tab is one); under `parse_deflines` it has no IDs. Two `Record` objects are equal only if they refer to the same record from one `read`.
 
 Limits to watch for:
 

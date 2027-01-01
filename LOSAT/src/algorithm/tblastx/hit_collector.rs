@@ -36,6 +36,8 @@ use std::collections::BTreeMap;
 use crate::algorithm::blastn::hsp::{HitList, HitListEntry};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::core::blast_hits::trim_by_max_hsps;
+use crate::utils::x_mapped::{x_exact_room, x_free_exact, x_past_ceiling, XPool};
+use crate::utils::x_order::x_sort_stable_by_order;
 
 use crate::core::hspfilter_besthit::BestHitParams;
 use crate::utils::stop::Stop;
@@ -45,12 +47,41 @@ use super::besthit::BestHitWriter;
 use super::blast_engine::TblastxHsp;
 use super::report::{self, HitFilters};
 
+// No NCBI counterpart: chooses only where the lists lie.
+/// The lists of final HSPs of `X_MAPPED_FROM` bytes or more that are done (a subject's, once the
+/// collector has taken it; a batch's, once its reports are written), for the next subject or batch: a
+/// search of many short queries makes both for every batch. `run_impl` frees them after the last
+/// batch.
+pub(super) static X_HIT_LISTS: XPool<TblastxHsp> = XPool::new(|| X_LISTS_IDLE_BYTES);
+
+/// The bound of `X_HIT_LISTS`. An idle list stays through the search of the next batch and adds to
+/// its peak, so only small ones are kept: they are the ones that a search makes hundreds of times
+/// (20,000 queries of 300 bases: about 600 batches with lists of 1.3 MiB), while a long list is
+/// faulted anew once in a batch that takes seconds.
+const X_LISTS_IDLE_BYTES: usize = 4 << 20;
+
+/// Frees `hits`, whose HSPs are still in it (their number is what the pool counts), or gives it to
+/// `X_HIT_LISTS` when it has `X_MAPPED_FROM` bytes or more. The lists of the best-hit and culling
+/// paths are grown by `append`, so their capacity may lie below the ceiling.
+pub(super) fn x_free_hits(mut hits: Vec<TblastxHsp>) {
+    let used = hits.len();
+    x_past_ceiling(&mut hits);
+    X_HIT_LISTS.x_give_touched(&mut hits, used);
+}
+
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
 /// The final HSPs of one query and one subject, as the hit list holds them.
 pub(super) struct TblastxHspList {
     pub(super) oid: u32,
     pub(super) hsps: Vec<TblastxHsp>,
     pub(super) best_evalue: f64,
+}
+
+// No NCBI counterpart: how the list's memory is freed.
+impl Drop for TblastxHspList {
+    fn drop(&mut self) {
+        x_free_exact(&mut self.hsps);
+    }
 }
 
 impl HitListEntry for TblastxHspList {
@@ -77,8 +108,9 @@ impl HitListEntry for TblastxHspList {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1452-1454
     fn sort_by_evalue(&mut self) {
-        self.hsps
-            .sort_by(|a, b| crate::common::evalue_compare_hsps(&a.hit, &b.hit));
+        x_sort_stable_by_order(&mut self.hsps, |a, b| {
+            crate::common::evalue_compare_hsps(&a.hit, &b.hit)
+        });
     }
 }
 
@@ -126,7 +158,19 @@ impl QueryLists {
         sorts_results: bool,
         stop: Stop<'_>,
     ) -> Vec<TblastxHsp> {
-        let mut ordered = Vec::new();
+        // The most HSPs that the lists give (`-max_hsps` cuts each below): the vector is made once.
+        let list_most = match filters.max_hsps {
+            0 => usize::MAX,
+            max_hsps => max_hsps,
+        };
+        let most = self
+            .lists
+            .iter()
+            .flatten()
+            .flat_map(|hit_list| &hit_list.hsplist_array)
+            .map(|list| list.hsps.len().min(list_most))
+            .sum();
+        let mut ordered = X_HIT_LISTS.x_with_room(most);
         let hitlist_size = self.hitlist_size;
         for mut hit_list in self.lists.into_iter().flatten() {
             if !sorts_results {
@@ -151,7 +195,7 @@ impl QueryLists {
                 #[cfg(test)]
                 stop.note("hit lists");
                 HitListEntry::sort_by_evalue(&mut list);
-                ordered.extend(list.hsps);
+                ordered.append(&mut list.hsps);
             }
         }
         ordered
@@ -166,9 +210,12 @@ pub(super) fn subject_list(
     mut hsps: Vec<TblastxHsp>,
     filters: &HitFilters<'_>,
 ) -> Option<Vec<TblastxHsp>> {
-    hsps.sort_by(|a, b| crate::common::score_compare_hsps(&a.hit, &b.hit));
+    x_sort_stable_by_order(&mut hsps, |a, b| {
+        crate::common::score_compare_hsps(&a.hit, &b.hit)
+    });
     let context_lengths = filters.context_lengths(q_idx);
     if filters.reap_by_query_coverage(&mut hsps, &context_lengths) {
+        x_free_exact(&mut hsps);
         return None;
     }
     Some(hsps)
@@ -330,6 +377,7 @@ impl HitCollector {
     /// `-evalue -nan`, keeps every HSP), then query by query, each query's HSPs in the order of
     /// the subject's list.
     fn add_subject(&mut self, oid: usize, mut hits: Vec<TblastxHsp>) {
+        let used = hits.len();
         #[expect(
             clippy::neg_cmp_op_on_partial_ord,
             reason = "NCBI removes an HSP only when evalue > cutoff (blast_hits.c:1996); `<=` would drop NaN values"
@@ -340,7 +388,7 @@ impl HitCollector {
         }
         let oid = u32::try_from(oid).expect("TBLASTX subject index out of range");
         match &mut self.lists {
-            Lists::Culling(all) => all.extend(hits),
+            Lists::Culling(all) => all.append(&mut hits),
             lists => {
                 let filters = HitFilters {
                     max_hsps: self.max_hsps,
@@ -348,16 +396,19 @@ impl HitCollector {
                     query_lengths: &self.query_lengths,
                     subject_besthit: self.subject_besthit,
                 };
-                // Each query's HSPs moved once into a list grown by `push` (a list is kept
+                // Each query's HSPs moved once into a list of their number (a list is kept
                 // until the batch ends; `split_off` would keep every list at the capacity of
                 // the whole subject's).
-                hits.sort_by_key(|hsp| hsp.hit.q_idx);
-                let mut hits = hits.into_iter().peekable();
-                while let Some(q_idx) = hits.peek().map(|hsp| hsp.hit.q_idx) {
-                    let mut list = Vec::new();
-                    while let Some(hsp) = hits.next_if(|hsp| hsp.hit.q_idx == q_idx) {
-                        list.push(hsp);
-                    }
+                x_sort_stable_by_order(&mut hits, |a, b| a.hit.q_idx.cmp(&b.hit.q_idx));
+                let mut hits = hits.drain(..);
+                while let Some(q_idx) = hits.as_slice().first().map(|hsp| hsp.hit.q_idx) {
+                    let same = |hsp: &&TblastxHsp| hsp.hit.q_idx == q_idx;
+                    let count = hits.as_slice().iter().take_while(same).count();
+                    // At its exact size, not `x_mapped_capacity`: up to `-max_target_seqs` such
+                    // lists per query live until the batch ends, and 32 MiB of address space for
+                    // each could pass a process's limit.
+                    let mut list = x_exact_room(count);
+                    list.extend(hits.by_ref().take(count));
                     let Some(list) = subject_list(q_idx, list, &filters) else {
                         continue;
                     };
@@ -369,6 +420,7 @@ impl HitCollector {
                 }
             }
         }
+        X_HIT_LISTS.x_give_touched(&mut hits, used);
     }
 
     /// The batch's HSPs in report order (`report::final_hit_order`'s, or `culled_hit_order`'s

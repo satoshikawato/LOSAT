@@ -50,7 +50,7 @@
 //!    `clone_from_slice`, record for record.
 //! 3. A kernel writes only fields of its own records and changes no order, so the list after the
 //!    kernels equals the reference's concatenated list record for record. `link_group` reads
-//!    `group_hits.len()`, `group_hits[0].ctx_idx` and `group_hits.iter()`, writes
+//!    `group_hits.len()`, `group_hits.iter()` and records by index (`group_hits[i]`), writes
 //!    `group_hits[best_i].hsp_link_num` and five fields of `&mut group_hits[cur]`, and returns
 //!    the slice it was given; it has no push, removal, swap or sort. The literal port
 //!    `link_hsp_group_ncbi` writes `start_of_chain`, `hsp_link_num`, `ordering_method`,
@@ -71,7 +71,7 @@
 //!    changes a value.
 //! 5. The final sorts and the replay then get the same list: `link_in_place` passes the result to
 //!    the `len <= 1` return and `replay_in_place`, as the reference body passes its list to its
-//!    own. The list's capacity differs from the reference's (`shrink_to_fit` here, an exact
+//!    own. The list's capacity differs from the reference's (`x_fit_list` here, an exact
 //!    `with_capacity` there); nothing reads a capacity.
 //!
 //! The kernels of different groups touch disjoint records and their own scratch, so the order in
@@ -109,6 +109,7 @@ use super::{
     link_hsp_group_ncbi, link_shadow_enabled, BufferPools, KarlinParams, LinkHspCutoffs,
     LinkingParams, QueryContext, UngappedHit,
 };
+use crate::utils::x_mapped::x_mapped_capacity;
 // Diagnostic (LOSAT_TIMING): the clock of the linking call (tblastx/x_link_timing.rs); the
 // linking reads nothing from it.
 use crate::algorithm::tblastx::x_link_timing::{KernelTimes, LinkLap, LinkStage};
@@ -421,6 +422,19 @@ where
     link_groups_as(hits, call, lap, use_legacy, fast_shadow)
 }
 
+// No NCBI counterpart: chooses only the capacity of the list.
+/// Gives `hits` the capacity `x_mapped_capacity` gives for its length: a long list stays mapped above
+/// glibc's largest threshold, so that its free gives it back and raises no threshold
+/// (`utils/x_mapped.rs`).
+fn x_fit_list(hits: &mut Vec<UngappedHit>) {
+    let capacity = x_mapped_capacity(hits.len(), std::mem::size_of::<UngappedHit>());
+    if hits.capacity() > capacity {
+        hits.shrink_to(capacity);
+    } else {
+        hits.reserve_exact(capacity - hits.len());
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:553-558
 // `link_groups` with the two variables that choose the literal port and size the scratch given
 // (`link_modes`; the tests run both ways, and a one-hit list with an HSP of length 0 or less asks
@@ -434,9 +448,9 @@ fn link_groups_as(
     use_legacy: bool,
     fast_shadow: bool,
 ) -> (Vec<UngappedHit>, usize) {
-    // The list may arrive with spare capacity (it was grown by `extend`); give it back first, so
-    // the slices below and the replay at the end work on a list of exactly its length.
-    hits.shrink_to_fit();
+    // The list may arrive with spare capacity (it was grown by `extend`): a short list gives it
+    // back here, a long one gets the capacity that keeps it mapped.
+    x_fit_list(&mut hits);
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
     let starts = group_starts(&hits);
     let groups = group_slices(&mut hits, &starts);

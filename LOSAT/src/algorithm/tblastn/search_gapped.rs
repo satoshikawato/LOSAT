@@ -5,9 +5,7 @@ use super::search_init::InitHsp;
 use super::search_seed::encode_tblastn_lookup_query;
 #[cfg(test)]
 use super::search_seed::Seed;
-use crate::algorithm::blastn::interval_tree::{
-    x_grid_cells, BlastIntervalTree, IndexMethod, TreeHsp,
-};
+use crate::algorithm::blastn::interval_tree::{x_grid_cells, BlastIntervalTree, TreeHsp};
 use crate::algorithm::blastp::encoding::encode_protein_query_frame_with_seg;
 use crate::algorithm::blastp::gapalign::{
     gapped_start_window, protein_identities_from_edit_ops, GapAlignScratch,
@@ -182,8 +180,6 @@ fn score_gapped_chunk<S: super::score::TbnScore, const ONE_HIT: bool>(
             subject_offset: hit.s_start,
             subject_end: hit.s_start + hit.length,
             score: hit.score,
-            query_frame: 0,
-            query_length: i32::try_from(queries[context].len())?,
             query_context_offset: context_offset,
             subject_frame_sign: i32::from(frame.frame.signum()),
         };
@@ -286,15 +282,13 @@ fn score_gapped_chunk<S: super::score::TbnScore, const ONE_HIT: bool>(
                 subject_offset: saved.s_start,
                 subject_end: saved.s_end,
                 score: saved.score,
-                query_frame: 0,
-                query_length: i32::try_from(queries[context].len())?,
                 query_context_offset: context_offset,
                 subject_frame_sign: i32::from(frame.frame.signum()),
             };
             if ONE_HIT {
                 x_add_one_hit_hsp(&mut tree, saved_tree_hsp, context_offset)?;
             } else {
-                tree.add_hsp(saved_tree_hsp, context_offset, IndexMethod::QueryAndSubject);
+                tree.add_hsp(saved_tree_hsp, context_offset);
             }
             results.push((context, saved));
         }
@@ -1815,7 +1809,6 @@ fn x_run_one_word_unit<S: super::score::TbnScore, const UNGAPPED: bool>(
     for hit in hits.iter() {
         let context = context_offsets.partition_point(|&o| o <= hit.q_seed as i32) - 1;
         let context_offset = context_offsets[context];
-        let query_length = i32::try_from(queries[context].len())?;
         let ctx_query = &query_frames[context].aa_seq[1..1 + queries[context].len()];
         let initial_tree_hsp = TreeHsp {
             query_offset: hit.q_start - context_offset,
@@ -1823,8 +1816,6 @@ fn x_run_one_word_unit<S: super::score::TbnScore, const UNGAPPED: bool>(
             subject_offset: hit.s_start,
             subject_end: hit.s_start + hit.length,
             score: hit.score,
-            query_frame: 0,
-            query_length,
             query_context_offset: context_offset,
             subject_frame_sign,
         };
@@ -1880,8 +1871,6 @@ fn x_run_one_word_unit<S: super::score::TbnScore, const UNGAPPED: bool>(
                 subject_offset: saved.s_start,
                 subject_end: saved.s_end,
                 score: saved.score,
-                query_frame: 0,
-                query_length,
                 query_context_offset: context_offset,
                 subject_frame_sign,
             };
@@ -2900,15 +2889,13 @@ fn sort_gapped_score_if_needed(hsps: &mut [GappedHsp]) {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:537,817-838,931-995:
 // Delegates containment checks to `s_HSPIsContained` using the node's HSP and bounds.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:352-360:
-fn traceback_tree_hsp(hsp: &GappedHsp, query_length: i32) -> TreeHsp {
+fn traceback_tree_hsp(hsp: &GappedHsp) -> TreeHsp {
     TreeHsp {
         query_offset: hsp.q_start,
         query_end: hsp.q_end,
         subject_offset: hsp.s_start,
         subject_end: hsp.s_end,
         score: hsp.score,
-        query_frame: 0,
-        query_length,
         query_context_offset: 0,
         subject_frame_sign: i32::from(hsp.frame.signum()),
     }
@@ -3385,7 +3372,7 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:403-405,607-609:
             // Checks interval-tree containment (`BlastIntervalTreeContainsHSP`) before
             // obtaining target translation or attempting traceback.
-            let contained = tree.contains_hsp(&traceback_tree_hsp(hit, query_length), 0, 0);
+            let contained = tree.contains_hsp(&traceback_tree_hsp(hit), 0, 0);
             if let Some(events) = containment_events.as_deref_mut() {
                 events.push((
                     contained,
@@ -3539,11 +3526,7 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
                 s_end: alignment.subject_stop + i32::try_from(subject_base)?,
                 s_gapped_start: i32::try_from(s_start as isize + subject_base)?,
             };
-            tree.add_hsp(
-                traceback_tree_hsp(&saved, query_length),
-                0,
-                IndexMethod::QueryAndSubject,
-            );
+            tree.add_hsp(traceback_tree_hsp(&saved), 0);
             results.push(TracebackOwnedHsp {
                 hsp: saved,
                 retried: pass != 0,
@@ -3556,7 +3539,7 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
             let mut final_tree = BlastIntervalTree::new(0, query_length + 1, 0, subject_limit);
             results.retain(|item| {
                 let hsp = &item.hsp;
-                let tree_hsp = traceback_tree_hsp(hsp, query_length);
+                let tree_hsp = traceback_tree_hsp(hsp);
                 let contained = final_tree.contains_hsp(&tree_hsp, 0, 0);
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:675-693:
                 // After score sort, test
@@ -3574,7 +3557,7 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
                 if contained {
                     false
                 } else {
-                    final_tree.add_hsp(tree_hsp, 0, IndexMethod::QueryAndSubject);
+                    final_tree.add_hsp(tree_hsp, 0);
                     true
                 }
             });

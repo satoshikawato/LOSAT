@@ -20,7 +20,7 @@ use super::gapalign::{
 };
 use super::prelim::{purge_hsps_with_common_endpoints, score_compare};
 use super::rows::PssmRows;
-use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
+use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, TreeHsp};
 use crate::algorithm::blastp::gapalign::{adjust_subject_range, BlastpPreliminaryHsp};
 use crate::algorithm::blastp::hsp::{
     link_hsp_list, reap_hsplist_by_evalue, BlastpHitList, BlastpHsp, BlastpHspList,
@@ -422,7 +422,7 @@ pub(crate) fn trace_hsps<R: PssmRows>(
         hsp.subject_start = aligned.subject_start + shift;
         hsp.subject_end = aligned.subject_stop + shift;
         hsp.gapped_subject_start = s_start as i32 + shift;
-        tree.add_hsp(tree_hsp(&hsp), 0, IndexMethod::QueryAndSubject);
+        tree.add_hsp(tree_hsp(&hsp), 0);
         traced.push(Traced {
             hsp,
             edit_script: aligned.edit_script,
@@ -441,7 +441,7 @@ pub(crate) fn trace_hsps<R: PssmRows>(
         if tree.contains_hsp(&node, 0, 0) {
             continue;
         }
-        tree.add_hsp(node, 0, IndexMethod::QueryAndSubject);
+        tree.add_hsp(node, 0);
         let subject = inputs.subject.of(hsp.subject_frame);
         final_hsps.push(final_hsp(
             &hsp,
@@ -462,8 +462,6 @@ fn tree_hsp(hsp: &BlastpPreliminaryHsp) -> TreeHsp {
         subject_offset: hsp.subject_start,
         subject_end: hsp.subject_end,
         score: hsp.raw_score,
-        query_frame: 1,
-        query_length: hsp.query_length as i32,
         query_context_offset: 0,
         subject_frame_sign: hsp.subject_frame.signum(),
     }

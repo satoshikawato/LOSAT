@@ -4605,8 +4605,6 @@ fn preliminary_tree_hsp(
         subject_offset: preliminary_hsp.subject_start,
         subject_end: preliminary_hsp.subject_end,
         score: preliminary_hsp.raw_score,
-        query_frame: 1,
-        query_length: preliminary_hsp.query_length as i32,
         query_context_offset,
         subject_frame_sign: preliminary_hsp.subject_frame.signum(),
     }

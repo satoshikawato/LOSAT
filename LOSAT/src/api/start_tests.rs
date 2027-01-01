@@ -168,8 +168,8 @@ fn every_search_call_starts_at_its_beginning() {
     std::fs::write(&conffile, "[BLAST]\n").unwrap();
     let search = validate(Program::Blastp, &["-conffile", path_text(&conffile)]).unwrap();
     let call = CallStart::new(&search, Inputs::new(&[], &[]), &[], None, &mut diagnostics).unwrap();
-    // Of the programs of a library call, only tblastx's and rpsblast's run messages follow
-    // `-logfile` (`run_messages_follow_log`), so blastp's stay in the call's diagnostics.
+    // Of the programs of a library call, only the run messages of tblastx, rpsblast and rpstblastn
+    // follow `-logfile` (`run_messages_follow_log`), so blastp's stay in the call's diagnostics.
     assert!(call.log.is_none());
     assert!(diagnostics.is_empty());
     let log = dir.join("log.txt");
@@ -1240,8 +1240,8 @@ fn an_argument_error_posts_to_the_calls_logfile() {
         let error = match CallStart::new(
             &Search::unchecked(program, &words),
             match program {
-                // It searches a database only.
-                Program::Rpsblast => Inputs::database(&[], "db"),
+                // They search a database only.
+                Program::Rpsblast | Program::Rpstblastn => Inputs::database(&[], "db"),
                 _ => Inputs::new(&[], &[]),
             },
             &[],

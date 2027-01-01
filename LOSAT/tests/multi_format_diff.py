@@ -9,13 +9,13 @@ formats one call each (`-outfmt A`, standard output). It reads and writes nothin
 Cells. The rows of the families x7, x72, x72c, x73, x76 and hlb of `db_search_manifest` (`db_search_fixtures.
 read_manifest`; `--families`: these by default, `all` or others by name; the completion matrix's `--matrix-prepare`
 takes every family by default, `families_for`), kind `ncbi`, are cells by (program, db, query, extra_args): the cell
-stem is a row's id without its `.f<N>` suffix. A row the library cannot run (rpstblastn, deltablast, a PSSM or
+stem is a row's id without its `.f<N>` suffix. A row the library cannot run (deltablast, a PSSM or
 alignment query with `-query`, strategy files, standard input, a run directory `cwd=` or other process
 settings, devices, side files) is not run (`not_run`) and counted by reason in the summary; the deltablast cells
 are not run at all (`api::Program` refuses it). Each cell runs the lists of `LISTS` whose formats all apply to
 it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11; the cells
-of the family hlb also run `RECORD_SET_LISTS` and `NO_PREFETCH_FIRST_LISTS`, those of rpsblast `RPS_COUNT_LISTS`. Three
-scope cases are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
+of the family hlb also run `RECORD_SET_LISTS` and `NO_PREFETCH_FIRST_LISTS`, those of rpsblast and
+rpstblastn `RPS_COUNT_LISTS`. Three scope cases are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
 (both orders, lists with outfmt 5 beside another format), queries that repeat an id across batches, with
 and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx (both of the line's item (a)), and the
 split records of two databases for blastn, tblastx and blastx (`SPLIT_DATABASES`).
@@ -151,9 +151,10 @@ import db_search_fixtures as fixtures  # noqa: E402
 ENGINE = fixtures.ENGINE
 FAMILIES = ("x7", "x72", "x72c", "x73", "x76", "hlb")
 # The programs of the library call (deltablast is refused by `api::Program`).
-PROGRAMS = ("blastp", "blastn", "tblastx", "tblastn", "blastx", "psiblast", "rpsblast")
+PROGRAMS = ("blastp", "blastn", "tblastx", "tblastn", "blastx", "psiblast", "rpsblast",
+            "rpstblastn")
 # Those of them that LOSAT Web searches (its adapter's `Program`): its calls and the completion matrix take no other.
-WEB_PROGRAMS = tuple(program for program in PROGRAMS if program != "rpsblast")
+WEB_PROGRAMS = tuple(program for program in PROGRAMS if program not in ("rpsblast", "rpstblastn"))
 LISTS = [("0", "6", "7"), ("0", "6", "7", "11"), ("5", "6"), ("0", "5"), ("6", "7", "18"), ("0", "17")]
 # The formats every program of PROGRAMS has a report for.
 COMMON_FORMATS = frozenset({"0", "5", "6", "7", "18"})
@@ -183,8 +184,9 @@ RECORD_SET_LISTS = [
     ("0", TAXIDS_TABLE),
     ("15", "7", TAXIDS_TABLE),
 ]
-# The lists of rpsblast's cells that mix formats whose search counts the identities again with those whose search does
-# not (`api::run::call_groups`: two searches), each class first.
+# The lists of rpsblast's and rpstblastn's cells that mix the formats with NCBI's two counts of the
+# identities, on the rows and in the Seq-align; rpsblast's search counts one of them
+# (`api::run::call_groups`: two searches), each first.
 RPS_COUNT_LISTS = [("8", "0"), ("0", "6 qseqid sseqid nident mismatch"), ("9", "6", "12", "5")]
 # The lists of the cells of the family hlb and of `SPLIT_DATABASES` whose first format prefetches no sequence and reads
 # none (`blastdb::PrefetchFormat`), before one that does both (line DBID hlb-mix5-scope): the later format reads the
@@ -320,7 +322,7 @@ def manifest_cases(env: dict[str, str], programs: set[str],
         lists = lists_of(program, cell["formats"])
         if fixtures.row_family(row["row_id"]) == "hlb":
             lists += [one for one in (*RECORD_SET_LISTS, *NO_PREFETCH_FIRST_LISTS) if one not in lists]
-        if program == "rpsblast":
+        if program in ("rpsblast", "rpstblastn"):
             lists += RPS_COUNT_LISTS
         if lists:
             argv = fixtures.search_argv(row)[:-2]

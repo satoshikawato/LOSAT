@@ -6,11 +6,14 @@ LOSAT is an independent Rust reimplementation of the local search and database t
 
 ## Install
 
-Install the `losat` command via Bioconda or crates.io, or install `pylosat` for Python (a library that brings no `losat` command):
+Install the `losat` command via Bioconda, PyPI, or crates.io, or install `pylosat` for Python (a library that brings no `losat` command):
 
 ```bash
 # Bioconda (Linux and macOS)
 conda install -c bioconda -c conda-forge losat
+
+# PyPI (Linux, macOS, and Windows; also pipx or uv tool)
+pip install losat
 
 # crates.io (Rust 1.92 or later)
 cargo install --locked losat

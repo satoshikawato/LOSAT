@@ -124,6 +124,7 @@ fn call_with_hits<W: StructuredXml>(
         masks: Vec::new(),
         searched: Vec::new(),
         subjects: XmlSubjects::Records {
+            joins_ids: true,
             records: subjects,
             length: &length,
             protein: false,

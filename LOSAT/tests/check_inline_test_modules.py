@@ -60,7 +60,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
+import rust_lex  # noqa: E402  (reads comments, strings and chars)
 import check_crate_test_files as crate  # noqa: E402  (the one owner of `exclude` and module-path rules)
 from rust_lex import LexError  # noqa: E402  (`lex` raises it; so do the readers below)
 from check_program_edges import cfg_requires_test  # noqa: E402  (the one cfg(test) reader)

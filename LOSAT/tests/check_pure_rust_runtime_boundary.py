@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
+import rust_lex  # noqa: E402  (reads comments, strings and chars)
 
 INVENTORY_HEADER = ("rule", "path", "symbol", "classification")
 TEMPORARY_DELEGATION = "temporary_production_algorithm_delegation"

@@ -169,7 +169,7 @@ class StripCommentsTests(unittest.TestCase):
 
     def test_a_c_raw_string_with_hashes_ends_at_its_own_close(self) -> None:
         text = 'let a = cr#"a"//b"#; y.mul_add(1.0, 2.0) // z'
-        self.assertEqual(fp.strip_comments(text), 'let a = cr#"' + " " * 5 + '"#; y.mul_add(1.0, 2.0) ')
+        self.assertEqual(fp.strip_comments(text), 'let a = cr#"' + " " * 5 + '"#; y.mul_add(1.0, 2.0) ' + " " * 4)
 
 
 class BinaryCountTests(unittest.TestCase):

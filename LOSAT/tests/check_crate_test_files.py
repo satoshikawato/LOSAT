@@ -74,7 +74,7 @@ from typing import Callable, Iterable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
+import rust_lex  # noqa: E402  (reads comments, strings and chars)
 from check_program_edges import cfg_requires_test  # noqa: E402  (a sibling checker: one cfg(test) reader)
 
 CRATE = "LOSAT"  # the `losat` package (check_inline_test_modules.py reads its packaged sources)

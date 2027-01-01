@@ -64,7 +64,7 @@ from pathlib import Path
 from typing import Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
+import rust_lex  # noqa: E402  (reads comments, strings and chars)
 
 # Bottom to top: a program may use only the ones before it, and `common` (the first) uses none.
 # psiblast and pssm_search are left out until their cycle with blastp (blastp -> psiblast,

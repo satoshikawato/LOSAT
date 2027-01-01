@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The one reader of Rust comments, strings and character literals for the source checkers.
+"""Reads Rust comments, strings and character literals for the source checkers that import it
+(check_foreign_quotes.py has its own reader because it also reads C and JavaScript).
 
 No NCBI counterpart: the checkers read LOSAT's own source files. `spans` finds every comment,
 string and character literal; `blanked` turns chosen kinds into spaces (newlines kept, so offsets
@@ -26,26 +27,24 @@ CANDIDATE_RE = re.compile(r"""/[/*]|"|'""")
 CHAR_RE = re.compile(r"'(?:[^'\\\n]|\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|[^\n]))'")
 STRING_REST_RE = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*"', re.S)
 BLOCK_EDGE_RE = re.compile(r"/\*|\*/")
-# The last letter of each prefix and the prefixes: one that ends a longer word is no prefix.
-RAW_PREFIX = ("r", re.compile(r"(?<!\w)(?:br|cr|r)\Z"))
-STRING_PREFIX = ("bc", re.compile(r"(?<!\w)[bc]\Z"))
-CHAR_PREFIX = ("b", re.compile(r"(?<!\w)b\Z"))
+# A prefix that ends a longer word is no prefix.
+RAW_PREFIX_RE = re.compile(r"(?<!\w)(?:br|cr|r)\Z")
+STRING_PREFIX_RE = re.compile(r"(?<!\w)[bc]\Z")
+CHAR_PREFIX_RE = re.compile(r"(?<!\w)b\Z")
 
 
-def prefix(text: str, quote: int, low: int, kind: tuple[str, re.Pattern[str]]) -> int:
-    """Start of the literal whose quote is at `quote`: before its prefix (which starts at `low` or
-    later), else `quote`."""
-    letters, pattern = kind
-    if quote > low and text[quote - 1] in letters:
-        m = pattern.search(text, max(low, quote - 2), quote)
-        return m.start() if m else quote
-    return quote
+def prefix(text: str, quote: int, pattern: re.Pattern[str]) -> int:
+    """Start of the literal whose quote is at `quote`: before the prefix `pattern` finds, else `quote`."""
+    if text[quote - 1] not in "bcr":  # the last letter of every prefix; skips the search for most quotes
+        return quote
+    m = pattern.search(text, max(0, quote - 2), quote)
+    return m.start() if m else quote
 
 
 def spans(text: str, strict: bool = False) -> Iterator[tuple[str, int, int]]:
     """(kind, start, end) of each comment, string and character literal in order. One that is
     not closed runs to the end of `text`, or is a `LexError` when `strict`."""
-    pos, low, n = 0, 0, len(text)  # `low`: the end of the last literal, which no prefix reaches into
+    pos, n = 0, len(text)
     while m := CANDIDATE_RE.search(text, pos):
         start = quote = m.start()
         char, end, what = text[start], None, "string"
@@ -62,20 +61,20 @@ def spans(text: str, strict: bool = False) -> Iterator[tuple[str, int, int]]:
                     break
         elif char == '"':
             kind, hashes = "str", quote
-            while hashes > low and text[hashes - 1] == "#":
+            while hashes and text[hashes - 1] == "#":
                 hashes -= 1
-            start = prefix(text, hashes, low, RAW_PREFIX)
+            start = prefix(text, hashes, RAW_PREFIX_RE)
             if start < hashes:  # r"..", r#".."#, br"..", cr".."
                 what, close = "raw string", '"' + text[hashes:quote]
                 found = text.find(close, quote + 1)
                 end = found + len(close) if found >= 0 else None
             else:
-                start = prefix(text, quote, low, STRING_PREFIX)
+                start = prefix(text, quote, STRING_PREFIX_RE)
                 rest = STRING_REST_RE.match(text, quote + 1)
                 end = rest and rest.end()
         elif literal := CHAR_RE.match(text, start):
-            kind, end, start = "char", literal.end(), prefix(text, start, low, CHAR_PREFIX)
-        elif strict and (text.startswith("\\", start + 1) or prefix(text, start, low, CHAR_PREFIX) < start):
+            kind, end, start = "char", literal.end(), prefix(text, start, CHAR_PREFIX_RE)
+        elif strict and (text.startswith("\\", start + 1) or prefix(text, start, CHAR_PREFIX_RE) < start):
             raise LexError(f"bad character literal at offset {start}")
         else:  # a lifetime or a label
             continue
@@ -84,7 +83,7 @@ def spans(text: str, strict: bool = False) -> Iterator[tuple[str, int, int]]:
                 raise LexError(f"unterminated {what} at offset {start}")
             end = n
         yield kind, start, end
-        pos = low = end
+        pos = end
 
 
 def inside(text: str, start: int, end: int) -> tuple[int, int]:

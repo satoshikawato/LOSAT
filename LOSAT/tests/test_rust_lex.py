@@ -39,6 +39,20 @@ class SpanTests(unittest.TestCase):
         self.assertEqual([t for _, t in found(text)], [
             "'x'", "'\\''", "'\\u{1F600}'", "b'\\\\'", "b'\"'", "'\"'"])
 
+    def test_a_b_that_ends_a_word_is_no_byte_prefix(self) -> None:
+        self.assertEqual(found("ab'x' b'x'"), [("char", "'x'"), ("char", "b'x'")])
+
+    def test_the_slash_of_a_block_comment_opening_is_not_its_close(self) -> None:
+        self.assertEqual(found("/*/ x */ y"), [("block", "/*/ x */")])
+
+    def test_hex_escapes_are_chars(self) -> None:
+        self.assertEqual(found("'\\x41' b'\\xFF'"), [("char", "'\\x41'"), ("char", "b'\\xFF'")])
+
+    def test_the_inside_of_an_unclosed_string_is_all_after_the_quote(self) -> None:
+        text = '"abc'
+        (_, start, end), = rust_lex.spans(text)
+        self.assertEqual(text[slice(*rust_lex.inside(text, start, end))], "abc")
+
     def test_the_text_after_a_literal_is_read_on(self) -> None:
         self.assertEqual(found("'\"' // c"), [("char", "'\"'"), ("line", "// c")])
         self.assertEqual(found('"//" // c'), [("str", '"//"'), ("line", "// c")])

@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rust_lex  # noqa: E402  (the one reader of comments, strings and chars)
+import rust_lex  # noqa: E402  (reads comments, strings and chars)
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -107,20 +107,8 @@ RELATIVE_RE = re.compile(r"^([0-9a-f]+)\s+R_X86_64_RELATIVE\s+\*ABS\*\+0x([0-9a-
 
 
 def strip_comments(text: str) -> str:
-    """Remove `//` comments, blank `/* */` comments and the bodies of strings, keeping line breaks."""
-    out, last = [], 0
-    for kind, start, end in rust_lex.spans(text):
-        if kind == "char":
-            continue
-        out.append(text[last:start])
-        if kind == "block":
-            out.append(rust_lex.blank(text[start:end]))
-        elif kind == "str":
-            low, high = rust_lex.inside(text, start, end)
-            out.append(text[start:low] + rust_lex.blank(text[low:high]) + text[high:end])
-        last = end
-    out.append(text[last:])
-    return "".join(out)
+    """Blank `//` and `/* */` comments and the bodies of strings, keeping line breaks."""
+    return rust_lex.blanked(text, whole=("line", "block"), inner=("str",))
 
 
 def mul_add_sites(path: str, text: str) -> dict[tuple[str, str], int]:

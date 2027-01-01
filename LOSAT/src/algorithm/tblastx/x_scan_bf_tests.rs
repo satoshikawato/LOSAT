@@ -341,7 +341,7 @@ fn table_of(word: usize, cells_of: &[(usize, usize)]) -> BlastAaLookupTable {
 // written.
 #[test]
 fn x_scan_map_equals_ncbi_scan_on_made_tables() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     const GUARD: BlastOffsetPair = BlastOffsetPair {
         q_off: u32::MAX,
         s_off: u32::MAX,

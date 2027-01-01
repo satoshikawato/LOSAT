@@ -59,7 +59,7 @@ fn reports_do_not_depend_on_the_cell_map() {
                 let run = losat()
                     .args(["tblastx", "-query", query, "-subject", &subject])
                     .args(["-word_size", word_size, "-num_threads", threads])
-                    .args(["-outfmt", "6", "-evalue", "10"])
+                    .args(["-outfmt", "6", "-evalue", "1e6", "-seg", "no"])
                     .vars(env)
                     .run();
                 assert_eq!(run.code, Some(0), "{case} {env:?}: {}", run.stderr);

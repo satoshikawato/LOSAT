@@ -129,12 +129,8 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
                 continue;
             };
             // The run read the first volume's scoring and the last one's before (`take_scoring`).
-            if position == 0 {
-                scoring.check_read_before(&scoring_of(options), PROGRAM)?;
-            }
-            if position + 1 == volumes.order.len() {
-                scoring.check_read_before(&self.search.shown.spec, PROGRAM)?;
-            }
+            let place = (position, volumes.order.len());
+            scoring.check_read_before(place, &scoring_of(options), &self.search.shown, PROGRAM)?;
         }
         Ok(Arc::new(Self {
             several_volumes: volumes.order.len() > 1,

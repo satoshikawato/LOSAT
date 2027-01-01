@@ -222,7 +222,9 @@ pub(super) struct RpsSearchRun<'a> {
     /// in the error of an `.aux` without a matrix name.
     pub(super) query_records: &'a [FastaRecord],
     pub(super) query_scopes: Option<QueryScopesFrom<'a>>,
-    /// `kbp_gap_std`: the table's values of the `.aux` matrix and gap costs.
+    /// `kbp_gap_std` of the first volume's `.aux` matrix and gap costs: the table's values, whose
+    /// K the footers show (`batch_gapped_k`). Each unit is searched with its own
+    /// (`UnitScoring::gapped`).
     pub(super) gapped_params: &'a KarlinParams,
     /// Whether the search has the Gumbel block (none with `-searchsp`, at any value, or
     /// `OLD_FSC`): each unit's is made from its length (`RpsUnits::gumbel_length`).
@@ -494,12 +496,8 @@ pub(super) fn rps_search(
             }
         };
         // The run read the first volume's scoring and the last one's before (`take_scoring`).
-        if position == 0 {
-            opened.check_read_before(&args.scoring, program)?;
-        }
-        if position + 1 == order.len() {
-            opened.check_read_before(&rps.shown.spec, program)?;
-        }
+        let place = (position, order.len());
+        opened.check_read_before(place, &args.scoring, &rps.shown, program)?;
         if scoring.take(opened.spec)? {
             blocks = QueryBlocks::of_matrix(
                 opened.spec.matrix,

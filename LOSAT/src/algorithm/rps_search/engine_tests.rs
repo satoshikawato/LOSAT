@@ -1817,22 +1817,38 @@ fn a_volume_has_the_scoring_of_its_own_aux() {
         let scoring = set_up();
         assert_eq!(scoring.spec.matrix, ScoringMatrix::Blosum45);
         assert_eq!(read().as_ref(), Some(&scoring));
-        assert!(scoring.check_read_before(&scoring.spec, "RPSBLAST").is_ok());
+        let checked = scoring.check_read_before((0, 1), &scoring.spec, &scoring, "RPSBLAST");
+        assert!(checked.is_ok());
     }
-    let default = ProteinScoringSpec::default();
+    let (first, last) = (ProteinScoringSpec::default(), RpsScoring::default());
+    let refused = |scoring: RpsScoring, place| {
+        let checked = scoring.check_read_before(place, &first, &last, "RPSBLAST");
+        checked.is_err_and(|refusal| refusal.to_string().contains("in its first 4096 bytes"))
+    };
     for header in ["BLOSUM45\n14\n2\n", "BLOSUM62\n9\n2\n"] {
         let late = "\n".repeat(5000);
         std::fs::write(&aux, format!("{late}{header}{values}")).unwrap();
         assert_eq!(read(), None);
-        let refusal = set_up().check_read_before(&default, "RPSBLAST");
-        assert!(refusal
-            .unwrap_err()
-            .to_string()
-            .contains("in its first 4096 bytes"));
+        for place in [(0, 1), (0, 3), (2, 3)] {
+            assert!(refused(set_up(), place), "{header:?} {place:?}");
+        }
+        assert!(!refused(set_up(), (1, 3)), "{header:?}");
+    }
+    // Another spelling of the default's name is the last volume's alone, whose name is shown.
+    let late = "\n".repeat(5000);
+    std::fs::write(&aux, format!("{late}blosum62\n11\n1\n{values}")).unwrap();
+    assert_eq!(read(), None);
+    for (place, refusal) in [
+        ((0, 1), true),
+        ((0, 3), false),
+        ((1, 3), false),
+        ((2, 3), true),
+    ] {
+        assert_eq!(refused(set_up(), place), refusal, "{place:?}");
     }
     // One of the run's defaults needs no read before the set-up.
     std::fs::write(&aux, format!("{}{text}", "\n".repeat(5000))).unwrap();
     assert_eq!(read(), None);
-    assert!(set_up().check_read_before(&default, "RPSBLAST").is_ok());
+    assert!(!refused(set_up(), (0, 1)));
     let _ = std::fs::remove_dir_all(&dir);
 }

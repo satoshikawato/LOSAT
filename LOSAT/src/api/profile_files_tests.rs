@@ -92,6 +92,12 @@ const DAMAGES: [Damage; 2] = [
     ("rps", with_low_scores, "with a score of"),
 ];
 
+/// The `.aux` file `text` of a BLOSUM62 volume with the matrix BLOSUM45 and the gap costs 14/2.
+fn with_other_scoring(text: &str) -> String {
+    let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
+    format!("BLOSUM45\n14\n2\n{values}")
+}
+
 /// Twice the first profile of the volume `volume` in `dir` as a query: the second search uses the
 /// cells and the profiles that the first one has checked, and no others.
 fn one_profile_twice(dir: &Path, volume: &str) -> Vec<FastaRecord> {
@@ -119,6 +125,11 @@ fn queries() -> Vec<FastaRecord> {
     .unwrap();
     assert_eq!(query.len(), 2);
     query
+}
+
+/// The HSPs of the query `query` among `hsps`.
+fn of_query(hsps: &[HspRecord], query: usize) -> Vec<&HspRecord> {
+    hsps.iter().filter(|hsp| hsp.q_idx == query).collect()
 }
 
 /// The batches of a call begin the checks of a volume once; after a file is replaced between two
@@ -183,12 +194,32 @@ fn the_batches_check_a_profile_file_again_where_it_changed() {
             let (hsps, _) = batches(inputs, &|| {});
             assert_eq!(hsps.unwrap(), whole, "{changed}.{extension}: put back");
         }
+        // Another matrix in any one volume between the batches: the next batch is searched with it.
+        let bases = match volumes {
+            1 => vec![name.to_string()],
+            _ => (0..volumes).map(|n| format!("{name}.{n:02}")).collect(),
+        };
+        for base in bases {
+            let twice = one_profile_twice(&dir, &base);
+            let inputs = Inputs::database(&twice, db.to_str().unwrap());
+            let file = dir.join(format!("{base}.aux"));
+            let text = std::fs::read_to_string(&file).unwrap();
+            let before = run_collect(&search, inputs, &["6"]).unwrap().hsps;
+            let other = with_other_scoring(&text);
+            let (hsps, _) = batches(inputs, &|| replace(&file, other.as_bytes()));
+            let after = run_collect(&search, inputs, &["6"]).unwrap().hsps;
+            let hsps = hsps.unwrap();
+            assert_eq!(of_query(&hsps, 0), of_query(&before, 0), "{base}");
+            assert_eq!(of_query(&hsps, 1), of_query(&after, 1), "{base}");
+            assert_ne!(of_query(&after, 1), of_query(&before, 1), "{base}");
+            replace(&file, text.as_bytes());
+        }
     }
 }
 
 /// The calls of a session begin the checks of a volume once, also a call of two searches (6 and 8
-/// count the identities apart); after a change of any of a volume's files the next call opens the
-/// database again and ends as a call without a session.
+/// count the identities apart, 0 and 5 show the matrix and the gap costs); after a change of any of
+/// a volume's files the next call opens the database again and ends as a call without a session.
 #[test]
 fn the_calls_of_a_session_check_the_profile_files_again_where_one_changed() {
     let test = "the_calls_of_a_session_check_the_profile_files_again_where_one_changed";
@@ -199,12 +230,12 @@ fn the_calls_of_a_session_check_the_profile_files_again_where_one_changed() {
     let mut query = queries();
     // (A query that certainly aligns the profile of the volume whose files change.)
     query.extend(one_profile_twice(&dir, "rps_mini3v.01"));
-    let formats = ["6", "8"];
+    let formats = ["6", "8", "0", "5"];
     let search = validate(Program::Rpsblast, &["-num_threads", "2"]).unwrap();
     let db = dir.join("rps_mini3v");
     let db = db.to_str().unwrap();
     let mut session = open_session(&search, db, &mut Vec::<u8>::new()).unwrap();
-    // The report of a call, or its error, with its openings of the database and the checks that it
+    // The reports of a call, or its error, with its openings of the database and the checks that it
     // began.
     let mut call = || {
         let counts = || [SEARCH_OPENINGS.load(Relaxed), CHECKS_BEGUN.load(Relaxed)];
@@ -215,7 +246,8 @@ fn the_calls_of_a_session_check_the_profile_files_again_where_one_changed() {
         let ended = match (call, alone) {
             (Ok(call), Ok(alone)) => {
                 assert_eq!(call, alone);
-                Ok(call.reports[0].bytes.clone())
+                let reports = call.reports.iter().map(|report| report.bytes.as_slice());
+                Ok(reports.collect::<Vec<_>>().concat())
             }
             (Err(call), Err(alone)) => {
                 assert_eq!(call.error, alone.error);
@@ -259,6 +291,24 @@ fn the_calls_of_a_session_check_the_profile_files_again_where_one_changed() {
     assert_eq!(counts, [1, 3]);
     replace(&file, text.as_bytes());
     assert_eq!(call(), (Ok(report.clone()), [1, 3]), "the scale put back");
+
+    // Another matrix in one volume: the reports show the last one's.
+    for (volume, shown) in [("00", "BLOSUM62"), ("01", "BLOSUM62"), ("02", "BLOSUM45")] {
+        let file = dir.join(format!("rps_mini3v.{volume}.aux"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        replace(&file, with_other_scoring(&text).as_bytes());
+        let (other, counts) = call();
+        let other = other.unwrap();
+        assert_ne!(other, report, "{volume}");
+        assert_eq!(counts, [1, 3], "{volume}");
+        let matrix = format!("<Parameters_matrix>{shown}</Parameters_matrix>");
+        assert!(
+            String::from_utf8_lossy(&other).contains(&matrix),
+            "{volume}"
+        );
+        replace(&file, text.as_bytes());
+        assert_eq!(call().0, Ok(report.clone()), "{volume}: put back");
+    }
 
     for (extension, damage, refusal) in DAMAGES {
         let file = dir.join(format!("rps_mini3v.01.{extension}"));

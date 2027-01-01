@@ -578,6 +578,12 @@ fn a_location_is_proved_by_the_letters_that_a_hard_mask_left() {
     assert_written(&text, &FORMATS);
     let counts = report_of(&text, "6 sseqid nident");
     assert_eq!(counts, "gb|AAA00001.1|\t70\ngb|AAA00002.1|\t67\n");
+    // The option's name of the algorithm in place of its id.
+    let by_id = "AlgorithmId\",\n          value integer 21";
+    let by_name = "AlgorithmKey\",\n          value string \"20:window=12; locut=2.2; hicut=2.5\"";
+    let named = text.replacen(by_id, by_name, 1);
+    assert_ne!(named, text);
+    assert_eq!(report_of(&named, "6 sseqid nident"), counts);
     let other = text.replacen("value int 49", "value int 48", 1);
     let (before, masking) = text.split_at(text.find("SubjectMaskingType").unwrap());
     let soft = before.to_owned() + &masking.replacen("value integer 2", "value integer 1", 1);

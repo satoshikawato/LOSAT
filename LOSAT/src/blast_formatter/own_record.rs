@@ -21,6 +21,7 @@ use super::tabular::{
     bioseq_aa, genetic_codes, map_sequence, object_queries, prefetch_object, prefetches,
     LetterCache, ObjectInputs, QueryLookups, ScopeBioseqs, SubjectSource, Subjects,
 };
+use crate::blastinput::db_mask::MaskKind;
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::{Bioseq, Queries, Request, Subject};
@@ -33,7 +34,7 @@ use crate::report::serial::seqalign_read::{iter_set, PairDenseg, ReadAlign};
 use crate::report::tabular_seqalign::{
     pair_denseg, row_extent, GeneticCodes, RowLetters, RowSource,
 };
-use crate::seqdb::{MaskRanges, SeqDb, SeqType};
+use crate::seqdb::{MaskChoice, MaskRanges, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, match_keys_hashed, Sic};
 use crate::seqid::relation::weak_match_may_hold;
 use crate::seqid::ParsedSeqId;
@@ -632,35 +633,43 @@ fn whole_queries(
     .collect()
 }
 
-/// The integer of the object's own option `name`.
-fn integer_param(request: &Request, name: &[u8]) -> Option<i64> {
+/// The value of the object's own option `name`, of the kind `kind`.
+fn own_param<'r>(request: &'r Request, name: &[u8], kind: &str) -> Option<V<'r>> {
     let mut params = request.params().iter().filter(|param| param.name == name);
     params.find_map(|param| match param.value().choice() {
-        ("integer", value) => Some(value.int()),
+        (choice, value) if choice == kind => Some(value),
         _ => None,
     })
 }
 
-// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:234-239
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1518-1539
-/// The algorithm whose masks the search wrote over the letters of a database's proteins before it
-/// counted the identical ones (`-db_hard_mask`; the counts of blastn and tblastx are of hits that
-/// end at the masks).
-fn hard_mask(request: &Request) -> Option<i32> {
-    let hard = integer_param(request, b"SubjectMaskingType") == Some(2);
-    let algorithm = integer_param(request, b"DbFilteringAlgorithmId").filter(|_| hard);
-    algorithm.and_then(|id| i32::try_from(id).ok())
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:500-516
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-355
+/// The algorithm of `db` whose masks the search wrote over the letters of the database's sequences
+/// before it counted the identical ones (`-db_hard_mask`, by its name or its id).
+fn hard_mask(request: &Request, db: &SeqDb) -> Option<i32> {
+    let kind = own_param(request, b"SubjectMaskingType", "integer")?.int();
+    if kind != MaskKind::Hard as i64 {
+        return None;
+    }
+    let algorithms = db.mask_algorithms().ok()?;
+    let choice = match own_param(request, b"DbFilteringAlgorithmKey", "string") {
+        Some(name) => MaskChoice::Name(name.str()),
+        None => {
+            let id = own_param(request, b"DbFilteringAlgorithmId", "integer")?.int();
+            MaskChoice::Id(i32::try_from(id).ok()?)
+        }
+    };
+    choice.id_in(Some(algorithms))
 }
 
-/// The letters `held` of the protein `ordinal` of `db`, from its place `from` on, with `X` over
-/// those that `algorithm` masked; `None` where its masks do not read.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1518-1539
+/// The letters `held` of the sequence `ordinal` of `db`, from its place `from` on, with `X` (`N` in
+/// a nucleotide) over those that `algorithm` masked; `None` where its masks do not read.
 fn masked_letters(
-    db: &SeqDb,
-    ordinal: u32,
-    algorithm: i32,
+    (db, algorithm): (&SeqDb, i32),
+    (ordinal, protein): (u32, bool),
     (held, from): (&[u8], u64),
 ) -> Option<Vec<u8>> {
-    db.mask_algorithms().ok()?;
     let at = db.locate_oid(db.oid(ordinal).get()).ok()?;
     let MaskRanges::Ranges(ranges) = db.mask_ranges_at(at, algorithm).ok()? else {
         return None;
@@ -669,7 +678,7 @@ fn masked_letters(
     let place = |at: u32| u64::from(at).saturating_sub(from).min(held.len() as u64) as usize;
     for (start, end) in ranges {
         if let Some(masked) = letters.get_mut(place(start)..place(end)) {
-            masked.fill(b'X');
+            masked.fill(if protein { b'X' } else { b'N' });
         }
     }
     Some(letters)
@@ -683,7 +692,7 @@ fn masked_letters(
 /// than a later one, and none where it leaves that one whole (a later query that it cuts is
 /// refused then).
 fn other_end<'r>(loc: &V<'r>, request: &Request, length: i64) -> Option<&'r ParsedSeqId> {
-    let required = integer_param(request, b"RequiredEnd").map(|end| end & 0xFFFF_FFFF);
+    let required = own_param(request, b"RequiredEnd", "integer").map(|end| end.int() & 0xFFFF_FFFF);
     let ends = required.map_or(length - 1, |end| end.min(length - 1))..length;
     match loc.choice() {
         ("int", int) if !ends.contains(&int.field(member::seq_interval::TO).int()) => {
@@ -929,7 +938,7 @@ pub(super) fn prove_located(
         inputs.options.program,
         EProgram::RpsBlast | EProgram::RpsTblastn
     );
-    let hard_mask = hard_mask(request);
+    let hard_mask = (inputs.database).and_then(|(_, db)| Some((db, hard_mask(request, db)?)));
     let ungapped = !inputs.formatter.gapped;
     let mut locs = request.queries.seq_locs();
     for (q, set) in sets.iter().enumerate() {
@@ -965,13 +974,12 @@ pub(super) fn prove_located(
                 let row = (at, entry);
                 let letters = cache.letters(range, plus, codes, &scope, inputs, source, row);
                 let mut letters = letters.ok()?;
-                let masked = match (hard_mask, source, inputs.database, letters.subject.letters) {
+                let masked = match (hard_mask, source, letters.subject.letters) {
                     (
-                        Some(algorithm),
+                        Some(mask),
                         &SubjectSource::Database { ordinal, .. },
-                        Some((_, db)),
                         RowSource::Held(held, from),
-                    ) if protein => masked_letters(db, ordinal, algorithm, (held, from))
+                    ) => masked_letters(mask, (ordinal, protein), (held, from))
                         .map(|masked| (masked, from)),
                     _ => None,
                 };

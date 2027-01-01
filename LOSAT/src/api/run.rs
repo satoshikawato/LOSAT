@@ -209,6 +209,12 @@ impl HspRecord {
         crate::report::outfmt6::percent_identity_ncbi(self.num_ident, self.length)
     }
 
+    // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:444-449
+    /// The percentage of columns of a positive score (`ppos`), not rounded.
+    pub fn percent_positives(&self) -> f64 {
+        crate::report::outfmt6::percent_identity_ncbi(self.num_positives, self.length)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1109-1120
     // The reports' coordinates are 1-based offsets of a `BlastSeg`, whose `offset` and `end` are
     // a 0-based half-open interval; the methods below give that form, on the plus strand.

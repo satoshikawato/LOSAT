@@ -1,5 +1,23 @@
 pub mod losat
 pub mod losat::api
+#[non_exhaustive] pub enum losat::api::ColumnData
+pub losat::api::ColumnData::Int(alloc::vec::Vec<core::option::Option<i64>>)
+pub losat::api::ColumnData::Text(losat::api::TextColumn)
+impl core::clone::Clone for losat::api::ColumnData
+pub fn losat::api::ColumnData::clone(&self) -> losat::api::ColumnData
+impl core::cmp::Eq for losat::api::ColumnData
+impl core::cmp::PartialEq for losat::api::ColumnData
+pub fn losat::api::ColumnData::eq(&self, &losat::api::ColumnData) -> bool
+impl core::fmt::Debug for losat::api::ColumnData
+pub fn losat::api::ColumnData::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for losat::api::ColumnData
+impl core::marker::Freeze for losat::api::ColumnData
+impl core::marker::Send for losat::api::ColumnData
+impl core::marker::Sync for losat::api::ColumnData
+impl core::marker::Unpin for losat::api::ColumnData
+impl core::marker::UnsafeUnpin for losat::api::ColumnData
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::ColumnData
+impl core::panic::unwind_safe::UnwindSafe for losat::api::ColumnData
 #[non_exhaustive] pub enum losat::api::Error
 pub losat::api::Error::Argv(alloc::vec::Vec<u8>)
 pub losat::api::Error::Input(alloc::vec::Vec<u8>)
@@ -219,6 +237,8 @@ impl losat::api::Batches<'_>
 pub fn losat::api::Batches<'_>::failed_diagnostics(&self) -> &[u8]
 pub fn losat::api::Batches<'_>::failed_query_messages(&self) -> &[losat::api::QueryMessage]
 pub fn losat::api::Batches<'_>::query_count(&self) -> usize
+pub fn losat::api::Batches<'_>::take_columns(&mut self) -> core::option::Option<losat::api::ColumnValues>
+pub fn losat::api::Batches<'_>::with_columns(self, losat::api::Columns) -> Self
 impl core::iter::traits::iterator::Iterator for losat::api::Batches<'_>
 pub type losat::api::Batches<'_>::Item = core::result::Result<losat::api::Batch, losat::api::Error>
 pub fn losat::api::Batches<'_>::next(&mut self) -> core::option::Option<Self::Item>
@@ -229,6 +249,68 @@ impl<'a> core::marker::Unpin for losat::api::Batches<'a>
 impl<'a> core::marker::UnsafeUnpin for losat::api::Batches<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for losat::api::Batches<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for losat::api::Batches<'a>
+pub struct losat::api::Column(_)
+impl losat::api::Column
+pub fn losat::api::Column::from_name(&str) -> core::option::Option<Self>
+pub fn losat::api::Column::in_record(self) -> bool
+pub fn losat::api::Column::name(self) -> &'static str
+impl core::clone::Clone for losat::api::Column
+pub fn losat::api::Column::clone(&self) -> losat::api::Column
+impl core::cmp::Eq for losat::api::Column
+impl core::cmp::PartialEq for losat::api::Column
+pub fn losat::api::Column::eq(&self, &losat::api::Column) -> bool
+impl core::fmt::Debug for losat::api::Column
+pub fn losat::api::Column::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for losat::api::Column
+pub fn losat::api::Column::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for losat::api::Column
+impl core::marker::StructuralPartialEq for losat::api::Column
+impl core::marker::Freeze for losat::api::Column
+impl core::marker::Send for losat::api::Column
+impl core::marker::Sync for losat::api::Column
+impl core::marker::Unpin for losat::api::Column
+impl core::marker::UnsafeUnpin for losat::api::Column
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Column
+impl core::panic::unwind_safe::UnwindSafe for losat::api::Column
+pub struct losat::api::ColumnValues
+impl losat::api::ColumnValues
+pub fn losat::api::ColumnValues::get(&self, losat::api::Column) -> core::option::Option<&losat::api::ColumnData>
+pub fn losat::api::ColumnValues::is_empty(&self) -> bool
+pub fn losat::api::ColumnValues::len(&self) -> usize
+impl core::clone::Clone for losat::api::ColumnValues
+pub fn losat::api::ColumnValues::clone(&self) -> losat::api::ColumnValues
+impl core::cmp::Eq for losat::api::ColumnValues
+impl core::cmp::PartialEq for losat::api::ColumnValues
+pub fn losat::api::ColumnValues::eq(&self, &losat::api::ColumnValues) -> bool
+impl core::fmt::Debug for losat::api::ColumnValues
+pub fn losat::api::ColumnValues::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for losat::api::ColumnValues
+impl core::marker::Freeze for losat::api::ColumnValues
+impl core::marker::Send for losat::api::ColumnValues
+impl core::marker::Sync for losat::api::ColumnValues
+impl core::marker::Unpin for losat::api::ColumnValues
+impl core::marker::UnsafeUnpin for losat::api::ColumnValues
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::ColumnValues
+impl core::panic::unwind_safe::UnwindSafe for losat::api::ColumnValues
+pub struct losat::api::Columns
+impl losat::api::Columns
+pub fn losat::api::Columns::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = losat::api::Column> + '_
+pub fn losat::api::Columns::parse<I>(I) -> core::result::Result<Self, losat::api::Error> where I: core::iter::traits::collect::IntoIterator, <I as core::iter::traits::collect::IntoIterator>::Item: core::convert::AsRef<str>
+impl core::clone::Clone for losat::api::Columns
+pub fn losat::api::Columns::clone(&self) -> losat::api::Columns
+impl core::cmp::Eq for losat::api::Columns
+impl core::cmp::PartialEq for losat::api::Columns
+pub fn losat::api::Columns::eq(&self, &losat::api::Columns) -> bool
+impl core::fmt::Debug for losat::api::Columns
+pub fn losat::api::Columns::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for losat::api::Columns
+impl core::marker::Freeze for losat::api::Columns
+impl core::marker::Send for losat::api::Columns
+impl core::marker::Sync for losat::api::Columns
+impl core::marker::Unpin for losat::api::Columns
+impl core::marker::UnsafeUnpin for losat::api::Columns
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Columns
+impl core::panic::unwind_safe::UnwindSafe for losat::api::Columns
 #[non_exhaustive] pub struct losat::api::Description
 pub losat::api::Description::parameters: alloc::vec::Vec<losat::api::Parameter>
 pub losat::api::Description::program: losat::api::Program
@@ -335,6 +417,7 @@ pub losat::api::HspRecord::subject_strand: core::option::Option<losat::api::Stra
 pub losat::api::HspRecord::sum_n: core::option::Option<i32>
 impl losat::api::HspRecord
 pub fn losat::api::HspRecord::percent_identity(&self) -> f64
+pub fn losat::api::HspRecord::percent_positives(&self) -> f64
 pub fn losat::api::HspRecord::query_range(&self) -> core::ops::range::Range<usize>
 pub fn losat::api::HspRecord::subject_range(&self) -> core::ops::range::Range<usize>
 impl core::clone::Clone for losat::api::HspRecord
@@ -804,6 +887,29 @@ impl core::marker::Unpin for losat::api::TableRowText
 impl core::marker::UnsafeUnpin for losat::api::TableRowText
 impl core::panic::unwind_safe::RefUnwindSafe for losat::api::TableRowText
 impl core::panic::unwind_safe::UnwindSafe for losat::api::TableRowText
+pub struct losat::api::TextColumn
+impl losat::api::TextColumn
+pub fn losat::api::TextColumn::get(&self, usize) -> core::option::Option<&[u8]>
+pub fn losat::api::TextColumn::is_empty(&self) -> bool
+pub fn losat::api::TextColumn::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = &[u8]> + '_
+pub fn losat::api::TextColumn::len(&self) -> usize
+impl core::clone::Clone for losat::api::TextColumn
+pub fn losat::api::TextColumn::clone(&self) -> losat::api::TextColumn
+impl core::cmp::Eq for losat::api::TextColumn
+impl core::cmp::PartialEq for losat::api::TextColumn
+pub fn losat::api::TextColumn::eq(&self, &losat::api::TextColumn) -> bool
+impl core::default::Default for losat::api::TextColumn
+pub fn losat::api::TextColumn::default() -> losat::api::TextColumn
+impl core::fmt::Debug for losat::api::TextColumn
+pub fn losat::api::TextColumn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for losat::api::TextColumn
+impl core::marker::Freeze for losat::api::TextColumn
+impl core::marker::Send for losat::api::TextColumn
+impl core::marker::Sync for losat::api::TextColumn
+impl core::marker::Unpin for losat::api::TextColumn
+impl core::marker::UnsafeUnpin for losat::api::TextColumn
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::TextColumn
+impl core::panic::unwind_safe::UnwindSafe for losat::api::TextColumn
 pub const losat::api::API_OWNED: &[&str]
 pub const losat::api::VERSION: &str
 pub fn losat::api::describe(losat::api::Program) -> losat::api::Description

@@ -529,7 +529,6 @@ export LOSAT_X_TBNLOOPFREE=1
 export LOSAT_X_TBNLUTLEAN=1
 export LOSAT_X_TBNOWNPOOLS=1
 export LOSAT_X_TBNPAGES=1
-export LOSAT_X_TBNPAIRCAP=1
 export LOSAT_X_TBNREAPIDX=1
 export LOSAT_X_TBNREDOLPT=1
 export LOSAT_X_TBNSCANBYTE=1
@@ -7480,36 +7479,10 @@ Scheduling (each value computed by one thread with the original function; order 
   base, 12 rounds; one thread on one idle core of node 0): `dmel_b4.faa` at 1 / 8 / 16 / 32 x1.0002 / x0.9987 / x0.9966 /
   x1.0002 (cycles x0.9992 / x0.9991 / x0.9980 / x0.9991); the 2 MB cut at 8 / 16 / 32 x0.9968 / x1.0013 / x0.9897;
   `abr_genes` at 8 / 32 x0.9811 / x0.9722 (instructions x1.00001 / x1.00042).
-- `LOSAT_X_TBNPAIRCAP=1` tblastn (memory; in the strict set from the pull request that added it, 2026-10-26;
-  `=0` turns it off; `tblastn/search_seed.rs` `x_scan_plan`, `X_PAIR_ROOM`): the offset-pair array that a unit's scan
-  calls fill (one per running unit; the units a thread runs one after another share theirs, `XUnitBuffers`) holds
-  32,768 + the longest chain of the lookup table, never more
-  than the 1024 x the longest chain it held before (a table whose longest chain is below 33 keeps that). NCBI's array
-  holds 4,096 + the longest chain (`lookup_wrap.c:264-266` `GetOffsetArraySize`; `blast_engine.c:992,1040-1041`
-  allocates one per thread, `aa_ungapped.c:504-505` passes its size to scansub). The size only decides where a scan
-  call stops on a full array; the next call resumes there, so the pairs reach the two-hit loop in the same order at
-  any size (unit tests `x_scan_bf_equals_ncbi_scan_on_random_subjects`, which also compares the pairs of all sizes in
-  scan order, and the two scan tests of `x_scan_byte.rs`, at 4,096 and 32,768 + the longest chain among others;
-  `tests/tblastn_scan_byte.rs` `the_offset_array_size_changes_only_the_scan_calls`: 115 proteins x MelaMJNV, the same
-  report with and without the switch at one and four threads, 646 scan calls against 339). The
-  1024 x of an early diagnostic was 864 KiB for the fly proteins of `dmel_b4.faa` (longest chain 108), against NCBI's
-  33 KiB, and the thread count multiplied it. NCBI's own size costs time here: a call that stops starts the rest of its
-  block of words again (`TBNSCANBYTE`), and at one thread `dmel_b4.faa` x zebrafish cDNAs (`-db`) took 1.0041 of the
-  instructions with 4,096 + the longest chain, 1.0016 with 8,192, 1.0004 with 16,384 and 1.0001 with 32,768 (the
-  outputs the same; with 4,096 the time at 8 / 16 threads was x1.0032 / x1.0076, 8 pairs). Always: every tblastn scan
-  plan whose longest chain is 33 or more.
-  Measured 2026-10-26 on the workstation (2x Xeon Gold 6338; base dev ce281c9a; every output of a case the same bytes in
-  every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, medians of 3 rounds in
-  rotating order, NCBI BLAST+ 2.17.0 in the same rounds): `dmel_b4.faa` x zebrafish cDNAs (`-db`, `-evalue 1e-5
-  -max_target_seqs 5`) at 1 / 16 / 32 / 40 / 48 threads 28 / 89 / 151 / 176 / 207 -> 26 / 69 / 104 / 122 / 139 MiB
-  (NCBI 118 / 137 / 149 / 156 / 162); the 595 proteins of AP027131 x AP027133 (`-db_gencode 4`) `-db` at 16 / 32 / 48
-  63 / 97 / 114 -> 60 / 88 / 107 MiB (NCBI 115 / 117 / 116), `-subject` 62 / 90 / 120 -> 55 / 74 / 93 MiB (NCBI
-  `-subject` runs one thread: 81). Time (node 1, cores warmed 3 s before each run, arms alternating in
-  order, `perf stat`): the `dmel_b4.faa` case at 1 thread x1.0000 (8 pairs; instructions x1.00006, `=0` x1.00002); at
-  8 / 16 / 32 threads x0.9994 / x1.0025 / x0.9979 against the base (16 rounds), where `=0` in the same binary, the code
-  path of the base, read x1.0001 / x1.0055 / x1.0039 (the layout of the new binary), so that the switch against `=0`
-  in one binary is x0.9986 / x0.9978 / x0.9900 (11 / 11 / 12 of 16 faster; instructions x1.00002); AP027131 `-subject`
-  x0.9963 at 1 thread (8 of 8 faster) and x0.9986 at 16.
+- TBNPAIRCAP (graduated 2027-01-01; no variable, no previous path): the offset-pair array that a tblastn unit's scan
+  calls fill holds 32,768 + the longest chain of the lookup table, at most 1024 x the longest chain
+  (`tblastn/search_seed.rs` `x_scan_plan`; `X_PAIR_ROOM` gives the measurements behind the size); NCBI's holds 4,096 +
+  the longest chain, which the units of `LOSAT_X_TBNSCANRESUME` take. The size only decides where a scan call stops.
 - TBNDIAGPACK (graduated 2027-01-01; no variable, no previous path): the diagonal table of tblastn's two-hit word
   finder holds NCBI's four-byte `DiagStruct` where the table's values fit it, as for the default windows
   (`tblastn/search_init.rs` `XDiagCells`, `x_packs`); other windows, and the subjects whose units run in order on
@@ -7625,15 +7598,15 @@ Scheduling (each value computed by one thread with the original function; order 
   words where a scan call stops on a full offset array (the block's indexes and candidates and the candidate that did
   not fit), and the next call of the same range copies on from that candidate instead of making the block's
   candidates again; the offset array of such a unit then holds NCBI's 4,096 + the longest chain
-  (`lookup_wrap.c:264-266` `GetOffsetArraySize`) instead of `LOSAT_X_TBNPAIRCAP`'s 32,768 + it (never more than the
+  (`lookup_wrap.c:264-266` `GetOffsetArraySize`) instead of 32,768 + it (TBNPAIRCAP, graduated; never more than the
   plan's size): 33 KiB instead of 257 KiB per running unit for the fly proteins of `dmel_b4.faa` (longest chain 108).
   A stop then costs one call of the scan and of the two-hit loop, not a block of up to 256 words made again (which
-  took 1.0041 of the instructions at this size, `LOSAT_X_TBNPAIRCAP`). The pairs and the `s_range` of every call are
-  NCBI's at any size (unit tests `x_scan_byte_equals_ncbi_scan_on_random_subjects` and
+  took 1.0041 of the instructions at this size, `X_PAIR_ROOM` in `tblastn/search_seed.rs`). The pairs and the
+  `s_range` of every call are NCBI's at any size (unit tests `x_scan_byte_equals_ncbi_scan_on_random_subjects` and
   `the_last_overflow_chain_is_copied_exactly`, both with and without the kept block; the first counts that the call
   after every stop finds its block kept for it; `tests/tblastn_scan_byte.rs` `the_offset_array_size_changes_only_the_scan_calls`: the same
-  report at one and four threads with both switches, `=0` and neither). The units of the branch-free scan
-  (`tblastx/x_aascan_bf.rs`: tables that are not sparse without the vector forms) keep `LOSAT_X_TBNPAIRCAP`'s size.
+  report at one and four threads with the switch and `=0`). The units of the branch-free scan
+  (`tblastx/x_aascan_bf.rs`: tables that are not sparse without the vector forms) keep TBNPAIRCAP's size.
   Where:
   the units that take TBNSCANBYTE's scan (platform).
   Measured 2026-10-29 on the workstation (2x Xeon Gold 6338; base dev d6208db9; every output of a case the same bytes

@@ -113,7 +113,7 @@ fn x_scan_bf_equals_ncbi_scan_on_random_subjects() {
                 longest + 1,
                 longest + 2,
                 3 * longest,
-                // NCBI's offset array (GetOffsetArraySize) and `LOSAT_X_TBNPAIRCAP`'s.
+                // NCBI's offset array (GetOffsetArraySize) and tblastn's (`X_PAIR_ROOM`).
                 4096 + longest,
                 32768 + longest,
                 longest * 1024,

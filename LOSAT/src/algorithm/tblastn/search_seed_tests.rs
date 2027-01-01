@@ -2036,6 +2036,39 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
     assert_eq!(scan(2, 8), at_chunk(2..=27));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-266 (GetOffsetArraySize)
+// Not a port of an NCBI unit case: a plan's offset array holds `X_PAIR_ROOM` + the longest chain
+// entries, at most 1024 x the longest chain. A query of one repeated letter puts all its words in
+// the same cells, so the longest chain is the number of its words.
+#[test]
+fn a_plan_has_room_for_x_pair_room_and_the_longest_chain() {
+    let subject = x_test_subject(300);
+    for (chain, entries) in [(10, 10_240), (32, 32_768), (33, 32_801), (200, 32_968)] {
+        let query = vec![b'W'; chain + 2];
+        let plan = x_scan_plan(
+            &[query.as_slice()],
+            SubjectNt::Letters(&subject).into(),
+            1,
+            None,
+            13,
+            false,
+            ScoringMatrix::Blosum62,
+            3,
+            &std::sync::OnceLock::new(),
+            &Default::default(),
+            None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        let XPlanLookup::Aa(table) = &plan.lookup else {
+            panic!("the standard table of word size 3")
+        };
+        assert_eq!(table.longest_chain as usize, chain);
+        assert_eq!(plan.pair_capacity, entries, "longest chain {chain}");
+    }
+}
+
 // No NCBI counterpart (LOSAT_X_TBNPAGES): the plan of `subject` (subject `oid` of `side`), for the
 // tests of the ring below.
 fn x_c5_plan(subject: &[u8], side: Option<(&XSubjectSide, usize)>) -> std::sync::Arc<XSubjectPlan> {

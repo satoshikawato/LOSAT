@@ -995,6 +995,9 @@ impl Start {
         program: &str,
     ) -> Result<ImportRun> {
         let mut subject_bioseqs = None;
+        // The subjects' molecule is that of the strategy's program, as its database's
+        // (`StrategyReads::database_type`).
+        let protein = !self.imported.program().subject_is_nucleotide();
         let subjects = match &mut self.imported.subject {
             Some(ImportedSubject::Sequences(bioseqs)) => {
                 let values: Vec<V<'_>> = bioseqs
@@ -1003,7 +1006,7 @@ impl Start {
                     .collect();
                 let text = super::queries::render_subjects(
                     &values,
-                    !self.imported.options.options.program.subject_is_nucleotide(),
+                    protein,
                     parse_deflines,
                     strategy_text(self.imported.to_files, "subject")?,
                 )

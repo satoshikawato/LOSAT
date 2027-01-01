@@ -5296,13 +5296,14 @@ pub(super) fn refuse_unreportable(
         psi_found_before,
         ..
     } = *prep;
-    // Outfmt 1 to 4 of a `-subject` search: a query whose own record is one of the subjects
+    // Outfmt 1 to 4 of a psiblast `-subject` search (blastp writes each hit as its own sequence,
+    // which is no row of a query's section): a query whose own record is one of the subjects
     // (`-parse_deflines`) and whose query-anchored section NCBI BLAST+ aborts on is refused
     // before any format of the call is written (`pairwise::blastp_section_aborts`; line RG T3a,
     // PD-LOSAT-NCBI-DEFECTS rule 3): in a block search (`x_query_block_plan`), the call of the
     // query's block, after the bytes of the blocks before (`run_call`; NCBI's own bytes before its
-    // abort depend on its buffers, so no prefix is NCBI's). The formats 1 to 4 merge one section (their views differ in the letters they
-    // show).
+    // abort depend on its buffers, so no prefix is NCBI's). The formats 1 to 4 merge one section
+    // (their views differ in the letters they show).
     let anchored_view = format_plans.iter().find_map(|outfmt| match outfmt {
         BlastpReport::Pairwise(view)
             if *view != crate::report::pairwise::PairwiseView::Pairwise =>
@@ -5387,31 +5388,32 @@ pub(super) fn refuse_unreportable(
     // last (the walk of the other writers passes them); the refusal of the XML2 and JSON reports
     // made after the drop (`dropped`) is theirs alone, after the others. Nothing is walked where
     // none of them can refuse (below).
-    // A database search whose queries are read without `-parse_deflines` (line RG item X7,
-    // decision XT-X7-1b; T3a review 2 D2 and D1, PS15a-1, PS15a-2): a reported database sequence
-    // whose Seq-align id is the generated id (`lcl|Query_N`, or the local id of a PSSM's query) of
-    // a query of the batch that reports it (in outfmt 5, whose scope NCBI's formatter keeps, of
-    // the run) is that query's own Bioseq for NCBI's scope, which shows the query's title and
-    // letters in its place where a report reads them, can abort on its query-anchored merge, and
-    // in psiblast makes the next round's PSSM, or the one it saves, from its letters (as LOSAT's
-    // PSSM reads them, `psi_round::SubjectKeys::letters`, line RG-XT item X7-2d): the batch's
-    // check (`report::query_bioseq::check`, HSP by HSP, against `ReportPrep::batch_scope`, the
-    // prefetch's scope) refuses where a report differs for it (`FoundWriters::generated_effect`;
-    // the Seq-annots, the archive, tables of fields that read nothing of it, or only an id,
-    // letters and a length that are its own where the found query's record has them, and the
-    // organism report of a sequence without a taxid are NCBI's bytes), and one whose description
-    // line shows such an id as its display id (outfmt 0 to 4: NCBI shows the query's title there,
-    // `ListedTitles::refuse_display_ids`). Under `-parse_deflines` (or a PSSM query shown with its
-    // ids) the scopes of the batches refuse (`ListedTitles::refuse_ids_of_queries`, and below by
-    // the display id). A `-subject` search cannot meet it: without `-parse_deflines` the subjects
-    // are `lcl|Subject_N`, and with it a subject with a query's id is the reader's refusal
-    // (`id_scope`) unless it is the query's own record (the abort above). Both refusals of a
-    // generated id fail its batch (`ErrorAfterBatchReports` of the batch's first query): the
-    // reports of the batches before are written first, as NCBI formats batch by batch (review 1
-    // of X7-1, S5; review 2, S4); in a psiblast round after the first, after the earlier rounds'
-    // output. In blastp's block search the block that reports such a sequence fails, after the
-    // reports of the blocks before, as the search of all queries does (`run_one_block`,
-    // `XBlockFailure`).
+    // A psiblast or deltablast database search (blastp and rpsblast write each hit as its own
+    // sequence: `GeneratedIdCheck::of` makes no check) whose queries are read without
+    // `-parse_deflines` (line RG item X7, decision XT-X7-1b; T3a review 2 D2 and D1, PS15a-1,
+    // PS15a-2): a reported database sequence whose Seq-align id is the generated id (`lcl|Query_N`,
+    // or the local id of a PSSM's query) of a query of the batch that reports it (in outfmt 5,
+    // whose scope NCBI's formatter keeps, of the run) is that query's own Bioseq for NCBI's scope,
+    // which shows the query's title and letters in its place where a report reads them, can abort
+    // on its query-anchored merge, and in psiblast makes the next round's PSSM, or the one it
+    // saves, from its letters (as LOSAT's PSSM reads them, `psi_round::SubjectKeys::letters`, line
+    // RG-XT item X7-2d): the batch's check (`report::query_bioseq::check`, HSP by HSP, against
+    // `ReportPrep::batch_scope`, the prefetch's scope) refuses where a report differs for it
+    // (`FoundWriters::generated_effect`; the Seq-annots, the archive, tables of fields that read
+    // nothing of it, or only an id, letters and a length that are its own where the found query's
+    // record has them, and the organism report of a sequence without a taxid are NCBI's bytes), and
+    // one whose description line shows such an id as its display id (outfmt 0 to 4: NCBI shows the
+    // query's title there, `ListedTitles::refuse_display_ids`). Under `-parse_deflines` (or a PSSM
+    // query shown with its ids) the scopes of the batches refuse
+    // (`ListedTitles::refuse_ids_of_queries`, and below by the display id). A `-subject` search
+    // cannot meet it: without `-parse_deflines` the subjects are `lcl|Subject_N`, and with it a
+    // subject with a query's id is the reader's refusal (`id_scope`) unless it is the query's own
+    // record (the abort above). Both refusals of a generated id fail its batch
+    // (`ErrorAfterBatchReports` of the batch's first query): the reports of the batches before are
+    // written first, as NCBI formats batch by batch (review 1 of X7-1, S5; review 2, S4); in a
+    // psiblast round after the first, after the earlier rounds' output. In psiblast's block search
+    // the block that reports such a sequence fails, after the reports of the blocks before, as the
+    // search of all queries does (`run_one_block`, `XBlockFailure`).
     let check = GeneratedIdCheck::of(prep);
     let call_writers;
     let writers = match &check {

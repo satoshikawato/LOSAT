@@ -5581,10 +5581,11 @@ impl OwnRecords {
 }
 
 /// [`read_header_without_lookup`] for such a program, of a sequence that is not among those that
-/// the run read before (`read`, by ordinal id) yet: no other sequence of its Seq-ids is looked for. Copies of one record (the same
-/// definition lines but for their taxids, `db_subject::joins_as_copy`, and the same letters) are
-/// one hit where they follow each other, as in NCBI BLAST+; every other sequence is a hit of its
-/// own. Letters are read only of two sequences with the same lines and length.
+/// the run read before (`read`, by ordinal id) yet: no other sequence of its Seq-ids is looked
+/// for. Copies of one record (the same definition lines but for their taxids,
+/// `db_subject::joins_as_copy`, and the same letters) are one hit where they follow each other, as
+/// in NCBI BLAST+; every other sequence is a hit of its own. Letters are read only of two
+/// sequences with the same lines and length.
 pub(crate) fn read_own_header<'s>(
     headers: &HeaderReader<'_>,
     (read, records): (

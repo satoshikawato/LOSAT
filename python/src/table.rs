@@ -12,6 +12,7 @@
 
 use std::fmt::Debug;
 use std::io::Cursor;
+use std::panic::catch_unwind;
 use std::sync::Arc;
 
 use arrow_array::cast::AsArray;
@@ -229,10 +230,15 @@ fn ipc_bytes(batch: &RecordBatch) -> Result<Vec<u8>, ArrowError> {
 
 /// The batch that `ipc_bytes` wrote.
 fn of_ipc_bytes(bytes: &[u8]) -> Result<RecordBatch, ArrowError> {
-    let mut reader = StreamReader::try_new(Cursor::new(bytes), None)?;
-    reader
-        .next()
-        .ok_or_else(|| ArrowError::IpcError("no batch in the stream".to_string()))?
+    // Arrow's reader asserts on some damaged streams (a buffer outside the message's body) where
+    // it returns an error for others. What it was building is dropped with the panic.
+    catch_unwind(|| {
+        let mut reader = StreamReader::try_new(Cursor::new(bytes), None)?;
+        reader
+            .next()
+            .ok_or_else(|| ArrowError::IpcError("no batch in the stream".to_string()))?
+    })
+    .unwrap_or_else(|_| Err(ArrowError::IpcError("the stream is damaged".to_string())))
 }
 
 fn value_error(error: ArrowError) -> PyErr {

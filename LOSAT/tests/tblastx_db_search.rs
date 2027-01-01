@@ -385,7 +385,7 @@ fn each_query_batch_is_reported_as_the_loop_takes_it() {
     let ids = |name: &str| db_search(&format!("ids/{name}"));
     // A database of `tests/db_search/ids` by name, or a list of paths as given.
     let db_list = |db: &str| {
-        if db.contains('/') {
+        if db.contains(std::path::is_separator) {
             db.to_string()
         } else {
             ids(db)

@@ -139,29 +139,14 @@ pub(super) fn hit(
     ops: Vec<GapEditOp>,
 ) -> Hit {
     Hit {
-        identity: 0.0,
-        length: 0,
-        mismatch: 0,
-        gapopen: 0,
         q_start: q_start as usize,
         q_end: q_end as usize,
         s_start: s_start as usize,
         s_end: s_end as usize,
         e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
         query_frame,
-        query_length: 0,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 0,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(ops),
-        num_positives: 0,
+        ..Hit::blank()
     }
 }
 

@@ -3,6 +3,7 @@ use super::{
     StdSignedError,
 };
 use crate::seqdb::header::decode_deflines_as;
+use crate::utils::random_tests::Random;
 use std::path::Path;
 
 /// The header record of one sequence without parsed Seq-ids as makeblastdb writes it (the
@@ -367,18 +368,12 @@ fn title_posts_give_each_byte_with_the_string_as_ncbi_holds_it() {
 /// every byte replaced included, written over a buffer shorter or longer than the string.
 #[test]
 fn fix_visible_chars_replaces_and_counts() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for len in [
         0, 1, 15, 16, 17, 31, 32, 254, 255, 256, 509, 510, 511, 765, 766, 1_000, 4_079, 4_080,
         4_081, 4_097, 8_161,
     ] {
-        let random: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+        let random: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
         let mixed: Vec<u8> = (0..len)
             .map(|i| if i % 3 == 0 { 0x7f } else { b'a' })
             .collect();

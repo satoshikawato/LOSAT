@@ -125,15 +125,10 @@ fn matches_of(plans: &[Plan]) -> Vec<Match> {
                 query_end: 1,
                 subject_start: 0,
                 subject_end: 1,
-                gapped_query_start: 0,
-                gapped_subject_start: 0,
                 raw_score: 1,
-                query_context: 0,
-                query_frame: 0,
-                subject_frame: 0,
                 query_length: 1,
-                q_idx: 0,
                 s_idx: oid as u32,
+                ..BlastpPreliminaryHsp::blank()
             };
             (oid as u32, plan.evalue, vec![hsp])
         })

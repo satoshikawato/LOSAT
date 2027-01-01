@@ -1,0 +1,130 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: p
+           4 sequences; 1,275 total letters
+
+
+
+Query= P01001
+
+Length=450
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   NIdent
+
+P01001.1 pair one                                                     371      1964   91%    2e-107  1  33%       
+P01001 pair two                                                       130      1235   67%    6e-35   1  32%       
+fill1 filler1                                                         256      1339   67%    5e-73   1  32%       
+fill0 filler0                                                         221      1181   59%    1e-62   1  31%       
+
+
+
+For reading frame +1 of query sequence:
+
+P01001    1    QDCHHWCHSWKPDIYRGPMFIARCSKEWCDIRGPKQYNNFEHRMAPSGQERPAQCMPRWI  180
+P01001.1  1    ...........................................A................  180
+P01001    157           .W.A..H................C...S....SN..........L...     300
+
+P01001    181  VWYEGYHPRNDHGGARHSMEDIKNIARKQNYQSEPWRMDMYNINTPECKGIANYVFYEHN  360
+P01001.1  181  ............................................................  360
+P01001    1    .................K.H.............................             147
+
+P01001    361  EAWTTIDCADGFTREAE  411
+P01001.1  361  ..............Y..  411
+
+For reading frame +2 of query sequence:
+
+P01001    2    RTATTGATLGNRTFTVVRCSLLVALKNGATFVVRNSTTTSNTVWLRLVRNVRLSACRVGL  181
+P01001.1  2    ...........................................L................  181
+P01001    158           .G.L..T................A...L....LT..........C..      298
+
+P01001    182  FGTKVTTRVTTTVVLVTLWKTLKTLLVNRTTSLNRGVWTCTTLTPRNAKVLLTTFSTNTT  361
+P01001.1  182  ............................................................  361
+P01001    2    .................KCT............................              145
+
+P01001    362  KLGPPLTALTVSPVKL  409
+P01001.1  362  ..............T.  409
+
+For reading frame +3 of query sequence:
+
+P01001    3    GLPPLVPLLETGHLPWSDVHCSLL*RMVRHSWSETVQQLRTPYGSVWSGTSGSVHAALDC  182
+P01001.1  3    ........................*.................CC................  182
+P01001    165             .Y..R........*......LP...*...I*H.............      299
+
+P01001    183  LVRRLPPA*RPRWCSSLYGRH*KHCS*TELPV*TVAYGHVQH*HPGMQRYC*LRFLRTQR  362
+P01001.1  183  ........*............*....*.....*.........*........*........  362
+P01001    3    ........*.......QNA..*....*.....*.........*.....              146
+
+P01001    363  SLDHH*LR*RFHP  401
+P01001.1  363  .....*..*....  401
+
+For reading frame -1 of query sequence:
+
+P01001    411  FSFTGETVSAVNGGPSFVVFVENVVSNTFAFRGVNVVHVHTPRFRLVVLFTSNVFNVFHR  232
+P01001.1  411  ..V.........................................................  232
+P01001    147                              .............................V.F  52
+
+P01001    231  VTSTTVVVTRVVTFVPNNPTRHALSRTFLTRRSHTVFEVVVLFRTTNVAPFFRATSNEHR  52
+P01001.1  231  .................................S..........................  52
+P01001    51   .................                                             1
+P01001    300                      ...Q..........VR....R...A...............  181
+
+P01001    51   TTVNVRFPRVAPVVAVL  1
+P01001.1  51   .................  1
+P01001    180  .V..S.P.           157
+
+For reading frame -2 of query sequence:
+
+P01001    410  SASRVKPSAQSMVVQASLCS*KT*LAIPLHSGVLMLYMSIRHGSDW*FCLRAMFLMSSIE  231
+P01001.1  410  ..*.................*..*......................*.............  231
+P01001    146                              ..................*..........C.L  51
+
+P01001    230  *RAPPWSLRGW*PSYQTIQRGMH*AGRS*PDGAIRCSKLLYCFGPRMSHHSLEQRAMNIG  51
+P01001.1  230  *..........*...........*....*....A..........................  51
+P01001    299                      ...R....*....MLD....D...Q...............  180
+P01001    50   *..........*....                                              3
+
+P01001    50   PR*MSGFQEWHQWWQS  3
+P01001.1  50   ..*.............  3
+P01001    179  .W*IA.HHHH.       147
+
+For reading frame -3 of query sequence:
+
+P01001    409  QLHG*NRQRSQWWSKLRCVRRKRS*QYLCIPGC*CCTCPYATVQTGSSVYEQCF*CLP*S  230
+P01001.1  409  .RN.*...................*........*....................*...*.  230
+P01001    148                             I.....*....................*.RAFC  50
+
+P01001    229  DEHHRGRYAGGNLRTKQSNAACTEPDVPDQTEPYGVRSCCTVSDHECRTIL*SNEQ*TSD  50
+P01001.1  229  ................................QH.................*....*...  50
+P01001    49   ................                                              2
+P01001    298                      .............C*I...*...GN......*....*...  179
+
+P01001    49   HGKCPVSKSGTSGGSP  2
+P01001.1  49   ................  2
+P01001    178  R..*.AT           158
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 46596
+
+
+  Database: p
+    Posted date:  Dec 27, 2026  9:05 PM
+  Number of letters in database: 1,275
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

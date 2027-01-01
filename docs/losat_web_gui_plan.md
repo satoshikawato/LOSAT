@@ -259,7 +259,7 @@ web/
                              # data-worker/、run-output/（Engine worker から Data worker への出力の経路）、browser/（ダウンロード、SHA-256、ページ）、
                              # engine-worker/（Engine worker、ThreadHost、Auto と作り直しの規則、S09）、reactor/（ABI v2 の結合、入力の検査、S09・S12）
                              # 後で sw/ を足す
-    build/reactors.ts        # LOSAT_WEB_REACTORS の reactor をビルドに入れる（無ければ FakeEngine）、threaded の module の共有メモリの guard（S09）
+    build/reactors.ts        # LOSAT_WEB_REACTORS の reactor をビルドに入れる（無ければ FakeEngine）、threaded の module の共有メモリの guard（S09）、両 module の関数名を除く
       ui/                    # Vue コンポーネント
       composition.ts         # 実装を選んで組み立てる唯一の場所
     tests/  unit/ contract/ e2e/（harness/、support/）

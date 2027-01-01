@@ -20,7 +20,7 @@ Length=450
 Sequences producing significant alignments:                          (Bits)  Value  N
 
 XM_900110.1 q7 second line                                            166     9e-46  1
-NM_100001.1 q7 first line                                             166     9e-46  1
+NM_100001.1 ntitle 1 of the nucleotide set                            166     9e-46  1
 
 
 >NM_100001.1 q7 first line
@@ -111,8 +111,7 @@ Query  420  AILS*IREGY  449
 Sbjct  390  AVLS*IREGY  419
 
 
->NM_100001.1 q7 first line
- XM_900110.1 q7 second line
+>NM_100001.1 ntitle 1 of the nucleotide set
 Length=480
 
  Score = 166 bits (357),  Expect = 9e-46
@@ -215,7 +214,7 @@ Sequences producing significant alignments:                          (Bits)  Val
 
 NM_100000.1 ntitle 0 of the nucleotide set                            157     1e-42  1
 XM_900110.1 q7 second line                                            145     4e-39  1
-NM_100001.1 q7 first line                                             145     4e-39  1
+NM_100001.1 ntitle 1 of the nucleotide set                            145     4e-39  1
 
 
 >NM_100000.1 ntitle 0 of the nucleotide set
@@ -369,8 +368,7 @@ Query  339  ETIRVQRFQLLIITPITSLFFTQMFPCCGLDFVTWAST*FGPCNQTV*NMLVP  181
 Sbjct  219  ETIRVPRFQLLIITPTTSLFFTQMFPCCGLDFVTWAST*FGPCNQTV*IMLVP  61
 
 
->NM_100001.1 q7 first line
- XM_900110.1 q7 second line
+>NM_100001.1 ntitle 1 of the nucleotide set
 Length=480
 
  Score = 145 bits (311),  Expect = 4e-39

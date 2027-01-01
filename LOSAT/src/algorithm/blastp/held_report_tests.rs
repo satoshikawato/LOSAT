@@ -68,32 +68,22 @@ pub(crate) fn params_of(
 /// An HSP of 10 letters at the starts of the query and of subject `s_idx`.
 pub(crate) fn hsp(s_idx: u32) -> BlastpHsp {
     BlastpHsp {
-        num: 1,
         identity: 90.0,
         length: 10,
         mismatch: 1,
-        gapopen: 0,
         q_start: 1,
         q_end: 10,
         s_start: 1,
         s_end: 10,
-        gapped_q_start: 0,
-        gapped_s_start: 0,
         e_value: 1e-5,
         bit_score: 25.0,
         num_ident: 9,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 12,
-        q_idx: 0,
         s_idx,
         raw_score: 50,
-        gap_info: None,
         num_positives: 9,
         comp_adjustment_method: 2,
-        seqalign_ends_from_ops: false,
-        engine_uncounted: false,
+        ..BlastpHsp::blank()
     }
 }
 
@@ -103,7 +93,6 @@ pub(crate) fn row(hsp: &BlastpHsp, subject: &str) -> PairwiseHit {
         identity: hsp.identity,
         length: hsp.length,
         mismatch: hsp.mismatch,
-        gapopen: 0,
         q_start: hsp.q_start,
         q_end: hsp.q_end,
         s_start: hsp.s_start,
@@ -111,18 +100,11 @@ pub(crate) fn row(hsp: &BlastpHsp, subject: &str) -> PairwiseHit {
         e_value: hsp.e_value,
         bit_score: hsp.bit_score,
         num_ident: hsp.num_ident,
-        query_frame: 0,
         query_length: 12,
-        q_idx: 0,
         s_idx: hsp.s_idx,
         raw_score: hsp.raw_score,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
         num_positives: hsp.num_positives,
+        ..Hit::blank()
     });
     row.query_seq = Some("MKVLAAGIVG".to_string());
     row.subject_seq = Some(subject.to_string());

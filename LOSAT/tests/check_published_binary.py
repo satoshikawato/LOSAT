@@ -13,9 +13,11 @@ A binary is named CHANNEL:PLATFORM:
   github:TRIPLE       the archive LOSAT-<version>-TRIPLE.tar.gz (.zip for Windows) of the newest GitHub release
   bioconda:SUBDIR     the newest version and build of the Bioconda package for SUBDIR (linux-64, osx-arm64, ...)
   crates:TOOLCHAIN    the newest version on crates.io, built by `cargo install --locked` with that rustup toolchain
-Not here: the PyPI wheel (pylosat) carries no command line (python.yml and python-wheels.yml test it), and the two WASI
-modules of the GitHub release are not native programs (the release workflow checks their archives before the release:
-SHA-256, version and the output of five searches; no workflow runs the full set of frozen outputs on them).
+Not here: the PyPI wheel `pylosat` carries no command line (python.yml and python-wheels.yml test it); the PyPI wheel
+`losat` holds the GitHub release archives' executables, byte for byte (checked under `github:` above), and
+losat-wheels.yml checks each wheel when it is made; and the two WASI modules of the GitHub release are not native
+programs (the release workflow checks their archives before the release: SHA-256, version and the output of five
+searches; no workflow runs the full set of frozen outputs on them).
 
 Each file is compared with the SHA-256 its channel publishes. Its version X.Y.Z must be a tag vX.Y.Z of this
 repository (fetched from `origin`; no caller names a ref to check out unless it gives --tag), LOSAT/Cargo.toml of

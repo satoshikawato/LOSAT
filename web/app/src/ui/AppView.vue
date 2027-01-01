@@ -37,6 +37,7 @@ import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
 import type { RunSnapshot } from '../domain/run';
 import { announce } from './announcer';
+import { copyCommand } from './copy-command';
 import { fastaFiles } from './fasta-files';
 import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
@@ -117,7 +118,7 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
   ]);
   const missing = () => withRemedy(`${part} could not be loaded.`, resultsHeld.value);
   // Empty for a tab: the notice above the tabs says that it could not be loaded, and what to do.
-  const errorComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
+  const missingComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
   const failed = ref(false);
   let loading: Promise<T> | undefined;
   const load = (): Promise<T> =>
@@ -130,7 +131,9 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
         throw error;
       },
     ));
-  return { component: defineAsyncComponent({ loader: load, loadingComponent, errorComponent, delay: 400 }), failed, load };
+  // Not as its `errorComponent`: Vue then also writes the error, which the page has already said, to the console.
+  const component = defineAsyncComponent({ loader: () => load().catch(() => missingComponent as Component as T), loadingComponent, delay: 400 });
+  return { component, failed, load };
 }
 const tabName = (tab: MainTab) => `The ${[...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label} tab`;
 const resultsLazy = lazyPanel(tabName('results'), () => import('./ResultsPanel.vue'));
@@ -532,6 +535,7 @@ onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));
   window.addEventListener('dragover', keep);
   window.addEventListener('drop', keep);
+  document.addEventListener('copy', copyCommand);
   window.addEventListener('popstate', onPopState);
   stopHold = holdWhilePressed(
     () => mainArea.value,
@@ -545,6 +549,7 @@ onUnmounted(() => {
   for (const cancel of [...pendingRefStops]) cancel();
   window.removeEventListener('dragover', keep);
   window.removeEventListener('drop', keep);
+  document.removeEventListener('copy', copyCommand);
   window.removeEventListener('popstate', onPopState);
   stopHold();
 });

@@ -818,8 +818,7 @@ fn megablast_ungapped_long_sequence_every_thread_count_matches_one_thread() {
         matches_one_thread(&dir, options, subjects, &[2, 4, 16], &[&[]]);
         archives.push(std::fs::read_to_string(archive(&dir, 1)).unwrap());
     }
-    // Every cut is found, in more than one HSP where its ambiguity letters part it; the masks
-    // change the list.
+    // At least as many HSPs as cuts; the masks change the list.
     for archive in &archives {
         assert!(archive.matches("dendiag").count() >= cuts.len());
     }

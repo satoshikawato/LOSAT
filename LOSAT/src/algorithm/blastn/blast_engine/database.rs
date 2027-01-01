@@ -2333,7 +2333,8 @@ where
 /// The traceback of a database search: the sequences of `listed` (their ordinal ids,
 /// ascending, with what the preliminary stage kept of each) read again one at a time in
 /// the worker that searches them (the stored 2-bit data and the BLASTNA letters with the
-/// ambiguity codes, `SequenceBlock::nucleotide_blastna`, dropped after the sequence), and
+/// ambiguity codes, `XListedLetters::x_blastna_whole` or `x_blastna_ranges`, dropped after the
+/// sequence), and
 /// what `traceback` returns of each, in the order of `listed`. With `parallel` the
 /// sequences are searched in parallel, and each takes a scratch that no worker holds (or makes
 /// one when none is idle) and gives it back when its traceback ends: the stage makes at most one

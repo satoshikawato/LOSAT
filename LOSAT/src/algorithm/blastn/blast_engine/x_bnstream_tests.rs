@@ -1678,8 +1678,9 @@ impl InOrder<usize, Item> for Nothing {
 
 // LOSAT_X_BNHANDANY: many passes of one to three items whose searches and finishes take no time, in
 // several pools at once with more threads than CPUs, so that a thread stops anywhere between two
-// steps: every pass saves every item. Catches a thread that leaves the pass as its last holder
-// while an item is not saved (`Window::leaves`), which ends the pass with a panic.
+// steps: every pass saves every item. (A thread that leaves the pass as its last holder while an
+// item is not saved, `Window::leaves`, ends it with a panic, but which order the threads take is
+// chance: the passes here seldom show it.)
 #[test]
 fn short_passes_on_more_threads_than_cpus_save_every_item() {
     use Item::{Empty, Long, Short};
@@ -1757,25 +1758,34 @@ impl InOrder<usize, usize> for Panics<'_> {
 }
 
 // A panic in a finish, on a thread of the pass or in a job of the pool, ends the pass with that panic:
-// no thread waits for the item, and nothing after it is saved. Catches a pass that hangs, or that
-// returns as if it had handed over every item.
+// no thread waits for the item, and nothing after it is saved. Catches a pass that hangs (each runs
+// on a thread of its own, which the test waits for no longer than two minutes), or that returns as
+// if it had handed over every item.
 #[test]
 fn a_panic_in_a_finish_ends_the_pass() {
     for hand_any in [true, false] {
         for (threads, n, window) in [(2, 40, 8), (4, 8, 64), (4, 200, 16)] {
-            let mut saved = Vec::new();
-            let mut steps = Panics(&mut saved);
-            let search = |_: &mut (), i: usize| {
-                std::hint::black_box(work(i));
-                i
-            };
-            let pass = std::panic::AssertUnwindSafe(|| {
-                pool(threads).install(|| {
-                    let shared = Window::new(n, window, true, None);
-                    drive(hand_any, shared, &|| (), &search, &mut steps);
+            let (ended, end) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut saved = Vec::new();
+                let mut steps = Panics(&mut saved);
+                let search = |_: &mut (), i: usize| {
+                    std::hint::black_box(work(i));
+                    i
+                };
+                let pass = std::panic::AssertUnwindSafe(|| {
+                    pool(threads).install(|| {
+                        let shared = Window::new(n, window, true, None);
+                        drive(hand_any, shared, &|| (), &search, &mut steps);
+                    });
                 });
+                let result = std::panic::catch_unwind(pass);
+                let _ = ended.send((result, saved));
             });
-            let panic = std::panic::catch_unwind(pass).expect_err("the pass fails");
+            let (result, saved) = end
+                .recv_timeout(std::time::Duration::from_secs(120))
+                .expect("the pass ends");
+            let panic = result.expect_err("the pass fails");
             if hand_any {
                 let text = panic.downcast_ref::<&str>().copied();
                 assert_eq!(text, Some("the finish of item 6"), "{threads} {n}");

@@ -77,10 +77,6 @@ fn sets() -> Vec<Vec<FastaRecord>> {
     sets
 }
 
-/// The pieces are all the records once and in order, each with a buffer of its records' packed bytes,
-/// which is not reallocated, and each record's place is where its bytes begin; they are at most
-/// `8 * threads + 1`, and each but the last holds an eighth of a thread's share of the bytes, which
-/// only its last record reaches.
 /// The ranges of a packed subject's letters for the `-ungapped` re-evaluation (`x_stored_letters`,
 /// the database's decoder) are those of the record's letters, for every ncbi4na code.
 #[test]
@@ -109,6 +105,10 @@ fn ranges_of_a_packed_subject_are_its_blastna_letters() {
     }
 }
 
+/// The pieces are all the records once and in order, each with a buffer of its records' packed bytes,
+/// which is not reallocated, and each record's place is where its bytes begin; they are at most
+/// `8 * threads + 1`, and each but the last holds an eighth of a thread's share of the bytes, which
+/// only its last record reaches.
 #[test]
 fn the_pieces_are_the_set_cut_by_its_bytes() {
     let of_lengths = |lengths: &[usize]| {

@@ -3758,8 +3758,9 @@ const X_PACKED_TO_BLASTNA: [[u8; 4]; 256] = {
 };
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNDECODE, in the strict set: on unless it is `0`)
-/// a `-db` sequence's BLASTNA letters (`x_nucleotide_blastna_of` and
-/// `x_nucleotide_blastna_ranges`) are made four bases per stored byte with their BLASTNA letters
+/// the BLASTNA letters of a `-db` sequence (`x_nucleotide_blastna_of`,
+/// `x_nucleotide_blastna_ranges`) and of a reader of ranges, a packed `-subject` record's too
+/// (`XStoredLetters::blastna_into`), are made four bases per stored byte with their BLASTNA letters
 /// (`x_blastna_by_byte`), and each ambiguity run writes its BLASTNA letter; `=0` makes each base's
 /// NCBI8na value from its two bits, writes the runs' NCBI4na codes, then maps every byte to
 /// BLASTNA. The letters are the same.
@@ -4648,9 +4649,9 @@ impl SequenceBlock {
 
     // No NCBI counterpart: the formatter's letters of a database sequence (`CSeqVector`) as
     // `nucleotide_blastna` gives them, without the BLASTNA buffer in between.
-    /// The IUPAC letters of nucleotide `i`, the letters of [`Self::nucleotide_blastna`] without
-    /// its sentinels (the same runs in the same order, the same errors), made from each stored
-    /// byte's four bases at once.
+    /// The IUPAC letters of nucleotide `i`, the letters of the whole decode in BLASTNA without its
+    /// sentinels (the same runs in the same order, the same errors), made from each stored byte's
+    /// four bases at once.
     pub fn nucleotide_iupac(&self, i: usize) -> Result<Vec<u8>, SeqDbError> {
         let packed = self.nucleotide_packed(i);
         let (base_length, runs) = self.nucleotide_stored(i)?;

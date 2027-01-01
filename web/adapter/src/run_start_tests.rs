@@ -3318,7 +3318,9 @@ fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
         path.to_string_lossy().into_owned()
     };
     let (pssm, msa) = (file("pssm/q1b_gi.asn"), file("msa/ps6_b_db_0.aln"));
-    let nucleotides = "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTG";
+    // The codons of the PSSM's query.
+    let nucleotides =
+        "ATGGTGCTGTCTCCTGCCGACAAGACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGAGGCCCTG";
     let protein = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG";
     for (program, option, query, letters) in [
         ("psiblast", "-in_pssm", &pssm, protein),

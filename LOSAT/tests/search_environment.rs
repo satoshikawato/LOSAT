@@ -10,13 +10,12 @@
 //! block) is read as `-searchsp` is read (env parity G1; the `-db` cases are the `db.oldfsc.*`
 //! rows).
 
-mod run_local_support;
+use std::process::Output;
 
-use std::process::{Command, Output};
+use crate::support::reports::in_losat_words;
+use crate::support::run_local::string_to_int_exception;
+use crate::support::{crate_dir, fixture, test_file};
 
-use run_local_support::string_to_int_exception;
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
 const INPUTS: &str = "tests/fasta/outfmt11";
 
 /// The programs with their query and subject files and NCBI's name in LOSAT's messages.
@@ -30,7 +29,7 @@ const PROGRAMS: [(&str, &str, &str, &str); 6] = [
 ];
 
 /// One run of `losat <program> -query <query> -subject <subject> -outfmt <outfmt>` from
-/// `LOSAT/` without the variables that change a search, plus `variable`.
+/// `LOSAT/`, plus `variable`.
 fn run(
     (program, query, subject, _): (&str, &str, &str, &str),
     outfmt: &str,
@@ -65,8 +64,8 @@ fn run_files(
     )
 }
 
-/// One run of `losat <program> <inputs> -outfmt <outfmt> -num_threads 1 <extra>` from `LOSAT/`
-/// without the variables that change a search, plus `variable`.
+/// One run of `losat <program> <inputs> -outfmt <outfmt> -num_threads 1 <extra>` from `LOSAT/`,
+/// plus `variable`.
 fn run_search(
     program: &str,
     inputs: &[&str],
@@ -74,30 +73,13 @@ fn run_search(
     variable: Option<(&str, &str)>,
     extra: &[&str],
 ) -> Output {
-    let mut command = Command::new(BIN);
+    let mut command = crate::support::losat();
     command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(crate_dir())
         .arg(program)
         .args(inputs)
         .args(["-outfmt", outfmt, "-num_threads", "1"])
         .args(extra);
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT"
-                    | "BATCH_SIZE"
-                    | "BL2SEQ_LEGACY"
-                    | "BLASTDB"
-                    | "CHUNK_SIZE"
-                    | "OLD_FSC"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
     if let Some((name, value)) = variable {
         command.env(name, value);
     }
@@ -278,9 +260,7 @@ fn a_header_file_that_ncbi_cannot_read_comes_before_the_prefetch() {
         // The path as LOSAT prints it on this platform (Windows: `\` throughout).
         let error = format!(
             "LOSAT database error: Error: File ({}) not found.\n",
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests")
-                .join("db_search")
+            test_file("db_search")
                 .join(format!("{db}.{header}"))
                 .display()
         );
@@ -376,14 +356,7 @@ fn old_fsc_is_the_statistics_of_searchsp_0() {
             "ps.subj.sp.zero.tk.0",
         ),
     ] {
-        let expected = losat::wording::losat_output_bytes(
-            &std::fs::read(format!(
-                "{}/tests/fixtures/outfmt0/{frozen}.out",
-                env!("CARGO_MANIFEST_DIR")
-            ))
-            .expect("frozen -searchsp 0 report"),
-        )
-        .into_owned();
+        let expected = in_losat_words(&fixture(&format!("outfmt0/{frozen}.out")));
         for value in ["1", ""] {
             let output = run_files(program, query, subject, "0", Some(("OLD_FSC", value)), &[]);
             assert_eq!(

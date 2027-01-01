@@ -18,9 +18,12 @@ test("WebKit's own notices are no exceptions", async () => {
     { name: 'Fetch API cannot load http', message: '/localhost:4173/release.json due to access control checks.' },
     { name: 'XMLHttpRequest cannot load http', message: '/localhost:4173/release.json due to access control checks.' },
     { name: 'Cannot load http', message: '/localhost:4173/assets/engine-worker.js due to access control checks.' },
+    { name: 'FetchEvent.respondWith received an error', message: 'Load failed' },
   ];
   expect(await said(...notices)).toBeUndefined();
   expect(await said(...notices, { name: 'TypeError', message: 'Load failed' })).toMatch(/threw 1 exception that .*\nTypeError: Load failed$/s);
+  const uncaught = { name: 'Unhandled Promise Rejection', message: 'TypeError: FetchEvent.respondWith received an error: Load failed' };
+  expect(await said(...notices, uncaught)).toMatch(/threw 1 exception that .*\nUnhandled Promise Rejection: TypeError: /s);
 });
 
 test('a thrown value that is no Error is said as it is', async () => {

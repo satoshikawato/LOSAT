@@ -163,9 +163,10 @@ pub(crate) struct BlastpDatabase {
     taxdb: shared::TaxdbRun,
     /// The program that LOSAT's refusals name: BLASTP or PSIBLAST (`BlastpApp::name`).
     program: &'static str,
-    /// Whether the search shows every hit as its own sequence (`BlastpApp::shows_own_records`,
-    /// `showing_own_records`): the reads of its titles then make the subjects their own
-    /// (`ParsedSubjects::read`), and no other record is looked for (`ListedTitles::own`).
+    /// Whether the search shows every hit as its own sequence
+    /// (`ResolvedBlastpArgs::shows_own_records`, `showing_own_records`): the reads of its titles
+    /// then make the subjects their own (`ParsedSubjects::read`), and no other record is looked
+    /// for (`ListedTitles::own`).
     own_records: bool,
     /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
     /// the check of the database's Seq-ids, whose only effect here is LOSAT's refusal, and the
@@ -8090,7 +8091,10 @@ impl ListedTitles<'_> {
                     };
                     let finds = seen.scope_finds(listing(), ordinal);
                     // A call of the block search asks the generated finds of the blocks before too.
-                    let finds = match database.filter(|_| finds_before) {
+                    // A search that shows every hit as its own sequence finds no query for a
+                    // subject and loads no other sequence (`own`): its blocks leave no record.
+                    let block_record = database.filter(|_| finds_before && !self.own);
+                    let finds = match block_record {
                         Some(database) => database.finds_after_calls(ordinal, finds),
                         None => finds,
                     };
@@ -8098,7 +8102,7 @@ impl ListedTitles<'_> {
                     // call's record would write no holder though a load gave one (a throw of
                     // another batch), its checks refuse the subject with the other sequence of
                     // the first scope that gave one (of the last load, keeping one scope).
-                    let refused_before = match database.filter(|_| finds_before) {
+                    let refused_before = match block_record {
                         Some(database) if !loads.load_seen(rank, finds.every).1 => {
                             let keeps_scope = loads.keeps_one_scope();
                             let (prior, merged) = database.shown_after_calls(

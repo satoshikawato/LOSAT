@@ -286,12 +286,12 @@ fn the_parsed_records_and_ids_of_a_set_are_made_once_and_shared_by_its_results()
             problems: vec![(1, "one"), (2, "two")],
         }
     };
-    let all = set.parsed_ids(false, make);
+    let all = set.parsed_ids((false, false), make);
     assert_eq!(all.problem, Some((1, "one")));
     let (first, second, third) = (
-        set.one(0).parsed_ids(false, make),
-        set.one(1).parsed_ids(false, make),
-        set.one(2).parsed_ids(false, make),
+        set.one(0).parsed_ids((false, false), make),
+        set.one(1).parsed_ids((false, false), make),
+        set.one(2).parsed_ids((false, false), make),
     );
     assert_eq!(made.get(), 1);
     assert_eq!(
@@ -301,6 +301,39 @@ fn the_parsed_records_and_ids_of_a_set_are_made_once_and_shared_by_its_results()
     assert!(std::ptr::eq(&second.ids[0], &all.ids[1]));
     assert!(std::ptr::eq(&third.accessions[0], &all.accessions[2]));
     // The other `-show_gis` makes its own.
-    set.parsed_ids(true, make);
+    set.parsed_ids((true, false), make);
     assert_eq!(made.get(), 2);
+}
+
+// A program that shows every hit as its own sequence reads one table of records for its results
+// and for their ids, not two (`own_parsed`, `parsed_ids`): a second table is a second parse and
+// a second record of every subject in memory.
+#[test]
+fn the_ids_of_a_set_of_own_records_are_made_from_its_one_table() {
+    use crate::blastinput::fasta_reader::ReaderConfig;
+    let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+    let fasta = b">sp|P00042| a\nKLMNPQ\n>sp|P00043.1| b\nKLMNPQ\n";
+    let mut source = FastaInputSource::from_bytes(fasta, config);
+    let records: Vec<FastaRecord> = (0..2)
+        .map(|_| source.next_sequence(&mut |_| Ok(())).expect("a record"))
+        .collect();
+    let once = CodedOnce::of_records(false);
+    let set = FastaSubjects::new(&records, &once);
+    let table = set.own_parsed(false);
+    assert!(table
+        .iter()
+        .all(|record| record.as_ref().unwrap().own_record().is_some()));
+    let seen = std::cell::Cell::new(None);
+    let make = |_: &[FastaRecord], parsed: &[Option<Arc<ParsedSubject>>]| {
+        seen.set(Some(parsed.as_ptr()));
+        assert!(Arc::ptr_eq(
+            parsed[1].as_ref().unwrap(),
+            table[1].as_ref().unwrap()
+        ));
+        ParsedIds::default()
+    };
+    set.parsed_ids((false, true), make);
+    assert_eq!(seen.get(), Some(table.as_ptr()));
+    // The other kind of table is another one, made only where a program reads it.
+    assert!(!std::ptr::eq(set.parsed(false).as_ptr(), table.as_ptr()));
 }

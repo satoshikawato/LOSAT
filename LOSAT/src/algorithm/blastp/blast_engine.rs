@@ -2718,15 +2718,16 @@ fn record_tabular_ids(
 }
 
 /// The tabular ids of the subjects `set` under `-parse_deflines` (`record_tabular_ids`, made once
-/// for the whole set), with the `parsed` records of the set's subjects. The refusal of the first
-/// record whose ids LOSAT refuses, as one call that reads the set's records meets it first.
+/// for the whole set, from the set's one table of records: that of `own`'s kind), with the
+/// `parsed` records of the set's subjects. The refusal of the first record whose ids LOSAT
+/// refuses, as one call that reads the set's records meets it first.
 fn parsed_ids_of<'a>(
     set: FastaSubjects<'a>,
-    show_gis: bool,
+    (show_gis, own): (bool, bool),
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     program: &str,
 ) -> Result<crate::blastinput::coded_subjects::ParsedIdsOf<'a>> {
-    let ids = set.parsed_ids(show_gis, record_tabular_ids);
+    let ids = set.parsed_ids((show_gis, own), record_tabular_ids);
     if let Some((index, problem)) = ids.problem {
         let subject = parsed[index]
             .as_ref()
@@ -8440,8 +8441,9 @@ fn search_after_formatter(
     let x_initial_lookup: std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>> =
         std::sync::Mutex::new(None);
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
-    // and the archive's listing of the records, made before the search. A run that shows every hit as its own sequence loads each record as itself, and its archive
-    // lists every record as itself.
+    // and the archive's listing of the records, made before the search. A run that shows every hit
+    // as its own sequence loads each record as itself, and its archive lists every record as
+    // itself.
     let record_hits = match args.shows_own_records() {
         true => RunRecords::default(),
         false => RunRecords::of_run(&subjects.records, outputs),
@@ -9336,11 +9338,11 @@ fn x_query_block_plan(
     // psiblast's PSSMs (`psiblast_ascii_pssms`) are written by the search of all queries. An
     // ungapped search plans no blocks (`args.ungapped`). A search with a negative `-window_size`
     // has its own blocks in the preliminary stage only (`x_prelim_block_plan`: one batch each,
-    // NCBI's diagonal table of each batch). So is a `-subject` search with records that NCBI's
-    // scope finds as queries (`ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6): each
-    // reported pair is checked against the scope of the run's queries (`check_subject_finds`),
-    // which a block's call, that knows its own queries alone, would refuse where NCBI writes the
-    // found query.
+    // NCBI's diagonal table of each batch). So is a psiblast `-subject` search with records that
+    // NCBI's scope finds as queries (`ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6;
+    // blastp's runs have none, each hit being its own sequence): each reported pair is checked
+    // against the scope of the run's queries (`check_subject_finds`), which a block's call, that
+    // knows its own queries alone, would refuse where NCBI writes the found query.
     // A `-use_sw_tback` search and a search with unified P-values without a search space given
     // (`-searchsp`) run in blocks. Their failures of a batch after the reports of the batches
     // before are the block's (`ErrorAfterBatchReports` of the call, naming the call's first query
@@ -9470,12 +9472,13 @@ fn x_query_block_plan(
             if pairwise && check_shown_subject_titles(0..subjects.len(), subjects).is_err() {
                 return None;
             }
-            // Two `-subject` records that NCBI's scope takes for one (line DBID item S7): the
-            // refusal of the reports that read the records one by one holds the records of the
-            // run's earlier batches (`db_subject::refuse_weak_batches`), which a block's call
-            // would not see. The run's answer, made once (`RunRecords::refusable`, the caller's
-            // `reads_refusable`): `db_subject::records_find_each_other` of these records, as the
-            // archive lists a record as another or refuses only where one finds another.
+            // Two `-subject` records that NCBI's scope takes for one (line DBID item S7; psiblast's
+            // runs, blastp's hits being each its own sequence): the refusal of the reports that
+            // read the records one by one holds the records of the run's earlier batches
+            // (`db_subject::refuse_weak_batches`), which a block's call would not see. The run's
+            // answer, made once (`RunRecords::refusable`, the caller's `reads_refusable`):
+            // `db_subject::records_find_each_other` of these records, as the archive lists a
+            // record as another or refuses only where one finds another.
             if reads_refusable {
                 return None;
             }
@@ -12018,8 +12021,10 @@ struct RunRecords {
     /// keep them (`hits`), and deltablast's batch makes no ids of the run's records
     /// (`DeltaResult::run_believed`), whose refusals would find nothing (line DBID s7dl, the
     /// Owner's P4 kind K2 of 2026-12-06: no cost per call or record where nothing can be found).
-    /// Made once for the run, with `listing`; blastp's block plan asks it too
-    /// (`x_query_block_plan`: where a record finds another, no blocks).
+    /// Made once for the run, with `listing`; psiblast's block plan asks it too
+    /// (`x_query_block_plan`: where a record finds another, no blocks). Not set for a run that
+    /// shows every hit as its own sequence (blastp: `RunRecords::default()`): no record finds
+    /// another there.
     refusable: bool,
     /// The run's first reports of the sequences that its scope finds as queries
     /// (`query_bioseq::FirstReports`), which each call's walk reads and adds to
@@ -16508,8 +16513,12 @@ fn prefetch_call<'a>(
                     let set = subject_source
                         .fasta()
                         .expect("a call with parsed records has a subject set");
-                    let ids =
-                        parsed_ids_of(set, args.show_gis, records_parsed, args.program_name())?;
+                    let ids = parsed_ids_of(
+                        set,
+                        (args.show_gis, args.shows_own_records()),
+                        records_parsed,
+                        args.program_name(),
+                    )?;
                     set_accessions = ids.accessions;
                     ids.ids.into()
                 }

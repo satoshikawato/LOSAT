@@ -2,6 +2,7 @@ use super::*;
 use crate::cli::{try_parse_from, Cli, Commands};
 use crate::report::archive::options::{self, algorithm_options, ParamValue};
 use crate::report::serial::real::double_to_string_posix;
+use crate::utils::random_tests::Random;
 
 // The `algorithm-options` that NCBI BLAST+ 2.17.0 wrote in the OF8 design's probes
 // (S/probe8/out, `check_archive_layout.py opts`), without the `EffectiveSearchSpace` that
@@ -306,24 +307,9 @@ fn every_reworded_error_prefix_has_an_error_archive() {
 // a query whose searched letters are its own record's at its offset, and show the queries where
 // they do not.
 
-/// Fixed pseudo-random numbers (xorshift) for the letters, lower case and hits below.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, bound: usize) -> usize {
-        (self.next() % bound as u64) as usize
-    }
-
-    fn letters(&mut self, length: usize) -> Vec<u8> {
-        (0..length).map(|_| b"ACGT"[self.below(4)]).collect()
-    }
+/// `length` letters of `ACGT`.
+fn letters(random: &mut Random, length: usize) -> Vec<u8> {
+    random.picks(b"ACGT", length)
 }
 
 fn lower_case(mut letters: Vec<u8>, ranges: &[Range<usize>]) -> Vec<u8> {
@@ -399,14 +385,19 @@ fn search_args(extra: &[&str]) -> BlastnArgs {
 // and `-dust no`.
 #[test]
 fn the_search_masks_give_the_archive_masks_with_the_lower_case() {
-    let mut random = Random(0x9e37_79b9_7f4a_7c15);
-    let base = [random.letters(60), b"CA".repeat(40), random.letters(60)].concat();
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let base = [
+        letters(&mut random, 60),
+        b"CA".repeat(40),
+        letters(&mut random, 60),
+    ]
+    .concat();
     let double = [
-        random.letters(40),
+        letters(&mut random, 40),
         b"CA".repeat(30),
-        random.letters(60),
+        letters(&mut random, 60),
         b"A".repeat(50),
-        random.letters(40),
+        letters(&mut random, 40),
     ]
     .concat();
     let args = search_args(&["-lcase_masking"]);
@@ -541,14 +532,19 @@ fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
     assert_eq!(in_repeat.len(), 150);
     let repeats = fixtures.join("fdb/rep");
     let repeats = repeats.to_str().expect("UTF-8 path");
-    let mut random = Random(0x2545_f491_4f6c_dd1d);
-    let plain = [random.letters(30), in_repeat.clone(), random.letters(40)].concat();
-    let dusted = [
-        random.letters(20),
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let plain = [
+        letters(&mut random, 30),
         in_repeat.clone(),
-        random.letters(3),
+        letters(&mut random, 40),
+    ]
+    .concat();
+    let dusted = [
+        letters(&mut random, 20),
+        in_repeat.clone(),
+        letters(&mut random, 3),
         b"CA".repeat(40),
-        random.letters(30),
+        letters(&mut random, 30),
     ]
     .concat();
     let wholes: Vec<(Vec<u8>, Range<usize>)> = vec![
@@ -568,7 +564,7 @@ fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
         (lower_case(plain.clone(), &[176..181]), 0..176),
         (lower_case(plain.clone(), &[27..28, 190..192]), 30..186),
         (lower_case(dusted.clone(), &[15..19]), 20..dusted.len() - 10),
-        (lower_case(random.letters(120), &[10..30]), 5..110),
+        (lower_case(letters(&mut random, 120), &[10..30]), 5..110),
         // Cut 1 letter before the repeat's start or after its end (`plain`: 30..=179; `dusted`:
         // 20..=169), with lower case right outside: the gap that the join bridges lies partly
         // inside the interval, so the masks outside change the join.
@@ -691,12 +687,12 @@ fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
 // with the masks outside the interval), with and without `-lcase_masking`, on each strand.
 #[test]
 fn the_search_masks_give_the_archive_masks_at_random() {
-    let mut random = Random(0x0123_4567_89ab_cdef);
+    let mut random = Random::xorshift(0x0123_4567_89ab_cdef);
     let units: [&[u8]; 4] = [b"CA", b"A", b"T", b"GAT"];
     let mut wholes: Vec<(Vec<u8>, Range<usize>)> = Vec::new();
     for _ in 0..3000 {
         let length = 1 + random.below(160);
-        let mut whole = random.letters(length);
+        let mut whole = letters(&mut random, length);
         for _ in 0..random.below(3) {
             let unit = units[random.below(units.len())];
             let run: Vec<u8> = unit
@@ -822,8 +818,8 @@ fn the_search_masks_give_the_archive_masks_at_random() {
 // the interval's start. These make their DUST masks again.
 #[test]
 fn the_search_masks_are_not_the_archives_of_a_repeated_or_bare_cut_query() {
-    let mut random = Random(0x6a09_e667_f3bc_c908);
-    let earlier = lower_case(random.letters(80), &[10..20]);
+    let mut random = Random::xorshift(0x6a09_e667_f3bc_c908);
+    let earlier = lower_case(letters(&mut random, 80), &[10..20]);
     let mut view = FastaRecord::new("Query_2", b"q", &earlier);
     let mut source = crate::blastinput::fasta_reader::RecordSource {
         defline: b">q".to_vec(),
@@ -831,7 +827,7 @@ fn the_search_masks_are_not_the_archives_of_a_repeated_or_bare_cut_query() {
     };
     source.set_repeat_uncut(earlier.clone(), vec![(40, 44)]);
     view.source = Some(Box::new(source));
-    let whole = lower_case(random.letters(80), &[30..40]);
+    let whole = lower_case(letters(&mut random, 80), &[30..40]);
     let bare = FastaRecord::new("Query_3", b"q", &whole).cut(20, 70);
     assert!(bare.source.is_none());
     let records = [view, bare];
@@ -865,8 +861,13 @@ fn the_search_masks_are_not_the_archives_of_a_repeated_or_bare_cut_query() {
 // with and without `-lcase_masking`, on each strand.
 #[test]
 fn the_archive_reads_the_search_masks_where_they_serve_and_dust_made_again_elsewhere() {
-    let mut random = Random(0x2545_f491_4f6c_dd1d);
-    let base = [random.letters(60), b"CA".repeat(40), random.letters(60)].concat();
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let base = [
+        letters(&mut random, 60),
+        b"CA".repeat(40),
+        letters(&mut random, 60),
+    ]
+    .concat();
     let lower = lower_case(base.clone(), &[50..75, 130..150]);
     let mut view = FastaRecord::new("Query_4", b"q", &lower);
     let mut source = crate::blastinput::fasta_reader::RecordSource {

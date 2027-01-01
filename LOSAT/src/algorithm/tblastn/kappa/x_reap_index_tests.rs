@@ -1,5 +1,6 @@
 use super::super::reap_keep;
 use super::*;
+use crate::utils::random_tests::Random;
 use std::cell::Cell;
 
 thread_local! {
@@ -7,20 +8,6 @@ thread_local! {
     pub(super) static X_ON: Cell<Option<bool>> = const { Cell::new(None) };
     /// The reaps of this test thread that took the index (`x_reap_keep`).
     pub(super) static X_INDEXED: Cell<usize> = const { Cell::new(0) };
-}
-
-/// xorshift64*: the test's own random numbers.
-struct Random(u64);
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-    fn range(&mut self, low: i32, high: i32) -> i32 {
-        low + (self.next() % (high - low + 1) as u64) as i32
-    }
 }
 
 fn hsp(frame: i8, score: i32, q: (i32, i32), s: (i32, i32)) -> GappedHsp {
@@ -60,14 +47,14 @@ fn random_list(random: &mut Random, shape: &Shape) -> Vec<(usize, GappedHsp)> {
     while list.len() < shape.len {
         let context = (random.next() % shape.contexts as u64) as usize;
         let frame = shape.frames[(random.next() % shape.frames.len() as u64) as usize];
-        let score = random.range(1, shape.scores);
+        let score = random.between(1, shape.scores);
         let row = if shape.nested && !list.is_empty() && random.next().is_multiple_of(2) {
             // Inside (or at the edges of) an earlier HSP, any score, sometimes another frame
             // or context.
             let (outer_context, outer) = list[(random.next() % list.len() as u64) as usize];
             let shrink = |random: &mut Random, start: i32, end: i32| {
-                let a = random.range(start, end.max(start));
-                let b = random.range(a, end.max(a));
+                let a = random.between(start, end.max(start));
+                let b = random.between(a, end.max(a));
                 match random.next() % 4 {
                     0 => (start, end),
                     1 => (start, b),
@@ -92,10 +79,10 @@ fn random_list(random: &mut Random, shape: &Shape) -> Vec<(usize, GappedHsp)> {
             };
             (context, hsp(frame, score, q, s))
         } else {
-            let q0 = random.range(0, shape.span);
-            let s0 = random.range(0, shape.span);
-            let q = (q0, (q0 + random.range(0, shape.longest)).min(shape.span));
-            let s = (s0, (s0 + random.range(0, shape.longest)).min(shape.span));
+            let q0 = random.between(0, shape.span);
+            let s0 = random.between(0, shape.span);
+            let q = (q0, (q0 + random.between(0, shape.longest)).min(shape.span));
+            let s = (s0, (s0 + random.between(0, shape.longest)).min(shape.span));
             (context, hsp(frame, score, q, s))
         };
         let row = if shape.reversed && random.next().is_multiple_of(6) {
@@ -153,7 +140,7 @@ fn shapes() -> Vec<Shape> {
 /// and contexts, ends before starts) of every length around `X_REAP_INDEX_FROM`.
 #[test]
 fn x_reap_keep_keeps_what_ncbi_keeps() {
-    let mut random = Random(0x9E37_79B9_7F4A_7C15);
+    let mut random = Random::xorshift_star(0x9E37_79B9_7F4A_7C15);
     let mut reaped = 0usize;
     for shape in shapes() {
         for round in 0..12 {
@@ -219,7 +206,7 @@ fn x_reap_keep_edges() {
 /// that took the index); with `=0` no list takes it.
 #[test]
 fn the_reap_is_the_same_with_and_without_the_index() {
-    let mut random = Random(0x2545_F491_4F6C_DD1D);
+    let mut random = Random::xorshift_star(0x2545_F491_4F6C_DD1D);
     for len in [0, 1, 2, X_REAP_INDEX_FROM - 1, X_REAP_INDEX_FROM, 200] {
         let shape = Shape {
             len,

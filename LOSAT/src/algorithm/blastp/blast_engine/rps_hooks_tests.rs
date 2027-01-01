@@ -4,29 +4,16 @@ use crate::algorithm::blastp::hsp::{BlastpHsp, BlastpHspList};
 /// A list of one subject whose first Seq-align has the given E-value and bit score.
 fn list(oid: u32, e_value: f64, bit_score: f64) -> BlastpHspList {
     let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
-        identity: 0.0,
         length: 1,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 1,
         s_start: 1,
         s_end: 1,
         e_value,
         bit_score,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 0,
-        q_idx: 0,
         s_idx: oid,
         raw_score: 10,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 0,
+        ..crate::common::Hit::blank()
     });
     hsp.e_value = e_value;
     hsp.bit_score = bit_score;

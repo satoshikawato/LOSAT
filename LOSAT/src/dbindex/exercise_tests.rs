@@ -23,12 +23,17 @@ impl ErrorText for Unread {
 /// The name of the index and its number of sequences: those of the database `nucl_v4` of
 /// `tests/seqdb/db`, so that the search finds the index of that database.
 pub(crate) const STEM: &str = "nucl_v4";
-const SEQUENCES: u32 = 3;
+const SEQUENCES: u32 = 12;
 /// The word size of the searches, `blastn`'s default for MegaBLAST.
 const WORD_SIZE: u64 = 28;
 
 fn sequences() -> [String; SEQUENCES as usize] {
-    [(300, 7), (120, 11), (2000, 13)].map(|(length, seed)| test_letters(length, seed))
+    std::array::from_fn(|number| match number {
+        0 => test_letters(300, 7),
+        1 => test_letters(120, 11),
+        2 => test_letters(2000, 13),
+        _ => test_letters(60, 17 + 2 * number as u64),
+    })
 }
 
 /// The super header and the index volume of three indexes, by the index's name: of version 5, of
@@ -102,9 +107,9 @@ pub(crate) fn read_index(dir: &Path, trace: &mut Trace) {
     }
     trace.note_bytes(volume.seq_store());
 
-    // Pieces of the first and the last sequence, the second over the ends of several chunks.
-    let [first, _, last] = sequences();
-    let query: Vec<u8> = [&first[50..250], &last[300..900]]
+    // Pieces of the first and the longest sequence, the second over the ends of several chunks.
+    let [first, _, longest, ..] = sequences();
+    let query: Vec<u8> = [&first[50..250], &longest[300..900]]
         .concat()
         .bytes()
         .map(|letter| match letter {

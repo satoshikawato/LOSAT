@@ -18,8 +18,8 @@ const READ_MS = 2_000;
  * WebKit's own notices that Playwright gives as uncaught errors, though nothing threw: of a resize observer (results.spec.ts has a
  * test of it) and of a load that ended, as when the page is left meanwhile ("Fetch API cannot load <url> due to access control
  * checks."; Playwright takes the words before the first colon, that of the address, as the error's name), or broke off behind the
- * service worker ("FetchEvent.respondWith received an error: Load failed"; or only the network library's words, with no name and no
- * place, "Connection terminated unexpectedly"). Where the page does not catch such a load, the words start with "Unhandled Promise
+ * service worker ("FetchEvent.respondWith received an error: Load failed"; or only the network library's words, with no
+ * name, "Connection terminated unexpectedly"). Where the page does not catch such a load, the words start with "Unhandled Promise
  * Rejection".
  */
 const NOTICE = /ResizeObserver loop|^(?:(?:Fetch API|XMLHttpRequest|EventSource) c|C)annot load |^FetchEvent\.respondWith received an error: |^: Connection terminated unexpectedly$/;

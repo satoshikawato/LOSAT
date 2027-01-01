@@ -8,10 +8,11 @@
 //! 80 % too far and 16 % overlap), and which one is taken depends on the data: the too-far test
 //! was mispredicted 0.14 times per hit there (v4-R6 REPORT, workstation). `x_hits_bf` writes the
 //! cell's next value, chosen without a branch: `s + window` (too far) or the value it read
-//! (overlap: the same value back). A flag-1 cell or a hit that passes both tests (a candidate) goes to the per-hit body of the scan (`x_hit`, or
-//! `x_hit_batched`), a branch that is rarely taken. The loop walks the batch by pointer, and the
-//! prefetch of LOSAT_X_TBXPREFETCH (`PF`) reads the entry `X_PREFETCH_AHEAD` ahead without a bound
-//! test (the offset-pair vector has that many entries more; `scan_unit_hits`).
+//! (overlap: the same value back). A flag-1 cell or a hit that passes both tests (a candidate) goes
+//! to the per-hit body of the scan (`x_hit`, or `x_hit_batched`), a branch that is rarely taken. The
+//! loop walks the batch by pointer, and the prefetch of LOSAT_X_TBXPREFETCH (`PF`) reads the entry
+//! `X_PREFETCH_AHEAD` ahead without a bound test (the offset-pair vector has that many entries more;
+//! `scan_unit_hits`).
 //!
 //! # Safety
 //!
@@ -62,12 +63,12 @@
 //! reference loop (they count every outcome).
 //!
 //! A function `x_hits_run` takes the hits by `x_hit_step`, two a step, up to the first one for the
-//! per-hit body and returns it; the caller (`x_hits_bf`) runs the per-hit body on it and
-//! goes on after it, so the per-hit body is called from one place. `x_hit_step` writes a flag-0
-//! cell's next value before the candidate test: with the raw word L and s both in [0, 2^29),
-//! `s >= raw` (unsigned) is d >= 0, so the value is `s + window` (too far) or the word read; a
-//! candidate has d in [-k, 0), so its cell gets back the word it held before it goes to the per-hit
-//! body as above (a flag-1 cell goes there before any write). An unmasked cell's address comes
+//! per-hit body and returns it; the caller (`x_hits_bf`) runs the per-hit body on it and goes on
+//! after it, so the per-hit body is called from one place. `x_hit_step` writes a flag-0 cell's next
+//! value before the candidate test: with the raw word L and s both in [0, 2^29), `s >= raw`
+//! (unsigned) is d >= 0, so the value is `s + window` (too far) or the word read; a candidate has d
+//! in [-k, 0), so its cell gets back the word it held before it goes to the per-hit body as above (a
+//! flag-1 cell goes there before any write). An unmasked cell's address comes
 //! from 64-bit offsets: `lo` is q_min - (s_len - 1) - bias of the unit for its lowest query offset
 //! q_min, below 2^31 (x_pair_par.rs `XCells::lowest_diagonal`), and s_len + bias is below 2^29
 //! (`fits`, `XScratch::table`), so as an i32 `lo` is that exact value, and q - s - lo in exact

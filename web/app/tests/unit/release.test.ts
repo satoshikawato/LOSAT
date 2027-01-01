@@ -30,8 +30,8 @@ function rewrite(dist: string, change: (release: Release) => object): void {
 }
 
 describe('the list of a release', () => {
-  it('has every file but the host configuration, the service worker and itself, sorted, with the digests of the final bytes', () => {
-    const dist = site({ 'assets/B-01234567.js': 'b', 'names/a b%.txt': 'n' });
+  it('has every file but the host configuration, the service worker, itself and those for crawlers, sorted, with the digests of the final bytes', () => {
+    const dist = site({ 'assets/B-01234567.js': 'b', 'names/a b%.txt': 'n', 'robots.txt': 'r', 'sitemap.xml': 's', 'llms.txt': 'l', 'card.png': 'c' });
     const release = writeRelease(dist, '1.2.3');
     expect(releaseOf(dist)).toEqual(release);
     expect(release).toMatchObject({ format: 1, version: '1.2.3' });

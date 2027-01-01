@@ -219,6 +219,9 @@ class DbSearchFixtureTests(unittest.TestCase):
                 # Its stderr, where NCBI writes one, is a warning of the arguments that names no copy.
                 err = db_fixtures.FROZEN / f"{r['row_id']}.err"
                 self.assertFalse(err.exists() and db_fixtures.COPY_PREFIX.encode() in err.read_bytes(), r["row_id"])
+            # A counted row's expectation is NCBI's run with `pident` (`ncbi-pident`), whose hash the row holds.
+            if db_fixtures.counted_row(r):
+                self.assertEqual(db_fixtures.counted_problems(r), [], r["row_id"])
             # An ncbi row takes all of its own run's bytes (`ncbi-first:` is a rejection row's).
             self.assertIsNone(db_fixtures.own_cut(r), r["row_id"])
             # A row that expects a near input's NCBI run (`ncbi-near:`) reads that row's files and has its columns.
@@ -1419,7 +1422,9 @@ class XincludeFixtureTests(unittest.TestCase):
                         self.assertEqual(xinclude.pssm_cell(files, row[key]), row["side_sha256"], row[key])
                     continue
                 if not xinclude.wants_files(row):
-                    self.assertEqual(row.get("side_sha256", ""), "", row[key])
+                    # A counted row's cell is the hash of its run with `pident` (`counted_problems`).
+                    if key != "row_id" or not db_fixtures.counted_row(row):
+                        self.assertEqual(row.get("side_sha256", ""), "", row[key])
                     continue
                 found += 1
                 row_id, outfmt = row[key], row["outfmt"]

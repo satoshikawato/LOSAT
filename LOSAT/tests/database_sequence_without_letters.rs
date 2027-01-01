@@ -10,9 +10,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::{letters, losat, test_file, LosatCommand, Run};
 
 /// NCBI windowmasker's standard output for both databases: the masks of `a1` (letters 20,000 to
 /// 21,999 of `tests/winmask/fasta/dm2L_60k.fa`).
@@ -20,19 +19,9 @@ const MASKS: &str = ">titled\n20 - 74\n79 - 93\n111 - 125\n192 - 206\n345 - 382\
 464 - 485\n536 - 562\n596 - 610\n643 - 657\n886 - 900\n1117 - 1132\n1211 - 1225\n1338 - 1351\n\
 1398 - 1412\n1486 - 1500\n1539 - 1562\n1821 - 1856\n1885 - 1913\n";
 
-fn manifest() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
-
 /// `losat <words>` in `dir` without LOSAT, NCBI or BLAST variables, with `BLASTDB` = `blastdb`.
-fn losat(dir: &Path, blastdb: Option<&Path>, words: &[&str]) -> Output {
-    let mut command = Command::new(BIN);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
+fn run_in(dir: &Path, blastdb: Option<&Path>, words: &[&str]) -> Run {
+    let mut command = losat();
     if let Some(blastdb) = blastdb {
         command.env("BLASTDB", blastdb);
     }
@@ -40,8 +29,7 @@ fn losat(dir: &Path, blastdb: Option<&Path>, words: &[&str]) -> Output {
         .env("NCBI_CONFIG_PATH", dir)
         .current_dir(dir)
         .args(words)
-        .output()
-        .unwrap()
+        .run()
 }
 
 /// A directory with the database `z` (`lcl|e1` of 4 letters, taxid 9606, patched to 0 letters;
@@ -51,12 +39,7 @@ fn database(tag: &str, a1_taxid: u32) -> PathBuf {
         .join(format!("without-letters-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let dm: String = fs::read_to_string(manifest().join("tests/winmask/fasta/dm2L_60k.fa"))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect();
+    let dm = letters(&test_file("winmask/fasta/dm2L_60k.fa"));
     let a1 = &dm[20000..22000];
     let mut fasta = String::from(">lcl|e1\nACGT\n>lcl|a1 titled\n");
     for line in a1.as_bytes().chunks(60) {
@@ -70,7 +53,7 @@ fn database(tag: &str, a1_taxid: u32) -> PathBuf {
     )
     .unwrap();
     fs::write(dir.join("ids.txt"), "titled\n").unwrap();
-    let made = losat(
+    let made = run_in(
         &dir,
         None,
         &[
@@ -86,7 +69,7 @@ fn database(tag: &str, a1_taxid: u32) -> PathBuf {
             "z",
         ],
     );
-    assert!(made.status.success(), "{made:?}");
+    assert_eq!(made.code, Some(0), "{made:?}");
     // The `.nin` ends with the header, sequence and ambiguity offsets of the 2 sequences (3 big
     // endian words each): the first sequence starts one byte later, at its last byte, whose
     // remainder is 0, so it has 0 letters.
@@ -101,12 +84,12 @@ fn database(tag: &str, a1_taxid: u32) -> PathBuf {
 }
 
 fn taxdb(variant: &str) -> PathBuf {
-    manifest().join("tests/seqdb/taxdb").join(variant)
+    test_file("seqdb/taxdb").join(variant)
 }
 
-fn windowmasker(dir: &Path, taxdb: &Path) -> Output {
-    let ustat = manifest().join("tests/winmask/counts/dm2L_u9.binary");
-    losat(
+fn windowmasker(dir: &Path, taxdb: &Path) -> Run {
+    let ustat = test_file("winmask/counts/dm2L_u9.binary");
+    run_in(
         dir,
         Some(taxdb),
         &[
@@ -128,21 +111,13 @@ fn windowmasker_skips_a_database_sequence_without_letters_before_its_lookup() {
     let dir = database("wm-empty-btd", 0);
     let run = windowmasker(&dir, &taxdb("btd_empty"));
     assert_eq!(
-        (
-            String::from_utf8_lossy(&run.stdout).as_ref(),
-            String::from_utf8_lossy(&run.stderr).as_ref(),
-            run.status.code()
-        ),
+        (run.text().as_str(), run.stderr.as_str(), run.code),
         (MASKS, "", Some(0))
     );
     let dir = database("wm-bad-magic", 9606);
     let run = windowmasker(&dir, &taxdb("bad_magic"));
     assert_eq!(
-        (
-            String::from_utf8_lossy(&run.stdout).as_ref(),
-            String::from_utf8_lossy(&run.stderr).as_ref(),
-            run.status.code()
-        ),
+        (run.text().as_str(), run.stderr.as_str(), run.code),
         (
             MASKS,
             "Error: Error: Tax database file has wrong magic number.\n",
@@ -166,10 +141,10 @@ fn makembindex_refuses_a_database_sequence_without_letters() {
         expected.to_string()
     };
     for idmap in ["false", "true"] {
-        let run = losat(&dir, None, &["makembindex", "-input", "z", "-idmap", idmap]);
-        let err = String::from_utf8_lossy(&run.stderr).replace(&*dir.to_string_lossy(), "@D@");
+        let run = run_in(&dir, None, &["makembindex", "-input", "z", "-idmap", idmap]);
+        let err = run.stderr.replace(&*dir.to_string_lossy(), "@D@");
         assert_eq!(
-            (err.as_str(), run.status.code(), run.stdout.len()),
+            (err.as_str(), run.code, run.stdout.len()),
             (expected.as_str(), Some(1), 0),
             "-idmap {idmap}"
         );

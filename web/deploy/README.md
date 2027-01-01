@@ -19,6 +19,10 @@ tests these scripts and checks.
 `site.ts` holds the Worker's name, the domain and the Google Analytics ID
 ([docs/web/analytics.md](../../docs/web/analytics.md)); `cloudflare.config.ts` is the host's configuration.
 
+Search engines, AI assistants and link previews read the head and the `<noscript>` text of `web/app/index.html`, and
+`robots.txt`, `sitemap.xml`, `llms.txt` and `card.png` of `web/app/public`. `node scripts/card.mjs` in `web/app` draws
+`card.png` from a build with the engine.
+
 `package.json` replaces the `ws` that `cf` brings (its `miniflare` asks for exactly 8.23.1) with 8.23.4 or later, which
 has the fixes for GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525. The site
 does not contain `ws`. Remove the override once `cf` brings a fixed version itself.

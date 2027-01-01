@@ -20,13 +20,10 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
 
-mod run_local_support;
-
-use std::path::Path;
-use std::process::Command;
-
 use losat::api::Program;
-use run_local_support::{read_records, temp_path, Files, TempFasta};
+
+use crate::support::run_local::{read_records, Files, TempFasta};
+use crate::support::{fasta, losat, scratch, LosatCommand};
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";
@@ -48,8 +45,7 @@ struct Inputs {
 impl Inputs {
     fn new() -> Self {
         // BDT63507.1 of the fixtures, 449 letters.
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/PajaWSV.faa");
-        let base = read_records(&fixture)
+        let base = read_records(&fasta("PajaWSV.faa"))
             .into_iter()
             .find(|record| record.title.starts_with(b"BDT63507.1"))
             .expect("BDT63507.1 in PajaWSV.faa")
@@ -119,34 +115,20 @@ fn options(threads: usize) -> Vec<String> {
 
 /// The CLI run of `outfmt` with the variables `vars`: its output file.
 fn cli(inputs: &Inputs, outfmt: &str, threads: usize, vars: &[(&str, &str)]) -> Vec<u8> {
-    let out = temp_path(&format!("rowwin_cli_{}_{threads}.out", outfmt.len()));
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            command.env_remove(name);
-        }
-    }
-    command.envs(vars.iter().copied());
-    let output = command
+    let dir = scratch("rowwin-cli");
+    let out = dir.join("cli.out");
+    losat()
+        .vars(vars)
         .arg("blastp")
-        .arg("-query")
-        .arg(&inputs.query.0)
-        .arg("-subject")
-        .arg(&inputs.subject.0)
+        .query(&inputs.query.0)
+        .subject(&inputs.subject.0)
         .args(options(threads))
         .arg("-outfmt")
         .arg(outfmt)
         .arg("-out")
         .arg(&out)
-        .output()
-        .expect("run LOSAT CLI");
-    assert!(output.status.success(), "CLI failed: {output:?}");
-    let bytes = std::fs::read(&out).expect("CLI output");
-    let _ = std::fs::remove_file(&out);
-    bytes
+        .ok();
+    std::fs::read(&out).expect("CLI output")
 }
 
 #[test]

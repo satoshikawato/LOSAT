@@ -31,11 +31,14 @@ if TYPE_CHECKING:
         BlastxOptions,
         PsiblastOptions,
         RpsblastOptions,
+        RpstblastnOptions,
         TblastnOptions,
         TblastxOptions,
     )
 
-PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "rpsblast")
+PROGRAMS = (
+    "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "rpsblast", "rpstblastn",
+)
 """The search programs, by their command-line names."""
 
 
@@ -372,11 +375,12 @@ class SubjectHits:
     them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
     `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. The tables
-    of psiblast and rpsblast have no such columns, and their reports sort nothing (`sorthits` and
-    `sorthsps` change no order): of two HSPs of one bit score the row shows the first in the hit
-    list's order, and a subject of each psiblast round has the values of that round's HSPs.
-    `percent_identity` is of the Seq-align's identities, which in rpsblast leave out the masked
-    letters of the query that `Hsp.num_ident` counts. The PHI-BLAST round of a
+    of psiblast, rpsblast and rpstblastn have no such columns, and their reports sort nothing
+    (`sorthits` and `sorthsps` change no order): of two HSPs of one bit score the row shows the
+    first in the hit list's order, and a subject of each psiblast round has the values of that
+    round's HSPs.
+    `percent_identity` is of the Seq-align's identities, which in rpsblast and rpstblastn leave out
+    the masked letters of the query that `Hsp.num_ident` counts. The PHI-BLAST round of a
     `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
     its occurrence's table (`Hsp.occurrence`), also where `outfmt` 0 writes `No hits found` and no
     table because the query's first occurrence has no hits. In that round `percent_identity` is 0:
@@ -502,8 +506,8 @@ class Outcome:
     that the search replaced by `X`). Two cases of a completed search have neither statistics nor a
     message: a translated query without a valid frame (all `N`, shorter than 3 letters, or masked
     whole) in a query batch that has a query to search, and a query that ends two letters or more
-    before its `query_loc` interval starts. rpsblast against a profile
-    database of several volumes (such as CDD) has no message of any query, as NCBI's writes none
+    before its `query_loc` interval starts. rpsblast and rpstblastn against a profile
+    database of several volumes (such as CDD) have no message of any query, as NCBI's write none
     there."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
@@ -737,6 +741,10 @@ class Search:
     @overload
     def __init__(
         self, program: Literal["rpsblast"], /, **options: Unpack[RpsblastOptions]
+    ) -> None: ...
+    @overload
+    def __init__(
+        self, program: Literal["rpstblastn"], /, **options: Unpack[RpstblastnOptions]
     ) -> None: ...
 
     def __init__(self, program: str, /, **options: object) -> None:

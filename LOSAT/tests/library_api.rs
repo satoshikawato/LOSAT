@@ -748,7 +748,7 @@ fn subject_programs() -> impl Iterator<Item = Program> {
     Program::ALL
         .iter()
         .copied()
-        .filter(|&program| program != Program::Rpsblast)
+        .filter(|program| !matches!(program, Program::Rpsblast | Program::Rpstblastn))
 }
 
 /// `<Statistics_NAME>value` of an `Iteration` of outfmt 5.

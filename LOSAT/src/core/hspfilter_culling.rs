@@ -23,6 +23,9 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+use crate::utils::x_mapped::x_free_exact;
+use crate::utils::x_order::x_sort_stable_by_order;
+
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_culling.c:52-60
 /// `hsp` is the index of the payload in the forest's arena; `next` is the order of the
 /// node's list (`CTreeNode::hsplist`). `score` and `subject_offset` are those of
@@ -206,7 +209,7 @@ impl<H> CullingForest<H> {
             });
             let mut ripped = Vec::new();
             self.rip_hsp_off_ctree(Some(root), &mut ripped);
-            for entry in ripped {
+            for entry in ripped.drain(..) {
                 let LinkedHsp { hsp, sid, .. } = self.entries[entry];
                 let hsp = self.hsps[hsp].take().expect("an HSP is ripped once");
                 match group.position.get(&sid) {
@@ -218,9 +221,14 @@ impl<H> CullingForest<H> {
                 }
             }
             for (_, list) in &mut group.lists {
-                list.sort_by(&mut cmp);
+                x_sort_stable_by_order(list, &mut cmp);
             }
+            x_free_exact(&mut ripped);
         }
+        // No NCBI counterpart: the arenas, grown by `push`, freed without raising glibc's threshold.
+        x_free_exact(&mut self.hsps);
+        x_free_exact(&mut self.entries);
+        x_free_exact(&mut self.nodes);
         groups
             .into_iter()
             .map(|(query, group)| (query, group.lists))

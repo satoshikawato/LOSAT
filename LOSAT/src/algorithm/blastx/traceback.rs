@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     algorithm::{
-        blastn::interval_tree::{IndexMethod, TreeHsp, X_MAX_CELLS},
+        blastn::interval_tree::{TreeHsp, X_MAX_CELLS},
         blastp::gapalign::{
             adjust_subject_range, blast_gapped_alignment_with_traceback_with_scratch,
         },
@@ -26,8 +26,6 @@ fn tree_hsp(h: &PreliminaryHsp, batch: &PreparedQueryBatch) -> TreeHsp {
         subject_offset: h.s_start,
         subject_end: h.s_end,
         score: h.score,
-        query_frame: h.frame as i32,
-        query_length: batch.contexts[h.context].length as i32,
         query_context_offset: batch.contexts[strand_context].offset as i32,
         subject_frame_sign: 0,
     }
@@ -114,11 +112,7 @@ pub(crate) fn ordinary_traceback_observed(
         h.s_start = aligned.subject_start + i32::try_from(shift)?;
         h.s_end = aligned.subject_stop + i32::try_from(shift)?;
         let node = tree_hsp(&h, batch);
-        tree.add_hsp(
-            node,
-            node.query_context_offset,
-            IndexMethod::QueryAndSubject,
-        );
+        tree.add_hsp(node, node.query_context_offset);
         output.push(RedoneHsp {
             hsp: h,
             edit_script: aligned.edit_script,
@@ -164,11 +158,7 @@ pub(crate) fn ordinary_traceback_observed(
         if contained {
             continue;
         }
-        tree.add_hsp(
-            node,
-            node.query_context_offset,
-            IndexMethod::QueryAndSubject,
-        );
+        tree.add_hsp(node, node.query_context_offset);
         retained.push(
             payloads
                 .get_mut(&key(&h))

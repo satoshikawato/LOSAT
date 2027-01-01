@@ -11,30 +11,16 @@ fn whole(letters: &[u8]) -> QueryRecord<'_> {
 
 fn hsp(frame: i32, q: (usize, usize), s: (usize, usize), ops: Option<Vec<GapEditOp>>) -> BlastnHsp {
     BlastnHsp {
-        identity: 0.0,
-        length: 0,
-        mismatch: 0,
-        gapopen: 0,
-        q_start: 0,
-        q_end: 0,
-        s_start: 0,
-        s_end: 0,
         e_value: 0.0,
-        bit_score: 0.0,
-        num_ident: 0,
         query_frame: frame,
         // The context's length, as the engine sets it: the tests' queries have 8 letters.
         query_length: 8,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score: 0,
         internal_q_offset_0: q.0 as i32,
         internal_q_end_0: q.1 as i32,
         internal_s_offset_0: s.0,
         internal_s_end_0: s.1,
-        internal_query_context_offset: 0,
         gap_info: ops,
-        num_positives: 0,
+        ..BlastnHsp::blank()
     }
 }
 

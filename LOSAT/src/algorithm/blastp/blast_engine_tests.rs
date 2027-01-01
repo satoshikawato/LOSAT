@@ -3856,7 +3856,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         };
         let shown_subjects = ShownSubjects::Records(&subjects);
         let engine_counts = report_prep::recounted_call_counts(
-            phi,
+            (phi, false),
             &mut hit_lists,
             (shown_queries, shown_subjects, ScoringMatrix::Blosum62),
             false,

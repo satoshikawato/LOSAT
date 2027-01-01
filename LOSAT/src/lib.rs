@@ -175,6 +175,10 @@ mod wasm_guard_cells {
         WasmSharedMemoryGuardCells([const { AtomicU32::new(0) }; 144]);
 }
 
+// The blank values of the hit and HSP structs that the unit tests build (`..Hit::blank()`). No NCBI
+// counterpart: test plumbing.
+#[cfg(test)]
+mod blank_tests;
 // What the damaged-input tests and the fuzz targets compare of a run of a reader. No NCBI
 // counterpart: test plumbing.
 #[cfg(any(test, losat_fuzz))]

@@ -19,12 +19,12 @@ pub(crate) fn load_index(name: &Path, trace: &mut Trace) {
         match loader.db_index_init(name.as_bytes(), old_style, 28) {
             Init::NotUsed(text) => trace.note(&text),
             Init::Refused(what) => trace.note(&what),
-            Init::Used(loaded) => match loaded.into_index() {
+            Init::Used(loaded) => match loaded.into_index(&database) {
                 Ok(index) => {
                     trace.opened += 1;
                     trace.note(&index);
                 }
-                Err(what) => trace.note(&what),
+                Err(why) => trace.note(&why),
             },
         }
     }

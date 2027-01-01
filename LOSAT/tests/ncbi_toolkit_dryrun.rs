@@ -8,7 +8,7 @@
 //! `run_makeblastdb`, `run_blastdbcmd`) in the same directory and environment write nothing, make
 //! no file but the `-logfile` file and read no input; a failure's message is the text that the
 //! command line writes to its standard error (the example ends every failure with exit status
-//! 1). rpsblast and rpstblastn are not in the library (`api::Program`).
+//! 1). rpstblastn is not in the library (`api::Program`).
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296 (cited at
 //! `cli::main_entry`) and 926-1001 (cited at `ncbi_environment::preparse`).
@@ -62,7 +62,7 @@ fn library_in(dir: &Path, words: &[&str], envs: &[(&str, &str)]) -> Output {
 
 /// Whether the library API runs `program` (the example's programs).
 fn in_library(program: &str) -> bool {
-    !matches!(program, "rpsblast" | "rpstblastn")
+    program != "rpstblastn"
 }
 
 /// `run_in` of `binary` (the command line, or the library's example).

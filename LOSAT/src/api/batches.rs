@@ -138,7 +138,7 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart<'_>) -> anyhow::Result<
             }
             None => QueryBatchSizes::of_subjects(args, inputs.lengths(Role::Subject))?,
         },
-        Commands::Blastp(_) => BatchSizes::Fixed(query_batch_size(10000)?),
+        Commands::Blastp(_) | Commands::Rpsblast(_) => BatchSizes::Fixed(query_batch_size(10000)?),
         Commands::Tblastn(_) => BatchSizes::Fixed(query_batch_size(20000)?),
         Commands::Tblastx(args) => crate::algorithm::tblastx::blast_engine::library_batch_sizes(
             args,
@@ -151,8 +151,7 @@ fn batch_sizes(inputs: Inputs<'_>, start: &mut CallStart<'_>) -> anyhow::Result<
         )?),
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:468-468
         Commands::Psiblast(_) => BatchSizes::Fixed(1),
-        Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
+        Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
@@ -281,7 +280,7 @@ pub struct Batches<'a> {
     log_end_due: bool,
     /// The call's application start, which the batches share.
     start: CallStart<'a>,
-    /// The `-logfile` target of the batches' run messages (tblastx's).
+    /// The `-logfile` target of the batches' run messages (tblastx's, rpsblast's).
     log: RunLog,
     /// What the start wrote, which comes with the first batch.
     start_messages: Vec<u8>,
@@ -300,12 +299,12 @@ pub struct Batches<'a> {
 
 /// Searches the queries one of NCBI's query batches at a time and returns the batches as an
 /// iterator; the search happens in the iterator's `next`. The batches are those of the command
-/// line (by default 10,000 letters for BLASTP, 20,000 for TBLASTN, 10,002 for BLASTX and TBLASTX,
-/// and for BLASTN a size that follows the extensions of the batch before), so the records of the
-/// batches, one after the other, are those of `run_collect` with a tabular format: the same HSPs,
-/// statistics, search messages and diagnostics, except that a later call does not see the queries
-/// of the calls before, so it refuses a `-subject` record found as one of them (`-parse_deflines`,
-/// line RG-XT item X7-6).
+/// line (by default 10,000 letters for BLASTP and RPSBLAST, 20,000 for TBLASTN, 10,002 for BLASTX
+/// and TBLASTX, and for BLASTN a size that follows the extensions of the batch before), so the
+/// records of the batches, one after the other, are those of `run_collect` with a tabular format:
+/// the same HSPs, statistics, search messages and diagnostics, except that a later call does not
+/// see the queries of the calls before, so it refuses a `-subject` record found as one of them
+/// (`-parse_deflines`, line RG-XT item X7-6).
 ///
 /// A caller reports progress between batches (`Batch::query_indices`), and stops the search by not
 /// asking for the next batch. A batch that fails gives its error (`Error::Search`) and ends the
@@ -605,6 +604,7 @@ fn program_name(search: &Search) -> &'static str {
         Program::Tblastn => "TBLASTN",
         Program::Tblastx => "TBLASTX",
         Program::Psiblast => "PSIBLAST",
+        Program::Rpsblast => "RPSBLAST",
     }
 }
 
@@ -694,8 +694,7 @@ impl Batches<'_> {
     /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
     /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
     /// writes nothing before it. With the `diagnostics` of the batches before, it is what
-    /// [`run`](super::run()) writes to its diagnostics before the same error, but for the error of
-    /// a taxonomy database's last entry, which can come with more batches ([`run_batches`]).
+    /// [`run`](super::run()) writes to its diagnostics before the same error.
     pub fn failed_diagnostics(&self) -> &[u8] {
         &self.failed_diagnostics
     }
@@ -867,9 +866,12 @@ impl Batches<'_> {
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
-            // rpsblast and rpstblastn are refused by `Program::parse`.
-            Commands::Rpsblast(_)
-            | Commands::Deltablast(_)
+            // Its database search asks no scope of the run's queries (`batch_count`).
+            Commands::Rpsblast(args) => {
+                args.first_query_ordinal = range.start;
+            }
+            // rpstblastn and deltablast are refused by `Program::parse`.
+            Commands::Deltablast(_)
             | Commands::Rpstblastn(_)
             | Commands::Makedb(_)
             | Commands::Rpsbproc(_) => {}
@@ -891,8 +893,8 @@ impl Batches<'_> {
             (writers, rows)
         });
         // The batch's messages are gathered, so that a later batch's repeat of the run's own
-        // messages is cut before they go where the run's messages go (`RunLog::route`: tblastx's
-        // `-logfile` file), on the way of a failure too.
+        // messages is cut before they go where the run's messages go (`RunLog::route`: the
+        // `-logfile` file of tblastx and rpsblast), on the way of a failure too.
         let result = {
             let mut on_hits = |hits| collected.push(hits);
             let mut sink = self.log.sink(&mut diagnostics, false);

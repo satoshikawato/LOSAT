@@ -308,12 +308,12 @@ fn table_of(word: usize, cells_of: &[(usize, usize)]) -> BlastAaLookupTable {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:48-131 (the function compared
 // against, as `s_blast_aa_scan_subject`). Every call of the scans of a compacted table, and of the
-// branch-free scan of the full one (subjects of one range), returns the reference's pairs and `s_range`, on made tables of words of 1 to 4 letters (words of one
-// letter take the general word loop, `x_candidates`): cells of 1 to 3, 4 to 8 and more hits, the
-// last cell of the table (the word of letters 31) with its hits in the cell or in the last run of
-// the overflow array; ranges of one word, a block and a word more or less, and several; arrays that
-// the longest chain fills, so that calls stop for room and resume. No entry past
-// `array_size + X_SCAN_BF_SLACK` is written.
+// branch-free scan of the full one (subjects of one range), returns the reference's pairs and
+// `s_range`, on made tables of words of 1 to 4 letters (words of one letter take the general word
+// loop, `x_candidates`): cells of 1 to 3, 4 to 8 and more hits, the last cell of the table (the
+// word of letters 31) with its hits in the cell or in the last run of the overflow array; ranges of
+// one word, a block and a word more or less, and several; arrays that the longest chain fills, so
+// that calls stop for room and resume. No entry past `array_size + X_SCAN_BF_SLACK` is written.
 #[test]
 fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
     let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);

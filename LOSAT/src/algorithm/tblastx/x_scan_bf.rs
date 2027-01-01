@@ -649,8 +649,8 @@ fn x_scan_one_range_compact<const COPY: bool>(
 ///
 /// Two steps, without a branch on whether a cell's hits are its own entries or a run of the
 /// overflow array (a run of more than `X_RUN_FIXED` hits takes a loop over its length), from the
-/// block's first cell with a run on; the cells before it are written one after the other, so a table
-/// whose candidates nearly all hold their hits pays for no second step. The first step writes
+/// block's first cell with a run on; the cells before it are written one after the other, so a
+/// table whose candidates nearly all hold their hits pays for no second step. The first step writes
 /// the four integers of every candidate's cell as four pairs, its entries and then its count, and
 /// lists where the pairs of a cell of more than `AA_HITS_PER_CELL` hits start. For a cell with its
 /// own entries these are its pairs (the next cell's overwrite the rest). A longer cell has four
@@ -734,8 +734,8 @@ pub(super) unsafe fn x_copy_block(
             let cursor = BackboneCell::x_cursor_from((*d).q_off, (*d.add(1)).q_off);
             debug_assert!(numhits > AA_HITS_PER_CELL && cursor + numhits <= overflow.len());
             let src = overflow.as_ptr().add(cursor);
-            // The first `X_RUN_FIXED` hits whatever their number, each four moved back to end at the
-            // last hit where it would pass it, then the rest.
+            // The first `X_RUN_FIXED` hits whatever their number, each four moved back to end at
+            // the last hit where it would pass it, then the rest.
             x_put4::<false>(d, src, s_off);
             let last = numhits - 4;
             let mut i = 4;

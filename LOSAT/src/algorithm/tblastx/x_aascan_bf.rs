@@ -182,8 +182,8 @@ pub(super) fn x_scan_one_range_bf_by<const COPY: bool, B: XScanBase>(
         if COPY {
             // SAFETY: the first `n` candidates were written above. The presence bit of each is set,
             // so the backbone has a cell of one hit or more at its index (as below), and a cell of
-            // more than `AA_HITS_PER_CELL` hits has its run inside the overflow array; the array has
-            // `X_SCAN_BF_SLACK` entries after `array_size` (asserted above).
+            // more than `AA_HITS_PER_CELL` hits has its run inside the overflow array; the array
+            // has `X_SCAN_BF_SLACK` entries after `array_size` (asserted above).
             let stop = unsafe {
                 x_copy_block(
                     &cand,

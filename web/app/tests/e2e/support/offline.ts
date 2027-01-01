@@ -2,7 +2,7 @@
 // page) read in the page: the footer's word on use without a network, the notice of a new version, the page's release and
 // the site's service workers in this browser.
 import { expect, type Page } from '@playwright/test';
-import { withStepTime } from './test';
+import { test, withStepTime } from './test';
 
 /**
  * Keeping a release: with the engine, 18.5 MB are downloaded, checked and stored. Its time follows the machine's load: each
@@ -32,6 +32,29 @@ export const workers = (page: Page, look = false) =>
     for (let left = 100; found.installing !== null && left > 0; left--) await new Promise((next) => setTimeout(next, 50));
     return { active: found.active !== null, waiting: found.waiting !== null };
   }, look);
+
+/**
+ * Opens the site with `open` after its tabs were closed, and waits until its new service worker has taken over. A browser may
+ * still hold a closed tab for a moment (a run in WebKit on macOS opened the site 0.4 s after the tab closed): a page opened
+ * then belongs to the old service worker, and the new one waits for that page too, however long. It is closed, and the site
+ * opened again a second later, at most twice; the test records that it was.
+ */
+export async function openTakenOver(open: () => Promise<Page>): Promise<Page> {
+  for (let left = 2; ; left--) {
+    const page = await open();
+    let now = await workers(page);
+    const waits = () => now.active && now.waiting;
+    for (const end = Date.now() + 5_000; waits() && Date.now() < end; now = await workers(page)) await new Promise((next) => setTimeout(next, 100));
+    if (!waits() || left === 0) {
+      expect(now).toEqual({ active: true, waiting: false });
+      return page;
+    }
+    test.info().annotations.push({ type: 'site opened again', description: 'the new service worker waited for a closed tab' });
+    console.warn('site opened again: the new service worker waited for a closed tab');
+    await page.close();
+    await new Promise((next) => setTimeout(next, 1_000));
+  }
+}
 
 /** Waits for the notice of a new version. */
 export async function offered(page: Page): Promise<void> {

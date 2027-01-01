@@ -198,10 +198,11 @@ describe.skipIf(!built)('the built package', () => {
       expect(asset.sha256).toBe(sha256(bytes));
       expect(asset.size).toBe(bytes.length);
       expect(asset.artifactSha256).toBe(record.artifacts[kind]!.sha256);
+      expect(WebAssembly.Module.customSections(new WebAssembly.Module(bytes), 'name')).toEqual([]);
     }
-    // The served threaded module is the guarded one; the serial module is the artifact itself.
-    expect(ENGINE_ASSETS.serial.sha256).toBe(ENGINE_ASSETS.serial.artifactSha256);
-    expect(ENGINE_ASSETS.threads.transform).toMatch(/^shared-memory guard/);
+    // Both served modules are the artifacts without their function names, the threaded one with the guard.
+    expect(ENGINE_ASSETS.serial.transform).toBe('function names left out');
+    expect(ENGINE_ASSETS.threads.transform).toMatch(/^shared-memory guard \(.*\); function names left out$/);
   });
 
   describe('loadReactor on the files it carries', () => {

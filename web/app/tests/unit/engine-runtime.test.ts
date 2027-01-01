@@ -1206,11 +1206,14 @@ describe.skipIf(reactors === undefined)('the built reactors', () => {
     };
     expect(threaded.memory.maximum).toBe(recorded.artifacts.threads.memory.maximum);
     expect([16_384, 65_535]).toContain(threaded.memory.maximum);
-    // The served threaded module is the artifact with the shared-memory guard.
-    expect(reactors!.threads.sha256).not.toBe(reactors!.threads.artifactSha256);
+    // The served modules are the artifacts without their function names, the threaded one with the shared-memory guard.
     const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
-    expect(sha256(`${reactors!.dir}/losat-web-serial.wasm`)).toBe(reactors!.serial.sha256);
-    expect(sha256(`${reactors!.dir}/losat-web-threads.wasm`)).toBe(reactors!.threads.artifactSha256);
+    for (const kind of ['serial', 'threads'] as const) {
+      expect(sha256(`${reactors!.dir}/losat-web-${kind}.wasm`)).toBe(reactors![kind].artifactSha256);
+      expect(reactors![kind].sha256).not.toBe(reactors![kind].artifactSha256);
+      expect(reactors![kind].transform).toMatch(/function names left out$/);
+      expect(WebAssembly.Module.customSections(new WebAssembly.Module(reactors![kind].bytes as BufferSource), 'name')).toEqual([]);
+    }
   });
 });
 

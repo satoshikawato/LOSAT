@@ -61,20 +61,7 @@ fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
     }
 }
 use crate::utils::matrix::ncbistdaa;
-
-// A small deterministic generator (xorshift64).
-pub(super) struct XorShift(pub(super) u64);
-
-impl XorShift {
-    pub(super) fn below(&mut self, n: usize) -> usize {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        (x % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 // NCBISTDAA letters inside the 15-letter compressed alphabet and outside it (NULLB, X, U, *, O).
 pub(super) const LETTERS: [u8; 23] = [
@@ -89,7 +76,7 @@ pub(super) const FEW_LETTERS: [u8; 4] = [ncbistdaa::A, ncbistdaa::L, ncbistdaa::
 // compressed alphabet, and every range of letters (all, none, one, any run).
 #[test]
 fn word_cells_of_a_range_of_last_letters_are_the_words_cells_there() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     let mut seen = [0usize; 3];
     for (word_size, matrix, thresholds) in [
         (5usize, ScoringMatrix::Blosum62, &[1100, 1930, 0][..]),
@@ -241,7 +228,7 @@ fn pair_tables_hold_every_matrix() {
 // with letters outside the compressed alphabet.
 #[test]
 fn paired_cells_are_the_loops_cells() {
-    let mut rng = XorShift(0xbb67_ae85_84ca_a73b);
+    let mut rng = Random::xorshift(0xbb67_ae85_84ca_a73b);
     let mut seen = [0usize; 2];
     for (word_size, thresholds) in [
         (
@@ -369,7 +356,7 @@ where
     (hits, count)
 }
 
-fn random_subject(rng: &mut XorShift, length: usize, outside_one_in: usize) -> Vec<u8> {
+fn random_subject(rng: &mut Random, length: usize, outside_one_in: usize) -> Vec<u8> {
     let mut subject: Vec<u8> = (0..length)
         .map(|_| {
             if outside_one_in != 0 && rng.below(outside_one_in) == 0 {
@@ -417,7 +404,7 @@ fn scan_order_in_place_is_the_emission_positions() {
 // permutation of 0..n; the reference's overflow cells number none for at most 5 offsets, else n / 4.
 #[test]
 fn emission_positions_are_the_reference_scan_order_for_one_to_forty_offsets() {
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut lookup = BlastCompressedAaLookupTable::new(5, 0.0).expect("compressed lookup");
     let mut subject = Vec::new();
     let mut expected_hits = Vec::new();
@@ -466,7 +453,7 @@ fn emission_positions_are_the_reference_scan_order_for_one_to_forty_offsets() {
 // followed by a sentinel). Each query has one lookup segment, or `masked` gaps (SEG-masked runs)
 // that cut it into several.
 pub(super) fn queries(
-    rng: &mut XorShift,
+    rng: &mut Random,
     lengths: &[usize],
     letters: &[u8],
     masked: usize,
@@ -488,7 +475,7 @@ pub(super) fn queries(
                 break;
             }
             let gap = from + 5 + rng.below((end - from - 20) as usize) as i32;
-            let gap_end = (gap + 1 + rng.below(12) as i32).min(end);
+            let gap_end = (gap + 1 + rng.below(12_i32)).min(end);
             if gap > from {
                 locations.push((from, gap - 1));
             }
@@ -510,7 +497,7 @@ pub(super) fn queries(
 // by cell in scan order, with the same PV array and header.
 #[test]
 fn flat_table_equals_reference_on_random_queries() {
-    let mut rng = XorShift(0xbb67_ae85_84ca_a73b);
+    let mut rng = Random::xorshift(0xbb67_ae85_84ca_a73b);
     let mut overflow_seen = false;
     for round in 0..10 {
         let (letters, threshold): (&[u8], i32) = match round % 5 {
@@ -552,7 +539,7 @@ fn flat_table_equals_reference_on_random_queries() {
 // (`try_build_compressed_lookup`), and `x_tbn_build_compressed_lookup_of` takes them.
 #[test]
 fn flat_tables_of_each_matrix_are_its_reference_tables() {
-    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let mut rng = Random::xorshift(0x3c6e_f372_fe94_f82b);
     let (mut built_seen, mut larger_shift_seen) = (0, false);
     for matrix in ScoringMatrix::ALL {
         if matrix == ScoringMatrix::Identity {
@@ -619,7 +606,7 @@ fn flat_tables_of_each_matrix_are_its_reference_tables() {
 // by slot; a query of 2^22 letters or more does not fit its packed appends.
 #[test]
 fn x_bucket_fill_is_the_count_and_fill_build() {
-    let mut rng = XorShift(0x5be0_cd19_137e_2179);
+    let mut rng = Random::xorshift(0x5be0_cd19_137e_2179);
     let (mut built, mut overflow_seen) = (0usize, false);
     for round in 0..24 {
         let (letters, threshold): (&[u8], i32) = match round % 5 {
@@ -701,7 +688,7 @@ fn x_bucket_fill_is_the_count_and_fill_build() {
 // and the reference's.
 #[test]
 fn the_bucket_fills_build_a_batchs_reference_table() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     for (length, threshold, letters, masked) in [
         (400usize, 1100, &LETTERS[..], 0usize),
         (900, 1600, &FEW_LETTERS[..], 2),
@@ -830,7 +817,7 @@ fn x_record_of<const BLOCK: usize>(
 // first emptied.
 #[test]
 fn the_record_read_by_runs_frees_each_block_but_the_first() {
-    let mut rng = XorShift(0x510e_527f_ade6_82d1);
+    let mut rng = Random::xorshift(0x510e_527f_ade6_82d1);
     let mut record = XRecord::<8>::new(0);
     let (mut made, mut offsets) = (Vec::new(), Vec::new());
     for _ in 0..300 {
@@ -1287,7 +1274,7 @@ fn the_record_fill_in_small_blocks_is_the_count_and_fill_build() {
             _ => panic!("the record fill builds this table"),
         }
     }
-    let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
+    let mut rng = Random::xorshift(0x9b05_688c_2b3e_6c1f);
     for (length, letters) in [(300usize, &LETTERS[..]), (200, &FEW_LETTERS[..])] {
         let (query, locations, _) = queries(&mut rng, &[length], letters, 0);
         let want = flat_table(x_try_build_flat_in_chunks(
@@ -1418,7 +1405,7 @@ fn the_serial_builders_stop_exactly_where_the_appends_pass_the_bound() {
             }
         }
     }
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let (query, locations, _) = queries(&mut rng, &[40, 25], &LETTERS, 1);
     check(Blosum62Compressed, &query, &locations, "BLOSUM62");
     let (query, locations, _) = queries(&mut rng, &[50], &FEW_LETTERS, 0);
@@ -1432,7 +1419,7 @@ fn the_serial_builders_stop_exactly_where_the_appends_pass_the_bound() {
 // (LOSAT_X_BPCLUTSCANBF).
 #[test]
 fn flat_scans_give_the_reference_scans_hits() {
-    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let mut rng = Random::xorshift(0x3c6e_f372_fe94_f82b);
     for (threshold, letters) in [
         (1100, &FEW_LETTERS[..]),
         (900, &[1u8, 11, 17][..]),
@@ -1575,7 +1562,7 @@ fn the_scan_divisions_are_exact_below_the_indexes_of_each_word_length() {
 // the tables and subjects it declines.
 #[test]
 fn the_pairs_scan_lists_word_length_six_and_declines_outside_its_range() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c909);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c909);
     let (query, locations, _) = queries(&mut rng, &[200usize, 150], &LETTERS[..], 1);
     let mut flat6 = flat_table(x_try_build_flat_compressed_lookup(
         6, 1100, &query, &locations,
@@ -1641,7 +1628,7 @@ fn the_pairs_scan_lists_word_length_six_and_declines_outside_its_range() {
     ignore = "builds a table of over 268 million appends (threshold 1100), the most a 32-bit target takes (`x_max_appends`: the record's doubling stays below isize::MAX bytes); there the product takes the TooLarge fallback, so this table is not built"
 )]
 fn pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let segments = |length: usize, pieces: usize| -> Vec<(i32, i32)> {
         let step = length / pieces;
         (0..pieces)
@@ -1742,7 +1729,7 @@ fn pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
     ignore = "builds a table of over 268 million appends (threshold 1100), the most a 32-bit target takes (`x_max_appends`: the record's doubling stays below isize::MAX bytes); there the product takes the TooLarge fallback, so this table is not built"
 )]
 fn blastx_tables_take_u16_offsets_up_to_their_letters() {
-    let mut rng = XorShift(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let query = random_subject(&mut rng, X_U16_LETTERS + 1, 0);
     let all = [(0, query.len() as i32 - 1)];
     assert!(matches!(
@@ -1796,7 +1783,7 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let mut longest = 0;
     for (round, (length, segments, repeat)) in [
         (4_400, vec![(3, 1_499), (1_501, 2_998), (3_001, 4_399)], 0),
@@ -1906,7 +1893,7 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
 // cells and at others; at `PV_ARRAY_BTS` the array is unchanged.
 #[test]
 fn the_pv_folded_to_a_larger_shift_is_the_pv_set_at_that_shift() {
-    let mut rng = XorShift(0xa54f_f53a_5f1d_36f1);
+    let mut rng = Random::xorshift(0xa54f_f53a_5f1d_36f1);
     for word in [6, 7] {
         let backbone_size = XHeader::new(word).expect("word size 6 or 7").backbone_size;
         let mut cells = vec![
@@ -1988,7 +1975,7 @@ fn the_record_fill_in_parts_at_word_sizes_six_and_seven_is_the_one_part_fill() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let query = random_subject(&mut rng, 1_600, 0);
     let segments = [(2, 699), (702, 1_299), (1_303, 1_599)];
     for (matrix, word, base) in [
@@ -2426,7 +2413,7 @@ fn the_record_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let mut rng = Random::xorshift(0x1f83_d9ab_fb41_bd6b);
     let query = random_subject(&mut rng, 1_600, 0);
     let segments = [(2, 699), (702, 1_299), (1_303, 1_599)];
     let blosum62 = check(
@@ -2538,7 +2525,7 @@ fn blastx_bucket_fill_at_word_sizes_six_and_seven_is_the_count_and_fill_build() 
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x5f1d_36f1_510e_527f);
+    let mut rng = Random::xorshift(0x5f1d_36f1_510e_527f);
     let query = random_subject(&mut rng, 2_000, 0);
     let segments = [(0, 899), (903, 1_999)];
     for (matrix, word, base) in [
@@ -2721,7 +2708,7 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
             );
         }
     }
-    let mut rng = XorShift(0x5be0_cd19_137e_2179);
+    let mut rng = Random::xorshift(0x5be0_cd19_137e_2179);
     let query = random_subject(&mut rng, 1_600, 0);
     let segments = [(0, 799), (803, 1_599)];
     check(
@@ -2859,7 +2846,7 @@ fn blastx_tables_built_in_parts_are_the_one_part_tables() {
             _ => x_bx_build_compressed_lookup_of(matrix, word, scaled, query, &segments, parts),
         }
     };
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let query = random_subject(&mut rng, 4_400, 0);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
@@ -2895,7 +2882,7 @@ fn blastx_tables_built_in_parts_are_the_one_part_tables() {
 // field. The pool is process-wide, so other tests' vectors may be among those taken.
 #[test]
 fn pooled_wide_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let build = |query: &[u8], pooled: bool| {
         let locations = [(0, query.len() as i32 - 1)];
         let fill = XRecordFill {
@@ -3004,7 +2991,7 @@ fn serial_cursor_prefix(runs: &mut [Vec<u32>], buckets: usize) -> (Vec<u32>, usi
 // range's first bucket after that range wrote it (not the copied column) would differ.
 #[test]
 fn the_cursor_prefix_by_bucket_ranges_is_the_serial_prefix() {
-    let mut rng = XorShift(0x5eed_f5f5_2026_1207);
+    let mut rng = Random::xorshift(0x5eed_f5f5_2026_1207);
     // (runs, buckets, ranges)
     let mut cases = vec![
         (1, 1, 1),
@@ -3106,7 +3093,7 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x2c1b_3c6d_5e8f_9a01);
+    let mut rng = Random::xorshift(0x2c1b_3c6d_5e8f_9a01);
     for (len, parts) in [(12, 4), (40, 8), (300, 4)] {
         let query = random_subject(&mut rng, len, 0);
         let segments = [(0, query.len() as i32 - 1)];
@@ -3153,7 +3140,7 @@ fn waved_record_fill_empties_record_pool_before_last_partition() {
 ))]
 #[test]
 fn bp_buckets_in_pool_reuses_segment_pool_across_blocks() {
-    let mut rng = XorShift(0x71a2_9c3d_4e5f_6071);
+    let mut rng = Random::xorshift(0x71a2_9c3d_4e5f_6071);
     let query = random_subject(&mut rng, 80, 0);
     let segments = [(0, query.len() as i32 - 1)];
     let Some(XFlatBuild::Table(want)) =
@@ -3371,7 +3358,7 @@ pub(super) fn x_refusing<R: Send>(
 ))]
 #[test]
 fn a_refused_allocation_ends_the_serial_and_bucket_builds_out_of_memory() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     let query = random_subject(&mut rng, 600, 0);
     let segments = [(0, 299), (303, 599)];
     let (mut refused_seen, mut built_seen) = (0usize, 0usize);
@@ -3541,7 +3528,7 @@ fn x_wide_offsets(built: XFlatBuild<u16>) -> XFlatBuild {
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn x_growth_query() -> (Vec<u8>, [(i32, i32); 2]) {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     (random_subject(&mut rng, 600, 0), [(0, 299), (303, 599)])
 }
 
@@ -3905,7 +3892,7 @@ fn blastx_bucket_fill_returning_group_units_makes_the_same_table() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let query = random_subject(&mut rng, 30_000, 0);
     let segments = vec![(0, 14_999), (15_003, 29_999)];
     let build = |parts: usize, unmapped: bool| {
@@ -3976,7 +3963,7 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
         .num_threads(4)
         .build()
         .expect("test pool");
-    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let query = random_subject(&mut rng, 1_200, 0);
     let segments = vec![(0, 599), (603, 1_199)];
     let build = |idle: usize| {

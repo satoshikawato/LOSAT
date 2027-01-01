@@ -18,6 +18,8 @@ const props = defineProps<{
   /** The fieldset's legend ("Query subrange"). */
   title: string;
   record: DatasetRecord;
+  /** Whether its input is being read again: another reader can find another length, so no region is refused by this one. */
+  reading: boolean;
   region: RegionText | undefined;
   unit: string;
 }>();
@@ -27,12 +29,13 @@ const startInput = ref<HTMLInputElement>();
 const fields = ref<HTMLElement>();
 const dragFrom = ref<number>();
 const testid = computed(() => `${props.role}-region`);
-const problem = computed(() => (props.region === undefined ? undefined : regionProblem(props.region, props.record.length)));
+const judged = computed(() => (props.reading ? undefined : props.region));
+const problem = computed(() => (judged.value === undefined ? undefined : regionProblem(judged.value, props.record.length)));
 /** A start after the stop: the swap, offered beside the problem (Owner, 2026-11-04). */
-const swapped = computed(() => (props.region === undefined ? undefined : swappedRegion(props.region, props.record.length)));
+const swapped = computed(() => (judged.value === undefined ? undefined : swappedRegion(judged.value, props.record.length)));
 const range = computed(() => (props.region === undefined ? undefined : regionRange(props.region, props.record.length)));
 /** The fields that the problem is about, marked as refused and pointing to it (WA2-AX-05). */
-const refused = computed(() => (props.region === undefined ? { start: false, stop: false } : regionProblemFields(props.region, props.record.length)));
+const refused = computed(() => (judged.value === undefined ? { start: false, stop: false } : regionProblemFields(judged.value, props.record.length)));
 const mark = (on: boolean) => refusedMark(on, `${testid.value}-problem`);
 const selection = computed(() => {
   const value = range.value;

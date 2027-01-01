@@ -6,7 +6,9 @@
 //! the `run_local` harness (`run_local`) are the older shared modules under one name;
 //! `manifest` holds the rows of `tests/db_search_manifest/`, `nucl` the nucleotide inputs that
 //! several files search, `dbcmd` the runs of `blastdbcmd`, `dbfiles` the tables and the files of the
-//! database tools, `unreadable` directories that a run cannot read, `rps` the profile databases.
+//! database tools, `unreadable` directories that a run cannot read, `rps` the profile databases,
+//! `reports` the comparison of whole runs with frozen ones, `formats` the runs of the output format
+//! files and the bodies of the tests that the programs repeat.
 #![allow(
     dead_code,
     unused_imports,
@@ -20,10 +22,12 @@ use std::process::{Command, Output, Stdio};
 
 pub mod dbcmd;
 pub mod dbfiles;
+pub mod formats;
 pub mod manifest;
 pub mod nucl;
 #[path = "../reach_support/mod.rs"]
 pub mod reach;
+pub mod reports;
 pub mod rps;
 #[path = "../run_local_support/mod.rs"]
 pub mod run_local;
@@ -104,9 +108,23 @@ pub fn losat_in(dir: &Path, args: &[&str]) -> Run {
         .run()
 }
 
+/// `losat args...` in `dir` with a new empty directory (`<label>...`) as its home: the command, and
+/// the home, which has to live until the run has ended.
+pub fn losat_with_home<S: AsRef<OsStr>>(
+    label: &str,
+    dir: &Path,
+    args: &[S],
+) -> (Command, TempPath) {
+    let home = unique_dir(label);
+    let mut command = losat();
+    temp::empty_home(&mut command, &home);
+    command.current_dir(dir).args(args);
+    (command, home)
+}
+
 /// `program` in `dir` in the environment of NCBI's probes (`env -i PATH HOME`), with nothing on
 /// standard input.
-pub fn bare(program: &str, dir: &Path) -> Command {
+pub fn bare(program: impl AsRef<OsStr>, dir: &Path) -> Command {
     let mut command = Command::new(program);
     command.env_clear().env("PATH", "/usr/bin:/bin");
     temp::empty_home(&mut command, "/nonexistent");
@@ -576,6 +594,11 @@ pub fn test_file(name: &str) -> PathBuf {
 /// `LOSAT/tests/fasta/<name>`.
 pub fn fasta(name: &str) -> PathBuf {
     test_file("fasta").join(name)
+}
+
+/// `LOSAT/tests/db_search/<name>` as an argument of a command line kept as text.
+pub fn db_search(name: &str) -> String {
+    argument(&test_file("db_search").join(name))
 }
 
 /// `LOSAT/tests/fixtures/<name>`.

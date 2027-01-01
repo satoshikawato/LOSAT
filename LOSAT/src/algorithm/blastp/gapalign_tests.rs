@@ -5,6 +5,7 @@ use crate::core::composition_adjustment::adjust_scores::{
 use crate::core::composition_adjustment::redo_alignment::redo_calc_lambda;
 use crate::core::composition_adjustment::redo_alignment::BlastCompoAdjustMode;
 use crate::utils::matrix::{aa_char_to_ncbistdaa, ncbistdaa};
+use crate::utils::random_tests::Random;
 use crate::utils::seg::{SegMasker, SegParams};
 use std::fs;
 
@@ -723,13 +724,8 @@ fn test_traceback_contiguous_rows_reused_scratch_matches_fresh() {
 #[test]
 fn x_standard_tables_give_the_scalar_port_for_every_matrix() {
     use crate::utils::xdrop_simd::{xdrop_align, ColSeq, RowSeq};
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let mut below = move |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut below = move |n: u64| random.below(n);
     let mut scratch = GapAlignScratch::new();
     for matrix in ScoringMatrix::ALL {
         assert!(x_standard_tables(matrix).is_some(), "{matrix:?}");
@@ -891,13 +887,8 @@ fn x_standard_tables_give_the_scalar_port_for_every_matrix() {
 fn x_drops_past_the_32_bit_lanes_run_ncbis_scalar_code() {
     use crate::utils::xdrop_simd::{xdrop_align, ColSeq, RowSeq};
     let (gap_open, gap_extend, x_drop) = (1 << 28, 1 << 20, (1 << 30) + (1 << 28));
-    let mut state = 0x2F6B_4A1D_9C3E_8B57u64;
-    let mut below = move |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
+    let mut random = Random::xorshift(0x2F6B_4A1D_9C3E_8B57);
+    let mut below = move |n: u64| random.below(n);
     let score_matrix = BlastpScoreMatrix::Blosum62;
     for case in 0..3 {
         let len1 = 150;

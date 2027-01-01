@@ -1,24 +1,11 @@
 use super::*;
 use crate::utils::matrix::ncbistdaa;
-
-// A small deterministic generator (xorshift64) for the tests of the query batches' tables.
-struct XorShift(u64);
-
-impl XorShift {
-    fn below(&mut self, n: usize) -> usize {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        (x % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 // Queries of `lengths` letters drawn from `letters`, concatenated as BLASTP's lookup query
 // (each query followed by a sentinel), with one lookup segment per query.
 fn concatenated_queries(
-    rng: &mut XorShift,
+    rng: &mut Random,
     lengths: &[usize],
     letters: &[u8],
 ) -> (Vec<u8>, Vec<(i32, i32)>) {
@@ -80,7 +67,7 @@ const LOW_THRESHOLD: i32 = 1100;
 // cells than a bank is `a_threshold_past_int4_takes_every_word`).
 #[test]
 fn compressed_all_batches_table_is_the_words_in_order() {
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let (query, locations) =
         concatenated_queries(&mut rng, &[300, 250, 400, 150, 350, 300], &FEW_LETTERS);
     let mut expected = unfinalized_table(LOW_THRESHOLD, &query, &locations);
@@ -126,7 +113,7 @@ fn compressed_score_matrix_of_each_search_matrix() {
             }
         }
     }
-    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let (query, locations) = concatenated_queries(&mut rng, &[300, 250], &FEW_LETTERS);
     let want = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations)
         .map(Result::unwrap)
@@ -165,7 +152,7 @@ fn compressed_score_matrix_of_each_search_matrix() {
 // per backbone cell of n offsets, and the table of all queries is the words in order.
 #[test]
 fn compressed_overflow_cells_follow_the_offsets_of_each_backbone_cell() {
-    let mut rng = XorShift(0x1234_5678_9abc_def1);
+    let mut rng = Random::xorshift(0x1234_5678_9abc_def1);
     for round in 0..12 {
         let letters: &[u8] = if round % 3 == 2 {
             &[
@@ -220,7 +207,7 @@ fn compressed_word_count_is_the_words_of_each_offset() {
 }
 
 fn compressed_word_count_is_the_words_of_each_offset_of(search_matrix: ScoringMatrix) {
-    let mut rng = XorShift(0x0bad_cafe_1234_5678);
+    let mut rng = Random::xorshift(0x0bad_cafe_1234_5678);
     let standard = (*b"ACDEFGHIKLMNPQRSTVWY").map(aa_char_to_ncbistdaa);
     let mut letters: Vec<u8> = (1..BLASTAA_SIZE as u8).collect();
     for _ in 0..3 {
@@ -318,7 +305,7 @@ fn compressed_word_count_ranks_each_set_of_letters_once() {
 // offsets that the table of all queries takes, however many they are.
 #[test]
 fn compressed_batch_words_count_every_word() {
-    let mut rng = XorShift(0x5851_f42d_4c95_7f2d);
+    let mut rng = Random::xorshift(0x5851_f42d_4c95_7f2d);
     let (query, locations) = concatenated_queries(&mut rng, &[120, 300, 80, 200], &FEW_LETTERS);
     let queries: Vec<&[u8]> = locations
         .iter()
@@ -357,7 +344,7 @@ fn compressed_batch_words_count_every_word() {
 // that takes its longest cell, wherever it stops and resumes.
 #[test]
 fn compressed_block_table_scans_the_whole_tables_hits_per_subject_offset() {
-    let mut rng = XorShift(0x6a09_e667_f3bc_c908);
+    let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     let (query, locations) = concatenated_queries(&mut rng, &[150, 90, 200, 60, 120], &FEW_LETTERS);
     let mut whole = unfinalized_table(LOW_THRESHOLD, &query, &locations);
     whole.finalize();

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn names_round_trip_and_the_tools_are_named() {
-    for program in Program::ALL {
+    for &program in Program::ALL {
         assert_eq!(Program::parse(program.name()), Ok(program));
         assert_eq!(program.to_string(), program.name());
         assert_eq!(program.name().parse::<Program>(), Ok(program));
@@ -27,16 +27,13 @@ fn names_round_trip_and_the_tools_are_named() {
             ))
         );
     }
-    // rpsblast and rpstblastn run on the command line only (line PS, PS11a, PS12a).
-    for program in ["rpsblast", "rpstblastn"] {
-        let error = Program::parse(program).unwrap_err();
-        assert!(
-            error.to_string().contains(&format!(
-                "{program} is not available through the library API"
-            )),
-            "{error}"
-        );
-    }
+    // deltablast runs on the command line only (line PS, PS13a).
+    assert_eq!(
+        Program::parse("deltablast"),
+        Err(Error::Argv(
+            "deltablast is not available through the library API".into()
+        ))
+    );
     assert_eq!(
         Program::parse("nosuch"),
         Err(Error::Argv("unknown program 'nosuch'".into()))

@@ -1,0 +1,15 @@
+
+Query_1 e1: The combination 13 for gap opening cost and 1 for gap extension is not supported in PHI-BLAST with matrix BLOSUM62
+ Sequence contains no data 
+
+Query_2 o: The combination 13 for gap opening cost and 1 for gap extension is not supported in PHI-BLAST with matrix BLOSUM62
+ One or more O characters replaced by X for alignment score calculations at positions 60 
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: e1
+# Database: tests/db_search/taxfilter/tfp
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: o
+# Database: tests/db_search/taxfilter/tfp
+# BLAST processed 0 queries

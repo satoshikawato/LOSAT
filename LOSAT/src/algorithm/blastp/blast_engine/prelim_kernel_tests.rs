@@ -9,12 +9,8 @@ fn hsp(query: (i32, i32), score: i32) -> BlastpPreliminaryHsp {
         gapped_query_start: query.0,
         gapped_subject_start: query.0,
         raw_score: score,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 100,
-        q_idx: 0,
-        s_idx: 0,
+        ..BlastpPreliminaryHsp::blank()
     }
 }
 

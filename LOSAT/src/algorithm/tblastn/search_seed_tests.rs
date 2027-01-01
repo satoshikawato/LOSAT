@@ -3,6 +3,7 @@ use crate::algorithm::blastp::encoding::ncbistdaa_to_ascii;
 use crate::algorithm::common::translated_chunks::unmasked_translated_chunks;
 use crate::algorithm::tblastn::search_gapped::{preliminary_stages, scan_profile};
 use crate::sequence::packed_subject::SubjectNt;
+use crate::utils::random_tests::Random;
 use anyhow::bail;
 use std::collections::HashMap;
 use std::fs;
@@ -1074,15 +1075,7 @@ fn unmasked_long_translated_chunks_match_ncbi_wordfinder_calls() {
 // No NCBI counterpart: test helper (pseudo-random nucleotide subject); it does not change any
 // value NCBI computes.
 fn x_test_subject(length: usize) -> Vec<u8> {
-    let mut state = 0x2545_F491_4F6C_DD1Du64;
-    (0..length)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            b"ACGT"[(state % 4) as usize]
-        })
-        .collect()
+    Random::xorshift(0x2545_F491_4F6C_DD1D).picks(b"ACGT", length)
 }
 
 // No NCBI counterpart: test of the plan cache (one plan, charged once, when batches race); it
@@ -1482,18 +1475,6 @@ fn x_plans_the_side_does_not_keep_are_made_per_use_as_without_a_side() {
     }
 }
 
-// A small deterministic generator (xorshift64) for the compressed scan tests.
-struct XRng(u64);
-
-impl XRng {
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % n as u64) as usize
-    }
-}
-
 /// The hits of cell `index` of a compressed table, in NCBI's scan order.
 fn x_cell_hits(table: &XCompressedLookup, index: usize) -> Vec<i32> {
     match table {
@@ -1567,7 +1548,7 @@ fn x_compressed_unit_pairs(plan: &XScanPlan) -> (Vec<(u32, u32)>, Vec<(u32, u32)
     (scanned, expected)
 }
 
-fn x_random_protein(rng: &mut XRng, length: usize) -> Vec<u8> {
+fn x_random_protein(rng: &mut Random, length: usize) -> Vec<u8> {
     const LETTERS: &[u8] = b"ACDEFGHIKLMNPQRSTVWYACDEFGHIKLMNPQRSTVWYXBZU*";
     (0..length)
         .map(|_| LETTERS[rng.below(LETTERS.len())])
@@ -1586,7 +1567,7 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
     use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
         x_assert_same_compressed_table, x_try_build_flat_compressed_lookup, XFlatBuild,
     };
-    let mut rng = XRng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let queries: Vec<Vec<u8>> = (0..3)
         .map(|i| x_random_protein(&mut rng, 40 + 23 * i))
         .collect();

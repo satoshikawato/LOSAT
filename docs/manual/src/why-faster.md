@@ -61,7 +61,7 @@ Protein word scanning matters most in `blastp` and `tblastn`. In `blastp`, BLAST
 
 Nearly all hits fail that test, about 95% in one `blastp` job. They fail for one of two reasons: the earlier hit is too far away, or the two hits overlap. The reason changes from hit to hit, so the processor often guesses the next step wrong. A wrong guess costs more than the test itself.
 
-LOSAT uses no buffer. It tests the hits where they already stand, in the lookup table that lists the query positions of each word. The test is written so that the processor has nothing to guess for each hit. With AVX2, LOSAT tests eight hits at once. Without AVX2 it uses 128-bit batches, and on ARM it tests one hit at a time.
+LOSAT uses no buffer. It tests the hits where they already stand, in the lookup table that lists the query positions of each word. The test is written so that the processor has nothing to guess for each hit. With AVX2, LOSAT tests eight hits at once. Without AVX2 it uses 128-bit batches, and on ARM it tests one hit at a time. [In a browser](how-browser.md), it uses 128-bit batches on every processor, even one with AVX2.
 
 <img src="images/why-protein-word-hits.svg" alt="Word hits in the lookup table: BLAST+ copies them to a buffer and tests them one at a time, LOSAT tests eight at a time in the table" width="100%">
 

@@ -4,20 +4,7 @@ use crate::algorithm::tblastx::lookup::compressed::{
     build_blosum62_compressed_lookup, compressed_lookup_parameters,
     compute_encoded_compressed_index,
 };
-
-// A small deterministic generator (xorshift64).
-struct XorShift(u64);
-
-impl XorShift {
-    fn below(&mut self, n: usize) -> usize {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        (x % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 // NCBISTDAA letters inside the 15-letter compressed alphabet and outside it (NULLB, X, U, *, O).
 const LETTERS: [u8; 23] = [
@@ -130,7 +117,7 @@ fn stand_in(
     }
 }
 
-fn random_subject(rng: &mut XorShift, length: usize, outside_one_in: usize) -> Vec<u8> {
+fn random_subject(rng: &mut Random, length: usize, outside_one_in: usize) -> Vec<u8> {
     let mut subject: Vec<u8> = (0..length)
         .map(|_| {
             if outside_one_in != 0 && rng.below(outside_one_in) == 0 {
@@ -232,7 +219,7 @@ fn the_reciprocal_gives_the_exact_quotient_below_every_tables_size() {
 // NCBI's scan, with arrays that make the reference stop before many cells.
 #[test]
 fn cells_of_one_to_twenty_hits_come_in_ncbis_group_order() {
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut lookup = BlastCompressedAaLookupTable::new(5, 0.0).expect("compressed lookup");
     let mut subject = Vec::new();
     let mut expected = Vec::new();
@@ -285,7 +272,7 @@ fn cells_of_one_to_twenty_hits_come_in_ncbis_group_order() {
 // make hits of one subject offset share entries, so their order shows in the table.
 #[test]
 fn the_fused_loop_matches_the_reference_scan_and_two_hit_test() {
-    let mut rng = XorShift(0xbb67_ae85_84ca_a73b);
+    let mut rng = Random::xorshift(0xbb67_ae85_84ca_a73b);
     // Word size 5 only: the tables of 6 and 7 have 15^6 and 10^7 backbone cells.
     let word_size = 5usize;
     for (threshold, letters) in [

@@ -719,6 +719,8 @@ fn the_reports_identities_count_the_letters_as_read() {
     assert_eq!(counted.num_ident, 9);
     assert_eq!(counted.mismatch, 0);
     assert_eq!(counted.identity, 900.0 / 11.0);
+    // The engine's count, for the Seq-align.
+    assert_eq!(counted.clone().take_replaced_num_ident(), Some(5));
     // An Ins steps the query alone.
     let mut inserted = hsp(1, 1e-5, 1, 6);
     inserted.s_start = 1;
@@ -740,9 +742,12 @@ fn the_reports_identities_count_the_letters_as_read() {
         best_evalue: 1e-5,
     });
     formatter_identities(&mut hit_list, &query, profile_letters).unwrap();
-    let hsps = &hit_list.hsplist_array[0].hsps;
+    let hsps = &mut hit_list.hsplist_array[0].hsps;
     assert_eq!(hsps[0].num_ident, 5);
     assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (0, 0));
+    assert_eq!(hsps[0].take_replaced_num_ident(), Some(3));
+    assert_eq!(hsps[0].take_replaced_num_ident(), None);
+    assert_eq!(hsps[1].take_replaced_num_ident(), None);
 }
 
 #[test]
@@ -1803,6 +1808,8 @@ fn a_volume_of_another_scoring_than_the_runs_is_refused() {
 
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
     assert!(setup.check(volume, false).unwrap().is_ok());
+    // The set-up reads a file again where its times differ.
+    std::thread::sleep(std::time::Duration::from_millis(40));
     for header in ["BLOSUM45\n14\n2\n", "BLOSUM45\x0b14\x0b2\x0b"] {
         std::fs::write(&aux, format!("{header}{values}")).unwrap();
         assert!(refusal(&mut setup).contains("whose volumes differ in the matrix"));

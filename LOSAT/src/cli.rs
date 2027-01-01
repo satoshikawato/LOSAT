@@ -664,7 +664,7 @@ enum LibraryPart {
     /// A tool (`api::run_makeblastdb`, `api::run_rpsbproc`), which prints the versions to its
     /// output.
     Tool,
-    /// Nothing: rpsblast and rpstblastn.
+    /// Nothing (deltablast).
     Absent,
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The spec of an application whose formatter gets the custom delimiter (blastp's).
 fn blastp_spec(format: ReportFormat, choice: &FormatChoice) -> Option<TabularSpec> {
@@ -1365,17 +1366,16 @@ fn a_load_that_throws_writes_the_kept_row() {
 // ends the reads and gives NCBI's exception (exit status 2).
 #[test]
 fn the_default_row_of_a_throw_keeps_the_last_loaded_subject() {
-    let config = crate::report::outfmt6::OutputConfig::ncbi_compat();
     let saccver = |index: usize| ["AAA00001.1", "BBB00002.1"][index];
     let mut rows = TabularRows::default();
     assert!(rows.kept_id().is_none());
     rows.found(1);
     assert_eq!(rows.kept_id(), Some(1));
     let mut out = Vec::new();
-    rows.write_thrown_default(&mut out, b"q1", saccver, 1e-30, 55.4, &config)
+    rows.write_thrown_default(&mut out, b"q1", saccver, 1e-30, 55.4)
         .unwrap();
     rows.found(0);
-    rows.write_thrown_default(&mut out, b"q1", saccver, 0.5, 120.7, &config)
+    rows.write_thrown_default(&mut out, b"q1", saccver, 0.5, 120.7)
         .unwrap();
     assert_eq!(
         String::from_utf8(out).unwrap(),
@@ -2813,31 +2813,21 @@ fn row_counts_equal_the_loop_they_replaced() {
         (ident, positive)
     }
     let letters = b"ACDEFGHIKLMNPQRSTVWYXBZUO*-acgtn";
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for len in 0..300usize {
         // A subject row of mostly equal letters (a hit), one of random letters, one shorter.
-        let qrow: Vec<u8> = (0..len)
-            .map(|_| letters[(next() % letters.len() as u64) as usize])
-            .collect();
+        let qrow = rng.picks(letters, len);
         let near: Vec<u8> = qrow
             .iter()
             .map(|&q| {
-                if next() % 4 == 0 {
-                    letters[(next() % letters.len() as u64) as usize]
+                if rng.next().is_multiple_of(4) {
+                    rng.pick(letters)
                 } else {
                     q
                 }
             })
             .collect();
-        let random: Vec<u8> = (0..len)
-            .map(|_| letters[(next() % letters.len() as u64) as usize])
-            .collect();
+        let random = rng.picks(letters, len);
         let shorter = &near[..len / 2];
         for srow in [&near[..], &random[..], shorter] {
             for matrix in [None, Some(ScoringMatrix::Blosum62)] {

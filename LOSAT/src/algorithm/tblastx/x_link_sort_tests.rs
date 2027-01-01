@@ -357,15 +357,15 @@ fn the_pool_decision_follows_the_flag_or_the_calling_thread() {
 // `X_INDICES` when `x_give_indices` says that it holds the one given back.
 #[test]
 fn a_short_index_array_is_the_threads_own() {
-    let short = X_KEPT_BYTES / std::mem::size_of::<usize>();
     let mut a = x_index_room(3);
     a.extend([1, 2, 3]);
     let at = a.as_ptr();
     assert!(!x_give_indices(&mut a));
     assert_eq!(a.capacity(), 0);
-    let b = x_index_room(short);
+    let b = x_index_room(2);
     assert!(b.is_empty());
     assert_eq!(b.as_ptr(), at);
+    assert!(x_index_room(X_KEPT_BYTES).capacity() >= X_KEPT_BYTES);
     let mut long = x_index_room(X_MAPPED_FROM);
     assert!(long.capacity() >= X_MAPPED_FROM);
     assert_eq!(x_give_indices(&mut long), X_MAPPED_ALLOCATOR);

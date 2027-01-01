@@ -801,7 +801,8 @@ fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
 // Two sequences that are no copies of one record follow each other in the hits of the second query
 // alone (`psort_hs`, rows `db.sortjoin.<program>.hs.*.reject`): LOSAT's refusal numbers the run's
 // query, in a block of its own as in the search of all queries, and in psiblast's rounds (#2201,
-// L2).
+// L2). BLASTP (#2709) writes each of them as the record that it is, and has no such refusal: its
+// rows are those of `db.sortjoin.blastp.*`.
 #[test]
 fn the_refusal_of_joined_hits_numbers_the_query_of_the_run() {
     let ids = test_file("db_search/ids");
@@ -815,7 +816,6 @@ fn the_refusal_of_joined_hits_numbers_the_query_of_the_run() {
     let rounds: &[&str] = &["-outfmt", "5", "-num_iterations", "2"];
     let cut: &[&str] = &["-outfmt", "6", "-max_target_seqs", "1"];
     for (program, extra) in [
-        ("blastp", &["-outfmt", "5"][..]),
         ("psiblast", &["-outfmt", "5"][..]),
         ("psiblast", rounds),
         ("psiblast", cut),

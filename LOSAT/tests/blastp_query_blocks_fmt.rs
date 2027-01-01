@@ -2484,7 +2484,7 @@ fn a_block_searched_again_writes_the_text_of_opening_the_taxonomy_database_once(
 /// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
 /// The last row is not of that probe: its second batch loads, after the title that posts, a subject
 /// that NCBI's data source may still hold from the first batch (`seqdb::BlobCache`).
-const PROBE_ROWS: [(&str, &str); 24] = [
+const PROBE_ROWS: [(&str, &str); 29] = [
     ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
     ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
@@ -2511,6 +2511,14 @@ const PROBE_ROWS: [(&str, &str); 24] = [
     ("blastp.tsv", "db.tm.bp.gi21.q2b1.6"),
     ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pslotscope.b1.5"),
     ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t"),
+    // Rows that LOSAT refused in a later block until blastp wrote each hit as its own record
+    // (#2709: it looks no id up, so these runs reach the batch whose read was refused, and NCBI's
+    // frozen bytes are those of its run with ids apart), `X_98_1_ROWS` before.
+    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject"),
+    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6"),
+    ("blastp.ldo.tsv", "db.ldo.bp.offread.6"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5"),
 ];
 
 /// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
@@ -2523,13 +2531,7 @@ const PROBE_ROWS: [(&str, &str); 24] = [
 /// `seqdb::BlobCache`), with the number of the row's query records before the refusing batch: the
 /// search of all queries of those records alone writes the blocks' reports and messages (the
 /// probe of review 2 of PR #2201, `x981.py`).
-const X_98_1_ROWS: [(&str, &str, usize); 8] = [
-    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject", 2),
-    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6", 1),
-    ("blastp.ldo.tsv", "db.ldo.bp.offread.6", 1),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5", 1),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5", 1),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5", 1),
+const X_98_1_ROWS: [(&str, &str, usize); 2] = [
     ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t", 2),
     ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t", 2),
 ];

@@ -188,11 +188,10 @@ impl Lookup {
     }
 }
 
-/// The `[X_SHADOW]` summaries of the BXDIAG and BXSUBJFLOW switches (printed by `main` at exit, one
-/// line per switch that ran in shadow mode).
+/// The `[X_SHADOW]` summary of the BXSUBJFLOW switch (printed by `main` at exit where it ran in
+/// shadow mode).
 // No NCBI counterpart: prints the shadow-mode counters; it does not change any value NCBI computes.
 pub fn print_shadow_stats() {
-    super::x_seed_diag::x_print_shadow_summary();
     #[cfg(feature = "parallel")]
     super::super::search::x_subject_flow::x_print_shadow_summary();
 }
@@ -283,7 +282,7 @@ fn x_word_finder_scan_with<S: BxScoring>(
     };
     // EXPERIMENT (LOSAT_X_BXDIAG): the fused loop where it acts (x_seed_diag.rs); where it does
     // not, the direct loop.
-    if super::x_seed_diag::x_bxdiag_mode() != 0 {
+    if super::x_seed_diag::x_bxdiag_on() {
         if let Some(hits) = super::x_seed_diag::x_word_finder_diag(
             scoring, batch, parameters, options, subject, lookup, diagonals, sent,
         )? {

@@ -477,13 +477,18 @@ pub fn report_into<'py>(
     outfmt: &str,
     output: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    sink::run_into(output, |report| {
+    let py = output.py();
+    // On this thread, as the other calls read them, not on the search's.
+    let call = py.detach(read).map_err(|error| {
+        let written = Box::new(Written {
+            bytes_written: Some(0),
+            ..Written::default()
+        });
+        exception(Failure { error, written })
+    })?;
+    let diagnostics = sink::run_into(output, |report| {
         let mut diagnostics = Vec::new();
-        let (ran, call) = match read() {
-            Ok(call) => (call.run_into(outfmt, report, &mut diagnostics), Some(call)),
-            Err(error) => (Err(error), None),
-        };
-        let ran = match ran {
+        match call.run_into(outfmt, report, &mut diagnostics) {
             Ok(()) => Ok(diagnostics),
             Err(error) => {
                 let written = Box::new(Written {
@@ -492,9 +497,11 @@ pub fn report_into<'py>(
                 });
                 Err(Failure { error, written })
             }
-        };
-        (ran, call)
-    })
+        }
+    });
+    // The inputs, which can be large.
+    py.detach(move || drop(call));
+    diagnostics
 }
 
 /// A tool of the library API (`api::run_makeblastdb` and the others).

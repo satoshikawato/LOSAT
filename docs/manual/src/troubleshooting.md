@@ -200,7 +200,7 @@ Applies when running `losat.wasm` directly ([Platforms and WebAssembly](platform
 
 ## Memory and threads
 
-`-num_threads` defaults to `1` (integers >= `1`; `rpsblast` also takes `0` = one thread per volume) and matches NCBI BLAST+ `-num_threads 1` output (apart from LOSAT's version line) at every count ([Threads, speed and memory](performance.md)). `-mt_mode` changes nothing (`0`, `1`, `2` in `blastn`, `blastp`, `blastx`, `tblastn`; `0`, `1` in `rpsblast`, `rpstblastn`; none in `tblastx`, `psiblast`). Keep `LOSAT_X_*` and `LOSAT_TIMING` unset.
+`-num_threads` defaults to `1` (integers >= `1`; `rpsblast` also takes `0` = one thread per volume) and matches NCBI BLAST+ `-num_threads 1` output (apart from LOSAT's version line) at every count ([Threads, speed and memory](performance.md)). `-mt_mode` changes nothing (`0`, `1`, `2` in `blastn`, `blastp`, `blastx`, `tblastn`; `0`, `1` in `rpsblast`, `rpstblastn`; none in `tblastx`, `psiblast`, `deltablast`). Keep `LOSAT_X_*` and `LOSAT_TIMING` unset.
 
 ## The output differs from NCBI BLAST+
 

@@ -2,7 +2,7 @@
 //! which the input's length bounds, and the reader keeps what it does not fill for the next one, whatever
 //! records are between, so that a record of 2^30 letters and more, and many long records, fit in the 4 GiB
 //! of a wasm32 module (docs/web/abi_v2.md §3). The runs that gap lines stand for have their place in it.
-//! The index scan's list of the records takes blocks of one length, however many records there are.
+//! The index scan's list of the records takes blocks up to one length, however many records there are.
 //! The holes between blocks are the allocator's: tests/v_abi.js looks at the module's own size.
 //!
 //! No NCBI counterpart: the memory of LOSAT Web's engine.

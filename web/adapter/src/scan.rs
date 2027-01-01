@@ -420,8 +420,8 @@ mod tests {
         );
     }
 
-    // A count of every size that a record can have comes back as it was, and one past 32 bits is not
-    // cut to them.
+    // Counts up to that of the longest record come back as they were, and one past 32 bits is not cut to
+    // them.
     #[test]
     fn residue_counts_hold_the_letters_of_the_longest_record() {
         let mut counts = [0u64; 256];

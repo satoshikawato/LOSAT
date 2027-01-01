@@ -8,7 +8,8 @@ use super::ScanRecord;
 
 /// The records of a scan, in blocks of `BLOCK` records: a full block stays where it is, so the list
 /// of a long input never needs one piece of memory for all its records, nor a second one while it
-/// grows. The first block grows with its records, so that a short list takes what a `Vec` takes.
+/// grows. The first block grows with its records, so that a short list takes what a `Vec` takes, and the
+/// list of its one block.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordList {
     /// Every block but the last is full, and none is empty.

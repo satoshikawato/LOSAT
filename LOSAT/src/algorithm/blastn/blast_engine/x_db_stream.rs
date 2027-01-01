@@ -389,6 +389,8 @@ impl<'m, M> BlockSteps<'m, M> {
             waiting_bytes.fetch_sub(bytes, Ordering::SeqCst);
         }
         match end {
+            // (A block after the end of the scan is dropped: the end stays.)
+            Ok(_) if self.end.stopped_at.is_some() => {}
             Ok(end) => {
                 self.end.extend(end);
             }

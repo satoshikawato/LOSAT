@@ -1208,8 +1208,7 @@ impl BlastnDatabase {
 
     /// Whether a batch's prefetch can stop at a lookup that fails on a file with NCBI's exception
     /// (`shared::TaxdbRun::prefetch_can_stop`, decided once for the run): a database with parsed
-    /// Seq-ids whose lookups can fail so. The gate of the outfmt 5 scope of the batches before
-    /// (BLASTX's: `blastx::native::BatchScopes`).
+    /// Seq-ids whose lookups can fail so. The gate of the outfmt 5 scope of the batches before.
     pub(super) fn prefetch_can_stop(&self) -> bool {
         self.parsed_seqids() && self.taxdb.prefetch_can_stop(&self.db)
     }
@@ -1407,8 +1406,7 @@ impl BlastnDatabase {
     /// `(xml_first, count, cut)`, where outfmt 5 is the first format (`xml_first`) the batch's
     /// `count` reports that NCBI's XML stream cuts before their hits (`cut(query)`, by query of
     /// the batch), which load nothing (`shared::XmlCuts`); they are kept for the note, which
-    /// follows the walk, as BLASTX's batches are recorded
-    /// (`blastx::database::ReportedSubjects::note_loaded`).
+    /// follows the walk.
     pub(super) fn before_batch(
         &self,
         start: usize,

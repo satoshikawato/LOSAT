@@ -754,8 +754,7 @@ fn run_inner(
     // read first and its hit lists renamed to ranks (`ReportedSubjects::for_batch`); NCBI's
     // reader error there stops the run at this batch, with no epilog.
     // A refusal found while a batch is reported drops what the run holds
-    // (`blast_xml::drops_held_document`: a title, the database counts, a reported sequence with
-    // parsed Seq-ids such as RPSTBLASTN's profile with a query's generated id, PS15a-2).
+    // (`blast_xml::drops_held_document`: a title, the database counts).
     let refused = |error: anyhow::Error| -> anyhow::Error {
         let error = report_error(error);
         if let (true, Some(held)) = (super::blast_xml::drops_held_document(&error), &held) {
@@ -1592,7 +1591,7 @@ pub(super) fn reported_batch(
         messages.write(prefetch_posts, None)?;
     }
     if prefetches {
-        // Where the batch's reports load the subjects one by one (`read`, the one answer: the
+        // Where the batch's reports load the subjects one by one (`loads_prefetch`: the
         // prefetch is off, or failed, after its posts above; review 1 of line DBID pf7, H1), each
         // query's report fetches the subjects it shows, after the query's own warnings
         // (`ReportedSubjects::fetch_by_query`), where the format's rows read their Bioseqs

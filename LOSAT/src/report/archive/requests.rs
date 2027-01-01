@@ -156,8 +156,7 @@ pub(crate) enum FoundRecords<'a, R = crate::blastinput::fasta_reader::FastaRecor
     /// The input records from the number `.1` on (a run's, a call's or a batch's).
     From(&'a [R], usize),
     /// Input records kept apart, by number ascending (BLASTN's records of the batches taken out of
-    /// a store that a later batch's finds read, `TakenFindRecords::related`; BLASTX's of the run's
-    /// first batch, `SubjectRecords::archived_queries`).
+    /// a store that a later batch's finds read, `TakenFindRecords::related`).
     Kept(&'a [(usize, R)]),
 }
 

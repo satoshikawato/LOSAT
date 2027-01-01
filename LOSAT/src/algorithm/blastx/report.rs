@@ -975,7 +975,6 @@ fn write_pairwise(
             ),
         }
     });
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
     // The queries' gapped K where a batch gives its own (`BatchResults::gapped_k`), in the
     // reports' order of the queries; the table's K elsewhere.
     let query_gapped_k: Option<Vec<f64>> = batches

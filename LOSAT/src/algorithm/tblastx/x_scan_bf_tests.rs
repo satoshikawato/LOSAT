@@ -18,6 +18,25 @@ fn query_frames(dna: &[u8], code: &GeneticCode) -> Vec<QueryFrame> {
 /// One scan call: (pairs, array_size, s_range) -> hits.
 type ScanCall<'a> = dyn FnMut(&mut [BlastOffsetPair], i32, &mut [i32; 3]) -> i32 + 'a;
 
+/// The scans of a compacted table: LOSAT_X_TBXCELLCOPY on and off, in the form for this CPU and with
+/// the portable bit count.
+type CompactScan = fn(
+    &BlastAaLookupTable,
+    &[u32],
+    &[u8],
+    &[(i32, i32)],
+    &mut [BlastOffsetPair],
+    i32,
+    &mut [i32; 3],
+    u32,
+) -> i32;
+const COMPACT_SCANS: [(&str, CompactScan); 4] = [
+    ("copy", x_scan_subject_compact_by::<true>),
+    ("no copy", x_scan_subject_compact_by::<false>),
+    ("copy, portable", x_scan_subject_compact_in::<true>),
+    ("no copy, portable", x_scan_subject_compact_in::<false>),
+];
+
 // The calls of the reference loop (aa_ungapped.c:500-516) for one subject: (offset pairs,
 // s_range) after each call of `scan` (pairs, array_size, s_range -> hits).
 fn calls(
@@ -68,20 +87,8 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
         let threshold = [13, 11, 15][case % 3];
         let (lookup, _) = build_ncbi_lookup(&queries, threshold, &karlin, true);
         let (mut compact, _) = build_ncbi_lookup(&queries, threshold, &karlin, true);
-        let index = x_compact(&mut compact);
+        let rank = x_compact(&mut compact);
         assert!(compact.backbone.len() < lookup.backbone.len());
-        // Both indexes of the compacted table, whatever LOSAT_X_TBXCELLMAP says.
-        let rank = x_rank(&compact.pv);
-        let map = XCellIndex::x_map(&compact.pv, compact.backbone.len() - X_COMPACT_END, None);
-        assert!(matches!(map, XCellIndex::Map16(_)));
-        assert!(
-            index
-                == if x_tbx_cell_map() {
-                    map.clone()
-                } else {
-                    XCellIndex::Rank(rank.clone())
-                }
-        );
         // LOSAT_X_TBXSCANBYTE: the scan on presence bytes, on any table that `fits`, in the forms
         // `x_tbx_scan_byte` asks for: on aarch64 the plain loops (`x_scan_byte_tests.rs` runs the
         // vector forms there).
@@ -141,30 +148,16 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                         "byte: case {case} ranges {ranges:?} array_size {array_size}"
                     );
                 }
-                // The compacted table (`x_compact`), with the scan's dispatch and with the
-                // portable rank.
-                let compact_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                    x_scan_subject_compact(&compact, &rank, &subject, ranges, p, a, r, 0)
-                });
-                assert_eq!(
-                    compact_got, want,
-                    "compact: case {case} ranges {ranges:?} array_size {array_size}"
-                );
-                let portable_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                    x_scan_subject_compact_in(&compact, &rank, &subject, ranges, p, a, r, 0)
-                });
-                assert_eq!(
-                    portable_got, want,
-                    "portable rank: case {case} ranges {ranges:?} array_size {array_size}"
-                );
-                // LOSAT_X_TBXCELLMAP: with the cell map.
-                let map_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                    x_scan_subject_map(&compact, &map, &subject, ranges, p, a, r, 0)
-                });
-                assert_eq!(
-                    map_got, want,
-                    "map: case {case} ranges {ranges:?} array_size {array_size}"
-                );
+                // The compacted table (`x_compact`).
+                for (form, scan) in COMPACT_SCANS {
+                    let got = calls(wl, ranges, array_size, &mut |p, a, r| {
+                        scan(&compact, &rank, &subject, ranges, p, a, r, 0)
+                    });
+                    assert_eq!(
+                        got, want,
+                        "{form}: case {case} ranges {ranges:?} array_size {array_size}"
+                    );
+                }
                 // Every form with a base: the pairs of the scan without one, each subject offset plus
                 // the base, and the same `s_range` after every call.
                 for base in [1u32, (1 << 29) - 1 - len as u32, rng.below(1 << 28) as u32] {
@@ -193,15 +186,11 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                             x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, base)
                         });
                     }
-                    check("compact", &mut |p, a, r| {
-                        x_scan_subject_compact(&compact, &rank, &subject, ranges, p, a, r, base)
-                    });
-                    check("portable rank", &mut |p, a, r| {
-                        x_scan_subject_compact_in(&compact, &rank, &subject, ranges, p, a, r, base)
-                    });
-                    check("map", &mut |p, a, r| {
-                        x_scan_subject_map(&compact, &map, &subject, ranges, p, a, r, base)
-                    });
+                    for (form, scan) in COMPACT_SCANS {
+                        check(form, &mut |p, a, r| {
+                            scan(&compact, &rank, &subject, ranges, p, a, r, base)
+                        });
+                    }
                 }
                 compared += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
                 stops += want.len().saturating_sub(1);
@@ -250,14 +239,13 @@ fn x_scan_compact_stops_on_a_range_past_the_subject() {
     let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
     let queries = vec![query_frames(b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT", &code)];
     let (mut compact, _) = build_ncbi_lookup(&queries, 13, &karlin, true);
-    x_compact(&mut compact);
-    let rank = x_rank(&compact.pv);
+    let rank = x_compact(&mut compact);
     let subject = [1u8; 10];
     // A range of 12 letters on a subject of 10: its last word (at 9) ends past the subject.
     let seq_ranges = [(0, 12)];
     let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BF_SLACK];
     let mut range = [0, 0, 12 - 3];
-    x_scan_subject_compact_in(
+    x_scan_subject_compact_in::<true>(
         &compact,
         &rank,
         &subject,
@@ -265,29 +253,6 @@ fn x_scan_compact_stops_on_a_range_past_the_subject() {
         &mut pairs,
         8,
         &mut range,
-        0,
-    );
-}
-
-// No NCBI counterpart: as above, for the scan with the cell map.
-#[test]
-#[should_panic(expected = "subject scan range exceeds subject slice")]
-fn x_scan_map_stops_on_a_range_past_the_subject() {
-    let code = GeneticCode::from_id(1);
-    let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let queries = vec![query_frames(b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT", &code)];
-    let (mut compact, _) = build_ncbi_lookup(&queries, 13, &karlin, true);
-    x_compact(&mut compact);
-    let map = XCellIndex::x_map(&compact.pv, compact.backbone.len() - X_COMPACT_END, None);
-    let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BF_SLACK];
-    x_scan_subject_map(
-        &compact,
-        &map,
-        &[1u8; 10],
-        &[(0, 12)],
-        &mut pairs,
-        8,
-        &mut [0, 0, 12 - 3],
         0,
     );
 }
@@ -332,21 +297,20 @@ fn table_of(word: usize, cells_of: &[(usize, usize)]) -> BlastAaLookupTable {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:48-131 (the function compared
-// against, as `s_blast_aa_scan_subject`). Every scan call with the cell map, and with the rank,
-// returns the reference's pairs and `s_range`, on made tables of 2-, 3- and 4-letter words: cells
-// of 1 to 3, 4 to 8 and more hits, the last cell of the table (the word of letters 31) with its
-// hits in the cell or in the last run of the overflow array, more kept cells than 16 bits number;
-// ranges of one word, a block and a word more or less, and several; arrays that the longest chain
+// against, as `s_blast_aa_scan_subject`). Every call of the scans of a compacted table returns
+// the reference's pairs and `s_range`, on made tables of 2-, 3- and 4-letter words: cells of 1 to 3,
+// 4 to 8 and more hits, the last cell of the table (the word of letters 31) with its hits in the
+// cell or in the last run of the overflow array; ranges of one word, a block and a word more or less, and several; arrays that the longest chain
 // fills, so that calls stop for room and resume. No entry past `array_size + X_SCAN_BF_SLACK` is
 // written.
 #[test]
-fn x_scan_map_equals_ncbi_scan_on_made_tables() {
+fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
     let mut rng = Random::xorshift(0x6a09_e667_f3bc_c908);
     const GUARD: BlastOffsetPair = BlastOffsetPair {
         q_off: u32::MAX,
         s_off: u32::MAX,
     };
-    let (mut pairs_seen, mut stops, mut wide) = (0usize, 0usize, 0usize);
+    let (mut pairs_seen, mut stops) = (0usize, 0usize);
     let mut sizes_seen = [false; 31];
     // (word size, kept cells, hits of the last cell).
     for (word, kept, last) in [
@@ -362,8 +326,8 @@ fn x_scan_map_equals_ncbi_scan_on_made_tables() {
         (3, 4_000, 11),
         (3, 4_000, 12),
         (3, 4_000, 30),
-        (4, 50_000, 3),
-        (4, 70_000, 9),
+        (4, 20_000, 3),
+        (4, 20_000, 9),
     ] {
         let cells = 1usize << (5 * word);
         let mut indexes: Vec<usize> = (0..2 * kept).map(|_| rng.below(cells - 1)).collect();
@@ -393,22 +357,8 @@ fn x_scan_map_equals_ncbi_scan_on_made_tables() {
             .collect();
         let lookup = table_of(word, &cells_of);
         let mut compact = table_of(word, &cells_of);
-        x_compact(&mut compact);
-        assert_eq!(compact.backbone.len(), kept + X_COMPACT_END);
-        let mut forms = vec![
-            XCellIndex::Rank(x_rank(&compact.pv)),
-            XCellIndex::x_map(&compact.pv, kept, None),
-        ];
-        assert_eq!(matches!(forms[1], XCellIndex::Map32(_)), kept > 65_535);
-        if word == 4 {
-            forms.push(XCellIndex::Map32(x_cell_numbers(&compact.pv, kept, None)));
-            wide += usize::from(kept > 65_535);
-        }
-        for form in &forms {
-            for (k, &index) in indexes.iter().enumerate() {
-                assert_eq!(form.x_place(&compact.pv, index), k);
-            }
-        }
+        let rank = x_compact(&mut compact);
+        assert_eq!(compact.backbone.len(), kept);
         let longest = lookup.longest_chain as usize;
         for len in [word, 255 + word - 1, 256 + word - 1, 257 + word - 1, 1_500] {
             // Words with a cell, the last cell's among them, and letters at random: codes up to 31,
@@ -445,32 +395,12 @@ fn x_scan_map_equals_ncbi_scan_on_made_tables() {
                     });
                     pairs_seen += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
                     stops += want.len() - 1;
-                    for form in &forms {
+                    for (form, scan) in COMPACT_SCANS {
                         let got = calls(wl, ranges, array_size, &mut |p, a, r| {
                             let room = a as usize + X_SCAN_BF_SLACK;
                             p[room..].fill(GUARD);
-                            let hits = match form {
-                                XCellIndex::Rank(rank) => x_scan_subject_compact(
-                                    &compact,
-                                    rank,
-                                    &subject,
-                                    ranges,
-                                    &mut p[..room],
-                                    a,
-                                    r,
-                                    0,
-                                ),
-                                map => x_scan_subject_map(
-                                    &compact,
-                                    map,
-                                    &subject,
-                                    ranges,
-                                    &mut p[..room],
-                                    a,
-                                    r,
-                                    0,
-                                ),
-                            };
+                            let pairs = &mut p[..room];
+                            let hits = scan(&compact, &rank, &subject, ranges, pairs, a, r, 0);
                             assert!(p[room..]
                                 .iter()
                                 .all(|pair| (pair.q_off, pair.s_off) == (u32::MAX, u32::MAX)));
@@ -479,12 +409,7 @@ fn x_scan_map_equals_ncbi_scan_on_made_tables() {
                         assert!(
                             got == want,
                             "word {word} kept {kept} last {last} len {len} array_size {array_size} \
-                             ranges {ranges:?} form {}",
-                            match form {
-                                XCellIndex::Rank(_) => "rank",
-                                XCellIndex::Map16(_) => "map16",
-                                _ => "map32",
-                            }
+                             ranges {ranges:?} {form}"
                         );
                     }
                 }
@@ -496,14 +421,13 @@ fn x_scan_map_equals_ncbi_scan_on_made_tables() {
     }
     assert!(pairs_seen > 100_000, "{pairs_seen} pairs compared");
     assert!(stops > 1_000, "{stops} capacity stops");
-    assert_eq!(wide, 1, "a table of more than 65,535 kept cells");
     assert!(sizes_seen[1..].iter().all(|&seen| seen), "{sizes_seen:?}");
 }
 
 // No NCBI counterpart: a compacted table (`x_compact`) holds the cell of a presence bit at its
 // rank, not at the bit's index, so the branch-free scan (`x_aascan_bf.rs` `x_scan_one_range_bf`),
 // which reads the cell at the index, refuses one in debug builds before any read; its callers scan
-// such a table with `x_scan_subject_map`.
+// such a table with `x_scan_one_range_compact`.
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "a compacted table")]
@@ -513,7 +437,7 @@ fn x_scan_bf_refuses_a_compacted_table_in_debug_builds() {
     let queries = vec![query_frames(b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT", &code)];
     let (mut compact, _) = build_ncbi_lookup(&queries, 13, &karlin, true);
     let full = compact.backbone.len();
-    x_compact(&mut compact);
+    let _rank = x_compact(&mut compact);
     assert!(compact.backbone.len() < full);
     let subject = [1u8; 10];
     let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BF_SLACK];

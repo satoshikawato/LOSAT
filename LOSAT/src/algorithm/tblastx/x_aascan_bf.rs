@@ -30,9 +30,7 @@
 //! and resume), when the search scanned any. blastp keeps the
 //! scan of `tblastx/blast_aascan.rs`; blastx calls this scan and the candidate loop
 //! (`x_block_candidates`) always (LOSAT_X_BXSCANBF graduated 2026-10-26, `blastx/x_seed_scan.rs`); TBLASTX
-//! scans each subject range of the sparse full table of its reference frame loop with this loop under its
-//! own switch, LOSAT_X_TBXSCANBF, and the compacted tables of its unit path with a loop of their own,
-//! LOSAT_X_TBXCELLMAP
+//! scans each subject range with this loop under its own switch, LOSAT_X_TBXSCANBF
 //! (`tblastx/x_scan_bf.rs`).
 
 use crate::algorithm::tblastx::blast_aascan::{
@@ -87,7 +85,7 @@ pub fn print_summary() {
 /// checks of the range and the table (`assert_scan_range_bounds`, `XScanCells::new`, once per
 /// call); `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries. Any letter codes give
 /// that function's hits: a word's masked index reads its presence entry in bounds. `lookup` is an
-/// uncompacted table (a compacted one goes to `x_scan_bf.rs` `x_scan_subject_map`; debug
+/// uncompacted table (a compacted one goes to `x_scan_bf.rs` `x_scan_one_range_compact`; debug
 /// builds refuse it here).
 #[inline(always)]
 pub(crate) fn x_scan_one_range_bf(
@@ -125,7 +123,7 @@ pub(crate) fn x_scan_one_range_bf_at<B: XScanBase>(
     let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
     debug_assert!(
         x_bits_in_backbone(lookup),
-        "a presence bit past the backbone of {} cells (a compacted table: `x_scan_subject_map`)",
+        "a presence bit past the backbone of {} cells (a compacted table: `x_scan_one_range_compact`)",
         lookup.backbone.len()
     );
     let backbone = lookup.backbone.as_ptr();
@@ -173,7 +171,7 @@ pub(crate) fn x_scan_one_range_bf_at<B: XScanBase>(
             // cell of its backbone (the bits past it stay 0: `x_pv_words`). A compacted table
             // (`x_scan_bf::x_compact`, the compacted tables of `x_pair_lut`) holds the cell of
             // a bit at its rank, so the cell at the bit's index is another one or lies past its
-            // backbone; its callers scan it with `x_scan_subject_map` (`x_pair_par.rs`
+            // backbone; its callers scan it with `x_scan_one_range_compact` (`x_pair_par.rs`
             // `XGroup::scan`), and debug builds refuse one here once per call
             // (`x_bits_in_backbone`) and check every cell above.
             // This scan reads the cell without a check per hit, as NCBI's does

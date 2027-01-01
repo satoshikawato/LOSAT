@@ -541,7 +541,7 @@ export LOSAT_X_TBNUNITXLATE=1
 export LOSAT_X_TBNXLATE128=1
 export LOSAT_X_TBNXLATESIMD=1
 export LOSAT_X_TBXBOARD=1
-export LOSAT_X_TBXCELLMAP=1
+export LOSAT_X_TBXCELLCOPY=1
 export LOSAT_X_TBXCTXTABLE=1
 export LOSAT_X_TBXEXTBATCH=256
 export LOSAT_X_TBXFEWGROUPS=1
@@ -7857,11 +7857,10 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_TBXSCANBF=1` TBLASTX (speed; in the strict set since 2026-10-17, on by default; `=0` turns
   it off; `tblastx/x_scan_bf.rs`): the lookup scans of the unit path
   (`x_pair_par.rs`) and of the reference frame loop (`blast_engine/word_finder.rs`) walk the subject
-  ranges as NCBI's `s_BlastAaScanSubject` (`blast_aascan.c:48-131`) does and scan each range without a
-  branch on the presence bit: a full table with the loop of tblastn (TBNSCANBF, graduated; `tblastx/x_aascan_bf.rs`
-  `x_scan_one_range_bf`), a compacted one (the unit path's sparse tables) as `LOSAT_X_TBXCELLMAP` says, passing
+  ranges as NCBI's `s_BlastAaScanSubject` (`blast_aascan.c:48-131`) does and scan each range with
+  the branch-free loop of tblastn (TBNSCANBF, graduated; `tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`), passing
   on the room the earlier ranges of the call left, so every call returns NCBI's pairs and scan range
-  (test `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject`:
+  (test `x_scan_subject_bf_equals_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject`:
   TBLASTX tables, subjects of one or many ranges, offset arrays down to the longest chain). The
   offset arrays get three entries more while the switch is on. Only a table whose presence bits
   are set in fewer than half of its backbone cells is scanned this way (`x_scan_bf_for`, decided once
@@ -7882,28 +7881,6 @@ Scheduling (each value computed by one thread with the original function; order 
   subject frame once with the batch's table: 0.99 (47.33 ->
   46.91 s). Joined the strict set on these timings (no case slower; Owner decision of 2026-10-17 that
   the branch-free scans of blastp / blastx / tblastx join the set once each shows no loss).
-- `LOSAT_X_TBXCELLMAP=1` TBLASTX (speed; in the strict set from the pull request that added it, 2027-01-01, on by
-  default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_map`): wherever a compacted group table is scanned
-  (the tables of short queries, those `LOSAT_X_TBXSCANBF` scans without a branch), at every word size and on every
-  target. Such a table keeps only its cells with entries, and the scan found a word's cell from three loads and a bit
-  count (the presence word, the rank of that word, the cell), then branched on whether the cell's hits are in the cell
-  or in the overflow array, a branch that is hard to predict. Now the table comes with a map from the word's index to
-  its cell's number plus 1, 0 for a word without a cell, in place of the rank: the indexes of a block of 256 words are
-  made first, in a loop the compiler makes vector code of on x86-64, aarch64 and wasm32 with simd128; one map load a
-  word is the candidate test and the cell; and the first eight hits of a candidate are copied without a branch, from
-  either place. Every read stays inside the tables (a compacted backbone ends with one empty cell for it), and nothing
-  is written past the three entries the offset arrays had after their end. Every call returns NCBI's pairs and scan
-  range (tests `x_scan_map_equals_ncbi_scan_on_made_tables`, 2-, 3- and 4-letter words, and
-  `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
-  `tests/tblastx_cell_map.rs` for whole searches). The map takes 2 bytes for every index the word's bits can give (5
-  bits a letter), 64 KiB a table at `-word_size 3` (the rank 4 KiB), and 2 MiB at `-word_size 4`, or 4 MiB where a
-  table keeps more cells than 16 bits number (the rank 128 KiB); it lies in the regions of the batch's tables and goes
-  with them. `LOSAT_X_STATS` prints `[X_STATS] TBXCELLMAP tables= wide=` (the maps made, and those of 32-bit numbers).
-  At the default `-word_size 3`, against E. coli EDL933 and the fly genome, one thread, GitHub's runners, paired
-  rounds against dev db80e693c5, reports equal (arm64: Neoverse N2 and V3; x86-64: AMD and Intel; 2027-01-01): wall
-  time with a query of 1,500 bases ×0.73 to 0.78 on arm64 and ×0.72 to 0.77 on x86-64, with five such queries ×0.75 to
-  0.83 on both, with 300 bases ×0.93 to 0.98 and ×0.89 to 0.94; max RSS ×0.998 to 1.010. WebAssembly in Node 24
-  against `=0`: ×0.93, ×0.90 and no change.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

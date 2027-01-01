@@ -59,7 +59,7 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
         q_min: if table.longest_chain > 0 { q_min } else { 0 },
         q_max,
         table,
-        cells: XCellIndex::Full,
+        rank: Vec::new(),
     }
 }
 
@@ -95,9 +95,9 @@ fn check(
     for (g, direct) in groups.iter().enumerate() {
         let mut reference = filtered(&full, &bounds, g);
         // A direct table laid out compacted equals the filtered one compacted.
-        if direct.cells.x_is_compacted() {
-            let cells = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut reference.table);
-            assert_eq!(direct.cells, cells, "group {g}: cell index differs");
+        if !direct.rank.is_empty() {
+            let rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut reference.table);
+            assert_eq!(direct.rank, rank, "group {g}: rank differs");
         } else {
             assert!(!crate::algorithm::tblastx::x_scan_bf::x_scan_bf_choice(
                 &reference.table

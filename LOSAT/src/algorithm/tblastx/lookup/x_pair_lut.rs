@@ -77,7 +77,6 @@
 //! `x_assert_same_contexts`).
 
 use super::*;
-use crate::algorithm::tblastx::x_scan_bf::{XCellIndex, X_COMPACT_END};
 use crate::utils::x_regions::{XRegions, XStore};
 use std::sync::Arc;
 
@@ -102,13 +101,13 @@ pub(crate) struct XPairLutQuery {
 
 /// One direct group table with the bounds of its entries.
 pub(crate) struct XPairLutGroup {
-    /// With a compacted `cells`, a compacted table (`x_scan_bf::x_compact`): its backbone holds
-    /// only the cells with entries.
+    /// With `rank` not empty, a compacted table (`x_scan_bf::x_compact`): its backbone holds only
+    /// the cells with entries.
     pub table: BlastAaLookupTable,
     pub q_min: u32,
     pub q_max: u32,
-    /// Where the scan finds a word's cell in the table's backbone.
-    pub cells: XCellIndex,
+    /// The presence-vector rank of a compacted table (`x_scan_bf::x_rank`), else empty.
+    pub rank: Vec<u32>,
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:103-105
@@ -283,8 +282,8 @@ impl XPairLutQuery {
     // place. The neighbour lists come from a memo of TBLASTX's builds (`x_with_tbx_memo`).
     /// The lookup table of one group: the table `build_groups` filters out of the full table for
     /// the group whose lookup locations are `locations` (module comment).
-    /// The backbone, the overflow array and the cell map (`XCellIndex`) are carved from `regions`,
-    /// the regions of the batch's tables (`utils/x_regions.rs`). The build's temporaries (`counts`, `slot`, `next`: 446 KiB
+    /// The backbone and the overflow array are carved from `regions`, the regions of the batch's
+    /// tables (`utils/x_regions.rs`). The build's temporaries (`counts`, `slot`, `next`: 446 KiB
     /// at `-word_size 3`, 334 KiB without `slot`) are carved from regions of the build itself,
     /// freed when it ends. All are carved zeroed, so only the cells the passes write are touched,
     /// as with `vec![0; n]`. As heap vectors they stayed in the pool threads' arenas below the
@@ -381,11 +380,7 @@ impl XPairLutQuery {
             let used = counts.iter().filter(|&&count| count > 0).count();
             let compact =
                 crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
-            let backbone_len = if compact {
-                used + X_COMPACT_END
-            } else {
-                backbone_size
-            };
+            let backbone_len = if compact { used } else { backbone_size };
             let mut backbone_block = XStore::<BackboneCell>::x_zeroed(regions, backbone_len);
             let mut slot_block = if compact {
                 XStore::<u32>::x_zeroed(&scratch, backbone_size)
@@ -458,15 +453,15 @@ impl XPairLutQuery {
                 }
             }
 
-            let cells = if compact {
-                XCellIndex::x_of_compacted(&pv, used, Some(regions))
+            let rank = if compact {
+                crate::algorithm::tblastx::x_scan_bf::x_rank(&pv)
             } else {
-                XCellIndex::Full
+                Vec::new()
             };
             XPairLutGroup {
                 q_min: if longest_chain > 0 { q_min } else { 0 },
                 q_max,
-                cells,
+                rank,
                 table: BlastAaLookupTable {
                     backbone: backbone_block,
                     overflow: overflow_block,

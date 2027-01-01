@@ -61,8 +61,8 @@
 //! starts at its first position and takes `count_t[w]` offsets), and the cells' runs of the overflow
 //! are disjoint. `num_used`, the pv bits, the inline entries or the overflow cursor, the overflow
 //! array and `longest_chain` are `BlastAaLookupFinalize`'s function of these chains; the compaction
-//! keeps the cells with entries in index order (`x_scan_bf::x_compact`) with the map of their places
-//! (`x_scan_bf::XCellIndex`); `q_min` and `q_max` are the least and greatest offset of a
+//! keeps the cells with entries in index order (`x_scan_bf::x_compact`) with the rank of the
+//! presence vector (`x_scan_bf::x_rank`); `q_min` and `q_max` are the least and greatest offset of a
 //! source word with a target, as in `x_build_group`; the header fields are the expressions of
 //! `x_build_group`. Only the scheduling (ranges, stripes, the pool's threads) differs, and it changes
 //! no value.
@@ -80,7 +80,7 @@
 //! stripe and the counts of step 3 are the build's own, each at its own size, freed when its tables
 //! are written (with the pool, as soon as they are used). Every free is the build's, on the thread
 //! that runs it.
-//! The group tables' backbones, overflow arrays and cell maps are carved from the batch's regions
+//! The group tables' backbones and overflow arrays are carved from the batch's regions
 //! (`utils/x_regions.rs`); a full table's are, with the pool, vectors mapped from `X_MAPPED_FROM`
 //! bytes, and a dropped full table of BLASTX or BLASTP gives them to the next build
 //! (`X_WIDE_BLOCKS`).
@@ -1254,7 +1254,7 @@ impl XPairLutQuery {
     ) -> BlastAaLookupTable {
         let tables = [self.prepared.lookup_locations.clone()];
         let mut built = self.x_build_tables_wide_with(&tables, on, None, None, false, buffers);
-        debug_assert!(built.len() == 1 && !built[0].cells.x_is_compacted());
+        debug_assert!(built.len() == 1 && built[0].rank.is_empty());
         built.pop().expect("one table").table
     }
 
@@ -1263,8 +1263,8 @@ impl XPairLutQuery {
     // as the backbone holds, and a pool of their own).
     /// `x_build_tables_wide` with stripes of `2^stripe_bits` cells where given, the tasks on `on`,
     /// tables compacted only where `compactable`, the lists in buffers of `buffers` where given
-    /// (`x_wide_buffers`), else in `Vec`s of their own, and the backbones, overflow arrays and cell
-    /// maps carved from `regions` where given (`utils/x_regions.rs`), else, with `buffers`, the full
+    /// (`x_wide_buffers`), else in `Vec`s of their own, and the backbones and overflow arrays
+    /// carved from `regions` where given (`utils/x_regions.rs`), else, with `buffers`, the full
     /// table's from its blocks (`XWideBlocks`), else vectors of their own size.
     fn x_build_tables_wide_with(
         &self,
@@ -1410,9 +1410,8 @@ impl XPairLutQuery {
         // and its parts of the stripes, cells ascending.
         let pv_size = x_pv_words(backbone_size, compute_mask(word_length, charsize));
         // Where the backbones and overflow arrays lie (`utils/x_regions.rs` module doc): a batch's
-        // group tables in its regions, with their cell maps; a full table, with the pool, in its
-        // blocks (kept from a dropped table or new, `XWideBlocks`); else vectors of their own
-        // size.
+        // group tables in its regions; a full table, with the pool, in its blocks (kept from a
+        // dropped table or new, `XWideBlocks`); else vectors of their own size.
         let full_blocks = buffers.filter(|_| regions.is_none()).map(|b| b.blocks);
         let mut built: Vec<XWideTable> = (0..groups)
             .map(|t| {
@@ -1432,11 +1431,7 @@ impl XPairLutQuery {
                 );
                 let compact = compactable
                     && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
-                let backbone_len = if compact {
-                    used + X_COMPACT_END
-                } else {
-                    backbone_size
-                };
+                let backbone_len = if compact { used } else { backbone_size };
                 XWideTable {
                     backbone: match full_blocks {
                         Some(blocks) => blocks.x_backbone(backbone_len),
@@ -1481,15 +1476,7 @@ impl XPairLutQuery {
                 });
                 cursor_base += stripe[t].overflow;
             }
-            // The empty cells after a compacted backbone's kept ones.
-            debug_assert_eq!(
-                cells_left.len(),
-                if table.compact { X_COMPACT_END } else { 0 }
-            );
-            for cell in cells_left {
-                cell.write(BackboneCell::default());
-            }
-            debug_assert!(overflow_left.is_empty());
+            debug_assert!(cells_left.is_empty() && overflow_left.is_empty());
             // The stripes take the words of the backbone's cells; the words left are those past
             // them (`x_pv_words`), whose bits stay clear.
             debug_assert_eq!(
@@ -1641,8 +1628,7 @@ impl XPairLutQuery {
             .zip(q_bounds)
             .map(|(table, (q_min, q_max))| {
                 // SAFETY: 3 (c) wrote every cell of the backbone (each stripe its part: all its
-                // cells, or, compacted, its cells with entries, which the totals counted; 3 (b) the
-                // empty ones after them) and
+                // cells, or, compacted, its cells with entries, which the totals counted) and
                 // every entry of the overflow (each stripe's part, as it asserted after its
                 // appends; the parts cover the overflow).
                 let (backbone, overflow) = unsafe {
@@ -1653,15 +1639,15 @@ impl XPairLutQuery {
                 };
                 let longest_chain = i32::try_from(table.longest)
                     .expect("NCBI BLAST lookup chain hit count must fit Int4");
-                let cells = if table.compact {
-                    XCellIndex::x_of_compacted(&table.pv, backbone.len() - X_COMPACT_END, regions)
+                let rank = if table.compact {
+                    crate::algorithm::tblastx::x_scan_bf::x_rank(&table.pv)
                 } else {
-                    XCellIndex::Full
+                    Vec::new()
                 };
                 XPairLutGroup {
                     q_min: if longest_chain > 0 { q_min } else { 0 },
                     q_max,
-                    cells,
+                    rank,
                     table: BlastAaLookupTable {
                         backbone,
                         overflow,

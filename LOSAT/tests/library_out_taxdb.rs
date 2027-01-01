@@ -16,14 +16,11 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use crate::library_examples::example_binary;
-
-mod short_btd_support;
-mod temp_support;
-use short_btd_support::{short_btd_warnings, SHORT_BTD};
-use temp_support::empty_home;
+use crate::support::reports::short_btd::{short_btd_warnings, SHORT_BTD};
+use crate::support::{bare, fasta, fixture, test_file, TempPath};
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
@@ -68,19 +65,17 @@ const SEARCHES: [(&str, &str, &str, &str); 6] = [
 ];
 
 /// A fresh directory with the inputs of `SEARCHES` and the taxonomy database `taxdb/`.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("losat-out-taxdb-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn scratch(name: &str) -> TempPath {
+    let dir = crate::support::scratch(&format!("out-taxdb-{name}"));
     fs::create_dir_all(dir.join("taxdb")).unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (_, query, subject, warned) in SEARCHES {
         for name in [query, subject, warned] {
-            fs::copy(root.join("tests/fasta/outfmt11").join(name), dir.join(name)).unwrap();
+            fs::copy(fasta("outfmt11").join(name), dir.join(name)).unwrap();
         }
     }
     for name in ["taxdb.bti", "taxdb.btd"] {
         fs::copy(
-            root.join("tests/seqdb/taxdb/good").join(name),
+            test_file("seqdb/taxdb/good").join(name),
             dir.join("taxdb").join(name),
         )
         .unwrap();
@@ -95,19 +90,11 @@ fn run_binary_in(
     words: &[OsString],
     envs: &[(&str, OsString)],
 ) -> Output {
-    let mut command = Command::new(binary);
-    command.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut command, "/nonexistent");
-    command
+    bare(binary, dir)
         .envs(envs.iter().map(|(name, value)| (name, value)))
-        .current_dir(dir)
         .args(words)
-        .stdin(std::process::Stdio::null());
-    // The `--all-features` build's BLASTX diagnostic probe needs its log (as in CI).
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        command.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
-    command.output().unwrap()
+        .output()
+        .unwrap()
 }
 
 fn words(words: &[&str]) -> Vec<OsString> {
@@ -147,7 +134,7 @@ fn both(dir: &Path, words: &[OsString], envs: &[(&str, OsString)]) -> Output {
 #[test]
 fn subject_taxonomy_is_ncbis_in_the_command_line_and_the_library() {
     let dir = scratch("taxdb");
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/subject_taxdb");
+    let fixtures = fixture("subject_taxdb");
     let taxdb = dir.join("taxdb").into_os_string();
     let unreadable = OsStr::from_bytes(b"x\xffy").to_os_string();
     for (program, query, subject, _) in SEARCHES {
@@ -207,7 +194,6 @@ fn subject_taxonomy_is_ncbis_in_the_command_line_and_the_library() {
             "{program}: plural names, a setting that is not UTF-8"
         );
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// The library's `run_to_file` makes `-out` where the command line does (after the subjects are
@@ -317,24 +303,16 @@ fn run_to_file_makes_out_where_the_command_line_does() {
             assert_eq!(files[1], files[0], "{program} {envs:?}: outfmt 11");
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 const MULTI_FORMAT_CHILD: &str = "LOSAT_TEST_MULTI_FORMAT_TAXDB_CHILD";
 
 fn run_multi_format_child(case: &str, taxdb_variant: &str, extra_envs: &[(&str, &str)]) {
-    let dir = std::env::temp_dir().join(format!("losat-multi-taxdb-{case}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/seqdb/taxdb")
-        .join(taxdb_variant);
-    let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.env_clear().env("PATH", "/usr/bin:/bin");
-    empty_home(&mut cmd, "/nonexistent");
+    let dir = crate::support::scratch(&format!("multi-taxdb-{case}"));
+    let taxdb = test_file("seqdb/taxdb").join(taxdb_variant);
+    let mut cmd = bare(std::env::current_exe().unwrap(), &dir);
     cmd.env("BLASTDB", &taxdb)
         .env(MULTI_FORMAT_CHILD, case)
-        .current_dir(&dir)
         .args([
             "library_out_taxdb::multi_format_taxdb_child",
             "--exact",
@@ -345,11 +323,7 @@ fn run_multi_format_child(case: &str, taxdb_variant: &str, extra_envs: &[(&str, 
     for &(name, value) in extra_envs {
         cmd.env(name, value);
     }
-    if let Some(log) = std::env::var_os("LOSAT_BLASTX_WORKER_LOG") {
-        cmd.env("LOSAT_BLASTX_WORKER_LOG", log);
-    }
     let output = cmd.output().unwrap();
-    let _ = fs::remove_dir_all(&dir);
     let stdout = text(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("1 passed; 0 failed"),
@@ -583,7 +557,7 @@ fn multi_format_taxdb_child() {
     let Ok(case) = std::env::var(MULTI_FORMAT_CHILD) else {
         return;
     };
-    let db_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let db_dir = test_file("db_search");
     let prot_q = fs::read(db_dir.join("tm_cache_q.faa")).unwrap();
     let nucl_q = first_fasta_record(&db_dir.join("tm_cache_ngi.fna"));
     let offset_msg = SHORT_BTD;
@@ -772,7 +746,7 @@ fn multi_format_taxdb_child() {
         "archive_offset" | "archive_magic" | "archive_one_by_one" | "archive_batches" => {
             // The queries: the database's own and those whose reader posts
             // (`tests/fasta/outfmt11/arch_*_warn`: hyphens, a protein query's digits).
-            let outfmt11 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/outfmt11");
+            let outfmt11 = fasta("outfmt11");
             let mut prot = prot_q.clone();
             prot.extend_from_slice(&fs::read(outfmt11.join("arch_bp_warn.faa")).unwrap());
             let mut nucl = nucl_q.clone();

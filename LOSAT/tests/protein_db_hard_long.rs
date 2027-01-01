@@ -10,21 +10,11 @@
 //! `tests/fixtures/db_search_long/dbmask_prot_hard_long.*.6.out` were frozen from official NCBI
 //! BLAST+ 2.17.0 on the same inputs (`DBMASK_PROT_HARD_LONG_DIR=<dir>` keeps them there).
 
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays, as in `blastn_db_hard_long.rs`).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+use crate::support::{
+    argument, fixture, losat, makeblastdb, scratch, write_fasta, LosatCommand, RunDir,
+};
 
 const ALPHABET: &[u8] = b"WYFHCMIVKRDEPNQST";
 
@@ -68,18 +58,6 @@ fn prot_to_dna(prot: &[u8]) -> String {
     dna
 }
 
-fn write_fasta(path: &Path, records: &[(&str, &[u8])]) {
-    let mut out = String::new();
-    for (name, seq) in records {
-        writeln!(out, ">{name}").unwrap();
-        for line in seq.chunks(80) {
-            out.push_str(std::str::from_utf8(line).unwrap());
-            out.push('\n');
-        }
-    }
-    std::fs::write(path, out).unwrap();
-}
-
 /// Writes `phl.faa`, `phl_masks.asnt`, `phlq.faa`, and `phlq.fna` into `dir`.
 fn write_inputs(dir: &Path) {
     // Long-range subject template (5,000,300 aa):
@@ -106,7 +84,7 @@ fn write_inputs(dir: &Path) {
     ow_seq[20..120].copy_from_slice(&m_ow);
 
     write_fasta(
-        &dir.join("phl.faa"),
+        dir.join("phl.faa"),
         &[
             ("phl_lr_mid", &long_seq),
             ("phl_lr_po", &long_seq),
@@ -114,6 +92,7 @@ fn write_inputs(dir: &Path) {
             ("phl_po", &po_seq),
             ("phl_ow", &ow_seq),
         ],
+        80,
     );
 
     // Masks (0-based inclusive `from..=to`):
@@ -172,7 +151,7 @@ fn write_inputs(dir: &Path) {
         ("q_po_gap12", &q_po_gap12),
         ("q_ow", &m_ow),
     ];
-    write_fasta(&dir.join("phlq.faa"), &prot_queries);
+    write_fasta(dir.join("phlq.faa"), &prot_queries, 80);
 
     let dna_owned: Vec<(&str, Vec<u8>)> = prot_queries
         .iter()
@@ -182,69 +161,31 @@ fn write_inputs(dir: &Path) {
         .iter()
         .map(|(name, seq)| (*name, seq.as_slice()))
         .collect();
-    write_fasta(&dir.join("phlq.fna"), &dna_refs);
+    write_fasta(dir.join("phlq.fna"), &dna_refs, 80);
 }
 
 fn expected(name: &str) -> Vec<u8> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/db_search_long")
-        .join(format!("dbmask_prot_hard_long.{name}.6.out"));
+    let path = fixture("db_search_long").join(format!("dbmask_prot_hard_long.{name}.6.out"));
     std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 const OUTFMT: &str = "6 std nident positive btop";
 
-struct RunDir {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl Drop for RunDir {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_dir_all(&self.path);
-        }
-    }
-}
-
-fn make_prot_db(faa: &Path, asnt: &Path, db: &str, label: &str) {
-    let made = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(faa)
-        .args(["-dbtype", "prot", "-out", db, "-mask_data"])
-        .arg(asnt)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        made.status.success(),
-        "makeblastdb {label}: {}",
-        String::from_utf8_lossy(&made.stderr)
-    );
+/// The protein database `db` of `faa` with the masks of `asnt`; returns `db` as an argument.
+#[track_caller]
+fn make_prot_db(faa: &Path, asnt: &Path, db: &Path) -> String {
+    makeblastdb(faa, "prot", db, &["-mask_data", &argument(asnt)])
 }
 
 #[test]
 fn protein_hard_masked_long_ranges_and_out_of_order_chunks_match_ncbi() {
-    let run_dir = match std::env::var_os("DBMASK_PROT_HARD_LONG_DIR") {
-        Some(dir) => RunDir {
-            path: PathBuf::from(dir),
-            keep: true,
-        },
-        None => RunDir {
-            path: std::env::temp_dir()
-                .join(format!("losat-protein-db-hard-long-{}", std::process::id())),
-            keep: false,
-        },
-    };
-    let dir = run_dir.path.as_path();
-    std::fs::create_dir_all(dir).unwrap();
+    let run_dir = RunDir::new("DBMASK_PROT_HARD_LONG_DIR", "losat-protein-db-hard-long");
+    let dir: &Path = &run_dir;
     write_inputs(dir);
-    let db = dir.join("phl").to_str().unwrap().to_string();
-    make_prot_db(
+    let db = make_prot_db(
         &dir.join("phl.faa"),
         &dir.join("phl_masks.asnt"),
-        &db,
-        "phl",
+        &dir.join("phl"),
     );
 
     let modes: &[(&str, &[&str])] = &[
@@ -263,18 +204,15 @@ fn protein_hard_masked_long_ranges_and_out_of_order_chunks_match_ncbi() {
             for threads in [1, 4] {
                 let output = losat()
                     .arg(prog)
-                    .arg("-query")
-                    .arg(dir.join(query_file))
+                    .query(dir.join(query_file))
                     .args(["-db", &db, "-db_hard_mask", "21", "-outfmt", OUTFMT])
                     .args(extra)
-                    .args(["-num_threads", &threads.to_string()])
-                    .output()
-                    .expect("run losat");
-                if !output.status.success() || !output.stderr.is_empty() {
+                    .threads(threads)
+                    .run();
+                if output.code != Some(0) || !output.stderr.is_empty() {
                     failed.push(format!(
                         "{label} t{threads}: status {:?}, stderr {:?}",
-                        output.status.code(),
-                        String::from_utf8_lossy(&output.stderr)
+                        output.code, output.stderr
                     ));
                 } else if output.stdout != want {
                     failed.push(format!(
@@ -298,15 +236,7 @@ fn protein_hard_masked_long_ranges_and_out_of_order_chunks_match_ncbi() {
 ///   within its own range with `DBSEQ_CHUNK_OVERLAP = 100` (not refused).
 #[test]
 fn protein_hard_masked_last_range_overlap_refusal_and_long_last_range() {
-    let run_dir = RunDir {
-        path: std::env::temp_dir().join(format!(
-            "losat-protein-db-hard-last-overlap-{}",
-            std::process::id()
-        )),
-        keep: false,
-    };
-    let dir = run_dir.path.as_path();
-    std::fs::create_dir_all(dir).unwrap();
+    let dir = scratch("losat-protein-db-hard-last-overlap");
 
     let make_asnt = |ranges: &[(usize, usize)]| -> String {
         let items: Vec<String> = ranges
@@ -325,24 +255,20 @@ fn protein_hard_masked_last_range_overlap_refusal_and_long_last_range() {
     let build_db = |name: &str, seq: &[u8], ranges: &[(usize, usize)]| -> String {
         let faa = dir.join(format!("{name}.faa"));
         let asnt = dir.join(format!("{name}.asnt"));
-        let db = dir.join(name).to_str().unwrap().to_string();
-        write_fasta(&faa, &[(name, seq)]);
+        write_fasta(faa.clone(), &[(name, seq)], 80);
         std::fs::write(&asnt, make_asnt(ranges)).unwrap();
-        make_prot_db(&faa, &asnt, &db, name);
-        db
+        make_prot_db(&faa, &asnt, &dir.join(name))
     };
     let assert_refused =
         |label: &str, prog: &str, qpath: &Path, db: &str, extra: &[&str], needle: &str| {
             let out = losat()
                 .arg(prog)
-                .arg("-query")
-                .arg(qpath)
+                .query(qpath)
                 .args(["-db", db, "-db_hard_mask", "21", "-outfmt", "6"])
                 .args(extra)
-                .output()
-                .expect(label);
-            assert_eq!(out.status.code(), Some(1), "{label} {prog} {extra:?}");
-            let stderr = String::from_utf8_lossy(&out.stderr);
+                .run();
+            assert_eq!(out.code, Some(1), "{label} {prog} {extra:?}");
+            let stderr = &out.stderr;
             assert!(
                 stderr.contains(needle),
                 "{label} {prog} {extra:?}: {stderr}"
@@ -357,9 +283,9 @@ fn protein_hard_masked_last_range_overlap_refusal_and_long_last_range() {
     let po_last_db = build_db("po_last", &po_seq, &[(250, 279), (100, 129)]);
     let q_po_faa = dir.join("q_po.faa");
     let q_po_fna = dir.join("q_po.fna");
-    write_fasta(&q_po_faa, &[("q_po", &m_po[30..180])]);
+    write_fasta(q_po_faa.clone(), &[("q_po", &m_po[30..180])], 80);
     let q_po_dna = prot_to_dna(&m_po[30..180]).into_bytes();
-    write_fasta(&q_po_fna, &[("q_po", &q_po_dna)]);
+    write_fasta(q_po_fna.clone(), &[("q_po", &q_po_dna)], 80);
     for (prog, qpath) in [("blastp", &q_po_faa), ("blastx", &q_po_fna)] {
         for &extra in mode_extras {
             assert_refused(
@@ -388,9 +314,9 @@ fn protein_hard_masked_last_range_overlap_refusal_and_long_last_range() {
     );
     let q_ow_faa = dir.join("q_ow.faa");
     let q_ow_fna = dir.join("q_ow.fna");
-    write_fasta(&q_ow_faa, &[("q_ow", &m_ow)]);
+    write_fasta(q_ow_faa.clone(), &[("q_ow", &m_ow)], 80);
     let q_ow_dna = prot_to_dna(&m_ow).into_bytes();
-    write_fasta(&q_ow_fna, &[("q_ow", &q_ow_dna)]);
+    write_fasta(q_ow_fna.clone(), &[("q_ow", &q_ow_dna)], 80);
     for (prog, qpath) in [("blastp", &q_ow_faa), ("blastx", &q_ow_fna)] {
         assert_refused(
             "po_ow_last",
@@ -410,16 +336,15 @@ fn protein_hard_masked_last_range_overlap_refusal_and_long_last_range() {
     let lr_last_db = build_db("lr_last", &lr_seq, &[(10, 19)]);
     let q_br_faa = dir.join("q_br.faa");
     let q_br_fna = dir.join("q_br.fna");
-    write_fasta(&q_br_faa, &[("q_bridge", &m_bridge)]);
+    write_fasta(q_br_faa.clone(), &[("q_bridge", &m_bridge)], 80);
     let q_br_dna = prot_to_dna(&m_bridge).into_bytes();
-    write_fasta(&q_br_fna, &[("q_bridge", &q_br_dna)]);
+    write_fasta(q_br_fna.clone(), &[("q_bridge", &q_br_dna)], 80);
     for (prog, qpath) in [("blastp", &q_br_faa), ("blastx", &q_br_fna)] {
         for &extra in mode_extras {
             let run_lr = |threads: &str| {
                 losat()
                     .arg(prog)
-                    .arg("-query")
-                    .arg(qpath)
+                    .query(qpath)
                     .args([
                         "-db",
                         &lr_last_db,
@@ -431,17 +356,16 @@ fn protein_hard_masked_last_range_overlap_refusal_and_long_last_range() {
                         threads,
                     ])
                     .args(extra)
-                    .output()
-                    .expect("run lr_last")
+                    .run()
             };
             let out1 = run_lr("1");
             assert!(
-                out1.status.success() && out1.stderr.is_empty(),
+                out1.code == Some(0) && out1.stderr.is_empty(),
                 "lr_last {prog} {extra:?}: status={:?} err={}",
-                out1.status.code(),
-                String::from_utf8_lossy(&out1.stderr)
+                out1.code,
+                out1.stderr
             );
-            let stdout = String::from_utf8_lossy(&out1.stdout);
+            let stdout = out1.text();
             assert!(
                 stdout.contains("4999841\t5000060"),
                 "lr_last {prog} {extra:?} did not merge across 5M boundary:\n{stdout}"

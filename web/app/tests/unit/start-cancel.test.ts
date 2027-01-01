@@ -289,12 +289,12 @@ it('the source of a FASTA file that comes after the file was removed is dropped'
   expect(drops).toHaveBeenCalledWith(source.sourceId);
 });
 
-it('settings that are put into the form wait for a database folder, not for a FASTA file', async () => {
+it('settings that are put into the form wait for a database folder that they name, not for a FASTA file', async () => {
   const it = await form();
   const { draft } = it;
   draft.addFiles('subject', [dead('s.fa')]);
   databaseFolder(it);
-  void draft.applySettings({ program: 'blastp', options: [], threads: 1 }, { maxThreads: 8, downloading: () => undefined });
+  void draft.applySettings({ program: 'blastp', options: ['-db', 'db/db'], threads: 1 }, { maxThreads: 8, downloading: () => undefined });
   await settle();
   expect(draft.state.get().program).toBe('psiblast');
   draft.clearSubjectDatabase();

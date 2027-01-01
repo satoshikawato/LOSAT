@@ -116,7 +116,10 @@ impl AnswerBatch<'_> {
         let read = database::batches_prefetch(prefetch_format, hit_lists, 0, &[], gapped)
             .report_read(0, start);
         if seq_aligns > 0 && !shared::prefetch_off(prefetch_format, seq_aligns) {
-            let queries = shared::PrefetchQueries::without_queries(start, read.batch);
+            let queries = shared::PrefetchQueries::without_queries(start, read.batch)
+                .where_reports_unchanged_by_load_throws(
+                    database::reports_unchanged_by_load_throws(own),
+                );
             let loads = database.batch_prefetch(titles, hit_lists, &queries)?;
             posts[0].append(&loads);
         }

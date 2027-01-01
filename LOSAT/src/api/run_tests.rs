@@ -1061,16 +1061,17 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
 // NCBI's scope of a query batch holds the records that `-query_loc` skips
 // (`blast_fasta_input.cpp:395, 450-453`), so the description line of `gi|91008|lcl|kcd8`, whose
 // display id is the skipped record `lcl|kcd8`, takes that record's title in the translated
-// programs too (`SeenRun::skipped`; BLASTN's and BLASTP's: rows `db.x73.{bn,bp}.disp.skip.ql.f0`),
-// but in TBLASTX, whose lines show the sequence's own title.
+// programs too (`SeenRun::skipped`; BLASTP's: row `db.x73.bp.disp.skip.ql.f0`), but not in BLASTN
+// and TBLASTX, whose lines show the sequence's own title.
 #[test]
-fn translated_programs_describe_a_sequence_by_the_query_record_that_the_range_skips() {
+fn programs_describe_a_sequence_by_the_query_record_that_the_range_skips_or_as_itself() {
     const SKIPPED: &str = "\nkcd8 SKIPPED short rec ";
     // The title of the database sequence (`tests/db_search/x76/kcn.fa`, the same records).
     const OWN: &str = "\nkcd8 kc12c disp subject ";
     for (program, range, query, database, line) in [
         (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp", SKIPPED),
         (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn", SKIPPED),
+        (Program::Blastn, "41-400", "qnn_skip_1.fna", "kcn", OWN),
         (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn", OWN),
     ] {
         let options = ["-evalue", "1e-10", "-parse_deflines", "-query_loc", range];

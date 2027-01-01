@@ -3138,18 +3138,25 @@ fn a_weak_id_family_is_in_every_output_of_a_run() {
 // Such a pair of which one record has no title: the registration takes it, and the run refuses it
 // in each output that makes titles (outfmt 0), as the CLI's run of that format does. Where the
 // argv asks for another format, stream 0 fails alone (abi_v2.md §5, stream 9) and the others hold
-// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. TBLASTX
-// writes them all: each hit is the record that was hit.
+// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. BLASTN
+// and TBLASTX write them all: each hit is the record that was hit.
 #[test]
 fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     use super::tests::{registered_streams, try_registered_streams};
     const NUCLEOTIDES: &str =
         "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTGGGTATTCCGTAA";
     const PROTEIN: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
-    // The lines of TBLASTX's pairwise report that name a subject: those of NCBI BLAST+ 2.17.0 for
-    // the same search with ids that do not match (NP_000002.1, and NP_000007.1, for NP_000001.1),
-    // that id put back. For the ids as they are, its report leaves the titled record out.
-    const OWN_NAMES: [&str; 4] = [
+    // The lines of the pairwise report of BLASTN and TBLASTX that name a subject: those of NCBI
+    // BLAST+ 2.17.0 for the same search with ids that do not match (NP_000002.1, and NP_000007.1,
+    // for NP_000001.1), that id put back. For the ids as they are, its report leaves the titled
+    // record out.
+    const BLASTN_NAMES: [&str; 4] = [
+        "NP_000001.1                                                           145     2e-40",
+        "NP_000001 x                                                           145     2e-40",
+        ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
+    const TBLASTX_NAMES: [&str; 4] = [
         "NP_000001.1                                                           68.4    4e-18  1",
         "NP_000001 x                                                           68.4    4e-18  1",
         ">NP_000001.1 ",
@@ -3172,15 +3179,20 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1\n{letters}\n");
         let (query, subject) = (query.as_bytes(), subject.as_bytes());
         let refusal = untitled_pair_refusal(program);
+        let own_names = match program {
+            "blastn" => Some(BLASTN_NAMES),
+            "tblastx" => Some(TBLASTX_NAMES),
+            _ => None,
+        };
         let words = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
         let of = |outfmt: &str| {
             registered_streams(&[&words[..], &["-outfmt", outfmt]].concat(), query, subject)
         };
         let (table, own_11) = (of("6"), of("11"));
         for (streams, argv) in [(&table, "-outfmt 6"), (&own_11, "-outfmt 11")] {
-            if program == "tblastx" {
-                assert_eq!(names_of(&streams[&0]), OWN_NAMES, "{argv}");
-                assert_eq!(streams.get(&STREAM_DISCARD), None, "{argv}");
+            if let Some(names) = own_names {
+                assert_eq!(names_of(&streams[&0]), names, "{program} {argv}");
+                assert_eq!(streams.get(&STREAM_DISCARD), None, "{program} {argv}");
                 continue;
             }
             assert!(
@@ -3212,9 +3224,9 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let archive = text(&own_11[&STREAM_CUSTOM]);
         assert!(archive.starts_with("Blast4-archive ::= {"), "{program}");
         assert_eq!(text(&table[&STREAM_ARCHIVE]), archive, "{program}");
-        if program == "tblastx" {
+        if let Some(names) = own_names {
             let own_0 = registered_streams(&words, query, subject);
-            assert_eq!(names_of(&own_0[&0]), OWN_NAMES, "-outfmt 0");
+            assert_eq!(names_of(&own_0[&0]), names, "{program} -outfmt 0");
             continue;
         }
         let error = try_registered_streams(&words, query, subject).unwrap_err();

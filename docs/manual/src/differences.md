@@ -113,22 +113,23 @@ In the searches of this section, when NCBI BLAST+ shows a different title, IDs, 
 
 In `tblastn` with `-db` (made with `-parse_seqids`, queries read with `-parse_deflines`) when a protein query and a hit have one ID, NCBI BLAST+ very often finishes with exit status 0 and no message and shows the protein itself as the hit: the protein's title and length, and an identity far too low (0% in an alignment without gaps), beside the right E-value and score. For example, for a 150-letter protein whose gene starts at base 901 of the record with 3 mismatches, NCBI's table row shows `0.000%` identity and E-value `3.23e-111`, while LOSAT shows `98.000%` with the same E-value. This happens whenever the gene starts further into its record than the protein is long, or lies on the minus strand.
 
-Otherwise (above all where the record is the coding sequence itself and starts with the gene), depending on the protein's length NCBI either shows that same wrong row or fails—in most of the formats below without an error (exit status 0):
+Otherwise (above all where the record is the coding sequence itself and starts with the gene), depending on the protein's length NCBI either shows that same wrong row or fails—and exit status 0 does not mean a complete report:
 
 | `-outfmt` | What NCBI BLAST+ does when it fails |
 | --- | --- |
 | `6`, `7`, `10`, `13`, `14`, `20` | Stops with exit status 255. |
 | `0` | Keeps the hit in the list of hits under the protein's title; its alignment is missing (exit status 0). |
-| `1`–`4` | Leaves out the alignments of all hits (exit status 0), or stops with exit status 255. |
-| `5`, `15`, `16` | Leaves out the query's hits (exit status 0). |
+| `1`–`4` | Leaves out the alignments of all hits with no message on standard error (exit status 0), or stops with exit status 255. |
+| `5`, `15`, `16` | Leaves out the query's hits (`5`) or its whole report (`15`, `16`), writing an error message to standard error (exit status 0). |
 
 In both cases above—wherever the gene lies in the record—`-outfmt 18` leaves the hit out without a message when the database has tax IDs, and `-outfmt 8`, `9`, `11` and `12` are right.
 
 In the other searches where IDs collide or cannot be found:
 
 - **`tblastn` with `-subject` and `-parse_deflines`, query and hit colliding.** NCBI usually stops with exit status 255, in every output format.
-- **`tblastn` with `-in_pssm`.** When a sequence has the ID of the PSSM's query: with `-db` (even without `-parse_deflines`), NCBI behaves as for `-db` above, including the wrong row without a message; with `-subject` and `-parse_deflines`, it stops with exit status 255. In either case, LOSAT refuses `-outfmt 11`.
-- **`tblastx`, and two database or `-subject` sequences with matching IDs in either program.** NCBI can show the other sequence's title, length and identity beside the same E-value (for example, `100.000%` in NCBI against `98.500%` in LOSAT for 3 mismatches in 200) or write two database sequences as one hit; for two `-subject` records whose IDs match without being the same (`gb|X|` and `gb|X.1|`), it makes one hit of two that follow each other and lists the first one twice in `-outfmt 11`. In `-outfmt 1`–`4`, NCBI can leave alignments out or stop when a `tblastx` query and hit have one ID, and for two database sequences in `tblastn` it shows the second sequence's row with the first one's letters. For two database sequences in `-outfmt 18`, NCBI gives the second one the first one's organism or leaves it out.
+- **`tblastn` with `-in_pssm`.** When a sequence has the ID of the PSSM's query: with `-db` (even without `-parse_deflines`), NCBI behaves as for `-db` above in every format except `-outfmt 11`, including the wrong row without a message; with `-subject` and `-parse_deflines`, it stops with exit status 255. In `-outfmt 11`, NCBI stops with exit status 255 and LOSAT refuses the run, with `-db` and with `-subject`, whatever the IDs.
+- **`tblastx`, query and hit colliding.** NCBI can show the query's title, length and identity beside the same E-value (for example, `100.000%` in NCBI against `98.500%` in LOSAT for 3 mismatches in 200); when they have one ID, it can also leave alignments out or stop in `-outfmt 1`–`4`.
+- **Two database or `-subject` sequences with matching IDs, in `tblastn` or `tblastx`.** For two database sequences, NCBI can show one sequence's title, length and identity on the other's hit beside the same E-value, write them as one hit, show the second sequence's row with the first one's letters in `tblastn` `-outfmt 1`–`4`, or give the second one the first one's organism or leave it out in `-outfmt 18`. For two `-subject` records whose IDs match without being the same (`gb|X|` and `gb|X.1|`), NCBI makes one hit of two that follow each other and, in `-outfmt 11`, can list the earlier record again in place of the later one.
 - **A hit whose ID NCBI cannot find again** (commonly `-db "a b"` as above). NCBI writes `Unknown`, leaves the hit or report out, or stops.
 
 E-values, scores and the hits found are NCBI's. Coordinates are NCBI's too, except in one rare `tblastx` case with `-subject_loc` and `-parse_deflines` ([`tblastx`](programs/tblastx.md#differences-from-ncbi-blast)).

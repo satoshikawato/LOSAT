@@ -506,9 +506,13 @@ fn masks_of_a_query_and_a_subject_of_one_id_lie_on_their_own_rows() {
     });
     list.hsplist_count = 1;
     // Of the query's row (positions 0 to 9) and the subject's (8 to 17): the query's 4-6 and
-    // 12-15, the subject's 2-5 and 10-12.
+    // 12-15, the subject's 2-5, 8-9, which both rows hold, and 10-12.
     let query_masks = [vec![MaskedInterval::new(4, 6), MaskedInterval::new(12, 15)]];
-    let subject_masks = [vec![MaskedInterval::new(2, 5), MaskedInterval::new(10, 12)]];
+    let subject_masks = [vec![
+        MaskedInterval::new(2, 5),
+        MaskedInterval::new(8, 9),
+        MaskedInterval::new(10, 12),
+    ]];
     let placements = crate::blastinput::seq_range::Placements::default();
     let input = crate::blastinput::seq_range::QueryInput::whole(&queries);
     let rows = Rows::new(
@@ -525,6 +529,6 @@ fn masks_of_a_query_and_a_subject_of_one_id_lie_on_their_own_rows() {
     let hits = pairwise_hits(&[Some(list)], &rows, None, None).unwrap();
     assert_eq!(
         (hits[0].query_seq.as_deref(), hits[0].subject_seq.as_deref()),
-        (Some("ACGTacGTTG"), Some("TGcaACGTTG"))
+        (Some("ACGTacGTTG"), Some("tGcaACGTTG"))
     );
 }

@@ -2,4 +2,4 @@
   NCBI BLAST+; LOSAT had read the line as a gap.
 - `-import_search_strategy` with a hand-edited subject: a protein with a character that is no residue ends with the error of
   NCBI BLAST+ (`Invalid residues found at positions ...`), and a subject with a letter that LOSAT would read in another way
-  than NCBI BLAST+ (a nucleotide's `U` or lower case, a protein's `-`) is refused; LOSAT had searched another sequence.
+  than NCBI BLAST+ (such as a nucleotide's `U` or lower case, or a gap in a protein) is refused; LOSAT had searched another sequence.

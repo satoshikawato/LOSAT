@@ -1003,6 +1003,7 @@ impl Start {
                     .collect();
                 let text = super::queries::render_subjects(
                     &values,
+                    !self.imported.options.options.program.subject_is_nucleotide(),
                     parse_deflines,
                     strategy_text(self.imported.to_files, "subject")?,
                 )

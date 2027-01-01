@@ -1,7 +1,7 @@
 //! The parts of a search's results, one per search call of the engine: the whole search, or with
-//! psiblast's rounds one part per round of each query (`FormatObserver::round_begin`). Each part
-//! has its own hit list, HSP numbers, statistics and database ranks; this is where `run_collect`
-//! and `run_batches` turn them into the records of the whole search.
+//! psiblast's rounds one part per round of each query (`FormatObserver::round_begin`), and in
+//! deltablast's round 1 against several `-subject` records one per record. Each part has its own hit list, HSP numbers, statistics and database ranks; this is where `run_collect` and
+//! `run_batches` turn them into the records of the whole search.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:250-285 (cited at
 //! `local_blast::FormatObserver::round_begin`: each round's `CSearchResultSet`, formatted with its
@@ -13,7 +13,9 @@ use std::sync::Arc;
 use super::input::Inputs;
 use super::local_blast::{FoundSubject, PhiOccurrence, ReportedSubject};
 use super::program::Program;
-use super::run::{query_ordinal, records, HspRecord, QueryMessage, QueryRounds, QueryStats};
+use super::run::{
+    query_ordinal, records, HspRecord, QueryMessage, QueryRounds, QueryStats, SharedRecords,
+};
 use super::view::SubjectRow;
 use crate::blastinput::seq_range::SequenceRange;
 use crate::record::FastaRecord;
@@ -29,6 +31,9 @@ struct Part {
     /// The searched query of a round, which the call numbers 0; 0 in a search without rounds,
     /// whose calls number the searched queries themselves.
     query: usize,
+    /// The `-subject` record that the call numbers 0 (`FormatObserver::round_begin`): 0 but in
+    /// deltablast's round 1 against several records.
+    subject: usize,
     /// By the call's query number: the statistics.
     query_stats: Vec<Option<QueryStats>>,
     /// The sequences that a database search's hit list names, by the call's ranks.
@@ -44,15 +49,22 @@ struct Part {
 }
 
 impl Part {
-    fn new(query: usize, round: u32) -> Self {
+    fn new(query: usize, round: u32, subject: usize) -> Self {
         Self {
             round,
             query,
+            subject,
             query_stats: Vec::new(),
             database_subjects: None,
             found_subjects: None,
             occurrences: None,
         }
+    }
+
+    /// The part's place among the records: a query's rounds follow one another, and the records of
+    /// `-subject` in a round.
+    fn place(&self) -> (usize, u32, usize) {
+        (self.query, self.round, self.subject)
     }
 }
 
@@ -70,8 +82,8 @@ struct PartScores {
 /// rounds converged.
 pub(super) struct Parts {
     parts: Vec<Part>,
-    /// The part that the events now fill: the last, or one that began again
-    /// (`FormatObserver::round_begin`).
+    /// The part that the events now fill: the last, or one that began before
+    /// (`FormatObserver::round_again`, `FormatObserver::round_result`).
     current: usize,
     /// Whether the search has rounds (a `round_begin` came).
     rounds: bool,
@@ -95,11 +107,12 @@ pub(super) struct Parts {
 
 /// The records of a search's parts (`Parts::finish`).
 pub(super) struct Finished {
-    /// The HSPs of every part, in the order of the parts: `index` counts over them from the
-    /// `first_index` given.
+    /// The HSPs of every part, by query, round and `-subject` record of the part (`Part::place`):
+    /// `index` counts over them from the `first_index` given.
     pub(super) hsps: Vec<HspRecord>,
-    /// By part: how many of `hsps` it holds.
-    pub(super) lengths: Vec<usize>,
+    /// The parts in the order of `hsps`: each part's number in the order in which the parts began,
+    /// and how many of `hsps` it holds.
+    pub(super) lengths: Vec<(usize, usize)>,
     /// By query record of the inputs: the statistics of its first round.
     pub(super) query_stats: Vec<Option<QueryStats>>,
     /// By query record of the inputs: its rounds.
@@ -113,7 +126,7 @@ impl Parts {
     /// hands over the values of the description table of each subject (`Inputs::subject_rows`).
     pub(super) fn new(rows: bool) -> Self {
         Self {
-            parts: vec![Part::new(0, 1)],
+            parts: vec![Part::new(0, 1, 0)],
             current: 0,
             rounds: false,
             rows,
@@ -135,14 +148,34 @@ impl Parts {
     }
 
     /// `FormatObserver::round_begin`: the next call is round `round` of the searched query
-    /// `query`. The first round of the search takes the part that no call has filled yet.
-    pub(super) fn round_begin(&mut self, query: usize, round: u32) {
+    /// `query`, its result against the `-subject` records from `subject` on. The first round of
+    /// the search takes the part that no call has filled yet.
+    pub(super) fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
         if self.rounds {
-            self.parts.push(Part::new(query, round));
+            self.parts.push(Part::new(query, round, subject));
             self.current = self.parts.len() - 1;
         } else {
             self.rounds = true;
-            self.parts[0] = Part::new(query, round);
+            self.parts[0] = Part::new(query, round, subject);
+        }
+    }
+
+    /// `FormatObserver::round_result`: the events fill the part of this query, round and subject,
+    /// which began before.
+    pub(super) fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        let place = (query, round, subject);
+        // A batch's results come in the order in which they began: the part after the current one,
+        // or for the first result a part before it.
+        let next = self.current + 1;
+        let part = match self.parts.get(next) {
+            Some(part) if part.place() == place => Some(next),
+            _ => self.parts[..next]
+                .iter()
+                .rposition(|part| part.place() == place),
+        };
+        debug_assert!(part.is_some(), "the result {place:?} did not begin");
+        if let Some(part) = part {
+            self.current = part;
         }
     }
 
@@ -163,9 +196,13 @@ impl Parts {
         part.query_stats[q_idx] = QueryStats::of_context(stats);
     }
 
-    /// `FormatObserver::search_messages`.
+    /// `FormatObserver::search_messages`. The result of each `-subject` record of a round gives the
+    /// round's messages: those of the first are taken.
     pub(super) fn search_messages(&mut self, q_idx: usize, messages: Vec<SearchMessage>) {
         let part = self.current_mut();
+        if part.subject > 0 {
+            return;
+        }
         let (q_idx, round) = (part.query + q_idx, part.round);
         self.messages
             .extend(messages.into_iter().map(|message| QueryMessage {
@@ -262,7 +299,9 @@ impl Parts {
     }
 
     /// The records of the parts, from the hit lists that the calls handed over (`hits`, one per
-    /// call, in the order of the calls), with `index` counted from `first_index`; the statistics
+    /// call, in the order of the calls), with `index` counted from `first_index`, in the order of
+    /// `Part::place`: that of the calls but with deltablast's `-num_iterations 0`, which searches
+    /// round 1 of every query of a batch before the first query's next round; the statistics
     /// and rounds of each query of `inputs`, whose searched queries are `ordinals`
     /// (`run::searched_queries`); the query of a PSSM search is the one the search reported
     /// (`pssm_query`). A search that handed over no hit list has no records. The lists end here:
@@ -299,7 +338,11 @@ impl Parts {
         };
         let mut hsps = Vec::new();
         let mut lengths = Vec::with_capacity(self.parts.len());
-        for (part, list) in self.parts.iter().zip(hits) {
+        let mut shared = SharedRecords::new(inputs);
+        let mut lists: Vec<_> = hits.into_iter().enumerate().collect();
+        lists.sort_by_key(|&(part, _)| self.parts[part].place());
+        for (number, list) in lists {
+            let part = &self.parts[number];
             // The search has ended and its report code has dropped the list: this is the last
             // reference, so the records take the list and nothing is copied.
             debug_assert_eq!(
@@ -317,13 +360,14 @@ impl Parts {
                     part.database_subjects.as_deref(),
                     part.found_subjects.as_deref(),
                 ),
-                (part.query, part.occurrences.as_deref()),
+                (part.query, part.subject, part.occurrences.as_deref()),
+                &mut shared,
             );
             for record in records.iter_mut() {
                 record.index += first_index + hsps.len();
                 record.round = part.round;
             }
-            lengths.push(records.len());
+            lengths.push((number, records.len()));
             // The first part's records are taken as they are: most searches have no other.
             if hsps.is_empty() {
                 hsps = records;
@@ -334,7 +378,8 @@ impl Parts {
         let queries = inputs.query_count();
         let mut query_stats = vec![None; queries];
         let mut round_stats: Vec<Vec<Option<QueryStats>>> = vec![Vec::new(); queries];
-        for part in &self.parts {
+        // The results of a round's `-subject` records have the round's statistics: the first's.
+        for part in self.parts.iter().filter(|part| part.subject == 0) {
             for (q_idx, stats) in part.query_stats.iter().enumerate() {
                 let ordinal = query_ordinal(ordinals, part.query + q_idx);
                 if ordinal >= queries {
@@ -394,13 +439,13 @@ fn rows(
         return rows;
     }
     let mut first = 0;
-    let mut scores = scores.iter().peekable();
-    for (part, (list, &length)) in subjects.iter().zip(&finished.lengths).enumerate() {
+    for &(part, length) in &finished.lengths {
         let records = &finished.hsps[first..first + length];
         first += length;
-        let Some(PartScores { query, values, .. }) = scores.next_if(|of| of.part == part) else {
+        let Ok(at) = scores.binary_search_by_key(&part, |of| of.part) else {
             continue;
         };
+        let PartScores { query, values, .. } = &scores[at];
         // Each subject by query, subject and pattern occurrence (`HspRecord::occurrence`).
         let by_subject: std::collections::HashMap<(usize, u32, Option<u32>), TableRow> = values
             .iter()
@@ -409,7 +454,7 @@ fn rows(
                 Some(((q_idx, values.s_idx, values.occurrence), values.row?))
             })
             .collect();
-        let subjects: Vec<_> = list
+        let subjects: Vec<_> = subjects[part]
             .iter()
             .zip(records)
             .map(|(&s_idx, record)| (record.q_idx, s_idx, record.occurrence))
@@ -427,3 +472,7 @@ fn rows(
     }
     rows
 }
+
+#[cfg(test)]
+#[path = "parts_tests.rs"]
+mod tests;

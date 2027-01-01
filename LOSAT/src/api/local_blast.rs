@@ -1655,8 +1655,18 @@ pub trait FormatObserver {
     /// the next hit list (`ReportOutputs::hits`), its HSP events, `query_stats` and
     /// `search_messages` (whose `q_idx` is 0, the round's only query) and `database_subjects`
     /// belong to that round, and its HSP numbers start again at 0. A search without rounds never
-    /// calls it.
-    fn round_begin(&mut self, _query: usize, _round: u32) {}
+    /// calls it. deltablast calls it for its one round too, and in a round 1 against several
+    /// `-subject` records once for each record, whose result has a hit list of its own: `subject`
+    /// is the index of the record that the hit list numbers 0 (0 in every other call).
+    fn round_begin(&mut self, _query: usize, _round: u32, _subject: usize) {}
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-378
+    // NCBI prefetches the results of all of a batch's queries before it formats the first.
+    /// The events after it belong to the result of round `round` of the searched query `query`
+    /// against the `-subject` record `subject`, which began before (`round_begin` with the same
+    /// values): deltablast's round 1 begins every result of a query batch before it reports the
+    /// first.
+    fn round_result(&mut self, _query: usize, _round: u32, _subject: usize) {}
 
     /// The search's `nth` round (from 0: the `nth` call of `round_begin`) begins again: the run
     /// alone of a format of a call, after the call's shared search, gives the events of the

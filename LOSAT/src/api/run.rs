@@ -101,7 +101,8 @@ fn strand(protein: bool, start: usize, end: usize) -> Option<Strand> {
 pub struct HspRecord {
     /// 0-based position of the HSP in the final, sorted hit list; the same HSP has the same
     /// index in every report (`Report::spans`). With psiblast's rounds the hit lists of the
-    /// rounds of each query follow one another, as the reports write them.
+    /// rounds of each query follow one another, as the reports write them (but deltablast's with
+    /// `-num_iterations 0`, which write round 1 of every query of a batch first).
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
     /// `-query_loc`, a query record that NCBI skips because it ends two letters or more before the
@@ -558,8 +559,8 @@ impl FormatObserver for RangeRecorder {
         self.parts.found_subjects(subjects);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.parts.round_begin(query, round);
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_begin(query, round, subject);
         // A round's report starts its subjects' headings again.
         self.heading_start.fill(None);
         self.heading.fill(None);
@@ -573,6 +574,13 @@ impl FormatObserver for RangeRecorder {
     fn round_again(&mut self, nth: usize) {
         self.parts.round_again(nth);
         // The round's report of a format's run alone starts its subjects' headings again.
+        self.heading_start.fill(None);
+        self.heading.fill(None);
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_result(query, round, subject);
+        // The result's report starts its subjects' headings again.
         self.heading_start.fill(None);
         self.heading.fill(None);
     }
@@ -2108,6 +2116,25 @@ fn taken_row(row: Option<String>) -> Option<String> {
     })
 }
 
+/// What the records of a search's hit lists share (`records`): the ids, each read once, and how many
+/// records each query has so far in the round of the list.
+pub(super) struct SharedRecords {
+    query_ids: Vec<Option<Id>>,
+    subject_ids: Vec<Option<Id>>,
+    ranks: std::collections::HashMap<usize, usize>,
+}
+
+impl SharedRecords {
+    /// Those of a search of `inputs`, before its first list.
+    pub(super) fn new(inputs: Inputs<'_>) -> Self {
+        Self {
+            query_ids: vec![None; inputs.query.len()],
+            subject_ids: vec![None; inputs.subject.len()],
+            ranks: std::collections::HashMap::new(),
+        }
+    }
+}
+
 /// The HSP records of the final hit list of a search of `inputs`, which take the hits' aligned
 /// rows: a copy would hold the two rows of each HSP twice, for long alignments most of the list's
 /// memory. `qlen` is the record's length
@@ -2119,9 +2146,14 @@ fn taken_row(row: Option<String>) -> Option<String> {
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
+/// `subject_base` is the `-subject` record that it numbers 0: deltablast's round 1 has a hit list
+/// for each record, and the ranks of a query go on over the lists of a round, which come in the
+/// order of the records (0 in every other search, whose lists each start the ranks again).
+/// `shared`: what the lists of the search share.
 /// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
 /// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`, with
 /// its `query_length`) and whose pattern occurrence is its `occurrence`; `None` in every other search.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
@@ -2129,7 +2161,8 @@ pub(super) fn records(
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
     (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
-    (query_base, occurrences): (usize, Option<&[PhiOccurrence]>),
+    (query_base, subject_base, occurrences): (usize, usize, Option<&[PhiOccurrence]>),
+    shared: &mut SharedRecords,
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
     let subject_protein = is_protein(program, Role::Subject);
@@ -2138,9 +2171,14 @@ pub(super) fn records(
         Program::Blastx | Program::Tblastx | Program::Rpstblastn
     );
     let translated_subject = matches!(program, Program::Tblastn | Program::Tblastx);
-    let mut ranks: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let mut query_ids = vec![None; inputs.query.len()];
-    let mut subject_ids = vec![None; inputs.subject.len()];
+    let SharedRecords {
+        query_ids,
+        subject_ids,
+        ranks,
+    } = shared;
+    if subject_base == 0 {
+        ranks.clear();
+    }
     let mut records: Vec<HspRecord> = hits
         .into_iter()
         .enumerate()
@@ -2157,17 +2195,22 @@ pub(super) fn records(
             let this_rank = *rank;
             *rank += 1;
             // A database's sequences are the hit list's (`FormatObserver::database_subjects`).
+            let record_index = subject_base + s_idx;
             let (subject_index, subject_id, subject_length) = match database_subjects {
                 Some(subjects) => {
                     let subject = &subjects[s_idx];
                     (subject.oid as usize, subject.id.clone(), subject.length)
                 }
                 None => (
-                    s_idx,
-                    shared_id(&mut subject_ids, s_idx, || {
-                        report_id(&inputs.subject[s_idx], Role::Subject, subject_protein)
+                    record_index,
+                    shared_id(subject_ids, record_index, || {
+                        report_id(
+                            &inputs.subject[record_index],
+                            Role::Subject,
+                            subject_protein,
+                        )
                     }),
-                    length(Role::Subject, s_idx),
+                    length(Role::Subject, record_index),
                 ),
             };
             let (subject_id, subject_length) = match found_subjects
@@ -2215,7 +2258,7 @@ pub(super) fn records(
                 rank: this_rank,
                 round: 1,
                 occurrence: occurrence.map(|occurrence| occurrence.number),
-                query_id: shared_id(&mut query_ids, q_idx, || inputs.query_report_id(q_idx)),
+                query_id: shared_id(query_ids, q_idx, || inputs.query_report_id(q_idx)),
                 subject_id,
                 raw_score: hit.raw_score,
                 bit_score: hit.bit_score,
@@ -2626,7 +2669,7 @@ fn collect(
             let places = |recorded: &mut Vec<Vec<Vec<Option<Range<usize>>>>>| {
                 let mut places = Vec::with_capacity(hsps.len());
                 if ordinal == 0 {
-                    for (part, &length) in finished.lengths.iter().enumerate() {
+                    for &(part, length) in &finished.lengths {
                         places.extend(RangeRecorder::places(recorded, part, slot, length));
                     }
                 }

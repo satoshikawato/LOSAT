@@ -376,15 +376,15 @@ impl ColumnReport {
             .collect()
     }
 
-    /// The values of `columns` for the `hsps` records of a batch, `lengths` of them in each part
-    /// of the search (`parts::Finished`), from the reports in `writers` whose rows `rows` names.
+    /// The values of `columns` for the `hsps` records of a batch, which are those of the parts
+    /// `lengths` of the search in turn (`parts::Finished`), from the reports in `writers` whose rows `rows` names.
     pub(super) fn cut(
         &self,
         columns: &Columns,
         writers: Vec<ReportWriter>,
         rows: RowRanges,
         hsps: usize,
-        lengths: &[usize],
+        lengths: &[(usize, usize)],
     ) -> Result<ColumnValues, Error> {
         if let Some(text) = &rows.fault {
             return Err(fault(text));
@@ -395,13 +395,16 @@ impl ColumnReport {
             return Ok(values);
         }
         let written = |part: usize| rows.parts.get(part).map_or(0, |reports| reports[0].len());
-        let paired = (0..rows.parts.len().max(lengths.len()))
-            .all(|part| written(part) == lengths.get(part).copied().unwrap_or(0));
-        if !paired || lengths.iter().sum::<usize>() != hsps {
+        let paired = lengths
+            .iter()
+            .all(|&(part, length)| written(part) == length);
+        let rows_written: usize = (0..rows.parts.len()).map(written).sum();
+        let records: usize = lengths.iter().map(|&(_, length)| length).sum();
+        if !paired || rows_written != records || records != hsps {
             return Err(fault("not a row for each HSP"));
         }
         let mut row_values: Vec<&[u8]> = Vec::with_capacity(self.fields.len());
-        for (part, &length) in lengths.iter().enumerate() {
+        for &(part, length) in lengths {
             for index in 0..length {
                 let row = |report: usize| -> Option<&[u8]> {
                     let range = rows.parts[part].get(report)?.get(index)?.clone()?;
@@ -738,8 +741,13 @@ impl<O: FormatObserver> FormatObserver for ColumnObserver<'_, O> {
         self.batch.pssm_query(query);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.batch.round_begin(query, round);
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.batch.round_begin(query, round, subject);
+        self.rows.part_begin((self.part)(self.batch));
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.batch.round_result(query, round, subject);
         self.rows.part_begin((self.part)(self.batch));
     }
 

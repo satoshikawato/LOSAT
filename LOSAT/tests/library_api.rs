@@ -8675,6 +8675,13 @@ type OneRecordRow = (
 );
 const ONE_RECORD_ROWS: &[OneRecordRow] = &[
     (
+        Program::Blastp,
+        "db_search/of1/selfseg3.fa",
+        "db_search/of1/selfseg3.fa",
+        &["-parse_deflines", "-seg", "yes"],
+        &["1", "2", "3", "4"],
+    ),
+    (
         Program::Tblastx,
         "db_search/of1/txself.fa",
         "db_search/of1/txself.fa",
@@ -8787,9 +8794,9 @@ const ONE_RECORD_ROWS: &[OneRecordRow] = &[
 /// and as a subject by another is one record with it, as in one reading of both (before: only a
 /// reading of both marked it, `BelievedIds::shared`, so the query-anchored formats wrote the
 /// subject's rows apart from the query's, and wrote the section that NCBI BLAST+ aborts on): the
-/// command line's reports (`ONE_RECORD_ROWS`; TBLASTX's have the subject's rows apart from the
-/// query's in every reading, line RG-ID E1), and its
-/// refusal of the section that NCBI aborts on (`db.of1.bp.selfseg3.reject`).
+/// command line's reports (`ONE_RECORD_ROWS`). TBLASTX's and BLASTP's have the subject's rows apart
+/// from the query's in every reading (line RG-ID E1 and E5), BLASTP's also in the section that NCBI
+/// aborts on (`selfseg3.fa`).
 #[test]
 fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
     let input = |name: &str| {
@@ -8827,28 +8834,6 @@ fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
                 String::from_utf8_lossy(&bytes)
             );
         }
-    }
-    // BLASTP's section that NCBI BLAST+ aborts on: refused, as one reading refuses it.
-    let path = input("db_search/of1/selfseg3.fa");
-    let bytes = std::fs::read(&path).unwrap();
-    let search = validate(Program::Blastp, &["-parse_deflines", "-seg", "yes"]).unwrap();
-    let one = read_input_records(&search, &bytes, &bytes).unwrap();
-    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
-    let (_, subjects) = read_inputs(&search, b"", &bytes).unwrap();
-    for outfmt in ["1", "2", "3", "4"] {
-        let refused = run_collect(&search, one.inputs(), &[outfmt]).unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("is both a query and a subject under -parse_deflines"),
-            "-outfmt {outfmt}: {refused}"
-        );
-        let two = run_collect(&search, Inputs::new(&queries, &subjects), &[outfmt]);
-        assert_eq!(
-            two.map(drop).map_err(|error| error.to_string()),
-            Err(refused.to_string()),
-            "-outfmt {outfmt}"
-        );
     }
 }
 

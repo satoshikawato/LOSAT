@@ -1171,68 +1171,56 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
     }
 }
 
-// BLASTP's query-anchored formats refuse the section that NCBI BLAST+ aborts on (selfseg3, the
-// rejection row `db.of1.bp.selfseg3.reject`) in the search that reports the query, before its
-// first byte (line RG T3a review 2 D3): a run of many queries takes the block search, which refuses
-// in the query's block, after the reports of the blocks before (NCBI's own bytes before its abort
-// depend on its buffers, so no prefix is NCBI's); the search of all queries refuses before any byte
-// of a report, after the prolog that BLASTP writes before its first batch (line RG item T4b-f).
-// `BATCH_SIZE=1` and `LOSAT_X_BPQBLOCK=1` make each query a block of its own.
+// BLASTP's query-anchored formats write the record that is both the query and the subject as two rows
+// (selfseg3, where NCBI BLAST+ 2.17.0 aborts; line RG-ID E5): the report is that of the same query
+// under another id, whose bytes are NCBI's (row `db.of1.bp.selfseg3`; formats 1 to 4 with the query
+// `qa` before it, 2027-01-01). `BATCH_SIZE=1` and `LOSAT_X_BPQBLOCK=1` make each query a block of its
+// own; the search of all queries writes the same.
 #[test]
-fn blastp_query_anchored_abort_is_refused_in_the_block_that_reports_it() {
+fn blastp_query_anchored_writes_a_record_that_is_the_query_and_the_subject() {
     let of1 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1");
     let dir = temp_dir("anchored-blocks");
-    let query = dir.join("q.fa");
-    let mut queries = std::fs::read(of1.join("qa.fa")).unwrap();
-    queries.extend(std::fs::read(of1.join("selfseg3.fa")).unwrap());
-    std::fs::write(&query, queries).unwrap();
-    let run_query = |query: &Path, blocks: &str, threads: &str| {
-        let output = losat()
-            .arg("blastp")
-            .arg("-query")
-            .arg(query)
-            .arg("-subject")
-            .arg(of1.join("selfseg3.fa"))
-            .args(["-parse_deflines", "-seg", "yes", "-outfmt", "1"])
-            .args(["-num_threads", threads])
-            .env("BATCH_SIZE", "1")
-            .env("LOSAT_X_BPQBLOCK", blocks)
-            .output()
-            .unwrap();
-        (
-            output.status.code().unwrap_or(-1),
-            String::from_utf8(output.stdout).unwrap(),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        )
-    };
-    let run = |blocks: &str, threads: &str| run_query(&query, blocks, threads);
-    // The prolog: the bytes before the first query's report of the run of the first query alone,
-    // which the search writes to its end.
-    let (status, alone, stderr) = run_query(&of1.join("qa.fa"), "0", "1");
-    assert_eq!(status, 0, "the first query alone: {stderr}");
-    let prolog = &alone[..alone.find("\n\nQuery=").expect("the first query's report")];
-    assert!(
-        prolog.starts_with(concat!("BLASTP (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n")),
-        "{alone}"
-    );
-    let refusal =
-        "the record lcl|selfseg3 is both a query and a subject under -parse_deflines and \
-                   NCBI BLAST+ aborts on its query-anchored alignments";
-    for threads in ["1", "4"] {
-        let (status, stdout, stderr) = run("0", threads);
-        assert_eq!(status, 1, "n{threads}: {stderr}");
-        assert_eq!(stdout, prolog, "n{threads}: exactly the prolog");
-        assert!(stderr.contains(refusal), "n{threads}: {stderr}");
-        let (status, stdout, stderr) = run("1", threads);
-        assert_eq!(status, 1, "blocks n{threads}: {stderr}");
-        assert!(stderr.contains(refusal), "blocks n{threads}: {stderr}");
+    let first = std::fs::read_to_string(of1.join("qa.fa")).unwrap();
+    let record = std::fs::read_to_string(of1.join("selfseg3.fa")).unwrap();
+    let (query, other) = (dir.join("q.fa"), dir.join("other.fa"));
+    std::fs::write(&query, format!("{first}{record}")).unwrap();
+    let renamed = record.replacen(">selfseg3", ">sxlfseg3", 1);
+    assert_ne!(renamed, record);
+    std::fs::write(&other, format!("{first}{renamed}")).unwrap();
+    for outfmt in ["1", "2", "3", "4"] {
+        let run = |query: &Path, blocks: &str, threads: &str| {
+            let output = losat()
+                .arg("blastp")
+                .arg("-query")
+                .arg(query)
+                .arg("-subject")
+                .arg(of1.join("selfseg3.fa"))
+                .args(["-parse_deflines", "-seg", "yes", "-outfmt", outfmt])
+                .args(["-num_threads", threads])
+                .env("BATCH_SIZE", "1")
+                .env("LOSAT_X_BPQBLOCK", blocks)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{outfmt} {blocks} n{threads}: {stderr}"
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let expected = run(&other, "0", "1").replace("sxlfseg3", "selfseg3");
         assert!(
-            stdout
-                .strip_prefix(prolog)
-                .is_some_and(|reports| reports.starts_with("\n\nQuery= qa query protein alpha\n"))
-                && !stdout.contains("Query= selfseg3"),
-            "blocks n{threads}: {stdout}"
+            expected.contains("Query= selfseg3 split diagonal\n"),
+            "{outfmt}: {expected}"
         );
+        for (blocks, threads) in [("0", "1"), ("0", "4"), ("1", "1"), ("1", "4")] {
+            assert_eq!(
+                run(&query, blocks, threads),
+                expected,
+                "{outfmt} {blocks} n{threads}"
+            );
+        }
     }
 }
 

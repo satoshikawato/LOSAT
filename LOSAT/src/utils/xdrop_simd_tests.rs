@@ -1280,13 +1280,13 @@ fn large_x_drop_takes_the_wide_lanes() {
 // largest that the tables hold (blastn accepts one less); every row form, both trace layouts.
 #[test]
 fn scores_past_the_16_bit_lanes_take_the_wide_lanes() {
-    let mut rng = Rng(0x3A84_6B1F_70D2_95CB);
+    let mut rng = Random::xorshift(0x3A84_6B1F_70D2_95CB);
     let mut sc = XdropScratch::new();
     let (mut small_x, mut ops_total) = (0usize, 0usize);
     for case in 0..240usize {
         sc.x_test_rows([Some(128), Some(320), None][case % 3]);
         sc.x_nib = case % 2 == 0;
-        let len = 1 + rng.below(if case % 7 == 0 { 1200 } else { 200 }) as usize;
+        let len = 1 + rng.below(if case % 7 == 0 { 1200 } else { 200 });
         let mut p = nucleotide_problem(&mut rng, 1, len);
         // the largest score at 2001 .. 32767, the others in proportion
         let top = [2001, 3000, 30_000, i16::MAX as i32][case % 4];
@@ -1307,9 +1307,9 @@ fn scores_past_the_16_bit_lanes_take_the_wide_lanes() {
             continue;
         }
         let x = match case % 3 {
-            0 => rng.below(20_000) as i32,
-            1 => rng.below(40 * top as u64) as i32,
-            _ => (1 << 20) + rng.below(1 << 29) as i32,
+            0 => rng.below(20_000),
+            1 => rng.below(40 * top),
+            _ => (1 << 20) + rng.below(1 << 29),
         };
         let (m, n) = (&p.m, p.n);
         let t = build_tables(&|a: u8, b: u8| m[a as usize * n + b as usize], n)
@@ -1353,7 +1353,7 @@ fn scores_past_the_16_bit_lanes_take_the_wide_lanes() {
     };
     let t = build_tables(&score, 16).expect("the tables hold these scores");
     let scores = Scores::Tables { t: &t, n: 16 };
-    let q: Vec<u8> = (0..150).map(|_| rng.below(4) as u8).collect();
+    let q: Vec<u8> = (0..150).map(|_| rng.below(4)).collect();
     let p = Problem {
         s: q.clone(),
         q,

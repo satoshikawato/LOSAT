@@ -7893,13 +7893,15 @@ Scheduling (each value computed by one thread with the original function; order 
   table is added, and nothing is written past the three entries the offset arrays have after their end. Every call
   returns NCBI's pairs and scan range (tests `x_scan_compact_equals_ncbi_scan_on_made_tables`, 2-, 3- and 4-letter
   words, and `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
-  `tests/tblastx_cell_copy.rs` for whole searches). `LOSAT_X_STATS` prints `[X_STATS] TBXCELLCOPY calls=`. One thread,
-  GitHub's runners, paired rounds against dev 870de3861f, reports equal (arm64: Neoverse N2 and V3; x86-64: AMD and
-  Intel; 2027-01-01), against E. coli EDL933 and the fly genome: wall time with a query of 1,500 bases ×0.72 to 0.83
-  on arm64 and ×0.74 to 0.76 on x86-64, with five such queries ×0.75 to 0.84 and ×0.78 to 0.83, with 300 bases ×0.98
-  to 0.99 and ×0.96 to 0.98; at `-word_size 4` with 1,500 bases ×0.70 to 0.84 and ×0.71 to 0.77, with 300 bases ×0.97
-  to 1.01 and ×0.96 to 0.97; at `-word_size 2` with 300 bases ×0.86 to 0.88 and ×0.84 to 0.86. Max RSS within 128 KiB
-  of `=0`.
+  `tests/tblastx_cell_copy.rs` for whole searches). `LOSAT_X_STATS` prints `[X_STATS] TBXCELLCOPY calls=`. The same
+  pull request gave the word loop that lists the candidates (`x_aascan_bf.rs` `x_block_candidates`) constant shifts
+  for words of 2 and 4 letters, as it had for 3; `=0` has them too. One thread, GitHub's runners, paired rounds
+  against dev 870de3861f, reports equal (arm64: Neoverse N2; x86-64: AMD and Intel; 2027-01-01), against E. coli
+  EDL933 and the fly genome: wall time with a query of 1,500 bases ×0.79 to 0.82 on arm64 and ×0.73 to 0.77 on x86-64,
+  with five such queries ×0.82 to 0.85 and ×0.77 to 0.85, with 300 bases ×0.98 to 0.99 and ×0.95 to 0.97; at
+  `-word_size 4` with 1,500 bases ×0.80 to 0.83 and ×0.72 to 0.79, with five ×0.82 to 0.84 and ×0.89 to 0.90, with 300
+  bases ×0.97 to 0.99 and ×0.95 to 0.97; at `-word_size 2` with 300 bases ×0.85 to 0.86 on both. Max RSS ×0.997 to
+  1.006.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

@@ -980,10 +980,10 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
             let at = (bytes.windows(title.len()).position(|at| at == title)).expect("the title");
             bytes[at + 5] = 0xE9;
         }
-        std::fs::write(dir.path(&format!("title.{kind}")), bytes).unwrap();
+        std::fs::write(dir.path(name), bytes).unwrap();
     }
     let place = |db: &str| match db {
-        "title" => dir.path(db).to_str().unwrap().to_string(),
+        "title" => dir.path("nucl_v5").to_str().unwrap().to_string(),
         _ => ids(db),
     };
     for (db, outfmt, blastdb, threads, refused) in [

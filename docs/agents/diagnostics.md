@@ -7483,10 +7483,10 @@ Scheduling (each value computed by one thread with the original function; order 
   calls fill holds 32,768 + the longest chain of the lookup table, at most 1024 x the longest chain
   (`tblastn/search_seed.rs` `x_scan_plan`; `X_PAIR_ROOM` gives the measurements behind the size); NCBI's holds 4,096 +
   the longest chain, which the units of `LOSAT_X_TBNSCANRESUME` take. The size only decides where a scan call stops.
-- TBNDIAGPACK (graduated 2027-01-01; no variable, no previous path): the diagonal table of tblastn's two-hit word
-  finder holds NCBI's four-byte `DiagStruct` where the table's values fit it, as for the default windows
-  (`tblastn/search_init.rs` `XDiagCells`, `x_packs`); other windows, and the subjects whose units run in order on
-  NCBI's own table start, keep `(last_hit, flag)` pairs.
+- TBNDIAGPACK (graduated 2027-01-01; no variable, no previous path): the diagonal table of tblastn's two-hit word finder
+  holds NCBI's four-byte `DiagStruct` where the table's values fit it: every window above the word size and up to 2^28
+  (`tblastn/search_init.rs` `XDiagCells`, `x_packs`); other windows, and the subjects whose units run in order on NCBI's
+  own table start, keep `(last_hit, flag)` pairs.
 - TBNHITSTEP (graduated 2027-01-01; no variable, no previous path): the two-hit loop of tblastn's units (TBNHITBF,
   graduated) takes each hit's too-far and overlap outcomes from one compare, two hits a step
   (`tblastn/x_tbn_hitbf.rs` `x_hits_steps`, `x_hit_step`; exactness argument in its header).
@@ -7791,9 +7791,9 @@ Scheduling (each value computed by one thread with the original function; order 
   (the A/B's pair 49.0 -> 54.6 MiB, a later run of 3 pairs on the same core 54.6 -> 49.0 MiB in each pair).
 - TBNLINKSETS (graduated 2027-01-01; no variable, no previous path): a linked set of two or more is a linking candidate
   of a head only when the head's subject lookup (TBNLINKWIN, graduated) meets one of the set's HSPs, and then every HSP
-  of it in the head's window is (`tblastn/stage_d_linking/x_link_window.rs` `XLinkWindow::candidates`, which gives why
-  no link is lost). Before, every head tested every set in its window again: 35 human proteins x the human genome took
-  x0.24-0.43 of the time at 8 to 32 threads (2026-10-26).
+  of it in the head's window is (`tblastn/stage_d_linking/x_link_window.rs` `XLinkWindow::candidates`; why no link is
+  lost: the header of that file). Before, every head tested every set in its window again: 35 human proteins x the human
+  genome took x0.24-0.43 of the time at 8 to 32 threads (2026-10-26).
 - `LOSAT_X_TBNREAPIDX=1` tblastn (speed; in the strict set from the pull request that added it, 2026-10-26;
   `=0` turns it off; `tblastn/kappa/x_reap_index.rs` `x_reap_keep`, used by `kappa.rs`
   `reap_contained_postredo_hsps`): after the composition-based redo of a match, NCBI removes every HSP whose two end

@@ -36,8 +36,8 @@ fn stats(stderr: &str) -> Option<[u64; 4]> {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1713-1723 (above). The report does not
-// depend on the threads; the line is there, and fewer candidates were tested than the windows held.
-// The whole file of queries forms sets of two or more that the lookup meets.
+// depend on the threads; the line is there. With the whole file of queries fewer candidates were tested than the windows
+// held, and there are sets of two or more that the lookup meets.
 #[test]
 fn the_report_is_the_same_at_every_thread_count_and_the_lookup_ran() {
     // The first protein of `PemoMJNVA.faa` and the whole file.
@@ -50,10 +50,10 @@ fn the_report_is_the_same_at_every_thread_count_and_the_lookup_ran() {
         );
         let [heads, window, chosen, sets] = stats(&stderr).expect("a line");
         assert!(heads > 0 && chosen <= window, "{query:?}");
-        assert!(
-            sets > 0 || !many,
-            "{query:?}: the lookup must bring sets in"
-        );
+        if many {
+            assert!(chosen < window, "{query:?}: {chosen} of {window} tested");
+            assert!(sets > 0, "{query:?}: the lookup must bring sets in");
+        }
         for threads in [2, 4] {
             let (report, _) = tblastn(query, threads);
             assert!(report == expected, "{query:?}: {threads} threads");

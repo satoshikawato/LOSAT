@@ -42,9 +42,9 @@
 //! is a power of two and its `mask` is that length minus one (`Diagonals::new`), so this is the
 //! reference's index, and it is never past the end of the table.
 //!
-//! The loop runs for every offset array of the unit path (the former switch `LOSAT_X_TBNHITBF`
-//! graduated on 2026-10-26). TBLASTX's unit scan has a loop of this form under its own switch,
-//! LOSAT_X_TBXHITBF.
+//! The loop runs for every offset array of the unit path where the two-hit window is above the word
+//! size (the former switch `LOSAT_X_TBNHITBF` graduated on 2026-10-26). TBLASTX's unit scan has a
+//! loop of this form under its own switch, LOSAT_X_TBXHITBF.
 
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
 

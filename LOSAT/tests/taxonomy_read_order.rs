@@ -610,6 +610,51 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &["-num_descriptions", "0"],
         "0",
     ),
+    (
+        "blastn.cp5n",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastn.cp5",
+        "bad_magic",
+        "blastn",
+        "txr_n ids/txr_sn",
+        "txr_q.fna",
+        &["-task", "blastn"],
+        "5",
+    ),
+    (
+        "blastn.cp0",
+        "bad_magic",
+        "blastn",
+        "txr_n ids/txr_sn",
+        "txr_q.fna",
+        &["-task", "blastn", "-num_alignments", "0"],
+        "0",
+    ),
+    (
+        "blastn.cp0a",
+        "bad_magic",
+        "blastn",
+        "txr_n ids/txr_sn",
+        "txr_q.fna",
+        &["-task", "blastn", "-num_descriptions", "0"],
+        "0",
+    ),
+    (
+        "blastn.cp17n",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "17",
+    ),
     // A table without a field of the taxonomy entry reads the copies once too, at the first of
     // their rows (the second copy's).
     (
@@ -645,6 +690,24 @@ const CASES: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         "tblastn",
         "ndup_at",
         "pdup_q.faa",
+        &[],
+        "20 qseqid sseqid",
+    ),
+    (
+        "blastn.cp6n",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "6",
+    ),
+    (
+        "blastn.cp20n",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
         &[],
         "20 qseqid sseqid",
     ),
@@ -727,6 +790,51 @@ const PREFETCHED: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &[],
         "18",
     ),
+    (
+        "blastn.pf0",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "0",
+    ),
+    (
+        "blastn.pf5",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "5",
+    ),
+    (
+        "blastn.pf16",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "16",
+    ),
+    (
+        "blastn.pf18",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "18",
+    ),
+    (
+        "blastn.pf17",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "17",
+    ),
     // The tables that show nothing of a copy's taxonomy entry.
     (
         "tblastx.pf6",
@@ -764,6 +872,24 @@ const PREFETCHED: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         &[],
         "20 sseqid stitle",
     ),
+    (
+        "blastn.pf6",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "6",
+    ),
+    (
+        "blastn.pf20",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
+        &[],
+        "20 sseqid stitle",
+    ),
 ];
 
 /// Cases of the Seq-annots in the form of [`PREFETCHED`]: the prefetch reads for them where
@@ -784,6 +910,15 @@ const SEQ_ANNOTS: &[(&str, &str, &str, &str, &str, &[&str], &str)] = &[
         "tblastn",
         "ndup_at",
         "pdup_q.faa",
+        &[],
+        "8",
+    ),
+    (
+        "blastn.pf8",
+        "bad_magic",
+        "blastn",
+        "ndup_at",
+        "ndup_q.fna",
         &[],
         "8",
     ),
@@ -846,7 +981,11 @@ fn the_texts_of_the_reports_reads_come_where_ncbi_reads_the_subjects() {
 // copy's record twice and write none, `PD-LOSAT-NCBI-DEFECTS #2736`).
 #[test]
 fn a_table_with_the_copies_own_tax_ids_reads_each_copy() {
-    for (program, query) in [("tblastn", "pdup_q.faa"), ("tblastx", "ndup_q.fna")] {
+    for (program, query) in [
+        ("blastn", "ndup_q.fna"),
+        ("tblastn", "pdup_q.faa"),
+        ("tblastx", "ndup_q.fna"),
+    ] {
         for limit in [None, Some("0")] {
             for (outfmt, rows, texts) in [
                 ("6 sseqid", 2, 0),

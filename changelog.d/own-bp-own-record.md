@@ -11,3 +11,6 @@
   With `-parse_deflines`, the Rust library and `pylosat` no longer refuse a `blastn`, `blastp` or `tblastx` query whose ID
   a subject has with other letters: they write the command line's report
   ([record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2709.md)).
+- `blastp` with `-lcase_masking` and `-db_soft_mask` or `-db_hard_mask` now shows the database's masked letters in
+  lower case in `-outfmt 1`–`4`, as in NCBI BLAST+. In LOSAT 0.2.0, those formats showed them in upper case;
+  `-outfmt 0` was not affected.

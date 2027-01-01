@@ -141,6 +141,7 @@ pub(crate) fn x_scan_one_range_bf_at<B: XScanBase>(
     }
 
     // Each candidate is `position << 32 | index`.
+    let two = crate::algorithm::tblastx::x_scan_byte::vector::probe() & 16 != 0;
     let mut cand = [MaybeUninit::<u64>::uninit(); X_BLOCK];
     let mut totalhits: i32 = 0;
     let mut block_first = s_first;
@@ -158,6 +159,26 @@ pub(crate) fn x_scan_one_range_bf_at<B: XScanBase>(
                 base,
             )
         };
+        if two {
+            // PROBE ARM-14 (bit 16).
+            let stop = unsafe {
+                crate::algorithm::tblastx::x_scan_bf::x_copy_block(
+                    &cand,
+                    n,
+                    |ix| backbone.add(ix),
+                    &lookup.overflow,
+                    dest,
+                    &mut totalhits,
+                    array_size,
+                )
+            };
+            if let Some(s_off) = stop {
+                s_range[1] = (s_off - base.get()) as i32;
+                return totalhits;
+            }
+            block_first = block_last + 1;
+            continue;
+        }
         for c in &cand[..n] {
             // SAFETY: the first `n` candidates were written above.
             let c = unsafe { c.assume_init() };

@@ -202,8 +202,14 @@ pub(crate) fn x_scan_subject_compact_byte(
     let mut totalhits: i32 = 0;
     while determine_scanning_offsets(seq_ranges, 3, 3, s_range) {
         let s_last = s_range[2];
+        use crate::algorithm::tblastx::x_scan_byte::vector as v;
+        let scan = match v::probe() & 3 {
+            1 => v::scan_compact::<1>,
+            2 => v::scan_compact::<2>,
+            _ => v::scan_compact::<3>,
+        };
         totalhits += unsafe {
-            crate::algorithm::tblastx::x_scan_byte::vector::scan_compact(
+            scan(
                 lookup,
                 rank,
                 presence,
@@ -693,7 +699,7 @@ fn x_scan_one_range_compact<const COPY: bool>(
 /// many in `overflow`; `dest` is valid for `array_size + X_SCAN_BF_SLACK` pairs, and
 /// `0 <= *totalhits <= array_size`.
 #[inline(always)]
-unsafe fn x_copy_block(
+pub(crate) unsafe fn x_copy_block(
     cand: &[MaybeUninit<u64>; X_BLOCK],
     n: usize,
     cell_of: impl Fn(usize) -> *const BackboneCell,

@@ -755,6 +755,23 @@ unsafe fn copy_two<const LONG: usize>(
     let mut d = dest.add(totalhits as usize);
     let lim = dest.add(array_size as usize);
     let mut stop = None;
+    // Forms 1 and 2: the cells of their own entries up to the block's first longer one, by the loop
+    // of `copy_block_hold`; the rest of the block in two steps.
+    if LONG != 3 && AA_HITS_PER_CELL * end.offset_from_unsigned(c) <= lim.offset_from_unsigned(d) {
+        while c != end {
+            let cell = cell_of(*at_s.wrapping_add(*c as usize) as usize);
+            let numhits = (*cell).num_used as usize;
+            if numhits > AA_HITS_PER_CELL {
+                break;
+            }
+            write_cell_hold(d, cell, c);
+            d = opaque_entry(d.add(numhits));
+            c = c.add(1);
+        }
+        if c == end {
+            return (d.offset_from_unsigned(dest) as i32, None);
+        }
+    }
     while c != end {
         let cell = cell_of(*at_s.wrapping_add(*c as usize) as usize);
         let numhits = (*cell).num_used as usize;
@@ -782,8 +799,7 @@ unsafe fn copy_two<const LONG: usize>(
         let last = numhits - 4;
         // The fours written whatever the count: 8, 24 or 16 hits.
         let fixed = match LONG {
-            1 => 8,
-            2 => 24,
+            2 | 4 => 8,
             _ => 16,
         };
         let mut i = 4;
@@ -804,7 +820,7 @@ unsafe fn copy_two<const LONG: usize>(
 /// The scan of one range of a compacted table with the candidates from presence bytes.
 #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,popcnt"))]
 #[allow(clippy::too_many_arguments)]
-pub(crate) unsafe fn scan_compact(
+pub(crate) unsafe fn scan_compact<const LONG: usize>(
     lookup: &BlastAaLookupTable,
     rank: &[u32],
     presence: &XPresence,
@@ -843,7 +859,7 @@ pub(crate) unsafe fn scan_compact(
             &mut cand,
             named,
         );
-        let (t, stop) = copy_two::<1>(
+        let (t, stop) = copy_two::<LONG>(
             cell_of,
             lookup.overflow.as_ptr(),
             dest,

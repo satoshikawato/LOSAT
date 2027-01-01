@@ -23,9 +23,8 @@ of LOSAT Web's source.
 
 Paths are relative to the losat crate (the directory LOSAT/ of the repository).
 
-The comments also cite two public-domain sources outside NCBI's code, whose authors ask for no
-notice: lmdb++ (lmdb++.h, NCBI's copy of the C++ wrapper of LMDB) and SQLite (btree.c, for the
-file format of the taxonomy database).
+The comments also cite a public-domain source outside NCBI's code, whose author asks for no
+notice: lmdb++ (lmdb++.h, NCBI's copy of the C++ wrapper of LMDB).
 
 The binaries (the losat command, the pylosat wheel and the WebAssembly builds) also contain
 the Rust crates they depend on, the Rust standard library and, in the WebAssembly builds,

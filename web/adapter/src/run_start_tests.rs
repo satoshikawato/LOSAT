@@ -1578,6 +1578,21 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         refusal("blastp", "taxonomy4blast.sqlite3"),
         "taxonomy4blast.sqlite3 shadowing BLASTDB: validate"
     );
+    // One that is not in NCBI's form ends the run with the command line's error.
+    let sqlite = tmp_dir.join("taxonomy4blast.sqlite3");
+    std::fs::write(&sqlite, b"no database").unwrap();
+    let mut other_form = sqlite_shadow_words[..sqlite_shadow_words.len() - 2].to_vec();
+    other_form[6] = "../../LOSAT/tests/db_search/taxfilter/tfp";
+    assert_eq!(
+        run_db_of(&other_form).0.unwrap_err(),
+        format!(
+            "{}: this file is damaged, or it is not taxonomy4blast.sqlite3 as NCBI distributes it; \
+             replace it with the one in https://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz",
+            sqlite.display()
+        ),
+        "taxonomy4blast.sqlite3 in another form: run"
+    );
+    std::fs::copy(&sqlite_fixture, &sqlite).unwrap();
     // When `taxdb.bti` exists in BLASTDB, every format of a search of a database refuses
     // `-logfile taxdb.bti`, which the run would find first, in place of BLASTDB's file (line WQA
     // D35).

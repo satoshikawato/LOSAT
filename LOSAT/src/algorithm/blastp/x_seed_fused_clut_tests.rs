@@ -458,9 +458,10 @@ fn the_lean_loop_is_the_branch_free_test_loop() {
     }
 }
 
-// The choice of loop: the fused loop (`x_scan_two_hit_compressed_flat`) gives the candidates and the diagonal table of
-// `x_scan_flat_bf`, on subjects where `XHitBf::fits` holds (the loops of `x_scan_flat_fseed`)
-// and at the first diagonal offset where it does not (`x_scan_flat_bf` itself).
+// The choice of loop: the fused loop (`x_scan_two_hit_compressed_flat`) gives the candidates and
+// the diagonal table of `x_scan_flat_bf`, on subjects where `XHitBf::fits` holds (the loops of
+// `x_scan_flat_fseed`) and at the first diagonal offset where it does not (`x_scan_flat_bf`
+// itself).
 #[test]
 fn the_fused_loop_takes_either_loop_with_the_same_outcomes() {
     let mut rng = Random::xorshift(0x9b05_688c_2b3e_6c1f);

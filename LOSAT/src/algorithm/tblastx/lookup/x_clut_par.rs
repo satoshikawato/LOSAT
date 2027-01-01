@@ -8,8 +8,8 @@
 //! the header of `x_clut_direct.rs`)
 //!
 //! The serial builder makes the reference's appends (a query offset's cells, in the order of
-//! `add_word_hits`, or of `LOSAT_X_CLUTPAIRS`' pair rows within an offset: `x_clut_direct.rs` header)
-//! for the query offsets of the lookup segments in order. Here:
+//! `XWords::for_each_word`: `x_clut_direct.rs` header) for the query offsets of the lookup segments
+//! in order. Here:
 //! - chunks (`x_chunks`): the lookup segments' query offsets, in order, cut into contiguous runs, a
 //!   run given as ranges of lookup segments (`XChunk::pieces`: a range `(a, b + word_length - 1)`
 //!   holds the offsets a..=b of its lookup segment, which `x_for_each_offset` visits as it visits

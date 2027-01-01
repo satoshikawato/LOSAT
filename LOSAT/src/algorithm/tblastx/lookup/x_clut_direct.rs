@@ -10,12 +10,12 @@
 //! of every lookup segment, in order: each call appends the offset to the cells of its words (the word
 //! itself, then its neighbors in the order of the `add_word_hits_core` recursion) with `add_word_hit`,
 //! which keeps a cell's first offsets in the backbone and the rest in a list of overflow cells. Here:
-//! - count pass: the same appends in the same order (with `LOSAT_X_CLUTPAIRS`, a query offset's
-//!   cells in another order, below) (`XWords::for_each_word`: the statements of
-//!   `add_word_hits` and `add_word_hits_core`, the index of a neighbor formed as its letters are
-//!   chosen, `sum c[i] * A^i` as `compute_encoded_compressed_index` forms it), recorded as the cell of
-//!   each append and the number of appends of each query offset; then each cell's count goes up by
-//!   one per recorded append, in order.
+//! - count pass: the same appends, a query offset's cells in another order, below
+//!   (`XWords::for_each_word`: the statements of `add_word_hits` and `add_word_hits_core`, the index
+//!   of a neighbor formed as its letters are chosen, `sum c[i] * A^i` as
+//!   `compute_encoded_compressed_index` forms it), recorded as the cell of each append and the
+//!   number of appends of each query offset; then each cell's count goes up by one per recorded
+//!   append, in order.
 //! - layout: the cells' slices one after the other in index order (`starts`, the prefix sums of the
 //!   counts), and the PV array and `longest_chain` from the counts by `finalize`'s statements.
 //! - fill: the recorded appends again in order, each written at its cell's cursor (the cell's start,
@@ -43,20 +43,19 @@
 //! The head's positions are 3..3 + m and cell g's are n - 4 (g + 1)..n - 4 g, so the positions are a
 //! permutation of 0..n. For n = 6 and 7 there is one cell and every position is k.
 //!
-//! Identity. The count pass makes the reference's appends in the reference's order:
+//! Identity. The count pass makes the reference's appends, offset by offset in the reference's order:
 //! `for_each_word` returns at a letter without a compressed letter, appends the word itself when
 //! `threshold == 0 || self_score < threshold` at the index of `compute_compressed_index` (when its
 //! `skip` is 0, as `add_unencoded`), stops when `threshold == 0`, and otherwise enumerates the
-//! neighbors with the recursion's statements and break tests; the loop over segments and offsets is
-//! `add_location_words`' (the same `end <= query.len()` guard). So each cell gets the
+//! neighbors with the recursion's statements and break tests (the last two positions: below); the
+//! loop over segments and offsets is `add_location_words`' (the same `end <= query.len()` guard). So each cell gets the
 //! reference's o_0..o_{n-1}, `num_used` is n, and its slice holds o_k at the scan's position of o_k:
 //! the slice is the sequence the reference's scan copies for the cell. The PV bits, `pv_array_bts`
 //! and `longest_chain` are `finalize`'s functions of the counts, computed by its statements.
 //!
-//! `LOSAT_X_CLUTPAIRS` (a strict-set switch, on unless it is `0`) takes the cells of the two
-//! innermost positions of the recursion from a row per pair of query letters (`XPairRow`,
-//! `XWords::neighbors_paired`): the same cells of each query offset, those of the last two positions
-//! in the row's order instead of the loops'. A cell gets at most one append per query offset (its
+//! The cells of the two innermost positions of the recursion come from a row per pair of query
+//! letters (`XPairRow`, `XWords::neighbors`): the same cells of each query offset, those of the last
+//! two positions in the row's order instead of the recursion's loops'. A cell gets at most one append per query offset (its
 //! cells are distinct, `XWords::for_each_word_in`), so each cell still gets o_0..o_{n-1}, and every
 //! test of the passes (the count chunks, the bounds on the appends (`x_max_appends` and those of
 //! the bucket fills), the bucket and piece cuts) runs at the end of a query offset: the order
@@ -1032,18 +1031,8 @@ pub(crate) fn x_to_scan_order<T: Copy>(cell: &mut [T]) {
 /// Where `XWords` puts the cells of the appends, in order.
 trait XSink {
     fn one(&mut self, index: u32);
-    /// The cells `partial + last[i]`, i in order.
-    fn many(&mut self, partial: u32, last: &[u32]) {
-        for &letter in last {
-            self.one(partial + letter);
-        }
-    }
     /// The cells `partial + codes[i] * scale`, i in order (the pairs of `XPairRow`).
-    fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
-        for &code in codes {
-            self.one(partial + u32::from(code) * scale);
-        }
-    }
+    fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]);
 }
 
 // No NCBI counterpart: the count pass's record of the appends (`x_flat_of`), whose growth the
@@ -1066,7 +1055,7 @@ impl XFlatTargets {
 }
 
 // No NCBI counterpart: the count pass's record of the appends; one check of the room per append
-// or neighbour list, as `Vec::push` and `Vec::extend` make.
+// or group of pairs, as `Vec::push` and `Vec::extend` make.
 impl XSink for XFlatTargets {
     #[inline(always)]
     fn one(&mut self, index: u32) {
@@ -1074,15 +1063,6 @@ impl XSink for XFlatTargets {
             return;
         }
         self.entries.push(index);
-    }
-
-    #[inline(always)]
-    fn many(&mut self, partial: u32, last: &[u32]) {
-        if self.entries.capacity() - self.entries.len() < last.len() && !self.grow(last.len()) {
-            return;
-        }
-        self.entries
-            .extend(last.iter().map(|&letter| partial + letter));
     }
 
     #[inline(always)]
@@ -1103,24 +1083,9 @@ impl XSink for Vec<u32> {
     }
 
     #[inline(always)]
-    fn many(&mut self, partial: u32, last: &[u32]) {
-        self.extend(last.iter().map(|&letter| partial + letter));
-    }
-
-    #[inline(always)]
     fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
         self.extend(codes.iter().map(|&code| partial + u32::from(code) * scale));
     }
-}
-
-// No NCBI counterpart: reads the switch once; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_CLUTPAIRS): a strict-set switch, on unless it is `0`: `XWords` takes the
-/// cells of the two innermost positions it chooses from the pair table of their query letters
-/// (`XPairTable`; `true`), or from the two loops of `add_word_hits` (`false`).
-fn x_clutpairs_on() -> bool {
-    use std::sync::OnceLock;
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_CLUTPAIRS"))
 }
 
 /// The pairs of a group of a row of `XPairTable` (`XPairGroup`), which `XPairRow::emit` compares at
@@ -1144,7 +1109,7 @@ struct XPairGroup {
 /// descending, then of k = i * alphabet + j ascending (the stable sort by sum of the pairs in k
 /// order), with the codes `matrix_sorted_char[a][i] + alphabet * matrix_sorted_char[b][j]` of their
 /// two compressed letters (below alphabet^2), in groups of 16 (`XPairGroup`), made in order as they
-/// are first read: the pairs a node reaches are a prefix of the row (`XWords::neighbors_paired`),
+/// are first read: the pairs a node reaches are a prefix of the row (`XWords::neighbors`),
 /// and most nodes read the first group only.
 /// The row holds what its merge reads (`alphabet`, the sorted rows of a and b and their letters):
 /// `make` and `emit` take no table, so nothing of the table is loaded on `emit`'s path (with the
@@ -1336,7 +1301,7 @@ static X_PAIR_TABLES: AtomicU64 = AtomicU64::new(0);
 static X_PAIR_ROWS: AtomicU64 = AtomicU64::new(0);
 static X_PAIR_GROUPS_MADE: AtomicU64 = AtomicU64::new(0);
 
-/// EXPERIMENT (LOSAT_X_CLUTPAIRS): with `LOSAT_X_STATS`, the line at exit (printed by `main`) when
+/// With `LOSAT_X_STATS`, the line at exit (printed by `main`) when
 /// `XWords` read a pair table: `tables` the pair tables made (one per matrix for the builds that
 /// run at once, `x_pair_table`), `rows` their rows made (one per pair of query letters read), `groups` the rows'
 /// groups of 16 pairs made.
@@ -1443,23 +1408,9 @@ struct XWords<'a> {
     info: &'a CompressedNeighborInfo,
     /// `A^i` for the letter at position i of a word.
     power: [u32; 8],
-    /// `matrix_sorted_char[c][i] * A^(word_length - 1)`: the last letter's term of a neighbor's index.
-    last: [[u32; BLASTAA_SIZE]; BLASTAA_SIZE],
-    /// `matrix_sorted_char[c][i] * A^(word_length - 2)`: the term of the letter before the last, the
-    /// one that `for_each_word_in` chooses last (the parallel builder's, `x_clut_par.rs`).
-    #[cfg_attr(
-        not(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )),
-        allow(dead_code)
-    )]
-    below_last: [[u32; BLASTAA_SIZE]; BLASTAA_SIZE],
-    /// EXPERIMENT (LOSAT_X_CLUTPAIRS): the pair table of the matrix (`XPairTable`), from which
-    /// `neighbors_paired` and `neighbors_below_last_paired` take the cells of the two innermost
-    /// positions; `None` with the switch off (`neighbors`, `neighbors_below_last`).
-    /// A pointer: `XWords`' other fields keep the places they have without it.
-    pairs: Option<Arc<XPairTable>>,
+    /// The pair table of the matrix, from which `neighbors` and `neighbors_below_last` take the
+    /// cells of the two innermost positions.
+    pairs: Arc<XPairTable>,
 }
 
 // No NCBI counterpart: the order of the build's work (item SC9i of line NP).
@@ -1517,41 +1468,17 @@ impl<'a> XWords<'a> {
         matrix: &'a CompressedScoreMatrix,
         info: &'a CompressedNeighborInfo,
     ) -> Self {
-        Self::with_pairs(header, threshold, matrix, info, x_clutpairs_on())
-    }
-
-    /// `new`, with the pair table (`pairs`, LOSAT_X_CLUTPAIRS) or without it.
-    fn with_pairs(
-        header: &'a XHeader,
-        threshold: i32,
-        matrix: &'a CompressedScoreMatrix,
-        info: &'a CompressedNeighborInfo,
-        pairs: bool,
-    ) -> Self {
         let mut power = [0u32; 8];
         let mut scale = 1u32;
         for p in power.iter_mut().take(header.word_length) {
             *p = scale;
             scale *= header.alphabet as u32;
         }
-        let mut last = [[0u32; BLASTAA_SIZE]; BLASTAA_SIZE];
-        let mut below_last = [[0u32; BLASTAA_SIZE]; BLASTAA_SIZE];
-        for (c, (row, below_row)) in last.iter_mut().zip(below_last.iter_mut()).enumerate() {
-            for (i, (term, below_term)) in row
-                .iter_mut()
-                .zip(below_row.iter_mut())
-                .enumerate()
-                .take(header.alphabet)
-            {
-                *term = u32::from(info.matrix_sorted_char[c][i]) * power[header.word_length - 1];
-                *below_term =
-                    u32::from(info.matrix_sorted_char[c][i]) * power[header.word_length - 2];
-            }
-            // `neighbors` takes the last letters as the prefix of the sorted row whose scores reach
-            // the threshold; the recursion's loop stops at the first that does not, the same prefix
-            // when the row does not increase (the sort of `CompressedNeighborInfo::new`).
+        for row in &info.matrix_sorted {
+            // The merge of a pair row (`XPairRow::make`) and its prefix in `neighbors` hold for rows
+            // that do not increase (the sort of `CompressedNeighborInfo::new`).
             assert!(
-                info.matrix_sorted[c][..header.alphabet]
+                row[..header.alphabet]
                     .windows(2)
                     .all(|pair| pair[0] >= pair[1]),
                 "the sorted compressed matrix rows do not increase"
@@ -1566,17 +1493,14 @@ impl<'a> XWords<'a> {
             matrix,
             info,
             power,
-            last,
-            below_last,
-            pairs: pairs.then(|| x_pair_table(header, info)),
+            pairs: x_pair_table(header, info),
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1075-1121
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:919-929
     /// Gives `sink` every cell that `add_word_hits` appends the offset of `word` to, in its order
-    /// (with `pairs`, the cells of the last two positions in their pair row's order: module
-    /// header).
+    /// but for the last two positions, whose cells come in their pair row's order (module header).
     #[inline]
     fn for_each_word<Q: XQueryWord + ?Sized>(&self, query_word: &Q, sink: &mut impl XSink) {
         let word = query_word.letters();
@@ -1606,25 +1530,28 @@ impl<'a> XWords<'a> {
         for &residue in &word[1..] {
             score += self.info.row_max[residue as usize];
         }
-        match &self.pairs {
-            Some(pairs) => {
-                // The row of the query letters at the last two positions, read once for the word.
-                let last = self.length_of::<Q>() - 1;
-                let row = pairs.row(word[last - 1] as usize, word[last] as usize);
-                self.neighbors_paired(row, query_word, score, 0, 0, sink);
-            }
-            None => self.neighbors(query_word, score, 0, 0, sink),
-        }
+        // The row of the query letters at the last two positions, read once for the word.
+        let last = self.length_of::<Q>() - 1;
+        let row = self.pairs.row(word[last - 1] as usize, word[last] as usize);
+        self.neighbors(row, query_word, score, 0, 0, sink);
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:894-896
-    // `partial` is the index of the letters chosen so far, sum c[i] * A^i over i < current_pos (the
-    // terms of `compute_encoded_compressed_index`). At the last position the loop's letters are the
-    // prefix of the sorted row up to the first score below the threshold (`partition_point`; the row
-    // does not increase, checked in `new`).
+    /// `add_word_hits_core` from `current_pos`. `partial` is the index of the letters chosen so far,
+    /// sum c[i] * A^i over i < current_pos (the terms of `compute_encoded_compressed_index`). The
+    /// cells of the last two positions (w - 2 and w - 1) come from `row`, the row of their query
+    /// letters (a, b) (`XPairTable::row`, read by `for_each_word` once for the word). The
+    /// recursion's two loops there give, for the bound `score` (less `row_max[a]`), the letters i of
+    /// a's sorted row with `score + row_a[i] >= threshold`, and for each the letters j of b's with
+    /// `score + row_a[i] - row_max[b] + row_b[j] >= threshold`: the pairs with `row_a[i] + row_b[j]
+    /// >= threshold - (score - row_max[b])` (the second test implies the first, `row_b[j] <=
+    /// row_max[b]`), a prefix of the row. Their cells `partial + char_a[i] * A^(w-2) + char_b[j] *
+    /// A^(w-1)` are `partial + code * A^(w-2)`. The same cells in another order within the offset,
+    /// which does not change the table (`for_each_word_in`).
     fn neighbors<Q: XQueryWord + ?Sized>(
         &self,
+        row: &XPairRow,
         word: &Q,
         mut score: i32,
         current_pos: usize,
@@ -1632,42 +1559,26 @@ impl<'a> XWords<'a> {
         sink: &mut impl XSink,
     ) {
         let query_word = word.letters();
+        // The compressed word sizes are 5 to 7 (`XHeader::new`): the recursion stops at w - 2.
+        debug_assert!(current_pos + 2 <= self.length_of::<Q>());
         let curr_query_char = query_word[current_pos] as usize;
         score -= self.info.row_max[curr_query_char];
-        let row_sorted = &self.info.matrix_sorted[curr_query_char][..self.alphabet];
         let threshold = self.threshold;
-
-        if current_pos == self.length_of::<Q>() - 1 {
-            let count =
-                row_sorted.partition_point(|&letter_score| score + letter_score >= threshold);
-            sink.many(partial, &self.last[curr_query_char][..count]);
-            return;
-        }
-
-        let char_sorted = &self.info.matrix_sorted_char[curr_query_char];
         let scale = self.power[current_pos];
         if current_pos + 2 == self.length_of::<Q>() {
-            // The call for the last position, inline: the same statements as the branch above.
             let last_char = query_word[current_pos + 1] as usize;
-            let last_row = &self.info.matrix_sorted[last_char][..self.alphabet];
-            let last = &self.last[last_char];
-            let last_max = self.info.row_max[last_char];
-            for (i, &letter_score) in row_sorted.iter().enumerate() {
-                if score + letter_score < threshold {
-                    break;
-                }
-                let next_score = score + letter_score - last_max;
-                let count =
-                    last_row.partition_point(|&last_score| next_score + last_score >= threshold);
-                sink.many(partial + u32::from(char_sorted[i]) * scale, &last[..count]);
-            }
+            let key = threshold.saturating_sub(score - self.info.row_max[last_char]);
+            row.emit(key, partial, scale, sink);
             return;
         }
+        let row_sorted = &self.info.matrix_sorted[curr_query_char][..self.alphabet];
+        let char_sorted = &self.info.matrix_sorted_char[curr_query_char];
         for (i, &letter_score) in row_sorted.iter().enumerate() {
             if score + letter_score < threshold {
                 break;
             }
             self.neighbors(
+                row,
                 word,
                 score + letter_score,
                 current_pos + 1,
@@ -1682,11 +1593,9 @@ impl<'a> XWords<'a> {
     /// Item SC9i of line NP: the cells of `for_each_word` whose last letter (the index's most
     /// significant digit, of weight `A^(word_length - 1)`) is in `letters`, each once, in another
     /// order: the last letter first, only among `letters`, then the others as `neighbors` chooses
-    /// them (from position 0 to the one before the last, whose loop is the innermost, so that
-    /// consecutive cells lie `A^(word_length - 2)` apart, in different stripes of the parallel
-    /// builder as `neighbors`' consecutive cells are). Each is given less the first cell of
-    /// `letters`, `letters.start * A^(word_length - 1)` (the index in the parallel builder's wave,
-    /// `x_clut_par.rs`).
+    /// them (from position 0 to the one before the last, the last two of these from their pair row:
+    /// `neighbors_below_last`). Each is given less the first cell of `letters`, `letters.start *
+    /// A^(word_length - 1)` (the index in the parallel builder's wave, `x_clut_par.rs`).
     ///
     /// The same cells. `neighbors` gives every compressed word `c` with `sum_i matrix[w[i]][c_i] >=
     /// threshold` once: each position's loop runs the letters of a row sorted by score down to the
@@ -1804,31 +1713,19 @@ impl<'a> XWords<'a> {
             return;
         }
         let score = start.bound;
-        // EXPERIMENT (LOSAT_X_CLUTPAIRS): the row of the query letters at the two innermost
-        // positions of `neighbors_below_last` (w - 3, w - 2), read once for the word.
-        let row = self.pairs.as_ref().map(|pairs| {
-            let word = query_word.letters();
-            pairs.row(word[last - 2] as usize, word[last - 1] as usize)
-        });
+        // The row of the query letters at the two innermost positions of `neighbors_below_last`
+        // (w - 3, w - 2), read once for the word.
+        let word = query_word.letters();
+        let row = self
+            .pairs
+            .row(word[last - 2] as usize, word[last - 1] as usize);
         for letter in letters.clone() {
             let letter_score = self.matrix[last_char][letter as usize];
             if score + letter_score < self.threshold {
                 continue;
             }
             let partial = (letter - letters.start) * self.power[last];
-            match row {
-                Some(row) => self.neighbors_below_last_paired(
-                    row,
-                    query_word,
-                    score + letter_score,
-                    0,
-                    partial,
-                    sink,
-                ),
-                None => {
-                    self.neighbors_below_last(query_word, score + letter_score, 0, partial, sink)
-                }
-            }
+            self.neighbors_below_last(row, query_word, score + letter_score, 0, partial, sink);
         }
     }
 
@@ -1972,7 +1869,10 @@ impl<'a> XWords<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053 (`neighbors`)
     /// `for_each_word_in`'s recursion: `neighbors` with the last letter chosen (in `partial`, the
     /// index of the letters chosen, and in `score`, the bound of the word: the letters chosen, and
-    /// `row_max` of the positions left), its positions from `pos` to the one before the last.
+    /// `row_max` of the positions left), its positions from `pos` to the one before the last. The
+    /// cells of its two innermost positions (w - 3 and w - 2) come from `row`, the row of their query
+    /// letters (read by `for_each_word_from` once for the word), as `neighbors` takes the last two:
+    /// the cells `partial + code * A^(w-3)`.
     #[cfg_attr(
         not(all(
             feature = "parallel",
@@ -1981,124 +1881,6 @@ impl<'a> XWords<'a> {
         allow(dead_code)
     )]
     fn neighbors_below_last<Q: XQueryWord + ?Sized>(
-        &self,
-        word: &Q,
-        mut score: i32,
-        pos: usize,
-        partial: u32,
-        sink: &mut impl XSink,
-    ) {
-        let query_word = word.letters();
-        let below_last = self.length_of::<Q>() - 2;
-        let curr_query_char = query_word[pos] as usize;
-        score -= self.info.row_max[curr_query_char];
-        let row_sorted = &self.info.matrix_sorted[curr_query_char][..self.alphabet];
-        let threshold = self.threshold;
-
-        if pos == below_last {
-            let count =
-                row_sorted.partition_point(|&letter_score| score + letter_score >= threshold);
-            sink.many(partial, &self.below_last[curr_query_char][..count]);
-            return;
-        }
-
-        let char_sorted = &self.info.matrix_sorted_char[curr_query_char];
-        let scale = self.power[pos];
-        if pos + 1 == below_last {
-            // The call for the position before the last, inline: the same statements as the branch
-            // above.
-            let next_char = query_word[below_last] as usize;
-            let next_row = &self.info.matrix_sorted[next_char][..self.alphabet];
-            let terms = &self.below_last[next_char];
-            let next_max = self.info.row_max[next_char];
-            for (i, &letter_score) in row_sorted.iter().enumerate() {
-                if score + letter_score < threshold {
-                    break;
-                }
-                let next_score = score + letter_score - next_max;
-                let count =
-                    next_row.partition_point(|&next_letter| next_score + next_letter >= threshold);
-                sink.many(partial + u32::from(char_sorted[i]) * scale, &terms[..count]);
-            }
-            return;
-        }
-        for (i, &letter_score) in row_sorted.iter().enumerate() {
-            if score + letter_score < threshold {
-                break;
-            }
-            self.neighbors_below_last(
-                word,
-                score + letter_score,
-                pos + 1,
-                partial + u32::from(char_sorted[i]) * scale,
-                sink,
-            );
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053 (`neighbors`)
-    /// EXPERIMENT (LOSAT_X_CLUTPAIRS): `neighbors` with the cells of the last two positions (w - 2
-    /// and w - 1) from `row`, the row of their query letters (a, b) (`XPairTable::row`, read by
-    /// `for_each_word` once for the word). `neighbors`' two loops
-    /// there give, for the bound `score` (less `row_max[a]`), the letters i of a's sorted row with
-    /// `score + row_a[i] >= threshold`, and for each the letters j of b's with `score + row_a[i] -
-    /// row_max[b] + row_b[j] >= threshold`: the pairs with `row_a[i] + row_b[j] >= threshold -
-    /// (score - row_max[b])` (the second test implies the first, `row_b[j] <= row_max[b]`), a
-    /// prefix of the row. Their cells `partial + char_a[i] * A^(w-2) + char_b[j] * A^(w-1)` are
-    /// `partial + code * A^(w-2)`. The same cells in another order within the offset, which does
-    /// not change the table (`for_each_word_in`).
-    fn neighbors_paired<Q: XQueryWord + ?Sized>(
-        &self,
-        row: &XPairRow,
-        word: &Q,
-        mut score: i32,
-        current_pos: usize,
-        partial: u32,
-        sink: &mut impl XSink,
-    ) {
-        let query_word = word.letters();
-        // The compressed word sizes are 5 to 7 (`XHeader::new`): the recursion stops at w - 2.
-        debug_assert!(current_pos + 2 <= self.length_of::<Q>());
-        let curr_query_char = query_word[current_pos] as usize;
-        score -= self.info.row_max[curr_query_char];
-        let threshold = self.threshold;
-        let scale = self.power[current_pos];
-        if current_pos + 2 == self.length_of::<Q>() {
-            let last_char = query_word[current_pos + 1] as usize;
-            let key = threshold.saturating_sub(score - self.info.row_max[last_char]);
-            row.emit(key, partial, scale, sink);
-            return;
-        }
-        let row_sorted = &self.info.matrix_sorted[curr_query_char][..self.alphabet];
-        let char_sorted = &self.info.matrix_sorted_char[curr_query_char];
-        for (i, &letter_score) in row_sorted.iter().enumerate() {
-            if score + letter_score < threshold {
-                break;
-            }
-            self.neighbors_paired(
-                row,
-                word,
-                score + letter_score,
-                current_pos + 1,
-                partial + u32::from(char_sorted[i]) * scale,
-                sink,
-            );
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053 (`neighbors`)
-    /// EXPERIMENT (LOSAT_X_CLUTPAIRS): `neighbors_below_last` with the cells of its two innermost
-    /// positions (w - 3 and w - 2) from `row`, the row of their query letters (read by
-    /// `for_each_word_from` once for the word), as `neighbors_paired` takes the last two: the
-    /// cells `partial + code * A^(w-3)`.
-    #[cfg_attr(
-        not(all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )),
-        allow(dead_code)
-    )]
-    fn neighbors_below_last_paired<Q: XQueryWord + ?Sized>(
         &self,
         row: &XPairRow,
         word: &Q,
@@ -2127,7 +1909,7 @@ impl<'a> XWords<'a> {
             if score + letter_score < threshold {
                 break;
             }
-            self.neighbors_below_last_paired(
+            self.neighbors_below_last(
                 row,
                 word,
                 score + letter_score,
@@ -2692,24 +2474,14 @@ fn x_no_huge_pages<T>(buffer: &Vec<T>) {
     }
 }
 
-// No NCBI counterpart: the room a refused record writes over (item X-wasmcell of line RG-X).
-/// The most entries an `XSink` call makes: `many`'s row of `BLASTAA_SIZE` letters or `many_coded`'s
-/// group of `X_PAIR_GROUP` pairs (`XRecord::void_room`).
-const X_SINK_MOST: usize = if BLASTAA_SIZE > X_PAIR_GROUP {
-    BLASTAA_SIZE
-} else {
-    X_PAIR_GROUP
-};
-
 // No NCBI counterpart: memory only (line RG item X-wasmcell). The least room of a record's first
-// block: at least a sink call's (`X_SINK_MOST`, the room `void_room` writes over) and a power of
-// two, so that a record whose first room is 0 (a wasm build: the caller's count, not a mapped
-// block) grows 32, 64, 128, ... entries, dev's powers of two from 32 on (`XRecord::grow`), and not
-// 28, 56, 112, ... (0.875 to 1.75 times dev's capacity). Where the first room is not 0 (a 64-bit
+// block: at least a sink call's (a group of `X_PAIR_GROUP` pairs, which `void_room` writes over) and
+// a power of two: a record whose first room is 0 (a wasm build: the caller's count, not a mapped
+// block) grows 32, 64, 128, ... entries (`XRecord::grow`). Where the first room is not 0 (a 64-bit
 // glibc build maps a whole block) the floor changes nothing.
-const X_RECORD_FIRST_FLOOR: usize = X_SINK_MOST.next_power_of_two();
+const X_RECORD_FIRST_FLOOR: usize = 32;
 const _: () = assert!(
-    X_RECORD_FIRST_FLOOR.is_power_of_two() && X_RECORD_FIRST_FLOOR >= X_SINK_MOST,
+    X_RECORD_FIRST_FLOOR.is_power_of_two() && X_RECORD_FIRST_FLOOR >= X_PAIR_GROUP,
     "the first block's floor is a power of two that holds a sink call"
 );
 
@@ -2825,7 +2597,7 @@ thread_local! {
 
 impl<const BLOCK: usize> XRecord<BLOCK> {
     /// An empty record whose first block holds `first` entries (at most `BLOCK`, at least
-    /// `X_RECORD_FIRST_FLOOR`, a sink call's room `X_SINK_MOST` rounded up to a power of two)
+    /// `X_RECORD_FIRST_FLOOR`, which holds a sink call's group of `X_PAIR_GROUP` pairs)
     /// before it grows; `refused` where the allocator refuses that block (its run then makes no
     /// appends, `record_offset`).
     fn new(first: usize) -> Self {
@@ -2945,7 +2717,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         self.kept_blocks.shrink_to_fit();
     }
 
-    /// The room of `n` more entries in the last block: one check per neighbour list.
+    /// The room of `n` more entries in the last block: one check per group of pairs.
     #[inline(always)]
     fn spare(&mut self, n: usize) -> &mut [std::mem::MaybeUninit<u32>] {
         if self.last.capacity() - self.last.len() < n {
@@ -3016,7 +2788,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             // `BLOCK`; `from_first` a kept segment cut to its entries (`XSegmentPool::keep`, at
             // least one). So a unit test's record of fewer entries per block, a record refused
             // when made (which makes no appends) and one on a kept segment shorter than a sink
-            // call's room are short of it: this room is at most `X_SINK_MOST` entries.
+            // call's room are short of it: this room is at most `X_PAIR_GROUP` entries.
             self.last.reserve_exact(n);
         }
     }
@@ -3302,21 +3074,12 @@ impl<const BLOCK: usize> XSink for XRecord<BLOCK> {
     }
 
     #[inline(always)]
-    fn many(&mut self, partial: u32, last: &[u32]) {
-        for (to, &letter) in self.spare(last.len()).iter_mut().zip(last) {
-            to.write(partial + letter);
-        }
-        // SAFETY: the `last.len()` entries past the length are written above, within the capacity
-        // (`spare` holds at least as many).
-        unsafe { self.last.set_len(self.last.len() + last.len()) };
-    }
-
-    #[inline(always)]
     fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
         for (to, &code) in self.spare(codes.len()).iter_mut().zip(codes) {
             to.write(partial + u32::from(code) * scale);
         }
-        // SAFETY: as `many`'s.
+        // SAFETY: the `codes.len()` entries past the length are written above, within the capacity
+        // (`spare` holds at least as many).
         unsafe { self.last.set_len(self.last.len() + codes.len()) };
     }
 }
@@ -6301,18 +6064,12 @@ impl Drop for XBucketChunks {
 impl XSink for XBucketChunks {
     #[inline(always)]
     fn one(&mut self, index: u32) {
-        self.many(index, &[0]);
+        self.append(&[0u8], move |_| index);
     }
 
-    // Inlined into `XWords`' neighbour lists: with the bucket fill's several
-    // instances (word sizes, offset types, runs) the compiler kept it a call per list, 1.3 % more
+    // Inlined into `XPairRow::emit`: with the bucket fill's several instances (word sizes, offset
+    // types, runs) the compiler kept the sink of the neighbour lists a call per list, 1.3 % more
     // instructions of BLASTX word size 5 at 1 thread than dev's one instance (line NP, SC9e).
-    #[inline(always)]
-    fn many(&mut self, partial: u32, last: &[u32]) {
-        self.append(last, move |letter| partial + letter);
-    }
-
-    // As `many`, inlined (LOSAT_X_CLUTPAIRS).
     #[inline(always)]
     fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
         self.append(codes, move |code| partial + u32::from(code) * scale);

@@ -110,11 +110,6 @@ impl XSink for XCountSink {
     }
 
     #[inline(always)]
-    fn many(&mut self, _partial: u32, last: &[u32]) {
-        self.0 += last.len();
-    }
-
-    #[inline(always)]
     fn many_coded(&mut self, _partial: u32, _scale: u32, codes: &[u8]) {
         self.0 += codes.len();
     }

@@ -139,10 +139,10 @@ fn word_cells_of_a_range_of_last_letters_are_the_words_cells_there() {
     assert!(seen.iter().all(|&n| n > 100), "cases seen {seen:?}");
 }
 
-// LOSAT_X_CLUTPAIRS: every matrix of NCBI's with a compressed matrix has a pair table for each
-// compressed alphabet (its letters' sums fit the rows' i16); a row's merge gives the pairs in
-// the order of the stable sort by sum, and `emit` the cells of the pairs of each key that a
-// scan of the sorted pairs gives, at the ends of i32 too.
+// Every matrix of NCBI's with a compressed matrix has a pair table for each compressed alphabet
+// (its letters' sums fit the rows' i16); a row's merge gives the pairs in the order of the stable
+// sort by sum, and `emit` the cells of the pairs of each key that a scan of the sorted pairs gives,
+// at the ends of i32 too.
 #[test]
 fn pair_tables_hold_every_matrix() {
     for word_size in [5usize, 6, 7] {
@@ -221,11 +221,80 @@ fn pair_tables_hold_every_matrix() {
     }
 }
 
-// LOSAT_X_CLUTPAIRS: the cells of an offset with the pair table are those of the loops of
-// `add_word_hits` (`for_each_word`, and `for_each_word_in` for runs of last letters: the
-// parallel builder's waves, `neighbors_below_last_paired`), each once, for word sizes 5 to 7,
-// every matrix, thresholds from few neighbors to all words (i32::MIN: keys past i16), and words
-// with letters outside the compressed alphabet.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1075-1121 and :1019-1053
+// The reference of `paired_cells_are_the_loops_cells`: the cells to which `add_word_hits` adds the
+// offset of `word`, sorted: the word's own where its score misses the threshold, and the leaves of
+// `add_word_hits_core`'s recursion with its loop and break test at every position (`partial`: the
+// index of the letters chosen, sum c[i] * A^i).
+fn loops_cells(
+    header: &XHeader,
+    threshold: i32,
+    matrix: &CompressedScoreMatrix,
+    info: &CompressedNeighborInfo,
+    word: &[u8],
+) -> Vec<u32> {
+    struct Core<'a> {
+        alphabet: usize,
+        threshold: i32,
+        info: &'a CompressedNeighborInfo,
+        word: &'a [u8],
+        cells: Vec<u32>,
+    }
+    impl Core<'_> {
+        fn add(&mut self, mut score: i32, current_pos: usize, partial: u32) {
+            let info = self.info;
+            let query_char = usize::from(self.word[current_pos]);
+            score -= info.row_max[query_char];
+            let scale = (self.alphabet as u32).pow(current_pos as u32);
+            let scores = info.matrix_sorted[query_char].iter();
+            let letters = scores.zip(&info.matrix_sorted_char[query_char]);
+            for (&letter_score, &letter) in letters.take(self.alphabet) {
+                if score + letter_score < self.threshold {
+                    break;
+                }
+                let index = partial + u32::from(letter) * scale;
+                if current_pos == self.word.len() - 1 {
+                    self.cells.push(index);
+                } else {
+                    self.add(score + letter_score, current_pos + 1, index);
+                }
+            }
+        }
+    }
+    let compressed = |residue: u8| usize::from(header.compress_table[usize::from(residue)]);
+    if word
+        .iter()
+        .any(|&residue| compressed(residue) >= header.alphabet)
+    {
+        return Vec::new();
+    }
+    let mut core = Core {
+        alphabet: header.alphabet,
+        threshold,
+        info,
+        word,
+        cells: Vec::new(),
+    };
+    let score = |residue: &u8| matrix[usize::from(*residue)][compressed(*residue)];
+    if threshold == 0 || word.iter().map(score).sum::<i32>() < threshold {
+        let own = word.iter().rev().fold(0u32, |index, &residue| {
+            index * header.alphabet as u32 + compressed(residue) as u32
+        });
+        core.cells.push(own);
+    }
+    if threshold != 0 {
+        let best = |residue: &u8| info.row_max[usize::from(*residue)];
+        core.add(word.iter().map(best).sum(), 0, 0);
+    }
+    core.cells.sort_unstable();
+    core.cells
+}
+
+// The cells of an offset with the pair table are those of the loops of `add_word_hits`
+// (`for_each_word`, and `for_each_word_in` for runs of last letters: the parallel builder's waves,
+// `neighbors_below_last`), each once, for word sizes 5 to 7, every matrix, thresholds from few
+// neighbors to all words (i32::MIN: keys past i16), and words with letters outside the compressed
+// alphabet.
 #[test]
 fn paired_cells_are_the_loops_cells() {
     let mut rng = Random::xorshift(0xbb67_ae85_84ca_a73b);
@@ -240,15 +309,14 @@ fn paired_cells_are_the_loops_cells() {
     ] {
         let header = XHeader::new(word_size).expect("word size");
         let alphabet = header.alphabet as u32;
+        let top = alphabet.pow(word_size as u32 - 1);
         for matrix in ScoringMatrix::ALL {
             let Some(scores) = matrix.score_matrix(header.alphabet) else {
                 continue;
             };
             let info = CompressedNeighborInfo::new(&scores, header.alphabet);
             for &threshold in thresholds {
-                let loops = XWords::with_pairs(&header, threshold, &scores, &info, false);
-                let paired = XWords::with_pairs(&header, threshold, &scores, &info, true);
-                assert!(loops.pairs.is_none() && paired.pairs.is_some());
+                let paired = XWords::new(&header, threshold, &scores, &info);
                 let rounds = if threshold <= 1 { 2 } else { 12 };
                 for round in 0..rounds {
                     let letters: &[u8] = match round % 3 {
@@ -261,15 +329,13 @@ fn paired_cells_are_the_loops_cells() {
                     let word: Vec<u8> = (0..word_size)
                         .map(|_| letters[rng.below(letters.len())])
                         .collect();
-                    let mut want = Vec::new();
-                    loops.for_each_word(&word[..], &mut want);
+                    let want = loops_cells(&header, threshold, &scores, &info, &word);
                     let mut got = Vec::new();
                     paired.for_each_word(&word[..], &mut got);
                     let mut distinct = got.clone();
                     distinct.sort_unstable();
                     distinct.dedup();
                     assert_eq!(distinct.len(), got.len(), "an offset appends a cell twice");
-                    want.sort_unstable();
                     got.sort_unstable();
                     assert_eq!(
                         got, want,
@@ -287,18 +353,21 @@ fn paired_cells_are_the_loops_cells() {
                     let a = rng.below(alphabet as usize + 1) as u32;
                     let b = rng.below(alphabet as usize + 1) as u32;
                     // All words (threshold <= 1): the whole range and one letter's (keys
-                    // past i16 in `neighbors_below_last_paired`).
+                    // past i16 in `neighbors_below_last`).
                     let mut ranges = vec![0..alphabet, a..(a + 1).min(alphabet)];
                     if threshold > 1 {
                         ranges.extend([a..a, a.min(b)..a.max(b)]);
                         ranges.extend((0..alphabet).map(|letter| letter..letter + 1));
                     }
                     for range in ranges {
-                        let mut want = Vec::new();
-                        loops.for_each_word_in(&word[..], &range, &mut want);
+                        // The cells of a last letter c are c * top .. (c + 1) * top.
+                        let from = |letter: u32| want.partition_point(|&cell| cell < letter * top);
+                        let want: Vec<u32> = want[from(range.start)..from(range.end)]
+                            .iter()
+                            .map(|&cell| cell - range.start * top)
+                            .collect();
                         let mut got = Vec::new();
                         paired.for_each_word_in(&word[..], &range, &mut got);
-                        want.sort_unstable();
                         got.sort_unstable();
                         assert_eq!(
                             got, want,
@@ -824,9 +893,9 @@ fn the_record_read_by_runs_frees_each_block_but_the_first() {
         let before = made.len();
         for _ in 0..rng.below(4) {
             let partial = 16 * made.len() as u32;
-            let last: Vec<u32> = (0..rng.below(7) as u32).collect();
-            record.many(partial, &last);
-            made.extend(last.iter().map(|&letter| partial + letter));
+            let codes: Vec<u8> = (0..rng.below(7) as u8).collect();
+            record.many_coded(partial, 1, &codes);
+            made.extend(codes.iter().map(|&code| partial + u32::from(code)));
         }
         if rng.below(2) == 0 {
             let index = 16 * made.len() as u32 + 7;
@@ -3658,31 +3727,35 @@ impl Drop for XRefusingHere {
 
 // Item X-wasmcell of line RG-X: a record that the allocator refused a block's room writes its
 // sinks' later entries over its own room (`XRecord::void_room`), so that the neighbour loops test
-// no refusal: no sink call, up to a row of `BLASTAA_SIZE` entries, panics or allocates (the
-// capacity stays the first block's, `X_RECORD_FIRST_FLOOR` entries), and `len` still counts every append
-// (`record_offset`'s count). Mutations caught: `more` leaving no room (`one`'s index panics,
-// `many` sets a length past the capacity), `void_room` allocating (the capacity grows), `void_room`
-// not adding the dropped entries to `before` (`len` falls), `new` without the floor (the first
-// block's room).
+// no refusal: no sink call, up to a group of `X_PAIR_GROUP` entries, panics or allocates (the
+// capacity stays the first block's, `X_RECORD_FIRST_FLOOR` entries), and `len` still counts every
+// append (`record_offset`'s count). Mutations caught: `more` leaving no room (`one`'s index panics,
+// `many_coded` sets a length past the capacity), `void_room` allocating (the capacity grows),
+// `void_room` not adding the dropped entries to `before` (`len` falls), `new` without the floor
+// (the first block's room).
 #[test]
 fn a_refused_record_writes_over_its_own_room() {
     let _refusing = XRefusingHere::new(4 * X_RECORD_FIRST_FLOOR + 1, false);
-    let row: Vec<u32> = (0..BLASTAA_SIZE as u32).collect();
+    let group = [0u8; X_PAIR_GROUP];
     let mut record = XRecord::<64>::new(0);
     let room = record.last.capacity();
     assert_eq!(room, X_RECORD_FIRST_FLOOR, "the first block's room");
-    record.many(0, &row[..X_SINK_MOST]);
+    let mut made = 0;
+    while made < room {
+        record.many_coded(0, 1, &group);
+        made += X_PAIR_GROUP;
+    }
     assert!(!record.refused);
-    let mut made = X_SINK_MOST;
     for i in 0..300u32 {
         match i % 3 {
             0 => {
-                record.many(i, &row);
-                made += row.len();
+                record.many_coded(i, 1, &group);
+                made += X_PAIR_GROUP;
             }
             1 => {
-                record.many_coded(i, 1, &[0u8; X_PAIR_GROUP]);
-                made += X_PAIR_GROUP;
+                let codes = &group[..i as usize % X_PAIR_GROUP];
+                record.many_coded(i, 1, codes);
+                made += codes.len();
             }
             _ => {
                 record.one(i);
@@ -3741,7 +3814,6 @@ fn a_refused_record_stops_its_run() {
     assert!(!refused_late.targets.refused);
     {
         let _refusing = XRefusingHere::new(4 * X_RECORD_FIRST_FLOOR + 1, false);
-        let row: Vec<u32> = (0..BLASTAA_SIZE as u32).collect();
         let mut state = XRunAppendState::<64, X_COUNT_CHUNK>::new(
             &mut refused_late,
             0,
@@ -3752,14 +3824,15 @@ fn a_refused_record_stops_its_run() {
             None,
         );
         assert!(state.record_offset(0, |targets| {
-            targets.many(0, &row);
-            targets.many(0, &row);
+            for _ in 0..3 {
+                targets.many_coded(0, 1, &[0u8; X_PAIR_GROUP]);
+            }
         }));
         state.finish(0, 4);
     }
     assert!(refused_late.targets.refused);
     assert!(refused_late.stop && refused_late.runs.is_empty());
-    assert_eq!(refused_late.targets.len(), 2 * BLASTAA_SIZE);
+    assert_eq!(refused_late.targets.len(), 3 * X_PAIR_GROUP);
     assert!(matches!(
         x_workers_stop(&[made_refused, refused_late]),
         XFlatStop::OutOfMemory
@@ -4493,10 +4566,11 @@ fn appends_land_in_their_buckets_in_order_as_the_arena_grows() {
                 put(&mut want, high, cell);
             }
             1 => {
-                let last: Vec<u32> = (0..rand() % 40).map(|_| rand() % (mask + 1)).collect();
-                chunks.many(partial, &last);
-                for &letter in &last {
-                    put(&mut want, high, partial + letter);
+                // Codes of a byte, over a bucket's range of cells.
+                let codes: Vec<u8> = (0..rand() % 40).map(|_| (rand() % 256) as u8).collect();
+                chunks.many_coded(partial, 4, &codes);
+                for &code in &codes {
+                    put(&mut want, high, partial + u32::from(code) * 4);
                 }
             }
             _ => {

@@ -3015,8 +3015,8 @@ fn a_version_comes_before_the_configuration_and_the_help_after_it() {
 #[test]
 fn range_recorder_faults_when_hit_list_count_mismatches_parts() {
     let mut recorder = RangeRecorder::new(vec![6], vec![Arc::new(AtomicU64::new(0))]);
-    recorder.round_begin(0, 1);
-    recorder.round_begin(0, 2);
+    recorder.round_begin(0, 1, 0);
+    recorder.round_begin(0, 2, 0);
     assert_eq!(recorder.parts.len(), 2);
 
     // Zero hit lists (e.g. search that handed over no hit list) or exact match is valid.
@@ -3034,7 +3034,7 @@ fn range_recorder_faults_when_hit_list_count_mismatches_parts() {
 
     // More hit lists than parts also faults.
     let mut extra = RangeRecorder::new(vec![6], vec![Arc::new(AtomicU64::new(0))]);
-    extra.round_begin(0, 1);
+    extra.round_begin(0, 1, 0);
     extra.check_hit_lists(3);
     assert_eq!(
         extra.fault.as_deref(),

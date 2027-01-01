@@ -819,6 +819,23 @@ impl LastQuery {
     }
 }
 
+/// The letters of `bioseq`, `None` where it stores none or not as many as it has.
+pub(super) fn letters_of(bioseq: Bioseq<'_>) -> Option<Vec<u8>> {
+    bioseq.seq_data()?;
+    let (map, mut out) = (SeqMap::of(bioseq).ok()?, Vec::new());
+    let end = map.length().ok()?;
+    let whole = bioseq.length() == Some(i64::from(end));
+    whole.then(|| map.letters(0, end, &mut out)).map(|()| out)
+}
+
+/// Whether a round whose query has the letters `next` can be of the query of the round before,
+/// `held`: a PSSM has `X` where the search replaced a letter of the user's query, and keeps it.
+pub(super) fn one_query(held: &[u8], next: &[u8]) -> bool {
+    let kept = |letter: u8| letter == b'X' || PROTEIN_KINDS[usize::from(letter)] == 3;
+    let mut pairs = held.iter().zip(next);
+    held.len() == next.len() && pairs.all(|(&held, &next)| held == next || !kept(held))
+}
+
 /// The query record `bioseq` of a later round's PSSM with the letters of the user's query, for an
 /// XML2 or JSON document: the PSSM's has `X` where the search replaced an `O`. `None` where
 /// the user's query has the same letters, or is another sequence (another id or length, another
@@ -830,18 +847,11 @@ pub(super) fn round_query(
     bioseq: Bioseq<'_>,
 ) -> Option<Value> {
     let length = bioseq.length()?;
-    let letters = |bioseq: Bioseq<'_>| {
-        bioseq.seq_data()?;
-        let (map, mut out) = (SeqMap::of(bioseq).ok()?, Vec::new());
-        let end = map.length().ok().filter(|&end| i64::from(end) == length)?;
-        map.letters(0, end, &mut out);
-        Some(out)
-    };
     let given = match users {
         UserQueries::Records(queries) => {
             let mut records = queries.bioseqs().into_iter();
             let record = records.find(|record| record.best_id() == bioseq.best_id())?;
-            (record.length() == Some(length)).then(|| letters(record))??
+            (record.length() == Some(length)).then(|| letters_of(record))??
         }
         UserQueries::Database(sequences) => {
             let named = |(id, _): &&(ParsedSeqId, u32)| bioseq.ids().any(|held| held == id);
@@ -850,7 +860,7 @@ pub(super) fn round_query(
             database(ordinal, length)?
         }
     };
-    let searched = letters(bioseq)?;
+    let searched = letters_of(bioseq)?;
     let replaced = |(&given, &searched): (&u8, &u8)| (given, searched) == (b'O', b'X');
     let mut pairs = given.iter().zip(&searched);
     if given == searched

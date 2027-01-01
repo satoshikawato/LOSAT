@@ -23,7 +23,9 @@ use super::archive::{
     psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
-use super::own_record::{HitIds, Hits, JoinQuery, LastQuery, QueryPlace, UserQueries};
+use super::own_record::{
+    letters_of, one_query, HitIds, Hits, JoinQuery, LastQuery, QueryPlace, UserQueries,
+};
 use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
@@ -421,6 +423,9 @@ pub(super) struct Document {
     /// program and service of its search: the report names one program.
     last_query: Option<([Vec<u8>; 2], LastQuery)>,
     last_place: Option<QueryPlace>,
+    /// The letters of the query of the last result held, in an archive with a database: a PSSM's
+    /// results are a later round of that query only if its query can have them (`one_query`).
+    held_letters: Option<Vec<u8>>,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
     held_iters: Vec<HeldIter<'static>>,
     buf: Vec<u8>,
@@ -732,6 +737,7 @@ impl Document {
             user_queries: None,
             last_query: None,
             last_place: None,
+            held_letters: None,
             held_iters: Vec::new(),
             buf,
             hit_data: HitData::default(),
@@ -1133,8 +1139,6 @@ impl Document {
         };
         let mut tax_printer = taxdb_notes.printer();
         let holds_back = self.writer.holds_back();
-        // Only a PSSM object holds a later round of the query before it.
-        let later_round = matches!(request_queries, Queries::Pssm(_));
         // The query of the result `q` as the join compares it.
         let join_query = |q: usize| {
             let entry = match blocks.get(q) {
@@ -1148,6 +1152,17 @@ impl Document {
                 _ => None,
             }
         };
+        let query_letters = |q: usize| match join_query(q)? {
+            JoinQuery::Record(record) | JoinQuery::Listed(_, record) => letters_of(record),
+            JoinQuery::Database(_, ordinal) => database_letters(args.database?, ordinal).ok(),
+        };
+        // Only a PSSM object holds a later round of the query before it.
+        let of_pssm = matches!(request_queries, Queries::Pssm(_));
+        let later_round = of_pssm
+            && match (&self.held_letters, query_letters(0)) {
+                (Some(held), Some(letters)) => one_query(held, &letters),
+                _ => true,
+            };
         let object_subjects = ObjectSubjects {
             subjects: &subjects,
             names: &subject_names,
@@ -1336,10 +1351,12 @@ impl Document {
                 &self.buf, &hit_posts, q_idx, serial_end, &mut carry, output, diag,
             )?;
         }
-        if holds_back && !later_round {
-            // The last query, where the results reach it.
-            let last = sets.len().checked_sub(1);
-            let last = last.filter(|&last| last + 1 == queries.len());
+        // The last query, where the results reach it.
+        let last = sets.len().checked_sub(1);
+        let last = last.filter(|&last| holds_back && last + 1 == queries.len());
+        let held = last.filter(|_| args.database.is_some());
+        self.held_letters = held.and_then(query_letters);
+        if holds_back && !of_pssm {
             self.last_query = None;
             self.last_place = last.and_then(|q| match join_query(q)? {
                 JoinQuery::Record(_) => Some(QueryPlace::Record(q)),
@@ -1464,8 +1481,8 @@ impl Document {
 /// Whether the held XML2/JSON report of `held` ends before the results of the query id
 /// `result_id` (`StaleQuery::result_id`): it holds results, and either the first one's query id
 /// does not match `result_id` (`CSeq_id::Match`; no id matches none), or the archive does not tell
-/// that these are of the same query (`same_query` of the first one: a later round's object, one
-/// without queries after an object of one query, or an equal query with the masks of the first
+/// that these are of the same query (`same_query` of the first one: a later round's object, whose
+/// PSSM's query has the letters of the one before, one without queries after an object of one query, or an equal query with the masks of the first
 /// one, searched by the same program). NCBI asks for the match alone, and so shows a query under
 /// the title, length and masks of another one whose id matches (two searches of a `Query_1`;
 /// PD-LOSAT-NCBI-DEFECTS #2577).

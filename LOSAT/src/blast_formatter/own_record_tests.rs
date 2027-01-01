@@ -611,6 +611,16 @@ fn a_report_holds_the_rounds_of_one_query_alone() {
         reported_queries(&archive_with_db("own_dl")),
         [two("the user query")]
     );
+    // Two PSSMs one after the other, of two queries: the letters tell them apart.
+    let start = "Blast4-archive ::=";
+    let text = archive_with_db("own_two");
+    let objects: Vec<&str> = text.split(start).skip(1).collect();
+    assert_eq!(objects.len(), 4);
+    let pssms = [objects[1], objects[3]].map(|object| format!("{start}{object}"));
+    assert_eq!(
+        reported_queries(&pssms.concat()),
+        [["first title"], ["second title"]]
+    );
 }
 
 fn assert_ends(text: &str, formats: &[&str], message: &str) {

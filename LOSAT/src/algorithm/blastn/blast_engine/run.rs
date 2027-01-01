@@ -342,7 +342,7 @@ mod batch_setup;
 // The buffer of a query batch's encoded contexts and the sentinels between them.
 #[path = "query_buffer.rs"]
 mod query_buffer;
-use query_buffer::{context_room, last_sentinels, QueryBuffer};
+use query_buffer::{context_bytes, last_sentinels, QueryBuffer};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185 (the lookup table) and
 // c++/src/algo/blast/core/blast_parameters.c:166-233,455-482 (the diagonal container and the
@@ -4697,12 +4697,12 @@ fn fill_query_blastna_buffer<L: QueryLetters + ?Sized>(
                 (start < end && end <= query_concat_length).then(|| start + 1..end + 1)
             };
             if let Some(range) = place(offsets[0]) {
-                encode_iupac_to_blastna_into(letters, context_room(bytes, &mut written, range));
+                encode_iupac_to_blastna_into(letters, context_bytes(bytes, &mut written, range));
             }
             if let Some(range) = place(offsets[1]) {
                 encode_reverse_complement_blastna_into(
                     letters,
-                    context_room(bytes, &mut written, range),
+                    context_bytes(bytes, &mut written, range),
                 );
             }
         });
@@ -4792,14 +4792,17 @@ fn fill_strand_query_blastna_buffer<L: QueryLetters + ?Sized>(
             };
             if plus_on {
                 if let Some(range) = place(offsets[0], letters.len()) {
-                    encode_iupac_to_blastna_into(letters, context_room(bytes, &mut written, range));
+                    encode_iupac_to_blastna_into(
+                        letters,
+                        context_bytes(bytes, &mut written, range),
+                    );
                 }
             }
             if minus_on {
                 if let Some(range) = place(offsets[1], letters.len()) {
                     encode_reverse_complement_blastna_into(
                         letters,
-                        context_room(bytes, &mut written, range),
+                        context_bytes(bytes, &mut written, range),
                     );
                 }
             }

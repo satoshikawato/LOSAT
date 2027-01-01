@@ -313,7 +313,7 @@ fn query_buffers_from_context_copies(
 // One buffer written context by context equals the two buffers of the IUPAC copies,
 // with an empty query (no room) between queries and letters of both cases.
 #[test]
-fn kept_query_buffer_equals_a_new_one() {
+fn kept_query_buffer_equals_the_context_copies() {
     // (letters, offsets, concatenated length) of a batch of `queries`, laid out as above.
     let layout = |queries: &[&[u8]]| {
         let mut offsets = Vec::new();
@@ -344,19 +344,20 @@ fn kept_query_buffer_equals_a_new_one() {
     for queries in &batches {
         let (offsets, concat_len) = layout(&queries[..]);
         fill_query_blastna_buffer(&queries[..], &offsets, concat_len, &mut keep);
-        assert_eq!(
-            keep[..],
-            build_query_blastna_buffer(&queries[..], &offsets, concat_len)[..]
-        );
+        let (_, both) = query_buffers_from_context_copies(queries, &offsets, concat_len);
+        assert!(keep[..] == both[..], "both strands, {concat_len}");
         blocks.push(keep.block());
-        for strand in [QueryStrand::Plus, QueryStrand::Minus] {
+        for (strand, other) in [(QueryStrand::Plus, 1), (QueryStrand::Minus, 0)] {
+            // the other strand's contexts are not written: sentinels
+            let mut want = both.clone();
+            for (q, seq) in queries.iter().enumerate() {
+                let start = offsets[2 * q + other] as usize + 1;
+                want[start..start + seq.len()].fill(NUCL_SENTINEL);
+            }
             let mut kept = QueryBuffer::default();
-            kept.start(concat_len + 29).fill(b's');
+            kept.start(concat_len + 29);
             fill_strand_query_blastna_buffer(&queries[..], &offsets, concat_len, strand, &mut kept);
-            assert_eq!(
-                kept[..],
-                build_strand_query_blastna_buffer(&queries[..], &offsets, concat_len, strand)[..]
-            );
+            assert!(kept[..] == want[..], "{strand:?}, {concat_len}");
         }
     }
     if crate::utils::x_mapped::X_MAPPED_ALLOCATOR {

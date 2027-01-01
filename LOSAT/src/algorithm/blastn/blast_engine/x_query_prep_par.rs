@@ -20,9 +20,10 @@
 //! - Encoding: the buffer holds the contexts of each query between its first and last context.
 //!   When these spans are in query order and disjoint (always, in the layout of
 //!   `search_query_batch`; if not, the serial function runs), the buffer is cut at the ends of the
-//!   spans with `split_at_mut` and each query writes its own part. A query's letters are written by exactly
-//!   the two calls the serial function makes (plus context, then minus context), into the same
-//!   bytes, and writes the sentinels before its span and between its contexts (`query_buffer.rs`).
+//!   spans with `split_at_mut` and each query writes its own part: its letters by exactly the two
+//!   calls the serial function makes (plus context, then minus context), into the same bytes, and
+//!   the sentinels before its span and between its contexts (`query_buffer.rs`). The calling
+//!   thread writes the sentinels after the last span.
 //! - Karlin blocks: `par_iter().map().collect()` over the contexts, which returns the results in
 //!   the order of the input; rayon splits the contexts into ranges, so the blocks are per context
 //!   but the jobs are not.
@@ -218,14 +219,14 @@ fn parallel_fill<L: QueryLetters + ?Sized, P: Fn() + Sync>(
                     let range = range.start - *a..range.end - *a;
                     encode_iupac_to_blastna_into(
                         letters,
-                        super::context_room(part, &mut written, range),
+                        super::context_bytes(part, &mut written, range),
                     );
                 }
                 if let Some(range) = place(offsets[1], letters.len(), query_concat_length) {
                     let range = range.start - *a..range.end - *a;
                     encode_reverse_complement_blastna_into(
                         letters,
-                        super::context_room(part, &mut written, range),
+                        super::context_bytes(part, &mut written, range),
                     );
                 }
             });

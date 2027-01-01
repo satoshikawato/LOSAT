@@ -1,11 +1,11 @@
-//! The buffer of a query batch's encoded contexts: kept from batch to batch, and written once per
-//! batch, each byte by the context that it belongs to or that follows it.
+//! The buffer of a query batch's encoded contexts: kept from batch to batch, without a pass that
+//! clears it for each batch.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:500-603
 //! NCBI allocates the buffer of each batch and writes a sentinel beside every sequence as it writes
 //! the sequence. So does this buffer: whoever writes a context writes the sentinels before it
-//! (`context_room`), on the thread that writes the context, and the one who wrote the last writes
-//! those after it (`last_sentinels`). No pass over the whole buffer comes first.
+//! (`context_bytes`), on the same thread, and the caller writes those after the last context
+//! (`last_sentinels`). Only the bytes that no batch has reached yet are cleared before that, once.
 //!
 //! LOSAT's batch loop keeps one buffer from batch to batch (LOSAT's memory). A buffer freed by each
 //! batch leaves a hole of its size under the blocks allocated after it, and glibc raises its mmap
@@ -31,24 +31,30 @@ use crate::utils::x_mapped::{x_mapped_capacity, X_MAPPED_FROM};
 /// how much of it the batch takes.
 #[derive(Default)]
 pub(super) struct QueryBuffer {
-    /// The room. All of it is initialised (zero pages that no batch has reached are not resident).
+    /// The room is the capacity. The initialised bytes are those of the longest batch written here,
+    /// so the pages past them are not touched.
     room: Vec<u8>,
-    /// The batch's bytes. Bytes past them are those of other batches and are not read.
+    /// The batch's bytes. Initialised bytes past them are those of other batches and are not read.
     length: usize,
 }
 
 impl QueryBuffer {
     /// The `length` bytes of a batch. They hold what the room held: the caller writes every one of
-    /// them (`context_room` and `last_sentinels`).
+    /// them (`context_bytes` and `last_sentinels`).
     pub(super) fn start(&mut self, length: usize) -> &mut [u8] {
         let room = x_mapped_capacity(length, 1);
-        if self.room.len() < length
-            || self.room.len() > room.max(x_mapped_capacity(X_MAPPED_FROM, 1))
+        if self.room.capacity() < length
+            || self.room.capacity() > room.max(x_mapped_capacity(X_MAPPED_FROM, 1))
         {
-            // The old block is freed first. The new one comes zeroed from the system, so its
-            // pages are first touched by the threads that write the contexts.
+            // The old contents are not kept: the old block is freed first, then a new one, not a
+            // copy.
             drop(std::mem::take(&mut self.room));
-            self.room = vec![0; room];
+            self.room = Vec::with_capacity(room);
+        }
+        if self.room.len() < length {
+            // Not `vec![0; room]`: where the block does not come fresh from the system, that
+            // clears, and makes resident, the whole room.
+            self.room.resize(length, 0);
         }
         self.length = length;
         let bytes = &mut self.room[..length];
@@ -64,7 +70,7 @@ impl QueryBuffer {
 impl QueryBuffer {
     /// The kept block: its address and its room.
     pub(super) fn block(&self) -> (*const u8, usize) {
-        (self.room.as_ptr(), self.room.len())
+        (self.room.as_ptr(), self.room.capacity())
     }
 }
 
@@ -88,7 +94,7 @@ impl DerefMut for QueryBuffer {
 /// placed there writes over it, as in a buffer filled with sentinels first.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:500-603
-pub(super) fn context_room<'b>(
+pub(super) fn context_bytes<'b>(
     bytes: &'b mut [u8],
     written: &mut usize,
     range: Range<usize>,

@@ -1,3 +1,2 @@
-- `blastn` (every task) no longer fills the whole buffer of each query batch before it writes the queries into it:
-  each byte is written once. A search of many queries spends a little less time on its set-up. The results do not
-  change.
+- `blastn` (every task) no longer clears the whole query buffer before it writes the queries of each batch into it. A
+  search of many queries spends a little less time on its set-up. The results do not change.

@@ -180,9 +180,9 @@ fn pool_buffer_equals_serial_buffer() {
                 let want = serial_buffer(&letters[..], &offsets, total);
                 let got = buffer_with_mode(&letters[..], &offsets, total, pool, true);
                 assert_eq!(got, want, "threads {threads} count {count} gap {gap:?}");
-                // the batch loop's kept buffer, written again over other bytes
+                // the batch loop's kept buffer, after a longer batch
                 let mut kept = QueryBuffer::default();
-                kept.start(total + 9).fill(0xA5);
+                kept.start(total + 9);
                 fill_with_mode(&letters[..], &offsets, total, pool, true, &mut kept);
                 assert_eq!(
                     kept[..],

@@ -1,4 +1,4 @@
-use super::super::pairwise::query_ungapped_karlin;
+use super::super::query_karlin::query_ungapped_karlin;
 use super::*;
 
 fn args(words: &[&str]) -> BlastnArgs {

@@ -1,11 +1,14 @@
 //! The bodies of the tests that the `run_local_<program>.rs` files repeat (a search through
 //! `losat::api`, held to the command line's run of the same files), and the command-line runs of
 //! them. A program's file keeps its `#[test]` functions and gives a body its program and its files.
+//! The bodies are not `#[track_caller]`: a failure names the line of the check here, and the test's
+//! name tells the program.
 
 use std::path::Path;
 
 use losat::api::{Error, Outcome, Program};
 
+use super::reports::without_sam_cl;
 use super::run_local::{cli_out_path, fixture_sequence, subject_cli, Files, TempFasta};
 use super::{losat, LosatCommand};
 
@@ -20,28 +23,6 @@ pub fn empty_subjects_warning(program: &str) -> String {
         "Warning: [{program}] Subject_2 b: Subject sequence contains no data\n\
          Warning: [{program}] Subject_3 c: Subject sequence contains no data\n"
     )
-}
-
-/// The SAM document `document` of `program` without the CL tag of its @PG line: the bytes from the
-/// `\tCL:` that follows `\n@PG\tID:0\tVN:LOSAT <version>` up to, not including, the first following
-/// `\tPN:<program>\n`; a document without the tag stays as it is (the rule of
-/// `db_search_fixtures.py strip_sam_cl`).
-pub fn without_sam_cl(document: &[u8], program: &str) -> Vec<u8> {
-    let find = |haystack: &[u8], needle: &[u8], from: usize| {
-        haystack[from..]
-            .windows(needle.len())
-            .position(|window| window == needle)
-            .map(|at| at + from)
-    };
-    let head: &[u8] = concat!("\n@PG\tID:0\tVN:LOSAT ", env!("CARGO_PKG_VERSION")).as_bytes();
-    let Some(at) = find(document, &[head, b"\tCL:"].concat(), 0) else {
-        return document.to_vec();
-    };
-    let start = at + head.len();
-    let Some(end) = find(document, format!("\tPN:{program}\n").as_bytes(), start + 4) else {
-        return document.to_vec();
-    };
-    [&document[..start], &document[end..]].concat()
 }
 
 /// The CLI output file and standard error of one single-format run of `program`, as written.
@@ -84,7 +65,7 @@ pub fn cli_format(
 ) -> (Vec<u8>, Vec<u8>) {
     let (bytes, stderr) = cli_raw(program, query, subject, outfmt, extra);
     let bytes = if outfmt.split_whitespace().next() == Some("17") {
-        without_sam_cl(&bytes, program)
+        without_sam_cl(&bytes)
     } else {
         bytes
     };
@@ -113,7 +94,6 @@ pub fn cli_run(
 /// One search of all `formats` against each of them alone and against the CLI run of each format,
 /// for each of the options `extras`: the reports, one hit record per outfmt 6 row, and the
 /// warnings, which are the single-format CLI run's. Returns the search of all formats per option.
-#[track_caller]
 pub fn every_format(
     program: Program,
     name: &str,
@@ -166,7 +146,6 @@ pub fn every_format(
 /// The tabular reports with a field list or a delimiter, and outfmt 10 and 20 (`tabular`), of one
 /// search for each of the options `extras`: each equals its run alone, the run of `api::run` (the
 /// CLI's call, which has neither hit records nor an observer) and the CLI run of that format.
-#[track_caller]
 pub fn custom_tabular(
     program: Program,
     name: &str,
@@ -221,7 +200,6 @@ pub fn custom_tabular(
 /// The warnings go with the first format (outfmt 0 here); outfmt 5, 8, 9, 11, 12, 15, 16 and 17
 /// write no query result warnings, so their CLI runs equal the library's run with that format
 /// alone (outfmt 15 and 16 return the same way, `x_PrintStructuredReport`).
-#[track_caller]
 pub fn records_without_residues(program: Program, name: &str, formats: &[&str]) {
     let genome = fixture_sequence("LC738884.fasta");
     let query = TempFasta::new(
@@ -307,7 +285,6 @@ pub fn records_without_residues(program: Program, name: &str, formats: &[&str]) 
 /// checked on the binary alone. `query` is written by the body.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-152
-#[track_caller]
 pub fn what_ends_the_query_reading(
     program: Program,
     name: &str,
@@ -393,7 +370,6 @@ pub fn what_ends_the_query_reading(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980 and
 /// c++/src/algo/blast/core/blast_message.c:215-217
-#[track_caller]
 pub fn engine_error_at_the_setup(
     program: &str,
     query: &Path,
@@ -433,7 +409,7 @@ pub fn engine_error_at_the_setup(
                 stdout.starts_with(&format!("{upper} (LOSAT {version})\n"))
                     && stdout.contains("Database: User specified sequence set (Input:")
                     && stdout.ends_with(prolog_end),
-                "{program}: {stdout}"
+                "{program} {args:?} {env:?}: {stdout}"
             ),
             ("0", true) => assert!(
                 stdout.starts_with(&format!("{upper} (LOSAT {version})\n"))
@@ -441,13 +417,14 @@ pub fn engine_error_at_the_setup(
                     && stdout.ends_with(&format!(
                         "{prolog_end}\n\nQuery= {title}\n\nLength={length}\n\n\n***** No hits found *****\n\n\n\nLambda      K        H\n   -1.00    -1.00    -1.00 \n\nGapped\nLambda      K        H\n   -1.00    -1.00    -1.00 \n\nEffective search space used: 0\n"
                     )),
-                "{program}: {stdout}"
+                "{program} {args:?} {env:?}: {stdout}"
             ),
             ("7", true) => assert_eq!(
                 stdout,
                 format!(
                     "# {upper} (LOSAT {version})\n# Query: {title}\n# Database: User specified sequence set (Input: {path})\n"
-                )
+                ),
+                "{program} {args:?} {env:?}"
             ),
             _ => assert!(stdout.is_empty(), "{program} {args:?} {env:?}: {stdout}"),
         }

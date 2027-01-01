@@ -6,6 +6,7 @@
 //! docs/evidence/losat_web_e1a/capture_outputs.py.) The entry's own contract (its observer, its
 //! refusals, its errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/blastn.rs`.
 
+use crate::support::reports::without_sam_cl;
 use crate::support::run_local::{cli_out_path, fixture_sequence, Files, TempFasta};
 use crate::support::run_local_bodies::{self as bodies, cli_format, cli_raw};
 use losat::api::{Outcome, Program};
@@ -13,11 +14,6 @@ use losat::api::{Outcome, Program};
 const FORMATS: [&str; 12] = [
     "0", "6", "7", "8", "9", "12", "5", "15", "16", "11", "17", "17 SQ SR",
 ];
-
-/// The SAM document of BLASTN without the CL tag of its @PG line (`bodies::without_sam_cl`).
-fn without_sam_cl(document: &[u8]) -> Vec<u8> {
-    bodies::without_sam_cl(document, "blastn")
-}
 
 #[test]
 fn the_sam_cl_rule_hides_the_command_line_and_nothing_else() {

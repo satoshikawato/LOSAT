@@ -1084,6 +1084,24 @@ test.describe('engine build', () => {
       }
     }
   });
+
+  // The line of the file's progress in the Descriptions moves the band under the pointer, which was over the item of the
+  // list, and the focus is on Download: the band is not the place that the page keeps (keep-in-place.ts pointedPlace).
+  test('the page is where it was after each file chosen in the list of the band by the pointer', async ({ page }) => {
+    await sixteenSRun(page);
+    await showSubject(page, await subjectIndex(page, 'NR_112725.1'));
+    const band = page.getByTestId('alignments-subject');
+    const top = () => band.evaluate((element) => element.getBoundingClientRect().top);
+    await band.evaluate((element) => window.scrollTo({ top: Math.round(window.scrollY + element.getBoundingClientRect().top - 400), behavior: 'instant' }));
+    const tops = [await top()];
+    for (let file = 1; file <= 3; file++) {
+      await downloaded(page, 'alignments-download', 'complete');
+      await expect(band.getByTestId('fasta-saved')).toBeVisible();
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      tops.push(await top());
+    }
+    for (const now of tops) expect(Math.abs(now - tops[0]!), `the band's top before and after each file: ${tops.join(', ')} px`).toBeLessThanOrEqual(1);
+  });
 });
 
 test.describe('FakeEngine build', fakeEngineOnly("the FakeEngine's hits lie at known places, and the test holds its runs"), () => {

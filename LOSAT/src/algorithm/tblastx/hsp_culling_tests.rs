@@ -4,20 +4,13 @@ use crate::common::Hit;
 fn hsp(oid: u32, frame: i32, begin: usize, end: usize, score: i32) -> TblastxHsp {
     TblastxHsp {
         hit: Hit {
-            identity: 0.0,
             length: end - begin,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 3,
             s_start: 1,
             s_end: 3,
             e_value: 1e-5,
-            bit_score: 0.0,
-            num_ident: 0,
             query_frame: frame,
-            query_length: 0,
-            q_idx: 0,
             s_idx: oid,
             raw_score: score,
             sort_query_offset: begin,
@@ -25,8 +18,7 @@ fn hsp(oid: u32, frame: i32, begin: usize, end: usize, score: i32) -> TblastxHsp
             sort_subject_offset: begin,
             sort_subject_end: end,
             has_sort_offsets: true,
-            gap_info: None,
-            num_positives: 0,
+            ..Hit::blank()
         },
         subject_frame: 1,
         num: 1,

@@ -2373,9 +2373,7 @@ fn blastx_group(
     strandless: &[u32],
 ) -> Option<&'static str> {
     let mut hit = crate::report::pairwise::PairwiseHit::from(crate::common::Hit {
-        identity: 0.0,
         length: 32,
-        mismatch: 0,
         gapopen: 1,
         q_start,
         q_end,
@@ -2383,19 +2381,10 @@ fn blastx_group(
         s_end,
         e_value: 0.07,
         bit_score: 22.7,
-        num_ident: 0,
-        query_frame: 0,
         query_length: length,
-        q_idx: 0,
-        s_idx: 0,
         raw_score: 47,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
         gap_info: Some(ops),
-        num_positives: 0,
+        ..crate::common::Hit::blank()
     });
     hit.query_frame = Some(3);
     let titles: Vec<std::sync::Arc<[u8]>> = vec![std::sync::Arc::from(&b"t"[..])];

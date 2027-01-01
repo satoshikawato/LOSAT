@@ -318,9 +318,10 @@ pub(super) struct ScanBatch<'a> {
     /// order, whatever the number of threads: two hits on the diagonal hash, with ranges that can
     /// step back. What the scan finds after a step back depends on the cells that every earlier
     /// chunk of the search left, and a worker's table has only those of its own. The diagonal
-    /// array and the one-hit hash need no order (`diag_spec.rs`). The stages inside a chunk share
-    /// the pool as in any other search of as many sequences (`PrelimBatch::use_parallel`), and so
-    /// does the traceback, which scans nothing.
+    /// array and the one-hit hash need no order (`diag_spec.rs`). With several sequences
+    /// the seed stage of each stays on one thread (`PrelimBatch::use_parallel`); with one sequence
+    /// each chunk's seed stage has the pool. The traceback, which scans nothing, is as parallel
+    /// as in any other search.
     pub(super) one_table: bool,
     /// The diagnostics: BLEMIR_DEBUG, LOSAT_DEBUG_BLASTN and either of them (the debug counters),
     /// the trace lines, the debug window, any of these (`diagnostics`), the minimum ungapped score
@@ -1418,9 +1419,9 @@ fn record_batch_chunk_merge_error(batch: &PrelimBatch<'_>, s_idx: usize, chunk_o
 /// searched by `prelim_chunk_hits` with the subject's scratches on this thread, or, with a pool of
 /// two threads or more (`requested_parallel`; not where the search follows one table,
 /// `ScanBatch::one_table`), taken in batches of up to twice the pool's threads jobs (`job_takes`:
-/// runs of consecutive chunks of at most `MAX_DBSEQ_LEN` letters in all; `next_chunk_batch` for a hard-masked subject's): a batch of one job, or the serial chunks of
-/// LOSAT_X_BNFEWSUBJ, on this thread; else the batch's
-/// jobs on the pool, a scratch per worker, each job's chunks in order, their lists collected in
+/// runs of consecutive chunks of at most `MAX_DBSEQ_LEN` letters in all; `next_chunk_batch` for a
+/// hard-masked subject's): a batch of one job, or the serial chunks of LOSAT_X_BNFEWSUBJ, on this
+/// thread; else the batch's jobs on the pool, a scratch per worker, each job's chunks in order, their lists collected in
 /// chunk order. Each chunk's list is merged into the subject's (`merge_prelim_hit_lists`, with the
 /// chunk's offset and overlap), then the subject best-hit filter (`-subject_besthit`). Returns the
 /// subject's list. On a one-hit diagonal hash the merge of a batch also makes each chunk's decisions

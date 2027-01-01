@@ -456,9 +456,10 @@ fn pool_threads() -> Option<usize> {
 }
 
 /// No NCBI counterpart: whether LOSAT_TIMING is set (read once). The dc-megablast stages time
-/// themselves and count when it is; a chunk of a search on one thread or of a task of the pool, one
-/// of many (LOSAT_X_BNDCONE), does not read the environment again and writes no shared counter
-/// (but when its map gets its first buckets or doubles them, `x_dc_latest.rs`).
+/// themselves and count when it is; a chunk of a search on one thread, of a task of the pool, one
+/// of many, or of several subjects on one table (LOSAT_X_BNDCONE), does not read the environment
+/// again and writes no shared counter (but when its map gets its first buckets or doubles them,
+/// `x_dc_latest.rs`).
 fn timing_env() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOSAT_TIMING").is_some())

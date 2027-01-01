@@ -1,109 +1,48 @@
-//! The Newton results computed ahead and not taken, dropped at the next prefetch
-//! (`LOSAT_X_NEWTONDROP`, in the strict set; `src/core/composition_adjustment/x_newton_lanes.rs`
-//! `prefetch`), and the results of a prefetch kept as the vectors they were solved in
-//! (`LOSAT_X_NEWTONBATCH`, in the strict set), on whole TBLASTN searches.
+//! The Newton results computed ahead stay in the batch they were solved in, and those not taken are
+//! dropped at the next prefetch (NEWTONBATCH and NEWTONDROP,
+//! `src/core/composition_adjustment/x_newton_lanes.rs` `prefetch`), on whole TBLASTN searches.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1143-1143
 //! TBLASTN's redo walks a match's windows once, in order, and solves the Newton problems of the
 //! coming windows ahead (Newton lanes); a result is taken only by the call with the same input
 //! bits, and a call whose result is missing solves its problem itself with the same bits. The
 //! results of earlier windows not taken when the next windows are solved ahead (HSPs found
-//! contained in the redo) are never asked for again: with the switch they are dropped then, with
-//! `=0` they stay in the thread's store until it holds 512. By default a prefetch's results stay in
-//! its vectors (one batch a thread), with `LOSAT_X_NEWTONBATCH=0` one box each in the store. These
-//! tests compare the reports and read the `[X_STATS] NEWTONLANES`, `[X_STATS] NEWTONDROP` and
-//! `[X_STATS] NEWTONBATCH` lines (`LOSAT_X_STATS=1`): the same results taken in every arm (no
-//! prefetch here solves more than the 512 results the store holds; the batch keeps all of one that
-//! does), only the default and `LOSAT_X_NEWTONBATCH=0` drop any, and only the default keeps batches.
+//! contained in the redo) are never asked for again. The test compares the report with NCBI's and
+//! reads the `[X_STATS] NEWTONLANES` and `[X_STATS] NEWTONDROP` lines (`LOSAT_X_STATS=1`).
 //!
 //! The queries are the 115 proteins of `tests/fasta/PemoMJNVA.faa`; the subject is
 //! `tests/fasta/MelaMJNV.fasta` (63 of the 2,999 results computed ahead are not taken).
+//! `tests/fixtures/tblastn_newton_drop.outfmt6` is the standard output of NCBI BLAST+ 2.17.0
+//! `tblastn -query PemoMJNVA.faa -subject MelaMJNV.fasta -outfmt 6`.
 
-use crate::support::{counted_search, expect_counts, fasta};
+use crate::support::{counted_search, expect_counts, fasta, fixture};
 
-/// One TBLASTN run (`-outfmt 6` on standard output) at `threads` with `variables` and
-/// `LOSAT_X_STATS`. Returns the report and the standard error.
-fn tblastn(threads: usize, variables: &[(&str, &str)]) -> (Vec<u8>, String) {
-    let (query, subject) = (fasta("PemoMJNVA.faa"), fasta("MelaMJNV.fasta"));
-    counted_search("tblastn", &query, &subject, &[], threads, variables)
-}
-
-/// The default's report is `=0`'s at one, four, eight and sixteen threads, with the same results
-/// computed ahead and taken; the default drops some of the results not taken, `=0` none.
+/// The report is NCBI's at one, four, eight and sixteen threads, with the same results computed
+/// ahead and taken; some of the results not taken are dropped. On a pool a thread counts the results
+/// it drops at its next prefetch, so those left after its last prefetch are not counted.
 #[test]
-fn dropping_results_not_taken_keeps_the_report() {
+fn dropping_results_not_taken_keeps_ncbis_report() {
+    let (query, subject) = (fasta("PemoMJNVA.faa"), fasta("MelaMJNV.fasta"));
+    let frozen = std::fs::read(fixture("tblastn_newton_drop.outfmt6")).expect("NCBI's report");
+    let mut one_thread = None;
     for threads in [1, 4, 8, 16] {
-        let (drop, drop_err) = tblastn(threads, &[]);
-        let (keep, keep_err) = tblastn(threads, &[("LOSAT_X_NEWTONDROP", "0")]);
-        assert!(!drop.is_empty(), "the search finds hits");
-        assert_eq!(drop, keep, "{threads} threads: the reports differ");
-        let lanes = ["prefetched", "hits", "misses", "unused"];
-        let [prefetched, hits, misses, unused] =
-            expect_counts(&drop_err, "[X_STATS] NEWTONLANES ", lanes);
+        let (report, stderr) = counted_search("tblastn", &query, &subject, &[], threads, &[]);
+        assert!(
+            report == frozen,
+            "{threads} threads: the report is not NCBI's"
+        );
+        let names = ["prefetched", "hits", "misses", "unused"];
+        let lanes = expect_counts(&stderr, "[X_STATS] NEWTONLANES ", names);
         assert_eq!(
-            expect_counts(&keep_err, "[X_STATS] NEWTONLANES ", lanes),
-            [prefetched, hits, misses, unused],
+            lanes,
+            *one_thread.get_or_insert(lanes),
             "{threads} threads: the results computed ahead and taken differ"
         );
-        assert!(unused > 0, "{threads} threads: some results are not taken");
-        let [dropped] = expect_counts(&drop_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
+        let unused = lanes[3];
+        let [dropped] = expect_counts(&stderr, "[X_STATS] NEWTONDROP ", ["dropped"]);
         assert!(
             dropped > 0 && dropped <= unused,
             "{threads} threads: {dropped} dropped of {unused}"
-        );
-        assert_eq!(
-            expect_counts(&keep_err, "[X_STATS] NEWTONDROP ", ["dropped"]),
-            [0],
-            "=0 drops none"
-        );
-        // the batch holds one prefetch: without the drop the results are stored
-        assert_eq!(
-            expect_counts(&keep_err, "[X_STATS] NEWTONBATCH ", ["kept"]),
-            [0],
-            "=0 keeps no batch"
-        );
-    }
-}
-
-/// The default's report is `LOSAT_X_NEWTONBATCH=0`'s at one, four, eight and sixteen threads, with
-/// the same results computed ahead and taken; only the default keeps batches. The results dropped
-/// are the same at one thread. On a pool a thread counts the results it drops at its next prefetch,
-/// so those left after each thread's last prefetch are not counted, and which matches a thread
-/// walks last depends on the schedule: there each arm drops no more than it left untaken.
-#[test]
-fn keeping_the_batch_keeps_the_report() {
-    for threads in [1, 4, 8, 16] {
-        let (batch, batch_err) = tblastn(threads, &[]);
-        let (store, store_err) = tblastn(threads, &[("LOSAT_X_NEWTONBATCH", "0")]);
-        assert!(!batch.is_empty(), "the search finds hits");
-        assert_eq!(batch, store, "{threads} threads: the reports differ");
-        let lanes = ["prefetched", "hits", "misses", "unused"];
-        let batch_lanes = expect_counts(&batch_err, "[X_STATS] NEWTONLANES ", lanes);
-        assert_eq!(
-            batch_lanes,
-            expect_counts(&store_err, "[X_STATS] NEWTONLANES ", lanes),
-            "{threads} threads: the results computed ahead and taken differ"
-        );
-        let [batch_dropped] = expect_counts(&batch_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
-        let [store_dropped] = expect_counts(&store_err, "[X_STATS] NEWTONDROP ", ["dropped"]);
-        if threads == 1 {
-            assert_eq!(
-                batch_dropped, store_dropped,
-                "one thread: the results dropped differ"
-            );
-        } else {
-            let unused = batch_lanes[3];
-            assert!(
-                batch_dropped <= unused && store_dropped <= unused,
-                "{threads} threads: dropped {batch_dropped} and {store_dropped} of {unused}"
-            );
-        }
-        let [kept] = expect_counts(&batch_err, "[X_STATS] NEWTONBATCH ", ["kept"]);
-        assert!(kept > 0, "{threads} threads: the default keeps batches");
-        assert_eq!(
-            expect_counts(&store_err, "[X_STATS] NEWTONBATCH ", ["kept"]),
-            [0],
-            "{threads} threads: =0 keeps none"
         );
     }
 }

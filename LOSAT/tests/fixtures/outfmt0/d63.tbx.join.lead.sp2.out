@@ -21,6 +21,7 @@ Length=870
 Sequences producing significant alignments:                          (Bits)  Value   N
 
 LOCUSY x                                                              352     7e-102  1
+LOCUSY y                                                              146     8e-40   1
 
 
 >LOCUSY x
@@ -138,6 +139,9 @@ Query  447  TVVTRSHLVVVNRVGSTTDQEVH  379
             TVVTRSHLVVV RVGSTTDQEVH
 Sbjct  447  TVVTRSHLVVVPRVGSTTDQEVH  379
 
+
+>LOCUSY y
+Length=150
 
  Score = 146 bits (313),  Expect = 8e-40
  Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)

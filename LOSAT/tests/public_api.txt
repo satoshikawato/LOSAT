@@ -91,6 +91,7 @@ pub losat::api::Program::Blastp
 pub losat::api::Program::Blastx
 pub losat::api::Program::Psiblast
 pub losat::api::Program::Rpsblast
+pub losat::api::Program::Rpstblastn
 pub losat::api::Program::Tblastn
 pub losat::api::Program::Tblastx
 impl losat::api::Program

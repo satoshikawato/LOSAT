@@ -19,10 +19,10 @@ Length=360
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-PIG:x001 other query                                                  326     1e-94  1
+PIG:x001 throwing record                                              326     1e-94  1
 
 
->PIG:x001 other query
+>PIG:x001 throwing record
 Length=360
 
  Score = 326 bits (706),  Expect = 1e-94
@@ -122,10 +122,10 @@ Length=360
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-PIG:x001 other query                                                  326     1e-94  1
+PIG:x001 throwing record                                              326     1e-94  1
 
 
->PIG:x001 other query
+>PIG:x001 throwing record
 Length=360
 
  Score = 326 bits (706),  Expect = 1e-94

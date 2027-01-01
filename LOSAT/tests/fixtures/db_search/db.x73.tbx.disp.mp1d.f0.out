@@ -19,7 +19,7 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-kcd8 q disp pos1                                                      322     5e-92  1
+kcd8 kc12c disp subject                                               322     5e-92  1
 
 
 >kcd8 kc12c disp subject

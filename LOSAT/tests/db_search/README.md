@@ -2353,7 +2353,7 @@ most 9 in BLOSUM62).
   and 5, `l400`, `l1000`, `l2p30`, `l2p31`, `l2p63` and `l2p63p1` `LENGTH` 400, 1000, 2^30, 2^31, 2^63 and 2^63 + 1 (the last
   two 0 and negative as NCBI's `Int8`), `nm300` and `nm562` `NSEQ` -300 and -562, `l400n200`, `l0n600` and `l2p63p1n600`
   `LENGTH` 400, 0 and 2^63 + 1 with `NSEQ` 200, 600 and 600. The rows `db.rps.{1v,2v,3v}.*`, `db.rpstbn.{1v,3v}.*`,
-  `db.rpstbn.fo11.e5.6`, `db.{rps,rpstbn}.{empty,nolet}.*` and the rejection rows `db.rps.rej.{l0,nm300,l2p30,l2p31,over,n5.over,fo22,l563n0.oldfsc}`,
+  `db.rpstbn.fo11.e5.6`, `db.{rps,rpstbn}.{empty,nolet}.*` the row `db.rps.rej.fo22` and the rejection rows `db.rps.rej.{l0,nm300,l2p30,l2p31,over,n5.over,l563n0.oldfsc}`,
   `db.rpstbn.rej.{l0,nm300,fo22,l563n0.oldfsc}` search them (NCBI's search units of item D1a-4: one volume is searched with
   all its keys, its `LENGTH` plus `NSEQ` the concatenated length of the search, several volumes each bare under the
   database's length and count; the queries `tests/fasta/rps/lc403.faa`, `lcm2.faa`, `lc403.fna` and `over.faa` are records
@@ -5137,7 +5137,7 @@ sections above say what NCBI's own run writes for such a row (another record's t
 joined with the next one, a stop at a database without an accession table, the line `Error pre-fetching sequence data`), or that LOSAT
 refuses the search, the row's frozen bytes are now those of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and
 `ncbi-changed:` of the row's covers cell (`db_search_manifest/README.md`). 665 rows that tested the same thing as a row that is left
-were taken out and 425 were frozen again (three of them as NCBI's own run writes them too), so a BLASTP or RPSBLAST row named above may
+were taken out and 427 were frozen again (three of them as NCBI's own run writes them too), so a BLASTP or RPSBLAST row named above may
 be gone, or have lost its `.reject` ending; the rows of the other programs are as they were.
 
 - `of1/self1_q.fa`, `of1/lo24_q.fa`, `of1/lp17_q.fa`, `of1/lp20_q.fa`, `of1/lp58_q.fa`, `x7s7/v_lat_q.fa`: copies of
@@ -5146,4 +5146,5 @@ be gone, or have lost its `.reject` ending; the rows of the other programs are a
   `db.of1.bp.lp58.f2`, `db.x7.s7.v.bp.lat`): the judge gives the two files new ids apart.
 - The rows that keep `.reject` (`db.hr2.bp.gmi3.b1.6.reject`, `db.id.blastp.joined.qcovs.6.reject`, `db.id.blastp.look.held.pdb.6.reject`,
   `db.x7.bp.qid2.b1.f5.reject`, `db.x7.bp.b2.bs1.f6.reject`, `db.x7.bp.case2.b1.f6.reject`, `db.x7.bp.tax.b1.f5.reject`,
-  `db.x7.s7.v.bp.map1.reject`) are read or named by that name in the tests; they are no refusals any more.
+  `db.x7.s7.v.bp.map1.reject`) are read or named by that name in the tests; they are no refusals any more. Nor are
+  `db.rps.rej.fo22`, `db.ol.rps.rej.only2w` and `db.ol.rps.rej.no2w`, whose names keep `.rej.`.

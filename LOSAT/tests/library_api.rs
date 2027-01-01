@@ -4402,7 +4402,7 @@ fn records_that_join_a_reading_run_as_those_of_one_file() {
 
     // The subject `gb|AAA00001|` is written as itself, with its title and length 58: the rows of
     // NCBI BLAST+ 2.17.0's run of the same records with `gb|AAA00001.1|` and `gb|AAA00001|` of the
-    // subjects written `gb|BBB00001.1|` and `gb|BBB00001|`, those names put back (2027-01-01;
+    // subjects written `gb|BBB00001.1|` and `gb|CCC00001|`, those names put back (2027-01-01;
     // with the ids as they are NCBI shows that subject as the query: 50 and the query's title).
     let mut records = read(&query, &query);
     records.subject.extend(read("", &version).subject);
@@ -5379,7 +5379,8 @@ const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973
 // A PSIBLAST call (BLASTP shows each hit as its own record since #2709, looks no id up, and throws
-// nowhere here: NCBI 2.17.0 with other ids for the hit and the query, 2027-01-01) of outfmt 0 and
+// nowhere here: NCBI 2.17.0 with other ids and both databases in version 4, 2027-01-01; in version 5
+// `lda`, which has no accession table, stops NCBI whatever the ids are) of outfmt 0 and
 // 6 with `-num_descriptions 3`, whose hit list sizes differ (250 and 500), searches the two formats apart (`api::run`, one search a hit list size). With
 // `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query a batch), queries np900 (multidb ldp's
 // `ref|NP_000900.1|`) then ldo_g on `lda ldp`: outfmt 6 alone reads its first batch's reported

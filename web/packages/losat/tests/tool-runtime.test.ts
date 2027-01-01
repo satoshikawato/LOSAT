@@ -18,7 +18,7 @@ import type { DirectoryFile } from '../src/domain/run-files.ts';
 import type { DirectoryFrame, ToolFrame } from '../src/domain/tool-frames.ts';
 import { ROLE_SUBJECT, type ReactorAbi } from '../src/infra/reactor/abi.ts';
 import { compileReactor } from '../src/infra/reactor/instance.ts';
-import { RunDirectory } from '../src/infra/reactor/run-directory.ts';
+import { KEEP_BYTES, RunDirectory } from '../src/infra/reactor/run-directory.ts';
 import type { WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
 import { InstanceUse } from '../src/infra/engine-worker/instance-use.ts';
 import { EngineRuntime, type ToolPosts } from '../src/infra/engine-worker/runtime.ts';
@@ -608,7 +608,7 @@ interface FakeLoaded {
   checkOnly: boolean;
   threads?: { terminate: () => boolean };
   instance: { abi: { stoppedBy: Error | undefined; validateTool: (argv: readonly string[]) => unknown }; wasi: { clear: () => void } };
-  directory: { open: (files: readonly DirectoryFile[]) => void };
+  directory: { open: (files: readonly DirectoryFile[], options?: { keep?: number }) => void };
 }
 
 function fakeLoaded(path: 'serial' | 'threaded', log: string[], extra: Partial<FakeLoaded> = {}): FakeLoaded {
@@ -672,6 +672,13 @@ describe('a check of a tool on the runtime that the searches use', () => {
     expect(held.counts).toBe(counts);
     expect([...held.ran]).toEqual(['blastn']);
     expect(held.runs).toBe(2);
+  });
+
+  it('opens the files with a store no larger than one thread begins with, as the check reads only their registry files', async () => {
+    const opens: unknown[] = [];
+    const loaded = fakeLoaded('serial', [], { directory: { open: (files, options) => opens.push([files.length, options]) } });
+    await runtimeOf(loaded).validateTool(check(['windowmasker', '-conffile', 'wm.ini'], [memoryFile('wm.ini', '[X]\n')]));
+    expect(opens).toEqual([[1, { keep: KEEP_BYTES }], [0, undefined]]);
   });
 
   it('does not call into a threaded instance that the Gateway is ending, and lets the directory go', async () => {

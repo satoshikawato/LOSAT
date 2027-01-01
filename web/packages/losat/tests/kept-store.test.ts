@@ -482,9 +482,25 @@ describe('threads that read at the same time', () => {
     await until(() => expect(store.waiting).toBe(1));
     letGo();
     await until(() => expect(b!.answers.length).toBe(1));
-    // Reads of 2 MiB (32 pages) from page 1 on, over half of the 16 MiB that a run of two threads begins with.
-    expect(b!.answers).toMatchObject([{ reads: [0, 1, 2, 3].map((k) => [(1 + 32 * k) * P, (33 + 32 * k) * P]), right: true, given: 4 }]);
+    // Reads of 2 MiB (32 pages) from page 1 on, over a quarter of the 16 MiB that a run of two threads begins with.
+    expect(b!.answers).toMatchObject([{ reads: [0, 1].map((k) => [(1 + 32 * k) * P, (33 + 32 * k) * P]), right: true, given: 2 }]);
     expect(a!.answers).toMatchObject([{ reads: [[0, P]], right: true }]);
+  });
+
+  it('a thread that would wait reads no further in a store that has grown', async () => {
+    const sizes = [1000 * P, 600 * P];
+    const buffer = makeStore(sizes, 2, true) as SharedArrayBuffer;
+    const { threads: [a, b], store, held, letGo } = run(sizes, 2, buffer);
+    const t = threadOf(buffer, sizes);
+    for (let pass = 0; pass < 3; pass++) t.touch(1, 0, 600);
+    expect(t.store.keptBytes).toBeGreaterThan(4 * KEEP_BYTES);
+    a!.ask(0, 0, 10, { hold: true });
+    await held();
+    b!.ask(0, 5, 10);
+    await until(() => expect(store.waiting).toBe(1));
+    letGo();
+    await until(() => expect(b!.answers.length).toBe(1));
+    expect(b!.answers).toMatchObject([{ reads: [[P, 33 * P], [33 * P, 65 * P]], right: true }]);
   });
 
   it('the pages that a waiting thread read, gone before a read used them, do not make the store grow', async () => {

@@ -18,10 +18,10 @@ This message comes from the pre-built v0.2.0 Linux archive, which requires glibc
 
 Use one of these instead ([System requirements](installation.md#system-requirements) gives the glibc version each download needs):
 
-- Use the Linux archive of v0.3.0 or later, which needs glibc 2.17 or later (for example, CentOS 7, Rocky Linux 8, Ubuntu 20.04 and Debian 11; [Pre-built release files](installation.md#pre-built-release-files)).
+- Use the Linux archive or PyPI wheel (`pip install losat`) of v0.3.0 or later, which needs glibc 2.17 or later (for example, CentOS 7, Rocky Linux 8, Ubuntu 20.04 and Debian 11; [Pre-built release files](installation.md#pre-built-release-files), [PyPI](installation.md#pypi)).
 - Install `losat` from [Bioconda](installation.md#bioconda).
 - Install from crates.io with `cargo install --locked losat`, using Rust 1.92 or later (not 1.97.0) and a linker ([Build from source](installation.md#build-from-source)).
-- With Python 3.10 or later, run `pip install pylosat` if you only need the Python library ([Python (`pylosat`)](libraries/python.md)); it does not provide the `losat` command. The system Python of Rocky Linux 8, Ubuntu 20.04 and Debian 11 is older: see [Python older than 3.10](#python-older-than-310).
+- With Python 3.10 or later, run `pip install pylosat` if you only need the Python library ([Python (`pylosat`)](libraries/python.md)); `pylosat` needs glibc 2.17 or later even in v0.2.0, and does not provide the `losat` command. The system Python of Rocky Linux 8, Ubuntu 20.04 and Debian 11 is older: see [Python older than 3.10](#python-older-than-310).
 
 ### Alpine Linux: `sh: losat: not found`
 
@@ -39,9 +39,49 @@ apk add gcompat libgcc
 
 ### Windows: missing `VCRUNTIME140.dll`
 
-The v0.2.0 Windows release archive and a `losat.exe` built by `cargo install losat` or from a v0.2.0 checkout of the repository need `VCRUNTIME140.dll`, which the Microsoft Visual C++ Redistributable installs; without that file Windows cannot start `losat.exe`. A build from a checkout of v0.3.0 or later (`cargo build --release` in `LOSAT/`, `x86_64` MSVC toolchain) does not need that file.
+The v0.2.0 Windows release archive (and its PyPI `losat` wheel), and a `losat.exe` built by `cargo install losat` or from a v0.2.0 checkout of the repository, need `VCRUNTIME140.dll`, which the Microsoft Visual C++ Redistributable installs; without that file Windows cannot start `losat.exe`. A build from a checkout of v0.3.0 or later (`cargo build --release` in `LOSAT/`, `x86_64` MSVC toolchain) does not need that file.
 
-If you downloaded the v0.2.0 archive, use the Windows archive of v0.3.0 or later ([Pre-built release files](installation.md#pre-built-release-files)), or install the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) and run `losat.exe` again. If you built `losat.exe` yourself, install that redistributable and run `losat.exe` again.
+If you installed v0.2.0 from the Windows archive or PyPI, use v0.3.0 or later ([Pre-built release files](installation.md#pre-built-release-files), [PyPI](installation.md#pypi)), or install the [Microsoft Visual C++ Redistributable, x64](https://aka.ms/vc14/vc_redist.x64.exe) and run `losat.exe` again. If you built `losat.exe` yourself, install that redistributable and run `losat.exe` again.
+
+## `pip install losat` fails
+
+### No matching version
+
+```text
+ERROR: Could not find a version that satisfies the requirement losat (from versions: none)
+ERROR: No matching distribution found for losat
+```
+
+`losat` on PyPI ships pre-built wheels only (no source distribution) for the platforms in [System requirements](installation.md#system-requirements).
+
+- **Older `pip`:** a `pip` older than 20.3 can stop with no matching version (for example, v0.2.0 on Linux). Upgrade `pip` (`python3 -m pip install -U pip`) and try again.
+- **Older glibc on Linux:** v0.2.0 needs glibc 2.34 or later, and v0.3.0 or later needs glibc 2.17 or later. On glibc 2.17 to 2.33, use v0.3.0 or later or [Bioconda](installation.md#bioconda).
+- **Alpine Linux (musl):** PyPI has no musl wheel. Use the Linux release archive with `gcompat` and `libgcc` ([Alpine Linux: `sh: losat: not found`](#alpine-linux-sh-losat-not-found)), or build from source with `cargo install --locked losat` ([Build from source](installation.md#build-from-source)).
+- **Other platforms:** install from crates.io with `cargo install --locked losat` ([Build from source](installation.md#build-from-source)).
+
+### Debian 12, Ubuntu 24.04 and later: `externally-managed-environment`
+
+```text
+error: externally-managed-environment
+```
+
+On Debian 12, Ubuntu 24.04, and later, the system's own `pip` refuses to install packages into the system's Python.
+
+Install `losat` with `pipx` or `uv tool` ([PyPI](installation.md#pypi)):
+
+```bash
+pipx install losat
+# or:
+uv tool install losat
+```
+
+Or install into a virtual environment (first `sudo apt install python3-venv`):
+
+```bash
+python3 -m venv ~/losat-env
+~/losat-env/bin/pip install losat
+~/losat-env/bin/losat --version
+```
 
 ## `pip install pylosat` fails
 
@@ -181,9 +221,9 @@ Both take `-db` only; `-subject` prints usage and `Unknown argument: "subject"` 
 
 On damaged or mismatched `makembindex` volumes, `losat blastn -use_index true` stops with NCBI's error—`LOSAT indexed database error: Database index: could not load index<path>: ...` (exit status 2) for a later old-style volume that cannot be opened or has a damaged or wrong-endian header, or any old-style volume of an index version other than 5 and 6, and `LOSAT engine error:` (exit status 3) for a wrong-version new-style volume, one after the first with a bad header, or a short old-style index not named for a database with a searched volume across multiple query batches or chunks—while other damaged or mismatched volumes are refused with exit status 1 ([What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search unindexed.
 
-## `deltablast` or `rpstblastn` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
+## `deltablast` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 
-`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`). `losat::api`, `pylosat` and the npm package also run `blastdbcmd`. `rpsblast`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `rpsbproc` run in `losat::api` and `pylosat`, not in the npm package or LOSAT Web. `deltablast`, `rpstblastn` and `cleanup-blastdb-volumes.py` are CLI-only.
+`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`). `losat::api`, `pylosat` and the npm package also run `blastdbcmd`. `rpsblast`, `rpstblastn`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `rpsbproc` run in `losat::api` and `pylosat`, not in the npm package or LOSAT Web. `deltablast` and `cleanup-blastdb-volumes.py` are CLI-only.
 
 ## Full-precision E-values on macOS vs. NCBI BLAST+ built on macOS
 

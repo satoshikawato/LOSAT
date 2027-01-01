@@ -53,6 +53,9 @@ On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17
 # Bioconda (Linux and macOS; also mamba or pixi with bioconda + conda-forge)
 conda install -c bioconda -c conda-forge losat
 
+# PyPI (Linux, macOS, and Windows; also pipx or uv tool)
+pip install losat
+
 # crates.io (Rust 1.92+, not 1.97.0)
 cargo install --locked losat
 

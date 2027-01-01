@@ -1,4 +1,5 @@
 use super::*;
+use crate::seqdb::BlockLister;
 use crate::utils::random_tests::Random;
 
 fn filter_of(num_oids: u32, included: &[u32]) -> OidFilter {

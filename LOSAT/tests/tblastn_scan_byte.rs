@@ -10,10 +10,10 @@
 //! hits) on every other CPU; `=2` takes the plain loops on any CPU for every table and
 //! `=3` for sparse tables only. It is off with `=0`;
 //! it acts in the unit path, which every search takes. These tests compare the reports and read the
-//! `[X_STATS] TBNSCANBYTE units= calls= vector= runs= steps= holds=` line (`LOSAT_X_STATS=1`), the
-//! `[X_STATS] TBNSCANBF` line of the branch-free scan before it. `LOSAT_X_CHAINRUN` (in the strict
-//! set) writes a chain's first pairs as one run in the vector copy; `runs=` counts the scan calls
-//! whose copy did, and `the_chain_runs_change_no_report` compares it with `=0`. `LOSAT_X_LISTSTEP`
+//! `[X_STATS] TBNSCANBYTE units= calls= vector= twos= steps= holds=` line (`LOSAT_X_STATS=1`), the
+//! `[X_STATS] TBNSCANBF` line of the branch-free scan before it. `LOSAT_X_COPYTWO` (in the strict
+//! set) copies a block's hits in two steps in the vector forms; `twos=` counts the scan calls
+//! whose copy did, and `the_two_step_copy_changes_no_report` compares it with `=0`. `LOSAT_X_LISTSTEP`
 //! (in the strict set) writes a block's candidate list eight words a step by masks in the vector
 //! candidate stage; `steps=` counts the scan calls that did, and `the_list_masks_change_no_report`
 //! compares it with `=0`. `LOSAT_X_COPYHOLD` (in the strict set) lists the words' subject offsets
@@ -81,7 +81,7 @@ fn vector_forms() -> bool {
 }
 
 const OFF: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "0");
-const CHAINRUN_OFF: (&str, &str) = ("LOSAT_X_CHAINRUN", "0");
+const COPYTWO_OFF: (&str, &str) = ("LOSAT_X_COPYTWO", "0");
 const LISTSTEP_OFF: (&str, &str) = ("LOSAT_X_LISTSTEP", "0");
 const COPYHOLD_OFF: (&str, &str) = ("LOSAT_X_COPYHOLD", "0");
 const PLAIN: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "2");
@@ -170,44 +170,50 @@ fn the_report_and_the_scan_calls_are_those_of_the_scan_before() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:99-115 (the copy of a cell's hits). The
-// vector copy writes the first `X_CHAIN_RUN` pairs of a chain as one run (`LOSAT_X_CHAINRUN`, on by
-// default; the unit test `x_scan_byte_equals_ncbi_scan_on_random_subjects` compares its calls with
-// NCBI's scan and with the copy before): every search gives the report of `=0`, at one and four
-// threads, with the same scan calls; with the vector forms every call of the default took the
-// runs (`runs=` = `calls=`), with `=0` none, and without them nothing changes.
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:93-123 (the copy of each
+// candidate's hits). The vector copy goes in two steps, every cell's four integers and then the
+// chains (`LOSAT_X_COPYTWO`, on by default; the unit tests
+// `the_copy_stage_equals_ncbis_statements_at_every_exit` and
+// `x_scan_byte_equals_ncbi_scan_on_random_subjects` compare it with NCBI's statements and scan and
+// with the copy before): every search gives the report of `=0`, at one and four threads, with the
+// same scan calls; with the vector forms every call of the default copied in two steps
+// (`twos=` = `calls=`), with `=0` none, and without them nothing changes.
 #[test]
-fn the_chain_runs_change_no_report() {
+fn the_two_step_copy_changes_no_report() {
     for query in &queries().files {
-        let (expected, stderr) = tblastn(query, 1, &[CHAINRUN_OFF]);
+        let (expected, stderr) = tblastn(query, 1, &[COPYTWO_OFF]);
         assert!(
             !expected.is_empty(),
             "{query:?}: the search must report hits"
         );
         let off = byte_scans(&stderr).map(|(counts, _)| counts);
-        let runs_off = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
+        let twos_off = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["twos"]);
         assert!(
-            runs_off.is_none_or(|[runs]| runs == 0),
-            "{query:?}: =0 wrote runs"
+            twos_off.is_none_or(|[twos]| twos == 0),
+            "{query:?}: =0 copied in two steps"
         );
         for threads in [1, 4] {
             let (report, stderr) = tblastn(query, threads, &[]);
             assert!(
                 report == expected,
-                "{query:?}: {threads} threads: LOSAT_X_CHAINRUN changed the report"
+                "{query:?}: {threads} threads: LOSAT_X_COPYTWO changed the report"
             );
             let on = byte_scans(&stderr).map(|(counts, _)| counts);
             if threads == 1 {
                 assert_eq!(on, off, "{query:?}: the same scan units and calls");
             }
-            let runs = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["runs"]);
+            let twos = counts(&stderr, "[X_STATS] TBNSCANBYTE ", ["twos"]);
             if vector_forms() {
                 let [_, calls] = on.expect("a TBNSCANBYTE line with the vector forms");
-                assert_eq!(runs, Some([calls]), "{query:?}: every call took the runs");
+                assert_eq!(
+                    twos,
+                    Some([calls]),
+                    "{query:?}: every call copied in two steps"
+                );
                 assert!(calls > 0, "{query:?}");
             } else {
                 assert!(
-                    runs.is_none_or(|[runs]| runs == 0),
+                    twos.is_none_or(|[twos]| twos == 0),
                     "{query:?}: no vector forms"
                 );
             }

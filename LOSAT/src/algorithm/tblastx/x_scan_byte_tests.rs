@@ -69,17 +69,17 @@ fn calls(
 /// tested too).
 const ENTRIES: [u8; 2] = [0, 1];
 
-/// A scan form: `scan`'s `(vector, run, step)`, then the list entry (`ENTRIES`).
+/// A scan form: `scan`'s `(vector, two, step)`, then the list entry (`ENTRIES`).
 type Form = (bool, bool, bool, u8);
 
-/// The forms `(vector, run, step)` with each list entry of `ENTRIES`.
+/// The forms `(vector, two, step)` with each list entry of `ENTRIES`.
 fn with_entries(forms: &[(bool, bool, bool)]) -> Vec<Form> {
     ENTRIES
         .iter()
         .flat_map(|&e| {
             forms
                 .iter()
-                .map(move |&(vector, run, step)| (vector, run, step, e))
+                .map(move |&(vector, two, step)| (vector, two, step, e))
         })
         .collect()
 }
@@ -137,7 +137,7 @@ fn calls_of<T: XCand>(
     while scan_range[1] <= scan_range[2] {
         let mut based_range = scan_range;
         let hits = match form {
-            Some((vector, run, step, _)) => {
+            Some((vector, two, step, _)) => {
                 if !resume {
                     held = XScanHeldOf::<T>::new(table);
                 } else if held.next < held.n && held.at == held_at(subject, &scan_range) {
@@ -145,7 +145,7 @@ fn calls_of<T: XCand>(
                 }
                 scan(
                     vector,
-                    run,
+                    two,
                     step,
                     subject,
                     &mut pairs,
@@ -167,10 +167,10 @@ fn calls_of<T: XCand>(
             .iter()
             .map(|pair| (pair.q_off, pair.s_off))
             .collect();
-        if let (Some((vector, run, step, _)), false) = (form, resume) {
+        if let (Some((vector, two, step, _)), false) = (form, resume) {
             let based_hits = scan(
                 vector,
-                run,
+                two,
                 step,
                 subject,
                 &mut based_pairs,
@@ -207,9 +207,9 @@ fn calls_of<T: XCand>(
 fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
     RESUMED.with(|r| r.set(0));
     let mut rng = Random::xorshift(0x2545_f491_4f6c_dd1d);
-    // (vector, run, step): the plain loops, the vector forms with `list`, those with the chain runs
-    // (LOSAT_X_CHAINRUN), and the list by masks (LOSAT_X_LISTSTEP, the default) with and without
-    // the runs. Each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
+    // (vector, two, step): the plain loops, the vector forms with `list`, those with the copy in two
+    // steps (LOSAT_X_COPYTWO), and the list by masks (LOSAT_X_LISTSTEP, the default) with and without
+    // the two steps. Each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
     let forms = with_entries(if vector_detected() {
         &[
             (false, false, false),
@@ -783,7 +783,7 @@ fn wide_held<'a>(held: &XScanHeldOf<'a, u16>, block_first: usize) -> XScanHeldOf
 #[test]
 fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
     let mut rng = Random::xorshift(0x4f1b_bcdc_bfa5_3e0b);
-    // (vector, run), each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
+    // (vector, two), each with every list entry (`ENTRIES`, LOSAT_X_COPYHOLD).
     let forms: Vec<(bool, bool)> = if vector_detected() {
         vec![(false, false), (true, false), (true, true)]
     } else {
@@ -925,7 +925,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             s_off: 0xfeed_f00d,
         };
         let end = array_size as usize + X_SCAN_BYTE_SLACK;
-        for (&(vector, run), entry) in forms
+        for (&(vector, two), entry) in forms
             .iter()
             .flat_map(|f| ENTRIES.iter().map(move |&e| (f, e)))
         {
@@ -938,7 +938,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
                 match entry {
                     0 => copy_any(
                         vector,
-                        run,
+                        two,
                         &table,
                         p,
                         &held,
@@ -949,7 +949,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
                     ),
                     _ => copy_any(
                         vector,
-                        run,
+                        two,
                         &table,
                         p,
                         &wide,
@@ -960,7 +960,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
                     ),
                 }
             };
-            let what = format!("case {case} form {:?} entry {entry}", (vector, run));
+            let what = format!("case {case} form {:?} entry {entry}", (vector, two));
             assert_eq!(got, (total, stop), "{what}");
             let written: Vec<(u32, u32)> = pairs[totalhits as usize..total as usize]
                 .iter()

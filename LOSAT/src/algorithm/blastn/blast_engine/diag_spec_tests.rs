@@ -791,7 +791,7 @@ fn blocks_with_sequences_that_pass_give_one_thread_decisions() {
 }
 
 // A worker's long sequences, whose chunks other tables searched (`collect_subject_prelim`), between
-// sequences that pass and wait in the worker's table: each is merged at its hand-over, chunk by chunk
+// sequences that pass and wait in the worker's table: each is settled at its hand-over, chunk by chunk
 // on the one-thread table. Whichever chunks decide otherwise, exactly these are searched again
 // (`settle`), and the decisions, lengths and offset after every chunk are those of NCBI's one table.
 #[cfg(all(

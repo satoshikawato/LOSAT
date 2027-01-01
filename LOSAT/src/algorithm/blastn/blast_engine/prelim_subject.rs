@@ -1664,8 +1664,8 @@ fn x_cut_rest_jobs(
 /// searched as its claimant's own (`search_job`, `reuse_prelim_hits`: its list leaves
 /// with it), with a scratch per claimant (`chunk_scratches`), and each list merged into `combined`
 /// in chunk order as the batches merge theirs (`ChunkMerge`, whose state is the subject's own
-/// scratches: the subject's own thread claims with a claimant's), or kept for the merge at the
-/// subject's hand-over. Only the first chunk is searched on the one-thread table, where that is
+/// scratches: the subject's own thread claims with a claimant's), or kept for the subject's
+/// hand-over and the merge after it. Only the first chunk is searched on the one-thread table, where that is
 /// known; every later one is checked at its merge. Returns `false` when the subject ends at a merge
 /// (`ChunkMerge::chunk`: a refused merge, a failed read of a deferred sequence).
 ///
@@ -2423,7 +2423,8 @@ struct ChunkMerge<'m> {
     combined: &'m mut Vec<PrelimHit>,
     gap_scratch: &'m mut GapAlignScratch,
     subject_scratch: &'m mut SubjectScratch,
-    /// The one-thread table after the chunks so far, as chain lengths; none on a worker's table, and where no chunk depends on the ones before it (`unordered_hash`).
+    /// The one-thread table after the chunks so far, as chain lengths; none on a worker's table, and
+    /// where no chunk depends on the ones before it (`unordered_hash`).
     check: Option<OrdinalCheck>,
     /// Whether the chunks' lists are kept apart for the subject's hand-over
     /// (`DiagHashTable::keep_apart`): the subject's own table does not have the history either; or

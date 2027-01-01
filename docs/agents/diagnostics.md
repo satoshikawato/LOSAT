@@ -1951,7 +1951,12 @@ Rebuilding less:
   there or at half an open window, not after each of them; 20 us doubling to 1 ms without a wakeup;
   the same wait, `std::thread::park_timeout`, in native builds and in the threaded Wasm module, where std
   waits on a futex with a timeout and not through WASI's `poll_oneoff`); a thread with no item left
-  leaves the pass, but the one that holds the hand-over. With `=0` one thread (the owner) hands every result over and,
+  leaves the pass, but the one that holds the hand-over. A long sequence whose chunks wait for their merge
+  (`diag_spec.rs`) has three steps: its decisions are settled in order at the hand-over, any thread merges, filters
+  and finishes its list, several sequences at once, and the list is saved in order. A thread takes such a finish before
+  it claims an item, a job of the pool takes it on a thread that left the pass, and with no item left to claim any
+  thread settles such a sequence before it leaves (with `=0` only the owner settles, so these sequences can wait while it
+  searches or finishes another). With `=0` one thread (the owner) hands every result over and,
   while the next one is not there, spins and then yields without end: on the workstation's 16 cores
   (dev 08fa5dac79), pyani's `-word_size 7` row against a database of two sequences kept 2.0 cores
   busy for 1,235 s, one searching and the owner waiting (1.56 cores of user time and 0.45 of system
@@ -2139,7 +2144,7 @@ Rebuilding less:
   that it scans a second time those of the buckets in question, up to the first decision that differs (LOSAT_TIMING's
   counts take them back); `[X_STATS] DIAGSPEC second_scans=<n> again=<n> letters=<n>`, printed when there was one, counts
   these scans, the searches again and the letters of these, of every blastn search. A sequence whose chunks the pool
-  searches is checked and merged at its hand-over chunk by chunk, and only a chunk is searched again.
+  searches is checked at its hand-over chunk by chunk, only a chunk is searched again, and any thread then merges them.
   Tests: lib tests in `x_ungap_count_tests.rs` (the batch's thresholds reject only what every context's do),
   `x_pair_seed_na_tests.rs` (the fold in both forms against the fold without a bound); `tests/blastn_seed_bound.rs`
   (reports and counts against `=0`, with contexts of unequal cutoffs, subjects shorter than a word and its letters,
@@ -2319,7 +2324,8 @@ Rebuilding less:
   them, from that batch to its last chunk, to an ordered claim (`x_bnunits::x_claim_chunks`): the subject's thread and
   claimant jobs of the pool claim the jobs in chunk order, and the thread that stores the list the merge waits for
   merges the lists in chunk order with the batches' statements, so the subject's list is the batches' (a worker's
-  subject on a one-hit diagonal hash keeps them apart, and its hand-over merges them so: `diag_spec.rs`). While a
+  subject on a one-hit diagonal hash keeps them apart, and any thread merges them so after its hand-over:
+  `diag_spec.rs`). While a
   claimant job is spawned and not yet started, a thread of a pass over the subjects runs a pending job of the pool
   before it claims a new subject; with none, it claims first, as before. With `=0`, and on one thread, the batches run
   as before.

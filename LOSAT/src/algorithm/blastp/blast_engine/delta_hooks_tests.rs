@@ -550,17 +550,20 @@ fn a_later_query_batch_goes_on_with_the_domain_database() {
     let other = records("tests/db_search/t5/hd_q1.faa".as_ref()).remove(0);
     let openings = || crate::algorithm::common::database::SEARCH_OPENINGS.load(Relaxed);
     let (database, subject) = (["-db", DBS], ["-subject", SUBJECTS]);
-    // One subject a query: LOSAT refuses the report of two with one id, where a header holds a
-    // UTF8String.
-    let both = "tests/db_search/t5/pdo_none tests/db_search/t5/pds";
-    let both = ["-db", both, "-evalue", "1e-5", "-max_target_seqs", "1"];
+    // A record of `-db` with a UTF8String title, whose id no other sequence holds: LOSAT refuses a
+    // later batch's subject with another holder (`HeaderReader::unrecorded_holders`). Its warning
+    // and the domain database's are one of the run, whichever batch reads a header first.
+    let titled = ["-db", "tests/db_search/t5/pdo_none"];
+    let warned = [&titled[..], &["-rpsdb", DOMAINS]].concat();
+    let warned = search(&mut RunOf::new(), &warned, "6", &[other.clone()], 0);
+    assert!(warned.posts.contains("UTF8String"), "{warned:?}");
     for (subjects, rpsdb, queries) in [
         (&database[..], LISTED, [&serpin, &serpin]),
         (&database[..], LISTED, [&other, &serpin]),
         (&subject[..], LISTED, [&serpin, &serpin]),
         (&subject[..], UTF8, [&serpin, &serpin]),
-        (&both[..], UTF8, [&other, &serpin]),
-        (&both[..], UTF8, [&serpin, &other]),
+        (&titled[..], UTF8, [&other, &serpin]),
+        (&titled[..], UTF8, [&serpin, &other]),
     ] {
         for shown in [&[][..], &["-show_domain_hits"]] {
             // NCBI's arguments exclude the two.

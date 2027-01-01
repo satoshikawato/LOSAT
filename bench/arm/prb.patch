@@ -1,0 +1,30 @@
+diff --git a/LOSAT/src/algorithm/tblastx/x_scan_bf.rs b/LOSAT/src/algorithm/tblastx/x_scan_bf.rs
+index b19189d..fb5f48a 100644
+--- a/LOSAT/src/algorithm/tblastx/x_scan_bf.rs
++++ b/LOSAT/src/algorithm/tblastx/x_scan_bf.rs
+@@ -665,6 +665,7 @@ unsafe fn x_copy_block(
+     let mut total = *totalhits;
+     let mut stop = None;
+     for c in &cand[..n] {
++        let at_cand: *const u64 = c.as_ptr();
+         // SAFETY: (caller) written.
+         let c = unsafe { c.assume_init() };
+         let s_off = (c >> 32) as u32;
+@@ -680,7 +681,16 @@ unsafe fn x_copy_block(
+         // `numhits >= 1`, so the four pairs end at most `X_SCAN_BF_SLACK` after `array_size`.
+         // `longs` is at most the number of candidates before this one, below `X_BLOCK`.
+         unsafe {
+-            x_put4::<true>(dest.add(total as usize), cell.cast(), s_off);
++            #[cfg(target_arch = "aarch64")]
++            {
++                use std::arch::aarch64::*;
++                let d = dest.add(total as usize);
++                let q = vld1q_s32(cell.cast());
++                let q = vextq_s32::<1>(q, q);
++                let s = vld1q_dup_s32(at_cand.cast::<i32>().add(1));
++                vst1q_s32(d.cast(), vzip1q_s32(q, s));
++                vst1q_s32(d.add(2).cast(), vzip2q_s32(q, s));
++            }
+             long.get_unchecked_mut(longs).write(total as u32);
+         }
+         longs += usize::from(numhits > AA_HITS_PER_CELL as i32);

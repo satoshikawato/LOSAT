@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""cp10.py W OUT PART DEV HEAD: LOSAT_X_TBXCELLCOPY (ARM-13), the product code, one core."""
+import json, shutil, statistics, sys
+from pathlib import Path
+import bench
+T = "tblastx -query {q}.fna -db {d} -outfmt 6"; W4 = T + " -word_size 4"
+PARTS = {"ec": (25, {"tbxec300": T.format(q="bx300", d="EDL933"), "w4ec300": W4.format(q="bx300", d="EDL933")}),
+         "fly": (9, {"tbxfly300": T.format(q="bx300", d="fly"), "w4fly300": W4.format(q="bx300", d="fly")})}
+def main(w, out, part, dev, head, prb):
+    rounds, cases = PARTS[part]; out.mkdir(parents=True, exist_ok=True); t = bench.tmp(w); rows = []
+    for a, b in (("dev", dev), ("nul", dev), ("new", head), ("prb", prb)): shutil.copy(b, t/f"losat-{a}")
+    arms = {"dev": ("dev", {}), "head": ("new", {}), "prb": ("prb", {}), "null": ("nul", {})}
+    names = list(arms)
+    for case, cmd in cases.items():
+        def one(a, more={}): return bench.run([str(t/f"losat-{arms[a][0]}"), *cmd.split()], {**bench.base_env(), **arms[a][1], **more}, w)
+        for a in ("head", "prb"):
+            _, err = one(a, {"LOSAT_X_STATS": "1"}); print("PATH", case, a, [l for l in err.splitlines() if "CELLCOPY" in l], flush=True)
+        got = {a: [] for a in names}
+        for r in range(rounds):
+            k = r % len(names); order = names[k:] + names[:k]
+            if r // len(names) % 2: order.reverse()
+            for a in order:
+                m, _ = one(a); got[a].append(m); rows.append(dict(case=case, arm=a, round=r, **m))
+        same = len({m["sha"] for ms in got.values() for m in ms}) == 1
+        print("RSSKB", case, {a: statistics.median(m["rss"] for m in got[a]) for a in names}, flush=True)
+        for a in names[1:]:
+            line = dict(case=case, arm=a, same_output=same, lines=got[a][0]["lines"], dev_wall=round(statistics.median(m["wall"] for m in got["dev"]), 3))
+            for key in ("wall", "cyc", "ins", "rss"):
+                rat = [m[key]/b[key] for m, b in zip(got[a], got["dev"]) if m[key] and b[key]]
+                if rat: line[key+"_x"] = round(statistics.median(rat), 4); line[key+"_range"] = [round(min(rat), 4), round(max(rat), 4)]
+            print("SUM", json.dumps(line), flush=True)
+    (out/f"cp-{part}.json").write_text(json.dumps(rows))
+a = sys.argv[1:]
+main(Path(a[0]).resolve(), Path(a[1]).resolve(), a[2], *(str(Path(x).resolve()) for x in a[3:6]))

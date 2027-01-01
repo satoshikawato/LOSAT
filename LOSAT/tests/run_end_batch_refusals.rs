@@ -157,45 +157,40 @@ const BATCH_1_OFF: &[(&str, &str)] = &[("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIM
 /// The BLASTP rows of `mix2_qc.faa`'s first query, which hits `ids/noacc_v5` alone.
 const MIX2_U_ROW: &[u8] = b"mix2_u\tqp1\t100.000\t140\t0\t0\t1\t140\t1\t140\t6.08e-108\t293\n";
 
-/// K-B: BLASTP and psiblast read the third batch's z1 (`tchar/tc_v5z_p`, its `lcl|` id with the
-/// byte 0xE9), which LOSAT refuses, where NCBI's run ends at the second batch: `mix2_c`'s prefetch
-/// stops at `pa`'s accession (outfmt 6: the first batch's row, then NCBI's error), or with the
-/// prefetch off its report's load of `pa`'s subject throws (`6 qseqid slen`: the rows up to it);
-/// or at the first batch, w1's prefetch in `tchar/tc_fam5_p tchar/tc_v5_p` (w1's title post, then
-/// the error). NCBI never reads z1.
+/// K-B: psiblast reads the third batch's z1 (`tchar/tc_v5z_p`, its `lcl|` id with the byte 0xE9),
+/// which LOSAT refuses, where NCBI's run ends at the second batch: `mix2_c`'s prefetch stops at
+/// `pa`'s accession (outfmt 6: the first batch's row, then NCBI's error), or with the prefetch off
+/// its report's load of `pa`'s subject throws (`6 qseqid slen`: the rows up to it). NCBI never
+/// reads z1. BLASTP (#2709) looks no id up, so its run reaches z1's batch: see
+/// `blastp_refuses_the_title_read_of_a_batch_the_run_reaches`.
 #[test]
-fn blastp_drops_the_title_read_refusal_of_a_batch_after_the_run_ends() {
-    let dir = temp_dir("blastp-kb");
+fn psiblast_drops_the_title_read_refusal_of_a_batch_after_the_run_ends() {
+    let dir = temp_dir("psiblast-kb");
     let mz = query(
         &dir,
         "mz.faa",
         &[("multidb/mix2_qc.faa", 0..2), ("tchar/tc_qv5z.faa", 1..2)],
     );
     let list = ["multidb/pa", "ids/noacc_v5", "tchar/tc_v5z_p"];
-    for program in ["blastp", "psiblast"] {
-        let output = run(&dir, program, &mz, &list, (BATCH_1, "6"));
-        check(&format!("{program} stop"), output, STOP, MIX2_U_ROW, 2);
-        let output = run(&dir, program, &mz, &list, (BATCH_1_OFF, "6 qseqid slen"));
-        check(
-            &format!("{program} load"),
-            output,
-            STOP,
-            b"mix2_u\t140\nmix2_c\t140\n",
-            2,
-        );
-    }
-    let qv5z = fixtures().join("tchar/tc_qv5z.faa");
-    let w1_list = ["tchar/tc_fam5_p", "tchar/tc_v5_p", "tchar/tc_v5z_p"];
-    let mut stderr = w1_post("blastp");
-    stderr.extend_from_slice(STOP);
-    let output = run(&dir, "blastp", &qv5z, &w1_list, (BATCH_1, "6"));
-    check("blastp w1 stop", output, &stderr, b"", 2);
+    let program = "psiblast";
+    let output = run(&dir, program, &mz, &list, (BATCH_1, "6"));
+    check(&format!("{program} stop"), output, STOP, MIX2_U_ROW, 2);
+    let output = run(&dir, program, &mz, &list, (BATCH_1_OFF, "6 qseqid slen"));
+    check(
+        &format!("{program} load"),
+        output,
+        STOP,
+        b"mix2_u\t140\nmix2_c\t140\n",
+        2,
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The same batch where NCBI's run reaches it: outfmt 8 neither prefetches nor loads a reported
 /// subject (NCBI writes z1's Seq-align with its id's posts, exit status 0), and z1 alone; LOSAT's
-/// refusal of the read, before any byte.
+/// refusal of the read, before any byte. BLASTP (#2709) looks no Seq-id up: its run reaches z1's
+/// batch where NCBI's ends, in the outfmts whose prefetch or load stops NCBI (6 of the stopping
+/// prefetch, `6 qseqid slen` of the load, and w1's stop in the first batch), and refuses it too.
 #[test]
 fn blastp_refuses_the_title_read_of_a_batch_the_run_reaches() {
     let dir = temp_dir("blastp-kb-reached");
@@ -208,6 +203,32 @@ fn blastp_refuses_the_title_read_of_a_batch_the_run_reaches() {
     let output = run(&dir, "blastp", &mz, &list, (BATCH_1_OFF, "8"));
     check(
         "blastp 8",
+        output,
+        z1_refusal(15, "BLASTP").as_bytes(),
+        b"",
+        1,
+    );
+    let output = run(&dir, "blastp", &mz, &list, (BATCH_1, "6"));
+    check(
+        "blastp 6, NCBI's stop",
+        output,
+        z1_refusal(15, "BLASTP").as_bytes(),
+        b"",
+        1,
+    );
+    let output = run(&dir, "blastp", &mz, &list, (BATCH_1_OFF, "6 qseqid slen"));
+    check(
+        "blastp slen, NCBI's throw",
+        output,
+        z1_refusal(15, "BLASTP").as_bytes(),
+        b"",
+        1,
+    );
+    let qv5z = fixtures().join("tchar/tc_qv5z.faa");
+    let w1_list = ["tchar/tc_fam5_p", "tchar/tc_v5_p", "tchar/tc_v5z_p"];
+    let output = run(&dir, "blastp", &qv5z, &w1_list, (BATCH_1, "6"));
+    check(
+        "blastp w1",
         output,
         z1_refusal(15, "BLASTP").as_bytes(),
         b"",

@@ -6046,6 +6046,8 @@ Scheduling (each value computed by one thread with the original function; order 
   pool of the search that calls them (the whole search pool), never on rayon's global pool. Encoding: the buffer is cut with `split_at_mut` into the span of each
   query (first context start to last context end; the spans must be in query order and disjoint, else the serial function
   runs) and each query writes its own span with the two calls of the serial function, plus context then minus context.
+  The sentinels are written by whoever writes the context after them, with or without this switch
+  (`blastn/blast_engine/query_buffer.rs`), so no pass over the whole buffer comes before the contexts.
   Blocks: `par_iter().map().collect()` over the contexts (rayon splits them into ranges; the blocks are per context, the
   jobs are not). Exact because the encoding of a query is a function of its letters, its two context offsets and the block
   length (constant tables, and the reverse-complement table, a `OnceLock` that every caller fills with the same 256

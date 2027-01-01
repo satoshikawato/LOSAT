@@ -339,23 +339,23 @@ fn kept_query_buffer_equals_a_new_one() {
         vec![&huge[..], &b"G"[..]],
         vec![&b"ACGT"[..]],
     ];
-    let mut keep = Vec::new();
+    let mut keep = QueryBuffer::default();
     let mut blocks = Vec::new();
     for queries in &batches {
         let (offsets, concat_len) = layout(&queries[..]);
         fill_query_blastna_buffer(&queries[..], &offsets, concat_len, &mut keep);
         assert_eq!(
-            keep,
-            build_query_blastna_buffer(&queries[..], &offsets, concat_len)
+            keep[..],
+            build_query_blastna_buffer(&queries[..], &offsets, concat_len)[..]
         );
-        blocks.push((keep.as_ptr(), keep.capacity()));
+        blocks.push(keep.block());
         for strand in [QueryStrand::Plus, QueryStrand::Minus] {
-            let mut kept = keep.clone();
-            kept.extend_from_slice(b"stale bytes past the length");
+            let mut kept = QueryBuffer::default();
+            kept.start(concat_len + 29).fill(b's');
             fill_strand_query_blastna_buffer(&queries[..], &offsets, concat_len, strand, &mut kept);
             assert_eq!(
-                kept,
-                build_strand_query_blastna_buffer(&queries[..], &offsets, concat_len, strand)
+                kept[..],
+                build_strand_query_blastna_buffer(&queries[..], &offsets, concat_len, strand)[..]
             );
         }
     }
@@ -370,6 +370,27 @@ fn kept_query_buffer_equals_a_new_one() {
         assert_eq!(blocks[5], blocks[2]);
         assert!(blocks[6].1 > blocks[2].1);
         assert!(blocks[7].1 < 1 << 20);
+    }
+}
+
+// Every byte between, before and after the contexts is a sentinel in any layout: gaps of several
+// bytes, a context past the block, contexts out of order and over one another.
+#[test]
+fn query_buffer_has_sentinels_wherever_no_context_is() {
+    let queries: [&[u8]; 4] = [b"ACGTTGCA", b"", b"acgtnRYK", b"GGC"];
+    let concat_len = 60;
+    let layouts: [[i32; 8]; 6] = [
+        [0, 9, 18, 18, 18, 27, 36, 40],
+        [5, 20, 0, 0, 30, 39, 50, 54],
+        [0, 9, 0, 0, 18, 55, 36, 40],
+        [30, 39, 0, 0, 0, 9, 50, 18],
+        [0, 4, 0, 0, 6, 3, 57, 2],
+        [60, 61, 62, 63, 64, 65, 66, 67],
+    ];
+    for offsets in &layouts {
+        let (_, want) = query_buffers_from_context_copies(&queries, offsets, concat_len);
+        let got = build_query_blastna_buffer(&queries[..], offsets, concat_len);
+        assert_eq!(got, want, "{offsets:?}");
     }
 }
 

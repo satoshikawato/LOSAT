@@ -338,6 +338,12 @@ mod x_query_scan_par;
 #[path = "batch_setup.rs"]
 mod batch_setup;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:500-603
+// The buffer of a query batch's encoded contexts and the sentinels between them.
+#[path = "query_buffer.rs"]
+mod query_buffer;
+use query_buffer::{context_room, last_sentinels, QueryBuffer};
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185 (the lookup table) and
 // c++/src/algo/blast/core/blast_parameters.c:166-233,455-482 (the diagonal container and the
 // gapped X-dropoffs).
@@ -4666,16 +4672,17 @@ fn diag_container_query_length(query_contexts: &[QueryContext]) -> usize {
 /// context is the BLASTNA code of the letters and the minus context that of their reverse
 /// complement. The searched block (`query_concat_length` bytes) is `[1..n + 1]` of it
 /// (LOSAT's memory: no second copy of the block, no IUPAC copy of either strand). The buffer is
-/// `with_sentinels`, the one that the batch loop keeps (`x_query_sentinels`).
+/// `with_sentinels`, the one that the batch loop keeps (`query_buffer.rs`).
 fn fill_query_blastna_buffer<L: QueryLetters + ?Sized>(
     query_letters: &L,
     context_offsets: &[i32],
     query_concat_length: usize,
-    with_sentinels: &mut Vec<u8>,
+    with_sentinels: &mut QueryBuffer,
 ) {
     debug_assert_eq!(2 * query_letters.count(), context_offsets.len());
 
-    x_query_sentinels(with_sentinels, query_concat_length + 2);
+    let bytes = with_sentinels.start(query_concat_length + 2);
+    let mut written = 0;
 
     for (q, offsets) in context_offsets.chunks_exact(2).enumerate() {
         query_letters.read(q, |letters| {
@@ -4690,13 +4697,17 @@ fn fill_query_blastna_buffer<L: QueryLetters + ?Sized>(
                 (start < end && end <= query_concat_length).then(|| start + 1..end + 1)
             };
             if let Some(range) = place(offsets[0]) {
-                encode_iupac_to_blastna_into(letters, &mut with_sentinels[range]);
+                encode_iupac_to_blastna_into(letters, context_room(bytes, &mut written, range));
             }
             if let Some(range) = place(offsets[1]) {
-                encode_reverse_complement_blastna_into(letters, &mut with_sentinels[range]);
+                encode_reverse_complement_blastna_into(
+                    letters,
+                    context_room(bytes, &mut written, range),
+                );
             }
         });
     }
+    last_sentinels(bytes, written);
 }
 
 /// `fill_query_blastna_buffer` into a buffer of its own (the tests).
@@ -4706,48 +4717,14 @@ fn build_query_blastna_buffer<L: QueryLetters + ?Sized>(
     context_offsets: &[i32],
     query_concat_length: usize,
 ) -> Vec<u8> {
-    let mut with_sentinels = Vec::new();
+    let mut with_sentinels = QueryBuffer::default();
     fill_query_blastna_buffer(
         query_letters,
         context_offsets,
         query_concat_length,
         &mut with_sentinels,
     );
-    with_sentinels
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:500-603
-/// `buffer` as `length` sentinels: the query buffer of a batch before its contexts are written.
-/// NCBI allocates the buffer of each batch; LOSAT's batch loop keeps one buffer from batch to
-/// batch and each batch writes all of it again (LOSAT's memory). A buffer freed by each batch
-/// leaves a hole of its size under the blocks allocated after it, and glibc raises its mmap
-/// threshold to the size of the freed buffer: the next batch's buffer, a few KiB larger, did not
-/// fit the hole once small blocks had split it, was mapped on its own, and the 8.5 MiB hole stayed
-/// resident (31,168 cDNAs x 3 Mb, dc-megablast `-db`, 1 thread: +9.5 MiB in half the runs, set off
-/// by the length of the output file's name). The kept buffer has the capacity of
-/// `x_mapped_capacity`, so from 1 MiB glibc maps it and its free leaves the threshold as it is.
-/// A batch writes all of its bytes again while the kept buffer is long enough and no longer than
-/// the larger of the batch's own capacity and that of 1 MiB (glibc's 32 MiB ceiling and a page;
-/// 1 MiB elsewhere), and otherwise takes a new block: a batch below 1 MiB writes the mapped
-/// buffer of a longer batch again, while a batch shorter than one past the ceiling does not keep
-/// that batch's buffer. So the kept pages beyond a batch's length are at most 32 MiB, and pages
-/// fault once, when a batch first reaches them. (Taking a new block for each batch below 1 MiB
-/// mapped the buffer again for each longer batch after it: the cDNAs above, 16 threads: 18 maps of
-/// 32 MiB instead of 1, +40,000 minor faults, +5 % wall.) Bytes past the batch's length are not
-/// read.
-fn x_query_sentinels(buffer: &mut Vec<u8>, length: usize) {
-    use crate::utils::x_mapped::{x_mapped_capacity, X_MAPPED_FROM};
-    let capacity = x_mapped_capacity(length, 1);
-    if buffer.capacity() < length
-        || buffer.capacity() > capacity.max(x_mapped_capacity(X_MAPPED_FROM, 1))
-    {
-        // The old contents are not kept: the old block is freed first, then a new one, not a copy.
-        drop(std::mem::take(buffer));
-        *buffer = Vec::with_capacity(capacity);
-    } else {
-        buffer.clear();
-    }
-    buffer.resize(length, NUCL_SENTINEL);
+    with_sentinels.to_vec()
 }
 
 /// `-soft_masking false`: writes the masks of the contexts into the searched BLASTNA copy of the
@@ -4798,12 +4775,13 @@ fn fill_strand_query_blastna_buffer<L: QueryLetters + ?Sized>(
     context_offsets: &[i32],
     query_concat_length: usize,
     strand: QueryStrand,
-    with_sentinels: &mut Vec<u8>,
+    with_sentinels: &mut QueryBuffer,
 ) {
     debug_assert_eq!(2 * query_letters.count(), context_offsets.len());
     let (plus_on, minus_on) = strand.searched();
 
-    x_query_sentinels(with_sentinels, query_concat_length + 2);
+    let bytes = with_sentinels.start(query_concat_length + 2);
+    let mut written = 0;
 
     for (q, offsets) in context_offsets.chunks_exact(2).enumerate() {
         query_letters.read(q, |letters| {
@@ -4814,16 +4792,20 @@ fn fill_strand_query_blastna_buffer<L: QueryLetters + ?Sized>(
             };
             if plus_on {
                 if let Some(range) = place(offsets[0], letters.len()) {
-                    encode_iupac_to_blastna_into(letters, &mut with_sentinels[range]);
+                    encode_iupac_to_blastna_into(letters, context_room(bytes, &mut written, range));
                 }
             }
             if minus_on {
                 if let Some(range) = place(offsets[1], letters.len()) {
-                    encode_reverse_complement_blastna_into(letters, &mut with_sentinels[range]);
+                    encode_reverse_complement_blastna_into(
+                        letters,
+                        context_room(bytes, &mut written, range),
+                    );
                 }
             }
         });
     }
+    last_sentinels(bytes, written);
 }
 
 /// `fill_strand_query_blastna_buffer` into a buffer of its own (the tests).
@@ -4834,7 +4816,7 @@ fn build_strand_query_blastna_buffer<L: QueryLetters + ?Sized>(
     query_concat_length: usize,
     strand: QueryStrand,
 ) -> Vec<u8> {
-    let mut with_sentinels = Vec::new();
+    let mut with_sentinels = QueryBuffer::default();
     fill_strand_query_blastna_buffer(
         query_letters,
         context_offsets,
@@ -4842,7 +4824,7 @@ fn build_strand_query_blastna_buffer<L: QueryLetters + ?Sized>(
         strand,
         &mut with_sentinels,
     );
-    with_sentinels
+    with_sentinels.to_vec()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_util.c:190-203
@@ -11344,9 +11326,9 @@ fn run_in_pool(
     // (`lookup::x_mb_lut_keep`), whose table is freed after the last batch's preliminary stage.
     let x_lut_keep = x_mb_lut_keep::Keep::for_loop();
     // No NCBI counterpart (memory placement only; NCBI allocates the buffer of each batch,
-    // `x_query_sentinels`): the query buffer this loop keeps between its batches, freed when the
+    // `query_buffer.rs`): the query buffer this loop keeps between its batches, freed when the
     // loop ends.
-    let mut query_keep: Vec<u8> = Vec::new();
+    let mut query_keep = QueryBuffer::default();
     // Where the report stream acts, each batch's lists and per-query buffers are written and
     // dropped in the loop without accumulating into run-wide vectors.
     let hold_cap = if stream.acting() { 0 } else { lengths.len() };
@@ -13819,7 +13801,7 @@ fn refused_batch_setup_error(
     batching: QueryBatching,
     first_batch: bool,
     posts: &mut Posts,
-    query_keep: &mut Vec<u8>,
+    query_keep: &mut QueryBuffer,
 ) -> Option<anyhow::Error> {
     let chosen: Vec<usize> = first_in_scope.collect();
     let records: Vec<FastaRecord> = chosen
@@ -14087,7 +14069,7 @@ fn search_query_batch<const UNGAPPED: bool>(
     stage: BatchStage<'_>,
     posts: &mut Posts,
     x_keep: Option<&Arc<x_mb_lut_keep::Keep>>,
-    query_keep: &mut Vec<u8>,
+    query_keep: &mut QueryBuffer,
 ) -> Result<QueryBatch> {
     search_query_batch_inner::<UNGAPPED>(
         args,
@@ -14119,7 +14101,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     stage: BatchStage<'_>,
     posts: &mut Posts,
     x_keep: Option<&Arc<x_mb_lut_keep::Keep>>,
-    query_keep: &mut Vec<u8>,
+    query_keep: &mut QueryBuffer,
     split_steps: Option<(&QueryChunk, &mut SplitBatchSteps<'_>)>,
 ) -> Result<QueryBatch> {
     // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1297
@@ -14201,8 +14183,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     );
 
     let mut query_block = batch_setup::query_block(args, &letters, &seq_data);
-    // The buffer is the one the caller keeps from batch to batch (`x_query_sentinels`).
-    let encoded_query_buffer: &mut Vec<u8> = query_keep;
+    // The buffer is the one the caller keeps from batch to batch (`query_buffer.rs`).
+    let encoded_query_buffer: &mut QueryBuffer = query_keep;
     let nomask_buffer = batch_setup::encode_query_block(
         args,
         &letters,
@@ -15136,9 +15118,9 @@ fn search_query_chunks(
     .without_resplit_stop();
     let mut merged: PrelimHitLists = Vec::with_capacity(queries.count());
     merged.resize_with(queries.count(), || None);
-    // No NCBI counterpart (memory placement only, `x_query_sentinels`): the chunks' query buffer,
+    // No NCBI counterpart (memory placement only, `query_buffer.rs`): the chunks' query buffer,
     // kept from chunk to chunk (the batch's own buffer is in use until its traceback).
-    let mut query_keep: Vec<u8> = Vec::new();
+    let mut query_keep = QueryBuffer::default();
     for (index, chunk) in chunks.iter().enumerate() {
         let parts: Vec<FastaRecord> = chunk
             .queries

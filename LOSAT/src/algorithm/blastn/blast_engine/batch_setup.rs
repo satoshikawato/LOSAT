@@ -19,8 +19,9 @@
 use super::{
     diag_container_query_length, fill_strand_query_blastna_buffer, mask_query_letters,
     reverse_mask_intervals, ungapped, ungapped_cutoff_limit_error, x_mb_lut_keep, x_query_drop,
-    x_query_prep_par, BatchStage, BlastnArgs, ContextKarlin, LookupTables, QueryContext,
-    QueryContextIndex, QueryLetters, QueryStrand, SequenceData, SubjectSource, OFFSET_ARRAY_SIZE,
+    x_query_prep_par, BatchStage, BlastnArgs, ContextKarlin, LookupTables, QueryBuffer,
+    QueryContext, QueryContextIndex, QueryLetters, QueryStrand, SequenceData, SubjectSource,
+    OFFSET_ARRAY_SIZE,
 };
 use crate::algorithm::blastn::coordination::{build_lookup_tables, TaskConfig};
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:342-344,370-374
@@ -151,7 +152,7 @@ pub(super) fn encode_query_block(
     letters: &x_query_drop::Letters<'_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     block: &mut QueryBlock,
-    encoded_query_buffer: &mut Vec<u8>,
+    encoded_query_buffer: &mut QueryBuffer,
 ) -> Option<Vec<u8>> {
     let strand = block.strand;
     let query_concat_length = block.query_concat_length;

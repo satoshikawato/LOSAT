@@ -19,10 +19,10 @@
 //!
 //! - Encoding: the buffer holds the contexts of each query between its first and last context.
 //!   When these spans are in query order and disjoint (always, in the layout of
-//!   `search_query_batch`; if not, the serial function runs), the buffer is cut into the spans with
-//!   `split_at_mut` and each query writes its own span. A query's letters are written by exactly
+//!   `search_query_batch`; if not, the serial function runs), the buffer is cut at the ends of the
+//!   spans with `split_at_mut` and each query writes its own part. A query's letters are written by exactly
 //!   the two calls the serial function makes (plus context, then minus context), into the same
-//!   bytes; the bytes between and outside the spans stay the sentinels, as in the serial buffer.
+//!   bytes, and writes the sentinels before its span and between its contexts (`query_buffer.rs`).
 //! - Karlin blocks: `par_iter().map().collect()` over the contexts, which returns the results in
 //!   the order of the input; rayon splits the contexts into ranges, so the blocks are per context
 //!   but the jobs are not.
@@ -54,6 +54,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
+use super::QueryBuffer;
 use crate::algorithm::blastn::coordination::QueryLetters;
 #[cfg(all(
     feature = "parallel",
@@ -114,7 +115,7 @@ fn serial_fill<L: QueryLetters + ?Sized>(
     query_letters: &L,
     context_offsets: &[i32],
     query_concat_length: usize,
-    buffer: &mut Vec<u8>,
+    buffer: &mut QueryBuffer,
 ) {
     super::fill_query_blastna_buffer(query_letters, context_offsets, query_concat_length, buffer)
 }
@@ -126,14 +127,14 @@ fn serial_buffer<L: QueryLetters + ?Sized>(
     context_offsets: &[i32],
     query_concat_length: usize,
 ) -> Vec<u8> {
-    let mut buffer = Vec::new();
+    let mut buffer = QueryBuffer::default();
     serial_fill(
         query_letters,
         context_offsets,
         query_concat_length,
         &mut buffer,
     );
-    buffer
+    buffer.to_vec()
 }
 
 /// The serial blocks: today's `context_ungapped_blocks` over `contexts`.
@@ -171,7 +172,7 @@ fn parallel_fill<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     query_concat_length: usize,
     pool: &SearchPool<'_>,
     probe: &P,
-    buffer: &mut Vec<u8>,
+    buffer: &mut QueryBuffer,
 ) -> bool {
     debug_assert_eq!(2 * query_letters.count(), context_offsets.len());
     // (first byte, end, query) of the span of each query with a placed context, in query order.
@@ -193,17 +194,17 @@ fn parallel_fill<L: QueryLetters + ?Sized, P: Fn() + Sync>(
         serial_fill(query_letters, context_offsets, query_concat_length, buffer);
         return false;
     }
-    super::x_query_sentinels(buffer, query_concat_length + 2);
+    // The part of a query: its span with the bytes before it, which it makes sentinels.
     let mut parts: Vec<(&mut [u8], usize, usize)> = Vec::with_capacity(spans.len());
-    let mut rest: &mut [u8] = buffer;
+    let mut rest: &mut [u8] = buffer.start(query_concat_length + 2);
     let mut base = 0usize;
-    for &(a, b, q) in &spans {
-        let (_, tail) = std::mem::take(&mut rest).split_at_mut(a - base);
-        let (part, tail) = tail.split_at_mut(b - a);
-        parts.push((part, a, q));
+    for &(_, b, q) in &spans {
+        let (part, tail) = std::mem::take(&mut rest).split_at_mut(b - base);
+        parts.push((part, base, q));
         rest = tail;
         base = b;
     }
+    super::last_sentinels(rest, 0);
     pool.install(|| {
         parts.par_iter_mut().for_each(|(part, a, q)| {
             probe();
@@ -211,17 +212,20 @@ fn parallel_fill<L: QueryLetters + ?Sized, P: Fn() + Sync>(
             // The same two calls as `fill_query_blastna_buffer` (run.rs), in its order, into the
             // same bytes (`range` is relative to the buffer, `a` is the buffer index of the part's
             // first byte). A copy: a change of the serial calls must be made here too.
+            let mut written = 0;
             query_letters.read(*q, |letters| {
                 if let Some(range) = place(offsets[0], letters.len(), query_concat_length) {
+                    let range = range.start - *a..range.end - *a;
                     encode_iupac_to_blastna_into(
                         letters,
-                        &mut part[range.start - *a..range.end - *a],
+                        super::context_room(part, &mut written, range),
                     );
                 }
                 if let Some(range) = place(offsets[1], letters.len(), query_concat_length) {
+                    let range = range.start - *a..range.end - *a;
                     encode_reverse_complement_blastna_into(
                         letters,
-                        &mut part[range.start - *a..range.end - *a],
+                        super::context_room(part, &mut written, range),
                     );
                 }
             });
@@ -240,7 +244,7 @@ fn parallel_fill<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     query_concat_length: usize,
     _pool: &SearchPool<'_>,
     _probe: &P,
-    buffer: &mut Vec<u8>,
+    buffer: &mut QueryBuffer,
 ) -> bool {
     serial_fill(query_letters, context_offsets, query_concat_length, buffer);
     false
@@ -255,7 +259,7 @@ fn parallel_buffer<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     pool: &SearchPool<'_>,
     probe: &P,
 ) -> (Vec<u8>, bool) {
-    let mut buffer = Vec::new();
+    let mut buffer = QueryBuffer::default();
     let on_the_pool = parallel_fill(
         query_letters,
         context_offsets,
@@ -264,7 +268,7 @@ fn parallel_buffer<L: QueryLetters + ?Sized, P: Fn() + Sync>(
         probe,
         &mut buffer,
     );
-    (buffer, on_the_pool)
+    (buffer.to_vec(), on_the_pool)
 }
 
 /// The parallel blocks; the same blocks as `serial_blocks`. Only called when `on_pool`. `probe` is
@@ -335,7 +339,7 @@ pub(super) fn fill_with_mode<L: QueryLetters + ?Sized>(
     query_concat_length: usize,
     pool: &SearchPool<'_>,
     on: bool,
-    buffer: &mut Vec<u8>,
+    buffer: &mut QueryBuffer,
 ) {
     fill_with_probe(
         query_letters,
@@ -356,7 +360,7 @@ fn fill_with_probe<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     pool: &SearchPool<'_>,
     on: bool,
     probe: &P,
-    buffer: &mut Vec<u8>,
+    buffer: &mut QueryBuffer,
 ) {
     if on {
         crate::utils::xreach::x_reach!("LOSAT_X_QPREPPAR", on_pool(pool, query_letters.count()));
@@ -389,7 +393,7 @@ fn buffer_with_mode<L: QueryLetters + ?Sized>(
     pool: &SearchPool<'_>,
     on: bool,
 ) -> Vec<u8> {
-    let mut buffer = Vec::new();
+    let mut buffer = QueryBuffer::default();
     fill_with_mode(
         query_letters,
         context_offsets,
@@ -398,7 +402,7 @@ fn buffer_with_mode<L: QueryLetters + ?Sized>(
         on,
         &mut buffer,
     );
-    buffer
+    buffer.to_vec()
 }
 
 /// `fill_with_probe` into a buffer of its own (the tests).
@@ -411,7 +415,7 @@ fn buffer_with_probe<L: QueryLetters + ?Sized, P: Fn() + Sync>(
     on: bool,
     probe: &P,
 ) -> Vec<u8> {
-    let mut buffer = Vec::new();
+    let mut buffer = QueryBuffer::default();
     fill_with_probe(
         query_letters,
         context_offsets,
@@ -421,7 +425,7 @@ fn buffer_with_probe<L: QueryLetters + ?Sized, P: Fn() + Sync>(
         probe,
         &mut buffer,
     );
-    buffer
+    buffer.to_vec()
 }
 
 /// The ungapped blocks of `contexts` as the switch `on` makes them (see `fill_with_mode`).
@@ -458,7 +462,7 @@ pub(super) fn query_buffer<L: QueryLetters + ?Sized>(
     context_offsets: &[i32],
     query_concat_length: usize,
     pool: &SearchPool<'_>,
-    buffer: &mut Vec<u8>,
+    buffer: &mut QueryBuffer,
 ) {
     let start = timing_on().then(std::time::Instant::now);
     fill_with_mode(

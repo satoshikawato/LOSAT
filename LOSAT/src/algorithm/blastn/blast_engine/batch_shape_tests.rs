@@ -1,6 +1,7 @@
 use super::super::{
     batch_setup, compute_lookup_query_stats, configure_task, prepare_sequence_data, query_masks,
-    x_query_drop::BatchQueries, x_query_prep_par, BlastnArgs, NuclScoringSpec, SubjectMetadata,
+    x_query_drop::BatchQueries, x_query_prep_par, BlastnArgs, NuclScoringSpec, QueryBuffer,
+    SubjectMetadata,
 };
 use super::{BatchShape, ShapeInputs};
 use crate::algorithm::blastn::coordination::LookupShape;
@@ -36,7 +37,7 @@ fn shape_of(args: &BlastnArgs, letters: Vec<u8>) -> BatchShape {
     };
     let seq_data = prepare_sequence_data(&records[..], masks, subjects);
     let mut block = batch_setup::query_block(args, &letters, &seq_data);
-    let mut buffer = Vec::new();
+    let mut buffer = QueryBuffer::default();
     batch_setup::encode_query_block(args, &letters, &pool, &mut block, &mut buffer);
     let contexts: Vec<&[u8]> = block
         .query_contexts

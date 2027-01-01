@@ -181,11 +181,12 @@ fn pool_buffer_equals_serial_buffer() {
                 let got = buffer_with_mode(&letters[..], &offsets, total, pool, true);
                 assert_eq!(got, want, "threads {threads} count {count} gap {gap:?}");
                 // the batch loop's kept buffer, written again over other bytes
-                let mut kept = got.clone();
-                kept.fill(0xA5);
+                let mut kept = QueryBuffer::default();
+                kept.start(total + 9).fill(0xA5);
                 fill_with_mode(&letters[..], &offsets, total, pool, true, &mut kept);
                 assert_eq!(
-                    kept, want,
+                    kept[..],
+                    want[..],
                     "kept: threads {threads} count {count} gap {gap:?}"
                 );
                 if gap.is_none() && count > 1 && pool.threads() > 1 {

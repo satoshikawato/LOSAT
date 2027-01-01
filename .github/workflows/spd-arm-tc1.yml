@@ -1,0 +1,25 @@
+name: SPD-ARM tc1
+on:
+  push:
+    branches: ['bench/spd-arm-tc1*']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  lint:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sha: ["288be9f1c08038f982bce80a7b7891b58b039a8e"]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        cmd: ["cargo clippy --locked --lib --bins --tests -- -D warnings", "cargo test --locked --lib -- x_aascan x_scan_bf x_seed_scan", "cargo test --locked --test tblastx -- cell_copy"]
+        include:
+          - {os: ubuntu-24.04, sha: "288be9f1c08038f982bce80a7b7891b58b039a8e", cmd: "cargo clippy --locked --lib --bins --target wasm32-wasip1 -- -D warnings && cargo clippy --locked --lib --bins --target wasm32-wasip1-threads -- -D warnings"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false, ref: "${{ matrix.sha }}"}
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with: {toolchain: 1.92.0, components: "clippy, rustfmt", targets: "wasm32-wasip1,wasm32-wasip1-threads"}
+      - run: cd LOSAT && cargo fmt --check && ${{ matrix.cmd }}

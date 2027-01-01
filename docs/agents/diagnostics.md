@@ -7698,8 +7698,8 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.9946 (6 of 8, 11, 9, 11 of 12 faster), against `=0` x0.9989 / x0.9987 / x0.9984 / x0.9919.
 - NEWTONBATCH, NEWTONDROP (graduated 2027-01-01; no variables, no previous path): the results of a prefetch of the
   Newton lanes (NEWTONLANES) stay in the boxes they were solved in, one batch a thread, and the next prefetch drops
-  those not taken (`core/composition_adjustment/x_newton_lanes.rs` `prefetch`, `take`). `[X_STATS] NEWTONDROP
-  dropped=` counts them.
+  those not taken (`core/composition_adjustment/x_newton_lanes.rs` `prefetch`, `take`). With
+  `LOSAT_X_STATS=1` the `[X_STATS] NEWTONDROP dropped=` line counts them.
 - TBNLINKWIN (graduated 2026-10-26, in the set since 2026-10-17, by the Owner's rule of that day that a
   speed-up lands on by default, on the timings below; no variable; always on) tblastn (speed;
   `tblastn/stage_d_linking/x_link_window.rs`): the uneven-gap linking of a subject's HSP list

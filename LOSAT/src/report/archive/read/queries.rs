@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::{Seek, Write};
 
+use crate::blastinput::fasta_reader::reader::subject_letters;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::serial::asn_types::view::V;
@@ -161,7 +162,8 @@ const WIDTH: u32 = 70;
 /// `>` and its title as `CFastaOstream` writes it; with `parse_deflines`, `lcl|Subject_<i + 1>`
 /// before that text (the reader parses the id). The archive of the run writes the Bioseqs
 /// themselves, as the strategy holds them (`archive::ArchiveRequest::subjects`), not the records
-/// read from this text. Other ids are not modelled. The text goes into `text`.
+/// read from this text. NCBI searches the Bioseqs' own letters: one that the reader would leave out
+/// or change is refused (`subject_letters`). Other ids are not modelled. The text goes into `text`.
 pub fn render_subjects(
     bioseqs: &[V<'_>],
     parse_deflines: bool,
@@ -206,15 +208,17 @@ pub fn render_subjects(
                     text.extend(b"\n")?;
                 }
                 (None, false) => {
-                    text.extend(b">")?;
-                    text.extend(written.strip_prefix(b" ").unwrap_or(written))?;
+                    let title = written.strip_prefix(b" ").unwrap_or(written);
+                    // `>?` starts a gap line: after a space, which the reader skips, it is a title.
+                    text.extend(if title.starts_with(b"?") { b"> " } else { b">" })?;
+                    text.extend(title)?;
                 }
                 (None, true) => text.extend(&stream.line)?,
             }
         }
         // The letters' errors come before the refusal of the id, as when the id was read from
         // the whole record.
-        sequence.write(&mut text)?;
+        sequence.write(&mut text, Some(subject_letters(sequence.protein)))?;
         if written.is_none() {
             return Err(RenderError::Unsupported(
                 "a subject Bioseq whose id is not the local id that NCBI's reader gives the subject in its place".into(),
@@ -360,7 +364,7 @@ impl FastaOstream {
                 query_title(&queries, at, index.as_deref(), ids)
             })?;
             text.extend(&self.line)?;
-            sequence.write(text)?;
+            sequence.write(text, None)?;
         }
         Ok(())
     }
@@ -914,11 +918,13 @@ struct Sequence<'a> {
 }
 
 impl Sequence<'_> {
-    /// The letters in lines of [`WIDTH`] into `text`, a block at a time.
-    fn write(&self, text: &mut Text) -> Result<(), RenderError> {
+    /// The letters in lines of [`WIDTH`] into `text`, a block at a time; a letter that is 0 in
+    /// `read` is refused.
+    fn write(&self, text: &mut Text, read: Option<&'static [u8; 256]>) -> Result<(), RenderError> {
         let mut lines = Lines {
             text,
             lines: FastaLines::new(WIDTH),
+            read,
         };
         append_letters(self.inst, self.length, self.protein, &mut lines)?;
         lines.lines.end(&mut lines.text.bytes);
@@ -930,6 +936,9 @@ impl Sequence<'_> {
 struct Lines<'t> {
     text: &'t mut Text,
     lines: FastaLines,
+    /// 1 for the letters that the reader of the text reads as they are, where a run searches what
+    /// that reader reads (`render_subjects`).
+    read: Option<&'static [u8; 256]>,
 }
 
 /// Where the letters of a Bioseq go (`append_letters`): a FASTA text in lines (`Lines`), or
@@ -967,6 +976,13 @@ impl LetterSink for Lines<'_> {
     }
 
     fn write(&mut self, letters: &[u8]) -> Result<(), RenderError> {
+        let changed = |&&letter: &&u8| self.read.is_some_and(|read| read[usize::from(letter)] == 0);
+        if let Some(&letter) = letters.iter().find(changed) {
+            return Err(RenderError::Unsupported(format!(
+                "a subject with the letter `{}`",
+                char::from(letter).escape_default()
+            )));
+        }
         self.lines.write(letters, &mut self.text.bytes);
         self.text.spill()
     }

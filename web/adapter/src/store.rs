@@ -248,10 +248,11 @@ impl Store {
         Ok(self.next)
     }
 
-    /// Keeps `input` under `handle`. The reader's list of records grew by doubling: what it has beyond
-    /// its records goes back to the memory, where a run finds it.
+    /// Keeps `input` under `handle`. The lists of its records and deflines grew by doubling: what they
+    /// have beyond their entries goes back to the memory, where a run finds it.
     fn keep(&mut self, handle: u32, mut input: Registered) {
         input.records.shrink_to_fit();
+        input.deflines.shrink_to_fit();
         self.entries.insert(handle, input);
     }
 }

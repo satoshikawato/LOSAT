@@ -198,9 +198,8 @@ impl<'a, R: RequestRecord + 'a> FoundQueries<'a, R> {
 /// The requests of a run's query batches (or of the batches of one call that writes their
 /// archives): the policy, the `-subject` records, whose Bioseqs every request holds (each made where
 /// it is written; `None` for `-db`), the record that the archive lists in each one's place
-/// (`with_listing`),
-/// the found queries' Bioseqs in the places of the records the scope finds as queries (`with_found`)
-/// and the PSSM of a PSSM query (`with_pssm_query`).
+/// (`with_listing`), the found queries' Bioseqs in the places of the records the scope finds as
+/// queries (`with_found`) and the PSSM of a PSSM query (`with_pssm_query`).
 pub(crate) struct RunRequests<'a> {
     policy: RequestPolicy,
     subjects: Option<Box<dyn SubjectBioseqs + 'a>>,

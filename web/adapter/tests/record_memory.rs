@@ -108,8 +108,8 @@ fn registered(program: &str, role: u32, text: Vec<u8>, case: &str) -> (usize, us
     (peak, longest, kept)
 }
 
-/// A handle for `text`, read as an input of `role` of blastn.
-fn handle(role: u32, text: Vec<u8>) -> u32 {
+/// A handle for `text`, read as an input of `role` of `program`.
+fn handle(program: &str, role: u32, text: Vec<u8>) -> u32 {
     let input = text.len();
     double::set(double::Host {
         inputs: vec![text],
@@ -118,28 +118,22 @@ fn handle(role: u32, text: Vec<u8>) -> u32 {
     });
     let failed = Cell::new(false);
     let host = HostInput::new(0, input, &failed);
-    store::register("blastn", role, true, false, &host)
+    store::register(program, role, true, false, &host)
         .unwrap()
         .0
 }
 
-/// The longest block that a BLASTN run with every output takes for `subjects` short subjects.
-fn longest_of_a_run(subjects: usize) -> usize {
+/// The longest block that a run of `program` with every output takes for `subjects` subjects `letters`,
+/// which the query does not hit.
+fn longest_of_a_run(program: &str, letters: &str, subjects: usize) -> usize {
+    let subjects = format!(">s\n{letters}\n").repeat(subjects);
     let letters = lines(600, ONE_LINE, "\n", false);
-    let query = handle(0, [b">q\n", &letters[..]].concat());
-    let subject = handle(1, b">s\nACGTTGCAACACGTTGCAAC\n".repeat(subjects));
-    let words = [
-        "blastn",
-        "-query",
-        "q",
-        "-subject",
-        "s",
-        "-num_threads",
-        "1",
-    ];
+    let query = handle(program, 0, [b">q\n", &letters[..]].concat());
+    let subject = handle(program, 1, subjects.into_bytes());
+    let words = [program, "-query", "q", "-subject", "s", "-num_threads", "1"];
     LONGEST.store(0, Relaxed);
     store::with_inputs(
-        Program::Blastn,
+        Program::parse(program).unwrap(),
         query,
         subject,
         &words,
@@ -313,9 +307,9 @@ fn a_record_takes_one_block_that_its_input_bounds() {
     assert_eq!(longest, block, "the longest block of the scan");
 
     // The records kept, behind a number of them that the doubling list has just room for and behind one
-    // that leaves much of it empty.
+    // that leaves much of it empty. Each defline ends in a space, so that the store keeps it too.
     let kept_each = |records: usize| {
-        let text = b">s\nACGT\n".repeat(records);
+        let text = b">s \nACGT\n".repeat(records);
         registered("blastn", 1, text, "short records").2 / records
     };
     let (full, part) = (kept_each(65_536), kept_each(40_000));
@@ -327,11 +321,16 @@ fn a_record_takes_one_block_that_its_input_bounds() {
     // A run's longest list with one entry a subject is that of its preliminary hits' lists; an entry with
     // each subject's Bioseq would be several times as long.
     const SUBJECTS: usize = 200_000;
-    let longest = longest_of_a_run(SUBJECTS);
-    assert!(
-        longest <= SUBJECTS * size_of::<Vec<u8>>(),
-        "a block of {longest} for {SUBJECTS} subjects"
-    );
+    for (program, letters) in [
+        ("blastn", "ACGTTGCAACACGTTGCAAC"),
+        ("blastp", "MKVLWWERKHYFPQNDIMKE"),
+    ] {
+        let longest = longest_of_a_run(program, letters, SUBJECTS);
+        assert!(
+            longest <= SUBJECTS * size_of::<Vec<u8>>(),
+            "{program}: a block of {longest} for {SUBJECTS} subjects"
+        );
+    }
 
     // More bytes to come than a block can hold: the request is bounded, and where there is no memory for
     // it the letters grow as they can.

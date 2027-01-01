@@ -3259,6 +3259,7 @@ The rows `db.tmask.tx.hard.{nib,nia_nib}.nident.6` (PR #2579) read inputs writte
 aligned to `ni_q.fna` in frames 1/-3 with one identical residue, whose codon has the masked base (61); and
 `ni_a.fna`, another sequence of the same id (`nid1`). The frame's masked part starts one residue past that codon, so the
 HSP holds the residue, and the engine leaves it out of its count: NCBI's `nident` is 0 alone and 1 beside `pident`.
+`db.tmask.tn.hard.nia_nib.nident.6` is TBLASTN's search of the two with `ni_qp.faa`, the residues of `ni_q.fna` in frame 1.
 
 ```
 python3 ../make_dbmaskt_nident.py .

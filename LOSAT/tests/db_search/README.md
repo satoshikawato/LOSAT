@@ -3535,7 +3535,7 @@ query start is `-1020`. `qcovgrp_a` and `qcovgrp_b` (rows `db.x1bq.qcovgrp.*`, l
 searched together (`-db "qcovgrp_a qcovgrp_b"`) with `x1bq/qcovgrp_q.fna` under the same options:
 `x1bq/make_qcovgrp.py` (seed `20261223`; its docstring has the geometry) writes the three FASTA. Query X has a normal
 HSP on A's copy and a gapped class N HSP on B's copy inside A's subject range: the two copies are one subject group of
-`qcovs` and `qcovus`, whose `qcovus` does not read the class N HSP's query row (exit 0) and whose `qcovs` does
+`qcovs` and `qcovus`, whose `qcovus` does not read the class N HSP's query row (exit 0 in NCBI; LOSAT stops there too, exception #2700) and whose `qcovs` does
 (`Dense_seg.cpp:235`, exit 255), also where the field list only holds the text `qcovs` (`-qcovs`, `xqcovs`; rows
 `.6ud`, `.6xs`, `.6sd`).
 

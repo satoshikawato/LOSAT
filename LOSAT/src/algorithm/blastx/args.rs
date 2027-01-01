@@ -203,6 +203,26 @@ pub struct BlastxArgs {
 }
 
 impl BlastxArgs {
+    /// Whether the ids of the `-subject` records are read (`ImportRun::subject_ids_read`).
+    pub(crate) fn subject_ids_read(&self) -> bool {
+        crate::report::archive::read::import::ImportRun::subject_ids_read(
+            self.import.as_ref(),
+            self.parse_deflines,
+        )
+    }
+
+    /// The reader `config` of the `-subject` records (`ImportRun::subject_reader`).
+    pub(crate) fn subject_reader(
+        &self,
+        config: crate::blastinput::fasta_reader::ReaderConfig,
+    ) -> crate::blastinput::fasta_reader::ReaderConfig {
+        crate::report::archive::read::import::ImportRun::subject_reader(
+            self.import.as_ref(),
+            self.parse_deflines,
+            config,
+        )
+    }
+
     // No NCBI counterpart: NCBI's programs read `CArgs` where their option handles take each value
     // (line RG DECISIONS K4i-3-1).
     /// The options of `args`, blastx's arguments as NCBI's argument reader read them

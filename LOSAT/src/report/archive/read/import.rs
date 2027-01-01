@@ -25,7 +25,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::options::{import_request, EProgram, ImportedOptions, SeqRange, Setter};
-use super::queries::{render_queries, RenderError, Rendered, Text};
+use super::queries::{query_count, render_queries, GeneratedQueries, RenderError, Rendered, Text};
 use super::request::{Queries, Request, Subject};
 use super::Stop as RequestStop;
 use crate::blastinput::app::Program;
@@ -83,6 +83,8 @@ pub(crate) struct Imported {
     pub(crate) options: ImportedOptions,
     /// The queries as NCBI's temporary FASTA file, `None` when `-query` overrides them.
     pub(crate) queries: Option<Rendered>,
+    /// The number of `queries` (0 without them).
+    pub(crate) query_count: usize,
     /// The subject, `None` when `-db` or `-subject` overrides it.
     pub(crate) subject: Option<ImportedSubject>,
     /// The warnings posted so far, in order (the text after `Warning: [<program>] `).
@@ -444,18 +446,26 @@ pub(crate) fn recover(command: &Command<'_>) -> std::result::Result<Imported, Im
     } else {
         Some(import_subject(request.subject, &options, program).map_err(|e| fail(&warnings, e))?)
     };
+    let mut query_count = 0;
     let queries = if command.override_query {
         warnings.push("Overriding query in saved strategy".into());
         None
     } else {
         Some(
-            import_queries(&request.queries, &options, program, to_files)
-                .map_err(|e| fail(&warnings, e))?,
+            import_queries(
+                &request.queries,
+                &options,
+                program,
+                to_files,
+                &mut query_count,
+            )
+            .map_err(|e| fail(&warnings, e))?,
         )
     };
     Ok(Imported {
         options,
         queries,
+        query_count,
         subject,
         warnings,
         to_files,
@@ -536,6 +546,7 @@ fn import_queries(
     options: &ImportedOptions,
     program: &str,
     to_files: bool,
+    count: &mut usize,
 ) -> Result<Rendered> {
     match queries {
         Queries::Pssm(_) => {
@@ -552,11 +563,12 @@ fn import_queries(
             "a search strategy whose queries are a list of sequence locations",
             program,
         )),
-        Queries::BioseqSet(set) => render_queries(
-            V::new(named::BIOSEQ_SET, set),
-            strategy_text(to_files, "query")?,
-        )
-        .map_err(|error| render_error(error, program)),
+        Queries::BioseqSet(set) => {
+            let set = V::new(named::BIOSEQ_SET, set);
+            *count = query_count(set);
+            render_queries(set, strategy_text(to_files, "query")?)
+                .map_err(|error| render_error(error, program))
+        }
     }
 }
 
@@ -763,6 +775,26 @@ impl ImportRun {
         inputs.imported = import.map(|run| run.recorded.clone());
         inputs.imported_subjects = import.and_then(|run| run.subject_bioseqs.clone());
         inputs.application = import.map(|run| run.app.ncbi_name());
+    }
+
+    /// Whether the ids of the run's `-subject` records are read: those of a strategy's subjects
+    /// (`import`) always, as NCBI searches each Bioseq under its own; a file's with
+    /// `-parse_deflines` (`parse_deflines`, which alone decides how the queries are read).
+    pub(crate) fn subject_ids_read(import: Option<&ImportRun>, parse_deflines: bool) -> bool {
+        parse_deflines || import.is_some_and(|run| run.subjects.is_some())
+    }
+
+    /// The reader `config` of the run's `-subject` records (`subject_ids_read`).
+    pub(crate) fn subject_reader(
+        import: Option<&ImportRun>,
+        parse_deflines: bool,
+        config: crate::blastinput::fasta_reader::ReaderConfig,
+    ) -> crate::blastinput::fasta_reader::ReaderConfig {
+        if import.is_some_and(|run| run.subjects.is_some()) {
+            config.with_strategy_subjects(parse_deflines)
+        } else {
+            config.with_parse_deflines(parse_deflines)
+        }
     }
 
     /// The query range of a search of the import `import` and the argument `query_loc`
@@ -983,8 +1015,8 @@ pub(crate) fn start(
 }
 
 impl Start {
-    /// The run state of the import: the subjects rendered for a reader with or without
-    /// `-parse_deflines`, the strategy's query range unless the command line gives `-query_loc`
+    /// The run state of the import: the subjects rendered for the run's `-subject` reader
+    /// (`parse_deflines`: whether the run reads its queries' ids), the strategy's query range unless the command line gives `-query_loc`
     /// (`query_loc`), the queries moved in (no copy), and the warnings of the options for the
     /// strategy's program and task; with `archive`, the subject Bioseqs too (moved).
     pub(crate) fn run(
@@ -998,6 +1030,11 @@ impl Start {
         // The subjects' molecule is that of the strategy's program, as its database's
         // (`StrategyReads::database_type`).
         let protein = !self.imported.program().subject_is_nucleotide();
+        let queries = match &self.imported.queries {
+            _ if parse_deflines => GeneratedQueries::None,
+            Some(_) => GeneratedQueries::Count(self.imported.query_count),
+            None => GeneratedQueries::Unknown,
+        };
         let subjects = match &mut self.imported.subject {
             Some(ImportedSubject::Sequences(bioseqs)) => {
                 let values: Vec<V<'_>> = bioseqs
@@ -1007,7 +1044,7 @@ impl Start {
                 let text = super::queries::render_subjects(
                     &values,
                     protein,
-                    parse_deflines,
+                    queries,
                     strategy_text(self.imported.to_files, "subject")?,
                 )
                 .map_err(|error| render_error(error, program))?;

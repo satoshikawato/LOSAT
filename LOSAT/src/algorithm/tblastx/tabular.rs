@@ -147,7 +147,7 @@ pub(super) fn write_tblastx_tabular(
         _ => Vec::new(),
     };
     // The records of a subject set whose ids `-parse_deflines` read, by subject index.
-    let records_parsed = if run.args.parse_deflines && run.database.is_none() {
+    let records_parsed = if run.args.subject_ids_read() && run.database.is_none() {
         crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
             run.subjects
                 .iter()

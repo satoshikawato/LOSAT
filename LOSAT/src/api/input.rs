@@ -771,11 +771,21 @@ impl<'c> SearchReading<'c> {
     }
 
     fn source<R: BytesReader>(&self, role: Role, reader: R) -> FastaInputSource<R> {
-        let config = reader_config(self.program, role, self.files, self.data_loaders)
-            .with_parse_deflines(self.read_options.parse_deflines());
-        let config = match strand_of(self.command) {
-            Some(strand) if role == Role::Query => config.with_strand(strand),
-            _ => config,
+        let config = reader_config(self.program, role, self.files, self.data_loaders);
+        let parse_deflines = self.read_options.parse_deflines();
+        let config = match role {
+            Role::Query => {
+                let config = config.with_parse_deflines(parse_deflines);
+                match strand_of(self.command) {
+                    Some(strand) => config.with_strand(strand),
+                    None => config,
+                }
+            }
+            Role::Subject => crate::report::archive::read::import::ImportRun::subject_reader(
+                super::strategy::import_run(self.command),
+                parse_deflines,
+                config,
+            ),
         };
         let mut source = FastaInputSource::from_reader(reader, config);
         source.set_id_scope(self.scope.clone());

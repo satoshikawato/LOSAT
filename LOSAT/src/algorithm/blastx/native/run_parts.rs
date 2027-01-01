@@ -191,16 +191,17 @@ pub(super) fn read_subjects(
         Some(subject_file) => {
             let mut source = fasta_reader::FastaInputSource::from_file(
                 subject_file,
-                fasta_reader::ReaderConfig::subject(
-                    args.program().refusal,
-                    true,
-                    settings.data_loaders,
-                )
-                .with_record_files(crate::api::input::RecordFiles::new(
-                    archive.is_some(),
-                    strategy.is_some(),
-                ))
-                .with_parse_deflines(args.parse_deflines),
+                args.subject_reader(
+                    fasta_reader::ReaderConfig::subject(
+                        args.program().refusal,
+                        true,
+                        settings.data_loaders,
+                    )
+                    .with_record_files(crate::api::input::RecordFiles::new(
+                        archive.is_some(),
+                        strategy.is_some(),
+                    )),
+                ),
             );
             source.set_id_scope(id_scope.clone());
             fasta_reader::read_subjects_upper(

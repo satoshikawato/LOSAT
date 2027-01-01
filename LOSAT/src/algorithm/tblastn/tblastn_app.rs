@@ -360,8 +360,10 @@ impl TblastnArgs {
         // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
         // run. A query that the scope finds a `-subject` record by is resolved once the queries
         // are read (`resolve_subject_finds`, line RG-XT item X7-6), not refused at its read.
-        args.id_scope = args
-            .parse_deflines
+        // The query of `-in_pssm` has its own ids, which join the scope of the subjects whose ids
+        // are read (an imported strategy's without the option).
+        args.id_scope = (args.parse_deflines
+            || (args.in_pssm.is_some() && args.subject_ids_read()))
             .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
         // NCBI's score block looks for the file of an ungapped search's `-matrix` that its tables
         // do not have when it sets up a batch (`TblastnArgs::find_matrix_file`), as the search
@@ -500,9 +502,10 @@ impl TblastnArgs {
             // (`read_subjects`). Records without residues (and intervals without letters) are
             // read without a message and reported when the formatter sets up the subjects
             // (`before_prolog`).
-            let config = ReaderConfig::subject("TBLASTN", false, settings.data_loaders)
-                .with_record_files(crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some()))
-                .with_parse_deflines(args.parse_deflines);
+            let config = args.subject_reader(
+                ReaderConfig::subject("TBLASTN", false, settings.data_loaders)
+                    .with_record_files(crate::api::input::RecordFiles::new(archive.is_some(), args.strategy.is_some())),
+            );
             // EXPERIMENT (LOSAT_X_TBNSTORE): each record's letters packed as it is read
             // (`x_read_subject_stores`), with a subject range after the record is cut to its
             // interval (the record `cut_subjects` makes).
@@ -1699,7 +1702,7 @@ fn run_local_formats(
     // scope of the subject records read (`pssm_search::scope_of_subjects`).
     if let Some(psi) = resolved.pssm.clone() {
         let id_scope =
-            crate::algorithm::pssm_search::scope_of_subjects(args.parse_deflines, subject_records);
+            crate::algorithm::pssm_search::scope_of_subjects(args.subject_ids_read(), subject_records);
         return search_pssm_query(
             &args,
             resolved,
@@ -4087,7 +4090,7 @@ fn search(
         // already where the scope finds a record as a query, `resolve_subject_finds`).
         let records_parsed = if let Some(found) = subject_found.as_mut() {
             std::mem::take(&mut found.parsed)
-        } else if args.parse_deflines && reported.is_none() {
+        } else if args.subject_ids_read() && reported.is_none() {
             crate::report::db_subject::parsed_records(
                 subjects
                     .iter()

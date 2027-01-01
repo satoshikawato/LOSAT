@@ -48,6 +48,11 @@ pub struct ReaderConfig {
     pub keep_defline: bool,
     /// `-parse_deflines` (`believed`).
     pub parse_deflines: bool,
+    /// The records are the subject Bioseqs of a search strategy (`with_strategy_subjects`).
+    pub strategy_subjects: bool,
+    /// The tabular formats show a local id of the records as the first word of its title
+    /// (`BelievedIds::titled`).
+    pub titled_ids: bool,
     /// The strand of a query's Seq-loc (`CBlastInputSourceConfig::GetStrand`), read with
     /// `-parse_deflines`.
     pub strand: crate::report::archive::bioseq::SeqLocStrand,
@@ -72,6 +77,21 @@ impl ReaderConfig {
         self
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:354-367
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:786-789
+    /// The reader of the subject Bioseqs of a search strategy, which the import wrote as FASTA
+    /// (`report::archive::read::queries::render_subjects`): their ids are always read, as NCBI
+    /// searches each Bioseq under its own, and name no molecule (their letters are the Bioseq's,
+    /// not a file's for `CFastaReader::xSetSeqMol` to read). `believe` is the run's
+    /// `-parse_deflines`: without it the tabular formats show the first word of the title for a
+    /// local id (`SetParseLocalIds`, `BelievedIds::titled`).
+    pub fn with_strategy_subjects(mut self, believe: bool) -> Self {
+        self.parse_deflines = true;
+        self.strategy_subjects = true;
+        self.titled_ids = !believe;
+        self
+    }
+
     /// The reader of a nucleotide query with `-strand value`.
     pub fn with_strand(mut self, value: &str) -> Self {
         self.strand = crate::report::archive::bioseq::SeqLocStrand::of_option(value);
@@ -90,6 +110,8 @@ impl ReaderConfig {
             role: "query",
             keep_defline: false,
             parse_deflines: false,
+            strategy_subjects: false,
+            titled_ids: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
             } else {
@@ -110,6 +132,8 @@ impl ReaderConfig {
             role: "subject",
             keep_defline: false,
             parse_deflines: false,
+            strategy_subjects: false,
+            titled_ids: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
             } else {

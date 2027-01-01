@@ -4880,7 +4880,7 @@ pub(super) fn id_records<'a>(
 ) -> &'a [FastaRecord] {
     match shown {
         ShownSubjects::Listed { .. } => &[],
-        _ if args.parse_deflines => shown.records(),
+        _ if args.subject_ids_read => shown.records(),
         _ => &[],
     }
 }

@@ -160,6 +160,9 @@ struct RequestRecord {
     local: bool,
     /// How its heading is written.
     heading: RecordHeading,
+    /// Whether the tabular formats show its local ids as the first word of its title
+    /// (`BelievedIds::titled`).
+    titled: bool,
 }
 
 /// How the heading of a `-subject` record is written, by the binary definition lines that its
@@ -5986,6 +5989,7 @@ impl ParsedSubject {
             record: Some(RequestRecord {
                 local: ids.subject_local(),
                 heading: RecordHeading::Bioseq,
+                titled: ids.titled,
             }),
             use_this_seqid: Vec::new(),
             listed_by: ListedBy::Database,
@@ -7743,6 +7747,23 @@ impl ParsedSubject {
             .any(|defline| defline.title.as_deref().is_none_or(<[u8]>::is_empty))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532, 558-565
+    /// The ids of the definition line `defline` that the tabular formats read: its own, or those of
+    /// a record whose local ids they show as its title's first word (`BelievedIds::titled`) after
+    /// `s_ReplaceLocalId`, which `SetSubjectId` and `x_SetSubjectIds` call before `GetSeqIdList`.
+    fn tabular_line_ids<'a>(&self, defline: &'a BlastDefline) -> std::borrow::Cow<'a, [ParsedSeqId]> {
+        use std::borrow::Cow;
+        if !self.record.is_some_and(|record| record.titled) {
+            return Cow::Borrowed(&defline.ids);
+        }
+        let title = defline.title.as_deref().unwrap_or_default();
+        Cow::Owned(crate::report::defline::replace_local_ids(
+            &defline.ids,
+            title,
+            false,
+        ))
+    }
+
     /// The first word of the subject Bioseq's generated title, which `seq_id_list` puts in the
     /// place of a `gnl|BL_ORD_ID` or `lcl|Subject_` id of the Bioseq; empty when no such id is
     /// there (the title is then not made). `Err` where NCBI's `x_CleanAndCompress` reads past the
@@ -7750,7 +7771,7 @@ impl ParsedSubject {
     /// `Ok(None)` where `GenerateDefline` throws for that title (a title in no encoding that
     /// `CUtf8::GuessEncoding` recognises): `GetSeqIdList` makes no ids.
     fn title_word(&self, protein: bool) -> Result<Option<Vec<u8>>, &'static str> {
-        if !replaces_an_id(&self.target().ids) {
+        if !replaces_an_id(&self.tabular_line_ids(self.target())) {
             return Ok(Some(Vec::new()));
         }
         self.generated_title_word(protein)
@@ -7838,7 +7859,8 @@ impl ParsedSubject {
         let Some(word) = self.title_word(protein)? else {
             return Ok(None);
         };
-        let ids = seq_id_list(&self.target().ids, &word);
+        let ids = self.tabular_line_ids(self.target());
+        let ids = seq_id_list(&ids, &word);
         let field = |kind| {
             let mut out = Vec::new();
             tabular_id(&ids, kind, &mut out);
@@ -7926,7 +7948,7 @@ impl ParsedSubject {
                 .deflines
                 .iter()
                 .take_while(|defline| !replaces_an_id(&defline.ids))
-                .map(|defline| defline_tabular_ids(defline, b""))
+                .map(|defline| defline_tabular_ids(defline, &defline.ids, b""))
                 .collect();
             return Ok(AllTabularIds {
                 ids: before,
@@ -7938,7 +7960,9 @@ impl ParsedSubject {
                 .set
                 .deflines
                 .iter()
-                .map(|defline| defline_tabular_ids(defline, &word))
+                .map(|defline| {
+                    defline_tabular_ids(defline, &self.tabular_line_ids(defline), &word)
+                })
                 .collect(),
             failed: false,
         })
@@ -8758,9 +8782,14 @@ pub struct AllTabularIds {
     pub failed: bool,
 }
 
-/// The tabular ids of one definition line after `seq_id_list` with `word`.
-fn defline_tabular_ids(defline: &BlastDefline, word: &[u8]) -> super::tabular::DeflineIds {
-    let ids = seq_id_list(&defline.ids, word);
+/// The tabular ids of one definition line, its ids `ids` (`ParsedSubject::tabular_line_ids`) after
+/// `seq_id_list` with `word`.
+fn defline_tabular_ids(
+    defline: &BlastDefline,
+    ids: &[ParsedSeqId],
+    word: &[u8],
+) -> super::tabular::DeflineIds {
+    let ids = seq_id_list(ids, word);
     let field = |kind| {
         let mut out = Vec::new();
         tabular_id(&ids, kind, &mut out);

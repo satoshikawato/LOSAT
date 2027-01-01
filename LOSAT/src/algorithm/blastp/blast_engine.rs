@@ -2681,7 +2681,7 @@ fn set_parsed<'a>(
     listed_titles: bool,
 ) -> &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>] {
     match subject_source.fasta() {
-        Some(set) if args.parse_deflines && !listed_titles => set.parsed(args.show_gis),
+        Some(set) if args.subject_ids_read && !listed_titles => set.parsed(args.show_gis),
         _ => &[],
     }
 }
@@ -5341,9 +5341,10 @@ fn read_cli_subjects(
     // (`make_formatter`).
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
-        ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
-            .with_record_files(files)
-            .with_parse_deflines(args.parse_deflines),
+        args.subject_reader(
+            ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
+                .with_record_files(files),
+        ),
     );
     subject_source.set_id_scope(args.id_scope.clone());
     // Diagnostic (LOSAT_TIMING): the subject FASTA, read and coded, for the common line

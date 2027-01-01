@@ -1149,12 +1149,13 @@ fn read_subject_set(
     // is set up (`make_formatter`).
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
-        ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_record_files(crate::api::input::RecordFiles::new(
-                args.archive.is_some(),
-                args.strategy.is_some(),
-            ))
-            .with_parse_deflines(args.parse_deflines),
+        args.subject_reader(
+            ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
+                .with_record_files(crate::api::input::RecordFiles::new(
+                    args.archive.is_some(),
+                    args.strategy.is_some(),
+                )),
+        ),
     );
     subject_source.set_id_scope(args.id_scope.clone());
     // Diagnostic (LOSAT_TIMING): the subject FASTA for the common line (utils/xtiming.rs); with
@@ -2680,7 +2681,7 @@ fn write_tblastx_outputs(
         .map(|format| report::output_format(format.outfmt))
         .collect();
     // The records of a subject set whose ids `-parse_deflines` read, by subject index.
-    let records_parsed = if args.parse_deflines && run.database.is_none() {
+    let records_parsed = if args.subject_ids_read() && run.database.is_none() {
         crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
             run.subjects
                 .iter()

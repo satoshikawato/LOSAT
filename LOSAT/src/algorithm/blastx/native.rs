@@ -672,7 +672,7 @@ fn run_inner(
         .as_ref()
         .map(|database| database.pairwise_database_masked(options.db_mask.as_ref()));
     let no_reported = ReportedSubjects::default();
-    let records_parsed = if args.parse_deflines {
+    let records_parsed = if args.subject_ids_read() {
         // The archive's listing of the records, made once before the search
         // (`db_subject::archive_listed`).
         let listing = crate::report::db_subject::ArchiveListing::of_run(

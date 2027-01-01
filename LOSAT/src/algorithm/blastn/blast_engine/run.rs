@@ -7168,9 +7168,10 @@ fn read_cli_subjects(
     // record stops the reading there (`read_subjects`).
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
-        ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_record_files(files)
-            .with_parse_deflines(args.parse_deflines),
+        args.subject_reader(
+            ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
+                .with_record_files(files),
+        ),
     );
     subject_source.set_id_scope(args.id_scope.clone());
     // EXPERIMENT (LOSAT_X_BNSTORE): without a subject range, each record's letters are packed as
@@ -7396,7 +7397,7 @@ fn search_cli(
     // (a second handle on it, at the position its reader starts from), where the reports may be
     // written batch by batch (LOSAT_X_RPTSTREAM, unless it keeps them after the loop for a reason
     // known before the reading).
-    let x_reports_streamed = !args.parse_deflines
+    let x_reports_streamed = !args.subject_ids_read()
         && x_rpt_stream::refused_before_reading(x_rpt_stream::switch_on(), &args, outputs)
             .is_none();
     let mut x_opening = x_query_stream::Opening::new(
@@ -11822,7 +11823,7 @@ fn write_reports_untimed(
     } else {
         Vec::new()
     };
-    let records_parsed = if args.parse_deflines && reported.is_none() {
+    let records_parsed = if args.subject_ids_read() && reported.is_none() {
         crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
             subject_letters
                 .records()

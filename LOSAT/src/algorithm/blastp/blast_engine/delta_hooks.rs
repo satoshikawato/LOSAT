@@ -590,6 +590,7 @@ impl DeltaRun {
         // The formatter's options are deltablast's; the search's (and so the statistics of the
         // footer, the identities and rpsblast's table writer) stay the domain search's.
         report.parse_deflines = args.parse_deflines;
+        report.subject_ids_read = args.subject_ids_read;
         report.show_gis = args.show_gis;
         report.html = args.html.clone();
         report.is_html = args.is_html;

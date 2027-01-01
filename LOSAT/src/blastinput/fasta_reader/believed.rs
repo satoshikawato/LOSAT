@@ -79,6 +79,12 @@ pub struct BelievedIds {
     /// Bioseq for it, which NCBI's scope finds for the id. Fits in the trailing padding, as
     /// `written_ids`.
     pub hist: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
+    /// Whether the tabular formats show a local id of these as the first word of the record's
+    /// title (`s_ReplaceLocalId` without `parse_local`): a subject Bioseq of a search strategy in
+    /// a run without `-parse_deflines` (`ReaderConfig::with_strategy_subjects`). Every other
+    /// format shows the id. Fits in the trailing padding, as `written_ids`.
+    pub titled: bool,
 }
 
 impl BelievedIds {
@@ -135,6 +141,7 @@ impl BelievedIds {
             named_molecule: None,
             written_ids: false,
             hist: false,
+            titled: false,
         }
     }
 

@@ -220,7 +220,7 @@ fn search_records(
     // The environment of a search of subject records, after the subjects' warnings
     // (`native::run_inner`).
     app::check_search_environment(args.app().name(), true)?;
-    let records_parsed = if args.parse_deflines {
+    let records_parsed = if args.subject_ids_read() {
         // The archive's listing of the records, made once before the search
         // (`db_subject::archive_listed`).
         let listing = crate::report::db_subject::ArchiveListing::of_run(

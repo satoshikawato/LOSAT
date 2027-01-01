@@ -727,7 +727,11 @@ impl<R: Read> FastaReader<R> {
                 text: text.to_vec(),
             });
         }
-        self.believed_molecule = named_molecule(&parsed.ids);
+        self.believed_molecule = if self.config.strategy_subjects {
+            None
+        } else {
+            named_molecule(&parsed.ids)
+        };
         // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-641
         // The ids of a first word with a range give way to a generated id and the Seq-hist
         // alignment to them, which the Bioseq writer gives from the kept defline
@@ -771,6 +775,7 @@ impl<R: Read> FastaReader<R> {
             BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
         believed.written_ids = written_ids && !believed.subject_local();
         believed.hist = hist;
+        believed.titled = self.config.titled_ids;
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
         Ok(())

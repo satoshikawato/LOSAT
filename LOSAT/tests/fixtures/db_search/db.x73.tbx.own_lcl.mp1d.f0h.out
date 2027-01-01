@@ -27,11 +27,11 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-kco1 q own_lcl pos1                                                   <a href=#kco1>320</a>     2e-91  1
+kco1 kc12c own_lcl subject                                            <a href=#kco1>320</a>     2e-91  1
 
 
->kco1<a name=kco1></a> q own_lcl pos1
-Length=480
+>kco1<a name=kco1></a> kc12c own_lcl subject
+Length=360
 
  Score = 320 bits (694),  Expect = 2e-91
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)

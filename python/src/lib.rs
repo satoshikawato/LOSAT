@@ -4,6 +4,7 @@
 //! BLAST-defined value and writes no report (`PD-LOSAT-PYTHON-BINDING-BOUNDARY`); what NCBI does
 //! not have, Arrow and pickle, stays here and out of `LOSAT/`.
 
+mod columns;
 mod records;
 mod resolve;
 mod search;
@@ -61,6 +62,17 @@ pub(crate) struct Written {
     pub(crate) reports: Vec<(String, Vec<u8>)>,
     pub(crate) query_messages: Vec<api::QueryMessage>,
     pub(crate) bytes_written: Option<u64>,
+}
+
+impl Written {
+    /// What a call has written before its search: an empty report per requested format.
+    pub(crate) fn nothing(formats: Vec<String>) -> Self {
+        let reports = formats.into_iter().map(|outfmt| (outfmt, Vec::new()));
+        Written {
+            reports: reports.collect(),
+            ..Written::default()
+        }
+    }
 }
 
 /// An API error and what its call wrote before it (`Written`, boxed: a `Result` of a call that
@@ -228,6 +240,7 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("InputError", py.get_type::<InputError>())?;
     module.add("SearchError", py.get_type::<SearchError>())?;
     module.add("ENGINE_VERSION", api::VERSION)?;
+    module.add_class::<columns::TableColumns>()?;
     module.add_class::<table::Hsp>()?;
     module.add_class::<table::HspTable>()?;
     module.add_class::<table_row::TableRow>()?;

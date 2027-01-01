@@ -1,0 +1,59 @@
+
+                                          Tax BLAST report                                          
+
+Query= b1_C
+
+Length=600
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                              Last entry sp. (last common) [lastblast]                              
+ XC_000001 seq C                                                                       517   4e-151  
+ XA_000001 seq C second line                                                           517   4e-151  
+
+                                          Tax BLAST report                                          
+
+Query= b2_D
+
+Length=600
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                          Tax BLAST report                                          
+
+Query= b3_A
+
+Length=600
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ XA_000001 seq A                                                                       533   6e-156  
+
+                                          Tax BLAST report                                          
+
+Query= b4_B2
+
+Length=600
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ XI_000001 seq B2                                                                      526   1e-153  
+ XA_000001 seq B2 second line                                                          526   1e-153  
+
+                                          Tax BLAST report                                          
+
+Query= b5_A
+
+Length=600
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ XA_000001 seq A                                                                       533   6e-156  

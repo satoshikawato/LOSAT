@@ -6,8 +6,8 @@
 //! test opens a file (`lib_child_support`): the table of open files does not grow once the call's
 //! threads exist, where Linux makes them wait about 100 ms for its growth (the kernel's
 //! `expand_fdtable`); in a process with a thread of its own, the table grows only where the files
-//! that the search opens whatever its hits reach past it. The library API has no RPS programs:
-//! their test runs rpsblast's own `run` in such a process.
+//! that the search opens whatever its hits reach past it. The room of an RPS search is tested
+//! with rpsblast's own `run` in such a process, not with a library call.
 
 use std::fs::File;
 use std::path::Path;

@@ -1030,34 +1030,37 @@ class NotRunTests(unittest.TestCase):
 
     def test_a_cwd_row_is_not_run_and_counted(self):
         self.assertEqual(diff.not_run(self.ROW), diff.NOT_RUN_PROCESS)
-        rps = {**self.ROW, "row_id": "db.x76.rpstbn.f0", "program": "rpstblastn", "extra_args": ""}
+        rps = {**self.ROW, "row_id": "db.x76.delta.f0", "program": "deltablast", "extra_args": ""}
         with mock.patch.object(diff.fixtures, "read_manifest", return_value=({}, [self.ROW, rps])):
             cases, skipped = diff.manifest_cases({}, set(diff.PROGRAMS))
         self.assertEqual(cases, [])
         self.assertEqual(skipped, {f"blastp ({diff.NOT_RUN_PROCESS})": 1,
-                                   f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
+                                   f"deltablast ({diff.NOT_RUN_PROGRAM})": 1})
         self.assertIn(f"blastp ({diff.NOT_RUN_PROCESS}): 1", diff.summary([], skipped, 0))
 
     def test_a_program_that_the_mode_leaves_out_is_counted(self):
-        # LOSAT Web's modes search with every program of the library but rpsblast: its rows are counted. A program that
-        # `--programs` leaves out is not.
+        # LOSAT Web's modes search with every program of the library but rpsblast and rpstblastn:
+        # their rows are counted. A program that `--programs` leaves out is not.
         rows = [{**self.ROW, "row_id": f"db.x76.{program}.f0", "program": program, "extra_args": "", "covers": ""}
-                for program in ("rpsblast", "rpstblastn", "blastp", "blastx")]
+                for program in ("rpsblast", "rpstblastn", "deltablast", "blastp", "blastx")]
         with mock.patch.object(diff.fixtures, "read_manifest", return_value=({}, rows)):
             cases, skipped = diff.manifest_cases({}, {"blastp"}, known=diff.WEB_PROGRAMS)
             _, library = diff.manifest_cases({}, {"blastp"})
         self.assertEqual([case.program for case in cases], ["blastp"])
+        refused = {f"deltablast ({diff.NOT_RUN_PROGRAM})": 1}
         self.assertEqual(skipped, {"rpsblast (LOSAT Web does not search with the program)": 1,
-                                   f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
-        self.assertEqual(library, {f"rpstblastn ({diff.NOT_RUN_PROGRAM})": 1})
+                                   "rpstblastn (LOSAT Web does not search with the program)": 1, **refused})
+        self.assertEqual(library, refused)
         self.assertIn("rpsblast (LOSAT Web does not search with the program): 1", diff.summary([], skipped, 0))
 
-    def test_the_rpsblast_cells_mix_the_two_identity_counts(self):
-        cases, skipped = diff.manifest_cases({}, {"rpsblast"}, None)
-        self.assertTrue(cases)
-        self.assertNotIn(f"rpsblast ({diff.NOT_RUN_PROGRAM})", skipped)
-        for case in cases:
-            self.assertEqual([one for one in diff.RPS_COUNT_LISTS if one not in case.lists], [], case.stem)
+    def test_the_rps_cells_mix_the_two_identity_counts(self):
+        for program in ("rpsblast", "rpstblastn"):
+            cases, skipped = diff.manifest_cases({}, {program}, None)
+            self.assertTrue(cases)
+            self.assertNotIn(f"{program} ({diff.NOT_RUN_PROGRAM})", skipped)
+            for case in cases:
+                missing = [one for one in diff.RPS_COUNT_LISTS if one not in case.lists]
+                self.assertEqual(missing, [], case.stem)
 
     def test_the_split_record_cells_run_the_record_set_lists(self):
         # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells run the lists whose throw answers give two record sets,

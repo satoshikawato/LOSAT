@@ -14422,3 +14422,42 @@ fn a_hits_lists_take_the_place_of_the_positive_list() {
         crate::report::tax_report::TaxDefline::list_throws()
     );
 }
+
+/// Two `-subject` records of a program that shows every hit as its own sequence are never one hit,
+/// though their ids match (`own_records`); NCBI's join of the same records stays without the mark.
+#[test]
+fn own_records_of_matching_ids_are_two_hits() {
+    let id = |text: &str| {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap()
+    };
+    let (one, two) = (
+        believed(vec![id("pdb|1ABC|A")]),
+        believed(vec![id("pdb|1ABC|")]),
+    );
+    let parsed = || {
+        parsed_records(
+            [(Some(&one), &b"one"[..]), (Some(&two), &b"two"[..])].into_iter(),
+            false,
+        )
+    };
+    let of = |records: &[Option<std::sync::Arc<ParsedSubject>>]| {
+        let (a, b) = (
+            records[0].as_deref().unwrap(),
+            records[1].as_deref().unwrap(),
+        );
+        [
+            joins_in_hit(a, b),
+            rejoins_in_hit(a, b),
+            joined_in_tax_report(a, b),
+        ]
+    };
+    assert_eq!(of(&parsed()), [true; 3]);
+    let own = own_records(parsed());
+    assert_eq!(of(&own), [false; 3]);
+    assert!(joins_in_hit(
+        own[0].as_deref().unwrap(),
+        own[0].as_deref().unwrap()
+    ));
+}

@@ -20,7 +20,7 @@
 //! one-thread order's offset of the subject, because the run holds consecutive subjects and
 //! `blastp_subject_diag_offsets` is the same recurrence (a subject without letters is not searched
 //! and moves neither). Every other per-subject reset of `prepare_independent_subject`
-//! (`BlastpSubjectScratch::reset_subject_state`: the initial HSPs, the chaining nodes, the
+//! (`BlastpSubjectScratch::reset_subject_state`: the initial HSPs, the chaining scores, the
 //! preliminary HSP lists, the restricted-alignment arrays, the interval tree) still runs before
 //! each subject. The results do not need it (`process_subject` takes, clears or resets each of
 //! these fields itself, which the database path relies on for the later subjects of a block); it

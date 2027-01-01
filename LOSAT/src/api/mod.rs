@@ -145,14 +145,14 @@
 //!   `ARCHIVE_FORMAT`, ...) as the command line does, of a database or of records.
 //! - The start's messages about the registry files go where the command line writes them (the
 //!   call's diagnostics stand for its standard error), `-logfile`'s file gets what the command line
-//!   writes there (with tblastx and rpsblast, the messages and the errors of its run too, which are
-//!   then not in the call's diagnostics), and a start that ends the command line's program is an
-//!   [`Error::Search`] with its text. The registry and environment settings that the command line
-//!   refuses after its start (an entry or a variable that LOSAT does not take) are the call's
-//!   [`Error::Search`] then, with the command line's text after `Error: `, whatever the call's
-//!   inputs. With `-dryrun` ([`Search::dry_run`]) a call ends after the start, the settings and the
-//!   parse of the argv with the call's kind of subject (`-subject_loc` with a database fails as
-//!   without `-dryrun`): no record or `-outfmt` value is read, no report is written
+//!   writes there (with tblastx, rpsblast and rpstblastn, the messages and the errors of its run
+//!   too, which are then not in the call's diagnostics), and a start that ends the command line's
+//!   program is an [`Error::Search`] with its text. The registry and environment settings that the
+//!   command line refuses after its start (an entry or a variable that LOSAT does not take) are the
+//!   call's [`Error::Search`] then, with the command line's text after `Error: `, whatever the
+//!   call's inputs. With `-dryrun` ([`Search::dry_run`]) a call ends after the start, the settings
+//!   and the parse of the argv with the call's kind of subject (`-subject_loc` with a database
+//!   fails as without `-dryrun`): no record or `-outfmt` value is read, no report is written
 //!   ([`resolve_database`], which searches nothing, finds the database all the same). The versions
 //!   and `-xmlhelp`, whose texts only the command line writes, are refused ([`validate`]); the
 //!   tools print the versions. [`validate`] parses the argv without the start, which runs with each
@@ -182,7 +182,7 @@
 //!   and searched for every format, except that a format whose report makes a title for a record
 //!   without one (outfmt 0 to 5, 13 to 16 and 18, and psiblast's archive with `-phi_pattern`)
 //!   refuses such a pair with an untitled record, and an untitled query whose id matches a record
-//!   of a pair.
+//!   of a pair; [`Program::Tblastx`] refuses neither, as it shows every record as itself.
 //! - Outfmt 13 and 14 write side files next to their report, so they come through
 //!   [`run_to_file`] only; a report in memory has no place for them (the in-memory search under
 //!   the API, `local_blast`, takes a receiver of them, `OutputSink::Files`, which LOSAT Web gives).
@@ -198,7 +198,8 @@
 //!   after a tabular or pairwise format shares that format's search, except with outfmt 18 in the
 //!   call, a PHI-BLAST pattern, one round of FASTA queries with `-save_pssm_after_last_round`, or a
 //!   PSSM or alignment query against subject records).
-//! - [`Program::Rpsblast`] searches a database of profiles, so its subject is a database only
+//! - [`Program::Rpsblast`] and [`Program::Rpstblastn`] search a database of profiles, so their
+//!   subject is a database only
 //!   ([`Inputs::database`]): subject records fail with the parser's message, as `-subject` does on
 //!   the command line.
 //! - A PSSM query of psiblast and tblastn (the command line's `-in_pssm`) is an input:

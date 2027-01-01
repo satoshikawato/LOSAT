@@ -151,6 +151,17 @@ impl BatchResults {
             self.cut_lists(query, cut)
         }
     }
+
+    /// The lists of the query `query` that the report of `options` shows (`read_lists`): those of
+    /// the hits of outfmt 0 and of the library's hit list, whose `options` are the search's first
+    /// format's (`report::pairwise_hits`).
+    pub(crate) fn hit_lists(
+        &self,
+        query: usize,
+        options: &super::args::ResolvedOptions,
+    ) -> &[HspList] {
+        self.read_lists(query, options.shown_lists(), options.takes_every_list())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1539-1554

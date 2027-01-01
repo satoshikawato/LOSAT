@@ -526,18 +526,15 @@ fn a_call_after_a_stopped_one_is_as_alone() {
 
 // The profiles' parts that a stopped call has checked stay checked, and it marks no other one
 // (`rps_search::volumes`).
-/// `a_call_after_a_stopped_one_is_as_alone` of rpsblast, over the three volumes of a database of
-/// profiles.
-#[test]
-fn a_call_of_rpsblast_after_a_stopped_one_is_as_alone() {
-    let test = "a_call_of_rpsblast_after_a_stopped_one_is_as_alone";
+/// `a_call_after_a_stopped_one_is_as_alone` of `program`, which searches profiles, with the queries
+/// `query` over the three volumes of a database.
+fn a_call_over_profiles_after_a_stopped_one(program: Program, query: &str, test: &'static str) {
     if !in_child(module_path!(), test, &[]) {
         return;
     }
-    let program = Program::Rpsblast;
     let volumes = profile_files_tests::profile_database("rps_mini3v");
     let database = volumes.join("rps_mini3v");
-    let query = records(program, "fasta/rps/mask.faa");
+    let query = records(program, query);
     watched(test, || {
         for threads in ["1", "3"] {
             let argv = ["-num_threads", threads, "-evalue", "1000"];
@@ -545,6 +542,18 @@ fn a_call_of_rpsblast_after_a_stopped_one_is_as_alone() {
             stop_first_calls(program, &search, text(&database), &query);
         }
     });
+}
+
+#[test]
+fn a_call_of_rpsblast_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_of_rpsblast_after_a_stopped_one_is_as_alone";
+    a_call_over_profiles_after_a_stopped_one(Program::Rpsblast, "fasta/rps/mask.faa", test);
+}
+
+#[test]
+fn a_call_of_rpstblastn_after_a_stopped_one_is_as_alone() {
+    let test = "a_call_of_rpstblastn_after_a_stopped_one_is_as_alone";
+    a_call_over_profiles_after_a_stopped_one(Program::Rpstblastn, "fasta/rps/ps15n.fna", test);
 }
 
 /// The stops of `a_call_after_a_stopped_one_is_as_alone` for `search` of `program`: `query`

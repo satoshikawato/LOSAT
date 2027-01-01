@@ -20,8 +20,9 @@
 
 use std::path::Path;
 
-use crate::support::temp::empty_home;
-use crate::support::{argument, losat, test_file, unique_dir, LosatCommand, Run, TempPath};
+use crate::support::{
+    argument, losat_with_home, test_file, unique_dir, LosatCommand, Run, TempPath,
+};
 
 /// The source root of NCBI BLAST+ 2.17.0's release build, in the place of a throw (as in
 /// `tests/makeblastdb_ncbi_exceptions.rs`).
@@ -161,10 +162,8 @@ impl Program {
 
 /// LOSAT in `dir` with an empty home.
 fn run(dir: &Path, args: &[String]) -> Run {
-    let home = unique_dir("losat_formatter_reopening_home");
-    let mut command = losat();
-    empty_home(&mut command, &home);
-    command.current_dir(dir).args(args).run()
+    let (mut command, _home) = losat_with_home("losat_formatter_reopening_home", dir, args);
+    command.run()
 }
 
 /// Exit status 255, nothing on standard output, and a standard error of `before`, then NCBI's

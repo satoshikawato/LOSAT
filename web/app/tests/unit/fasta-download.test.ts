@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { compile, createRenderer, defineComponent, nextTick, ref, shallowRef, ssrContextKey, type Component } from 'vue';
 import { compileScript, parse } from 'vue/compiler-sfc';
 import type { ResultsBrowser, ResultsState } from '../../src/application/results';
-import type { ExtractOptions } from '../../src/application/sequence-files';
+import type { DescribeOptions, ExtractOptions } from '../../src/application/sequence-files';
 import { told } from '../../src/ui/announcer';
 import FastaDownload from '../../src/ui/FastaDownload.vue';
 import type { FastaFiles, FlankTexts } from '../../src/ui/fasta-files';
@@ -140,15 +140,18 @@ describe('FastaDownload in the band of the shown subject', () => {
 /** Two places with a "Download" (the Descriptions and the Alignments), their boxes of the lengths, and the files asked. */
 function twoPlaces(unit: 'nt' | 'aa' = 'nt') {
   const asked: { readonly place: string; readonly options: ExtractOptions }[] = [];
+  const described: { readonly place: string; readonly options: DescribeOptions }[] = [];
   const files = {
     state: shallowRef({}),
     flanks: shallowRef<FlankTexts>({ left: '100', right: '100' }),
     extract: (place: string, options: ExtractOptions) => void asked.push({ place, options }),
+    describe: (place: string, options: DescribeOptions) => void described.push({ place, options }),
   } as unknown as FastaFiles;
   // The subjects' HSPs, and what a file takes of each.
   const results = {
     hspIdsOfSubjects: (sIdxs: readonly number[], occurrence?: number) => sIdxs.map((sIdx) => `HSP of ${sIdx} in ${occurrence ?? 'all'}`),
     hitSources: (ids: readonly string[]) => ids.map((id) => `source: ${id}`),
+    descriptions: (sIdxs: readonly number[], occurrence?: number) => `rows of ${sIdxs.join(' ')} in ${occurrence ?? 'all'}`,
   } as unknown as ResultsBrowser;
   const snapshot = { number: 3, program: 'tblastn', queuedAt: Date.UTC(2026, 11, 30, 1, 2, 3) };
   const state = { loaded: { run: { snapshot }, units: { query: 'aa', subject: unit } } } as unknown as ResultsState;
@@ -156,7 +159,7 @@ function twoPlaces(unit: 'nt' | 'aa' = 'nt') {
     components: { FastaDownload: Download },
     setup: () => ({ files, results, state }),
     render: compile(`<div>
-      <FastaDownload :results="results" :state="state" :files="files" place="table" :s-idxs="[4, 1]" :occurrence="2" testid="table" />
+      <FastaDownload :results="results" :state="state" :files="files" place="table" :s-idxs="[4, 1]" :occurrence="2" descriptions testid="table" />
       <FastaDownload :results="results" :state="state" :files="files" place="subject" :s-idxs="[1]" testid="subject" />
     </div>`),
   });
@@ -189,9 +192,32 @@ function twoPlaces(unit: 'nt' | 'aa' = 'nt') {
   };
   const isOpen = (testid: string) => find(root, `${testid}-menu`) !== undefined;
   const lengths = (testid: string) => ['left', 'right'].map((side) => part(`${testid}-flank-${side}`).props.value);
-  return { files, asked, part, press, type, submit, isOpen, lengths, has: (testid: string) => find(root, testid) !== undefined, stop: () => app.unmount() };
+  return { files, asked, described, part, press, type, submit, isOpen, lengths, has: (testid: string) => find(root, testid) !== undefined, stop: () => app.unmount() };
 }
 const PREFIX = 'losat-run3-tblastn-20261230T010203Z';
+
+describe("the Descriptions' own table", () => {
+  it('is the last item of the list above the Descriptions alone, asked with the marked subjects in their order and the pattern occurrence', async () => {
+    const page = twoPlaces();
+    await page.press('table');
+    await page.press('subject');
+    const items = (testid: string) => {
+      const found: string[] = [];
+      const walk = (at: Node): void => {
+        if (at.tag === 'button') found.push(at.text ?? '');
+        at.children.forEach(walk);
+      };
+      walk(page.part(`${testid}-menu`));
+      return found;
+    };
+    const fasta = ['FASTA (complete sequence)', 'FASTA (aligned sequences)', 'FASTA (aligned and flanking sequences)'];
+    expect([items('table'), items('subject')]).toEqual([[...fasta, 'Descriptions Table (CSV)'], fasta]);
+    await page.press('table-descriptions');
+    expect(page.described).toEqual([{ place: 'table', options: { source: 'rows of 4 1 in 2', fileName: `${PREFIX}.descriptions.csv` } }]);
+    expect([page.asked, page.isOpen('table'), focused]).toEqual([[], false, 'table']);
+    page.stop();
+  });
+});
 
 describe('the file with flanks', () => {
   it('is asked with the lengths in its boxes, every HSP of the subjects and a file name of its own, by its button and by Enter in a box', async () => {

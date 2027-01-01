@@ -74,7 +74,7 @@ pub(crate) struct DeltaRun {
 pub(crate) struct DomainRun {
     /// The settings of the run's application start, which a search of records has from here; `None`
     /// on the command line, which gives its own (`give_delta_settings`).
-    settings: Option<ApplicationSettings>,
+    settings: Option<Arc<ApplicationSettings>>,
     held: Arc<Mutex<HeldDomain>>,
     /// `-show_domain_hits`: the lines of the domain database of deltablast's scope that its open
     /// did not write ([`ScopeLines`]), once a run: a later query batch takes those that the batches
@@ -90,6 +90,9 @@ struct HeldDomain {
     /// The batches before one can open none, and a session's call before is another run
     /// ([`DomainRun::begin_run`]).
     opened_in_run: bool,
+    /// What the run has shown so far for the ids that its scope asked for ([`DomainSide::answers`]),
+    /// for its next query batch, whose asks join those of the batches before; no other search's.
+    answers: database::LoaderAnswers,
 }
 
 /// Its name only: it is the run's state, not an option of it (`cli::reader::options_tests`).
@@ -103,14 +106,14 @@ impl DomainRun {
     /// This state for a search of a run whose application start has the settings `settings`.
     pub(crate) fn with_settings(&self, settings: &ApplicationSettings) -> Self {
         Self {
-            settings: Some(settings.clone()),
+            settings: Some(Arc::new(settings.clone())),
             ..self.clone()
         }
     }
 
     /// The settings of the run's start ([`DomainRun::with_settings`]).
     pub(super) fn settings(&self) -> Option<&ApplicationSettings> {
-        self.settings.as_ref()
+        self.settings.as_deref()
     }
 
     /// A new run on the held database: a session's call after another
@@ -280,13 +283,18 @@ impl Drop for DeltaRun {
         if let Ok(DomainSide {
             mut database,
             shares_db,
+            answers,
             ..
         }) = side
         {
             if shares_db {
                 database.end_sharing();
             }
-            self.options.domain_run.held().database.give_back(database);
+            let mut held = self.options.domain_run.held();
+            held.database.give_back(database);
+            held.answers = answers
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 }
@@ -767,6 +775,8 @@ impl DeltaRun {
                     .load(std::sync::atomic::Ordering::Relaxed),
         );
         held.opened_in_run = true;
+        // The batches before asked NCBI's loaders, which keep what they found through the run.
+        let answers = Some(std::mem::take(&mut held.answers)).filter(|_| goes_on);
         drop(held);
         // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
         // NCBI's warning of a UTF8String header comes once per process, of `-db`'s reads or of
@@ -795,7 +805,7 @@ impl DeltaRun {
             database,
             shares_db: main_database.is_some(),
             files: Mutex::new(None),
-            answers: Mutex::default(),
+            answers: Mutex::new(answers.unwrap_or_default()),
             room: std::sync::Once::new(),
         })
     }

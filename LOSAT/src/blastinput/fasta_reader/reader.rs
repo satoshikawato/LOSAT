@@ -214,26 +214,6 @@ const NUCLEOTIDE_MASKED: [u8; 256] = kind_table(&NUCLEOTIDE_CHAR_TYPES, CharType
 const PROTEIN_RESIDUES: [u8; 256] = kind_table(&PROTEIN_CHAR_TYPES, CharType::Residue);
 const PROTEIN_MASKED: [u8; 256] = kind_table(&PROTEIN_CHAR_TYPES, CharType::MaskedResidue);
 
-/// 1 for the letters of a Bioseq that a `-subject` reader reads from a data line as NCBI's search
-/// reads them from the Bioseq: the residues, and a nucleotide's in lower case too (NCBI refuses a
-/// protein's: `Invalid residues found at positions ...`).
-pub(crate) const fn subject_letters(protein: bool) -> &'static [u8; 256] {
-    const NUCLEOTIDE: [u8; 256] = {
-        let mut table = NUCLEOTIDE_RESIDUES;
-        let mut index = 0;
-        while index < 256 {
-            table[index] |= NUCLEOTIDE_MASKED[index];
-            index += 1;
-        }
-        table
-    };
-    if protein {
-        &PROTEIN_RESIDUES
-    } else {
-        &NUCLEOTIDE
-    }
-}
-
 /// The title of a defline read without `-parse_deflines` (`ParseDefLine` with `fNoParseID`): from
 /// the first byte after the `>` that is not a space up to the first control byte, which the record's
 /// title is once `parse_title` trims it; `None` for a defline without such a byte. Inline where it

@@ -23,7 +23,6 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::{Seek, Write};
 
-use crate::blastinput::fasta_reader::reader::subject_letters;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
 use crate::report::serial::asn_types::view::V;
@@ -162,8 +161,9 @@ const WIDTH: u32 = 70;
 /// `>` and its title as `CFastaOstream` writes it; with `parse_deflines`, `lcl|Subject_<i + 1>`
 /// before that text (the reader parses the id). The archive of the run writes the Bioseqs
 /// themselves, as the strategy holds them (`archive::ArchiveRequest::subjects`), not the records
-/// read from this text. NCBI searches the Bioseqs' own letters: one that the reader would leave out
-/// or change is refused (`subject_letters`). Other ids are not modelled. The text goes into `text`.
+/// read from this text. NCBI searches the Bioseqs' own letters: one that the reader of this text
+/// would leave out or read as another is refused ([`SUBJECT_LETTERS`]), after NCBI's own error for
+/// a protein's (`invalid_residues`). Other ids are not modelled. The text goes into `text`.
 pub fn render_subjects(
     bioseqs: &[V<'_>],
     parse_deflines: bool,
@@ -218,7 +218,15 @@ pub fn render_subjects(
         }
         // The letters' errors come before the refusal of the id, as when the id was read from
         // the whole record.
-        sequence.write(&mut text, Some(subject_letters(sequence.protein)))?;
+        if sequence.protein {
+            let pieces = sequence_map(sequence.inst, sequence.length)?;
+            letters_in(&pieces, sequence.length, NCBIEAA, &mut Checks)?;
+            invalid_residues(&pieces, sequence.length)?;
+        }
+        sequence.write(
+            &mut text,
+            Some(&SUBJECT_LETTERS[usize::from(sequence.protein)]),
+        )?;
         if written.is_none() {
             return Err(RenderError::Unsupported(
                 "a subject Bioseq whose id is not the local id that NCBI's reader gives the subject in its place".into(),
@@ -918,9 +926,13 @@ struct Sequence<'a> {
 }
 
 impl Sequence<'_> {
-    /// The letters in lines of [`WIDTH`] into `text`, a block at a time; a letter that is 0 in
+    /// The letters in lines of [`WIDTH`] into `text`, a block at a time; a letter that is not in
     /// `read` is refused.
-    fn write(&self, text: &mut Text, read: Option<&'static [u8; 256]>) -> Result<(), RenderError> {
+    fn write(
+        &self,
+        text: &mut Text,
+        read: Option<&'static [bool; 256]>,
+    ) -> Result<(), RenderError> {
         let mut lines = Lines {
             text,
             lines: FastaLines::new(WIDTH),
@@ -936,13 +948,33 @@ impl Sequence<'_> {
 struct Lines<'t> {
     text: &'t mut Text,
     lines: FastaLines,
-    /// 1 for the letters that the reader of the text reads as they are, where a run searches what
-    /// that reader reads (`render_subjects`).
-    read: Option<&'static [u8; 256]>,
+    /// The letters that may be written, where a run searches what it reads from the text
+    /// (`render_subjects`).
+    read: Option<&'static [bool; 256]>,
+}
+
+/// The letters of a nucleotide and of a protein Bioseq that the FASTA reader of a subject reads as
+/// NCBI's search reads them from the Bioseq (measured for every printable letter in IUPACna,
+/// IUPACaa and ncbieaa against NCBI BLAST+ 2.17.0, 2027-01-01). Not among them: a nucleotide's `U`
+/// and lower case, which NCBI searches as `N`, and a protein's `-`, which the reader leaves out.
+static SUBJECT_LETTERS: [[bool; 256]; 2] = [
+    letter_table(b"ABCDGHKMNRSTVWY"),
+    letter_table(b"*ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+];
+
+/// Whether each byte is one of `letters`.
+const fn letter_table(letters: &[u8]) -> [bool; 256] {
+    let mut table = [false; 256];
+    let mut index = 0;
+    while index < letters.len() {
+        table[letters[index] as usize] = true;
+        index += 1;
+    }
+    table
 }
 
 /// Where the letters of a Bioseq go (`append_letters`): a FASTA text in lines (`Lines`), or
-/// nowhere (`Checks`, `check_setup_letters`).
+/// nowhere (`Checks`).
 trait LetterSink {
     /// Room for `letters` more letters (`append_letters`, once the sequence map is read).
     fn reserve(&mut self, letters: usize);
@@ -954,7 +986,8 @@ trait LetterSink {
     }
 }
 
-/// The sink of a read that checks the letters without making them (`check_setup_letters`).
+/// The sink of a read that checks the letters without making them (`check_setup_letters`,
+/// `render_subjects`).
 struct Checks;
 
 impl LetterSink for Checks {
@@ -976,12 +1009,13 @@ impl LetterSink for Lines<'_> {
     }
 
     fn write(&mut self, letters: &[u8]) -> Result<(), RenderError> {
-        let changed = |&&letter: &&u8| self.read.is_some_and(|read| read[usize::from(letter)] == 0);
-        if let Some(&letter) = letters.iter().find(changed) {
-            return Err(RenderError::Unsupported(format!(
-                "a subject with the letter `{}`",
-                char::from(letter).escape_default()
-            )));
+        if let Some(read) = self.read {
+            if let Some(&letter) = letters.iter().find(|&&letter| !read[usize::from(letter)]) {
+                return Err(RenderError::Unsupported(format!(
+                    "a subject with the letter `{}`",
+                    letter.escape_ascii()
+                )));
+            }
         }
         self.lines.write(letters, &mut self.text.bytes);
         self.text.spill()

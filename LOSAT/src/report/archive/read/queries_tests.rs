@@ -1387,12 +1387,8 @@ fn a_refusal_names_the_query_or_the_subject_it_refuses() {
     let id = "id { local str \"Subject_1\" }";
     let raw = "inst { repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }";
     for (bioseq, query, subject) in [
-        // Letters that the FASTA reader leaves out of a subject (NCBI searches the Bioseq's own).
-        (
-            format!("{id}, inst {{ repr raw, mol aa, length 4, seq-data iupacaa \"MK#L\" }}"),
-            None,
-            "a subject with the letter `#`",
-        ),
+        // Letters that the FASTA reader leaves out of a subject or reads as another (NCBI searches
+        // the Bioseq's own).
         (
             format!("{id}, inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"MK-L\" }}"),
             None,
@@ -1402,6 +1398,16 @@ fn a_refusal_names_the_query_or_the_subject_it_refuses() {
             format!("{id}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"AC*T\" }}"),
             None,
             "a subject with the letter `*`",
+        ),
+        (
+            format!("{id}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACgT\" }}"),
+            None,
+            "a subject with the letter `g`",
+        ),
+        (
+            format!("{id}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACGU\" }}"),
+            None,
+            "a subject with the letter `U`",
         ),
         (
             format!("{id}, descr {{ comment \"c\" }}, {raw}"),
@@ -1435,4 +1441,45 @@ fn a_refusal_names_the_query_or_the_subject_it_refuses() {
             "{bioseq}"
         );
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:870-916
+/// A letter of a subject that is no residue of NCBIstdaa ends the import with the error of NCBI's
+/// search; a `*` is one in ncbieaa and none in IUPACaa.
+#[test]
+fn a_strategys_subject_with_a_letter_that_is_no_residue_is_ncbis_error() {
+    let rendered = |length: usize, data: &str| {
+        let text = format!(
+            "Bioseq-set ::= {{ seq-set {{ seq {{ id {{ local str \"Subject_1\" }}, inst {{ repr \
+             raw, mol aa, length {length}, seq-data {data} }} }} }} }}"
+        );
+        let (value, _) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+        let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+        let entry = V::new(named::BIOSEQ_SET, &value)
+            .field(member::bioseq_set::SEQ_SET)
+            .item(0)
+            .expect("one entry");
+        render_subjects(&[entry.choice().1], false, Text::held()).map(|_| ())
+    };
+    for (data, position) in [
+        ("iupacaa \"MK#L\"", 2),
+        ("iupacaa \"MKL*\"", 3),
+        ("ncbieaa \"mKL*\"", 0),
+        ("ncbistdaa '0C0A1C0B'H", 2),
+    ] {
+        match rendered(4, data) {
+            Err(RenderError::Exception(exception)) => assert_eq!(
+                String::from_utf8_lossy(exception.get_msg()),
+                format!("Invalid residues found at positions {position}"),
+                "{data}"
+            ),
+            other => panic!("{data}: {other:?}"),
+        }
+    }
+    assert!(rendered(4, "ncbieaa \"MKL*\"").is_ok());
+    // Data that end before the length: the error of their read, as before.
+    assert!(matches!(
+        rendered(9, "ncbieaa \"MK#L\""),
+        Err(RenderError::Exception(exception)) if exception.get_msg().starts_with(b"reference out of range")
+    ));
 }

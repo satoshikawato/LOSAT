@@ -732,8 +732,7 @@ pub(crate) fn report_counts_of(
 /// The cuts by which the output formats `numbers` (the formats of one hit list size, in the order
 /// in which their search writes them) are searched with others (`BlastpApp::search_cuts`:
 /// psiblast's, deltablast's, rpsblast's and rpstblastn's lists; the other programs' are not cut),
-/// the archive's
-/// join decided by the options of `command` (`BlastpArgs::archive_joins`; options that do not
+/// the archive's join decided by the options of `command` (`BlastpArgs::archive_joins`; options that do not
 /// convert keep the archive's own search, which then fails as the formats' searches do) where it
 /// may join (`may_join`; else it keeps its own search, the cuts of `LOSAT_X_PSIARCH=0`).
 fn cuts_of(
@@ -2370,9 +2369,8 @@ pub(super) fn records(
 /// Each report is what the command line writes to `-out` for that `-outfmt` alone: the formats
 /// are grouped by hit list size and by the cut of the hit lists (`call_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's or deltablast's
-/// outfmt 5 or 11 with other formats, may search twice. deltablast's outfmt 11 is always a search of
-/// its own. The outfmt 11 and 18 of rpsblast and rpstblastn are a
-/// search of their own; of rpsblast's other formats, those that count the identities again (0 to 7
+/// outfmt 5 or 11 with other formats, may search twice. deltablast's outfmt 11 is always a search
+/// of its own. The outfmt 11 and 18 of rpsblast and rpstblastn are a search of their own; of rpsblast's other formats, those that count the identities again (0 to 7
 /// without a field list, 13 to 16) and those that do not (field lists, 8, 9, 10, 12, 20) are one
 /// search each. The HSP records, the statistics and the search messages are those of the first
 /// search (that of the first format above 4 where `-num_descriptions` or `-num_alignments` is

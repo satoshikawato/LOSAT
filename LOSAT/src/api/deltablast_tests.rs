@@ -134,6 +134,14 @@ fn each_report_of_a_call_is_its_formats_alone() {
             &format!("{options:?}"),
         );
     }
+    // The XML formats, which NCBI writes after it dropped the batch's queries from its scope.
+    let query = records(&["q_two.faa"]);
+    each_report_is_its_formats_alone(
+        &search(&["-show_domain_hits"]),
+        Inputs::database(&query, &database),
+        &[&["5", "13", "16", "0"]],
+        "two queries",
+    );
 }
 
 /// The PSSM files are of one search, whose streams a call of its own ends.

@@ -208,8 +208,9 @@ impl InputRecords {
 /// is that of a search made at that moment. A file rewritten while a call reads it is not seen
 /// before the next call (but a running call of rpsblast, rpstblastn or deltablast can read profile
 /// files that have changed). The opening opens `-db` alone: deltablast's domain database (`-rpsdb`)
-/// is opened by the first call, which fails where it is missing. A call that fails leaves the session usable; where the system refused to open or
-/// to read a file of the database, the next call opens the database again.
+/// is opened by the first call, which fails where it is missing. A call that fails leaves the
+/// session usable; where the system refused to open or to read a file of the database, the next
+/// call opens the database again.
 ///
 /// A relative name of the database stays the one of the opening's working directory. A relative
 /// directory in `BLASTDB` follows the working directory of the process, so after a change of

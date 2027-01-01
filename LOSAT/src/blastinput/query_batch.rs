@@ -3161,8 +3161,8 @@ impl QueryScopes {
     /// XML): each batch keeps the keys of its records' ids alone, the scope of one batch
     /// (`batch_keys_of`) that two readers ask: the maker of an outfmt 13 to 16 report that NCBI
     /// makes after it drops its queries (`report::blast_xml2::queries_dropped`: psiblast and
-    /// deltablast against a database; a psiblast library call, which writes outfmt 5 with them
-    /// from one search; review 31 of line RG item X7-2c, C2-1; `of_query_batch`), and the
+    /// deltablast against a database; a library call of theirs writes outfmt 5 with them from one
+    /// search; review 31 of line RG item X7-2c, C2-1; `of_query_batch`), and the
     /// description lines (outfmt 0 to 4) of a database search beside outfmt 5
     /// (`outfmts_describe_beside_xml`), which look a display id up in the reporting batch's scope
     /// alone (`common::database::DisplayIdScope`; review rv2011b M2 of line RG-KB). Other calls,

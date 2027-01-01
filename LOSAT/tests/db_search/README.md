@@ -3966,7 +3966,8 @@ and `-html`; the query-anchored outfmt 2 and 4 show a subject's masks too and ch
   `-parse_seqids` (both ids `gnl|BL_ORD_ID|0`: shown; control).
 - `lc_embgi`, `lc_same`: lower-case masks (`convert2blastmask -masking_algorithm repeat`, algorithm id 40, read with
   `-db_soft_mask 40`) on `emb|CAA12345.1|gi|5555|` (not shown) and `gb|AB123456.1|` (shown; control).
-- `lc_copy`: a copy of `lc_same`'s record (same id, title and letters; made in the same way) with the lower case at 31 to 70.
+- `lc_copy`: a copy of `lc_same`'s record (same id, title and letters; made in the same way, with the same mask options) with the
+  lower case at 31 to 70.
   Row `db.kb12e.blastn.xc.f2` searches both: each copy's row shows its own database's masks (exception #2700).
 - `q_qa`, `q_qb`, `q_qm`, `q_q2`, `q_qe` (`lcl|q1 query`): the subject's mask ends where the alignment starts (`qa`),
   lies inside it (`qb`), inside it on the minus strand (`qm`), two HSPs with a mask each (`q2`), the alignment ends

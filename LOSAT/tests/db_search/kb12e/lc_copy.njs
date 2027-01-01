@@ -6,9 +6,9 @@
   "description": "lc_copy",
   "number-of-letters": 830,
   "number-of-sequences": 1,
-  "last-updated": "2027-01-01T16:00:00",
+  "last-updated": "2027-01-02T00:33:00",
   "number-of-volumes": 1,
-  "bytes-total": 49754,
+  "bytes-total": 49770,
   "bytes-to-cache": 313,
   "files": [
     "lc_copy.naa",

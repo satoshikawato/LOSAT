@@ -7987,6 +7987,23 @@ Scheduling (each value computed by one thread with the original function; order 
   subject frame once with the batch's table: 0.99 (47.33 ->
   46.91 s). Joined the strict set on these timings (no case slower; Owner decision of 2026-10-17 that
   the branch-free scans of blastp / blastx / tblastx join the set once each shows no loss).
+- `LOSAT_X_TBXCELLMAP=1` TBLASTX (speed; in the strict set from the pull request that added it, 2027-01-01, on by
+  default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_map`): wherever a compacted group table is scanned
+  (the tables of short queries, those `LOSAT_X_TBXSCANBF` scans without a branch), at every word size and on every
+  target. Such a table keeps only its cells with entries, and the scan found a word's cell from three loads and a bit
+  count (the presence word, the rank of that word, the cell), then branched on whether the cell's hits are in the cell
+  or in the overflow array, a branch that is hard to predict. Now the table comes with a map from the word's index to
+  its cell's number plus 1, 0 for a word without a cell, in place of the rank: the indexes of a block of 256 words are
+  made first, in a loop the compiler makes vector code of; one map load a word is the candidate test and the cell; and
+  the first eight hits of a candidate are copied without a branch, from either place. Every read stays inside the
+  tables (a compacted backbone ends with one empty cell for it), and nothing is written past the three entries the
+  offset arrays had after their end. Every call returns NCBI's pairs and scan range (tests
+  `x_scan_map_equals_ncbi_scan_on_made_tables`, 2-, 3- and 4-letter words, and
+  `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, against `s_blast_aa_scan_subject`;
+  `tests/tblastx_cell_map.rs` for whole searches). The map takes 2 bytes a word of the backbone, 64 KiB a table at
+  `-word_size 3` (the rank 4 KiB), and 2 MiB at `-word_size 4`, or 4 MiB where a table keeps more cells than 16 bits
+  number (the rank 128 KiB); it lies in the regions of the batch's tables and goes with them. `LOSAT_X_STATS` prints
+  `[X_STATS] TBXCELLMAP tables= wide=` (the maps made, and those of 32-bit numbers).
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
   unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop

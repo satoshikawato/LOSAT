@@ -44,7 +44,7 @@ outcome.diagnostics                     # what the command line writes to its st
 
 ## Options
 
-`Search(program, **options)` takes dashless CLI keywords (`evalue=1e-5` for `-evalue 1e-5`, `ungapped=True` for `-ungapped`), typed per program in the package stubs. Unknown keywords or wrong Python types raise `TypeError`; NCBI's CLI argument reader checks the rest, raising `ArgumentError` with CLI stderr text (NCBI usage and error lines, or, for an NCBI option that LOSAT does not run, its refusal text).
+`Search(program, **options)` takes dashless CLI keywords (`evalue=1e-5` for `-evalue 1e-5`, `ungapped=True` for `-ungapped`), typed per program in the package stubs. `-logfile`, `-conffile`, and `-dryrun` have no keyword: give them to `Search.from_argv`. Unknown keywords or wrong Python types raise `TypeError`; NCBI's CLI argument reader checks the rest, raising `ArgumentError` with CLI stderr text (NCBI usage and error lines, or, for an NCBI option that LOSAT does not run, its refusal text).
 
 ```python
 desc = pylosat.describe("blastp")          # the options, from the engine's own table
@@ -78,7 +78,7 @@ human_outcome = human.run(query, pylosat.Database("core_nt"), outfmt="6")
 ```python
 proteins = pylosat.Sequences.from_fasta("proteins.faa")
 domains = pylosat.Search("rpsblast", evalue=0.01, num_threads=4)
-outcome = domains.run(proteins, pylosat.Database("Cdd"), outfmt="6")
+domain_outcome = domains.run(proteins, pylosat.Database("Cdd"), outfmt="6")
 ```
 
 ### Reading FASTA inputs once
@@ -121,7 +121,7 @@ Decoded CLI and ID strings (`outcome.diagnostics`, `FileOutcome.diagnostics`, `T
 | Columns | Meaning |
 |:---|:---|
 | `qaccver`, `saccver`, `pident`, `length`, `mismatch`, `gapopen`, `qstart`, `qend`, `sstart`, `send`, `evalue`, `bitscore` | `-outfmt 6` columns |
-| `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns (in `rpsblast` and `rpstblastn`, `positive` and `Hsp.num_positives` count identities, as in their tables) |
+| `score`, `nident`, `positive`, `gaps`, `qlen`, `slen`, `qframe`, `sframe`, `sstrand`, `qseq`, `sseq` | Additional `-outfmt` columns (in `rpsblast` and `rpstblastn`, `positive` and `Hsp.num_positives` count identities, as in their tables; in `blastn`, `blastx`, `tblastn`, `tblastx`, and `rpstblastn`, `qseq` and `sseq` have masked letters in lower case, as `-outfmt 0` shows them, where the report's columns are all upper case) |
 | `query_strand`, `sum_n`, `comp_adjust_method`, `index`, `q_idx`, `s_idx`, `rank`, `round`, `occurrence` | Query strand, sum-statistics linked HSP count, composition-based statistics method, 0-based hit-list/query/subject/per-query indices, `psiblast` round, 1-based PHI-BLAST pattern occurrence (null in other searches and rounds) |
 
 `outcome.hsps[i]` returns an `Hsp` with Rust field names (`bit_score`, `e_value`, `q_start`, ...), 1-based coordinates, and 0-based plus-strand slices (`hsp.query_range`, `hsp.subject_range`). `outcome.queries()` groups rows by query, and `QueryHits.subjects()` groups consecutive rows by subject and round (with `phi_pattern`, also by pattern occurrence). In `psiblast`, each query's rounds follow one another in the table, round `1` first, and `hsp.round` is the round that found the HSP (`1` in other programs); `outcome.rounds[q]` gives per-round stats and convergence (`Search has CONVERGED!`), and `outcome.queries()[q].rounds()` pairs each round's HSPs and stats.
@@ -205,12 +205,13 @@ print(database.molecule, database.volumes, database.files)
 
 `ResolvedDatabase` holds `search_path`, `name`, `molecule` (`"Nucleotide"` or `"Protein"`), `volumes`, `alias_files`, `files`, and `diagnostics` (`diagnostics_bytes`). `search_path` holds the directories in which the search looks, in the form of `losat blastdbcmd -show_blastdb_search_path` (a `[BLAST] BLASTDB` entry of `<program>.ini` or the `-conffile` file takes the place of the one in `.ncbirc`); `name` keeps its directories (unlike `blastdbcmd -metadata`'s `dbname`). `volumes` (paths without extension), `alias_files` (`.nal`/`.pal` paths), and `files` (sorted existing filenames without directories) are tuples of `str`; `molecule`, `files`, and the count of `volumes` match `blastdbcmd -metadata`. Path strings use `os.fsdecode`, so non-UTF-8 paths reopen where Python's filesystem encoding is UTF-8; paths from a relative `BLASTDB` directory remain relative. Warnings from startup and opening (such as `taxids` without `taxonomy4blast.sqlite3`) go to `diagnostics`.
 
-`resolve` opens the database as `search.run` does and closes it again. Failures match `search.run` (`SearchError` with `message_bytes` and `diagnostics_bytes`), and options invalid for database searches (such as `subject_loc`) raise `ArgumentError`. `psiblast` options `msa_master_idx` and `ignore_msa_master` do not block `resolve`. With `-dryrun` the database is resolved all the same. With `-logfile`, messages go to that file where the command line writes them there (those about the database only in `tblastx`); the others are in `diagnostics`. A `Session` has no `resolve`: it opens its database in `open_session`.
+`resolve` opens the database as `search.run` does and closes it again. Failures match `search.run` (`SearchError` with `message_bytes` and `diagnostics_bytes`), and options invalid for database searches (such as `subject_loc`) raise `ArgumentError`. `psiblast` options `msa_master_idx` and `ignore_msa_master` do not block `resolve`. With `-dryrun` the database is resolved all the same. With `-logfile`, messages go to that file where the command line writes them there (those about the database only in `tblastx`, `rpsblast` and `rpstblastn`); the others are in `diagnostics`. A `Session` has no `resolve`: it opens its database in `open_session`.
 
 What `resolve` does not check or report:
 
 - Only `-db` is resolved, not `-filtering_db`, `-use_index`, window masker files, or taxonomy name files.
 - Files that a search first opens to read a sequence, a header, or an ID (`.nsq`, `.nhr`, ID indexes, and their protein counterparts) are not checked: a missing file is absent from `files`, and a search that reads it fails. An index that a list of the search needs (`seqidlist`, `taxids`, ...) is read here too. Hit IDs are not looked up.
+- In `rpsblast` and `rpstblastn`, the profile files of the database (`.aux`, `.loo`, `.rps`, `.freq`) are neither checked nor in `files`, and the warning about missing `.freq` files comes only with a search. With composition-based statistics (its default), `rpsblast` says `Cannot retrieve path to RPS database` for a database that it does not find, where `resolve` says what is missing, and refuses a path with a space in double quotes, which `resolve` finds.
 - Errors from other options (`-matrix`, `-word_size`), format-specific database refusals (such as a database named `SRA` with `-outfmt 8`), and post-opening refusals (mask data or zero sequences) appear only when searching.
 - For an alias file that gives its counts (`NSEQ`, `LENGTH`) and names an ID or OID list (`OIDLIST`), messages and read errors for that list occur at the first sequence read unless the search supplies its own filter list (`-taxids`, `-seqidlist`, `-gilist`, ...).
 - Nothing stays open or locked, so later changes on disk are seen by the search. For title, date, or sequence count, run `blastdbcmd` with `-info` or `-metadata`.

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         BlastnOptions,
         BlastpOptions,
         BlastxOptions,
+        DeltablastOptions,
         PsiblastOptions,
         RpsblastOptions,
         RpstblastnOptions,
@@ -37,7 +38,8 @@ if TYPE_CHECKING:
     )
 
 PROGRAMS = (
-    "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "rpsblast", "rpstblastn",
+    "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "deltablast", "rpsblast",
+    "rpstblastn",
 )
 """The search programs, by their command-line names."""
 
@@ -298,8 +300,8 @@ def _stats(rows: Iterable[tuple[int, int, float, float, float] | None]) -> list[
 
 @dataclass(frozen=True)
 class QueryRounds:
-    """The rounds of one query: psiblast's rounds (`num_iterations` other than 1), one round for the
-    other searches."""
+    """The rounds of one query: the rounds of psiblast and deltablast (`num_iterations` other than 1),
+    one round for the other searches."""
 
     stats: list[QueryStats | None]
     """The statistics of each round, round 1 first: what fixed the E-values of the HSPs of that round
@@ -328,8 +330,8 @@ class QueryMessage:
     q_idx: int
     """0-based index of the query record in the inputs, as `Hsp.q_idx`."""
     round: int
-    """psiblast's round whose result has the message, as `Hsp.round`: a query has its messages again
-    in each round. 1 in a search without rounds."""
+    """The round of psiblast or deltablast whose result has the message, as `Hsp.round`: a query has
+    its messages again in each round. 1 in a search without rounds."""
     severity: Literal["Warning", "Error"]
     """`"Warning"` in every result of LOSAT, as NCBI ends the search at an error, or LOSAT refuses
     it."""
@@ -375,10 +377,10 @@ class SubjectHits:
     them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
     `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. The tables
-    of psiblast, rpsblast and rpstblastn have no such columns, and their reports sort nothing
-    (`sorthits` and `sorthsps` change no order): of two HSPs of one bit score the row shows the
-    first in the hit list's order, and a subject of each psiblast round has the values of that
-    round's HSPs.
+    of psiblast, deltablast, rpsblast and rpstblastn have no such columns, and their reports sort
+    nothing (`sorthits` and `sorthsps` change no order): of two HSPs of one bit score the row shows
+    the first in the hit list's order, and a subject of each round of psiblast or deltablast has the
+    values of that round's HSPs.
     `percent_identity` is of the Seq-align's identities, which in rpsblast and rpstblastn leave out
     the masked letters of the query that `Hsp.num_ident` counts. The PHI-BLAST round of a
     `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
@@ -410,8 +412,8 @@ class QueryHits:
 
     q_idx: int
     stats: QueryStats | None
-    """The query's statistics (with psiblast's rounds round 1's); in the view of one round, that
-    round's."""
+    """The query's statistics (with the rounds of psiblast or deltablast round 1's); in the view of
+    one round, that round's."""
     hsps: HspTable
     round: int | None = None
     """`None` for the HSPs of all the query's rounds, the round in the view of one round."""
@@ -422,8 +424,8 @@ class QueryHits:
         """Consecutive HSPs of this query grouped by subject and round (and pattern occurrence),
         in hit-list order.
 
-        In multi-round `psiblast`, a subject found again in a later round comes back as another
-        entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
+        With the rounds of `psiblast` or `deltablast`, a subject found again in a later round comes
+        back as another entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
         (`Hsp.occurrence`), so a subject found for several occurrences comes back as one entry
         for each.
         """
@@ -435,8 +437,8 @@ class QueryHits:
     def subject(self, s_idx: int) -> SubjectHits | None:
         """The first entry from `subjects()` for subject `s_idx`, or `None` if it has no HSPs.
 
-        In multi-round `psiblast`, its round is the first round in this view with hits for
-        `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
+        With the rounds of `psiblast` or `deltablast`, its round is the first round in this view
+        with hits for `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
         is 1, this one holds the HSPs of the first pattern occurrence that found it.
         """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
@@ -487,8 +489,8 @@ class Outcome:
     hsps: HspTable
     """The final hit list, one row per HSP; its columns are those of `columns=`."""
     query_stats: list[QueryStats | None] = field(repr=False)
-    """By query record; `None` for a query that has no statistics. With psiblast's rounds, round
-    1's (`rounds`)."""
+    """By query record; `None` for a query that has no statistics. With the rounds of psiblast or
+    deltablast, round 1's (`rounds`)."""
     rounds: list[QueryRounds] = field(repr=False)
     """By query record: the statistics of each of its rounds and whether they converged."""
     query_messages: list[QueryMessage] = field(repr=False)
@@ -718,8 +720,10 @@ class Search:
     `-out` and `-outfmt` are not options here: the inputs are `Sequences`, `Database`, `Pssm` (the PSSM query of
     psiblast and tblastn) and `Alignment` (the alignment query of psiblast, whose master
     `msa_master_idx` and `ignore_msa_master` choose), and psiblast's `-phi_pattern` is the `phi_pattern`
-    argument of a search; psiblast's PSSM files (`out_pssm`, `out_ascii_pssm`) are written where the
-    command line writes them. The search itself
+    argument of a search; the PSSM files of psiblast and deltablast (`out_pssm`, `out_ascii_pssm`) are
+    written where the command line writes them. deltablast's database of conserved domains is its
+    option `rpsdb` (`cdd_delta` without it), and the domain hits of its `show_domain_hits` are in the
+    reports only, not in the `Hsp`s or the statistics. The search itself
     is `run`, `batches`, `run_to_file` or `run_into`; `read` reads the `Sequences` once and
     `open_session` opens a database once for many of them, and `resolve` tells which database they
     will use. `-logfile`, `-conffile` and `-dryrun` work as on the command line (`from_argv`): each
@@ -749,6 +753,10 @@ class Search:
     @overload
     def __init__(
         self, program: Literal["psiblast"], /, **options: Unpack[PsiblastOptions]
+    ) -> None: ...
+    @overload
+    def __init__(
+        self, program: Literal["deltablast"], /, **options: Unpack[DeltablastOptions]
     ) -> None: ...
     @overload
     def __init__(

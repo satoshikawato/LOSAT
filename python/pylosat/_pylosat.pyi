@@ -122,7 +122,8 @@ class Hsp:
         """0-based position among the HSPs of its query in its round."""
     @property
     def round(self) -> int:
-        """psiblast's round that found the HSP (1-based); 1 in a search without rounds."""
+        """The round of psiblast or deltablast that found the HSP (1-based); 1 in a search without
+        rounds."""
     @property
     def occurrence(self) -> int | None:
         """psiblast's PHI-BLAST round (`phi_pattern`): the pattern occurrence in the query whose

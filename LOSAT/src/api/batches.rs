@@ -541,7 +541,8 @@ fn run_scopes(
 /// `Batches` holds the run's full `inputs.query`, so every repeat of the batch (same-batch and
 /// cross-batch alike) is viewed from its earlier record before the single-batch `run_local` call,
 /// matching `run_collect` and the CLI byte-for-byte. Returns `(None, Vec::new())` when no repeat
-/// crosses a batch boundary, avoiding any per-batch copy.
+/// crosses a batch boundary, avoiding any per-batch copy. The third part: for psiblast, whose later
+/// rounds read them, the whole letters of each repeat's earlier record (`BatchScope::Repeats`).
 fn cross_batch_repeat_views(
     scopes: &crate::blastinput::query_batch::QueryScopes,
     all_queries: &[FastaRecord],
@@ -553,6 +554,7 @@ fn cross_batch_repeat_views(
 ) -> (
     Option<Vec<FastaRecord>>,
     Vec<(usize, crate::blastinput::query_batch::RepeatQuery)>,
+    Vec<Arc<[u8]>>,
 ) {
     use crate::api::Program;
     use crate::blastinput::query_batch::QueryScopes;
@@ -564,7 +566,7 @@ fn cross_batch_repeat_views(
         .iter()
         .any(|&(_, repeat)| repeat.first_input < range.start)
     {
-        return (None, Vec::new());
+        return (None, Vec::new(), Vec::new());
     }
     let nucleotide = matches!(
         program,
@@ -577,15 +579,19 @@ fn cross_batch_repeat_views(
         .collect();
     let mut viewed = all_queries[range.clone()].to_vec();
     let mut local_repeats = Vec::with_capacity(repeats.len());
+    let mut first_letters = Vec::new();
     for &(abs_query, repeat) in repeats {
         let local_query = abs_query - first_searched;
         let local_input = local_ordinals[local_query];
         if let Some(first) = all_queries.get(repeat.first_input) {
             repeat.set_up_view(&mut viewed[local_input], first, nucleotide);
+            if program == Program::Psiblast {
+                first_letters.push(Arc::from(first.seq()));
+            }
         }
         local_repeats.push((local_query, repeat));
     }
-    (Some(viewed), local_repeats)
+    (Some(viewed), local_repeats, first_letters)
 }
 
 /// NCBI's count of the query records into the batches under `-parse_deflines`
@@ -804,24 +810,25 @@ impl Batches<'_> {
                 _ => None,
             }
         };
-        let (viewed_queries, scope_repeats) = if !batch_reader_error && scope_refusal.is_none() {
-            self.run_scopes.as_ref().map_or_else(
-                || (None, Vec::new()),
-                |scopes| {
-                    cross_batch_repeat_views(
-                        scopes,
-                        self.inputs.query,
-                        &self.skipped,
-                        range.clone(),
-                        first_searched,
-                        batch_searched,
-                        self.search.program(),
-                    )
-                },
-            )
-        } else {
-            (None, Vec::new())
-        };
+        let (viewed_queries, repeats, first_letters) =
+            if !batch_reader_error && scope_refusal.is_none() {
+                self.run_scopes.as_ref().map_or_else(
+                    || (None, Vec::new(), Vec::new()),
+                    |scopes| {
+                        cross_batch_repeat_views(
+                            scopes,
+                            self.inputs.query,
+                            &self.skipped,
+                            range.clone(),
+                            first_searched,
+                            batch_searched,
+                            self.search.program(),
+                        )
+                    },
+                )
+            } else {
+                (None, Vec::new(), Vec::new())
+            };
         self.searched_before += batch_searched;
         let call_inputs = Inputs {
             id_scope: self.call.scope.as_ref().or(self.inputs.id_scope),
@@ -844,7 +851,10 @@ impl Batches<'_> {
         };
         let batch_scope = match scope_refusal {
             Some(refusal) => Some(BatchScope::Refusal(refusal)),
-            None if !scope_repeats.is_empty() => Some(BatchScope::Repeats(scope_repeats)),
+            None if !repeats.is_empty() => Some(BatchScope::Repeats {
+                repeats,
+                first_letters,
+            }),
             None => None,
         };
         match &mut command {

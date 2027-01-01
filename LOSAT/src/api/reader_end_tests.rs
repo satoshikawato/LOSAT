@@ -431,6 +431,62 @@ fn ends_as_the_command_line(
     cli_error
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-165
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast.cpp:126-142
+// psiblast makes the PSSMs of a query that repeats an earlier record's ids of that record's whole
+// letters (`QueryScopes::first_letters`), which in `run_batches` are another batch's: here 1094
+// letters, of which the query has the first 364.
+#[test]
+fn psiblast_makes_a_later_batchs_pssms_of_the_earlier_records_letters() {
+    let read = |name: &str| {
+        let text = std::fs::read(format!("tests/db_search/delta/{name}")).expect(name);
+        let start = text
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .expect("a title");
+        text[start..].to_vec()
+    };
+    let mut query = Vec::new();
+    for (title, file) in [
+        (">a", "q_tail.faa"),
+        (">b", "q_pk.faa"),
+        (">a", "q_serpin.faa"),
+    ] {
+        query.extend_from_slice(title.as_bytes());
+        query.extend_from_slice(&read(file));
+    }
+    let subject = std::fs::read("tests/db_search/delta/subj_serpin.faa").expect("the subjects");
+    let made = crate::utils::test_dir::TempDir::unique("psiblast-repeat");
+    let options = |name: &str| {
+        let path = made.join(name);
+        let path = path.to_str().expect("a path of text").to_string();
+        let options = ["-parse_deflines", "-num_iterations", "2", "-save_each_pssm"];
+        let mut options: Vec<String> = options.map(str::to_string).to_vec();
+        options.extend(["-out_ascii_pssm".to_string(), path]);
+        options
+    };
+    let program = Program::Psiblast;
+    let cli = options("cli");
+    let cli: Vec<&str> = cli.iter().map(String::as_str).collect();
+    let (report, error) = command_line_with(program, &query, &subject, &cli, "6");
+    assert_eq!(error, None);
+    let rows = report
+        .split(|&byte| byte == b'\n')
+        .filter(|row| row.contains(&b'\t'));
+    let batches = options("batches");
+    let batches: Vec<&str> = batches.iter().map(String::as_str).collect();
+    let (hsps, error) = batches_with(program, &query, &subject, &batches);
+    assert_eq!(error, None);
+    assert_eq!(hsps, rows.count());
+    let files = |name: &str| -> Vec<Vec<u8>> {
+        let file = |number: usize| std::fs::read(made.join(format!("{name}.{number}")));
+        (1..).map_while(|number| file(number).ok()).collect()
+    };
+    let (of_cli, of_batches) = (files("cli"), files("batches"));
+    assert!(!of_cli.is_empty(), "the PSSMs of the second rounds");
+    assert!(of_cli == of_batches, "the PSSMs");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-652 (a batch whose
 // queries all have no data stops the run, cited at `query_batch::no_data_batch_error`)
 // A batch that NCBI fails is never searched and adds nothing to the scope of the run's queries,

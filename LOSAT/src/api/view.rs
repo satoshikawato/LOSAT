@@ -114,7 +114,9 @@ impl<'a> QueryHits<'a> {
     /// hit list: the best first, round after round (a subject found again in a later round comes
     /// again there). With `Inputs::phi_pattern`, round 1 lists each pattern occurrence's hits in
     /// turn (`HspRecord::occurrence`), and a run holds the HSPs of one occurrence, so a subject
-    /// found for several occurrences comes once for each.
+    /// found for several occurrences comes once for each. In deltablast with subject records
+    /// (`Inputs::new`), round 1 has the subjects in the order of the inputs, as its reports do,
+    /// not the best first.
     pub fn subjects(&self) -> impl Iterator<Item = SubjectHits<'a>> + 'a {
         let q_idx = self.q_idx;
         self.hsps
@@ -201,16 +203,15 @@ impl Outcome {
     /// that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit list of
     /// the subject's HSPs, whatever the formats and `-num_descriptions` are. Of two HSPs of one
     /// bit score, the row shows the one that `-sorthits` and `-sorthsps` of the argv put first in
-    /// blastn, blastp, blastx, tblastn and tblastx; psiblast, rpsblast and rpstblastn apply neither
-    /// (NCBI's set no sort of their reports), and their row shows the first of the two in the order
-    /// of the hit list. Subjects that the table shows in one row each have that row's values,
+    /// blastn, blastp, blastx, tblastn and tblastx; the others apply neither (NCBI's set no sort
+    /// of their reports), and their row shows the first of the two in the order of the hit list. Subjects that the table shows in one row each have that row's values,
     /// whatever the formats: those whose HSPs follow each other in the order in which the table
     /// reads them (the search's, or that of `-sorthits` and `-sorthsps`), and whose Seq-align ids
     /// NCBI BLAST+ takes for one sequence (copies of one record in two databases, or `gb|X00001|`
     /// and `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them.
-    /// The tables of psiblast, rpsblast and rpstblastn have no such columns: their values are those
-    /// that `blast_formatter -outfmt 0 -sorthits 0` writes (for each round of psiblast, and a
-    /// subject of each round has that round's). `percent_identity` is of the Seq-align's
+    /// The tables of those others have no such columns: their values are those that
+    /// `blast_formatter -outfmt 0 -sorthits 0` writes (for each round of a search with rounds, and
+    /// a subject of each round has that round's). `percent_identity` is of the Seq-align's
     /// identities, which in rpsblast and rpstblastn leave out the masked letters of the query that
     /// `HspRecord::num_ident` counts. The PHI-BLAST round of psiblast's search of a pattern
     /// (`Inputs::phi_pattern`, round 1) has a table per pattern occurrence, and a subject the

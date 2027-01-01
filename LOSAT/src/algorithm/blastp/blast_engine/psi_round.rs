@@ -237,10 +237,6 @@ pub(super) fn search_rounds(
             }
         } else {
             write_reports_without_queries(args, subject_source, subject_label, outputs)?;
-            // A batch that `-query_loc` leaves no query passes on what it got.
-            if let Some(delta) = args.delta.as_deref() {
-                delta.leave_carried(carried);
-            }
         }
     } else {
         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
@@ -3369,8 +3365,8 @@ fn run_queries(
             // interval its search does not read (NCBI BLAST+ 2.17.0, probe 5 of line RG-KB item
             // 7d: `-num_iterations 2 -outfmt 5`, round 2's kappa is that of the earlier record's
             // PSSM).
-            let scope_first = QueryScopes::repeat(batches.query_scopes.as_ref(), query)
-                .map(|repeat| &query_records[repeat.first_input]);
+            let scope_first =
+                QueryScopes::first_letters(batches.query_scopes.as_ref(), query_records, query);
             // The query's rounds run as lines (`RoundLine`, line RG item X7-2h PR 2, lead item b2p,
             // option B1): the first for every format; where a round's next PSSM reads other
             // letters in some formats' runs (`RoundOutcome::apart`), the later rounds of those
@@ -3475,7 +3471,7 @@ fn run_queries(
                             );
                             io.scope_letters = scope_first
                                 .filter(|_| cdd_query.is_none())
-                                .map(|first| first.seq().to_vec());
+                                .map(<[u8]>::to_vec);
                             // A line apart holds no archive where the switch is on
                             // (`archives_at_boundary`).
                             io.archive_keys = archive_reads.is_some() && branch.is_none();

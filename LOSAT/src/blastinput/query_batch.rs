@@ -2038,6 +2038,8 @@ pub(crate) struct QueryScopes {
     /// The searched queries of the batches added that repeat an earlier record's ids in a batch
     /// that NCBI searches (`RepeatQuery`), ascending; empty in a run without them.
     repeats: Vec<(usize, RepeatQuery)>,
+    /// With `views_applied`: the letters that came with `repeats` (`BatchScope::Repeats`).
+    first_letters: Vec<std::sync::Arc<[u8]>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
@@ -3053,7 +3055,14 @@ pub(crate) fn refused_batch_error(
 #[derive(Clone, Debug)]
 pub(crate) enum BatchScope {
     Refusal(ScopeRefusal),
-    Repeats(Vec<(usize, RepeatQuery)>),
+    Repeats {
+        /// By the call's searched query, ascending. `RepeatQuery::first_input` counts in the run's
+        /// input records, which the call does not hold.
+        repeats: Vec<(usize, RepeatQuery)>,
+        /// The whole letters of the earlier record of each of `repeats`, for a program that reads
+        /// them after the views (psiblast: `QueryScopes::first_letters`); empty for the others.
+        first_letters: Vec<std::sync::Arc<[u8]>>,
+    },
 }
 
 impl QueryScopes {
@@ -3083,6 +3092,7 @@ impl QueryScopes {
             first_end: 0,
             after_calls: false,
             repeats: Vec::new(),
+            first_letters: Vec::new(),
         }
     }
 
@@ -3125,12 +3135,16 @@ impl QueryScopes {
             Some(BatchScope::Refusal(refusal)) => {
                 self.refusals_ahead = std::iter::once((0, refusal.into())).collect();
             }
-            Some(BatchScope::Repeats(repeats)) if !repeats.is_empty() => {
+            Some(BatchScope::Repeats {
+                repeats,
+                first_letters,
+            }) if !repeats.is_empty() => {
                 self.repeats = repeats;
+                self.first_letters = first_letters;
                 self.views_applied = true;
                 self.read_ahead = true;
             }
-            Some(BatchScope::Repeats(_)) | None => {}
+            Some(BatchScope::Repeats { .. }) | None => {}
         }
         self
     }
@@ -3276,6 +3290,27 @@ impl QueryScopes {
             return None;
         }
         find_repeat(&scopes.repeats, query)
+    }
+
+    /// The whole letters of the earlier record whose ids the searched query `query` repeats
+    /// (`repeat`; `None`: it repeats none): of the run's input records `records`, or in a call of
+    /// one batch of a run, whose records are the batch's alone, those that came with the repeat
+    /// (`BatchScope::Repeats`).
+    pub(crate) fn first_letters<'r>(
+        scopes: Option<&'r Self>,
+        records: &'r [FastaRecord],
+        query: usize,
+    ) -> Option<&'r [u8]> {
+        let scopes = scopes?;
+        let at = (scopes.repeats)
+            .binary_search_by_key(&query, |&(searched, _)| searched)
+            .ok()?;
+        if scopes.views_applied {
+            return scopes.first_letters.get(at).map(|letters| &letters[..]);
+        }
+        records
+            .get(scopes.repeats[at].1.first_input)
+            .map(FastaRecord::seq)
     }
 
     /// Whether a later batch's query can repeat the ids of an earlier batch's record that the

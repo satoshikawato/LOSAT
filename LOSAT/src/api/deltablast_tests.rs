@@ -139,7 +139,7 @@ fn each_report_of_a_call_is_its_formats_alone() {
     each_report_is_its_formats_alone(
         &search(&["-show_domain_hits"]),
         Inputs::database(&query, &database),
-        &[&["5", "13", "16", "0"]],
+        &[&["5", "15", "16", "0"]],
         "two queries",
     );
 }
@@ -227,10 +227,8 @@ fn a_batch_size_that_is_no_number_ends_the_batches() {
         let inputs = Inputs::database(&query, &database);
         let whole = run_collect(&search, inputs, &["6"]).map(drop);
         assert!(whole.is_err(), "-num_iterations {rounds}");
-        let batches = run_batches(&search, inputs).and_then(|mut batches| match batches.next() {
-            Some(batch) => batch.map(drop),
-            None => Ok(()),
-        });
+        // The call itself fails, before a batch.
+        let batches = run_batches(&search, inputs).map(drop);
         assert_eq!(batches, whole, "-num_iterations {rounds}");
     }
 }
@@ -254,12 +252,12 @@ fn ascii_ends(directory: &TempDir) -> Vec<(String, String)> {
     ends
 }
 
-/// The files of the queries, the options, how often the mode's warning comes, and the ends of the
-/// ASCII PSSMs (`ascii_ends`).
+/// The files of the queries, the options, how many batches they are, how often the mode's warning
+/// comes, and the ends of the ASCII PSSMs (`ascii_ends`).
 type QueriesCase<'a> = (
     &'a [&'a str],
     &'a [&'a str],
-    usize,
+    [usize; 2],
     &'a [(&'a str, &'a str)],
 );
 
@@ -268,8 +266,8 @@ type QueriesCase<'a> = (
 /// What a query batch leaves to the next one (`Carried`), in batches of one query: the mode that a
 /// PSSM search reset, whose warning comes once, and the values that the next ASCII PSSM prints. The
 /// counts and the values are those of runs of NCBI BLAST+ 2.17.0 with `BATCH_SIZE=1`. `-query_loc
-/// 400-1094` leaves `q_serpin.faa` (364 letters) out: the first or the second batch searches
-/// nothing.
+/// 400-1094` leaves `q_serpin.faa` (364 letters) out, which adds nothing to the size of its batch:
+/// the first or the second batch reads the next record too.
 #[test]
 fn a_query_batch_goes_on_with_what_the_batches_before_left() {
     let test = "a_query_batch_goes_on_with_what_the_batches_before_left";
@@ -283,16 +281,26 @@ fn a_query_batch_goes_on_with_what_the_batches_before_left() {
     let [serpin, dd, tail] = ["q_serpin.faa", "q_dd.faa", "q_tail.faa"];
     let (serpins, dds) = ("0.2008 0.3177", "0.1630 0.3197");
     let cases: [QueriesCase<'_>; 6] = [
-        (&[serpin, dd], &[], 0, &[("p", serpins)]),
-        (&[dd], &[], 0, &[("p", dds)]),
-        (&[serpin, dd], &reset, 1, &[("p", serpins)]),
-        (&[serpin, dd, tail], &range, 1, &[("p", "0.1456 0.3215")]),
-        (&[dd, serpin, tail], &range, 1, &[("p", "0.1456 0.3215")]),
+        (&[serpin, dd], &[], [2, 0], &[("p", serpins)]),
+        (&[dd], &[], [1, 0], &[("p", dds)]),
+        (&[serpin, dd], &reset, [2, 1], &[("p", serpins)]),
+        (
+            &[serpin, dd, tail],
+            &range,
+            [2, 1],
+            &[("p", "0.1456 0.3215")],
+        ),
+        (
+            &[dd, serpin, tail],
+            &range,
+            [2, 1],
+            &[("p", "0.1456 0.3215")],
+        ),
         // The numbers of the files go on over the batches; a run with rounds keeps no values.
         (
             &[serpin, dd],
             &each,
-            0,
+            [2, 0],
             &[
                 ("p.1", serpins),
                 ("p.2", serpins),
@@ -301,7 +309,7 @@ fn a_query_batch_goes_on_with_what_the_batches_before_left() {
             ],
         ),
     ];
-    for (names, options, warnings, ends) in cases {
+    for (names, options, [count, warnings], ends) in cases {
         let case = format!("{names:?} {options:?}");
         let query = records(names);
         let inputs = Inputs::database(&query, &database);
@@ -315,7 +323,7 @@ fn a_query_batch_goes_on_with_what_the_batches_before_left() {
         let in_batches = to(&apart);
         let batches = run_batches(&in_batches, inputs).expect(&case);
         let batches: Vec<Batch> = batches.map(|batch| batch.expect(&case)).collect();
-        assert_eq!(batches.len(), names.len(), "{case}");
+        assert_eq!(batches.len(), count, "{case}");
         let expected = ends
             .iter()
             .map(|(name, end)| (name.to_string(), end.to_string()));

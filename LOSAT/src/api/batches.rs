@@ -634,11 +634,12 @@ impl Batches<'_> {
     /// - `Batch::diagnostics` has that report's messages too: the warning of a taxonomy name
     ///   without a taxonomy database (`taxdb`), for example, or NCBI's messages about a title with
     ///   a character that is not printable, for each row that reads the definition line.
-    /// - The command line searches all queries in one run, a batch only its own. In a batch after
-    ///   the first, a value can differ where a database sequence has the generated id of a query
-    ///   (`Query_2`) or the id of another sequence. Outside `blastn`, `blastp`, `rpsblast` and
-    ///   `tblastx`, `qcovs` and `qcovus` can be refused for a query that finds two sequences with
-    ///   matching ids, where only a later batch shows that they are copies of one record.
+    /// - The command line searches all queries in one run, a batch only its own. So, outside
+    ///   `blastn`, `blastp`, `rpsblast` and `tblastx`, a value in a batch after the first can
+    ///   differ where a database sequence has the generated id of a query (`Query_2`) or the id of
+    ///   another sequence, and `qcovs` and `qcovus` can be refused for a query that finds two
+    ///   sequences with matching ids, where only a later batch shows that they are copies of one
+    ///   record.
     /// - Two inputs that only a caller can make fail a batch: a taxonomy database whose super
     ///   kingdom holds a tab, where two columns may show it, and a query record with a tab in its id
     ///   beside a database title with a character that is not printable, where a column shows the id

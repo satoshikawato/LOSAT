@@ -54,7 +54,7 @@
 //! never for a traced or debugged run, which keeps the scan order (`scan_chunk_plain`).
 //! TBLASTX reaches the scan loop this module acts in only
 //! where the unit path (PAIRPAR) does not take the batch (its gates
-//! and exactness guards, `x_pair_par.rs` `decide`).
+//! and the exactness guard, `x_pair_par.rs` `decide`).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;

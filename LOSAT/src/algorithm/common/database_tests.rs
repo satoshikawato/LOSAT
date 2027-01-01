@@ -3590,8 +3590,8 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
 // form): what NCBI's run reads of a subject that a query reports (`rank_read`): nothing in a batch
 // that the run does not reach, whatever its prefetch or its loads would read (the CLI test of a
 // run restricted by a taxid list,
-// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, and the rows
-// `db.runend.bp.nva.6s` and `db.runend.tx.nvw.6s` tell Never from SeqAligns too:
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, and the row
+// `db.runend.bp.nva.6s` tell Never from SeqAligns too:
 // `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
 // reads it; the Seq-aligns alone where neither does.
 #[test]
@@ -3850,4 +3850,78 @@ fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
     assert!(room <= sorted.len() * 4, "{room}");
     assert_eq!(super::ascending_distinct(many), sorted);
     assert!(super::ascending_distinct(std::iter::empty()).is_empty());
+}
+
+/// The subject of the one definition line `id` with the title `title`.
+fn one_line_subject(id: &str, title: &str) -> crate::report::db_subject::ParsedSubject {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    crate::report::db_subject::ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(title.as_bytes().to_vec()),
+            ids: vec![loader_test_id(id)],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap()
+}
+
+/// Copies of one record (the same definition lines and letters) are one hit, in whatever order the
+/// run reads them; sequences with the same lines and other letters, or the same letters and other
+/// lines, are two hits, though their Seq-ids match (`read_own_header`).
+#[test]
+fn only_copies_of_one_record_are_one_hit() {
+    use crate::report::db_subject::{joined_in_tax_report, joins_in_hit, rejoins_in_hit};
+    let db = loader_test_db(&["multidb/cpYXg", "multidb/pU"]);
+    let same = |a, b| same_sequence_letters(&db, a, b, "tblastx").unwrap();
+    assert!(same(0, 1) && !same(0, 2), "the letters of the fixture");
+    // The titles of a run that reads the sequences `read` in this order.
+    let run = |read: &[(u32, &str)]| {
+        let (mut titles, mut records) = (std::collections::BTreeMap::new(), OwnRecords::default());
+        for &(ordinal, title) in read {
+            let subject = std::sync::Arc::new(one_line_subject("gb|E00001.1|", title));
+            let run = (&titles, &mut records);
+            let title = into_own(&db, run, ordinal, subject, "tblastx").unwrap();
+            titles.insert(ordinal, title);
+        }
+        titles
+    };
+    let joined = |titles: &std::collections::BTreeMap<u32, ReportedHeader>, a: usize, b: usize| {
+        let (a, b) = (titled_parsed(titles, a), titled_parsed(titles, b));
+        let (a, b) = (a.unwrap(), b.unwrap());
+        let joined = joins_in_hit(a, b);
+        assert_eq!(rejoins_in_hit(a, b), joined);
+        // The organism report gets the copies that follow each other as one subject; it joins none.
+        assert!(!joined_in_tax_report(a, b));
+        joined
+    };
+    for order in [[0, 1, 2], [0, 2, 1], [2, 1, 0]] {
+        let titles = run(&order.map(|ordinal| (ordinal, "one")));
+        assert!(joined(&titles, 0, 1), "{order:?}: a copy");
+        assert!(!joined(&titles, 0, 2), "{order:?}: other letters");
+        assert!(!joined(&titles, 1, 2), "{order:?}: other letters");
+    }
+    assert!(
+        !joined(&run(&[(0, "one"), (1, "two")]), 0, 1),
+        "other lines"
+    );
+}
+
+/// The records of a run are found without comparing its sequences with each other: thousands of
+/// contigs without a title compare nothing, and a copy is compared with its record alone.
+#[test]
+fn a_sequence_is_compared_with_its_own_record_alone() {
+    const CONTIGS: u32 = 3_000;
+    let mut records = OwnRecords::default();
+    let mut compared = 0;
+    for ordinal in 0..2 * CONTIGS {
+        let contig = ordinal % CONTIGS;
+        let subject = one_line_subject(&format!("lcl|contig_{contig}"), "");
+        let record = records.record_of(record_key(&subject, 300), ordinal, |first| {
+            compared += 1;
+            Ok(first == contig)
+        });
+        assert_eq!(record.unwrap(), contig);
+    }
+    assert_eq!(compared, CONTIGS);
 }

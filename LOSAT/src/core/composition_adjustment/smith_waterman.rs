@@ -919,7 +919,7 @@ impl ForbiddenRanges {
         }
     }
 
-    /// After the round loop's recording scan: no cell changed since (LOSAT_X_SWINC).
+    /// After the round loop's recording scan: no cell changed since.
     // No NCBI counterpart (see `changed`).
     fn scanned(&mut self) {
         self.changed = ChangedCells::NONE;
@@ -1453,7 +1453,7 @@ where
 }
 
 /// `smith_waterman_score_only` in the round loop of a window that can scan again after its first
-/// round (`window.hspcnt > 1`, LOSAT_X_SWINC): the same end, and the cells it computed. It records
+/// round (`window.hspcnt > 1`): the same end, and the cells it computed. It records
 /// what a later scan of the window reads (`ScanRecord`) and computes only the tiles that the
 /// ranges pushed since its last scan of the window can change (`ForbiddenRanges::changed`), every
 /// tile at the window's first scan (`recorded_scan`).
@@ -1683,16 +1683,6 @@ where
     (end, computed)
 }
 
-// No NCBI counterpart (the cells the score-only scan computes; it changes no value):
-// LOSAT_X_SWINC, in the strict set (on unless `LOSAT_X_SWINC=0`, which runs the scan of every row,
-// `smith_waterman_score_only`, at every round).
-/// Whether the round loop's windows that can scan again record their scans and compute only the
-/// tiles that changed since the last scan of the window (`smith_waterman_score_only_recorded`).
-fn x_swinc() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_SWINC"))
-}
-
 // No NCBI counterpart: counters (with the `xstats` feature) of the round loop's score-only scans,
 // the cells they computed and the cells of their windows, for the line at exit; they change no
 // value.
@@ -1700,7 +1690,7 @@ static X_SWINC_SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 static X_SWINC_CELLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static X_SWINC_FULL_CELLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// LOSAT_X_SWINC: with LOSAT_X_STATS, the `[X_STATS] SWINC scans=N cells=C full_cells=F` line at
+/// With LOSAT_X_STATS, the `[X_STATS] SWINC scans=N cells=C full_cells=F` line at
 /// exit (only when N is not zero): the round loop's score-only scans, the cells they computed and
 /// the cells a scan of every row computes.
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
@@ -2110,10 +2100,10 @@ where
     // The window's scans. A window of one preliminary HSP makes one round: the loop ends after its
     // first alignment (`window.hspcnt <= 1` below; NCBI redo_alignment.c:1517,1529), so no later
     // round reads a record, and its scan is the scan of every row that records nothing
-    // (`smith_waterman_score_only`), as is every scan with `LOSAT_X_SWINC=0` (the previous path).
+    // (`smith_waterman_score_only`).
     // Every other window records its scans (`smith_waterman_score_only_recorded`), whatever its
     // size: the choice is the loop's own test of whether a round can follow, not a rule on sizes.
-    let recorded = window.hspcnt > 1 && x_swinc();
+    let recorded = window.hspcnt > 1;
     rounds.forbidden.initialize(window.query_length);
     rounds.forbidden.clear();
     let mut alignments: Vec<SwAlignment> = Vec::new();

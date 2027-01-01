@@ -33,8 +33,9 @@ const OCTETS_A_LINE: usize = OCTET_WRAP / 2;
 const HEX_BLOCK: usize = 48;
 
 /// The two hexadecimal digits of each byte of `bytes`. The compiler vectorizes this spelling (x86-64:
-/// 2.8 instructions a byte of a long string in `octet_digits`, 8.0 from the table), but not one that
-/// writes the high digits and then the low ones into the result (10.3).
+/// 2.8 instructions a byte of a long string in `octet_digits`, 8.0 from the table). Of one that writes
+/// the high digits and then the low ones into the result it vectorizes the digits alone, not their
+/// pairing (10.3).
 #[inline(always)]
 fn hex_block(bytes: &[u8; HEX_BLOCK]) -> [[u8; 2]; HEX_BLOCK] {
     let digit = |nibble: u8| nibble + b'0' + u8::from(nibble > 9) * (b'A' - b'0' - 10);
@@ -239,10 +240,9 @@ impl<'b> AsnTextEncoder<'b> {
     /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
     /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
     /// are written at once: a whole line from the digits of a block of `HEX_BLOCK` bytes, which the
-    /// compiler makes with vector instructions (a third of the instructions of the table); the
-    /// bytes of a shorter line and the last ones from the table, 8 as one copy of their 16 digits
+    /// compiler makes with vector instructions (`hex_block`); the bytes of a shorter line and the last ones from the table, 8 as one copy of their 16 digits
     /// (a copy of a length known at compile time is a few stores), the rest one by one.
-    // Not inlined: in its caller the loop has fewer registers and takes 12 instructions more a line.
+    // Not inlined: the loop from the table alone took 12 instructions more a line inside `octets_part`.
     #[inline(never)]
     fn octet_digits(&mut self, bytes: &[u8]) {
         let mut rest = bytes;

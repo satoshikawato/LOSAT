@@ -1443,24 +1443,29 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastx() {
     ]);
 }
 
-/// The rows of BLASTN's or TBLASTX's search `argv` of `ndo5_same nds5 npig1` are the hits' own records: hd0 of
-/// `make_t5.py` as `gb|DUP00005.1|` and hd1 as `gnl|PIG|x001`, whose lookup NCBI's loader throws on.
+/// The rows of the search `argv` of `ndo5_same nds5 npig1`, or of BLASTP's of `pdo5_same pds5 ppig1
+/// pdo5b_same`, are the hits' own records: hd0 of `make_t5.py` as `gb|DUP00005.1|`, hd1 as
+/// `gnl|PIG|x001`, whose lookup NCBI's loader throws on, and, in BLASTP's, hd2 as `gb|DUQ00005.1|`.
 fn assert_dup5_rows(argv: &[&str]) {
-    let own = [
-        (
-            "gb|DUP00005.1| subject record",
-            "tests/db_search/t5/hd_q0.fna",
-        ),
-        (
-            "gnl|PIG|x001 throwing record",
-            "tests/db_search/t5/hd_q1.fna",
-        ),
-    ]
-    .map(|(defline, letters)| {
-        super::support::OwnRecord::new(defline, &super::support::fixture_letters(letters))
+    let protein = argv[1] == "blastp";
+    let letters = super::support::fixture_letters(match protein {
+        true => "tests/db_search/t5/hd.faa",
+        false => "tests/db_search/t5/hd.fna",
     });
-    let reported = ["gb|DUP00005.1|", "gnl|PIG|x001"];
-    super::support::assert_rows_show_their_records(argv, &own, &reported);
+    let deflines = [
+        "gb|DUP00005.1| subject record",
+        "gnl|PIG|x001 throwing record",
+        "gb|DUQ00005.1| subject record",
+    ];
+    // The three records of the file have one length.
+    let own: Vec<_> = deflines
+        .iter()
+        .zip(letters.chunks_exact(letters.len() / deflines.len()))
+        .map(|(defline, letters)| super::support::OwnRecord::new(defline, letters))
+        .collect();
+    let reported = ["gb|DUP00005.1|", "gnl|PIG|x001", "gb|DUQ00005.1|"];
+    let reported = &reported[..if protein { 3 } else { 2 }];
+    super::support::assert_rows_show_their_records(argv, &own, reported);
 }
 
 /// The databases of the tests below, whose titles hold a UTF8String. The first batch's query hits

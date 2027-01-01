@@ -303,7 +303,8 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
 // (`pir|KCPIR7|`, which finds `pir||KCPIR7` weakly) or all weakly (the versions of
 // `gb|AAQ00001|`), in PSIBLAST, whose description lines write the title of the query that the scope
 // finds (`FoundShown::note_described`), and in BLASTN and BLASTP, whose lines write the hit's own.
-// Outfmt 0 alone asks the scope of the reporting batch; beside outfmt 5 it writes the same line, never the title of another batch's query (line
+// Outfmt 0 alone asks the scope of the reporting batch; beside outfmt 5 (not in PSIBLAST, which refuses
+// the two in one search) it writes the same line, never the title of another batch's query (line
 // RG item X7-2h, review RV2H-1 B2-1), also where the run's scope does not tell the batches of
 // several weak queries and the reporting batch holds none: the description lines look the id up
 // in the reporting batch's keys and write the sequence's own title (review rv2011b M2 of line
@@ -393,7 +394,12 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                     false => title,
                 };
                 assert!(line.contains(title), "outfmt 0 alone: {line}");
-                for formats in [["0", "5"], ["5", "0"]] {
+                // PSIBLAST refuses outfmt 0 and 5 in one search.
+                let beside: &[[&str; 2]] = match search.program {
+                    "psiblast" => &[],
+                    _ => &[["0", "5"], ["5", "0"]],
+                };
+                for formats in beside {
                     assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
                 }
             });

@@ -1,0 +1,69 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: own_a
+Masked using: 'repeat', options: 'lower'
+           2 sequences; 260 total letters
+
+
+
+Query= qry the query
+
+Length=200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KPA00001.1 record a                                                   360     2e-133
+
+
+
+qry         1    DVSHNDWPQQEFISDQIDASHEHTPRATHVECWSVTSYYYYKNQMPYEFDGVQNYDSRWN  60
+KPA00001.1  1    DVSHNDWPQQEFISDQIDAShehtprathvecwsvtsyyyyknqmPYEFDGVQNYDSRWN  60
+
+qry         61   EEHFTPSATDQHQTVRKPVYVPPMKLKKNLVPESLHFKRKMLHNNTHCSVFNATKFVTVP  120
+KPA00001.1  61   EEHFTPSATDQHQTVRKPVYVPPMKLKKNLVPESLHFKRKMLHNNTHCSVFNATKFVTVP  120
+
+qry         121  DPGGYNVTIETVNMAQTMQCNPPEYPLEQQVCVVATVQEYVPECRTFKDWVCYHNMGDES  180
+KPA00001.1  121  DPGGYNVTIETVNMAQTMQCNPPEYPLEQQVCVVATVQEYVPECRTFKDWVCYHNMGDES  180
+
+qry         181  FSINRHAAPVKMWNFASHNP  200
+KPA00001.1  181  FSINRHAAPVKMWNFASHNP  200
+
+
+Lambda      K        H        a         alpha
+   0.318    0.131    0.431    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 38448
+
+
+  Database: own_a
+  Masked using: 'repeat', options: 'lower'
+    Posted date:  Jan 2, 2027  1:35 AM
+  Number of letters in database: 260
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 // C11 6.3.1.4: a double converts to `int` truncated toward zero when the truncated value is
 // representable; otherwise (and for NaN) the behaviour is undefined, which `int4_of` refuses.
@@ -994,7 +995,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         program: "RPSTBLASTN",
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
-    let of_several = std::cell::Cell::new(0);
+    let of_several = AtomicUsize::new(0);
     let shown = |results: RpsVolumeResults| -> Vec<String> {
         results
             .refused
@@ -1007,7 +1008,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
                     let oids: Vec<u32> = lists.map(|list| list.oid).collect();
                     // The highest profile whose PSSM was rescaled, of the lists kept or not.
                     assert!(oids.iter().all(|&oid| Some(oid) <= traced.k_mark));
-                    of_several.set(of_several.get() + usize::from(oids.len() > 1));
+                    of_several.fetch_add(usize::from(oids.len() > 1), Ordering::Relaxed);
                     format!("{:?} {:?}", traced.hit_list, traced.k_mark)
                 }
                 (None, Some(Err(error))) => format!("failed: {error}"),
@@ -1032,7 +1033,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         .filter(|shown| shown.starts_with("Some(BlastpHitList"))
         .count();
     assert!(with_hits >= 4, "{serial:?}");
-    assert!(of_several.get() >= 1, "{serial:?}");
+    assert!(of_several.load(Ordering::Relaxed) >= 1, "{serial:?}");
     for threads in [2, 4] {
         let workers = RpsWorkers::new(threads);
         let parallel = crate::utils::threading::with_search_pool(threads, "RPSTBLASTN", |pool| {

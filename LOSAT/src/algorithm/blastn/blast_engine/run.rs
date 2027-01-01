@@ -3891,6 +3891,106 @@ fn prelim_subject_best_hit(combined: &mut Vec<PrelimHit>, query_lengths: &[usize
     });
 }
 
+/// Cuts `hits`, the HSPs of the subject chunk at `offset`, down before they wait for their merge:
+/// drops each HSP that the best-hit filter after that merge (`prelim_subject_best_hit`) removes
+/// whatever the chunks before it hold. That is an HSP B after a better HSP A (no tie) of its
+/// context whose query range holds B's, where neither starts in the overlap with the chunk before.
+///
+/// Exact: the merge changes neither and puts A before B. If A is kept when its turn comes, it
+/// removes B; what removed A before that turn has A's range within its own widened one, so B's too,
+/// and removed B in the same turn. So B is gone before its own turn and removes nothing. Here no
+/// range is widened: an HSP within a widened range is not always within that of what removes the
+/// better one. The filter's widened ranges start at 0 or later, so a B that starts below 0 stays.
+///
+/// The merge's swaps (`strip_to_front`) move HSPs outside the overlap too, which decides the order
+/// of ties. Returns the order of the HSPs that are left after the swaps of the whole list, empty
+/// where that is their order in `hits`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2537-2572,2890-2945
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn drop_contained_prelim_hits(
+    hits: &mut Vec<PrelimHit>,
+    offset: usize,
+    chunk_overlap_size: usize,
+) -> Vec<u32> {
+    let in_strip = |hsp: &PrelimHit| starts_in_overlap(hsp, offset, chunk_overlap_size);
+    // The query ranges so far that no other one holds: context and start, to end and place in
+    // `hits`. Within a context the ends ascend with the starts.
+    let mut ranges = std::collections::BTreeMap::<(u32, i32), (i32, usize)>::new();
+    let mut dropped = vec![false; hits.len()];
+    for (index, hsp) in hits.iter().enumerate() {
+        if in_strip(hsp) {
+            continue;
+        }
+        let (context, end) = (hsp.context_idx, hsp.prelim_qe);
+        let start = (context, hsp.prelim_qs);
+        let before = ranges.range((context, i32::MIN)..=start).next_back();
+        if let Some((_, &(_, better))) = before.filter(|(_, (widest, _))| *widest >= end) {
+            dropped[index] =
+                hsp.prelim_qs >= 0 && score_compare_prelim_hits(&hits[better], hsp).is_lt();
+            continue;
+        }
+        while let Some((&held, _)) = (ranges.range(start..).next())
+            .filter(|(held, (held_end, _))| held.0 == context && *held_end <= end)
+        {
+            ranges.remove(&held);
+        }
+        ranges.insert(start, (end, index));
+    }
+    if !dropped.contains(&true) {
+        return Vec::new();
+    }
+
+    // (NCBI counts a list's HSPs in an `Int4`.)
+    let mut order: Vec<u32> = (0..hits.len() as u32).collect();
+    strip_to_front(&mut order, |&index| in_strip(&hits[index as usize]));
+    order.retain(|&index| !dropped[index as usize]);
+    let mut left = 0;
+    let places: Vec<u32> = (dropped.iter())
+        .map(|&dropped| {
+            let place = left;
+            left += u32::from(!dropped);
+            place
+        })
+        .collect();
+    for index in &mut order {
+        *index = places[*index as usize];
+    }
+    let mut marks = dropped.iter();
+    hits.retain(|_| marks.next() == Some(&false));
+    if order.is_sorted() {
+        return Vec::new();
+    }
+    order.shrink_to_fit();
+    order
+}
+
+/// Whether an HSP of the subject chunk at `offset` starts in its overlap with the chunk before it,
+/// so that the merge of the two lists compares it with that one's.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2912-2945
+fn starts_in_overlap(hsp: &PrelimHit, offset: usize, chunk_overlap_size: usize) -> bool {
+    hsp.prelim_ss < offset.saturating_add(chunk_overlap_size)
+}
+
+/// Puts the HSPs of a list that are `in_strip` first, in their order, with swaps that reorder the
+/// others. Returns how many they are.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2890-2945
+fn strip_to_front<T>(list: &mut [T], in_strip: impl Fn(&T) -> bool) -> usize {
+    let mut hspcnt = 0;
+    for index in 0..list.len() {
+        if in_strip(&list[index]) {
+            list.swap(hspcnt, index);
+            hspcnt += 1;
+        }
+    }
+    hspcnt
+}
+
 /// Where the second of two preliminary HSP lists continues the first: the start of a subject
 /// chunk, or the offsets of a query chunk's contexts (plus and minus strand; `Blast_HSPListsMerge`
 /// takes a negative `contexts_per_query` for the subject).
@@ -3926,7 +4026,7 @@ fn merge_prelim_hit_lists(
             if combined_side {
                 hsp.prelim_se > offset
             } else {
-                hsp.prelim_ss < offset.saturating_add(chunk_overlap_size)
+                starts_in_overlap(hsp, offset, chunk_overlap_size)
             }
         }
         HspListSplit::Query { offsets } => {
@@ -3943,20 +4043,8 @@ fn merge_prelim_hit_lists(
             }
         }
     };
-    let mut hspcnt1 = 0usize;
-    for index1 in 0..combined.len() {
-        if in_strip(&combined[index1], true) {
-            combined.swap(hspcnt1, index1);
-            hspcnt1 += 1;
-        }
-    }
-    let mut hspcnt2 = 0usize;
-    for index2 in 0..incoming.len() {
-        if in_strip(&incoming[index2], false) {
-            incoming.swap(hspcnt2, index2);
-            hspcnt2 += 1;
-        }
-    }
+    let hspcnt1 = strip_to_front(combined, |hsp| in_strip(hsp, true));
+    let hspcnt2 = strip_to_front(&mut incoming, |hsp| in_strip(hsp, false));
 
     if hspcnt1 > 0 && hspcnt2 > 0 {
         let mut deleted = vec![false; incoming.len()];

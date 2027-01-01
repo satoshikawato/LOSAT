@@ -1472,6 +1472,9 @@ impl Finish<usize, u64, u64> for Slow<'_> {
 
     // The first finishes wait for each other: one thread at a time would never end.
     fn finish(&self, _: usize, settled: &mut u64) {
+        if !self.has_finish(settled) {
+            return;
+        }
         let running = self.running.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(running, Ordering::SeqCst);
         wait_until(|| self.most.load(Ordering::SeqCst) >= self.wait_for);
@@ -1627,6 +1630,94 @@ fn a_long_item_is_settled_while_its_holder_runs_a_finish() {
         let want: Vec<_> = (0..4).map(|i| (i, 1_000_000 + 3 * i as u64)).collect();
         assert_eq!(steps.0.saved, want, "round {round}");
     }
+}
+
+/// The items of a short pass: one without a finish, one with, and one that has none once it is
+/// settled (a long sequence without a hit).
+#[derive(Clone, Copy, PartialEq)]
+enum Item {
+    Short,
+    Long,
+    Empty,
+}
+
+#[derive(Default)]
+struct Nothing(usize);
+
+struct FinishNothing;
+
+impl Finish<usize, Item, Item> for FinishNothing {
+    fn has_finish(&self, found: &Item) -> bool {
+        *found != Item::Short
+    }
+
+    fn finish(&self, _: usize, _: &mut Item) {}
+}
+
+impl InOrder<usize, Item> for Nothing {
+    type Settled = Item;
+    type Finish = FinishNothing;
+
+    fn finisher(&self) -> FinishNothing {
+        FinishNothing
+    }
+
+    fn hand_over(&mut self, i: usize, found: Item) {
+        self.save(i, found);
+    }
+
+    fn settle_next(&mut self, _: usize, found: Item) -> (Item, bool) {
+        (found, found == Item::Long)
+    }
+
+    fn save(&mut self, i: usize, _: Item) {
+        assert_eq!(i, self.0);
+        self.0 += 1;
+    }
+}
+
+// LOSAT_X_BNHANDANY: many passes of one to three items whose searches and finishes take no time, in
+// several pools at once with more threads than CPUs, so that a thread stops anywhere between two
+// steps: every pass saves every item. Catches a thread that leaves the pass as its last holder
+// while an item is not saved (`Window::leaves`), which ends the pass with a panic.
+#[test]
+fn short_passes_on_more_threads_than_cpus_save_every_item() {
+    use Item::{Empty, Long, Short};
+    const PASSES: usize = 2_000;
+    let items: [&[Item]; 6] = [
+        &[Long],
+        &[Short, Long],
+        &[Long, Short],
+        &[Empty, Short],
+        &[Long, Long, Short],
+        &[Empty, Long, Short],
+    ];
+    let cpus = std::thread::available_parallelism().map_or(4, usize::from);
+    let start = std::time::Instant::now();
+    let passes = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for number in 0..(cpus / 2 + 1).max(4) {
+            let passes = &passes;
+            scope.spawn(move || {
+                let pool = pool(2 + number % 3);
+                for pass in 0..PASSES {
+                    if start.elapsed().as_secs() >= 3 {
+                        break;
+                    }
+                    let items = items[(pass + number) % items.len()];
+                    let mut steps = Nothing::default();
+                    pool.install(|| {
+                        let shared = Window::new(items.len(), 64, true, None);
+                        let search = |_: &mut (), i: usize| items[i];
+                        drive(true, shared, &|| (), &search, &mut steps);
+                    });
+                    assert_eq!(steps.0, items.len());
+                    passes.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    eprintln!("{passes:?} passes in {:?}", start.elapsed());
 }
 
 /// Every item has a finish, and that of item 6 panics; keeps the items saved.

@@ -29,6 +29,7 @@ pub(super) trait Finish<I, R, U>: Sync + Send {
     /// Whether `found` has such work, and so goes through `InOrder::settle_next`.
     fn has_finish(&self, found: &R) -> bool;
 
+    /// Does that work of item `i`; nothing where there is none (`InOrder::settle_next`).
     fn finish(&self, i: I, settled: &mut U);
 }
 

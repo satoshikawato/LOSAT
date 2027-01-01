@@ -2166,6 +2166,8 @@ Rebuilding less:
   counts take them back); `[X_STATS] DIAGSPEC second_scans=<n> again=<n> letters=<n>`, printed when there was one, counts
   these scans, the searches again and the letters of these, of every blastn search. A sequence whose chunks the pool
   searches is checked at its hand-over chunk by chunk, only a chunk is searched again, and any thread then merges them.
+  With `-subject_besthit` a chunk's list waits for that merge without the HSPs that the best-hit filter after it is sure
+  to remove (`drop_contained_prelim_hits`).
   Tests: lib tests in `x_ungap_count_tests.rs` (the batch's thresholds reject only what every context's do),
   `x_pair_seed_na_tests.rs` (the fold in both forms against the fold without a bound); `tests/blastn_seed_bound.rs`
   (reports and counts against `=0`, with contexts of unequal cutoffs, subjects shorter than a word and its letters,

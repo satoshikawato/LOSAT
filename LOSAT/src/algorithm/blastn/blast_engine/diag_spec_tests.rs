@@ -852,6 +852,7 @@ fn long_sequences_settled_at_their_hand_over_give_one_thread_decisions() {
                 offset: 0,
                 overlap: 0,
                 hits: Vec::with_capacity(8),
+                merge_order: Vec::new(),
                 found,
             });
         }

@@ -336,10 +336,10 @@ pub(super) struct BlockSteps<'m, M> {
     end: ScanEnd,
 }
 
-/// A block that is settled: its sequences, each with whether it has a finish, and the bytes it counted
-/// when it was searched, which leave the count when it is saved.
+/// A block that is settled: its sequences, and the bytes it counted when it was searched, which
+/// leave the count when it is saved.
 pub(super) struct SettledBlock<U> {
-    results: Vec<(u32, U, bool)>,
+    results: Vec<(u32, U)>,
     end: Result<ScanEnd>,
     bytes: usize,
 }
@@ -422,13 +422,14 @@ where
 
     fn settle_next(&mut self, _: usize, found: Result<KeptBlock<R>>) -> (Self::Settled, bool) {
         let (results, end, bytes) = self.next(found);
+        let mut open = false;
         let results: Vec<_> = (results.into_iter())
             .map(|(ordinal, result)| {
-                let (settled, open) = self.merge.settle_next(ordinal, result);
-                (ordinal, settled, open)
+                let (settled, has_work) = self.merge.settle_next(ordinal, result);
+                open |= has_work;
+                (ordinal, settled)
             })
             .collect();
-        let open = results.iter().any(|(_, _, open)| *open);
         let settled = SettledBlock {
             results,
             end,
@@ -438,7 +439,7 @@ where
     }
 
     fn save(&mut self, _: usize, settled: Self::Settled) {
-        for (ordinal, settled, _) in settled.results {
+        for (ordinal, settled) in settled.results {
             self.merge.save(ordinal, settled);
         }
         self.saved(settled.end, settled.bytes);
@@ -456,10 +457,8 @@ impl<R, U, F: Finish<u32, R, U>> Finish<usize, Result<KeptBlock<R>>, SettledBloc
     }
 
     fn finish(&self, _: usize, settled: &mut SettledBlock<U>) {
-        for (ordinal, result, open) in &mut settled.results {
-            if *open {
-                self.0.finish(*ordinal, result);
-            }
+        for (ordinal, result) in &mut settled.results {
+            self.0.finish(*ordinal, result);
         }
     }
 }

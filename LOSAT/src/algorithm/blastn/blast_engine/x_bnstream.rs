@@ -118,11 +118,9 @@ pub(super) fn hand_over_all<R, H: InOrder<usize, R> + ?Sized>(results: Vec<R>, s
             waiting.push((i, steps.settle_next(i, found)));
         }
     }
-    waiting.par_iter_mut().for_each(|(i, (settled, open))| {
-        if *open {
-            finish.finish(*i, settled);
-        }
-    });
+    waiting
+        .par_iter_mut()
+        .for_each(|(i, (settled, _))| finish.finish(*i, settled));
     for (i, (settled, _)) in waiting {
         steps.save(i, settled);
     }

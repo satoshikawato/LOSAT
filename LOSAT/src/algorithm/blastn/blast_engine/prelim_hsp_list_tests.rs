@@ -688,3 +688,158 @@ fn a_cut_before_a_worse_hsp_with_the_same_start_still_refuses_it() {
     let (_, calls, skipped) = check_every_cut(&lists, 2, TWO_QUERIES);
     assert_eq!((calls, skipped), (4, 1));
 }
+
+/// The random list of the chunk of 1,000 letters after `chunks` others, sorted as a chunk's list
+/// is, or one in four in any order; `number` counts the HSPs, which tells two ties apart. Starts,
+/// lengths and scores come from few values, so many query ranges lie within others, also outside
+/// the context, and many HSPs of different contexts are ties. About a third lies over an end of the
+/// chunk, mostly on one diagonal with those of the next chunk, where two chunks' HSPs merge.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn chunk_of_random_hits(rng: &mut Rng, chunks: usize, number: &mut u32) -> Vec<PrelimHit> {
+    let offset = chunks * (CHUNK - OVERLAP);
+    let mut hits: Vec<PrelimHit> = Vec::new();
+    for _ in 0..[0, 2, 8, 24][rng.below(4)] {
+        *number += 1;
+        let context = rng.below(6) as u32;
+        let mut hit = match rng.below(4) {
+            0 if !hits.is_empty() => hits[rng.below(hits.len())].clone(),
+            _ => {
+                let length = 12 + rng.below(8) * 4 + rng.below(4);
+                let from = rng.below(90) as i32 / 5 * 5 - 5 + rng.below(4) as i32;
+                // The letter of the chunk where the query range would start, on the merges'
+                // diagonal.
+                let start = match rng.below(6) {
+                    0 if chunks > 0 => from.max(20) as usize - 20,
+                    1 => CHUNK - OVERLAP - 20 + from.max(0) as usize,
+                    _ => OVERLAP + rng.below(6) * 100,
+                };
+                PrelimHit {
+                    context_idx: 0,
+                    query_idx: 0,
+                    query_frame: 1,
+                    query_context_offset: 0,
+                    prelim_qs: from,
+                    prelim_qe: from + length as i32,
+                    prelim_ss: offset + start,
+                    prelim_se: offset + start + length,
+                    prelim_score: [30, 31, 40][rng.below(3)],
+                    seed_qs: 0,
+                    seed_ss: 0,
+                    prelim_evalue: 0.0,
+                }
+            }
+        };
+        hit.context_idx = context;
+        hit.query_idx = context / 2;
+        hit.query_frame = [1, -1][context as usize % 2];
+        hit.query_context_offset = *number as i32;
+        hit.seed_qs = hit.prelim_qs + 5;
+        hit.seed_ss = hit.prelim_ss + 5;
+        hits.push(hit);
+    }
+    if rng.below(4) > 0 {
+        hits.sort_by(score_compare_prelim_hits);
+    }
+    hits
+}
+
+const CHUNK: usize = 1_000;
+const OVERLAP: usize = 100;
+
+// `-subject_besthit`, three to five chunks of random lists (`chunk_of_random_hits`): the subject's
+// list is the same, field by field and in order, whether each chunk's list waits whole or cut down
+// (`drop_contained_prelim_hits`). (The test is here for this file's batch.) The rounds reach lists
+// cut down, merges of two chunks' HSPs, and lists whose order the swaps of the whole list decide
+// (`KeptChunk::merge_order`). Catches a query range widened by the filter's margin, an HSP of the
+// overlap that is dropped or drops another, a tie that drops one, and the order left out.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_chunks_list_cut_down_before_it_waits_gives_the_same_best_hits() {
+    use super::super::diag_spec::{HandOver, KeptChunk};
+    use super::super::{drop_contained_prelim_hits, prelim_subject::merge_settled};
+    let contexts: Vec<Vec<u8>> = (0..6).map(|_| vec![0; 100]).collect();
+    let lists = Lists::new(&contexts, vec![0; 100]);
+    let form = Form {
+        dp: true,
+        ahead: false,
+        separation: 0,
+    };
+    let (mut whole_hsps, mut waiting_hsps) = (0, 0);
+    let (mut merges, mut order_decides, mut unsorted) = (0, 0, 0);
+    with_search_pool(1, "blastn", |pool| {
+        lists.with(pool, form, |gapped, _| {
+            let batch = &PrelimBatch {
+                subject_besthit: true,
+                query_lengths: &[100; 3],
+                ..*gapped.batch
+            };
+            let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+            for round in 0..5_000 {
+                let mut number = 0;
+                let chunks: Vec<Vec<PrelimHit>> = (0..3 + rng.below(3))
+                    .map(|chunk| chunk_of_random_hits(&mut rng, chunk, &mut number))
+                    .collect();
+                let overlap = |chunk: usize| if chunk == 0 { 0 } else { OVERLAP };
+                let list = |cut: bool, with_order: bool| {
+                    let kept = chunks.iter().enumerate().map(|(chunk, hits)| {
+                        let offset = chunk * (CHUNK - OVERLAP);
+                        let mut hits = hits.clone();
+                        let mut merge_order = Vec::new();
+                        if cut {
+                            merge_order =
+                                drop_contained_prelim_hits(&mut hits, offset, overlap(chunk));
+                        }
+                        if !with_order {
+                            merge_order.clear();
+                        }
+                        KeptChunk {
+                            offset,
+                            overlap: overlap(chunk),
+                            hits,
+                            merge_order,
+                            found: HandOver::Nothing,
+                        }
+                    });
+                    let kept: Vec<KeptChunk> = kept.collect();
+                    let waiting: usize = kept.iter().map(|chunk| chunk.hits.len()).sum();
+                    let merged = match round % 2 {
+                        0 => merge_settled::<false>(batch, 0, kept),
+                        _ => merge_settled::<true>(batch, 0, kept),
+                    };
+                    (format!("{merged:?}"), merged, waiting)
+                };
+                let (want, merged, all) = list(false, true);
+                let (got, _, waiting) = list(true, true);
+                assert_eq!(got, want, "round {round}: {chunks:?}");
+                assert_eq!(
+                    merged.is_empty(),
+                    all == 0,
+                    "round {round}: a refused merge"
+                );
+                whole_hsps += all;
+                waiting_hsps += waiting;
+                merges += usize::from(
+                    (merged.iter()).any(|hsp| hsp.prelim_se - hsp.prelim_ss > 12 + 7 * 4 + 3),
+                );
+                order_decides += usize::from(list(true, false).0 != want);
+                unsorted += usize::from(chunks.iter().any(|hits| {
+                    !hits.is_sorted_by(|a, b| score_compare_prelim_hits(a, b).is_le())
+                }));
+            }
+        });
+        Ok(())
+    })
+    .unwrap();
+    eprintln!(
+        "{whole_hsps} HSPs, {waiting_hsps} after the cut; rounds with a merge {merges}, where the \
+         order decides {order_decides}, with an unsorted list {unsorted}"
+    );
+    assert!(waiting_hsps < whole_hsps);
+    assert!(merges > 100 && order_decides > 10 && unsorted > 0);
+}

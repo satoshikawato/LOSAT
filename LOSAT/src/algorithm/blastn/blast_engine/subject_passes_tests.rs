@@ -61,6 +61,7 @@ fn a_failed_read_in_a_finish_is_the_first_in_item_order_and_leaves_the_other_lis
                     } else {
                         list(item, chunk)
                     },
+                    merge_order: Vec::new(),
                     found: HandOver::Nothing,
                 });
                 Settled::Apart(chunks.collect())

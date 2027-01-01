@@ -783,7 +783,30 @@ pub(super) struct KeptChunk {
     pub(super) offset: usize,
     pub(super) overlap: usize,
     pub(super) hits: Vec<PrelimHit>,
+    /// Where the list is cut down (`drop_contained_prelim_hits`), its order for a merge with the
+    /// chunks before it, empty for that of `hits`.
+    pub(super) merge_order: Vec<u32>,
     pub(super) found: HandOver,
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl KeptChunk {
+    /// `chunk` with the whole list and what else its search found.
+    pub(super) fn of(
+        chunk: &super::SubjectChunk,
+        (hits, found): (Vec<PrelimHit>, HandOver),
+    ) -> Self {
+        KeptChunk {
+            offset: chunk.offset,
+            overlap: chunk.overlap,
+            hits,
+            merge_order: Vec::new(),
+            found,
+        }
+    }
 }
 
 /// A worker's long sequence before its merge (`HandOver::Apart`).
@@ -804,7 +827,9 @@ impl XWaitingBytes for HandOver {
             Self::Searched(found) => std::mem::size_of_val(&*found.0),
             Self::Apart(apart) => {
                 let of = |chunk: &KeptChunk| {
-                    (chunk.hits.x_waiting_bytes()).saturating_add(chunk.found.x_waiting_bytes())
+                    (chunk.hits.x_waiting_bytes())
+                        .saturating_add(chunk.merge_order.x_waiting_bytes())
+                        .saturating_add(chunk.found.x_waiting_bytes())
                 };
                 std::mem::size_of::<Apart>()
                     .saturating_add(apart.before.x_waiting_bytes())

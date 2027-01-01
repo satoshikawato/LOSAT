@@ -412,28 +412,71 @@ fn searched_again(stderr: &str) -> (u64, u64) {
     (again.parse().unwrap(), letters.parse().unwrap())
 }
 
+/// Puts parts of two new random queries, `b1` and `b2`, of 520 letters into the second and the
+/// third chunk of `letters` (`long_sequence`), and returns the queries. The filter of
+/// `-subject_besthit` removes a hit whose query range lies within three letters of a better one's.
+/// Of the parts X (1-498), A (11-500) and C (14-502), A removes C, and X removes A but not C. `b1`
+/// has A and C in the earlier chunk, so X alone is left; `b2` has X there, so X and C are left. One
+/// filter after the last chunk, or the chunks in another order, leaves X and C of `b1`; the
+/// filter's margin inside one chunk before the merge, X alone of `b2`.
+fn best_hit_parts(prng: &mut Prng, letters: &mut [u8]) -> Vec<u8> {
+    const X: std::ops::Range<usize> = 0..498;
+    const A: std::ops::Range<usize> = 10..500;
+    const C: std::ops::Range<usize> = 13..502;
+    let (earlier, later) = (7_000_000, 10_200_000);
+    let mut fasta = Vec::new();
+    for (name, parts) in [
+        ("b1", [(earlier, A), (earlier + 2_000, C), (later, X)]),
+        (
+            "b2",
+            [(earlier + 4_000, X), (later + 2_000, A), (later + 4_000, C)],
+        ),
+    ] {
+        let query: Vec<u8> = (0..520).map(|_| prng.letter()).collect();
+        for (at, part) in parts {
+            letters[at + part.start..at + part.end].copy_from_slice(&query[part.clone()]);
+            // (No alignment goes on past the part.)
+            let around = (part.start.saturating_sub(8)..part.start).chain(part.end..part.end + 8);
+            for index in around {
+                letters[at + index] = if query[index] == b'A' { b'C' } else { b'A' };
+            }
+        }
+        fasta.extend_from_slice(format!(">{name}\n").as_bytes());
+        fasta.extend_from_slice(&query);
+        fasta.push(b'\n');
+    }
+    fasta
+}
+
 /// Short and long sequences in turn, as a database and as subjects: a tiny one, one of three chunks
 /// with the first dense sequence in the second, a short one, and one of two chunks with the second
 /// dense sequence in the second. The chunks with a dense sequence decide otherwise than on the
-/// one-thread table, and they alone are searched again: at least their letters, and fewer than those
-/// of the first long sequence. Sixteen threads can have both long sequences in work at once.
+/// one-thread table, and they alone are searched again: at least their letters, and fewer than
+/// those of the first long sequence. Sixteen threads can have both long sequences in work at once.
 /// Any thread merges and finishes a long sequence after its hand-over: with `-subject_besthit` the
-/// filter after each chunk, with `-ungapped` the re-evaluation on the sequence's letters.
-/// `LOSAT_X_BNUNITS=0` searches by batches of chunks, `LOSAT_X_BNREAD=0` gives the hand-over the whole
-/// sequence, `LOSAT_X_BNHANDANY=0` has one thread hand every sequence over, and without the two
-/// streams the results are handed over when they are all there. On a database cut short in its first long sequence, whose last byte is read with
-/// its block, the search ends with one thread's error.
+/// filter after each chunk, with `-ungapped` the re-evaluation on the sequence's letters. Two
+/// queries (`best_hit_parts`) have parts in two chunks of the first long sequence, whose best hits
+/// show the order of the chunks and the filter between them. `LOSAT_X_BNUNITS=0` searches by
+/// batches of chunks, `LOSAT_X_BNREAD=0` gives the hand-over the whole sequence,
+/// `LOSAT_X_BNHANDANY=0` has one thread hand every sequence over, and without the two streams the
+/// results are handed over when they are all there. On a database cut short in its first long
+/// sequence, whose last byte is read with its block, the search ends with one thread's error.
 #[test]
 fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
     let dir = unique_dir("losat-diag-history-turns");
-    std::fs::write(dir.join("query.fa"), queries(0)).unwrap();
     let mut prng = Prng(0x5851_f42d_4c95_7f2d);
     let dense = dense_sequences();
-    let first = long_sequence(
+    let mut first = long_sequence(
         &mut prng,
         10_400_000,
         &[String::new(), dense[0].clone(), String::new()],
     );
+    let best_hit_queries = best_hit_parts(&mut prng, &mut first);
+    std::fs::write(
+        dir.join("query.fa"),
+        [queries(0), best_hit_queries].concat(),
+    )
+    .unwrap();
     let second = long_sequence(&mut prng, 5_400_000, &[String::new(), dense[1].clone()]);
     let subjects = dir.join("subjects.fa");
     write_fasta(
@@ -447,6 +490,17 @@ fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
     );
     let db = dir.join("db");
     make_database(&subjects, &db, None);
+    let output = losat()
+        .args("blastn -task megablast -subject_besthit -num_threads 1 -outfmt".split(' '))
+        .args(["6 qseqid sseqid qstart qend", "-query"])
+        .arg(dir.join("query.fa"))
+        .arg("-db")
+        .arg(&db)
+        .output()
+        .expect("run losat blastn");
+    let table = String::from_utf8(output.stdout).unwrap();
+    let best: Vec<&str> = table.lines().filter(|row| row.starts_with('b')).collect();
+    assert_eq!(best, ["b1\t2\t1\t498", "b2\t2\t1\t498", "b2\t2\t14\t502"]);
     let switches: &[&[(&str, &str)]] = &[
         &[],
         &[("LOSAT_X_BNUNITS", "0")],

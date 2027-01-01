@@ -51,7 +51,7 @@ use std::sync::atomic::AtomicU64;
 ))]
 use super::{
     diag_spec::{self, ChainLengths, HandOver, OrdinalCheck},
-    x_few_subj, MAX_DBSEQ_LEN,
+    drop_contained_prelim_hits, x_few_subj, MAX_DBSEQ_LEN,
 };
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
 
@@ -1786,7 +1786,8 @@ fn x_claim_subject_chunks<const UNGAPPED: bool, const HARD: bool, const DEFERRED
         &search,
         merge,
         &|merge: &mut ChunkMerge<'_>, i: usize, found| {
-            merge.chunk::<UNGAPPED, DEFERRED>(subject, soft_ranges, &chunks[i], found)
+            let kept = KeptChunk::of(&chunks[i], found);
+            merge.chunk::<UNGAPPED, DEFERRED>(subject, soft_ranges, &chunks[i], kept)
         },
     );
     if every {
@@ -2127,7 +2128,8 @@ pub(super) fn collect_subject_prelim<
                     // Every job of the batch has ended. A failed read of a chunk's bytes, or a
                     // refused merge, ends the subject before a later batch.
                     for (chunk, found) in chunk_batch.iter().zip(chunk_results) {
-                        if !merge.chunk::<UNGAPPED, DEFERRED>(subject, soft_ranges, chunk, found) {
+                        let kept = KeptChunk::of(chunk, found);
+                        if !merge.chunk::<UNGAPPED, DEFERRED>(subject, soft_ranges, chunk, kept) {
                             return Vec::new();
                         }
                     }
@@ -2267,16 +2269,16 @@ fn settle_kept_chunks<const UNGAPPED: bool, const HARD: bool, const DEFERRED: bo
         subject_scratch,
     );
     merge.keeps = true;
-    for (chunk, KeptChunk { hits, found, .. }) in chunks.iter().zip(apart) {
-        if !merge.chunk::<UNGAPPED, DEFERRED>(subject, soft_ranges, chunk, (hits, found)) {
+    for (chunk, kept) in chunks.iter().zip(apart) {
+        if !merge.chunk::<UNGAPPED, DEFERRED>(subject, soft_ranges, chunk, kept) {
             break;
         }
     }
     merge.end();
 }
 
-/// Merges the list of the chunk at `offset`, the next one in chunk order, into the subject's, then the
-/// subject best-hit filter; an empty list is neither merged nor followed by the filter. `false` after a
+/// Merges the list of `chunk`, the next one in chunk order, into the subject's, then the subject
+/// best-hit filter; an empty list is neither merged nor followed by the filter. `false` after a
 /// refused merge (recorded, `record_batch_chunk_merge_error`), which ends the subject.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565,578-593
@@ -2284,11 +2286,22 @@ fn merge_chunk_list<const UNGAPPED: bool>(
     batch: &PrelimBatch<'_>,
     s_idx: usize,
     combined: &mut Vec<PrelimHit>,
-    (offset, overlap): (usize, usize),
-    hits: Vec<PrelimHit>,
+    chunk: KeptChunk,
 ) -> bool {
+    let KeptChunk {
+        offset,
+        overlap,
+        mut hits,
+        merge_order,
+        ..
+    } = chunk;
     if hits.is_empty() {
         return true;
+    }
+    // (An empty `combined` takes the list as it is, without the swaps.)
+    if !merge_order.is_empty() && !combined.is_empty() {
+        let in_order = merge_order.iter().map(|&at| hits[at as usize].clone());
+        hits = in_order.collect();
     }
     let split = HspListSplit::Subject { offset };
     if merge_prelim_hit_lists(combined, hits, split, overlap, !UNGAPPED).is_err() {
@@ -2311,8 +2324,7 @@ pub(super) fn merge_settled<const UNGAPPED: bool>(
 ) -> Vec<PrelimHit> {
     let mut combined = Vec::new();
     for chunk in chunks {
-        let cut = (chunk.offset, chunk.overlap);
-        if !merge_chunk_list::<UNGAPPED>(batch, s_idx, &mut combined, cut, chunk.hits) {
+        if !merge_chunk_list::<UNGAPPED>(batch, s_idx, &mut combined, chunk) {
             return Vec::new();
         }
     }
@@ -2470,12 +2482,13 @@ impl<'m> ChunkMerge<'m> {
         (self.check.as_ref()).map(|_| ChainLengths::of_table(&self.subject_scratch.diag_hash))
     }
 
-    /// Merges what the search of `chunk`, the next one in chunk order, found: its list, or on a one-hit
-    /// diagonal hash that of its search again where its decisions are not the one-thread table's
-    /// (`OrdinalCheck::accepts`, `search_again`). Where the chunks stay apart (`keeps`) it is kept
-    /// instead. `false` ends the subject: after a refused merge (recorded,
-    /// `record_batch_chunk_merge_error`) or a failed read of a deferred sequence's bytes (the block's
-    /// error).
+    /// Merges what the search of `chunk`, the next one in chunk order, found: its list, or on a
+    /// one-hit diagonal hash that of its search again where its decisions are not the one-thread
+    /// table's (`OrdinalCheck::accepts`, `search_again`). Where the chunks stay apart (`keeps`) it
+    /// is kept instead, in a search with the subject best-hit filter without what the filter is
+    /// sure to remove (`drop_contained_prelim_hits`). `false` ends the subject: after a refused
+    /// merge (recorded, `record_batch_chunk_merge_error`) or a failed read of a deferred sequence's
+    /// bytes (the block's error).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500,565,578-593
     fn chunk<const UNGAPPED: bool, const DEFERRED: bool>(
@@ -2483,7 +2496,7 @@ impl<'m> ChunkMerge<'m> {
         subject: &PrelimSubject<'_>,
         soft_ranges: &[(i32, i32)],
         chunk: &SubjectChunk,
-        (mut hits, mut found): (Vec<PrelimHit>, HandOver),
+        mut kept: KeptChunk,
     ) -> bool {
         if DEFERRED && self.deferred.is_some_and(StageBlock::x_failed) {
             // (The block's error is what the subject hands over.)
@@ -2492,7 +2505,8 @@ impl<'m> ChunkMerge<'m> {
         }
         let batch = self.scan.batch;
         if let Some(check) = self.check.as_mut() {
-            if let Err(found) = check.accepts(std::mem::replace(&mut found, HandOver::Nothing)) {
+            let found = std::mem::replace(&mut kept.found, HandOver::Nothing);
+            if let Err(found) = check.accepts(found) {
                 let held;
                 let held = if DEFERRED {
                     if self.window.is_none() {
@@ -2531,20 +2545,23 @@ impl<'m> ChunkMerge<'m> {
                         ))
                     },
                 );
-                hits = again.unwrap_or(hits);
+                if let Some(again) = again {
+                    kept.hits = again;
+                    kept.merge_order = Vec::new();
+                }
             }
         }
-        let (offset, overlap) = (chunk.offset, chunk.overlap);
         if self.keeps {
-            self.subject_scratch.diag_hash.keep_apart(KeptChunk {
-                offset,
-                overlap,
-                hits,
-                found,
-            });
+            // (On a worker's table. A list searched again at the hand-over stays whole: its merge
+            // comes next, and the other sequences wait for the hand-over.)
+            if batch.subject_besthit && self.check.is_none() {
+                kept.merge_order =
+                    drop_contained_prelim_hits(&mut kept.hits, kept.offset, kept.overlap);
+            }
+            self.subject_scratch.diag_hash.keep_apart(kept);
             return true;
         }
-        merge_chunk_list::<UNGAPPED>(batch, subject.s_idx, self.combined, (offset, overlap), hits)
+        merge_chunk_list::<UNGAPPED>(batch, subject.s_idx, self.combined, kept)
     }
 
     /// After the last chunk: the next batch and the next subject go on from the one-thread table

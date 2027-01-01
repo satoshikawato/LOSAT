@@ -890,6 +890,21 @@ else:
             with self.assertRaisesRegex(SystemExit, "no other marker"):
                 db_search_fixtures.freeze_own({**row, **change}, Path("/none"), {})
 
+    def test_freeze_keeps_a_row_of_a_changed_input(self):
+        row = {"row_id": "db.a.6", "covers": "x | ncbi-changed: the database in version 4"}
+        self.assertEqual(db_search_fixtures.changed_input(row), "the database in version 4")
+        self.assertIsNone(db_search_fixtures.changed_input({"covers": "ncbi-changed: y"}))
+        with self.assertRaises(SystemExit):
+            db_search_fixtures.changed_input({"covers": "x | ncbi-changed:"})
+        directory = self.rows_dir(row)
+        frozen = directory / "rows/frozen/db.a.6.out"
+        frozen.parent.mkdir()
+        frozen.write_bytes(b"kept\n")
+        self.harness(directory, "freeze", "--ncbi-bin", str(self.programs("blastp")))
+        self.assertEqual(frozen.read_bytes(), b"kept\n")
+        self.assertIn("ncbi-changed", db_search_fixtures.threads_contract(
+            {**row, "kind": "ncbi", "program": "blastp", "db": "d", "query": "q.fa", "extra_args": "", "outfmt": "6"}))
+
     def test_the_proof_ends_with_1_where_a_row_differs(self):
         """Its workers take the rows of --rows-dir whatever way Python starts processes."""
         apart = self.SUBJECTS.replace(b"seq1", b"seq3")

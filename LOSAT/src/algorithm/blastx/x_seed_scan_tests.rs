@@ -128,22 +128,16 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
             .iter()
             .map(|_| Diagonals::new(length, window).unwrap())
             .collect();
-        // EXPERIMENT (LOSAT_X_BXUNGAPSENT): the same arms with the sentinel walks, without and
-        // with the shadow's comparison.
+        // EXPERIMENT (LOSAT_X_BXUNGAPSENT): the same arms with the sentinel walks.
         let mut sent_tables: Vec<_> = arms
             .iter()
-            .map(|_| {
-                [
-                    Diagonals::new(length, window).unwrap(),
-                    Diagonals::new(length, window).unwrap(),
-                ]
-            })
+            .map(|_| Diagonals::new(length, window).unwrap())
             .collect();
         let lead: Vec<u8> = std::iter::once(0).chain(subject.iter().copied()).collect();
         for state in 0..4 {
             for d in tables
                 .iter_mut()
-                .chain(sent_tables.iter_mut().flatten())
+                .chain(&mut sent_tables)
                 .chain([&mut reference])
             {
                 if state == 2 {
@@ -194,33 +188,31 @@ fn direct_scan_loop_matches_ncbi_hits_and_reference_diagonal_table() {
                     "window={window} state={state} byte={scan_byte:?} hit_bf={hit_bf}"
                 );
             }
-            for (&(scan_byte, hit_bf), pair) in arms.iter().zip(&mut sent_tables) {
-                for (d, shadow) in pair.iter_mut().zip([false, true]) {
-                    let hits = by_word_size!(
-                        options.word_size,
-                        W => x_word_finder_direct_sent::<_, W>(
-                            &batch,
-                            &params,
-                            &options,
-                            &subject,
-                            table_for(scan_byte),
-                            d,
-                            scan_byte,
-                            hit_bf,
-                            XSent::for_test(Blosum62Bx, &batch.sequence_start, &lead, shadow),
-                        )
+            for (&(scan_byte, hit_bf), d) in arms.iter().zip(&mut sent_tables) {
+                let hits = by_word_size!(
+                    options.word_size,
+                    W => x_word_finder_direct_sent::<_, W>(
+                        &batch,
+                        &params,
+                        &options,
+                        &subject,
+                        table_for(scan_byte),
+                        d,
+                        scan_byte,
+                        hit_bf,
+                        XSent::for_test(Blosum62Bx, &batch.sequence_start, &lead),
                     )
-                    .unwrap();
-                    let arm = format!(
-                        "window={window} state={state} \
-                             byte={scan_byte:?} hit_bf={hit_bf} sent shadow={shadow}"
-                    );
-                    assert_eq!(hits, plain, "{arm}");
-                    assert!(
-                        d.offset == reference.offset && d.entries == reference.entries,
-                        "{arm}"
-                    );
-                }
+                )
+                .unwrap();
+                let arm = format!(
+                    "window={window} state={state} \
+                         byte={scan_byte:?} hit_bf={hit_bf} sent"
+                );
+                assert_eq!(hits, plain, "{arm}");
+                assert!(
+                    d.offset == reference.offset && d.entries == reference.entries,
+                    "{arm}"
+                );
             }
         }
         // EXPERIMENT (LOSAT_X_BXHITBF): the edge of the branch-free test's range. At the most

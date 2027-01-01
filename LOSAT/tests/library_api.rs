@@ -833,7 +833,16 @@ fn the_statistics_are_those_of_the_xml_report() {
         let typed = search_case(case, &query_bytes, &subject_bytes, &["6"]);
         assert_eq!(typed.query_stats.len(), queries.len(), "{context}");
         let xml = xml_report(case, &fixture(case.query), &fixture(case.subject));
-        let searched: Vec<usize> = (0..queries.len()).collect();
+        // deltablast's round 1 has a result, an `Iteration`, for each subject record.
+        let results = match case.program {
+            Program::Deltablast => read_fasta(case.program, Role::Subject, &subject_bytes)
+                .unwrap()
+                .len(),
+            _ => 1,
+        };
+        let searched: Vec<usize> = (0..queries.len())
+            .flat_map(|query| vec![query; results])
+            .collect();
         check_statistics(&context, &typed, &xml, &searched);
         assert!(
             typed.query_stats.iter().any(Option::is_some),

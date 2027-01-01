@@ -10,8 +10,9 @@
 //! under test is that the report and the messages are those of the reference compressed table
 //! (`LOSAT_X_BPCLUT=0`), which is built by the loops: blastp `-task blastp-fast`, blastx `-task
 //! blastx-fast` and tblastn `-task tblastn-fast` (word size 5), blastx and tblastn with `-word_size
-//! 6` (built in waves), at 1 and 2 threads (the serial builders and the pool's). That reports equal
-//! NCBI's is the business of the programs' fixtures.
+//! 6` (tblastn's table is built in waves, blastx's for a query of this length in one pass), at 1
+//! and 2 threads (the serial builders and the pool's). That reports equal NCBI's is the business of
+//! the programs' fixtures.
 //!
 //! With `LOSAT_X_STATS` the `[X_STATS] CLUTPAIRS tables= rows=` line counts the pair tables and the
 //! rows the searches made, so the default is shown to read the rows; the reference table prints no

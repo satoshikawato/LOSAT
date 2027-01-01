@@ -3262,10 +3262,9 @@ Rebuilding less:
   `0 <= diag_offset` and `diag_offset + length + 2 window < 2^30` (otherwise the loop without the test runs: a
   window equal to the word size, or a subject of about 2^29 letters or a `-window_size` near 2^29). The
   AVX2 batches of `LOSAT_X_BPDIAG` (the x86-64 default) and blastp-fast's loop on the reference compressed
-  table keep their own tests; blastp-fast's loop on the flat table with the branch-free list takes the test always, natively
-  (`x_scan_flat_fseed_loop`; `LOSAT_X_BPHITBF=0` does not turn it off there). With `LOSAT_X_BPDIAG=0` 72-74 % of the hits of WSSV x
-  PajaWSV and of 300 yeast
-  proteins x the fly proteome are too far, 18.6-18.8 % overlap, 2.5-3.7 % meet a flag-1 entry and 4.7-5.3 %
+  table keep their own tests; blastp-fast's loop on the flat table always takes the test, on every target
+  (`x_scan_flat_fseed_loop`; `LOSAT_X_BPHITBF=0` does not turn it off there). With `LOSAT_X_BPDIAG=0` 72-74 % of the
+  hits of WSSV x PajaWSV and of 300 yeast proteins x the fly proteome are too far, 18.6-18.8 % overlap, 2.5-3.7 % meet a flag-1 entry and 4.7-5.3 %
   are candidates (v4-A10 probe bp1). With `LOSAT_X_STATS` (and the `xstats` feature) `main` prints
   `[X_STATS] BPHITBF subjects=N` at exit when N is not zero (N: the subjects this loop scanned).
   Measured 2026-10-20 on the workstation (node 0, one physical core, its HT sibling idle, warmed 3 s before

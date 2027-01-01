@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::blastp::x_seed_fused::XDiagMode;
 use crate::algorithm::blastx::{input::parse_fasta, parameters, query_setup::prepare_queries};
+use crate::utils::random_tests::Random;
 
 /// The cell tests this machine can run (blastp's AVX2 batches, with LOSAT_X_BXCROSS its
 /// batches, their calls deferred with LOSAT_X_BXCROSSDEFER and not, and LOSAT_X_BXCROSS128's
@@ -379,33 +380,32 @@ fn the_fused_loop_matches_the_reference_on_many_cells_and_subjects() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:513-606
 // The same 6 kb against subjects that the protein files of the tests above do not give: 0 to 12
 // residues (fewer than a word, one scan position, a few), and 13 to 300 residues, of any code 1 to
-// 27, of one letter, or copied from a frame of the query with substitutions (long walks, and hits of one diagonal close together,
-// so that the cross-cell batches meet repeated entries). One table for all of them from a fresh
-// start, and single ones from just below 2^30, which the longer ones pass from 150 below.
+// 27, of one letter, or copied from a frame of the query with substitutions (long walks, and hits
+// of one diagonal close together, so that the cross-cell batches meet repeated entries). One table
+// for all of them from a fresh start, and single ones from just below 2^30, which the longer ones
+// pass from 150 below.
 #[test]
 fn the_fused_loop_matches_the_reference_on_short_and_random_subjects() {
     let (query, _, _) = other_matrix_inputs();
-    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
-    let mut below = |n: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state % n as u64) as usize
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let (batch, ..) = search(&query, 40, 100, false);
     let mut subjects = Vec::new();
     for i in 0..278 {
-        let n = if i < 78 { i % 13 } else { 13 + below(288) };
-        let context = &batch.contexts[below(batch.contexts.len())];
+        let n = if i < 78 {
+            i % 13
+        } else {
+            13 + random.below(288)
+        };
+        let context = &batch.contexts[random.below(batch.contexts.len())];
         let frame = &batch.sequence_start[1 + context.offset..][..context.length];
-        let from = below(frame.len() - n);
-        let letter = 1 + below(27) as u8;
-        let kind = below(4);
+        let from = random.below(frame.len() - n);
+        let letter = 1 + random.below(27) as u8;
+        let kind = random.below(4);
         let mut subject: Vec<u8> = (0..n)
             .map(|k| match kind {
-                0 => 1 + below(27) as u8,
+                0 => 1 + random.below(27) as u8,
                 1 => letter,
-                _ if below(12) == 0 => 1 + below(27) as u8,
+                _ if random.below(12) == 0 => 1 + random.below(27) as u8,
                 _ => frame[from + k],
             })
             .collect();

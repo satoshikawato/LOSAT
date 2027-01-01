@@ -483,7 +483,13 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
     let list = directory.write("list.txt", "AB000001.1\nNP_000001.1\n");
     let mut failed = Vec::new();
     let mut warned = 0;
-    for program in Program::ALL {
+    // (rpsblast and rpstblastn have no option of a list or a mask, and their searches need a
+    // database of profiles: their resolution is a test of `src/api/resolve_tests.rs`.)
+    let programs = Program::ALL.iter().copied();
+    let programs: Vec<Program> = programs
+        .filter(|program| ![Program::Rpsblast, Program::Rpstblastn].contains(program))
+        .collect();
+    for &program in &programs {
         let protein = matches!(
             program,
             Program::Blastp | Program::Blastx | Program::Psiblast
@@ -570,7 +576,7 @@ fn a_failure_is_the_searchs_and_the_command_lines() {
     );
     // The two cases of a taxid list without the taxonomy file, and the text list of Seq-ids: a
     // warning, and the database resolves.
-    assert_eq!(warned, 3 * Program::ALL.len());
+    assert_eq!(warned, 3 * programs.len());
 }
 
 /// A search strategy's database resolves as the one of its name, with the running program's names

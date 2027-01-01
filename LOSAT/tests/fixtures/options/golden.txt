@@ -2030,6 +2030,7 @@ query_loc = None
 parse_deflines = false
 num_threads = 1
 mt_mode = None
+first_query_ordinal = 0
 [rpsblast -export_search_strategy x]
 - export_search_strategy = None
 + export_search_strategy = "x"
@@ -2168,6 +2169,7 @@ parse_deflines = false
 num_threads = 1
 mt_mode = None
 use_sw_tback = false
+first_query_ordinal = 0
 [rpstblastn -export_search_strategy x]
 - export_search_strategy = None
 + export_search_strategy = "x"

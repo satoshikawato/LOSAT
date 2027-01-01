@@ -37,6 +37,7 @@ import type { SequenceFiles } from '../application/sequence-files';
 import type { ToolDraft } from '../application/tool-draft';
 import type { RunSnapshot } from '../domain/run';
 import { announce } from './announcer';
+import { copyCommand } from './copy-command';
 import { fastaFiles } from './fasta-files';
 import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
@@ -117,7 +118,7 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
   ]);
   const missing = () => withRemedy(`${part} could not be loaded.`, resultsHeld.value);
   // Empty for a tab: the notice above the tabs says that it could not be loaded, and what to do.
-  const errorComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
+  const missingComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
   const failed = ref(false);
   let loading: Promise<T> | undefined;
   const load = (): Promise<T> =>
@@ -130,7 +131,9 @@ function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ de
         throw error;
       },
     ));
-  return { component: defineAsyncComponent({ loader: load, loadingComponent, errorComponent, delay: 400 }), failed, load };
+  // Not as its `errorComponent`: Vue then also writes the error, which the page has already said, to the console.
+  const component = defineAsyncComponent({ loader: () => load().catch(() => missingComponent as Component as T), loadingComponent, delay: 400 });
+  return { component, failed, load };
 }
 const tabName = (tab: MainTab) => `The ${[...MAIN_TABS, ...TOOL_TABS].find((each) => each.value === tab)!.label} tab`;
 const resultsLazy = lazyPanel(tabName('results'), () => import('./ResultsPanel.vue'));
@@ -147,6 +150,7 @@ const draftState = useStore(props.draft.state);
 const settingsState = useStore(props.searchSettings.state);
 /** The form is being filled or read, or its search is starting: "Edit Search" waits, so that it changes neither. */
 const editBusy = computed(() => draftState.value.submitting || settingsState.value.busy || settingsState.value.asking === true);
+const editReading = computed(() => settingsState.value.asking === true && settingsState.value.question === undefined);
 const releaseState = useStore(props.releases.state);
 /** Whether runs hold results, which a reload loses. */
 const resultsHeld = computed(() => state.value.runs.some(holdsResults));
@@ -531,6 +535,7 @@ onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));
   window.addEventListener('dragover', keep);
   window.addEventListener('drop', keep);
+  document.addEventListener('copy', copyCommand);
   window.addEventListener('popstate', onPopState);
   stopHold = holdWhilePressed(
     () => mainArea.value,
@@ -544,6 +549,7 @@ onUnmounted(() => {
   for (const cancel of [...pendingRefStops]) cancel();
   window.removeEventListener('dragover', keep);
   window.removeEventListener('drop', keep);
+  document.removeEventListener('copy', copyCommand);
   window.removeEventListener('popstate', onPopState);
   stopHold();
 });
@@ -616,8 +622,10 @@ onUnmounted(() => {
         :runs="state.runs"
         :counts="counts"
         :edit-busy="editBusy"
+        :edit-reading="editReading"
         @search="showSearch"
         @edit-search="editSearch"
+        @cancel-edit="searchSettings.cancelEdit()"
         @use-in-blastn="useCountsInBlastn"
         @use-taxid-in-blastn="useTaxidInBlastn"
         @mask-with-counts="maskWithCounts"

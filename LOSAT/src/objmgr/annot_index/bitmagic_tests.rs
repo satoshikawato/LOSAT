@@ -29,6 +29,7 @@
 //! `BM_DIFF_IN` names a case file.
 
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn hex(text: &str) -> Vec<u8> {
     let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -556,13 +557,8 @@ fn a_list_set_at_once_leaves_what_the_calls_leave() {
     // stops) against `gap_set_value` bit by bit: the same written entries of `gap_temp_block_`,
     // those past the block's end included, in any order of the list, with joins, splits, bits 0
     // and 65535, repeats, and lists that take the block to the header's 13 bits
-    let mut state = 777u64;
-    let mut next = |n: u32| {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((state >> 33) % u64::from(n)) as u32
-    };
+    let mut random = Random::lcg(777);
+    let mut next = |n: u32| random.below(n);
     let mut bits: Box<Block> = Box::new([0; 1024]);
     // cases that stop at the 13-bit edge, and cases whose calls leave entries past the end
     let (mut stops, mut left) = (0, 0);
@@ -664,13 +660,8 @@ fn a_list_after_an_end_on_the_bit_before_its_first_word() {
     // the block's entries below the first word held stay where they are: an end on the last bit
     // before that word (64 w - 1) is not one of them, since the run after it starts in the word
     // (the stretch's first bit reads it); against `gap_set_value` bit by bit
-    let mut state = 9090u64;
-    let mut next = |n: u32| {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((state >> 33) % u64::from(n)) as u32
-    };
+    let mut random = Random::lcg(9090);
+    let mut next = |n: u32| random.below(n);
     let mut bits: Box<Block> = Box::new([0; 1024]);
     for case in 0..3000 {
         let w = 1 + next(1023);
@@ -762,13 +753,8 @@ fn a_run_start_reads_the_block_where_no_word_is_held() {
     // `run_start` against the bits read one by one: those of the words held in `bits`, the
     // block's elsewhere (the held words hold anything; the others hold garbage that it must not
     // read); runs that cross words held and words not held, and start at a word's first bit
-    let mut state = 4242u64;
-    let mut next = |n: u32| {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((state >> 33) % u64::from(n)) as u32
-    };
+    let mut random = Random::lcg(4242);
+    let mut next = |n: u32| random.below(n);
     let mut bits: Box<Block> = Box::new([0; 1024]);
     for case in 0..20000 {
         let mut ends: Vec<u16> = (0..next(12))
@@ -1017,13 +1003,7 @@ fn bit_blocks() {
 #[test]
 fn queries_match_a_plain_bitmap() {
     // blocks 0, 1 and 3 from words of a fixed generator, block 2 full
-    let mut state = 0x1234_5678_9abc_def0u64;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x1234_5678_9abc_def0);
     let mut tokens = vec![];
     let mut bits: Vec<bool> = vec![];
     for nb in 0..4 {
@@ -1034,7 +1014,7 @@ fn queries_match_a_plain_bitmap() {
         }
         tokens.push(11);
         for _ in 0..2048 {
-            let r = next();
+            let r = random.next();
             let word = match r % 4 {
                 0 => 0,
                 1 => u32::MAX,

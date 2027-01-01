@@ -21,24 +21,14 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-698
 
-use std::path::PathBuf;
 use std::process::Command;
 
-fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seqalign")
-}
+use crate::support::fixture;
 
-/// The CLI without the caller's LOSAT_* variables (as `cli_smoke.rs`; the BLASTX worker log
-/// of an `--all-features` build stays).
+/// The CLI in the fixture folder.
 fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.current_dir(fixtures());
+    let mut command = crate::support::losat();
+    command.current_dir(fixture("seqalign"));
     command
 }
 
@@ -88,7 +78,7 @@ fn subject_searches_write_ncbis_seq_annots() {
     ];
     for (name, argv) in searches {
         for outfmt in ["8", "9", "12"] {
-            let expected = std::fs::read(fixtures().join(format!("{name}_fmt{outfmt}.out")))
+            let expected = std::fs::read(fixture(&format!("seqalign/{name}_fmt{outfmt}.out")))
                 .expect("NCBI's output");
             for threads in ["1", "4", "8", "16"] {
                 let output = losat()
@@ -203,7 +193,7 @@ fn translated_subject_searches_write_ncbis_seq_annots() {
     ];
     for (name, argv, formats) in searches {
         for &outfmt in formats {
-            let expected = std::fs::read(fixtures().join(format!("{name}_fmt{outfmt}.out")))
+            let expected = std::fs::read(fixture(&format!("seqalign/{name}_fmt{outfmt}.out")))
                 .expect("NCBI's output");
             for threads in ["1", "4", "8", "16"] {
                 let output = losat()

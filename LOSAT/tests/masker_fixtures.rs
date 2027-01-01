@@ -23,11 +23,12 @@ use crate::ncbi_windows_paths::{
     alias_list_path_on_windows, canonical, mapped_file_paths_on_platform, ncbi_paths_on_windows,
     search_path_on_platform,
 };
+use crate::support::reports::merged_in_file;
+use crate::support::reports::short_btd::expected_short_btd;
+use crate::support::{clean, crate_dir, losat, scratch, test_file, TempPath};
 
 mod case_table_support;
-mod short_btd_support;
 mod windows_text_mode_support;
-use short_btd_support::expected_short_btd;
 use windows_text_mode_support::{
     refused_on_this_platform, windows_text_mode_refuses, NCBI_INVALID_ARCHIVE_STATUS,
     NCBI_INVALID_ARCHIVE_STDERR,
@@ -35,9 +36,7 @@ use windows_text_mode_support::{
 
 /// The fixtures of `program`.
 fn fixtures(program: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join(program)
+    test_file(program)
 }
 
 /// One row of the table: its name, the words after the program's name, the file of `< file`,
@@ -219,24 +218,13 @@ fn with_files(mut stdout: Vec<u8>, dir: &Path) -> Vec<u8> {
 fn command(binary: &Path, program: &str, case: &Case) -> Command {
     let dir = fixtures(program);
     let mut command = Command::new(binary);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI_")
-            || text.starts_with("BLAST")
-            || matches!(
-                text.as_ref(),
-                "ARCHIVE_FORMAT" | "PRE_FETCH_SEQS_LIMIT" | "BL2SEQ_LEGACY"
-            )
-        {
-            command.env_remove(&name);
-        }
-    }
+    clean(&mut command);
     let stdin = match &case.stdin {
         Some(file) => Stdio::from(fs::File::open(dir.join(file)).unwrap()),
         None => Stdio::null(),
     };
     command
+        .env_remove("LOSAT_BLASTX_WORKER_LOG")
         .env("NCBI_CONFIG_PATH", &dir)
         .envs(case.variables.iter().map(|(name, value)| (name, value)))
         .current_dir(&dir)
@@ -247,9 +235,9 @@ fn command(binary: &Path, program: &str, case: &Case) -> Command {
 }
 
 /// NCBI's stdout, stderr and exit status for `case` of `program`; a row of an approved exception
-/// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `TRUE_LENGTH_ROWS`). NCBI's
-/// bytes come from Linux. Where NCBI's code does otherwise on Windows, the row expects what it does
-/// there (the rest of the text is the Linux build's, which LOSAT writes on every platform):
+/// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `COUNTED_IDENT_ROWS`,
+/// `TRUE_LENGTH_ROWS`). NCBI's bytes come from Linux. Where NCBI's code does otherwise on Windows, the
+/// row expects what it does there (the rest of the text is the Linux build's, which LOSAT writes on every platform):
 /// - a directory does not open as a file (`CArg_InputFile::x_Open`: the `ifstream::open` of
 ///   MSVC's library fails on a directory, `is_open()` is false, the exception
 ///   `CArgException::eNoFile`), so `-in` naming one is "File is not accessible" as a file that
@@ -305,6 +293,10 @@ fn expected(program: &str, case: &Case) -> Streams {
             );
         }
         return (out, err, status);
+    }
+    if let Some((_, wide)) = counted_ident_row(program, &case.name) {
+        let (out, err, status) = expected_row(program, wide);
+        return (without_last_column(&out), err, status);
     }
     if cfg!(windows) {
         if let Some(directory) = input_directory(program, case) {
@@ -520,6 +512,34 @@ fn nested_query_row(program: &str, name: &str) -> Option<&'static (&'static str,
     NESTED_QUERY_ROWS
         .iter()
         .find(|(row, _)| program == "blast_formatter" && *row == name)
+}
+
+/// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS #2632`: a table whose only field of the alignment
+/// is `nident`, of an archive with a Seq-align whose `num_ident` is 0, for which NCBI BLAST+ 2.17.0
+/// prints that 0. LOSAT shows the count of the letters, the one of the same table with `pident`,
+/// and reads the subject as that table does, messages and exit status included. Each entry: the row
+/// and the row of the same words with `pident` as the last field, whose bytes without that column
+/// LOSAT writes (`expected`; `the_counted_ident_rows_are_ncbis_zeros_and_its_counts_with_pident`).
+const COUNTED_IDENT_ROWS: [(&str, &str); 1] = [("pigl_n0ac_0_nident", "pigl_n0ac_0_nident_pident")];
+
+/// The entry of `COUNTED_IDENT_ROWS` for the row `name` of `program`.
+fn counted_ident_row(program: &str, name: &str) -> Option<&'static (&'static str, &'static str)> {
+    COUNTED_IDENT_ROWS
+        .iter()
+        .find(|(row, _)| program == "blast_formatter" && *row == name)
+}
+
+/// The lines of the table `out` without their last column (tabs between the columns).
+fn without_last_column(out: &[u8]) -> Vec<u8> {
+    let lines = String::from_utf8(out.to_vec()).unwrap();
+    lines
+        .lines()
+        .map(|line| {
+            let (kept, _) = line.rsplit_once('\t').expect("a line of two columns");
+            format!("{kept}\n")
+        })
+        .collect::<String>()
+        .into_bytes()
 }
 
 /// blast_formatter's rows of an archive of that shape with masks that name more queries than its
@@ -3768,11 +3788,8 @@ fn windowmasker_empty_genome_reports_code_instead_of_blank_error() {
     );
     // Run the exact reported command in an empty directory: `losat windowmasker -mk_counts
     // -fa_list true -in list.txt -out c.counts` (rc 3).
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("windowmasker-empty-genome-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+    let dir = scratch("windowmasker-empty-genome");
+    let output = losat()
         .args([
             "windowmasker",
             "-mk_counts",
@@ -3786,7 +3803,6 @@ fn windowmasker_empty_genome_reports_code_instead_of_blank_error() {
         .current_dir(&dir)
         .output()
         .unwrap();
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(output.status.code(), Some(3));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
@@ -3827,20 +3843,16 @@ pub(crate) const NCBI_GAP_MODIFIER_WARNINGS: &str = concat!(
 /// ../winmask/counts/dm2L_u9.binary -in g.fa -outfmt fasta` on [`GAP_MODIFIER_FASTA`]).
 #[test]
 fn windowmasker_keeps_the_gap_modifier_a_warning_quotes() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("windowmasker-gap-modifiers-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("windowmasker-gap-modifiers");
     fs::write(dir.join("g.fa"), GAP_MODIFIER_FASTA).unwrap();
     let counts = fixtures("windowmasker").join("../winmask/counts/dm2L_u9.binary");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+    let output = losat()
         .args(["windowmasker", "-ustat"])
         .arg(&counts)
         .args(["-in", "g.fa", "-outfmt", "fasta"])
         .current_dir(&dir)
         .output()
         .unwrap();
-    let _ = fs::remove_dir_all(&dir);
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
@@ -4062,6 +4074,40 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
         );
         // NCBI completes the flat row.
         assert_eq!(expected_row(program, flat).2, 0, "{flat}");
+    }
+}
+
+/// The rows of `COUNTED_IDENT_ROWS` (`PD-LOSAT-NCBI-DEFECTS #2632`): each has the words and variables
+/// of its row with `pident`, but for that field; NCBI's own run of it prints 0 where the Seq-align
+/// counts no identity and, on every other line, the count that it prints with `pident`, which is
+/// above 0 on every line.
+#[test]
+fn the_counted_ident_rows_are_ncbis_zeros_and_its_counts_with_pident() {
+    let program = "blast_formatter";
+    let rows = cases(program);
+    let row = |name: &str| rows.iter().find(|case| case.name == name).expect(name);
+    let lines = |out: Vec<u8>| -> Vec<String> {
+        let out = String::from_utf8(out).unwrap();
+        out.lines().map(str::to_string).collect()
+    };
+    for &(name, wide) in &COUNTED_IDENT_ROWS {
+        let (case, wide_case) = (row(name), row(wide));
+        let mut words = case.words.clone();
+        let at = words.iter().position(|word| word == "-outfmt");
+        words[at.expect("-outfmt") + 1].push_str(" pident");
+        assert_eq!(words, wide_case.words, "{name}: the words of {wide}");
+        assert_eq!(case.variables, wide_case.variables, "{name}: {wide}");
+        let (zeros, _, status) = expected_row(program, name);
+        assert_eq!(status, 0, "{name}");
+        let (out, _, status) = expected_row(program, wide);
+        assert_eq!(status, 0, "{wide}");
+        let (zeros, counts) = (lines(zeros), lines(without_last_column(&out)));
+        assert_eq!(zeros.len(), counts.len(), "{name}: the lines of {wide}");
+        assert!(zeros.iter().any(|line| line == "0"), "{name}: no 0");
+        for (zero, count) in zeros.iter().zip(&counts) {
+            assert_ne!(count, "0", "{wide}");
+            assert!(zero == "0" || zero == count, "{name}: {zero}, not {count}");
+        }
     }
 }
 
@@ -4641,22 +4687,12 @@ fn merged_rows_that_differ(binary: &Path, program: &str) -> (usize, Vec<String>)
         // NCBI's stream in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
         let want = losat::wording::losat_output_bytes(&want).into_owned();
         ran += 1;
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "masker-merged-{program}-{}-{}",
-            case.name,
-            std::process::id()
-        ));
-        let one = fs::File::create(&path).unwrap();
-        let status = command(binary, program, &case)
-            .stdout(one.try_clone().unwrap())
-            .stderr(one)
-            .status()
-            .unwrap();
-        let got = fs::read(&path).unwrap();
-        let _ = fs::remove_file(&path);
-        if got != want || status.code() != Some(0) {
+        let dir = scratch("masker-merged");
+        let (status, got) =
+            merged_in_file(&mut command(binary, program, &case), &dir.join("merged"));
+        if got != want || status != Some(0) {
             eprintln!(
-                "--- {}: status {status}\nLOSAT: {:?}\nNCBI:  {:?}",
+                "--- {}: status {status:?}\nLOSAT: {:?}\nNCBI:  {:?}",
                 case.name,
                 String::from_utf8_lossy(&got),
                 String::from_utf8_lossy(&want)
@@ -4728,14 +4764,14 @@ fn dustmasker_posts_where_ncbi_does_in_one_file() {
 /// These formats write the same bytes to the standard output and to a file.
 #[test]
 fn windowmasker_writes_ncbis_counts_files_of_the_winmask_fixtures() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = crate_dir().join("tests");
     for (input, unit, sformat, counts) in [
         ("fasta/MG1655.fna", "9", "obinary", "mg1655_u9.obinary"),
         ("fasta/MG1655.fna", "9", "ascii", "mg1655_u9.ascii"),
         ("fasta/MG1655.fna", "9", "oascii", "mg1655_u9.oascii"),
         ("winmask/fasta/dm2L_60k.fa", "2", "obinary", "dm_u2.obinary"),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let output = losat()
             .current_dir(&tests)
             .args(["windowmasker", "-mk_counts", "-in", input, "-unit", unit])
             .args(["-sformat", sformat])
@@ -4844,10 +4880,8 @@ fn the_shell_words_of_the_table_are_read_as_the_shell_reads_them() {
 }
 
 /// A new directory for the table of the test `test`, with an empty `cases.d/`.
-fn table_directory(test: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("case-table-{test}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+fn table_directory(test: &str) -> TempPath {
+    let dir = scratch(&format!("case-table-{test}"));
     fs::create_dir_all(dir.join("cases.d")).unwrap();
     dir
 }
@@ -4889,7 +4923,6 @@ fn the_rows_of_cases_d_follow_cases_tsv_in_the_byte_order_of_the_file_names() {
     );
     write("cases.d/b.tvs", "lost\t-in in/basic.fa\n");
     let refused = std::panic::catch_unwind(|| cases_in(&dir));
-    fs::remove_dir_all(&dir).unwrap();
     assert!(refused.is_err(), "cases.d/b.tvs was read or left out");
 }
 
@@ -4914,7 +4947,6 @@ fn a_name_given_again_fails_the_test_and_names_both_rows() {
         format!("{}:3", dir.join("cases.tsv").display()),
         format!("{}:1", dir.join("cases.d").join("a.tsv").display()),
     ];
-    fs::remove_dir_all(&dir).unwrap();
     let Err(payload) = refused else {
         panic!("a name given again was run");
     };
@@ -4944,7 +4976,6 @@ fn a_row_of_cases_d_runs_as_a_row_of_cases_tsv() {
     fs::write(dir.join("cases.tsv"), "# no rows\n").unwrap();
     fs::write(dir.join("cases.d/rows.tsv"), rows).unwrap();
     let cases = cases_in(&dir);
-    fs::remove_dir_all(&dir).unwrap();
     let names: Vec<&str> = cases.iter().map(|case| case.name.as_str()).collect();
     assert_eq!(names, ["basic_int", "basic_fasta"]);
     let differ: Vec<(String, Streams, Streams)> = cases

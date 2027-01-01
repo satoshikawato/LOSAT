@@ -50,8 +50,9 @@ use std::process::Command;
 
 use crate::closed_pipe::closed_pipe;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::dbfiles::{dated, filled_between, has_prlimit, many, undated_log};
+use crate::support::temp::empty_home;
+use crate::support::{clean, TestDir};
 
 /// The input of the kind n4: 6 nucleotide sequences of 300 bases (the input of the frozen run).
 const NUC: &str = include_str!("fixtures/makeblastdb_failure/n4_input.fa");
@@ -59,18 +60,6 @@ const NUC: &str = include_str!("fixtures/makeblastdb_failure/n4_input.fa");
 const ROWS: &str = include_str!("fixtures/makeblastdb_failure/fsize_rows.txt");
 
 const RICH_P: &str = ">gi|1001|ref|NP_000001.1| alpha\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n>gnl|ti|12345 trace one\nMVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNA\n>sp|P55555|CCC_HUMAN Gamma\nMSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSERSQPRGRRQPIPKARR\n";
-
-/// 130 proteins of 60 residues.
-fn many() -> String {
-    const AA: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
-    let mut out = String::new();
-    for i in 0..130usize {
-        out.push_str(&format!(">sp|P{i:05}|S{i} desc {i}\n"));
-        out.extend((0..60usize).map(|j| AA[(i * 7 + j * 3 + j * j % 11) % 20] as char));
-        out.push('\n');
-    }
-    out
-}
 
 /// A row of the fixture: what NCBI's makeblastdb did.
 #[derive(Clone, Default)]
@@ -156,32 +145,10 @@ fn rows_for(class: DayClass) -> Vec<Row> {
     chosen
 }
 
-fn has_prlimit() -> bool {
-    Command::new("prlimit")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
 /// The time and the duration of the log and the build's date of the metadata masked.
 fn masked(text: &str, d: &str) -> String {
-    let mut out = text.replace(d, "<D>");
-    for (start, end, fill) in [
-        ("current time: ", "\n", "<T>"),
-        (" sequences in ", " seconds.", "<S>"),
-        ("\"last-updated\": \"", "\"", "<ISO>"),
-    ] {
-        let mut at = 0;
-        while let Some(i) = out[at..].find(start) {
-            let from = at + i + start.len();
-            let Some(j) = out[from..].find(end) else {
-                break;
-            };
-            out.replace_range(from..from + j, fill);
-            at = from + fill.len();
-        }
-    }
-    out
+    let text = undated_log(&text.replace(d, "<D>"));
+    filled_between(&text, "\"last-updated\": \"", "\"", "<ISO>")
 }
 
 /// The class of the date of the build by the number of digits of its day of the month: the cut of
@@ -250,12 +217,6 @@ fn mask_date(text: &str) -> String {
     }
 }
 
-fn dated(name: &str) -> bool {
-    [".pin", ".nin", ".pjs", ".njs", ".pal", ".nal"]
-        .iter()
-        .any(|ext| name.ends_with(ext))
-}
-
 /// The number of files of the output directory, then `name:size` of its index, alias and metadata
 /// files (`*` for the size of a file that holds the build's date), as the fixture holds them.
 fn listing(dir: &std::path::Path) -> String {
@@ -294,15 +255,10 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
     let now = unix_now();
     let zone = pinned_zone_at(now);
     for row in rows_for(date_class(now)) {
-        let tmp = std::fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!(
-                "losat-mkdb-failed-index-{}-{}-{}",
-                row.kind,
-                row.limit,
-                std::process::id()
-            ));
-        let _ = std::fs::remove_dir_all(&tmp);
+        let tmp = TestDir::new(&format!(
+            "losat-mkdb-failed-index-{}-{}",
+            row.kind, row.limit
+        ));
         let out_dir = tmp.join("o");
         std::fs::create_dir_all(&out_dir).unwrap();
         let (input, dbtype, index, args): (String, &str, &str, Vec<&str>) = match row.kind.as_str()
@@ -330,11 +286,11 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
         std::fs::write(tmp.join("in.fa"), input).unwrap();
         let command = || {
             let mut command = Command::new("sh");
-            command.current_dir(&tmp);
+            clean(&mut command);
+            command.current_dir(&*tmp);
             empty_home(&mut command, &tmp);
             command
                 .env("TZ", &zone)
-                .env_remove("BLASTDB")
                 .arg("-c")
                 .arg(format!(
                     "trap '' XFSZ; exec prlimit --fsize={} -- \"$@\"",
@@ -405,7 +361,6 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
             );
             assert_eq!(listing(&out_dir), row.files, "{closed_name}");
         }
-        let _ = std::fs::remove_dir_all(&tmp);
         compared += 1;
     }
     assert_eq!(compared, 18);
@@ -427,13 +382,7 @@ fn a_refusal_after_the_failed_diagnostic_stream_keeps_its_words() {
         eprintln!("prlimit is not installed: skipped");
         return;
     }
-    let tmp = std::fs::canonicalize(std::env::temp_dir())
-        .unwrap()
-        .join(format!(
-            "losat-mkdb-failed-index-muted-{}",
-            std::process::id()
-        ));
-    let _ = std::fs::remove_dir_all(&tmp);
+    let tmp = TestDir::new("losat-mkdb-failed-index-muted");
     let out_dir = tmp.join("o");
     std::fs::create_dir_all(&out_dir).unwrap();
     std::fs::write(
@@ -442,10 +391,10 @@ fn a_refusal_after_the_failed_diagnostic_stream_keeps_its_words() {
     )
     .unwrap();
     let mut command = Command::new("sh");
-    command.current_dir(&tmp);
+    clean(&mut command);
+    command.current_dir(&*tmp);
     empty_home(&mut command, &tmp);
     let output = command
-        .env_remove("BLASTDB")
         .arg("-c")
         .arg("trap '' XFSZ; exec prlimit --fsize=0 -- \"$@\"")
         .arg("sh")
@@ -470,7 +419,6 @@ fn a_refusal_after_the_failed_diagnostic_stream_keeps_its_words() {
          Adding sequences from FASTA; added 1 sequences in <S> seconds.\n\n\n"
     );
     assert_eq!(listing(&out_dir), "6 db.nin:*");
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// The edge dates of the class choice. The epoch values are `calendar.timegm` of the UTC date.

@@ -83,14 +83,14 @@
 //! presence bytes (32 KB) are built the first time the direct loop scans with the table and kept
 //! with it (`XKeptPresence` in `Lookup::Standard`), so they go with the table and no other table
 //! can see them. The switch takes the CPU policy of LOSAT_X_TBNSCANBYTE (`x_mode`): on unless it
-//! is `0`, the vector forms where the CPU has them (AVX2 and POPCNT, or NEON), the plain loops for
-//! sparse tables (at most three tenths of the backbone cells with hits) on every other CPU; `=2`
-//! the plain loops for every table, `=3` for sparse tables, on any CPU. Where it does not act the
-//! branch-free scan of BXSCANBF (graduated, always on) runs. The fused loop of LOSAT_X_BXDIAG
-//! keeps its candidate loop. Where LOSAT_X_BXDIAG's fused loop runs by default (x86-64 with AVX2
-//! and POPCNT, LOSAT_X_BXCROSS; the WebAssembly build and x86-64 with SSSE3, SSE4.1 and POPCNT,
-//! LOSAT_X_BXCROSS128) the direct loop scans the subjects of batches with few hits per used cell
-//! (BXDIAGMIN: short queries); elsewhere every batch.
+//! is `0`, the vector forms where the CPU has them (AVX2 and POPCNT, NEON, simd128), the plain
+//! loops for sparse tables (at most three tenths of the backbone cells with hits) on every other
+//! CPU; `=2` the plain loops for every table, `=3` for sparse tables, on any CPU. Where it does not
+//! act the branch-free scan of BXSCANBF (graduated, always on) runs. The fused loop of
+//! LOSAT_X_BXDIAG keeps its candidate loop. Where LOSAT_X_BXDIAG's fused loop runs by default
+//! (x86-64 with AVX2 and POPCNT, LOSAT_X_BXCROSS; the WebAssembly build and x86-64 with SSSE3,
+//! SSE4.1 and POPCNT, LOSAT_X_BXCROSS128) the direct loop scans the subjects of batches with few
+//! hits per used cell (BXDIAGMIN: short queries); elsewhere every batch.
 
 use super::x_ungap_sent::{by_word_size, XSent};
 use super::*;

@@ -33,6 +33,7 @@ use super::subjects::Subjects;
 use super::PROTEIN_SUBJECTS;
 use crate::algorithm::common::database::{self as shared, PreliminaryReadError};
 use crate::algorithm::common::held_database::{HeldDatabase, SearchDatabase};
+use crate::algorithm::rps_search::engine::RpsRunState;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject};
@@ -71,6 +72,8 @@ pub(crate) struct BlastxDatabase {
     /// those of its stream's reads and of a subject's length (`x_db_stream::XStreamDb`,
     /// `too_long`).
     pub(crate) program: &'static str,
+    /// What rpstblastn's searches of this database keep from search to search (`rps_state`).
+    rps_state: std::sync::Mutex<RpsRunState>,
 }
 
 /// The BLASTX database of a call (line LIB-SESSION `Held`, `api::held::HeldDatabases`): opened by
@@ -96,8 +99,10 @@ impl SearchDatabase for BlastxDatabase {
         &mut self.taxdb
     }
 
-    /// `program` is the opening's; no field of its own is made again. What each search sets for
-    /// itself (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
+    /// `program` is the opening's; no field of its own is made again. `rps_state` stays: it holds
+    /// what the volumes' files were when they were checked, and each search checks a changed one
+    /// again (`RpsVolumeSetup::open`). What each search sets for itself
+    /// (`reading_tax_names`, `showing_gis`, `keeping_scope`, `with_mt_stop_at_negative`)
     /// `local::open_search_database` sets after the opening. The stream of the sequences
     /// (`x_db_stream::XStreamDb`) and the reported subjects (`ReportedSubjects`) are each search's
     /// own.
@@ -108,11 +113,20 @@ impl SearchDatabase for BlastxDatabase {
             taxdb: _,
             formatter_reads: _,
             program: _,
+            rps_state: _,
         } = self;
     }
 }
 
 impl BlastxDatabase {
+    /// What rpstblastn's searches of this database keep from search to search (`RpsRunState`),
+    /// held by one search at a time.
+    pub(crate) fn rps_state(&self) -> std::sync::MutexGuard<'_, RpsRunState> {
+        self.rps_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(crate) fn showing_gis(mut self, show_gis: bool) -> Self {
         self.db.set_reports_show_gis(show_gis);
@@ -207,6 +221,7 @@ impl BlastxDatabase {
             taxdb: shared::TaxdbRun::running(posts),
             formatter_reads: shared::FormatterReads::of(settings),
             program: refusal,
+            rps_state: Default::default(),
         })
     }
 
@@ -229,7 +244,7 @@ impl BlastxDatabase {
         program: super::args::ProgramName,
     ) -> Result<Self> {
         // No opening is made before the search: BLASTN's mixer sizes no batch of this program.
-        held.open(
+        let database = held.open(
             name,
             first_query_ordinal,
             stream,
@@ -237,7 +252,11 @@ impl BlastxDatabase {
             |diagnostics, _| {
                 Self::open_restricted(name, settings, list, mask, diagnostics, program)
             },
-        )
+        )?;
+        // RPSTBLASTN's opening gives its database other files and lines than BLASTX's
+        // (`SearchProfiles::Rps`): the searches of a call or session are one program's.
+        debug_assert_eq!(database.program, program.refusal);
+        Ok(database)
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
@@ -613,6 +632,9 @@ pub(crate) struct ReportedSubjects {
     tabular_ids: Vec<Option<String>>,
     /// The ordinal id of each rank, ascending.
     ordinals: Vec<u32>,
+    /// The ranks, ascending, whose record and letters (`records`) are a holder's, another
+    /// database sequence's.
+    held: Vec<usize>,
     /// The OID of each rank, which names a sequence without parsed Seq-ids (the Seq-ids of the
     /// Seq-annots, `general { db "BL_ORD_ID", tag id <oid> }`).
     oids: Vec<crate::seqdb::Oid>,
@@ -926,6 +948,22 @@ fn cut_to_shown(
 }
 
 impl ReportedSubjects {
+    /// One reported sequence, `sseqid` `s1`, whose letters are a holder's where `held`: the unit
+    /// tests of the table (`mapped_row_range_tests`).
+    #[cfg(test)]
+    pub(crate) fn of_one(held: bool) -> Self {
+        Self {
+            tabular_ids: vec![Some("s1".to_string())],
+            held: if held { vec![0] } else { Vec::new() },
+            ..Self::default()
+        }
+    }
+
+    /// Whether the letters of the subject of rank `rank` are a holder's (`held`).
+    pub(crate) fn reads_holder(&self, rank: usize) -> bool {
+        self.held.binary_search(&rank).is_ok()
+    }
+
     /// The hit lists of the query batch `batches` (subjects named by ordinal) without the
     /// subjects that NCBI makes no Seq-align of (`shared::SeqAligned`), where its traceback
     /// makes the batch's Seq-aligns: after the cut to the hit list size (`Runtime::batch_end`),
@@ -1499,6 +1537,9 @@ impl ReportedSubjects {
                     reported.tabular_accessions[reported.ordinals.len()] =
                         Some([accession.clone(), accession]);
                 }
+            }
+            if read_oid != oid {
+                reported.held.push(reported.ordinals.len());
             }
             let encoded = subjects.read_encoded(read_oid)?;
             // A taxid list's ordinal ids are its included OIDs in order; NCBI prints the OID

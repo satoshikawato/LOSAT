@@ -19,7 +19,7 @@ Length=360
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-PIG:x001 other query                                                  326     1e-94  1
+PIG:x001 throwing record                                              326     1e-94  1
 
 
 
@@ -86,46 +86,58 @@ Length=360
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-PIG:x001 other query                                                  326     1e-94  1
+PIG:x001 throwing record                                              326     1e-94  1
 
 
 
 For reading frame +1 of query sequence:
 
 x001  1    RCRKHWDWYRQWCAADKKDLNTRPMSGSNSEQSPKYRHDSTIGDIPWWGLKWYEWDEVSW  180
+x001  1    ............................................................  180
 
 x001  181  CLAWYFSYGQTGFDFISVFEEVAQYTIRMIHWKTPTANQQENHVHIFGKFAKGALADFCV  360
+x001  181  ............................................................  360
 
 For reading frame +2 of query sequence:
 
 x001  113  MIAPLVIFRggv*ngmngmk*agvWLGILAMVRPVLILLACLKKWLSIPFV*FIGKPRPL  292
+x001  185                          ...........................*........  292
 x001  113  .........                                                     139
 
 x001  293  ISRKIMCIFLVNLLKVLWLIFV  358
+x001  293  ......................  358
 
 For reading frame +3 of query sequence:
 
 x001  39   CC**KRSEYPSDER*Q*RTEPEISS**HHW*YSVVGSEMV*MG*SELVSGLVF*LWSDRF  218
+x001  39   ..**..........*.*........**...*.........*..*.........*......  218
 
 x001  219  *FY*RV*RSGSVYHSYDSLENPDR*SAGKSCAYFW*IC*RCSG*FLC  359
+x001  219  *..*..*.................*..........*..*....*...  359
 
 For reading frame -1 of query sequence:
 
 x001  360  HTKISQSTFSKFTKNMHMIFLLISGRGFPMNHTNGILSHFFKHANKIKTGLTIAKIPSQT  181
+x001  360  ............................................................  181
 
 x001  180  PAHFIPFIPFQTPPRNITNGAIMTIFRALFAIATAHRTGIQIFFISSTPLTIPIPMFTTT  1
+x001  180  ............................................................  1
 
 For reading frame -2 of query sequence:
 
 x001  359  TQKSARAPLANLPKICT*FSC*LAVGVFQ*IIRMVY*ATSSNTLIKSKPV*P*LKYQARH  180
+x001  359  .................*...*.......*......*.............*.*.......  180
 
 x001  179  QLTSSHSYHFRPHHGISPMVLS*RYFGLCSLLLPLIGRVFRSFLSAAHH*RYQSQCLRQ  3
+x001  179  ......................*..........................*.........  3
 
 For reading frame -3 of query sequence:
 
 x001  358  HKNQPEHL*QIYQKYAHDFPAD*RSGFSNESYEWYTEPLLQTR**NQNRSDHS*NTKPDT  179
+x001  358  ........*.............*....................**........*......  179
 
 x001  178  SSLHPIHTISDPTTEYHQWCYHDDISGSVRYCYRSSDGYSDLFYQQHTTDDTNPNVYDN  2
+x001  178  ...........................................................  2
 
 
 Lambda      K        H

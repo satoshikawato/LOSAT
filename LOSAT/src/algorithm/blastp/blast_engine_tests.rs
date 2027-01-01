@@ -2396,7 +2396,7 @@ fn test_chain_blastp_init_hsps_restores_ncbi_score_order() {
         make_init_hsp(100, 10, 100, 100, 100, 60),
     ];
     let mut keep = Vec::new();
-    let mut nodes = Vec::new();
+    let mut scores = chain_scores::ChainScores::default();
 
     let chained = chain_blastp_init_hsps(
         init_hsps,
@@ -2406,7 +2406,7 @@ fn test_chain_blastp_init_hsps_restores_ncbi_score_order() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
 
     assert_eq!(chained.len(), 2);
@@ -2422,7 +2422,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         ..make_query_context(0, 0)
     }];
     let mut keep = Vec::new();
-    let mut nodes = Vec::new();
+    let mut scores = chain_scores::ChainScores::default();
 
     // 20 - 12 + 15 - 1 = 22 < 23: dropped.
     let dropped = chain_blastp_init_hsps(
@@ -2433,7 +2433,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
     assert!(dropped.is_empty());
 
@@ -2446,7 +2446,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
     assert_eq!(kept.len(), 1);
 }
@@ -3856,7 +3856,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         };
         let shown_subjects = ShownSubjects::Records(&subjects);
         let engine_counts = report_prep::recounted_call_counts(
-            phi,
+            (phi, false),
             &mut hit_lists,
             (shown_queries, shown_subjects, ScoringMatrix::Blosum62),
             false,
@@ -4046,6 +4046,30 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+    // The count is of the holder's letters and another than the hit's own: the custom tables ask for
+    // the pair (`TabularSpec::keeps_engine_count`), also in PHI-BLAST, whose engine counts keep
+    // nothing. A recount on letters that give the count that the hit had notes no pair.
+    assert!(engine_counts.shows_other(0, 0) && !engine_counts.shows_other(0, 1));
+    let mut recounted_from = |num_ident: usize| {
+        let list = hit_lists[0].as_mut().unwrap();
+        list.hsplist_array[0].hsps[0].num_ident = num_ident;
+        let mut engine_counts = super::super::seqalign::EngineCounts::of_call(true);
+        recount_shown_identities::<true, true>(
+            &mut hit_lists,
+            ShownQueries {
+                records: &queries,
+                bioseq: None,
+                phi_shown: &[],
+            },
+            ShownSubjects::Records(&subjects),
+            ScoringMatrix::Blosum62,
+            (false, Some((&held, &query_offsets))),
+            &mut engine_counts,
+        );
+        assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 0);
+        engine_counts.shows_other(0, 0)
+    };
+    assert!(recounted_from(2) && !recounted_from(5));
 }
 
 // The holders' letters reach as far as every reader of an HSP reads them

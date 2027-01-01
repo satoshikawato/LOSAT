@@ -74,6 +74,7 @@ from typing import Callable, Iterable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import rust_lex  # noqa: E402  (reads comments, strings and chars)
 from check_program_edges import cfg_requires_test  # noqa: E402  (a sibling checker: one cfg(test) reader)
 
 CRATE = "LOSAT"  # the `losat` package (check_inline_test_modules.py reads its packaged sources)
@@ -235,9 +236,6 @@ def package_files(files: Sequence[str], exclude: Exclude,
 
 
 # ---------------------------------------------------------------- Rust sources
-TOKEN_RE = re.compile(r'//|/\*|(?<![A-Za-z0-9_])(?:br|cr|r)(#*)"|"|\'')
-STRING_BODY_RE = re.compile(r'(?:[^"\\]|\\.)*"', re.S)
-CHAR_RE = re.compile(r"'(?:[^\\'\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]{1,6}\}|[nrt\\0'\"]))'")
 CFG_RE = re.compile(r"#(!?)\[\s*cfg\s*\(")
 MOD_RE = re.compile(r"(?<![A-Za-z0-9_])mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*([;{])")
 PATH_ATTR_RE = re.compile(r'#\[\s*path\s*=\s*"([^"]*)"\s*\]')
@@ -246,55 +244,9 @@ STRING_ARG_RE = re.compile(r'"([^"]*)"\s*,?\s*\)')
 MANIFEST_ARG_RE = re.compile(r'concat!\s*\(\s*env!\s*\(\s*"([^"]*)"\s*\)\s*,\s*"([^"]*)"\s*,?\s*\)\s*,?\s*\)')
 
 
-def blank(text: str) -> str:
-    return re.sub(r"[^\n]", " ", text) if "\n" in text else " " * len(text)
-
-
 def mask(text: str) -> str:
     """`text` with comments and the insides of string literals blanked (newlines kept)."""
-    out = []
-    pos = 0
-    n = len(text)
-    while True:
-        m = TOKEN_RE.search(text, pos)
-        if not m:
-            break
-        s = m.start()
-        token = m.group(0)
-        if token == "//":
-            e = text.find("\n", s)
-            e = n if e < 0 else e
-            out.append(text[pos:s] + blank(text[s:e]))
-        elif token == "/*":
-            depth, i = 1, s + 2
-            while depth and i < n:
-                inner, end = text.find("/*", i), text.find("*/", i)
-                if end < 0:
-                    i = n
-                    break
-                if 0 <= inner < end:
-                    depth, i = depth + 1, inner + 2
-                else:
-                    depth, i = depth - 1, end + 2
-            e = i
-            out.append(text[pos:s] + blank(text[s:e]))
-        elif token == "'":
-            c = CHAR_RE.match(text, s)
-            e = c.end() if c else s + 1
-            out.append(text[pos:e])
-        else:
-            if token == '"':
-                body = STRING_BODY_RE.match(text, s + 1)
-                start, end = s + 1, (body.end() - 1 if body else n)
-                e = body.end() if body else n
-            else:  # a raw string, `r#"..."#`
-                start = m.end()
-                end = text.find('"' + m.group(1), start)
-                end, e = (n, n) if end < 0 else (end, end + 1 + len(m.group(1)))
-            out.append(text[pos:start] + blank(text[start:end]) + text[end:e])
-        pos = e
-    out.append(text[pos:])
-    return "".join(out)
+    return rust_lex.blanked(text, whole=("line", "block"), inner=("str",))
 
 
 def closing(masked: str, i: int, open_ch: str, close_ch: str) -> int:

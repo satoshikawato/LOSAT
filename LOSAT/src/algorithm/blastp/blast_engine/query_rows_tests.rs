@@ -6,8 +6,6 @@ fn row(q_idx: u32, s_idx: u32) -> PairwiseHit {
     PairwiseHit::from(Hit {
         identity: 100.0,
         length: 10,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 10,
         s_start: 1,
@@ -15,18 +13,12 @@ fn row(q_idx: u32, s_idx: u32) -> PairwiseHit {
         e_value: 1e-5,
         bit_score: 25.0,
         num_ident: 10,
-        query_frame: 0,
         query_length: 30,
         q_idx,
         s_idx,
         raw_score: 50,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
         num_positives: 10,
+        ..Hit::blank()
     })
 }
 

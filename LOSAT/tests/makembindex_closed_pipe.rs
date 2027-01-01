@@ -31,16 +31,16 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 
 use crate::closed_pipe::closed_pipe;
-
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::dbfiles::names_with;
+use crate::support::temp::empty_home;
+use crate::support::{losat, TestDir};
 
 const HEADER_LEN: u64 = 44;
 const STREAM_BLOCK: u64 = 8192;
@@ -101,31 +101,9 @@ fn stderr_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let dir = fs::canonicalize(std::env::temp_dir())
-            .unwrap()
-            .join(format!(
-                "losat-mbi-closed-pipe-{name}-{}",
-                std::process::id()
-            ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// A clean `losat` command in `dir` with `program` and `words`.
 fn losat_cmd(dir: &Path, program: &str, words: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut command = losat();
     command.current_dir(dir);
     empty_home(&mut command, dir);
     command
@@ -133,16 +111,6 @@ fn losat_cmd(dir: &Path, program: &str, words: &[&str]) -> Command {
         .arg(program)
         .args(words)
         .stdin(Stdio::null());
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy().into_owned();
-        if (name.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || name.starts_with("NCBI_CONFIG")
-            || name == "BLASTDB"
-            || name.starts_with("LMDB_")
-        {
-            command.env_remove(name);
-        }
-    }
     command
 }
 
@@ -156,15 +124,12 @@ fn makembindex(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
 
 /// Names of index/super-header/idmap files in `dir`, sorted.
 fn index_files(dir: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+    names_with(dir, "")
+        .into_iter()
         .filter(|name| {
             name.ends_with(".idx") || name.ends_with(".shd") || name.ends_with(".idx.map")
         })
-        .collect();
-    names.sort();
-    names
+        .collect()
 }
 
 /// Deterministic FASTA with `records` sequences of `len` bases (LCG), enough to populate tens of
@@ -222,10 +187,10 @@ fn build_multivol_db(dir: &Path, name: &str) {
 
 #[test]
 fn normal_index_builds_complete_with_a_closed_stdout_pipe() {
-    let tmp = TempDir::new("normal");
-    write_small_fa(&tmp.0);
+    let tmp = TestDir::new("mbi-normal");
+    write_small_fa(&tmp);
     let built = losat_cmd(
-        &tmp.0,
+        &tmp,
         "makeblastdb",
         &[
             "-in", "in.fa", "-dbtype", "nucl", "-out", "db", "-title", "t",
@@ -239,7 +204,7 @@ fn normal_index_builds_complete_with_a_closed_stdout_pipe() {
 
     // New-style single-volume build with -verbosity verbose and -output warning.
     let out = makembindex(
-        &tmp.0,
+        &tmp,
         &[
             "-input",
             "db",
@@ -257,11 +222,11 @@ fn normal_index_builds_complete_with_a_closed_stdout_pipe() {
     assert!(err.starts_with("Warning: option 'output' is ignored for new style indices\n"));
     assert!(err.contains(".00.idx...done\n"));
     assert!(err.contains(".01.idx...removed (empty)\n"));
-    assert_eq!(index_files(&tmp.0), ["db.00.idx", "db.shd"]);
+    assert_eq!(index_files(&tmp), ["db.00.idx", "db.shd"]);
 
     // Old-style FASTA and BLASTDB builds.
     let old_fa = makembindex(
-        &tmp.0,
+        &tmp,
         &[
             "-old_style_index",
             "true",
@@ -277,10 +242,10 @@ fn normal_index_builds_complete_with_a_closed_stdout_pipe() {
         closed_pipe(),
     );
     assert_eq!(old_fa.status.code(), Some(0));
-    assert!(tmp.0.join("old_fa.00.idx").is_file());
+    assert!(tmp.join("old_fa.00.idx").is_file());
 
     let old_db = makembindex(
-        &tmp.0,
+        &tmp,
         &[
             "-old_style_index",
             "true",
@@ -296,14 +261,14 @@ fn normal_index_builds_complete_with_a_closed_stdout_pipe() {
         closed_pipe(),
     );
     assert_eq!(old_db.status.code(), Some(0));
-    assert!(tmp.0.join("old_db.00.idx").is_file());
+    assert!(tmp.join("old_db.00.idx").is_file());
 
     // Multi-volume new-style DB with -idmap true.
-    let mv = TempDir::new("normal-mv");
-    build_multivol_db(&mv.0, "mvdb");
-    let out = makembindex(&mv.0, &MV_IDMAP_ARGS, closed_pipe());
+    let mv = TestDir::new("mbi-normal-mv");
+    build_multivol_db(&mv, "mvdb");
+    let out = makembindex(&mv, &MV_IDMAP_ARGS, closed_pipe());
     assert_eq!(out.status.code(), Some(0));
-    let files = index_files(&mv.0);
+    let files = index_files(&mv);
     assert!(files.iter().any(|f| f == "mvdb.00.00.idx"), "{files:?}");
     assert!(files.iter().any(|f| f == "mvdb.00.00.idx.map"), "{files:?}");
     assert!(files.iter().any(|f| f == "mvdb.00.shd"), "{files:?}");
@@ -316,10 +281,10 @@ fn normal_index_builds_complete_with_a_closed_stdout_pipe() {
 // 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A, lines RG-T items W2b+W2e and W2f).
 #[test]
 fn show_filters_and_help_and_version_end_with_6_on_a_closed_pipe() {
-    let tmp = TempDir::new("show-help");
-    write_small_fa(&tmp.0);
+    let tmp = TestDir::new("mbi-show-help");
+    write_small_fa(&tmp);
     let mask = losat_cmd(
-        &tmp.0,
+        &tmp,
         "dustmasker",
         &[
             "-in",
@@ -336,7 +301,7 @@ fn show_filters_and_help_and_version_end_with_6_on_a_closed_pipe() {
     .unwrap();
     assert!(mask.status.success());
     let built = losat_cmd(
-        &tmp.0,
+        &tmp,
         "makeblastdb",
         &[
             "-in",
@@ -355,7 +320,7 @@ fn show_filters_and_help_and_version_end_with_6_on_a_closed_pipe() {
     .unwrap();
     assert!(built.status.success());
 
-    let out = makembindex(&tmp.0, &["-input", "mdb", "-show_filters"], closed_pipe());
+    let out = makembindex(&tmp, &["-input", "mdb", "-show_filters"], closed_pipe());
     assert_eq!(out.status.code(), Some(6));
     assert_eq!(String::from_utf8_lossy(&out.stderr), FAILED_WRITE);
     for words in [
@@ -366,7 +331,7 @@ fn show_filters_and_help_and_version_end_with_6_on_a_closed_pipe() {
         &["-version"],
         &["-version-full"],
     ] {
-        let out = makembindex(&tmp.0, words, closed_pipe());
+        let out = makembindex(&tmp, words, closed_pipe());
         assert_eq!(out.status.code(), Some(6), "{words:?}");
         assert_eq!(
             String::from_utf8_lossy(&out.stderr),
@@ -377,7 +342,7 @@ fn show_filters_and_help_and_version_end_with_6_on_a_closed_pipe() {
 
     // Earlier warning reaches stderr before -show_filters writes to the closed stdout pipe.
     let warn = makembindex(
-        &tmp.0,
+        &tmp,
         &["-input", "mdb", "-show_filters", "-stride", "5"],
         closed_pipe(),
     );
@@ -388,11 +353,7 @@ fn show_filters_and_help_and_version_end_with_6_on_a_closed_pipe() {
     );
 
     // Missing database fails before writing to stdout (exit 3, even on a closed pipe).
-    let missing = makembindex(
-        &tmp.0,
-        &["-input", "nosuch", "-show_filters"],
-        closed_pipe(),
-    );
+    let missing = makembindex(&tmp, &["-input", "nosuch", "-show_filters"], closed_pipe());
     assert_eq!(missing.status.code(), Some(3));
     assert!(
         String::from_utf8_lossy(&missing.stderr).contains("No alias or index file found"),
@@ -403,7 +364,7 @@ fn show_filters_and_help_and_version_end_with_6_on_a_closed_pipe() {
     // Non-pipe write failure (/dev/full): NCBI 2.17.0 ends silently with exit 0; LOSAT ends with
     // its text of a failed write, exit status 6 (RGCUT-1).
     if let Ok(full) = File::options().write(true).open("/dev/full") {
-        let out = makembindex(&tmp.0, &["-input", "mdb", "-show_filters"], full.into());
+        let out = makembindex(&tmp, &["-input", "mdb", "-show_filters"], full.into());
         assert_eq!(out.status.code(), Some(6));
         assert_eq!(String::from_utf8_lossy(&out.stderr), FAILED_WRITE);
     }
@@ -414,16 +375,16 @@ fn stat_on_a_closed_pipe_stops_at_once() {
     // Multi-volume new-style DB: stops in vol 00's first index volume with no done, no .map,
     // no .shd, and no later DB volumes. Its first indexed 8-mer is 0x11b1 (4529), past two 8 KiB
     // blocks of hash-table words, so NCBI leaves 44 + 2 * 8192 = 16,428 bytes.
-    let mv_ref = TempDir::new("stat-mv-ref");
-    build_multivol_db(&mv_ref.0, "mvdb");
-    let full_run = makembindex(&mv_ref.0, &MV_IDMAP_ARGS, Stdio::null());
+    let mv_ref = TestDir::new("mbi-stat-mv-ref");
+    build_multivol_db(&mv_ref, "mvdb");
+    let full_run = makembindex(&mv_ref, &MV_IDMAP_ARGS, Stdio::null());
     assert_eq!(full_run.status.code(), Some(0));
-    let full_vol0_bytes = fs::read(mv_ref.0.join("mvdb.00.00.idx")).unwrap();
+    let full_vol0_bytes = fs::read(mv_ref.join("mvdb.00.00.idx")).unwrap();
 
-    let mv = TempDir::new("stat-mv");
-    build_multivol_db(&mv.0, "mvdb");
+    let mv = TestDir::new("mbi-stat-mv");
+    build_multivol_db(&mv, "mvdb");
     let out = makembindex(
-        &mv.0,
+        &mv,
         &[
             "-input",
             "mvdb",
@@ -442,8 +403,8 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         err.starts_with("creating ") && err.ends_with(&format!("mvdb.00.00.idx...{FAILED_WRITE}")),
         "unexpected stderr: {err:?}"
     );
-    assert_eq!(index_files(&mv.0), ["mvdb.00.00.idx"]);
-    let partial_bytes = fs::read(mv.0.join("mvdb.00.00.idx")).unwrap();
+    assert_eq!(index_files(&mv), ["mvdb.00.00.idx"]);
+    let partial_bytes = fs::read(mv.join("mvdb.00.00.idx")).unwrap();
     assert_eq!(
         partial_bytes.len() as u64,
         HEADER_LEN + 2 * STREAM_BLOCK,
@@ -453,10 +414,10 @@ fn stat_on_a_closed_pipe_stops_at_once() {
 
     // New-style single-volume DB containing 8-mer 0 (AAAAAAAA): stops right after the 44-byte
     // header, matching NCBI's 44-byte file byte-for-byte.
-    let ns = TempDir::new("stat-new-44");
-    fs::write(ns.0.join("big.fa"), pseudo_fasta(1, 250_000)).unwrap();
+    let ns = TestDir::new("mbi-stat-new-44");
+    fs::write(ns.join("big.fa"), pseudo_fasta(1, 250_000)).unwrap();
     let built = losat_cmd(
-        &ns.0,
+        &ns,
         "makeblastdb",
         &["-in", "big.fa", "-dbtype", "nucl", "-out", "db"],
     )
@@ -465,29 +426,29 @@ fn stat_on_a_closed_pipe_stops_at_once() {
     .output()
     .unwrap();
     assert!(built.status.success());
-    let full_ns = makembindex(&ns.0, &["-input", "db", "-nmer", "8"], Stdio::null());
+    let full_ns = makembindex(&ns, &["-input", "db", "-nmer", "8"], Stdio::null());
     assert_eq!(full_ns.status.code(), Some(0));
-    let full_ns_bytes = fs::read(ns.0.join("db.00.idx")).unwrap();
-    fs::remove_file(ns.0.join("db.00.idx")).unwrap();
-    fs::remove_file(ns.0.join("db.shd")).unwrap();
+    let full_ns_bytes = fs::read(ns.join("db.00.idx")).unwrap();
+    fs::remove_file(ns.join("db.00.idx")).unwrap();
+    fs::remove_file(ns.join("db.shd")).unwrap();
     let out = makembindex(
-        &ns.0,
+        &ns,
         &["-input", "db", "-nmer", "8", "-stat", "/dev/stdout"],
         closed_pipe(),
     );
     assert_eq!(out.status.code(), Some(6));
     assert!(stderr_text(&out).ends_with(&format!("db.00.idx...{FAILED_WRITE}")));
-    assert_eq!(index_files(&ns.0), ["db.00.idx"]);
-    let ns_partial = fs::read(ns.0.join("db.00.idx")).unwrap();
+    assert_eq!(index_files(&ns), ["db.00.idx"]);
+    let ns_partial = fs::read(ns.join("db.00.idx")).unwrap();
     assert_eq!(ns_partial.len() as u64, HEADER_LEN);
     assert_eq!(ns_partial, full_ns_bytes[..HEADER_LEN as usize]);
 
     // Old-style multi-volume index (-volsize 1) containing 8-mer 0: stops in .00.idx at 44 bytes,
     // no .map, no .01.idx.
-    let old_mv = TempDir::new("stat-old-mv");
-    fs::write(old_mv.0.join("big.fa"), pseudo_fasta(4, 300_000)).unwrap();
+    let old_mv = TestDir::new("mbi-stat-old-mv");
+    fs::write(old_mv.join("big.fa"), pseudo_fasta(4, 300_000)).unwrap();
     let full_old = makembindex(
-        &old_mv.0,
+        &old_mv,
         &[
             "-old_style_index",
             "true",
@@ -506,12 +467,12 @@ fn stat_on_a_closed_pipe_stops_at_once() {
     );
     assert_eq!(full_old.status.code(), Some(0));
     let full_old_head =
-        fs::read(old_mv.0.join("ref.00.idx")).unwrap()[..HEADER_LEN as usize].to_vec();
-    for f in index_files(&old_mv.0) {
-        fs::remove_file(old_mv.0.join(f)).unwrap();
+        fs::read(old_mv.join("ref.00.idx")).unwrap()[..HEADER_LEN as usize].to_vec();
+    for f in index_files(&old_mv) {
+        fs::remove_file(old_mv.join(f)).unwrap();
     }
     let out = makembindex(
-        &old_mv.0,
+        &old_mv,
         &[
             "-old_style_index",
             "true",
@@ -537,8 +498,8 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         stderr_text(&out),
         format!("creating idx.00.idx...{FAILED_WRITE}")
     );
-    assert_eq!(index_files(&old_mv.0), ["idx.00.idx"]);
-    let old_partial = fs::read(old_mv.0.join("idx.00.idx")).unwrap();
+    assert_eq!(index_files(&old_mv), ["idx.00.idx"]);
+    let old_partial = fs::read(old_mv.join("idx.00.idx")).unwrap();
     assert_eq!(old_partial.len() as u64, HEADER_LEN);
     assert_eq!(old_partial, full_old_head);
 
@@ -611,13 +572,13 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         ),
     ];
     for &(tag, width, first_nmer, extra, tail, expected_len) in boundary_cases {
-        let bdir = TempDir::new(&format!("stat-boundary-{tag}"));
+        let bdir = TestDir::new(&format!("mbi-stat-boundary-{tag}"));
         let mut seq = String::with_capacity(width + tail.len());
         for shift in (0..width).rev() {
             seq.push(b"ACGT"[(first_nmer >> (2 * shift)) & 3] as char);
         }
         seq.push_str(tail);
-        fs::write(bdir.0.join("in.fa"), format!(">s0\n{seq}\n")).unwrap();
+        fs::write(bdir.join("in.fa"), format!(">s0\n{seq}\n")).unwrap();
         let width_str = width.to_string();
         let mut common = vec![
             "-old_style_index",
@@ -633,18 +594,16 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         let mut full_args = common.clone();
         full_args.extend(["-output", "ref"]);
         assert_eq!(
-            makembindex(&bdir.0, &full_args, Stdio::null())
-                .status
-                .code(),
+            makembindex(&bdir, &full_args, Stdio::null()).status.code(),
             Some(0),
             "{tag}"
         );
-        let ref_bytes = fs::read(bdir.0.join("ref.00.idx")).unwrap();
+        let ref_bytes = fs::read(bdir.join("ref.00.idx")).unwrap();
         let mut closed_args = common;
         closed_args.extend(["-output", "idx", "-stat", "/dev/stdout"]);
-        let out = makembindex(&bdir.0, &closed_args, closed_pipe());
+        let out = makembindex(&bdir, &closed_args, closed_pipe());
         assert_stopped_vol0(&out, tag);
-        let part_bytes = fs::read(bdir.0.join("idx.00.idx")).unwrap();
+        let part_bytes = fs::read(bdir.join("idx.00.idx")).unwrap();
         assert_eq!(
             part_bytes.len() as u64,
             expected_len,
@@ -658,10 +617,10 @@ fn stat_on_a_closed_pipe_stops_at_once() {
     }
 
     // Unwritable -output path still stops at -stat /dev/stdout before done and .01.idx.
-    let bad_out = TempDir::new("stat-bad-out");
-    write_small_fa(&bad_out.0);
+    let bad_out = TestDir::new("mbi-stat-bad-out");
+    write_small_fa(&bad_out);
     let out = makembindex(
-        &bad_out.0,
+        &bad_out,
         &[
             "-old_style_index",
             "true",
@@ -685,13 +644,13 @@ fn stat_on_a_closed_pipe_stops_at_once() {
         stderr_text(&out),
         format!("creating nodir/idx.00.idx...{FAILED_WRITE}")
     );
-    assert!(index_files(&bad_out.0).is_empty());
+    assert!(index_files(&bad_out).is_empty());
 
     // Volume with zero 8-mers writes nothing to -stat and finishes normally even on a closed pipe.
-    let tiny = TempDir::new("stat-tiny");
-    fs::write(tiny.0.join("tiny.fa"), TINY_FA).unwrap();
+    let tiny = TestDir::new("mbi-stat-tiny");
+    fs::write(tiny.join("tiny.fa"), TINY_FA).unwrap();
     let out = makembindex(
-        &tiny.0,
+        &tiny,
         &[
             "-old_style_index",
             "true",
@@ -710,15 +669,15 @@ fn stat_on_a_closed_pipe_stops_at_once() {
     );
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(stderr_text(&out), IDX_DONE_ERR, "tiny 0-nmer");
-    assert_eq!(index_files(&tiny.0), ["idx.00.idx"]);
+    assert_eq!(index_files(&tiny), ["idx.00.idx"]);
 
     // Non-pipe failure (-stat /dev/full): the run finishes the full index and .map, then ends
     // with LOSAT's text of a failed write, exit status 6 (NCBI 2.17.0: exit 0, RGCUT-1).
     if File::options().write(true).open("/dev/full").is_ok() {
-        let full = TempDir::new("stat-dev-full");
-        write_small_fa(&full.0);
+        let full = TestDir::new("mbi-stat-dev-full");
+        write_small_fa(&full);
         let out = makembindex(
-            &full.0,
+            &full,
             &[
                 "-old_style_index",
                 "true",
@@ -743,22 +702,22 @@ fn stat_on_a_closed_pipe_stops_at_once() {
             format!("{IDX_DONE_ERR}{FAILED_WRITE}"),
             "stat /dev/full"
         );
-        assert_eq!(index_files(&full.0), ["idx.00.idx", "idx.00.idx.map"]);
+        assert_eq!(index_files(&full), ["idx.00.idx", "idx.00.idx.map"]);
     }
 }
 
 #[test]
 fn stat_pipe_closed_after_first_line_stops_at_once() {
-    let tmp = TempDir::new("stat-mid");
+    let tmp = TestDir::new("mbi-stat-mid");
     // 250,000 pseudo-random bases cover ~60,000 distinct 8-mers (>800 KiB of -stat output),
     // far larger than the kernel pipe buffer so closing after line 1 reliably hits EPIPE.
-    fs::write(tmp.0.join("big.fa"), pseudo_fasta(1, 250_000)).unwrap();
+    fs::write(tmp.join("big.fa"), pseudo_fasta(1, 250_000)).unwrap();
 
-    let full_bytes = run_full_old_style_n8(&tmp.0, "big.fa");
+    let full_bytes = run_full_old_style_n8(&tmp, "big.fa");
     let full_len = full_bytes.len() as u64;
 
     let mut child = losat_cmd(
-        &tmp.0,
+        &tmp,
         "makembindex",
         &[
             "-old_style_index",
@@ -794,8 +753,8 @@ fn stat_pipe_closed_after_first_line_stops_at_once() {
         String::from_utf8_lossy(&output.stderr),
         format!("creating idx.00.idx...{FAILED_WRITE}")
     );
-    assert_eq!(index_files(&tmp.0), ["idx.00.idx"]);
-    let partial_bytes = fs::read(tmp.0.join("idx.00.idx")).unwrap();
+    assert_eq!(index_files(&tmp), ["idx.00.idx"]);
+    let partial_bytes = fs::read(tmp.join("idx.00.idx")).unwrap();
     let partial_len = partial_bytes.len() as u64;
     assert!(
         partial_len >= HEADER_LEN && partial_len < full_len,
@@ -830,13 +789,13 @@ fn finish_fifo_closer(fifo: &Path, opened: &AtomicBool, handle: thread::JoinHand
 }
 
 fn run_old_style_fifo_case(tag: &str, fasta: &str, fifo_name: &str, expected_files: &[&str]) {
-    let dir = TempDir::new(tag);
-    fs::write(dir.0.join("in.fa"), fasta).unwrap();
-    let fifo = dir.0.join(fifo_name);
+    let dir = TestDir::new(&format!("mbi-{tag}"));
+    fs::write(dir.join("in.fa"), fasta).unwrap();
+    let fifo = dir.join(fifo_name);
     make_fifo(&fifo);
     let (opened, handle) = spawn_fifo_closer(&fifo);
     let out = makembindex(
-        &dir.0,
+        &dir,
         &[
             "-old_style_index",
             "true",
@@ -856,7 +815,7 @@ fn run_old_style_fifo_case(tag: &str, fasta: &str, fifo_name: &str, expected_fil
     finish_fifo_closer(&fifo, &opened, handle);
     assert!(opened.load(Ordering::SeqCst), "{tag}: FIFO was not opened");
     assert_stopped_vol0(&out, tag);
-    assert_eq!(index_files(&dir.0), expected_files, "{tag}");
+    assert_eq!(index_files(&dir), expected_files, "{tag}");
 }
 
 #[test]
@@ -893,11 +852,11 @@ fn volume_fifo_matches_ncbi_partial_bytes_and_stat_progress() {
     // while `-stat /dev/stdout` is a closed pipe. Because the volume stream writes in 8 KiB blocks
     // and discards the trailing incomplete block on error, the reader receives only the 44-byte
     // header, matching NCBI 2.17.0 byte-for-byte (not 44 + 8188 bytes).
-    let dir_a = TempDir::new("fifo-case-a");
-    fs::write(dir_a.0.join("big.fa"), &big).unwrap();
-    let expected_header = run_full_old_style_n8(&dir_a.0, "big.fa")[..HEADER_LEN as usize].to_vec();
+    let dir_a = TestDir::new("mbi-fifo-case-a");
+    fs::write(dir_a.join("big.fa"), &big).unwrap();
+    let expected_header = run_full_old_style_n8(&dir_a, "big.fa")[..HEADER_LEN as usize].to_vec();
 
-    let fifo_a = dir_a.0.join("idx.00.idx");
+    let fifo_a = dir_a.join("idx.00.idx");
     make_fifo(&fifo_a);
     let opened_a = Arc::new(AtomicBool::new(false));
     let opened_a_flag = Arc::clone(&opened_a);
@@ -911,7 +870,7 @@ fn volume_fifo_matches_ncbi_partial_bytes_and_stat_progress() {
         got
     });
     let out_a = makembindex(
-        &dir_a.0,
+        &dir_a,
         &[
             "-old_style_index",
             "true",
@@ -934,7 +893,7 @@ fn volume_fifo_matches_ncbi_partial_bytes_and_stat_progress() {
     let got_a = reader_a.join().unwrap();
     assert!(opened_a.load(Ordering::SeqCst), "case A FIFO not opened");
     assert_stopped_vol0(&out_a, "case A");
-    assert_eq!(index_files(&dir_a.0), ["idx.00.idx"]);
+    assert_eq!(index_files(&dir_a), ["idx.00.idx"]);
     assert_eq!(got_a.len() as u64, HEADER_LEN);
     assert_eq!(got_a, expected_header);
 
@@ -944,9 +903,9 @@ fn volume_fifo_matches_ncbi_partial_bytes_and_stat_progress() {
     // happens before `-stat` runs ahead to the end of the hash table (NCBI stops at nmer 0x47fd).
     #[cfg(target_os = "linux")]
     {
-        let dir_b = TempDir::new("fifo-case-b");
-        fs::write(dir_b.0.join("big.fa"), &big).unwrap();
-        let fifo_b = dir_b.0.join("idx.00.idx");
+        let dir_b = TestDir::new("mbi-fifo-case-b");
+        fs::write(dir_b.join("big.fa"), &big).unwrap();
+        let fifo_b = dir_b.join("idx.00.idx");
         make_fifo(&fifo_b);
         let opened_b = Arc::new(AtomicBool::new(false));
         let opened_b_flag = Arc::clone(&opened_b);
@@ -960,7 +919,7 @@ fn volume_fifo_matches_ncbi_partial_bytes_and_stat_progress() {
             }
         });
         let out_b = makembindex(
-            &dir_b.0,
+            &dir_b,
             &[
                 "-old_style_index",
                 "true",
@@ -980,8 +939,8 @@ fn volume_fifo_matches_ncbi_partial_bytes_and_stat_progress() {
         finish_fifo_closer(&fifo_b, &opened_b, reader_b);
         assert!(opened_b.load(Ordering::SeqCst), "case B FIFO not opened");
         assert_stopped_vol0(&out_b, "case B");
-        assert_eq!(index_files(&dir_b.0), ["idx.00.idx"]);
-        let stat_text = fs::read_to_string(dir_b.0.join("stat.txt")).unwrap();
+        assert_eq!(index_files(&dir_b), ["idx.00.idx"]);
+        let stat_text = fs::read_to_string(dir_b.join("stat.txt")).unwrap();
         let last_line = stat_text
             .lines()
             .last()

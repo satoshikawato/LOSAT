@@ -3,7 +3,12 @@
 //! [`fixture`]), FASTA text and `makeblastdb`. A suite root declares this module once
 //! (`tests/suites/<name>.rs`) and its members use `crate::support::...`, so a test file holds what
 //! it tests and nothing else. The temporary directories (`temp`), the reach files (`reach`) and
-//! the `run_local` harness (`run_local`) are the older shared modules under one name.
+//! the `run_local` harness (`run_local`) are the older shared modules under one name;
+//! `manifest` holds the rows of `tests/db_search_manifest/`, `nucl` the nucleotide inputs that
+//! several files search, `dbcmd` the runs of `blastdbcmd`, `dbfiles` the tables and the files of the
+//! database tools, `unreadable` directories that a run cannot read, `rps` the profile databases,
+//! `reports` the comparison of whole runs with frozen ones, `formats` the runs of the output format
+//! files and the bodies of the tests that the programs repeat.
 #![allow(
     dead_code,
     unused_imports,
@@ -13,14 +18,23 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
+pub mod dbcmd;
+pub mod dbfiles;
+pub mod formats;
+pub mod manifest;
+pub mod nucl;
 #[path = "../reach_support/mod.rs"]
 pub mod reach;
+pub mod reports;
+pub mod rps;
 #[path = "../run_local_support/mod.rs"]
 pub mod run_local;
 #[path = "../temp_support/mod.rs"]
 pub mod temp;
+#[cfg(unix)]
+pub mod unreadable;
 
 pub use reach::Reach;
 pub use temp::{scratch, unique_dir, TempFile, TempPath};
@@ -77,6 +91,47 @@ fn is_removed(name: &OsStr) -> bool {
 pub fn losat() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     clean(&mut command);
+    command
+}
+
+/// `losat args...` with `dir` as its current directory, its home and the only place of a registry
+/// file, in UTC and the C locale, without NCBI's usage report.
+pub fn losat_in(dir: &Path, args: &[&str]) -> Run {
+    let mut command = losat();
+    temp::empty_home(&mut command, dir)
+        .env("NCBI_CONFIG_PATH", dir)
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C")
+        .env("BLAST_USAGE_REPORT", "false")
+        .current_dir(dir)
+        .args(args)
+        .run()
+}
+
+/// `losat args...` in `dir` with a new empty directory (`<label>...`) as its home: the command, and
+/// the home, which has to live until the run has ended.
+pub fn losat_with_home<S: AsRef<OsStr>>(
+    label: &str,
+    dir: &Path,
+    args: &[S],
+) -> (Command, TempPath) {
+    let home = unique_dir(label);
+    let mut command = losat();
+    temp::empty_home(&mut command, &home);
+    command.current_dir(dir).args(args);
+    (command, home)
+}
+
+/// `program` in `dir` in the environment of NCBI's probes (`env -i PATH HOME`), with nothing on
+/// standard input.
+pub fn bare(program: impl AsRef<OsStr>, dir: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().env("PATH", "/usr/bin:/bin");
+    temp::empty_home(&mut command, "/nonexistent");
+    command.current_dir(dir).stdin(Stdio::null());
+    if let Some(log) = std::env::var_os(WORKER_LOG) {
+        command.env(WORKER_LOG, log);
+    }
     command
 }
 
@@ -159,13 +214,25 @@ fn shown(command: &Command) -> String {
 }
 
 /// What a run gave: its exit status (`None` when a signal ended it), its standard output, and its
-/// standard error as text. Standard error that is not UTF-8 is kept with its bytes escaped
-/// (`\xff`), so two runs have equal texts only when they wrote the same bytes.
-#[derive(Debug, PartialEq)]
+/// standard error as text, whose bytes that are not UTF-8 are escaped (`\xff`), so that two runs
+/// that wrote other bytes there have other texts.
+#[derive(PartialEq)]
 pub struct Run {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
     pub stderr: String,
+}
+
+impl std::fmt::Debug for Run {
+    /// Standard output as text: a failed comparison prints it.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Run")
+            .field("code", &self.code)
+            .field("stdout", &self.text())
+            .field("stderr", &self.stderr)
+            .finish()
+    }
 }
 
 impl From<Output> for Run {
@@ -173,8 +240,11 @@ impl From<Output> for Run {
         Run {
             code: output.status.code(),
             stdout: output.stdout,
-            stderr: String::from_utf8(output.stderr)
-                .unwrap_or_else(|error| error.as_bytes().escape_ascii().to_string()),
+            stderr: output
+                .stderr
+                .utf8_chunks()
+                .map(|chunk| format!("{}{}", chunk.valid(), chunk.invalid().escape_ascii()))
+                .collect(),
         }
     }
 }
@@ -188,9 +258,8 @@ impl Run {
     /// Standard error without the lines of LOSAT's diagnostics (`[TIMING]`, `[X_SHADOW]`).
     pub fn messages(&self) -> String {
         self.stderr
-            .lines()
+            .split_inclusive('\n')
             .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_SHADOW]"))
-            .map(|line| format!("{line}\n"))
             .collect()
     }
 
@@ -238,18 +307,40 @@ impl Run {
     }
 
     /// How many lines of standard error start with `start`.
-    pub fn lines(&self, start: &str) -> usize {
+    pub fn lines(&self, start: &str) -> u64 {
         self.stderr
             .lines()
             .filter(|line| line.starts_with(start))
-            .count()
+            .count() as u64
+    }
+
+    /// Takes the `[X_STATS]` lines out of standard error and gives the fields of the one named
+    /// `name`, so that what is left can be compared with a run that prints none.
+    #[track_caller]
+    pub fn take_stats(&mut self, name: &str) -> HashMap<String, String> {
+        let start = format!("[X_STATS] {name} ");
+        assert_eq!(self.lines(&start), 1, "one {name} line:\n{}", self.stderr);
+        let (stats, rest): (Vec<&str>, Vec<&str>) = self
+            .stderr
+            .split_inclusive('\n')
+            .partition(|line| line.starts_with("[X_STATS] "));
+        let fields = stats
+            .iter()
+            .find_map(|line| line.strip_prefix(&start))
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|field| field.split_once('='))
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        self.stderr = rest.concat();
+        fields
     }
 
     /// The searches of query sets that ran to their reports, with `LOSAT_TIMING=1`: the blocks of
     /// BLASTP's block search. A query chunk of a split batch ends after its preliminary stage and
     /// prints no such line.
     pub fn searches(&self) -> u64 {
-        self.lines("[TIMING] blastp_total:") as u64
+        self.lines("[TIMING] blastp_total:")
     }
 }
 
@@ -437,6 +528,64 @@ pub fn crate_dir() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// `fs::canonicalize` without the `\\?\` prefix that Windows puts on its result: a verbatim path
+/// takes `/` as a character of a name (`{O}/B23.out` is not a file of the directory `{O}` then),
+/// and the product prints the paths it lists without the prefix.
+pub fn canonical(path: &Path) -> PathBuf {
+    let path = std::fs::canonicalize(path).unwrap();
+    #[cfg(windows)]
+    if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        if plain.as_bytes().get(1) == Some(&b':') {
+            return PathBuf::from(plain);
+        }
+    }
+    path
+}
+
+/// A new directory for one test ([`scratch`]) under the name that the product prints for it.
+pub struct TestDir {
+    path: PathBuf,
+    _dir: TempPath,
+}
+
+impl TestDir {
+    pub fn new(label: &str) -> TestDir {
+        let dir = scratch(label);
+        TestDir {
+            path: canonical(&dir),
+            _dir: dir,
+        }
+    }
+}
+
+impl std::ops::Deref for TestDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl AsRef<OsStr> for TestDir {
+    fn as_ref(&self) -> &OsStr {
+        self.path.as_os_str()
+    }
+}
+
+/// Copies the directory `from` with everything in it to `to`, which is made when it is not there.
+pub fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 /// `LOSAT/tests/<name>`.
 pub fn test_file(name: &str) -> PathBuf {
     crate_dir().join("tests").join(name)
@@ -447,9 +596,44 @@ pub fn fasta(name: &str) -> PathBuf {
     test_file("fasta").join(name)
 }
 
+/// `LOSAT/tests/db_search/<name>` as an argument of a command line kept as text.
+pub fn db_search(name: &str) -> String {
+    argument(&test_file("db_search").join(name))
+}
+
 /// `LOSAT/tests/fixtures/<name>`.
 pub fn fixture(name: &str) -> PathBuf {
     test_file("fixtures").join(name)
+}
+
+/// The directory of a test's generated inputs: the one that an environment variable names, which
+/// stays (the README files of the fixtures freeze NCBI's reports from it), or a [`scratch`] one.
+pub enum RunDir {
+    Named(PathBuf),
+    Scratch(TempPath),
+}
+
+impl RunDir {
+    pub fn new(variable: &str, label: &str) -> RunDir {
+        match std::env::var_os(variable) {
+            Some(dir) => {
+                std::fs::create_dir_all(&dir).expect("the named directory");
+                RunDir::Named(dir.into())
+            }
+            None => RunDir::Scratch(scratch(label)),
+        }
+    }
+}
+
+impl std::ops::Deref for RunDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        match self {
+            RunDir::Named(dir) => dir,
+            RunDir::Scratch(dir) => dir,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

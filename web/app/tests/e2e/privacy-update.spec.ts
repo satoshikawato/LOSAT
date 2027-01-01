@@ -14,7 +14,7 @@ import { expect, type Page } from '@playwright/test';
 import { SERVICE_WORKER_PATH } from '../../src/domain/release';
 import { navigate, reload } from './support/navigate';
 import type { Problem } from './support/network-log';
-import { KEEP_MS, notice, offered, offlineReady, opened, releaseOf, update, workers } from './support/offline';
+import { KEEP_MS, notice, offered, offlineReady, opened, openTakenOver, releaseOf, update, workers } from './support/offline';
 import { downloaded, jobTitle, MARKER, nucleotides, record, test as base } from './support/privacy';
 import { openProfile, removeProfile } from './support/profile';
 import { chooseRun, described, openFiles, paste, program, showOutput, submit, waitStatus } from './support/search';
@@ -119,9 +119,11 @@ test("an update: the site's new service worker installs and takes over, and Upda
   // The browser looks for a new service worker by itself, some time after a visit; here at once. It waits for the tabs.
   expect(await workers(page, true)).toEqual({ active: true, waiting: true });
   await page.close();
-  const tab = await context.newPage();
-  await open(tab);
-  await expect.poll(() => workers(tab)).toEqual({ active: true, waiting: false });
+  const tab = await openTakenOver(async () => {
+    const opening = await context.newPage();
+    await open(opening);
+    return opening;
+  });
   expect(await releaseOf(tab)).toBe(first.id);
   await offered(tab);
   expect(net.take()).toEqual([]);

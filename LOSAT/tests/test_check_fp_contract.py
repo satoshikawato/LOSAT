@@ -163,6 +163,15 @@ ARM_DUMP = """\
 """
 
 
+class StripCommentsTests(unittest.TestCase):
+    def test_a_nested_block_comment_ends_with_its_outer_close(self) -> None:
+        self.assertEqual(fp.strip_comments("/* a /* b */ mul_add */ x"), " " * 23 + " x")
+
+    def test_a_c_raw_string_with_hashes_ends_at_its_own_close(self) -> None:
+        text = 'let a = cr#"a"//b"#; y.mul_add(1.0, 2.0) // z'
+        self.assertEqual(fp.strip_comments(text), 'let a = cr#"' + " " * 5 + '"#; y.mul_add(1.0, 2.0) ' + " " * 4)
+
+
 class BinaryCountTests(unittest.TestCase):
     def test_x86_counts_by_function(self) -> None:
         counts = fp.count_fma(X86_DUMP.splitlines(), "x86_64")

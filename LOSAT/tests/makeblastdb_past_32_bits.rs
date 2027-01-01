@@ -16,8 +16,8 @@
 //! (`s_FixBioseqDeltas`), :805-876 (`AddSequences`); c++/src/objtools/readers/fasta.cpp:1074,
 //! 1347, 1386 (`m_TotalGapLength`).
 
-use std::path::PathBuf;
-use std::process::Command;
+use crate::support::dbfiles::undated_build;
+use crate::support::{losat, scratch};
 
 /// The build tree that makeblastdb 2.17.0's reports name (the official Linux x64 release).
 const ROOT: &str = "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../..";
@@ -48,63 +48,13 @@ const CASES: [Case; 11] = [
     Case { name: "substituted_wrapped_prot", input: ">p\nMKV\n>?4294967295\n>?2\nKKKK\n".as_bytes(), dbtype: "prot", parse_seqids: false, status: 0, stdout: "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 1 sequences in <S> seconds.\n\n\n", stderr: "" },
 ];
 
-/// A directory of its own for `name`, removed when the value is dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "losat-mkdb-32-{name}-{}-{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// `text` with the line parts that change from run to run replaced: the time of the log head,
-/// the directory in "New DB name" and the seconds of "Adding sequences".
-fn masked(text: &str) -> String {
-    text.lines()
-        .map(|line| {
-            if line.starts_with("Building a new DB, current time: ") {
-                "Building a new DB, current time: <T>".to_string()
-            } else if let (true, Some(name)) = (
-                line.starts_with("New DB name:   "),
-                line.rsplit_once(['/', '\\']),
-            ) {
-                format!("New DB name:   <D>/{}", name.1)
-            } else if let (true, Some(at), Some(end)) = (
-                line.starts_with("Adding sequences from FASTA; added "),
-                line.find(" sequences in "),
-                line.rfind(" seconds."),
-            ) {
-                format!("{} sequences in <S>{}", &line[..at], &line[end..])
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + if text.ends_with('\n') { "\n" } else { "" }
-}
-
 /// `losat makeblastdb -in in.fa -dbtype <dbtype> -out db` (and `-parse_seqids`) on `input` in a
-/// directory of its own, without LOSAT's variables.
+/// directory of its own.
 fn makeblastdb(name: &str, input: &[u8], dbtype: &str, parse_seqids: bool) -> std::process::Output {
-    let dir = TempDir::new(name);
-    std::fs::write(dir.0.join("in.fa"), input).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command.current_dir(&dir.0).args([
+    let dir = scratch(&format!("losat-mkdb-32-{name}"));
+    std::fs::write(dir.join("in.fa"), input).unwrap();
+    let mut command = losat();
+    command.current_dir(&dir).args([
         "makeblastdb",
         "-in",
         "in.fa",
@@ -115,11 +65,6 @@ fn makeblastdb(name: &str, input: &[u8], dbtype: &str, parse_seqids: bool) -> st
     ]);
     if parse_seqids {
         command.arg("-parse_seqids");
-    }
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") {
-            command.env_remove(name);
-        }
     }
     command.output().expect("run losat makeblastdb")
 }
@@ -137,7 +82,7 @@ fn records_past_32_bits_end_as_makeblastdb_ends() {
             case.name
         );
         assert_eq!(
-            masked(&String::from_utf8_lossy(&output.stdout)),
+            undated_build(&String::from_utf8_lossy(&output.stdout)),
             case.stdout,
             "{}",
             case.name

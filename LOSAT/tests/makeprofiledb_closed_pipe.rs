@@ -36,30 +36,28 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use crate::closed_pipe::closed_pipe;
 use crate::mac_file_buffer::{self, ncbi_file_on_this_host, pipe_blksize, MacFile};
-
-mod temp_support;
-use temp_support::{empty_home, unique_dir};
+use crate::support::dbfiles::{fnv1a64, names_with};
+use crate::support::temp::empty_home;
+use crate::support::{fixture, losat, scratch};
 
 /// LOSAT's text of a failed write (`cli::NativeError::write_failure`), also that of a closed
 /// pipe (the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04).
 const FAILED_WRITE: &[u8] = b"BLAST failed to write output\n";
 
 fn fixtures_in() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in")
+    fixture("makeprofiledb/in")
 }
 
 fn run_makeprofiledb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut cmd = losat();
     cmd.current_dir(dir).arg("makeprofiledb").args(words);
     empty_home(&mut cmd, dir);
     cmd.env("BLAST_USAGE_REPORT", "false")
-        .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
-        .env_remove("BLASTDB")
-        .env_remove("NCBI_CONFIG_PATH")
+        .env_remove("LOSAT_BLASTX_WORKER_LOG")
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::piped());
@@ -74,20 +72,9 @@ fn copy_profiles(dir: &Path, names: &[&str]) {
     }
 }
 
-fn db_files(dir: &Path, prefix: &str) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir)
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with(prefix))
-        .collect();
-    names.sort();
-    names
-}
-
 #[test]
 fn fresh_build_completes_with_a_closed_stdout_pipe() {
-    let dir = unique_dir("losat_mp_pipe_fresh");
+    let dir = scratch("losat_mp_pipe_fresh");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
     let out = run_makeprofiledb(
         dir.path(),
@@ -100,14 +87,14 @@ fn fresh_build_completes_with_a_closed_stdout_pipe() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let files = db_files(dir.path(), "db1.");
+    let files = names_with(dir.path(), "db1.");
     assert!(files.contains(&"db1.rps".to_string()), "{files:?}");
     assert!(files.contains(&"db1.pin".to_string()), "{files:?}");
 }
 
 #[test]
 fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
-    let dir = unique_dir("losat_mp_pipe_overwrite");
+    let dir = scratch("losat_mp_pipe_overwrite");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
 
     // Build initial single-volume and multi-volume databases.
@@ -117,7 +104,7 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
         Stdio::piped(),
     );
     assert_eq!(init.status.code(), Some(0));
-    assert!(!db_files(dir.path(), "db2.").is_empty());
+    assert!(!names_with(dir.path(), "db2.").is_empty());
 
     // Overwriting with a closed stdout pipe deletes db2.* and stops at the log line.
     let out = run_makeprofiledb(
@@ -132,9 +119,9 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        db_files(dir.path(), "db2.").is_empty(),
+        names_with(dir.path(), "db2.").is_empty(),
         "expected old DB deleted and no new files, found {:?}",
-        db_files(dir.path(), "db2.")
+        names_with(dir.path(), "db2.")
     );
 
     // Same for `-logfile -` and `-logfile /dev/stdout`.
@@ -162,9 +149,9 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
         assert_eq!(out.status.code(), Some(6), "logfile={flag}");
         assert!(out.stderr == FAILED_WRITE, "logfile={flag}");
         assert!(
-            db_files(dir.path(), "db_lf.").is_empty(),
+            names_with(dir.path(), "db_lf.").is_empty(),
             "logfile={flag}: {:?}",
-            db_files(dir.path(), "db_lf.")
+            names_with(dir.path(), "db_lf.")
         );
     }
 
@@ -184,7 +171,7 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
         Stdio::piped(),
     );
     assert_eq!(mv_init.status.code(), Some(0));
-    assert!(db_files(dir.path(), "db_mv").contains(&"db_mv.pal".to_string()));
+    assert!(names_with(dir.path(), "db_mv").contains(&"db_mv.pal".to_string()));
     let mv_out = run_makeprofiledb(
         dir.path(),
         &[
@@ -202,15 +189,15 @@ fn overwrite_on_closed_stdout_pipe_stops_after_deleting_existing_db() {
     assert_eq!(mv_out.status.code(), Some(6));
     assert!(mv_out.stderr == FAILED_WRITE);
     assert!(
-        db_files(dir.path(), "db_mv").is_empty(),
+        names_with(dir.path(), "db_mv").is_empty(),
         "{:?}",
-        db_files(dir.path(), "db_mv")
+        names_with(dir.path(), "db_mv")
     );
 }
 
 #[test]
 fn overwrite_with_regular_logfile_completes_and_dev_full_ends_with_a_failed_write() {
-    let dir = unique_dir("losat_mp_pipe_logfile");
+    let dir = scratch("losat_mp_pipe_logfile");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
 
     let init = run_makeprofiledb(
@@ -235,7 +222,7 @@ fn overwrite_with_regular_logfile_completes_and_dev_full_ends_with_a_failed_writ
     );
     assert_eq!(out.status.code(), Some(0));
     assert!(out.stderr.is_empty());
-    assert!(db_files(dir.path(), "db_log.").contains(&"db_log.rps".to_string()));
+    assert!(names_with(dir.path(), "db_log.").contains(&"db_log.rps".to_string()));
     assert_eq!(
         fs::read_to_string(dir.path().join("build.log")).unwrap(),
         "Deleted existing BLAST database with identical name.\n"
@@ -249,13 +236,13 @@ fn overwrite_with_regular_logfile_completes_and_dev_full_ends_with_a_failed_writ
         );
         assert_eq!(out.status.code(), Some(6));
         assert!(out.stderr == FAILED_WRITE);
-        assert!(db_files(dir.path(), "db_log.").contains(&"db_log.rps".to_string()));
+        assert!(names_with(dir.path(), "db_log.").contains(&"db_log.rps".to_string()));
     }
 }
 
 #[test]
 fn writer_cout_on_closed_stdout_pipe_stops_without_cleanup_even_with_logfile() {
-    let dir = unique_dir("losat_mp_pipe_cout");
+    let dir = scratch("losat_mp_pipe_cout");
     copy_profiles(dir.path(), &["d2_n4_more2.smp", "pc.smp"]);
     fs::write(
         dir.path().join("list.pn"),
@@ -273,7 +260,7 @@ fn writer_cout_on_closed_stdout_pipe_stops_without_cleanup_even_with_logfile() {
             "{db}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let files = db_files(dir.path(), &format!("{db}."));
+        let files = names_with(dir.path(), &format!("{db}."));
         // SIGPIPE ends NCBI inside AddSequence: RPS files stay, WriteDB was not closed (.pin absent).
         assert!(files.contains(&format!("{db}.rps")), "{db}: {files:?}");
         assert!(!files.contains(&format!("{db}.pin")), "{db}: {files:?}");
@@ -282,7 +269,7 @@ fn writer_cout_on_closed_stdout_pipe_stops_without_cleanup_even_with_logfile() {
 
 #[test]
 fn help_version_and_dryrun_on_closed_stdout_pipe() {
-    let dir = unique_dir("losat_mp_pipe_meta");
+    let dir = scratch("losat_mp_pipe_meta");
     copy_profiles(dir.path(), &["l_p3.lst", "pc.smp", "pe.smp", "pf.smp"]);
     // The help and version texts cannot be written: "BLAST failed to write output", exit status
     // 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; Q-RGT-PIPE=A, line RG-T item W2f); a dry
@@ -307,7 +294,7 @@ fn help_version_and_dryrun_on_closed_stdout_pipe() {
 /// `-logfile /dev/stdout`), NCBI 2.17.0 keeps it in its stream buffer and builds all 14 files.
 #[test]
 fn delta_buffered_exclusion_completes_on_closed_stdout_pipe() {
-    let dir = unique_dir("losat_mp_pipe_delta_d11");
+    let dir = scratch("losat_mp_pipe_delta_d11");
     copy_profiles(
         dir.path(),
         &["l_D10.lst", "d_obsr5.smp", "d_obsr49.smp", "c2.smp"],
@@ -339,7 +326,7 @@ fn delta_buffered_exclusion_completes_on_closed_stdout_pipe() {
             "{db}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let files = db_files(dir.path(), &format!("{db}."));
+        let files = names_with(dir.path(), &format!("{db}."));
         let want: Vec<String> = expected_exts.iter().map(|e| format!("{db}.{e}")).collect();
         assert_eq!(files, want, "{db}");
     }
@@ -369,7 +356,7 @@ fn ncbi_kept_on_a_pipe(blksize: usize) -> (usize, usize) {
 /// pipe blocks): all three at 234 lines (16380 <= 16384) and 235 (16450 > 16384).
 #[test]
 fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
-    let dir = unique_dir("losat_mp_pipe_delta_overflow");
+    let dir = scratch("losat_mp_pipe_delta_overflow");
     copy_profiles(dir.path(), &["d_obsr49.smp", "c2.smp"]);
 
     let (cout_kept, file_kept) = ncbi_kept_on_a_pipe(pipe_blksize());
@@ -406,7 +393,7 @@ fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
             "{label}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let files = db_files(dir.path(), &format!("{label}."));
+        let files = names_with(dir.path(), &format!("{label}."));
         assert_eq!(
             files.len(),
             want_files,
@@ -420,7 +407,7 @@ fn delta_exclusion_overflow_matches_ncbi_buffer_boundaries() {
 /// are built (NCBI 2.17.0: SIGPIPE 141, 0 files).
 #[test]
 fn delta_overwrite_plus_exclusion_stops_at_delete_line() {
-    let dir = unique_dir("losat_mp_pipe_delta_overwrite");
+    let dir = scratch("losat_mp_pipe_delta_overwrite");
     copy_profiles(
         dir.path(),
         &["l_D10.lst", "d_obsr5.smp", "d_obsr49.smp", "c2.smp"],
@@ -440,7 +427,7 @@ fn delta_overwrite_plus_exclusion_stops_at_delete_line() {
         Stdio::piped(),
     );
     assert_eq!(init.status.code(), Some(0));
-    assert_eq!(db_files(dir.path(), "db_ov.").len(), 14);
+    assert_eq!(names_with(dir.path(), "db_ov.").len(), 14);
 
     let out = run_makeprofiledb(
         dir.path(),
@@ -459,9 +446,9 @@ fn delta_overwrite_plus_exclusion_stops_at_delete_line() {
     assert_eq!(out.status.code(), Some(6));
     assert!(out.stderr == FAILED_WRITE);
     assert!(
-        db_files(dir.path(), "db_ov.").is_empty(),
+        names_with(dir.path(), "db_ov.").is_empty(),
         "{:?}",
-        db_files(dir.path(), "db_ov.")
+        names_with(dir.path(), "db_ov.")
     );
 }
 
@@ -471,7 +458,7 @@ fn delta_overwrite_plus_exclusion_stops_at_delete_line() {
 /// `-logfile` buffer (leaving the log file empty) and without closing `WriteDB` (`.pin` absent).
 #[test]
 fn delta_writer_closed_pipe_does_not_flush_regular_logfile() {
-    let dir = unique_dir("losat_mp_pipe_delta_logfile_discard");
+    let dir = scratch("losat_mp_pipe_delta_logfile_discard");
     copy_profiles(dir.path(), &["d_obsr49.smp", "c2.smp"]);
 
     // Derive a delta-valid profile from c2.smp (length 18) with ncbi4na having 2 extra bytes (11B)
@@ -534,7 +521,7 @@ fn delta_writer_closed_pipe_does_not_flush_regular_logfile() {
         "{}",
         String::from_utf8_lossy(&pipe.stderr)
     );
-    let files = db_files(dir.path(), "db_pipe.");
+    let files = names_with(dir.path(), "db_pipe.");
     assert!(files.contains(&"db_pipe.rps".to_string()), "{files:?}");
     assert!(files.contains(&"db_pipe.wcounts".to_string()), "{files:?}");
     assert!(files.contains(&"db_pipe.obsr".to_string()), "{files:?}");
@@ -553,7 +540,7 @@ fn delta_writer_closed_pipe_does_not_flush_regular_logfile() {
 /// before any error line is written to stderr.
 #[test]
 fn delta_buffered_exclusion_before_error_on_closed_stdout_pipe() {
-    let dir = unique_dir("losat_mp_pipe_delta_tie");
+    let dir = scratch("losat_mp_pipe_delta_tie");
     copy_profiles(dir.path(), &["d_obsr49.smp"]);
     fs::write(
         dir.path().join("list.pn"),
@@ -588,14 +575,12 @@ fn run_makeprofiledb_combined(dir: &Path, words: &[&str]) -> (Option<i32>, Vec<u
     let both_path = dir.join("both.txt");
     let both = fs::File::create(&both_path).unwrap();
     let both_err = both.try_clone().unwrap();
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_losat"));
+    let mut cmd = losat();
     cmd.current_dir(dir).arg("makeprofiledb").args(words);
     empty_home(&mut cmd, dir);
     cmd.env("TZ", "UTC")
         .env("BLAST_USAGE_REPORT", "false")
-        .env("LOSAT_BLASTX_WORKER_LOG", "/dev/null")
-        .env_remove("BLASTDB")
-        .env_remove("NCBI_CONFIG_PATH")
+        .env_remove("LOSAT_BLASTX_WORKER_LOG")
         .stdin(Stdio::null())
         .stdout(Stdio::from(both))
         .stderr(Stdio::from(both_err));
@@ -633,7 +618,7 @@ fn cerr_tie_matches_ncbi_combined_stream_order() {
             &d31_dev_want[..],
         ),
     ] {
-        let dir = unique_dir(&format!("losat_mp_order_{label}"));
+        let dir = scratch(&format!("losat_mp_order_{label}"));
         copy_profiles(
             dir.path(),
             &["l_D29.lst", "d_obsr49.smp", "c1.smp", "c2.smp", "c3.smp"],
@@ -660,7 +645,7 @@ fn cerr_tie_matches_ncbi_combined_stream_order() {
         );
     }
 
-    let dir = unique_dir("losat_mp_order_d25");
+    let dir = scratch("losat_mp_order_d25");
     copy_profiles(
         dir.path(),
         &["l_D25.lst", "d_badchar_ex.smp", "d_badchar_in.smp"],
@@ -689,7 +674,7 @@ fn delta_cerr_tie_stops_at_ncbi_point_on_closed_stdout_pipe() {
                     Bad char [0x1] in string at line 15\n\
                     \x01cd00001, PTS_IIB_man, PTS_IIB, PTS system, Mannose/sorbose\n";
 
-    let d25_dir = unique_dir("losat_mp_pipe_d25");
+    let d25_dir = scratch("losat_mp_pipe_d25");
     copy_profiles(
         d25_dir.path(),
         &["l_D25.lst", "d_badchar_ex.smp", "d_badchar_in.smp"],
@@ -702,12 +687,12 @@ fn delta_cerr_tie_stops_at_ncbi_point_on_closed_stdout_pipe() {
     assert_eq!(d25_out.status.code(), Some(6));
     assert_eq!(d25_out.stderr, [&badchar[..], FAILED_WRITE].concat());
     assert!(
-        db_files(d25_dir.path(), "db.").is_empty(),
+        names_with(d25_dir.path(), "db.").is_empty(),
         "{:?}",
-        db_files(d25_dir.path(), "db.")
+        names_with(d25_dir.path(), "db.")
     );
 
-    let d31_dir = unique_dir("losat_mp_pipe_d31");
+    let d31_dir = scratch("losat_mp_pipe_d31");
     copy_profiles(
         d31_dir.path(),
         &["l_D29.lst", "d_obsr49.smp", "c1.smp", "c2.smp", "c3.smp"],
@@ -732,7 +717,7 @@ fn delta_cerr_tie_stops_at_ncbi_point_on_closed_stdout_pipe() {
         "{}",
         String::from_utf8_lossy(&d31_out.stderr)
     );
-    let d31_files = db_files(d31_dir.path(), "db.");
+    let d31_files = names_with(d31_dir.path(), "db.");
     assert_eq!(d31_files.len(), 31, "{d31_files:?}");
     assert!(
         d31_files.contains(&"db.00.pog".to_string()),
@@ -762,7 +747,7 @@ fn delta_regular_logfile_has_no_cerr_tie_and_matches_ncbi() {
     // overwriting the first `d25_excl.len()` bytes of the 4 appended diagnostics (NCBI 2.17.0).
     d25_log_want[..d25_excl.len()].copy_from_slice(d25_excl);
 
-    let d25_dir = unique_dir("losat_mp_logfile_d25");
+    let d25_dir = scratch("losat_mp_logfile_d25");
     copy_profiles(
         d25_dir.path(),
         &["l_D25.lst", "d_badchar_ex.smp", "d_badchar_in.smp"],
@@ -783,13 +768,13 @@ fn delta_regular_logfile_has_no_cerr_tie_and_matches_ncbi() {
     );
     assert_eq!(d25_out.status.code(), Some(0));
     assert!(d25_out.stderr.is_empty());
-    assert_eq!(db_files(d25_dir.path(), "db.").len(), 14);
+    assert_eq!(names_with(d25_dir.path(), "db.").len(), 14);
     assert_eq!(
         fs::read(d25_dir.path().join("run.log")).unwrap(),
         d25_log_want
     );
 
-    let d31_dir = unique_dir("losat_mp_logfile_d31");
+    let d31_dir = scratch("losat_mp_logfile_d31");
     copy_profiles(
         d31_dir.path(),
         &["l_D29.lst", "d_obsr49.smp", "c1.smp", "c2.smp", "c3.smp"],
@@ -812,7 +797,7 @@ fn delta_regular_logfile_has_no_cerr_tie_and_matches_ncbi() {
     );
     assert_eq!(d31_out.status.code(), Some(0));
     assert!(d31_out.stderr.is_empty());
-    assert_eq!(db_files(d31_dir.path(), "db.").len(), 29);
+    assert_eq!(names_with(d31_dir.path(), "db.").len(), 29);
     assert_eq!(
         fs::read(d31_dir.path().join("run.log")).unwrap(),
         b"in/d_obsr49.smp was excluded: due to too few independent observations\n"
@@ -824,13 +809,6 @@ fn delta_regular_logfile_has_no_cerr_tie_and_matches_ncbi() {
 const BADCHAR: &[u8] = b"Error: (803.7) PssmWithParameters.pssm.query.seq.descr.E.title\n\
                          Bad char [0x1] in string at line 15\n\
                          \x01cd00001, PTS_IIB_man, PTS_IIB, PTS system, Mannose/sorbose\n";
-
-/// FNV-1a 64 of `bytes`.
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
 
 /// A run that ends at a closed standard output, and the files NCBI makeprofiledb 2.17.0 left
 /// there (line RG item T8c, `remaining-gaps-20261112/T/t8c/probe`, 2026-11-27: a reader gone
@@ -1185,7 +1163,7 @@ const MAC_FILES: &[MacFile] = &[
 #[test]
 fn a_closed_pipe_leaves_ncbis_bytes_where_the_run_ends() {
     for (index, stop) in STOPS.iter().enumerate() {
-        let dir = unique_dir(&format!("losat_mp_pipe_stop_{index}"));
+        let dir = scratch(&format!("losat_mp_pipe_stop_{index}"));
         let names: Vec<&str> = stop
             .list
             .iter()
@@ -1221,12 +1199,8 @@ fn a_closed_pipe_leaves_ncbis_bytes_where_the_run_ends() {
             "{case}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let mut left: Vec<String> = fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name != "in")
-            .collect();
-        left.sort();
+        let mut left = names_with(dir.path(), "");
+        left.retain(|name| name != "in");
         let want: Vec<&str> = stop.files.iter().map(|(name, _, _)| *name).collect();
         assert_eq!(left, want, "{case}");
         for &(name, size, hash) in stop.files {

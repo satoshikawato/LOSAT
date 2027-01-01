@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import type { BrowserContext, BrowserType } from '@playwright/test';
 import { ORIGIN } from './browser';
+import { withoutPageErrors } from './page-errors';
 import { test as base } from './test';
 
 export interface Profile {
@@ -31,13 +32,15 @@ export function openProfile(browser: BrowserType, dir: string, proxy?: { readonl
  */
 export const removeProfile = (dir: string): void => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 
-export const test = base.extend<{ profile: Profile }>({
-  profile: async ({ playwright, browserName }, use, testInfo) => {
+export const test = base.extend<{ openedProfile: Profile; profile: Profile }>({
+  openedProfile: async ({ playwright, browserName }, use, testInfo) => {
     const dir = testInfo.outputPath('profile');
     const context = await openProfile(playwright[browserName], dir);
     await use({ context, dir });
     await context.close();
   },
+  // Apart from the one that closes the context: Playwright keeps the trace of a test that has failed by then.
+  profile: async ({ openedProfile }, use) => withoutPageErrors(openedProfile.context, () => use(openedProfile)),
 });
 
 export { expect } from '@playwright/test';

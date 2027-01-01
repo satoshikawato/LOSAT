@@ -19,7 +19,323 @@ Length=300
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value  N
 
-Unknown                                                               245     4e-69  2
+ordinal id stored with a text tag                                     245     4e-69  2
 FFF00092.1 an accession of another sequence                           13.9    4.1    1
 
 
+>ordinal id stored with a text tag
+ FFF00091.1 second definition line
+Length=660
+
+ Score = 245 bits (529),  Expect(2) = 4e-69
+ Identities = 99/99 (100%), Positives = 99/99 (100%), Gaps = 0/99 (0%)
+ Frame = -3/-3
+
+Query  298  YYAAAEQ*QYSDQPDDIYEYNEPAEQHLL*HDWYLSI*SEPA*TVHAKKRYHN*RWYDKL  119
+            YYAAAEQ*QYSDQPDDIYEYNEPAEQHLL*HDWYLSI*SEPA*TVHAKKRYHN*RWYDKL
+Sbjct  298  YYAAAEQ*QYSDQPDDIYEYNEPAEQHLL*HDWYLSI*SEPA*TVHAKKRYHN*RWYDKL  119
+
+Query  118  SYHLYHEQN*KYKNRFQHVQFLLQQIQN*PIYQHTDRYP  2
+            SYHLYHEQN*KYKNRFQHVQFLLQQIQN*PIYQHTDRYP
+Sbjct  118  SYHLYHEQN*KYKNRFQHVQFLLQQIQN*PIYQHTDRYP  2
+
+
+ Score = 18.5 bits (34),  Expect(2) = 4e-69
+ Identities = 6/6 (100%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -1/-1
+
+Query  18  TRTGTH  1
+           TRTGTH
+Sbjct  18  TRTGTH  1
+
+
+ Score = 226 bits (489),  Expect = 3e-64
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1/+1
+
+Query  1    MGTCPCVDKWANSesaeeeiehveTCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPA  180
+            MGTCPCVDKWANSESAEEEIEHVETCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPA
+Sbjct  1    MGTCPCVDKWANSESAEEEIEHVETCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPA  180
+
+Query  181  QIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM  300
+            QIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM
+Sbjct  181  QIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM  300
+
+
+ Score = 212 bits (458),  Expect = 6e-60
+ Identities = 99/99 (100%), Positives = 99/99 (100%), Gaps = 0/99 (0%)
+ Frame = -2/-2
+
+Query  299  ILCSSGAIAIFRSAG*YL*IQ*ASGTTSSLTRLVSFHLI*AGIDSSRQKAVP*LEVVRQA  120
+            ILCSSGAIAIFRSAG*YL*IQ*ASGTTSSLTRLVSFHLI*AGIDSSRQKAVP*LEVVRQA
+Sbjct  299  ILCSSGAIAIFRSAG*YL*IQ*ASGTTSSLTRLVSFHLI*AGIDSSRQKAVP*LEVVRQA  120
+
+Query  119  FISPLSRTELEIQEQVSTCSISSSADSELAHLSTHGQVP  3
+            FISPLSRTELEIQEQVSTCSISSSADSELAHLSTHGQVP
+Sbjct  119  FISPLSRTELEIQEQVSTCSISSSADSELAHLSTHGQVP  3
+
+
+ Score = 160 bits (345),  Expect = 2e-44
+ Identities = 73/73 (100%), Positives = 73/73 (100%), Gaps = 0/73 (0%)
+ Frame = +3/+3
+
+Query  3    GYLSVC**MG*F*IC*RRN*TC*NLFLYF*FCS**R*YESLSYHL*LWYRFLA*TVYAGS  182
+            GYLSVC**MG*F*IC*RRN*TC*NLFLYF*FCS**R*YESLSYHL*LWYRFLA*TVYAGS
+Sbjct  3    GYLSVC**MG*F*IC*RRN*TC*NLFLYF*FCS**R*YESLSYHL*LWYRFLA*TVYAGS  182
+
+Query  183  D*MERYQSC*RRC  221
+            D*MERYQSC*RRC
+Sbjct  183  D*MERYQSC*RRC  221
+
+
+ Score = 151 bits (324),  Expect = 2e-41
+ Identities = 62/62 (100%), Positives = 62/62 (100%), Gaps = 0/62 (0%)
+ Frame = -1/-1
+
+Query  300  HIMQQRSNSNIQISRMIFMNTMSQRNNIFFNTIGIFPFNLSRHRQFTPKSGTIIRGGTTS  121
+            HIMQQRSNSNIQISRMIFMNTMSQRNNIFFNTIGIFPFNLSRHRQFTPKSGTIIRGGTTS
+Sbjct  300  HIMQQRSNSNIQISRMIFMNTMSQRNNIFFNTIGIFPFNLSRHRQFTPKSGTIIRGGTTS  121
+
+Query  120  FH  115
+            FH
+Sbjct  120  FH  115
+
+
+ Score = 78.5 bits (165),  Expect = 1e-19
+ Identities = 31/31 (100%), Positives = 31/31 (100%), Gaps = 0/31 (0%)
+ Frame = +2/+2
+
+Query  158  GVNCLCRLRLNGKIPIVLKKMLFRWLIVFIN  250
+            GVNCLCRLRLNGKIPIVLKKMLFRWLIVFIN
+Sbjct  158  GVNCLCRLRLNGKIPIVLKKMLFRWLIVFIN  250
+
+
+ Score = 17.6 bits (32),  Expect = 0.33
+ Identities = 8/16 (50%), Positives = 11/16 (69%), Gaps = 0/16 (0%)
+ Frame = +2/+2
+
+Query  176  RLRLNGKIPIVLKKML  223
+            R+ +NG I  +LKK L
+Sbjct  14   RVLINGLILNLLKKKL  61
+
+
+ Score = 17.1 bits (31),  Expect = 0.45
+ Identities = 7/15 (47%), Positives = 9/15 (60%), Gaps = 0/15 (0%)
+ Frame = -3/+3
+
+Query  148  YHN*RWYDKLSYHLY  104
+            YH * WY  L+  +Y
+Sbjct  129  YHL*LWYRFLA*TVY  173
+
+
+ Score = 17.1 bits (31),  Expect = 0.45
+ Identities = 7/15 (47%), Positives = 9/15 (60%), Gaps = 0/15 (0%)
+ Frame = +3/-3
+
+Query  129  YHL*LWYRFLA*TVY  173
+            YH * WY  L+  +Y
+Sbjct  148  YHN*RWYDKLSYHLY  104
+
+
+>FFF00092.1 an accession of another sequence
+Length=600
+
+ Score = 13.9 bits (24),  Expect = 4.1
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -3/-1
+
+Query  46   QIQN*PIY  23
+            QIQ+ PI+
+Sbjct  219  QIQSTPIH  196
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 32038
+
+
+Query= qb part of the other sequence
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+FFF00092.1 an accession of another sequence                           264     2e-75  1
+ordinal id stored with a text tag                                     13.9    4.2    1
+
+
+>FFF00092.1 an accession of another sequence
+Length=600
+
+ Score = 264 bits (570),  Expect = 2e-75
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = +1/+1
+
+Query  1    MWPRCFYLIHDVLDFHPDLGMGVILGQYADTTIICYQTCRTFYFFTDRQYTERYQHFDYS  180
+            MWPRCFYLIHDVLDFHPDLGMGVILGQYADTTIICYQTCRTFYFFTDRQYTERYQHFDYS
+Sbjct  1    MWPRCFYLIHDVLDFHPDLGMGVILGQYADTTIICYQTCRTFYFFTDRQYTERYQHFDYS  180
+
+Query  181  IEAKNMNWRALNLAAIHIGRQFKIRAEAWLMKYDQRNHWY  300
+            IEAKNMNWRALNLAAIHIGRQFKIRAEAWLMKYDQRNHWY
+Sbjct  181  IEAKNMNWRALNLAAIHIGRQFKIRAEAWLMKYDQRNHWY  300
+
+
+ Score = 194 bits (419),  Expect = 1e-54
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+ Frame = -1/-1
+
+Query  300  IPMITLIIFHQPSFSTNFKLTTNMNSSQIQSTPIHIFSFNRIIKMLITFGILTIGKKIKg  121
+            IPMITLIIFHQPSFSTNFKLTTNMNSSQIQSTPIHIFSFNRIIKMLITFGILTIGKKIKG
+Sbjct  300  IPMITLIIFHQPSFSTNFKLTTNMNSSQIQSTPIHIFSFNRIIKMLITFGILTIGKKIKG  121
+
+Query  120  ttglitnnggisiLTQNNTHTQIRMKIQNIMNQIKTTRPH  1
+            TTGLITNNGGISILTQNNTHTQIRMKIQNIMNQIKTTRPH
+Sbjct  120  TTGLITNNGGISILTQNNTHTQIRMKIQNIMNQIKTTRPH  1
+
+
+ Score = 173 bits (373),  Expect(2) = 3e-47
+ Identities = 71/71 (100%), Positives = 71/71 (100%), Gaps = 0/71 (0%)
+ Frame = -3/-3
+
+Query  298  TNDYADHISSAKLQHEF*TDDQYE*QPDSEHANSYF*LQ*NNQNADNVRYTDDR*KNKRY  119
+            TNDYADHISSAKLQHEF*TDDQYE*QPDSEHANSYF*LQ*NNQNADNVRYTDDR*KNKRY
+Sbjct  298  TNDYADHISSAKLQHEF*TDDQYE*QPDSEHANSYF*LQ*NNQNADNVRYTDDR*KNKRY  119
+
+Query  118  DRSDNK*WWYQ  86
+            DRSDNK*WWYQ
+Sbjct  118  DRSDNK*WWYQ  86
+
+
+ Score = 16.6 bits (30),  Expect(2) = 3e-47
+ Identities = 6/6 (100%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -3/-3
+
+Query  19  KNNAAT  2
+           KNNAAT
+Sbjct  19  KNNAAT  2
+
+
+ Score = 63.4 bits (132),  Expect(3) = 2e-32
+ Identities = 26/26 (100%), Positives = 26/26 (100%), Gaps = 0/26 (0%)
+ Frame = +2/+2
+
+Query  80   SMLIPPLFVIRPVVPFIFLPIVSIPN  157
+            SMLIPPLFVIRPVVPFIFLPIVSIPN
+Sbjct  80   SMLIPPLFVIRPVVPFIFLPIVSIPN  157
+
+
+ Score = 58.3 bits (121),  Expect(3) = 2e-32
+ Identities = 25/25 (100%), Positives = 25/25 (100%), Gaps = 0/25 (0%)
+ Frame = +3/+3
+
+Query  153  RTLSAF*LFY*S*KYELACSESGCY  227
+            RTLSAF*LFY*S*KYELACSESGCY
+Sbjct  153  RTLSAF*LFY*S*KYELACSESGCY  227
+
+
+ Score = 36.3 bits (73),  Expect(3) = 2e-32
+ Identities = 17/17 (100%), Positives = 17/17 (100%), Gaps = 0/17 (0%)
+ Frame = +2/+2
+
+Query  248  KFVLKLG**NMISVIIG  298
+            KFVLKLG**NMISVIIG
+Sbjct  248  KFVLKLG**NMISVIIG  298
+
+
+ Score = 79.4 bits (167),  Expect(3) = 8e-30
+ Identities = 38/38 (100%), Positives = 38/38 (100%), Gaps = 0/38 (0%)
+ Frame = -2/-2
+
+Query  116  QV**QIMVVSAY*PRITPIPRSG*KSRTS*IR*KQRGH  3
+            QV**QIMVVSAY*PRITPIPRSG*KSRTS*IR*KQRGH
+Sbjct  116  QV**QIMVVSAY*PRITPIPRSG*KSRTS*IR*KQRGH  3
+
+
+ Score = 47.3 bits (97),  Expect(3) = 8e-30
+ Identities = 22/22 (100%), Positives = 22/22 (100%), Gaps = 0/22 (0%)
+ Frame = -2/-2
+
+Query  299  YQ*LR*SYFISQASARILN*RP  234
+            YQ*LR*SYFISQASARILN*RP
+Sbjct  299  YQ*LR*SYFISQASARILN*RP  234
+
+
+ Score = 22.1 bits (42),  Expect(3) = 8e-30
+ Identities = 11/11 (100%), Positives = 11/11 (100%), Gaps = 0/11 (0%)
+ Frame = -2/-2
+
+Query  191  LASIE*SKC**  159
+            LASIE*SKC**
+Sbjct  191  LASIE*SKC**  159
+
+
+ Score = 23.5 bits (45),  Expect = 0.005
+ Identities = 12/12 (100%), Positives = 12/12 (100%), Gaps = 0/12 (0%)
+ Frame = +3/+3
+
+Query  264  LADEI*SA*SLV  299
+            LADEI*SA*SLV
+Sbjct  264  LADEI*SA*SLV  299
+
+
+ Score = 15.3 bits (27),  Expect = 1.6
+ Identities = 6/14 (43%), Positives = 7/14 (50%), Gaps = 0/14 (0%)
+ Frame = -1/+1
+
+Query  234  NMNSSQIQSTPIHI  193
+            NMN   +    IHI
+Sbjct  193  NMNWRALNLAAIHI  234
+
+
+ Score = 15.3 bits (27),  Expect = 1.6
+ Identities = 6/14 (43%), Positives = 7/14 (50%), Gaps = 0/14 (0%)
+ Frame = +1/-1
+
+Query  193  NMNWRALNLAAIHI  234
+            NMN   +    IHI
+Sbjct  234  NMNSSQIQSTPIHI  193
+
+
+>ordinal id stored with a text tag
+ FFF00091.1 second definition line
+Length=660
+
+ Score = 13.9 bits (24),  Expect = 4.2
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -1/-3
+
+Query  219  QIQSTPIH  196
+            QIQ+ PI+
+Sbjct  46   QIQN*PIY  23
+
+
+ Score = 13.4 bits (23),  Expect = 5.8
+ Identities = 3/9 (33%), Positives = 6/9 (67%), Gaps = 0/9 (0%)
+ Frame = +1/-3
+
+Query  28   HDVLDFHPD  54
+            H++   +PD
+Sbjct  655  HEIFQPNPD  629
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 32038
+
+
+  Database: ntag_t5 (parsed Seq-ids, taxid 99990)
+    Posted date:  Nov 8, 2026  12:58 AM
+  Number of letters in database: 1,260
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

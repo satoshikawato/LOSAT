@@ -11,6 +11,7 @@ use crate::algorithm::common::database::SEARCH_OPENINGS;
 use crate::api::{
     read_fasta, run_batches_written, run_collect_written, run_makeblastdb, validate, Program, Role,
 };
+use crate::blastinput::db_filter::LIST_READS;
 use crate::lib_child_support::in_child;
 use crate::utils::test_dir::{ncbi_dir, TempDir};
 
@@ -22,7 +23,7 @@ const PROTEINS: [&str; 3] = [
 ];
 
 /// One codon for each amino acid, so that the nucleotide records translate to `PROTEINS`.
-fn codon(residue: char) -> &'static str {
+pub(super) fn codon(residue: char) -> &'static str {
     let codons = "AGCT CTGC DGAC EGAA FTTC GGGC HCAC IATC KAAG LCTG MATG NAAC PCCG QCAG RCGT STCT \
                   TACC VGTG WTGG YTAC";
     let found = codons.split(' ').find(|codon| codon.starts_with(residue));
@@ -104,19 +105,24 @@ impl Compared {
     }
 
     /// Makes a call, which ends as `run_collect` now; the subjects of its hits, in order. It opens
-    /// the database as often as `run_collect` where it `opens` it, else never (counted where the
-    /// test is alone in its process).
+    /// the database, and reads the list of its options, as often as `run_collect` where it `opens`
+    /// it, else never (counted where the test is alone in its process).
     fn call(&mut self, opens: bool) -> Result<Vec<String>, Error> {
         let before = SEARCH_OPENINGS.load(Relaxed);
+        let lists_before = LIST_READS.load(Relaxed);
         let queries = Queries::new(&self.query);
         let call = self.session.run_collect_written(queries, &self.formats);
         let made = SEARCH_OPENINGS.load(Relaxed) - before;
+        let lists = LIST_READS.load(Relaxed) - lists_before;
         let inputs = Inputs::database(&self.query, &self.database);
         let alone = run_collect_written(&self.search, inputs, &self.formats);
         let of_alone = SEARCH_OPENINGS.load(Relaxed) - before - made;
         assert_eq!(made, if opens { of_alone } else { 0 }, "openings");
+        let lists_alone = LIST_READS.load(Relaxed) - lists_before - lists;
+        assert_eq!(lists, if opens { lists_alone } else { 0 }, "list reads");
         match (call, alone) {
             (Ok(call), Ok(alone)) => {
+                assert!(lists_alone <= 1, "list reads of a call of its own");
                 assert_eq!(call, alone);
                 assert_eq!(of_alone, 1);
                 let report = String::from_utf8(call.reports[0].bytes.clone()).unwrap();
@@ -685,15 +691,23 @@ fn a_call_asks_once_for_each_file_and_place() {
         counts
     };
     let opened = count(&session);
-    let of_volumes = ["phr", "pin", "psq", "pdb", "no pal", "no cwd/pin"];
+    let of_volumes = ["pin", "pdb", "no pal", "no cwd/pin"];
+    // The opening looks for the files that a search opens at their first reads only where it makes
+    // room for them (`SeqDb::reserve_on_demand_files`: Unix); elsewhere the first call's search
+    // records them, before it reads them.
+    let at_first_read = ["phr", "psq"].map(|kind| (kind.to_string(), volumes));
     let mut expected: std::collections::BTreeMap<_, _> = of_volumes
         .iter()
         .map(|kind| (kind.to_string(), volumes))
         .collect();
+    if cfg!(unix) {
+        expected.extend(at_first_read.clone());
+    }
     expected.insert("db.pal".to_string(), 1);
     expected.insert("no index.alx".to_string(), 1);
     assert_eq!(opened, expected);
     session.call(false).unwrap();
+    expected.extend(at_first_read);
     expected.insert("no cwd/taxdb.bti".to_string(), 1);
     assert_eq!(count(&session), expected);
     session.call(false).unwrap();

@@ -276,8 +276,9 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
    * The inputs of the runs of a submit: the `-in` name (a BLAST database, whose files are files of
    * the run), or the FASTA inputs: one, one for each (Separate), or `combined_input.fa` (Combined).
    * Throws the message to show when the inputs are not ready (a database that `-in` cannot name: `databaseRefusal`).
+   * A press keeps the files that it began with, also one that is removed meanwhile: only `signal` ends its reading.
    */
-  protected async runInputs(state: S): Promise<readonly FastaRunInput[]> {
+  protected async runInputs(state: S, signal: AbortSignal): Promise<readonly FastaRunInput[]> {
     // Words of Additional options that name -in give the input themselves: the form asks for none (makeblastdb's rule).
     const wordsGiveIn = this.wordsNameIn(state);
     if (!this.usesFastaBox(state)) {
@@ -321,7 +322,7 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
       sessionTokens: part.sessionToken === undefined ? [] : [part.sessionToken],
     });
     if (parts.length === 1 || state.fastaMode === 'separate') return parts.map(inputOf);
-    const combined = await combineFastaFiles(parts);
+    const combined = await combineFastaFiles(parts, signal);
     return [
       {
         name: COMBINED_NAME,
@@ -337,6 +338,11 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
 
   protected override heldTokens(state: S): readonly string[] {
     return state.fastaFiles.flatMap((entry) => (entry.sessionToken === undefined ? [] : [entry.sessionToken]));
+  }
+
+  /** The check opens the FASTA input and reads its start (`fastaCheckInputs`). */
+  protected override checkedInputs(state: S): readonly string[] {
+    return this.readsList(state) ? state.fastaFiles.map((entry) => entry.key) : [];
   }
 
   protected override inputQuestions(state: S): readonly Question[] {
@@ -459,14 +465,15 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
 
 /**
  * Joins FASTA files into one `combined_input.fa` Blob without copying their bytes into page memory:
- * reads only the final 1 byte of each non-final file to insert `\n` when missing.
+ * reads only the final 1 byte of each non-final file to insert `\n` when missing, and none once `signal` is given.
  */
-async function combineFastaFiles(parts: readonly ToolDirectoryFile[]): Promise<File> {
+async function combineFastaFiles(parts: readonly ToolDirectoryFile[], signal: AbortSignal): Promise<File> {
   const blobs: BlobPart[] = [];
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i]!;
     blobs.push(part.file);
     if (i + 1 < parts.length && part.file.size > 0) {
+      signal.throwIfAborted();
       const tail = new Uint8Array(await part.file.slice(part.file.size - 1, part.file.size).arrayBuffer());
       if (tail[0] !== LF) blobs.push('\n');
     }

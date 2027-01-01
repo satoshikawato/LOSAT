@@ -3,17 +3,17 @@
 //! where a batch's prefetch stops or where a report's load throws: NCBI's application ends there
 //! (`BLAST Database error`, exit status 2) and never reads a later batch. BLASTP (and psiblast)
 //! reads the titles of every batch of its call at once, and refused the whole run where a later
-//! batch's read met a title or Seq-id that LOSAT does not write as NCBI (K-B); TBLASTX writes a
-//! custom table and the XML2 and JSON reports after its batch loop, so a later batch's refusal came
-//! before the reports where NCBI's run ends (K-X); and both checked the reported titles of every
-//! batch, also of those after the report whose load ended the run (the twins of TBLASTN's K-N), as
-//! BLASTP's XML2 and JSON documents read the reported subjects' taxids. The rows `db.runend.*`
-//! (`tests/db_search_manifest/*.runend.tsv`, NCBI's frozen bytes) pin the rest: the title posts
+//! batch's read met a title or Seq-id that LOSAT does not write as NCBI (K-B); and it checked the
+//! reported titles of every batch, also of those after the report whose load ended the run (the twin
+//! of TBLASTN's K-N), as its XML2 and JSON documents read the reported subjects' taxids. The rows
+//! `db.runend.*` (`tests/db_search_manifest/*.runend.tsv`, NCBI's frozen bytes) pin the rest: the title posts
 //! of a batch after the run's end (review RVU12A F1), the reported titles that only the reports
 //! after the load that ends the run read, in that load's own batch or after the throwing `Hit`
 //! (F2), and the XML2 and JSON documents' taxid reads (N1).
-//! A refusal of a batch that the run reaches stays (before the first byte). Cells: the list
-//! `multidb/pa ids/noacc_v5` (or `multidb/na multidb/nnp`) with a database of `tchar/`, whose
+//! A refusal of a batch that the run reaches stays (before the first byte). TBLASTX looks no Seq-id
+//! up, so its run reaches every batch.
+//!
+//! Cells: the list `multidb/pa ids/noacc_v5` (or `multidb/na multidb/nnp`) with a database of `tchar/`, whose
 //! second query's batch looks `pa`'s (`na`'s) parsed Seq-id up in a list with a database without an
 //! accession table: its prefetch stops, or with `PRE_FETCH_SEQS_LIMIT=0` its report's load throws
 //! and ends the run; the third batch reads `tc_v5z`'s z1, whose `lcl|` id holds the byte 0xE9,
@@ -311,40 +311,80 @@ fn blastp_checks_the_reported_titles_of_the_batches_the_run_reaches() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// K-X: TBLASTX's custom tables are written after its batch loop, where a later batch's refusal
-/// came first. `multidb/mix2_q.fna` (glob1 of `nnp`, then HBA1, which hits `na`) and a third query
-/// that reads `tchar/tc_v5z_n`'s z1 (LOSAT's refusal of its `lcl|` id) or `tchar/tc_du5_n`'s
+/// TBLASTX shows each hit's own record and looks no Seq-id up, so its run goes on where NCBI's ends:
+/// `multidb/mix2_q.fna` (glob1 of `nnp`, then HBA1, which hits `na`), whose second report NCBI ends
+/// at the load of `na`'s subject (the lookup walks `nnp`, which has no accession table), then a third
+/// query that reads `tchar/tc_v5z_n`'s z1 (LOSAT's refusal of its `lcl|` id) or `tchar/tc_du5_n`'s
 /// titles (LOSAT's refusal of the order of NCBI's warning of a UTF8String header among their
-/// posts), with the prefetch off: the second query's report loads `na`'s subject, whose lookup
-/// walks `nnp` (no accession table) and throws where the row reads its length, and NCBI's run ends
-/// there; also with FAM A's titles (`tchar/tc_fam5_n`) and w1's (`tchar/tc_v5_n`, a subject with
-/// parsed Seq-ids whose title holds 0xE9), which the writer's checks of the reported titles refused
-/// (K-N's twins): they still do for the rows of `6 qseqid nident`, which load the subject, where
-/// the run reaches the batch; those of `6 qseqid slen` read its length alone and refuse no such
-/// title (`TitleReads::SeqAligns`).
+/// posts), with the prefetch off: that batch's refusal, before the first byte. FAM A's titles
+/// (`tchar/tc_fam5_n`) and w1's (`tchar/tc_v5_n`), which hold 0xE9, are refused for the rows of
+/// `6 qseqid nident`, which load the subject; those of `6 qseqid slen` read its length alone
+/// (`TitleReads::SeqAligns`): the rows of all three queries, each with the length of the sequence
+/// that it is a hit of (the records of `na.fa` and `nnp.fa`), and the posts of the third's titles.
 #[test]
-fn tblastx_writes_the_tables_where_the_run_ends_before_a_refused_batch() {
+fn tblastx_goes_on_past_the_lookup_that_ends_ncbis_run_to_a_refused_batch() {
     let dir = temp_dir("tblastx-kx");
-    for (name, third, db) in [
-        ("mz.fna", ("tchar/tc_qv5z.fna", 1..2), "tchar/tc_v5z_n"),
-        ("mdu.fna", ("tchar/tc_qdu.fna", 0..1), "tchar/tc_du5_n"),
-        ("ma.fna", ("tchar/tc_qaba.fna", 0..1), "tchar/tc_fam5_n"),
-        ("mw.fna", ("tchar/tc_qv5.fna", 0..1), "tchar/tc_v5_n"),
+    let title = |sequence: usize, words: &str| {
+        format!(
+            "Error: database sequence {sequence} has a stored title with a byte outside ' ' to \
+             '~'{words}; this is not supported by LOSAT's TBLASTX\n"
+        )
+    };
+    let shown = " (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the \
+                 definition line)";
+    let order = ", in a query batch whose reads also post NCBI BLAST+'s warning of a UTF8String \
+                 header (803.10), whose order among their error messages LOSAT does not reproduce";
+    let mut rows = String::from("mix2_u\t1043\n");
+    for length in [
+        577, 577, 576, 564, 651, 633, 628, 586, 623, 650, 590, 661, 547, 667,
     ] {
+        rows.push_str(&format!("ENST00000320868.9\t{length}\n"));
+    }
+    let fam_posts: Vec<u8> = (0..6)
+        .flat_map(|number| {
+            let mut post = b"Error: (803.7) [tblastx] Blast-def-line-set.E.title\n".to_vec();
+            post.extend_from_slice(b"Bad char [0xE9] in string at byte 16\n");
+            post.extend_from_slice(format!("f0{number} fam").as_bytes());
+            post.extend_from_slice(b"\xe9\n");
+            post
+        })
+        .collect();
+    // The third query, its database, the refusal of both tables, or that of `nident` with the
+    // third query's rows of `slen` and their posts.
+    let cells = [
+        (
+            ("mz.fna", ("tchar/tc_qv5z.fna", 1..2), "tchar/tc_v5z_n"),
+            z1_refusal(17, "TBLASTX"),
+            None,
+        ),
+        (
+            ("mdu.fna", ("tchar/tc_qdu.fna", 0..1), "tchar/tc_du5_n"),
+            title(18, order),
+            None,
+        ),
+        (
+            ("ma.fna", ("tchar/tc_qaba.fna", 0..1), "tchar/tc_fam5_n"),
+            title(17, shown),
+            Some(("qa\t180\n".repeat(6), fam_posts)),
+        ),
+        (
+            ("mw.fna", ("tchar/tc_qv5.fna", 0..1), "tchar/tc_v5_n"),
+            title(17, shown),
+            Some(("qv5\t210\n".to_string(), w1_post("tblastx"))),
+        ),
+    ];
+    for ((name, third, db), refusal, written) in cells {
         let path = query(&dir, name, &[("multidb/mix2_q.fna", 0..2), third]);
         let list = ["multidb/na", "multidb/nnp", db];
-        for (outfmt, rows) in [
-            ("6 qseqid slen", "mix2_u\t1043\nENST00000320868.9\t577\n"),
-            ("6 qseqid nident", "mix2_u\t332\nENST00000320868.9\t192\n"),
-        ] {
+        for outfmt in ["6 qseqid slen", "6 qseqid nident"] {
+            let cell = format!("tblastx {name} {outfmt}");
             let output = run(&dir, "tblastx", &path, &list, (BATCH_1_OFF, outfmt));
-            check(
-                &format!("tblastx {name} {outfmt}"),
-                output,
-                STOP,
-                rows.as_bytes(),
-                2,
-            );
+            match &written {
+                Some((last, posts)) if outfmt == "6 qseqid slen" => {
+                    check(&cell, output, posts, format!("{rows}{last}").as_bytes(), 0);
+                }
+                _ => check(&cell, output, refusal.as_bytes(), b"", 1),
+            }
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
